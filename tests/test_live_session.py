@@ -796,3 +796,90 @@ def test_the_strong_noise_filter_sends_only_speech_with_a_lead_in():
             await h.session.stop()
 
     run(main())
+
+
+# --------------------------------------------------------------------------- a model that goes quiet after a tool result
+
+
+def test_a_model_quiet_after_a_tool_result_is_reminded_once_to_carry_on():
+    from vayke.brain.live.session import NUDGE_TEXT
+
+    async def main():
+        h = make()
+        h.session.nudge_s = 0.05
+        await h.session.start()
+        await call_tool(h, "look")
+        await until(lambda: NUDGE_TEXT in h.backend.texts, timeout=2.0)
+        await asyncio.sleep(0.2)
+        assert h.backend.texts.count(NUDGE_TEXT) == 1, "one reminder per result"
+        await h.session.stop()
+
+    run(main())
+
+
+def test_no_reminder_when_the_model_answers_after_the_tool_result():
+    from vayke.brain.live.session import NUDGE_TEXT
+
+    async def main():
+        h = make()
+        h.session.nudge_s = 0.1
+        await h.session.start()
+        await call_tool(h, "look")
+        h.backend.push(LiveEvent("transcript_out", text="Done.", final=True))
+        await asyncio.sleep(0.3)
+        assert NUDGE_TEXT not in h.backend.texts
+        await h.session.stop()
+
+    run(main())
+
+
+class _AnnouncedDecider:
+    def __init__(self, yes: float):
+        self.yes, self.asked = yes, []
+
+    async def ask(self, jpeg, context, questions):
+        from vayke.brain.decide import Answer
+
+        self.asked.append(context)
+        return {q.key: Answer("yes_no", yes=self.yes, confidence=max(self.yes, 1 - self.yes)) for q in questions}
+
+
+def test_a_turn_that_only_announces_a_step_gets_a_reminder_to_do_it():
+    from vayke.brain.live.session import STEP_NUDGE_TEXT
+
+    async def main():
+        h = make()
+        judge = _AnnouncedDecider(0.9)
+        h.session.d.decider = lambda: judge
+        await h.session.start()
+        await say_line(h, "Summarise the deck and email it")
+        h.backend.push(LiveEvent("transcript_out", text="Creating the email draft.", final=True))
+        h.backend.push(LiveEvent("turn_complete"))
+        await until(lambda: STEP_NUDGE_TEXT in h.backend.texts, timeout=2.0)
+        assert "Creating the email draft." in judge.asked[0] and "Summarise the deck" in judge.asked[0]
+        await h.session.stop()
+
+    run(main())
+
+
+def test_no_step_reminder_after_a_finished_job_or_a_tool_call():
+    from vayke.brain.live.session import STEP_NUDGE_TEXT
+
+    async def main():
+        h = make()
+        h.session.d.decider = lambda: _AnnouncedDecider(0.1)  # "the job is done"
+        await h.session.start()
+        h.backend.push(LiveEvent("transcript_out", text="The draft is open.", final=True))
+        h.backend.push(LiveEvent("turn_complete"))
+        await asyncio.sleep(0.2)
+        assert STEP_NUDGE_TEXT not in h.backend.texts
+        yes = _AnnouncedDecider(0.9)
+        h.session.d.decider = lambda: yes
+        h.backend.push(LiveEvent("transcript_out", text="Reading it.", final=True))
+        h.backend.push(FakeLiveBackend.tool_call("t9", "look"))
+        h.backend.push(LiveEvent("turn_complete"))
+        await asyncio.sleep(0.2)
+        assert not yes.asked, "a turn with a tool call is not judged"
+        await h.session.stop()
+
+    run(main())
