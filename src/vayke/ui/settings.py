@@ -6,6 +6,8 @@ Keys go to ``ctx.secrets``. Preference notes have their own save action.
 """
 from __future__ import annotations
 
+import shiboken6
+
 import logging
 
 import asyncio
@@ -297,13 +299,19 @@ class SettingsWindow(W.Window):
         self.nav.currentRowChanged.connect(self._on_nav)
         self.bridge.keyCheckResult.connect(self._on_key_result)
         self.bridge.modelsResult.connect(self._on_models)
-        self.bridge.modeChanged.connect(lambda _m: self.refresh())
+        # A bound method, not a lambda: Qt drops the connection when this window is deleted, so a mode
+        # change after Settings was closed never reaches widgets that no longer exist.
+        self.bridge.modeChanged.connect(self._on_mode_changed)
 
         self.apply_theme()
         self.refresh()
         last = str(W.load_ui_state().get("settings_page", "conversation"))
         self.open_page(last if last in dict(PAGES) else "conversation")
         W.register_window(ctx, self)
+
+    def _on_mode_changed(self, _mode: str) -> None:
+        if shiboken6.isValid(self) and shiboken6.isValid(self.conv_mode):
+            self.refresh()
 
     # ------------------------------------------------------------------ scaffolding
     def _new_page(self, key: str, title: str, lead: str = "") -> QVBoxLayout:
