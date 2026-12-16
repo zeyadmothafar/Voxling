@@ -32,6 +32,7 @@ from typing import Any
 from ...core.text import N_, clip, fmt
 from ...core.types import ActionResult, Command, CommandError, Element, ElementTable, Frame, WindowInfo, frame_diff
 from ..executor import Executor, TurnContext
+from ..stall import log_stacks, run_blocking, within
 from .base import ToolSpec
 from .resolve import (
     CALL_STATS, STALE_DIFF, CallStats, NotFound, Observation, Resolver, find_targets, prepare_line,
@@ -62,6 +63,20 @@ MAX_LINES = 20  # a call over this is refused, which costs the model a round tri
 LOOK_LIMIT = 60
 SLOW_CALL_S = 8.0  # a tool call slower than this logs where its time went
 CONFIRM_GRACE_S = 2.0  # how long confirm(approved=True) waits for the user's "yes" transcript to arrive
+
+# Time limits per tool call (``LiveTools.limits``; tests shorten them). A call still running then
+# answers STUCK and lets go of the tools' lock, so the conversation keeps working; whatever is stuck
+# (a call into an app that does not answer) is left behind on its thread. An act call also gets the
+# time of its wait lines and of the skills its do lines run; a skill call gets at least the skill's
+# own time limit (Office skills may take two minutes) plus SKILL_MARGIN_S.
+TIME_LIMITS: dict[str, float] = {"act": 25.0, "draw": 25.0, "skill": 25.0, "look": 10.0, "find": 20.0,
+                                 "check": 20.0}
+SKILL_MARGIN_S = 5.0
+MAX_LIMIT_S = 600.0
+STUCK = "That step got stuck; Windows did not answer."
+INFLIGHT_WAIT_S = 3.0  # how long a tool call waits for the ticker's screen read before reading itself
+UNANSWERED_RUN_S = 2.0  # how long a refused step gets to wind down
+SHUTDOWN_WAIT_S = 0.8  # shutdown(): for the cancelled tasks, then for the change watcher to stop
 
 # The screen summary: the window in front and its key controls, with refs, so the model can act
 # without calling look first.
@@ -190,6 +205,15 @@ def tool_specs(skill_names: list[str] | None = None) -> tuple[ToolSpec, ...]:
 
 
 _TOOL_NAMES = frozenset(t.name for t in TOOL_SPECS) | {SKILL_TOOL}
+
+
+def _quiet_outcome(task: asyncio.Future) -> None:
+    """Fetch the outcome of a task nobody waits for any more, so asyncio does not warn about it."""
+    if not task.cancelled():
+        try:
+            task.exception()
+        except BaseException:  # noqa: BLE001
+            pass
 
 
 def _kind(code: str) -> None:
@@ -345,10 +369,19 @@ _ING: dict[str, tuple[str, str]] = {
 _COORDS_IN_TEXT = re.compile(r"\s*(?:at\s+)?\(\s*-?\d+\s*,\s*-?\d+\s*\)|\bat\s+-?\d+\s+-?\d+\b")
 
 
+_ING_FOLDED = {k.casefold(): v for k, v in _ING.items()}
+_CLICK_KINDS = frozenset({"right", "double", "middle", "triple"})
+
+
 def _ing(label: str) -> str:
-    """'Click "Send"' -> 'Clicking "Send"' (at most 80 characters)."""
-    head, _, rest = label.partition(" ")
-    forms = _ING.get(head)
+    """'Click "Send"' -> 'Clicking "Send"' (at most 80 characters). The first word is matched
+    whatever its case, and "Right click" (with a space) reads as "Right-click"."""
+    words = label.split(" ", 2)
+    if len(words) >= 2 and words[0].casefold() in _CLICK_KINDS and words[1].casefold() == "click":
+        head, rest = f"{words[0]}-{words[1]}", words[2] if len(words) > 2 else ""
+    else:
+        head, _, rest = label.partition(" ")
+    forms = _ING_FOLDED.get(head.casefold())
     if forms is None:
         return (head + (" " + rest if rest else ""))[:80]
     word, sentence = forms
@@ -522,6 +555,9 @@ class LiveTools:
         self.resolver = Resolver(make_provider=d.make_provider, fast_spec=d.fast_spec, settings=d.settings,
                                  decider=self.decision_backend)
         self.lock = asyncio.Lock()
+        self._holder: asyncio.Future | None = None  # the task holding ``lock``
+        self.limits: dict[str, float] = dict(TIME_LIMITS)
+        self._stacks_logged = False  # where a stuck call was is logged once per conversation
         self.confirm_grace_s = CONFIRM_GRACE_S
         self.pending: Pending | None = None
         self.finished: dict[str, Pending] = {}
@@ -617,17 +653,115 @@ class LiveTools:
             return {"error": f'There is no tool called "{str(name)[:40]}".'}
         if not isinstance(args, dict):
             return {"error": "The arguments must be an object."}
+        out: dict | None = None
         try:
             if name in ("confirm", "mode") or (name == "task" and args.get("op") in ("status", "stop")):
-                return await handler(args)
-            async with self.lock:
-                self.h.halted = False  # a new request after Esc twice
-                try:
-                    return await handler(args)
-                finally:
-                    self.h.set_acting(None)
+                out = await handler(args)
+                return out
+            limit = self._limit(name, args)
+            if limit is None:
+                out = await self._locked(lambda: handler(args), fresh=True)
+                return out
+            job = asyncio.ensure_future(self._locked(lambda: handler(args), fresh=True))
+            try:
+                out = await within(job, limit)
+            except TimeoutError:
+                out = self._stuck(name, limit, job)
+            except asyncio.CancelledError:
+                self._abandon(job)  # Esc twice, or the conversation ended, while it was stuck
+                raise
+            return out
         except ValueError as exc:
             return {"error": str(exc)}
+        finally:
+            if name in ("act", SKILL_TOOL) and (out is None or "needs_confirmation" not in out):
+                self._release_pointer()  # a step waiting for an answer keeps the orb on its target
+
+    async def _locked(self, run: Any, *, fresh: bool) -> dict:
+        """``await run()`` holding the tools' lock, as the task recorded in ``_holder``. ``fresh``:
+        a new request, so Esc twice no longer holds it back."""
+        async with self.lock:
+            me = asyncio.current_task()
+            self._holder = me
+            if fresh:
+                self.h.halted = False  # a new request after Esc twice
+            try:
+                return await run()
+            finally:
+                if self._holder is me:  # not when it was left behind as stuck: a newer call owns the label
+                    self._holder = None
+                    self.h.set_acting(None)
+
+    def _limit(self, name: str, args: dict) -> float | None:
+        """The time limit of one call, or None for a tool that needs none (say, task)."""
+        base = self.limits.get(name)
+        if base is None:
+            return None
+        if name in ("act", "draw"):
+            return min(MAX_LIMIT_S, base + self._lines_time(args.get("lines")))
+        if name == SKILL_TOOL:
+            return min(MAX_LIMIT_S, max(base, self._skill_time(args.get("name"))))
+        return base
+
+    def _lines_time(self, lines: Any) -> float:
+        """Extra time an act call may take: its wait lines, and the skills its do lines run."""
+        if isinstance(lines, str):
+            lines = lines.splitlines()
+        if not isinstance(lines, list):
+            return 0.0
+        extra = 0.0
+        for line in lines[:MAX_LINES]:
+            m = re.match(r"\W*(wait|do)\s+(\S+)", str(line), re.I)
+            if m is None:
+                continue
+            if m.group(1).lower() == "wait":
+                try:
+                    extra += max(0, min(int(float(m.group(2))), 10_000)) / 1000
+                except ValueError:
+                    pass
+            else:
+                extra += self._skill_time(m.group(2))
+        return extra
+
+    def _skill_time(self, name: Any) -> float:
+        """A skill's own time limit plus a margin (0 when it is unknown)."""
+        if not isinstance(name, str) or not name.strip():
+            return 0.0
+        try:
+            own = self.skills.time_limit(name.strip())
+        except Exception:
+            own = None
+        return float(own) + SKILL_MARGIN_S if own else 0.0
+
+    def _stuck(self, name: str, limit: float, job: asyncio.Future) -> dict:
+        """A call ran past its time limit: answer, and leave whatever is stuck behind without its lock."""
+        _kind("stuck")
+        log.warning("live tool %s ran past its time limit (%.1f s); left behind", name if name in _TOOL_NAMES
+                    else "unknown", limit)
+        if not self._stacks_logged:
+            self._stacks_logged = True
+            log_stacks(log, f"live tool {name if name in _TOOL_NAMES else 'unknown'} is stuck", job)
+        self._abandon(job)
+        self.h.set_acting(None)
+        self.forget_table()  # whatever it did may have changed the screen
+        return {"ok": False, "error": STUCK}
+
+    def _abandon(self, job: asyncio.Future) -> None:
+        """``job`` did not unwind after its cancellation. If it still holds the lock, the lock goes
+        with it and later calls take a fresh one (``async with`` releases the very lock it took,
+        whenever the stuck call comes back)."""
+        if self._holder is job and not job.done():
+            self._holder = None
+            self.lock = asyncio.Lock()
+
+    def _release_pointer(self) -> None:
+        """The orb leaves the target an action pinned it to and goes back to rest."""
+        release = getattr(self.h.deps.events, "release", None)
+        if release is not None:
+            try:
+                release()
+            except Exception:
+                log.warning("releasing the pointer failed", exc_info=True)
 
     # ------------------------------------------------------------------ observing
 
@@ -694,12 +828,13 @@ class LiveTools:
         s = self.settings
         inflight = self._inflight
         if elements and not background and inflight is not None and not inflight.done():
-            await asyncio.wait({inflight})  # the ticker is reading the controls right now: use its read
+            # The ticker is reading the controls right now: use its read, unless it is stuck.
+            await asyncio.wait({inflight}, timeout=INFLIGHT_WAIT_S)
         gen = self._gen
         window = await asyncio.to_thread(d.shell.foreground)
         want = elements and d.elements is not None and window is not None and not window.elevated
         if window is not None and window.pid:
-            watcher = self.change_watcher()
+            watcher = self.change_watcher() if self._changes_ready else await self._start_change_watcher()
             if watcher is not None:
                 watcher.watch(window.pid)  # hooked by the time the line acts
         display = self._display_for(window)
@@ -820,6 +955,14 @@ class LiveTools:
                 log.warning("window change signals are not available", exc_info=True)
                 self._changes = None
         return self._changes
+
+    async def _start_change_watcher(self) -> Any:
+        """``change_watcher()`` off the loop: starting the hook thread waits for it (up to 2 s)."""
+        try:
+            return await run_blocking(self.change_watcher, limit_s=3.0, name="winevents-start")
+        except Exception:
+            log.debug("the window change signals did not start in time", exc_info=True)
+            return None
 
     def _arm_changes(self, obs: Observation | None, cmds: list[Command]) -> None:
         """Mark the moment before a line acts, watching the process it acts in."""
@@ -1289,32 +1432,30 @@ class LiveTools:
             approved = await pc.decision
         except asyncio.CancelledError:
             self._release(pc, False)
+            self._drop_pill(pc)
             raise
-        for t in (pc.pill, pc.timer):
-            if t is not None and not t.done():
-                t.cancel()  # the controller hides the pill when its confirm() is cancelled
+        self._drop_pill(pc)
         self.h.tool_started()
+        job: asyncio.Future | None = None
         try:
+            # Like a tool call, the rest of the step has a time limit: stuck, it answers STUCK and
+            # gives the lock back.
             if approved:
-                async with self.lock:
-                    out = await (self._resume_skill(pc) if pc.skill else self._resume(pc))
+                limit = self._resume_limit(pc)
+                job = asyncio.ensure_future(self._locked(
+                    lambda: self._resume_skill(pc) if pc.skill else self._resume(pc), fresh=False))
             else:
-                self._release(pc, False)
-                if pc.run is not None:
-                    try:
-                        await pc.run
-                    except BaseException:
-                        pass
-                reason = _NO_REASONS.get(pc.how, "it was not allowed")
+                limit = self.limits.get("look", TIME_LIMITS["look"]) + UNANSWERED_RUN_S
+                job = asyncio.ensure_future(self._declined(pc))
+            try:
+                out = await within(job, limit)
+            except TimeoutError:
+                out = self._stuck("confirm", limit, job)
                 if pc.skill:
-                    out = {"ok": False, "skill": pc.skill, "error": f"Not done, because {reason}."}
-                else:
-                    results = list(pc.results)
-                    if results:
-                        results[-1] = f"{pc.label}: not done, because {reason}."
-                    out = await self._outcome(False, results)
-                    out["error"] = f"Not done, because {reason}."
+                    out["skill"] = pc.skill
         except asyncio.CancelledError:
+            if job is not None:
+                self._abandon(job)
             self._release(pc, False)
             if pc.run is not None:
                 pc.run.cancel()
@@ -1322,6 +1463,7 @@ class LiveTools:
         finally:
             self.h.tool_ended()
             self.h.set_acting(None)
+            self._release_pointer()
             if self.pending is pc:
                 self.pending = None
             self.finished[pc.id] = pc
@@ -1330,6 +1472,35 @@ class LiveTools:
         pc.outcome = out
         if not pc.model_waiting:
             self.h.note(self._note_for(pc, out))
+        return out
+
+    @staticmethod
+    def _drop_pill(pc: Pending) -> None:
+        for t in (pc.pill, pc.timer):
+            if t is not None and not t.done():
+                t.cancel()  # the controller hides the pill when its confirm() is cancelled
+
+    def _resume_limit(self, pc: Pending) -> float:
+        if pc.skill:
+            return min(MAX_LIMIT_S, max(self.limits.get("skill", TIME_LIMITS["skill"]), self._skill_time(pc.skill)))
+        rest = pc.lines[pc.index:] if pc.lines else []
+        return min(MAX_LIMIT_S, self.limits.get("act", TIME_LIMITS["act"]) + self._lines_time(rest))
+
+    async def _declined(self, pc: Pending) -> dict:
+        """The answer was no: let the parked step wind down, and say why it was not done."""
+        self._release(pc, False)
+        run = pc.run
+        if run is not None:
+            await asyncio.wait({run}, timeout=UNANSWERED_RUN_S)
+            run.add_done_callback(_quiet_outcome)
+        reason = _NO_REASONS.get(pc.how, "it was not allowed")
+        if pc.skill:
+            return {"ok": False, "skill": pc.skill, "error": f"Not done, because {reason}."}
+        results = list(pc.results)
+        if results:
+            results[-1] = f"{pc.label}: not done, because {reason}."
+        out = await self._outcome(False, results)
+        out["error"] = f"Not done, because {reason}."
         return out
 
     def _release(self, pc: Pending, value: bool) -> None:
@@ -1439,26 +1610,33 @@ class LiveTools:
                 log.warning("stopping the job failed", exc_info=True)
 
     async def shutdown(self) -> None:
-        """The conversation ends: drop the waiting step, stop the job, cancel continuations."""
+        """The conversation ends: drop the waiting step, stop the job, cancel continuations.
+
+        Waits at most about ``2 * SHUTDOWN_WAIT_S``: what has not ended by then is left behind."""
         self.halt()
         self._cache = None
         inflight, self._inflight = self._inflight, None
-        if inflight is not None and not inflight.done():
-            inflight.cancel()
-            await asyncio.gather(inflight, return_exceptions=True)
-        if self._own_changes and self._changes is not None:
-            try:
-                await asyncio.to_thread(self._changes.stop)  # no hooks stay behind between conversations
-            except Exception:
-                log.debug("stopping the change watcher failed", exc_info=True)
-            self._changes, self._changes_ready, self._own_changes = None, False, False
         tasks = [t for t in list(self._continuations) if not t.done()]
         if self.job_running and self.job is not None:
             tasks.append(self.job)
+        if inflight is not None and not inflight.done():
+            tasks.append(inflight)
         for t in tasks:
             t.cancel()
         if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
+            _, late = await asyncio.wait(tasks, timeout=SHUTDOWN_WAIT_S)
+            for t in tasks:
+                t.add_done_callback(_quiet_outcome)
+            if late:
+                log.warning("%d live tasks did not end in time; left behind", len(late))
+        if self._own_changes and self._changes is not None:
+            changes = self._changes
+            self._changes, self._changes_ready, self._own_changes = None, False, False
+            try:
+                # No hooks stay behind between conversations.
+                await run_blocking(changes.stop, limit_s=SHUTDOWN_WAIT_S, name="winevents-stop")
+            except Exception:
+                log.debug("stopping the change watcher failed or took too long", exc_info=True)
 
     async def confirm(self, args: dict) -> dict:
         cid = str(args.get("id") or "").strip()

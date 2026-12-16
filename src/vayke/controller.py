@@ -15,6 +15,7 @@ from typing import Any
 from PySide6.QtCore import QObject, Slot
 
 from .brain.loop import Brain, BrainDeps, Outcome
+from .brain.stall import LoopWatchdog, log_stacks, within
 from .core.config import Settings, save_settings
 from .core.text import N_, fmt, join, marked
 from .core.types import ProviderError, SecretStore
@@ -23,6 +24,10 @@ from .ui.bridge import Bridge
 log = logging.getLogger("vayke.controller")
 
 OFFLINE_VENDORS = ("demo", "fake")
+# A press of the conversation shortcut waits this long for a conversation that is still starting or
+# ending; after it, that conversation is left behind (its reference dropped, its events muted).
+LIVE_LOCK_WAIT_S = 5.0
+LIVE_STOP_S = 6.0  # LiveSession.stop's own time limits add up to about this
 
 
 class _KeyOverlay:
@@ -111,6 +116,27 @@ class _Events:
             self.c.bridge.notice.emit("info", fmt("Vayke now works this way: {mode}.", mode=marked(name)), "")
 
 
+class _SessionEvents:
+    """The events of one conversation. Once the controller has left a stuck conversation behind,
+    whatever it still reports is dropped (a question it asks is a no), so it cannot change the orb,
+    show a notice or end a newer conversation."""
+
+    def __init__(self, inner: _Events) -> None:
+        self._inner = inner
+        self.active = True
+
+    def __getattr__(self, name: str) -> Any:
+        attr = getattr(self._inner, name)
+        if self.active or not callable(attr):
+            return attr
+        if asyncio.iscoroutinefunction(attr):
+            async def refused(*_args: Any, **_kw: Any) -> bool:
+                return False
+
+            return refused
+        return lambda *_args, **_kw: None
+
+
 class Controller(QObject):
     def __init__(self, settings: Settings, secrets: SecretStore, bridge: Bridge):
         super().__init__()
@@ -151,7 +177,11 @@ class Controller(QObject):
         self._listening = False
         self._voice_lock: asyncio.Lock | None = None
         self.live: Any = None  # the live conversation (vayke.brain.live.session.LiveSession) or None
+        self._live_events: _SessionEvents | None = None  # the events self.live reports through
+        self._ending: _SessionEvents | None = None  # the events of a conversation _stop_live is ending
+        self._live_gen = 0  # bumped when a stuck conversation is left behind
         self._live_lock: asyncio.Lock | None = None
+        self._watchdog: LoopWatchdog | None = None
         self._own_windows: list[int] = []
         self._activity = 0
         self._last_esc_notice = 0.0
@@ -182,6 +212,9 @@ class Controller(QObject):
         """Build the backends and start listening. Never raises: problems are
         collected in ``self.problems`` and shown as notices."""
         self._thread.start()
+        # Logs where the brain loop is stuck if it ever stops answering (code locations only).
+        self._watchdog = LoopWatchdog(self.loop, name="brain")
+        self._watchdog.start()
         self._build_backends()
         gate = self._make_gate()
         self.brain = Brain(
@@ -345,6 +378,8 @@ class Controller(QObject):
             asyncio.run_coroutine_threadsafe(self._close_clients(), self.loop).result(timeout=2.0)
         except Exception:
             pass
+        if self._watchdog is not None:
+            self._watchdog.stop()
         try:
             self.loop.call_soon_threadsafe(self.loop.stop)
         except RuntimeError:
@@ -664,12 +699,55 @@ class Controller(QObject):
         start = self._live_start
         if start is not None and not start.done():
             start.cancel()  # pressed again while it is still connecting: end it before it listens
+            # It normally unwinds at once. One stuck in a call that never returns is left behind,
+            # so this press still ends it and the next one starts afresh.
+            await asyncio.wait({start}, timeout=LIVE_LOCK_WAIT_S)
+            if not start.done():
+                self._abandon_live("starting")
             return
-        async with self._live_lock:
+        lock = self._live_lock
+        try:
+            await asyncio.wait_for(lock.acquire(), LIVE_LOCK_WAIT_S)
+        except asyncio.TimeoutError:
+            # The last start or end is stuck: leave that conversation behind. This press ends it
+            # (the orb goes off); the next press starts a new one.
+            self._abandon_live("starting or ending")
+            return
+        try:
             if self.live_running():
                 await self._stop_live()
             else:
                 await self._start_live()
+        finally:
+            lock.release()
+
+    def _abandon_live(self, what: str) -> None:
+        """A conversation did not finish starting or ending in time: drop it and show the orb at rest.
+
+        Its events are muted from now on, a fresh lock lets the next press start a new one, and it
+        is still asked to stop (each step of which has its own time limit)."""
+        log.warning("the conversation did not finish %s within %.0f s; left behind", what, LIVE_LOCK_WAIT_S)
+        pending = self._live_start
+        log_stacks(log, "a conversation is stuck", pending if pending is not None and not pending.done() else None)
+        self._live_gen += 1
+        live, self.live = self.live, None
+        events, self._live_events = self._live_events, None
+        for muted in (events, self._ending):
+            if muted is not None:
+                muted.active = False
+        self._ending = None
+        start, self._live_start = self._live_start, None
+        if start is not None and not start.done():
+            start.cancel()
+        self._live_lock = asyncio.Lock()
+        if live is not None:
+            stopping = asyncio.ensure_future(within(live.stop("abandoned"), LIVE_STOP_S))
+            stopping.add_done_callback(lambda t: t.cancelled() or t.exception())
+        self.bridge.liveMuted.emit(False)
+        self.bridge.liveState.emit("off", "")
+        self.bridge.pointerRelease.emit()
+        self.bridge.notice.emit("warn", N_("The conversation stopped responding, so Vayke closed it."),
+                                N_("Start a new one. If this keeps happening, restart Vayke."))
 
     def _live_parts(self) -> tuple[Any, Any, Any, Any, Any]:
         """(backend, microphone, speaker, echo guard, speech detector) for a new conversation."""
@@ -718,8 +796,11 @@ class Controller(QObject):
             self._listening = False
             await self._discard_recording()
         gen = self._stop_gen
+        mine = self._live_gen  # changes if this start is left behind as stuck
         self.bridge.liveState.emit("connecting", "")
         backend = None
+        session = None
+        events = _SessionEvents(self.events)
         start: asyncio.Future | None = None
         try:
             from .brain.live.session import LiveDeps, LiveSession
@@ -737,7 +818,7 @@ class Controller(QObject):
                     input_backend=self.input,
                     monitor=self.monitor,
                     gate=self.brain.d.gate,
-                    events=self.events,
+                    events=events,
                     brain=self.brain,
                     make_provider=self._make_provider,
                     fast_spec=self._fast_spec,
@@ -748,6 +829,7 @@ class Controller(QObject):
                 )
             )
             self.live = session
+            self._live_events = events
             start = asyncio.ensure_future(session.start())
             self._live_start = start  # Esc twice or a second press cancels it while it connects
             try:
@@ -759,20 +841,30 @@ class Controller(QObject):
             me = asyncio.current_task()
             if start is None or not start.cancelled() or (me is not None and me.cancelling()):
                 raise  # not ours: the brain loop itself is shutting down
-            self.live = None
+            if mine == self._live_gen:
+                self.live = None
+                self._live_events = None
             if backend is not None:
                 try:
-                    await asyncio.wait_for(backend.close(), timeout=2.0)
+                    await within(backend.close(), 2.0)
                 except Exception:
                     log.debug("closing a cancelled connection failed", exc_info=True)
-            self.bridge.liveState.emit("off", "")
+            if mine == self._live_gen:
+                self.bridge.liveState.emit("off", "")
             return
         except ProviderError as exc:
+            if mine != self._live_gen:
+                return  # left behind: a newer press owns the orb
             self.live = None
+            self._live_events = None
             self.bridge.notice.emit("error", str(exc), exc.hint)
             self._live_failed(N_("Could not start"))
         except Exception as exc:
+            if mine != self._live_gen:
+                log.warning("a conversation left behind failed to start: %s", type(exc).__name__)
+                return
             self.live = None
+            self._live_events = None
             log.exception("the live conversation could not start")
             name = type(exc).__name__
             if name == "MicError":
@@ -784,6 +876,16 @@ class Controller(QObject):
                 )
             self._live_failed(N_("Could not start"))
         else:
+            if mine != self._live_gen:
+                # It was left behind as stuck and started after all: nobody holds it, so it must
+                # not stay open (it would keep sending the microphone and the screen).
+                events.active = False
+                if session is not None:
+                    try:
+                        await within(session.stop("abandoned"), LIVE_STOP_S)
+                    except Exception:
+                        log.warning("ending a conversation left behind failed", exc_info=True)
+                return
             if gen != self._stop_gen:
                 await self._stop_live()  # Esc twice came while it was connecting: it must not stay open
 
@@ -791,6 +893,7 @@ class Controller(QObject):
         """The conversation can end by itself (silence, the time limit, the service closing)."""
         if state == "off" and self.live is not None and not self.live_running():
             self.live = None
+            self._live_events = None
             self.bridge.liveMuted.emit(False)
             self.bridge.historyChanged.emit()
 
@@ -803,14 +906,28 @@ class Controller(QObject):
         if start is not None and not start.done():
             start.cancel()  # ending a conversation that is still connecting
         live, self.live = self.live, None
+        events, self._live_events = self._live_events, None
         self.bridge.liveMuted.emit(False)  # the next conversation starts listening
         if live is None:
             return
+        mine = self._live_gen
+        self._ending = events  # muted too if this end is left behind as stuck
         try:
-            await asyncio.wait_for(live.stop("ended"), timeout=4.0)
+            await within(live.stop("ended"), LIVE_STOP_S)
+        except TimeoutError:
+            # Left behind: what it still reports is dropped, and the orb goes to rest regardless.
+            log.warning("ending the conversation took over %.0f s; left behind", LIVE_STOP_S)
+            if events is not None:
+                events.active = False
         except Exception:
             log.exception("ending the conversation failed")
+        finally:
+            if self._ending is events:
+                self._ending = None
+        if mine != self._live_gen:
+            return  # this end was left behind as stuck meanwhile: a newer press owns the orb
         self.bridge.liveState.emit("off", "")
+        self.bridge.pointerRelease.emit()
         self.bridge.historyChanged.emit()
 
     async def _begin_listen(self) -> None:
@@ -842,7 +959,9 @@ class Controller(QObject):
 
     async def _discard_recording(self) -> None:
         try:
-            await asyncio.to_thread(getattr(self.recorder, "cancel", None) or self.recorder.stop)
+            # A microphone that does not let go must not hold up starting a conversation.
+            await asyncio.wait_for(asyncio.to_thread(getattr(self.recorder, "cancel", None) or self.recorder.stop),
+                                   timeout=3.0)
         except Exception:
             pass
 

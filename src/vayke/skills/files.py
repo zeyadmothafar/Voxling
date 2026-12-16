@@ -1,5 +1,6 @@
 """Files and folders: list, find, read, write, copy, move, rename, delete to the
-Recycle Bin, zip, unzip, open, show in Explorer, properties.
+Recycle Bin, zip, unzip, open, show in Explorer, properties, and sorting the
+desktop icons (``vayke.win.desktop_view``).
 
 Where a path may be touched:
 
@@ -1530,4 +1531,86 @@ def properties(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         data.update(size=int(st.st_size), type=_ext(path) or "file", runnable=is_runnable(path))
         summary = (f'"{data["name"]}" is a {data["type"].upper()} file of {_size_text(st.st_size)}; '
                    f"modified {data['modified']}.")
+    return SkillResult(True, summary, data)
+
+
+# =========================================================================== files.sort_desktop
+
+
+def _sort_desktop_windows(by: str, descending: bool) -> dict[str, Any]:
+    from vayke.win.desktop_view import DesktopViewError, sort_desktop
+
+    try:
+        return sort_desktop(by, descending)
+    except DesktopViewError as exc:
+        raise Refused(exc.message) from None
+
+
+DESKTOP_SORTER: Callable[[str, bool], dict[str, Any]] = _sort_desktop_windows  # tests replace it
+
+_DESKTOP_SORTS = ("name", "date_modified", "size", "type")
+_DESKTOP_SORT_SENTENCES = {
+    ("name", False): N_("Sort the desktop icons by name."),
+    ("name", True): N_("Sort the desktop icons by name, from Z to A."),
+    ("date_modified", False): N_("Sort the desktop icons by date modified, oldest first."),
+    ("date_modified", True): N_("Sort the desktop icons by date modified, newest first."),
+    ("size", False): N_("Sort the desktop icons by size, smallest first."),
+    ("size", True): N_("Sort the desktop icons by size, largest first."),
+    ("type", False): N_("Sort the desktop icons by type."),
+    ("type", True): N_("Sort the desktop icons by type, from Z to A."),
+}
+_DESKTOP_SORT_ORDER = {  # (by, descending) -> how the model can say it
+    ("name", False): "by name, A to Z", ("name", True): "by name, Z to A",
+    ("date_modified", False): "by date modified, oldest first", ("date_modified", True): "by date modified, newest first",
+    ("size", False): "by size, smallest first", ("size", True): "by size, largest first",
+    ("type", False): "by type, A to Z", ("type", True): "by type, Z to A",
+}
+
+
+def _desktop_sort_choice(args: dict[str, Any]) -> tuple[str, bool]:
+    return str(args.get("by") or "name"), bool(args.get("descending", False))
+
+
+@_skill(
+    "files.sort_desktop",
+    "Sort the desktop icons by name, date modified, size or type (like right-click > Sort by on the desktop). "
+    "Use this instead of clicking the desktop's menu.",
+    _obj({
+        "by": {"type": "string", "enum": list(_DESKTOP_SORTS), "default": "name"},
+        "descending": {"type": "boolean", "default": False,
+                       "description": "true for Z to A, newest first or largest first."},
+    }, []),
+    describe=lambda a: _DESKTOP_SORT_SENTENCES.get(_desktop_sort_choice(a), _DESKTOP_SORT_SENTENCES[("name", False)]),
+)
+def sort_desktop(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    from vayke.win.desktop_view import NOT_IN_ORDER, NOT_MOVED
+
+    by, descending = _desktop_sort_choice(args)
+    if by not in _DESKTOP_SORTS:
+        raise Refused(N_("The desktop icons can be sorted by name, date modified, size or type."))
+    state = DESKTOP_SORTER(by, descending)
+    items = int(state.get("items") or 0)
+    moved = int(state.get("moved") or 0)
+    arranged = bool(state.get("arranged"))
+    order = _DESKTOP_SORT_ORDER[(by, descending)]
+    data = {"by": by, "descending": descending, "items": items, "moved": moved, "arranged": arranged,
+            "already_in_order": bool(state.get("already_in_order")), "compared": int(state.get("compared") or 0),
+            "method": state.get("method"), "auto_arrange": bool(state.get("auto_arrange")),
+            "align_to_grid": bool(state.get("align_to_grid"))}
+    if items == 0:
+        return SkillResult(True, "There are no icons on the desktop to sort.", data)
+    icons = f"{items} desktop icon{'' if items == 1 else 's'}"
+    if not arranged:  # the icons' places do not show the order: say so, never "done"
+        if moved == 0:
+            summary = f"Windows recorded the sort {order}, but none of the {icons} moved, so they are not sorted."
+            return SkillResult(False, summary, data, NOT_MOVED)
+        summary = (f"{moved} of the {icons} moved, but their places do not show the order {order}, "
+                   "so they may not be sorted.")
+        return SkillResult(False, summary, data, NOT_IN_ORDER)
+    if moved == 0:
+        summary = f"Sorted the {icons} {order}; they were already in that order, so none moved."
+    else:
+        summary = f"Sorted the {icons} {order}; {moved} moved."
+    if state.get("method") == "auto_arrange" and not state.get("auto_arrange"):
+        summary += " Auto arrange was turned on for a moment to lay them out, then set back to off."
     return SkillResult(True, summary, data)

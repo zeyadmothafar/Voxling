@@ -81,6 +81,7 @@ Background skills (they come first: use act only when no skill fits)
 - A skill may return needs_confirmation: ask the user aloud in a few words, wait for the answer, then call confirm with the id, as for act. A skill may refuse: never try to get around a refusal another way.
 - Use act for everything no skill covers. Never use the Run dialog, Command Prompt or PowerShell windows. For anything no skill covers that a command would do, use the command skill: the user sees the command and approves it.
 - Say only facts a tool returned: numbers, names, levels and states come from a result's data. If a result does not contain what the user asked for, say so, never guess. A skill that says done did only what its summary says: when it created an empty document, fill it with another call before saying done.
+- Say done only when you saw the result: act returning ok means the keys and clicks were sent, not that they worked. When the change is not plain in the result or the screen summary, look or check before saying it is done; if it did not happen, say so. Never steer a menu with arrow keys you cannot see: look at the open menu and click its item by name.
 Skills: name(arguments; ? marks optional ones): what it does
 {catalogue}
 """

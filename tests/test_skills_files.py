@@ -9,6 +9,7 @@ import sys
 import time
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -35,7 +36,7 @@ def ctx(home: Path) -> SkillContext:
 def fakes(monkeypatch, tmp_path):
     """No test may reach the real Recycle Bin, apps or Explorer by accident."""
     bin_dir = tmp_path / "_recycle_bin"
-    calls: dict[str, list] = {"recycled": [], "opened": [], "revealed": []}
+    calls: dict[str, list] = {"recycled": [], "opened": [], "revealed": [], "desktop_sorts": []}
 
     def fake_recycle(paths):
         bin_dir.mkdir(exist_ok=True)
@@ -54,7 +55,14 @@ def fakes(monkeypatch, tmp_path):
 
     monkeypatch.setattr(files, "RECYCLER", fake_recycle)
     monkeypatch.setattr(files, "OPENER", fake_open)
+    def fake_sort_desktop(by, descending):
+        calls["desktop_sorts"].append((by, descending))
+        return {"items": 12, "sort": [{"by": by, "descending": descending}], "auto_arrange": False,
+                "align_to_grid": True, "icons_shown": True, "by": by, "descending": descending,
+                "arranged": True, "already_in_order": False, "moved": 9, "compared": 11, "method": "sort"}
+
     monkeypatch.setattr(files, "REVEALER", fake_reveal)
+    monkeypatch.setattr(files, "DESKTOP_SORTER", fake_sort_desktop)
     return calls
 
 
@@ -78,7 +86,7 @@ OTHER_USER = str(files._users_root() / "SomeoneElse" / "Documents")
 
 NAMES = {"files.list", "files.find", "files.read", "files.write", "files.append", "files.create_folder", "files.copy",
          "files.move", "files.rename", "files.delete", "files.zip", "files.unzip", "files.open", "files.reveal",
-         "files.properties"}
+         "files.properties", "files.sort_desktop"}
 
 
 def test_every_files_skill_is_registered_with_a_clear_contract():
@@ -655,3 +663,128 @@ def test_unexpected_errors_do_not_escape(ctx, home, monkeypatch):
     monkeypatch.setattr(files, "REVEALER", boom)
     result = run("files.reveal", {"path": "Documents\\a.txt"}, ctx)
     assert not result.ok and result.error == "Something went wrong while working with the files."
+
+
+# --------------------------------------------------------------------------- sort the desktop icons
+
+
+def _sorted_state(**changes):
+    state = {"items": 12, "sort": [], "auto_arrange": False, "align_to_grid": True, "icons_shown": True,
+             "arranged": True, "already_in_order": False, "moved": 9, "compared": 11, "method": "sort"}
+    state.update(changes)
+    return state
+
+
+def test_sort_desktop_defaults_to_name_a_to_z(ctx, fakes):
+    result = run("files.sort_desktop", {}, ctx)
+    assert result.ok and fakes["desktop_sorts"] == [("name", False)]
+    assert result.summary == "Sorted the 12 desktop icons by name, A to Z; 9 moved."
+    assert result.data == {"by": "name", "descending": False, "items": 12, "moved": 9, "arranged": True,
+                           "already_in_order": False, "compared": 11, "method": "sort", "auto_arrange": False,
+                           "align_to_grid": True}
+
+
+def test_sort_desktop_passes_the_choice_and_states_the_facts(ctx, fakes):
+    result = run("files.sort_desktop", {"by": "date_modified", "descending": True}, ctx)
+    assert result.ok and fakes["desktop_sorts"] == [("date_modified", True)]
+    assert result.summary == "Sorted the 12 desktop icons by date modified, newest first; 9 moved."
+    assert run("files.sort_desktop", {"by": "size"}, ctx).summary.startswith(
+        "Sorted the 12 desktop icons by size, smallest first;")
+    assert "by type, Z to A;" in run("files.sort_desktop", {"by": "type", "descending": True}, ctx).summary
+
+
+def test_sort_desktop_says_how_the_icons_got_into_order(ctx, monkeypatch):
+    monkeypatch.setattr(files, "DESKTOP_SORTER", lambda by, d: _sorted_state(method="auto_arrange", moved=12))
+    result = run("files.sort_desktop", {"by": "name"}, ctx)
+    assert result.ok and result.summary == ("Sorted the 12 desktop icons by name, A to Z; 12 moved. Auto arrange was "
+                                            "turned on for a moment to lay them out, then set back to off.")
+    monkeypatch.setattr(files, "DESKTOP_SORTER",
+                        lambda by, d: _sorted_state(moved=0, already_in_order=True, items=1))
+    result = run("files.sort_desktop", {"by": "name"}, ctx)
+    assert result.ok and result.summary == ("Sorted the 1 desktop icon by name, A to Z; they were already in that "
+                                            "order, so none moved.")
+    monkeypatch.setattr(files, "DESKTOP_SORTER", lambda by, d: _sorted_state(items=0, moved=0))
+    assert run("files.sort_desktop", {}, ctx).summary == "There are no icons on the desktop to sort."
+
+
+def test_sort_desktop_never_claims_success_when_the_icons_did_not_move(ctx, monkeypatch):
+    from vayke.win import desktop_view
+
+    monkeypatch.setattr(files, "DESKTOP_SORTER", lambda by, d: _sorted_state(arranged=False, moved=0, method=None))
+    result = run("files.sort_desktop", {"by": "name"}, ctx)
+    assert not result.ok and result.error == desktop_view.NOT_MOVED
+    assert result.summary == ("Windows recorded the sort by name, A to Z, but none of the 12 desktop icons moved, "
+                              "so they are not sorted.")
+    assert result.data["arranged"] is False and result.data["moved"] == 0
+
+    monkeypatch.setattr(files, "DESKTOP_SORTER", lambda by, d: _sorted_state(arranged=False, moved=5, method=None))
+    result = run("files.sort_desktop", {"by": "size", "descending": True}, ctx)
+    assert not result.ok and result.error == desktop_view.NOT_IN_ORDER
+    assert result.summary == ("5 of the 12 desktop icons moved, but their places do not show the order by size, "
+                              "largest first, so they may not be sorted.")
+
+
+def test_sort_desktop_failure_is_plain(ctx, monkeypatch):
+    from vayke.win import desktop_view
+
+    def hidden(by, descending):
+        raise files.Refused(desktop_view.ICONS_HIDDEN)
+
+    monkeypatch.setattr(files, "DESKTOP_SORTER", hidden)
+    result = run("files.sort_desktop", {"by": "name"}, ctx)
+    assert not result.ok and result.error == desktop_view.ICONS_HIDDEN
+
+    def broken(by, descending):
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(files, "DESKTOP_SORTER", broken)
+    assert run("files.sort_desktop", {}, ctx).error == "Something went wrong while working with the files."
+
+
+def test_the_windows_sorter_turns_desktop_errors_into_plain_refusals(monkeypatch):
+    from vayke.win import desktop_view
+
+    def unreachable(by, descending, timeout_s=10.0):
+        raise desktop_view.DesktopViewError(desktop_view.UNREACHABLE)
+
+    monkeypatch.setattr(desktop_view, "sort_desktop", unreachable)
+    with pytest.raises(files.Refused) as caught:
+        files._sort_desktop_windows("name", False)
+    assert caught.value.message == desktop_view.UNREACHABLE
+
+
+def test_sort_desktop_is_safe_and_describes_each_choice_whole(ctx):
+    skill = REGISTRY["files.sort_desktop"]
+    assert skill.risk({"by": "name"}, ctx).level == "safe"
+    assert skill.describe({}) == "Sort the desktop icons by name."
+    assert skill.describe({"by": "name", "descending": True}) == "Sort the desktop icons by name, from Z to A."
+    assert skill.describe({"by": "date_modified", "descending": True}) == \
+        "Sort the desktop icons by date modified, newest first."
+    assert skill.describe({"by": "size"}) == "Sort the desktop icons by size, smallest first."
+    sentences = {skill.describe({"by": by, "descending": d}) for by in ("name", "date_modified", "size", "type")
+                 for d in (False, True)}
+    assert len(sentences) == 8 and all(s.startswith("Sort the desktop icons by ") and s.endswith(".")
+                                       for s in sentences)
+
+
+def test_sort_desktop_arguments_are_checked_by_the_runner(ctx, fakes):
+    from vayke.skills.runner import SkillRunner, check_args
+
+    params = REGISTRY["files.sort_desktop"].params
+    assert params["properties"]["by"]["enum"] == ["name", "date_modified", "size", "type"]
+    assert params["properties"]["by"]["default"] == "name" and params["properties"]["descending"]["default"] is False
+    assert check_args(params, {})[1] == ""
+    assert check_args(params, {"by": "date_modified", "descending": True})[1] == ""
+    assert "must be one of" in check_args(params, {"by": "alphabetical"})[1]
+    assert check_args(params, {"descending": "yes"})[1] == "args.descending must be true or false."
+    assert 'has no "path"' in check_args(params, {"path": "Desktop"})[1]
+
+    runner = SkillRunner(SimpleNamespace(skills_enabled=True, confirmations=True),
+                         registry={"files.sort_desktop": REGISTRY["files.sort_desktop"]})
+    bad = asyncio.run(runner.call("files.sort_desktop", {"by": "alphabetical"}, mode="background"))
+    assert bad["status"] == "invalid" and fakes["desktop_sorts"] == []
+    practice = asyncio.run(runner.call("files.sort_desktop", {"by": "size", "descending": True}, mode="dry-run"))
+    assert practice["status"] == "practice" and fakes["desktop_sorts"] == []
+    done = asyncio.run(runner.call("files.sort_desktop", {"by": "name"}, mode="background"))
+    assert done["status"] == "done" and done["risk"] == "safe" and fakes["desktop_sorts"] == [("name", False)]
+    assert done["summary"] == "Sorted the 12 desktop icons by name, A to Z; 9 moved."

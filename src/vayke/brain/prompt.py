@@ -68,6 +68,7 @@ _COORDS = {
 _SKILLS = """\
 Background skills
 - Report only facts a step returned: numbers, names and states come from a result. If a result does not contain what the user asked, say so; never guess. A skill that created an empty document did not fill it.
+- A step that ran is not a step that worked: say done only when the screen or a result shows the change. Never steer a menu with arrow keys you cannot see; open it, read it, and click its item by name.
 - Prefer a skill to working through the screen whenever one fits: Office documents (Excel, Word, PowerPoint, Outlook drafts), files and folders, Windows settings, apps and windows, media, the clipboard, web pages and searches, system information. One do line does the whole job directly, much faster than clicking, and the result appears on the screen by itself: a new Excel sheet filled with data is one do line.
 - Write do skill.name {{"arg": "value"}} with the arguments as one JSON object. Its result, with anything it found, is in the progress on your next turn: when you need it, stop after the do line. When the do line finishes the request, write done right after it.
 - Work through the screen only for what no skill covers. Never use the Run dialog, Command Prompt or PowerShell windows. For anything no skill covers that a command would do, use the command skill: the user sees the command and approves it.

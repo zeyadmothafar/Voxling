@@ -17,6 +17,7 @@ Rules this module keeps for all adapters:
 from __future__ import annotations
 
 import asyncio
+import sys
 import base64
 import codecs
 import ipaddress
@@ -477,12 +478,13 @@ async def close_shared_clients() -> None:
             await client.aclose()
         except Exception:
             pass
-    try:
-        from . import anthropic_provider
-
-        await anthropic_provider.close_shared_clients()
-    except Exception:
-        pass
+    # Only if Claude was used: importing its SDK just to close nothing takes seconds.
+    anthropic_provider = sys.modules.get(__package__ + ".anthropic_provider")
+    if anthropic_provider is not None:
+        try:
+            await anthropic_provider.close_shared_clients()
+        except Exception:
+            pass
 
 
 # --------------------------------------------------------------------------- messages
