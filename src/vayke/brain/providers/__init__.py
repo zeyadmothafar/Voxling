@@ -8,12 +8,13 @@ when ``make_provider`` or ``list_models`` needs them.
 from __future__ import annotations
 
 from .base import close_shared_clients
-from .catalog import CATALOG, canonical_vendor, fast_spec_for, info, split_spec
+from .catalog import CATALOG, PLANNER_SPEEDS, canonical_vendor, fast_spec_for, info, planner_profile, split_spec
 from .factory import list_models, make_provider
 from .fake import FakeProvider
 
 __all__ = [
     "CATALOG",
+    "PLANNER_SPEEDS",
     "FakeProvider",
     "canonical_vendor",
     "close_shared_clients",
@@ -21,5 +22,6 @@ __all__ = [
     "info",
     "list_models",
     "make_provider",
+    "planner_profile",
     "split_spec",
 ]

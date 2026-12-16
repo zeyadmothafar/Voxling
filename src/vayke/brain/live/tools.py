@@ -27,10 +27,12 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ...core.text import N_, clip, fmt
-from ...core.types import ActionResult, Command, CommandError, ElementTable, Frame, WindowInfo, frame_diff
+from ...core.types import ActionResult, Command, CommandError, Element, ElementTable, Frame, WindowInfo, frame_diff
 from ..executor import Executor, TurnContext
 from .base import ToolSpec
-from .resolve import CALL_STATS, CallStats, NotFound, Observation, Resolver, find_targets, prepare_line
+from .resolve import (
+    CALL_STATS, STALE_DIFF, CallStats, NotFound, Observation, Resolver, find_targets, prepare_line,
+)
 
 log = logging.getLogger("vayke.live.tools")
 
@@ -58,6 +60,18 @@ LOOK_LIMIT = 60
 SLOW_CALL_S = 8.0  # a tool call slower than this logs where its time went
 CONFIRM_GRACE_S = 2.0  # how long confirm(approved=True) waits for the user's "yes" transcript to arrive
 
+# The screen summary: the window in front and its key controls, with refs, so the model can act
+# without calling look first.
+SUMMARY_LIMIT = 25  # controls listed
+SUMMARY_RECHECK_S = 2.5  # how often a changing screen in the same window is read again (while idle)
+SUMMARY_SAME = 0.5  # control sets at least this similar (Jaccard) count as the same screen
+TABLE_MAX_AGE_S = 30.0  # an element table is reused for at most this long while the screen is still
+# Settling on Windows' own change signals (WinEvents): the first look comes this soon, and the
+# screen counts as settled after this much quiet following a burst of events.
+EVENT_FIRST_S = 0.08
+EVENT_QUIET_S = 0.12
+EVENT_POLL_S = 0.03
+
 # --------------------------------------------------------------------------- tool declarations
 
 _LINES = {"type": "array", "items": {"type": "string"}}
@@ -66,14 +80,16 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec(
         "act",
         "Do things on the PC: run command lines in order, one command per line. Targets are written "
-        '@"short description" or a ref from look or find (@e7), never coordinates. Stops at the first '
-        "line that fails. May return needs_confirmation for a risky step: ask the user, then call confirm.",
+        '@"short description" or a ref (@e7) from a [Vayke] screen note, look or find, never coordinates. '
+        "Stops at the first line that fails. When another window ends up in front, the result lists its "
+        "controls with refs. May return needs_confirmation for a risky step: ask the user, then call confirm.",
         {"type": "object", "properties": {"lines": _LINES}, "required": ["lines"]},
     ),
     ToolSpec(
         "look",
         "Read what is on the screen now as text: the app and window in front, then its controls with refs "
-        "such as e7 that act and draw accept until the screen changes. Use it to read exactly.",
+        "such as e7 that act and draw accept until the screen changes. Use it to read exactly, or when "
+        "the [Vayke] screen note does not list the control you need.",
         {"type": "object", "properties": {}},
     ),
     ToolSpec(
@@ -366,6 +382,80 @@ def screen_sentence(window: WindowInfo | None) -> str:
     return f'In front: {app}, window "{title}".' if title else f"In front: {app}."
 
 
+_FIELD_ROLES = frozenset({"field", "combobox", "document"})
+_SKIPPED_ROLES = frozenset({"text", "image", "group", "window"})
+
+
+def _rank(e: Element) -> int:
+    """Order of a control in the summary: focused, named fields, buttons, tabs, then the rest."""
+    if e.focused:
+        return 0
+    if e.role in _FIELD_ROLES:
+        return 1
+    if e.role == "button":
+        return 2
+    if e.role == "tab":
+        return 3
+    return 4
+
+
+def _visible(e: Element, frame: Frame | None) -> bool:
+    x, y, w, h = e.rect
+    return w > 0 and h > 0 and (frame is None or frame.contains_frame_point(x + w // 2, y + h // 2))
+
+
+def summary_controls(table: ElementTable | None, frame: Frame | None,
+                     limit: int = SUMMARY_LIMIT) -> tuple[list[str], int]:
+    """(element lines for the summary, how many more were left out). Password values never appear:
+    ``element_line`` writes "(password)" and no value for a secure field."""
+    if table is None:
+        return [], 0
+    picked = []
+    for i, e in enumerate(table.elements):
+        if not _visible(e, frame):
+            continue
+        if not e.focused:
+            if e.role in _SKIPPED_ROLES or not e.enabled:
+                continue
+            if not e.name and e.role not in _FIELD_ROLES:
+                continue  # nothing to call it by but its ref
+        picked.append((_rank(e), i, e))
+    picked.sort(key=lambda p: (p[0], p[1]))
+    lines = [element_line(e) for _, _, e in picked[:limit]]
+    return lines, max(0, len(picked) - limit)
+
+
+def control_keys(table: ElementTable | None) -> frozenset[tuple[str, str]]:
+    """What the window's controls are, for telling a small change from a new screen."""
+    if table is None:
+        return frozenset()
+    return frozenset((e.role, e.name) for e in table.elements if e.name and e.rect[2] > 0 and e.rect[3] > 0)
+
+
+def similar(a: frozenset, b: frozenset) -> bool:
+    if not a and not b:
+        return True
+    return len(a & b) / max(1, len(a | b)) >= SUMMARY_SAME
+
+
+def screen_summary(obs: Observation) -> str:
+    """``[Vayke] In front: excel, window "Book1". Controls: e1 field "Name Box"; ...``: sent to the model."""
+    head = "[Vayke] " + screen_sentence(obs.window)
+    if obs.window is not None and obs.window.elevated:
+        return head + " It runs as administrator, so Vayke cannot read or act inside it."
+    return head + " " + controls_text(obs)
+
+
+def controls_text(obs: Observation) -> str:
+    lines, more = summary_controls(obs.table, obs.frame)
+    if not lines:
+        return "Controls: none readable; rely on the picture, or call look."
+    text = "Controls: " + "; ".join(lines) + "."
+    if more:
+        text += f" {more} more not listed (call look for them)."
+    return text + " Use these refs directly in act (click @e7); they stay valid while this window stays."
+
+
 # --------------------------------------------------------------------------- the tools
 
 
@@ -405,6 +495,22 @@ class LiveTools:
         self.job_text = ""
         self.job_started = 0.0
         self.job_last = ""
+        # The newest element table, reused while the same window shows the same screen.
+        self._cache: Observation | None = None
+        # Screen summaries go out only through a backend that can add quiet context.
+        self.summaries = callable(getattr(d.backend, "send_context", None))
+        self._told_hwnd: int | None = None  # the window the model was last told the controls of
+        self._told_keys: frozenset = frozenset()
+        self._last_check = -1e9
+        self._queued: tuple[Observation, str, frozenset, int] | None = None  # a summary waiting for a quiet moment
+        self._forgot_at = -1e9  # when something last acted
+        self._gen = 0  # bumped whenever something acts
+        self._inflight: asyncio.Future | None = None  # the ticker's observation in progress
+        # Windows' change signals for settling (None: frames only).
+        self._changes: Any = None
+        self._changes_ready = False
+        self._own_changes = False
+        self._mark: tuple[int, int] | None = None
 
     # ------------------------------------------------------------------ dispatch
 
@@ -486,7 +592,28 @@ class LiveTools:
 
     def grab(self, window: WindowInfo | None, max_edge: int) -> Frame:
         """A frame of the display the window is on, as ``Brain._grab`` takes it."""
-        return self.h.deps.capture.grab(self._display_for(window), max_edge=max_edge, quality=self.settings.jpeg_quality)
+        return self._grab_on(self._display_for(window), max_edge)
+
+    def _grab_on(self, display: Any, max_edge: int) -> Frame:
+        return self.h.deps.capture.grab(display, max_edge=max_edge, quality=self.settings.jpeg_quality)
+
+    def _frame_like(self, display: Any, max_edge: int) -> Frame | None:
+        """A frame with the size and place the next grab of ``display`` will have and no picture, so the
+        element table can be read while the screenshot is taken. None when that is not known."""
+        if display is None:
+            return None
+        size = getattr(self.h.deps.capture, "frame_size", None)
+        try:
+            if size is not None:
+                w, h = size(display, max_edge)
+            else:
+                from ...win.capture import fit_size
+
+                w, h = fit_size(display.width, display.height, max_edge)
+            return Frame(jpeg=b"", width=int(w), height=int(h), region=tuple(display.rect),
+                         display_id=display.id)
+        except Exception:
+            return None
 
     def _grab_small(self, like: Frame) -> Frame:
         cap = self.h.deps.capture
@@ -508,21 +635,93 @@ class LiveTools:
                 stats.observe_s += time.perf_counter() - started
                 stats.observes += 1
 
-    async def _observe(self, elements: bool) -> Observation:
+    async def _observe(self, elements: bool, background: bool = False) -> Observation:
+        """The screenshot and the element table are taken side by side. The table of the last
+        observation is used again while the same window shows the same screen and nothing has
+        acted since (the executor still checks each element is current before acting on it)."""
         d = self.h.deps
         s = self.settings
+        inflight = self._inflight
+        if elements and not background and inflight is not None and not inflight.done():
+            await asyncio.wait({inflight})  # the ticker is reading the controls right now: use its read
+        gen = self._gen
         window = await asyncio.to_thread(d.shell.foreground)
-        frame = await asyncio.to_thread(self.grab, window, s.max_edge)
-        table: ElementTable | None = None
-        if elements and d.elements is not None and window is not None and not window.elevated:
+        want = elements and d.elements is not None and window is not None and not window.elevated
+        if window is not None and window.pid:
+            watcher = self.change_watcher()
+            if watcher is not None:
+                watcher.watch(window.pid)  # hooked by the time the line acts
+        display = self._display_for(window)
+        if not want:
+            frame = await asyncio.to_thread(self._grab_on, display, s.max_edge)
+            return Observation(frame=frame, table=None, window=window, t=self.h.clock())
+        assert window is not None
+        cached = self._cache
+        if cached is not None and not self._cache_usable(cached, window):
+            cached = self._cache = None
+        like = None if cached is not None else self._frame_like(display, s.max_edge)
+        if like is None:
+            frame = await asyncio.to_thread(self._grab_on, display, s.max_edge)
+            if cached is not None and self._same_screen(cached, frame):
+                return Observation(frame=frame, table=cached.table, window=window, t=self.h.clock())
+            table = await self._snapshot(frame, window)
+        else:
+            grab = asyncio.ensure_future(asyncio.to_thread(self._grab_on, display, s.max_edge))
             try:
-                table = await asyncio.wait_for(
-                    asyncio.to_thread(d.elements.snapshot, frame, window.hwnd, limit=s.element_limit), timeout=5.0
-                )
-            except Exception:
-                log.warning("element snapshot failed", exc_info=True)
-                table = None
-        return Observation(frame=frame, table=table, window=window, t=self.h.clock())
+                table = await self._snapshot(like, window)
+                frame = await grab
+            finally:
+                if not grab.done():
+                    grab.cancel()
+            if (frame.width, frame.height, tuple(frame.region)) != (like.width, like.height, tuple(like.region)):
+                table = await self._snapshot(frame, window)  # the frame came out another size: read again
+            elif table is not None:
+                table.frame_seq = frame.seq
+        obs = Observation(frame=frame, table=table, window=window, t=self.h.clock())
+        if table is not None and table.elements and gen == self._gen:  # nothing acted while it was read
+            self._cache = obs
+        return obs
+
+    async def _snapshot(self, frame: Frame, window: WindowInfo) -> ElementTable | None:
+        d = self.h.deps
+        try:
+            return await asyncio.wait_for(
+                asyncio.to_thread(d.elements.snapshot, frame, window.hwnd, limit=self.settings.element_limit),
+                timeout=5.0,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.warning("element snapshot failed", exc_info=True)
+            return None
+
+    def _cache_usable(self, cached: Observation, window: WindowInfo) -> bool:
+        cw = cached.window
+        return (cw is not None and cw.hwnd == window.hwnd and cw.rect == window.rect
+                and self.h.clock() - cached.t <= TABLE_MAX_AGE_S)
+
+    @staticmethod
+    def _same_screen(cached: Observation, frame: Frame) -> bool:
+        old = cached.frame
+        return (old is not None and (old.width, old.height, tuple(old.region)) ==
+                (frame.width, frame.height, tuple(frame.region)) and frame_diff(old, frame) < STALE_DIFF)
+
+    def forget_table(self) -> None:
+        """Something acted: the next observation reads the controls afresh."""
+        self._cache = None
+        self._gen += 1
+        self._forgot_at = self.h.clock()
+
+    async def _background_observe(self) -> Observation:
+        """An observation for the ticker. A tool call that observes meanwhile waits for it and uses its
+        table, instead of queueing a second read behind it."""
+        task = asyncio.ensure_future(self._observe(True, background=True))
+        self._inflight = task
+        try:
+            return await asyncio.shield(task)
+        finally:
+            if self._inflight is task and task.done():
+                self._inflight = None
 
     async def settle(self, like: Frame | None, *, quick: bool = False, opens: bool = False) -> None:
         """Wait for the screen to react, then to stop moving (the rule of ``Brain._settle``).
@@ -544,7 +743,76 @@ class LiveTools:
                 stats.settle_s += time.perf_counter() - started
                 stats.settles += 1
 
+    # ---- Windows' change signals
+
+    def change_watcher(self) -> Any:
+        """The WinEvent watcher, started on first use; None when settling goes by frames only.
+
+        ``LiveDeps.changes`` supplies one (False switches it off). Otherwise the process-wide one is
+        used when the element backend is the real UI Automation one, so tests with fakes never hook.
+        """
+        if self._changes_ready:
+            return self._changes
+        self._changes_ready = True
+        given = getattr(self.h.deps, "changes", None)
+        if given is False:
+            self._changes = None
+        elif given is not None:
+            self._changes = given
+        elif type(self.h.deps.elements).__module__ == "vayke.win.uia":
+            try:
+                from ...win.events import shared_watcher
+
+                self._changes = shared_watcher()
+                self._own_changes = self._changes is not None
+            except Exception:
+                log.warning("window change signals are not available", exc_info=True)
+                self._changes = None
+        return self._changes
+
+    def _arm_changes(self, obs: Observation | None, cmds: list[Command]) -> None:
+        """Mark the moment before a line acts, watching the process it acts in."""
+        self._mark = None
+        watcher = self.change_watcher()
+        if watcher is None or obs is None or obs.window is None:
+            return
+        try:
+            watcher.watch(obs.window.pid)
+            if watcher.watching == obs.window.pid:
+                self._mark = watcher.mark()
+        except Exception:
+            log.debug("arming the change watcher failed", exc_info=True)
+
     async def _settle(self, like: Frame, quick: bool, opens: bool) -> None:
+        watcher, mark = self._changes, self._mark
+        if watcher is None or mark is None or opens:
+            # An app or window that is opening is another process: its frames tell when it is there.
+            await self._settle_frames(like, quick, opens)
+            return
+        frames = asyncio.ensure_future(self._settle_frames(like, quick, opens))
+        signals = asyncio.ensure_future(self._settle_signals(watcher, mark))
+        try:
+            await asyncio.wait({frames, signals}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for t in (frames, signals):
+                if not t.done():
+                    t.cancel()
+            await asyncio.gather(frames, signals, return_exceptions=True)
+
+    async def _settle_signals(self, watcher: Any, mark: tuple[int, int]) -> None:
+        """Ends once the app has signalled a change and then been quiet for ``EVENT_QUIET_S``.
+        Never ends while it has signalled nothing: the frame check decides then."""
+        timeout = max(0.3, self.settings.settle_timeout_ms / 1000)
+        deadline = time.monotonic() + timeout
+        await self.h.sleep(EVENT_FIRST_S)
+        while time.monotonic() < deadline and not self.h.halted:
+            got = watcher.since(mark)
+            if got.count and time.monotonic() - got.last >= EVENT_QUIET_S:
+                return
+            await self.h.sleep(EVENT_POLL_S)
+        await asyncio.Event().wait()  # out of time: the frame check ends the settle at its own deadline
+
+    async def _settle_frames(self, like: Frame, quick: bool, opens: bool) -> None:
         s = self.settings
         timeout = max(0.3, s.settle_timeout_ms / 1000)
         deadline = self.h.clock() + timeout
@@ -579,7 +847,104 @@ class LiveTools:
         return screen_sentence(window)
 
     async def _outcome(self, ok: bool, results: list[str]) -> dict:
-        return {"ok": ok, "results": results, "screen": await self._screen()}
+        try:
+            window = await asyncio.to_thread(self.h.deps.shell.foreground)
+        except Exception:
+            return {"ok": ok, "results": results, "screen": "The window in front is unknown."}
+        out: dict[str, Any] = {"ok": ok, "results": results, "screen": screen_sentence(window)}
+        if (self.summaries and window is not None and not window.own and window.hwnd != self._told_hwnd
+                and not self.h.halted):
+            # Another window is in front now: its controls come with the result, so no look is needed.
+            obs = await self.observe()
+            if obs.window is not None and obs.window.hwnd == window.hwnd:
+                out["controls"] = controls_text(obs)
+                self._tell(obs)
+        return out
+
+    # ------------------------------------------------------------------ the screen summary
+
+    def _tell(self, obs: Observation) -> None:
+        """The model now knows these controls: bind their refs as look does."""
+        self.resolver.refs.name_all(obs)
+        self._told_hwnd = obs.window.hwnd if obs.window is not None else 0
+        self._told_keys = control_keys(obs.table)
+        self._queued = None
+        self._last_check = self.h.clock()
+
+    def forget_told(self) -> None:
+        """The summary did not reach the model after all: send one again when there is a chance."""
+        self._told_hwnd = None
+        self._told_keys = frozenset()
+
+    def _idle(self) -> bool:
+        return not self.lock.locked() and self.pending is None and not self.job_running
+
+    async def summary_now(self) -> str | None:
+        """Read the window in front and bind its refs; the summary text, or None (nothing to say).
+        For the start of a conversation, before anyone has spoken."""
+        if not self.summaries:
+            return None
+        try:
+            obs = await self.observe()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.warning("reading the screen for a summary failed", exc_info=True)
+            return None
+        if not self._idle() or obs.window is None or obs.window.own:
+            return None
+        self._tell(obs)
+        return screen_summary(obs)
+
+    async def watch_screen(self, changed: bool) -> None:
+        """The ticker: keep the model's picture of the window in front up to date.
+
+        A new window in front (or, while idle, a screen whose controls are mostly new) is read and
+        summarised; the summary waits for a moment when the model is not answering, because quiet
+        context still interrupts an answer in progress. A tool call started meanwhile wins: its
+        result carries the news instead.
+        """
+        if not self.summaries or not self._idle():
+            return
+        try:
+            window = await asyncio.to_thread(self.h.deps.shell.foreground)
+        except Exception:
+            return
+        if window is None or window.own:
+            return
+        now = self.h.clock()
+        queued = self._queued
+        if queued is not None and (queued[0].window is None or queued[0].window.hwnd != window.hwnd
+                                   or queued[3] != self._gen):
+            self._queued = queued = None  # it was about a window that is gone, or something acted since
+        new_window = window.hwnd != self._told_hwnd
+        acted = self._forgot_at > self._last_check  # something acted since the controls were last read
+        if queued is None and (new_window or acted or (changed and now - self._last_check >= SUMMARY_RECHECK_S)):
+            # Read now, while the model answers or the user talks: the next request's first line then
+            # finds the table ready (it is reused while the screen stays the same).
+            self._last_check = now
+            gen = self._gen
+            try:
+                obs = await self._background_observe()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.warning("reading the screen for a summary failed", exc_info=True)
+                return
+            if not self._idle() or obs.window is None or obs.window.hwnd != window.hwnd:
+                return
+            keys = control_keys(obs.table)
+            if not new_window and similar(keys, self._told_keys):
+                return
+            if gen != self._gen:
+                return  # something acted while it was read: read again on the next beat
+            self._queued = queued = (obs, screen_summary(obs), keys, gen)
+        if queued is not None and self.h.context_ok():
+            obs, text = queued[0], queued[1]
+            self._tell(obs)
+            n = len(summary_controls(obs.table, obs.frame)[0])
+            log.info("screen summary sent (%d controls)", n)
+            self.h.send_context(text)
 
     # ------------------------------------------------------------------ act / draw
 
@@ -651,7 +1016,10 @@ class LiveTools:
         self._cur_label = label
         self.h.set_acting(_ing(label))
         self._line_vias = []
+        self._arm_changes(obs, cmds)
         for k, cmd in enumerate(cmds):
+            if cmd.acts and self.settings.mode in ("background", "drive"):
+                self.forget_table()  # whatever it does, the controls are read afresh afterwards
             res, pc = await self._exec(cmd, obs)
             if pc is not None:
                 _kind("needs_confirmation")
@@ -819,6 +1187,8 @@ class LiveTools:
         if pc.ctx is not None and self.settings.drive_fallback != "never":
             pc.ctx.drive_ok = True  # the user said yes to this one step, mouse included
         self.cur_ctx = pc.ctx
+        self.forget_table()
+        self._arm_changes(pc.obs, [])
         self._release(pc, True)
         assert pc.run is not None and pc.ctx is not None and pc.obs is not None
         res = await pc.run
@@ -910,6 +1280,17 @@ class LiveTools:
     async def shutdown(self) -> None:
         """The conversation ends: drop the waiting step, stop the job, cancel continuations."""
         self.halt()
+        self._cache = None
+        inflight, self._inflight = self._inflight, None
+        if inflight is not None and not inflight.done():
+            inflight.cancel()
+            await asyncio.gather(inflight, return_exceptions=True)
+        if self._own_changes and self._changes is not None:
+            try:
+                await asyncio.to_thread(self._changes.stop)  # no hooks stay behind between conversations
+            except Exception:
+                log.debug("stopping the change watcher failed", exc_info=True)
+            self._changes, self._changes_ready, self._own_changes = None, False, False
         tasks = [t for t in list(self._continuations) if not t.done()]
         if self.job_running and self.job is not None:
             tasks.append(self.job)
@@ -968,7 +1349,7 @@ class LiveTools:
     async def look(self, args: dict) -> dict:
         self.h.set_acting(N_("Reading the screen"))
         obs = await self.observe()
-        self.resolver.refs.name_all(obs)
+        self._tell(obs)
         lines: list[str] = []
         more = False
         frame = obs.frame

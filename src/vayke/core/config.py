@@ -73,6 +73,11 @@ class Settings:
     decider_model: str = ""  # "" = the chosen backend's default model
     cloudflare_account_id: str = ""  # for decider "cloudflare" (the API token is in Credential Manager)
     effort: str = "low"  # planner reasoning effort where the model supports it
+    # How the planner trades speed for care (vayke.brain.providers.planner_profile):
+    # "fast" = the vendor's fast model (it hands over to the main model at the first sign of trouble),
+    # "balanced" = the main model at ``effort``, "careful" = the main model thinking harder.
+    # With "balanced", a short one-step request still starts on the fast model.
+    planner_speed: str = "balanced"
     base_urls: dict[str, str] = field(default_factory=dict)  # vendor -> base URL override
     max_turns: int = 15
     max_seconds: int = 240

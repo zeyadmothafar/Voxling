@@ -202,6 +202,11 @@ class ScreenCapture:
 
     # ---- frames
 
+    def frame_size(self, display: Display, max_edge: int = 1280) -> tuple[int, int]:
+        """The width and height ``grab(display, max_edge=...)`` will give, without capturing anything
+        (so the element table can be read for that frame while the screenshot is taken)."""
+        return fit_size(display.width, display.height, max_edge)
+
     def grab(self, display: Display | None = None, *, max_edge: int = 1280, quality: int = 70) -> Frame:
         """Capture one display (``None`` = the one under the pointer) as a JPEG frame."""
         _api()

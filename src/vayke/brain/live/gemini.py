@@ -340,7 +340,7 @@ class _Out:
     __slots__ = ("kind", "text", "size")
 
     def __init__(self, kind: str, text: str, size: int = 0) -> None:
-        self.kind = kind  # audio | audio_end | frame | text | tool
+        self.kind = kind  # audio | audio_end | frame | text | context | tool
         self.text = text
         self.size = size
 
@@ -488,6 +488,22 @@ class GeminiLiveBackend:
         if not text or self._state == "closed" or self._closing:
             return
         self._out.append(_Out("text", _dumps({"realtimeInput": {"text": text}})))
+        self._kick()
+
+    async def send_context(self, text: str) -> None:
+        """Add text to the conversation without starting a turn.
+
+        Google's session guide: "To append background context without modifying the preamble or
+        triggering a turn, call send_client_content with turn_complete=False". A ``clientContent``
+        message interrupts a generation in progress, so callers send it only while the model is
+        not answering. Only the newest waiting context goes out; it waits through a reconnect.
+        """
+        if not text or self._state == "closed" or self._closing:
+            return
+        for old in [m for m in self._out if m.kind == "context"]:
+            self._out.remove(old)  # a newer summary replaces one still waiting
+        message = {"clientContent": {"turns": [{"role": "user", "parts": [{"text": text}]}], "turnComplete": False}}
+        self._out.append(_Out("context", _dumps(message)))
         self._kick()
 
     async def send_tool_result(self, call_id: str, name: str, result: dict[str, Any], *, quiet: bool = False) -> None:
@@ -699,15 +715,15 @@ class GeminiLiveBackend:
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
-                    if item.kind in ("text", "tool"):
+                    if item.kind in ("text", "tool", "context"):
                         self._out.appendleft(item)  # goes out after the reconnect
                     log.info("gemini live send failed (%s)", type(exc).__name__)
                     break  # the reader sees the close and reconnects
                 self._last_sent = self._clock()
 
     def _drop_media(self) -> None:
-        """Audio and frames are stale after a disconnect; typed text and tool results wait."""
-        keep = [m for m in self._out if m.kind in ("text", "tool")]
+        """Audio and frames are stale after a disconnect; typed text, context and tool results wait."""
+        keep = [m for m in self._out if m.kind in ("text", "tool", "context")]
         self._out.clear()
         self._out.extend(keep)
         self._audio_pending = 0

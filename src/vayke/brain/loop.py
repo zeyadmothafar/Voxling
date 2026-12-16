@@ -7,15 +7,30 @@ Why it is shaped this way
 - Each turn is rebuilt from scratch with only the newest screenshot and
   element list, so the model never acts on a stale picture and the prompt
   stays small.
-- A pointer command that follows something which changed the screen is
-  skipped and re-planned instead of being fired at old coordinates.
+- A command that follows something which changed the screen (or may have: a
+  window, menu or dialog opening) is skipped and re-planned instead of being
+  fired at old coordinates or into a window that is not there yet.
 - ``done`` is checked against a fresh screenshot before it is believed. When the
   check disagrees a second time, the task ends as not finished, never as success.
+
+Where the time goes, and what keeps it short
+- The planner model's reply is most of a turn. ``settings.planner_speed`` picks
+  the model and how hard it thinks (``providers.planner_profile``); "fast" (and a
+  short one-step request under "balanced") starts on the vendor's fast model and
+  moves to the main model for the rest of the job at the first sign of trouble.
+- Fewer turns: the planner may batch every step that opens nothing and may write
+  ``done`` right after the steps that finish the job (the screen check still runs).
+  After ``open`` the settle waits for the new window instead of declaring a still
+  screen settled before the app has appeared, which used to cost a whole turn.
+- The next observation (screenshot and element list) is read while the settle
+  confirms the screen is still, and an unchanged screen is not read again.
+- One INFO line per turn says where its time went (never any screen text).
 """
 from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -25,6 +40,7 @@ from ..core.types import (
     ChatMessage,
     Command,
     CommandError,
+    Element,
     ElementTable,
     Frame,
     Provider,
@@ -40,11 +56,22 @@ from .prompt import Step, Turn, parse_verdict, system_prompt, user_message, veri
 
 log = logging.getLogger("vayke.brain")
 
-MAX_COMMANDS_PER_TURN = 10
+MAX_COMMANDS_PER_TURN = 16  # a whole form (fields, a checkbox, the button) fits in one reply
 MAX_CHECKS = 2  # a done the screen check disputes twice is reported as not finished
 STALE_DIFF = 2.5  # thumbnail mean-abs-diff above which "the screen changed"
-SLOW_TURN_S = 8.0  # a planner turn slower than this logs where its time went
+STILL_DIFF = 0.4  # below this two samples count as the same still screen
+SLOW_TURN_S = 8.0  # a planner turn slower than this is marked slow in its log line
 SCREEN_CHANGERS = frozenset({"click", "double", "drag", "open", "press"})
+OPEN_WAIT_S = 2.5  # how long `open` may take to show its window
+OPENER_WAIT_S = 0.5  # how long a click or key that may open a menu or dialog may take to show it
+# Steps that can fail because of what the model wrote: on the fast model, the main model takes over.
+MODEL_ERRORS = frozenset({"bad_command", "no_element", "stale_element", "element_disabled", "no_target", "failed"})
+# Key combinations that edit or move within the same window; any other ctrl/alt/win combination may
+# open something (ctrl+s, ctrl+o, ctrl+p, alt+f4, win+e ...).
+_EDIT_KEYS = frozenset({"a", "c", "x", "v", "z", "y", "b", "i", "u", "home", "end", "left", "right", "up", "down",
+                        "backspace", "delete", "pageup", "pagedown"})  # not enter: ctrl+enter often sends
+_OPENER_ROLES_NOT = frozenset({"field", "document", "checkbox", "radio", "cell", "row", "text", "slider", "image"})
+_SEQUENCE_WORDS = re.compile(r"\b(then|after that|afterwards|next|also|finally|and save|and send|and close)\b")
 
 
 @dataclass
@@ -87,8 +114,72 @@ class _TurnStats:
     """Where one planner turn's time went, for the log (never any screen content or text)."""
 
     exec_s: float = 0.0
+    first_line_s: float | None = None  # from the request to the first complete command line
     failed: str = ""  # the error code of the first step that failed
+    errors: list[str] = field(default_factory=list)  # every failed step's error code
     vias: list[str] = field(default_factory=list)  # how each command that ran was done
+    acted: int = 0  # acting commands that ran
+    opened: bool = False  # an `open` ran (the settle then waits for its window)
+    produced: int = 0  # lines seen so far (a provider error after any of them is never retried)
+    skipped: int = 0
+
+
+@dataclass
+class _Obs:
+    frame: Frame
+    table: ElementTable | None
+    window: WindowInfo | None
+    how: str = "read"  # read | early (read while the settle finished) | same (screen unchanged, reused)
+
+
+@dataclass
+class _Planner:
+    """The model the planner is using now, and how it got there."""
+
+    spec: str
+    effort: str
+    provider: Provider
+    speed: str  # fast | balanced | careful
+    main_spec: str  # the user's main model: where "fast" hands over to
+    main_effort: str
+    handed_over: bool = False  # the fast model handed over to the main model
+    limited: bool = False  # the main model refused (rate limit, service trouble): stay on the fast model
+    rescued: bool = False  # a refused turn already moved to the other model once in this job
+
+
+def simple_request(request: str) -> bool:
+    """A short request with one step or two (type a name and press Search; open Notepad). The fast
+    model starts these even under "balanced"; anything longer goes to the main model."""
+    text = " ".join((request or "").split()).lower()
+    if not text or len(text) > 120 or "\n" in (request or "").strip():
+        return False
+    if _SEQUENCE_WORDS.search(text):
+        return False
+    sentences = [p for p in re.split(r"[.!?;]+\s*", text) if p.strip()]
+    return len(sentences) <= 1 and text.count(",") <= 1 and text.count(" and ") <= 1
+
+
+def _opens_something(cmd: Command, element: Element | None) -> float:
+    """How long to wait for what this command may open (0: it opens nothing)."""
+    if cmd.verb == "open":
+        return OPEN_WAIT_S
+    if cmd.verb in ("click", "double"):
+        if cmd.button == "right" or cmd.verb == "double" or cmd.count >= 2:
+            return OPENER_WAIT_S
+        if element is not None and element.role in _OPENER_ROLES_NOT:
+            return 0.0
+        return OPENER_WAIT_S  # a button, menu, link, tab, or something not in the list
+    if cmd.verb == "press":
+        keys = set(cmd.keys or ())
+        mods = keys & {"ctrl", "alt", "win"}
+        rest = keys - {"ctrl", "alt", "win", "shift"}
+        if keys in ({"enter"}, {"escape"}):
+            return OPENER_WAIT_S
+        if mods == {"ctrl"} and rest and rest <= _EDIT_KEYS:
+            return 0.0
+        if mods:
+            return OPENER_WAIT_S
+    return 0.0
 
 
 class Brain:
@@ -117,8 +208,12 @@ class Brain:
         lines: list[str] | None = None,
         earlier: list[tuple[str, str]] | None = None,
         provider_spec: str | None = None,
+        speed: str | None = None,
     ) -> Outcome:
-        """Run one task to the end. ``lines`` are instant commands (no model)."""
+        """Run one task to the end. ``lines`` are instant commands (no model).
+
+        ``speed`` ("fast", "balanced", "careful") overrides ``settings.planner_speed`` for this task.
+        """
         s = self.d.settings
         self._stop = asyncio.Event()
         self._task_seq += 1
@@ -160,7 +255,7 @@ class Brain:
                 outcome = await self._run_instant(lines, ctx, steps, executor, publish, runlog)
             else:
                 outcome = await self._run_planned(
-                    request, mode, spec, earlier or [], ctx, steps, executor, publish, runlog
+                    request, mode, spec, earlier or [], ctx, steps, executor, publish, runlog, speed
                 )
         except asyncio.CancelledError:
             outcome = Outcome("stopped", N_("Stopped."))
@@ -236,16 +331,89 @@ class Brain:
                 return Outcome("failed", res.detail or N_("That did not work."))
         return Outcome("done", steps[-1].text if steps else N_("Done."))
 
+    # ------------------------------------------------------------------ choosing the model
+
+    def _speed_for(self, request: str, speed: str | None) -> str:
+        from .providers.catalog import PLANNER_SPEEDS
+
+        if speed in PLANNER_SPEEDS:
+            return speed  # type: ignore[return-value]
+        chosen = getattr(self.d.settings, "planner_speed", "balanced")
+        if chosen not in PLANNER_SPEEDS:
+            chosen = "balanced"
+        if chosen == "balanced" and simple_request(request):
+            return "fast"  # it hands over to the main model at the first sign of trouble
+        return chosen
+
+    def _new_planner(self, spec: str, speed: str) -> _Planner:
+        from .providers.catalog import planner_profile
+
+        s = self.d.settings
+        main_spec, main_effort = planner_profile(spec, s, "careful" if speed == "careful" else "balanced")
+        use_spec, effort = planner_profile(spec, s, speed, fast_spec=self.d.fast_spec)
+        provider = self.d.make_provider(use_spec)  # raises ProviderError with a hint
+        if use_spec == main_spec:
+            speed = "careful" if speed == "careful" else "balanced"
+        return _Planner(use_spec, effort, provider, speed, main_spec, main_effort)
+
+    async def _switch(self, planner: _Planner, spec: str, effort: str) -> None:
+        provider = self.d.make_provider(spec)
+        old, planner.provider = planner.provider, provider
+        planner.spec, planner.effort = spec, effort
+        try:
+            await old.aclose()
+        except Exception:
+            pass
+
+    async def _hand_over(self, planner: _Planner, why: str) -> None:
+        """The fast model got something wrong: the main model plans the rest of this job."""
+        if planner.speed != "fast" or planner.handed_over or planner.limited or planner.spec == planner.main_spec:
+            return
+        try:
+            await self._switch(planner, planner.main_spec, planner.main_effort)
+        except ProviderError:
+            log.warning("planner: the main model is not usable; staying on the fast model")
+            return
+        planner.handed_over = True
+        log.info("planner: the main model takes over (%s)", why)
+
+    async def _on_service_error(self, planner: _Planner, exc: ProviderError) -> bool:
+        """The planner model refused before writing anything: rate limited (HTTP 429) or the service in
+        trouble (5xx), after the adapter's own retry. Carry on with the other model of the same service
+        (each has its own quota): the fast one for the main one, or the other way round. Once per job.
+        True when the turn can be tried again."""
+        from .providers.catalog import planner_profile
+
+        status = exc.status or 0
+        if planner.rescued or not (status == 429 or status >= 500):
+            return False
+        if planner.spec == planner.main_spec:
+            spec, effort = planner_profile(planner.main_spec, self.d.settings, "fast", fast_spec=self.d.fast_spec)
+        else:
+            spec, effort = planner.main_spec, planner.main_effort
+        if spec == planner.spec:
+            return False
+        try:
+            await self._switch(planner, spec, effort)
+        except ProviderError:
+            return False
+        planner.rescued = True
+        planner.limited = spec != planner.main_spec  # never hand back to the model that refused
+        planner.handed_over = spec == planner.main_spec
+        log.info("planner: %s answered HTTP %d; %s carries on", "the main model" if planner.limited else
+                 "the fast model", status, "the fast model" if planner.limited else "the main model")
+        return True
+
     # ------------------------------------------------------------------ planned task
 
-    async def _run_planned(self, request, mode, spec, earlier, ctx, steps, executor, publish, runlog) -> Outcome:
+    async def _run_planned(self, request, mode, spec, earlier, ctx, steps, executor, publish, runlog,
+                           speed=None) -> Outcome:
         from ..core.commands import GRAMMAR_HELP
 
         s = self.d.settings
         ev = self.d.events
-        provider = self.d.make_provider(spec)  # raises ProviderError with a hint
+        planner = self._new_planner(spec, self._speed_for(request, speed))
         usage = Usage()
-        system = ChatMessage(role="system", text=system_prompt(mode, provider.coordinate_space, GRAMMAR_HELP))
         notes: list[str] = []
         t0 = time.monotonic()
         max_turns = min(s.max_turns, 4) if mode == "dry-run" else s.max_turns
@@ -255,6 +423,10 @@ class Brain:
         last_signature: tuple[str, ...] | None = None
         checks = 0
         said = False
+        early: _Obs | None = None  # the next observation, read while the last settle finished
+        last: _Obs | None = None
+        acted_total = 0  # acting commands that ran in this job
+        acted_at_last = -1  # acted_total when ``last`` was read
         try:
             while True:
                 if self._stop.is_set():
@@ -266,9 +438,17 @@ class Brain:
                 turn_i += 1
                 ev.state("thinking", N_("Looking at the screen") if turn_i == 1 else N_("Thinking"))
                 turn_started = time.perf_counter()
-                frame, table, window = await self._observe()
+                obs = early
+                early = None
+                if obs is None and last is not None and acted_total == acted_at_last:
+                    obs = await self._unchanged(last)  # nothing acted since: the same screen needs no new read
+                if obs is None:
+                    frame, table, window = await self._observe()
+                    obs = _Obs(frame, table, window)
+                frame, table, window = obs.frame, obs.table, obs.window
+                last, acted_at_last = obs, acted_total
                 observe_s = time.perf_counter() - turn_started
-                if s.keep_screenshots and runlog.enabled:
+                if s.keep_screenshots and runlog.enabled and obs.how != "same":
                     await self._keep_screenshot(runlog, frame, table, window)
                 if ctx.window is not None and window is not None and window.hwnd != ctx.window.hwnd:
                     ctx.recent_text = ""  # typed text belongs to the window it was typed in
@@ -280,27 +460,40 @@ class Brain:
                             f"The controls of this window could not be read ({why[:160]}) "
                             "Work from the screenshot and use coordinates."
                         )
-                turn = Turn(
-                    request=request, frame=frame, table=table, window=window, steps=steps,
-                    notes=notes, earlier=earlier, coordinate_space=provider.coordinate_space,
-                )
-                messages = [system, user_message(turn)]
-                notes = []
+                turn_notes, notes = notes, []
                 acted_before = ctx.acted
                 n_before = len(steps)
                 tstats = _TurnStats()
                 self._turn_stats = tstats
                 streamed = time.perf_counter()
-                result = await self._run_turn(provider, messages, ctx, steps, executor, publish, runlog)
+                while True:
+                    provider = planner.provider
+                    system = ChatMessage(role="system",
+                                         text=system_prompt(mode, provider.coordinate_space, GRAMMAR_HELP))
+                    turn = Turn(
+                        request=request, frame=frame, table=table, window=window, steps=steps,
+                        notes=turn_notes, earlier=earlier, coordinate_space=provider.coordinate_space,
+                    )
+                    try:
+                        result = await self._run_turn(provider, [system, user_message(turn)], ctx, steps,
+                                                      executor, publish, runlog, planner.effort)
+                    except ProviderError as exc:
+                        if tstats.produced == 0 and await self._on_service_error(planner, exc):
+                            continue
+                        raise
+                    break
                 stream_s = time.perf_counter() - streamed
                 usage.add(provider.last_usage)
-                self._log_turn(turn_i, result, tstats, observe_s, stream_s, time.perf_counter() - turn_started)
+                acted_total += tstats.acted
                 said = said or any(st.raw.startswith("say ") for st in steps[n_before:])
                 runlog.event("turn", n=turn_i, result=result.kind, ran=result.ran)
+                timing = {"observe": observe_s, "how": obs.how, "reply": stream_s, "settle": 0.0, "check": 0.0}
 
                 if result.kind == "stopped" or self._stop.is_set():
+                    self._log_turn(turn_i, result, tstats, timing, planner, turn_started)
                     return Outcome("stopped", N_("Stopped."), usage=usage)
                 if result.kind == "ask":
+                    self._log_turn(turn_i, result, tstats, timing, planner, turn_started)
                     ev.say(result.text)
                     return Outcome("waiting", question=result.text, usage=usage)
                 if result.kind == "done":
@@ -310,8 +503,15 @@ class Brain:
                         # while the latest check says the task is not finished.
                         checks += 1
                         ev.state("thinking", N_("Checking the result"))
-                        await self._settle(frame)
-                        ok, reason = await self._verify(request, result.text, steps, spec, usage)
+                        checked = time.perf_counter()
+                        if tstats.acted:  # the steps before done must show first
+                            early = await self._settle(frame, opened=tstats.opened, prefetch=True)
+                        timing["settle"] = time.perf_counter() - checked
+                        ok, reason = await self._verify(request, result.text, steps, spec, usage,
+                                                        frame=early.frame if early is not None else None)
+                        timing["check"] = time.perf_counter() - checked - timing["settle"]
+                        self._log_turn(turn_i, result, tstats, timing, planner, turn_started,
+                                       verdict="yes" if ok else "no")
                         if not ok:
                             left = (reason or "the screen does not show the result yet").rstrip(".")
                             if checks >= MAX_CHECKS:
@@ -319,22 +519,30 @@ class Brain:
                                                              reason=left), usage=usage)
                             notes.append(
                                 "You wrote done, but a check of the screen says the task is not complete: "
-                                f"{left}. Continue the task, then write done when the screen shows it finished."
+                                f"{left}. Continue the task, and write done only when the new screenshot shows "
+                                "it finished."
                             )
+                            await self._hand_over(planner, "done disputed")
                             continue
+                    else:
+                        self._log_turn(turn_i, result, tstats, timing, planner, turn_started)
+                    early = None
                     if not said and result.text:
                         ev.say(result.text)
                     return Outcome("done", result.text or N_("Done."), usage=usage)
 
                 # ---- the turn ended without done: prepare the next one
                 if result.produced == 0:
+                    self._log_turn(turn_i, result, tstats, timing, planner, turn_started)
                     empty_turns += 1
                     if empty_turns >= 2:
                         return Outcome("failed", N_("I did not get any steps I could carry out."), usage=usage)
                     notes.append("Your last reply contained no commands. Reply with command lines only.")
+                    await self._hand_over(planner, "empty reply")
                     continue
                 empty_turns = 0
                 if mode == "dry-run":
+                    self._log_turn(turn_i, result, tstats, timing, planner, turn_started)
                     notes.append(
                         "This is a dry run, so the screen will not change. Continue the plan from where "
                         "you stopped as if each step worked, then write done."
@@ -343,8 +551,12 @@ class Brain:
                 if ctx.acted and (ctx.acted != acted_before or result.ran):
                     settled = time.perf_counter()
                     quick = bool(tstats.vias) and all(v.startswith("uia-") for v in tstats.vias)
-                    await self._settle(frame, quick=quick)
-                    log.info("planner turn %d: settled in %.2f s", turn_i, time.perf_counter() - settled)
+                    early = await self._settle(frame, quick=quick, opened=tstats.opened, prefetch=True)
+                    timing["settle"] = time.perf_counter() - settled
+                self._log_turn(turn_i, result, tstats, timing, planner, turn_started)
+                mistakes = [e for e in tstats.errors if e in MODEL_ERRORS]
+                if mistakes:
+                    await self._hand_over(planner, f"a step failed: {mistakes[0]}")
                 if result.signature and result.signature == last_signature:
                     fresh = await asyncio.to_thread(self._grab_small, frame)
                     if frame_diff(frame, fresh) < 1.0:
@@ -355,16 +567,18 @@ class Brain:
                             "Your last commands were the same as the time before and the screen did not "
                             "change. Try a different approach."
                         )
+                        await self._hand_over(planner, "repeated itself")
                 else:
                     repeats = 0
                 last_signature = result.signature
         finally:
             try:
-                await provider.aclose()
+                await planner.provider.aclose()
             except Exception:
                 pass
 
-    async def _run_turn(self, provider, messages, ctx, steps, executor, publish, runlog) -> _TurnResult:
+    async def _run_turn(self, provider, messages, ctx, steps, executor, publish, runlog,
+                        effort: str | None = None) -> _TurnResult:
         from ..core.commands import LineBuffer, describe, format_command, is_noise, parse_line, to_frame_px
 
         s = self.d.settings
@@ -375,20 +589,39 @@ class Brain:
         produced = 0
         signature: list[str] = []
         screen_may_have_changed = False
+        wait_for: float = 0.0  # the last step may have opened something: wait for it before the next one
+        before_opener: Frame | None = None  # the screen just before that step
+        ts = getattr(self, "_turn_stats", None)
+        asked = time.perf_counter()
+
+        def skip(step: Step) -> _TurnResult:
+            step.state = "skipped"
+            step.detail = "the screen changed first; decide again from the new screenshot"
+            steps.append(step)
+            if ts is not None:
+                ts.skipped += 1
+            publish()
+            return _TurnResult("continue", ran=ran, produced=produced, signature=tuple(signature))
 
         async def handle(line: str) -> _TurnResult | None:
-            nonlocal ran, produced, screen_may_have_changed
+            nonlocal ran, produced, screen_may_have_changed, wait_for, before_opener
             if is_noise(line):
                 return None
+            if ts is not None and ts.first_line_s is None:
+                ts.first_line_s = time.perf_counter() - asked
             try:
                 cmd: Command = to_frame_px(parse_line(line), provider.coordinate_space, frame.width, frame.height)
             except CommandError as exc:
                 produced += 1
+                if ts is not None:
+                    ts.produced, ts.errors = produced, ts.errors + ["bad_command"]
                 steps.append(Step(text=line.strip()[:80], raw=line.strip()[:200], state="failed",
                                   error="bad_command", detail=str(exc)))
                 publish()
                 return _TurnResult("continue", ran=ran, produced=produced, signature=tuple(signature))
             produced += 1
+            if ts is not None:
+                ts.produced = produced
             if cmd.verb == "done":
                 return _TurnResult("done", cmd.text, ran=ran, produced=produced, signature=tuple(signature))
             if cmd.verb == "ask":
@@ -410,30 +643,42 @@ class Brain:
                 raw, text = format_command(cmd), describe(cmd, element)
             step = Step(text=text, raw=raw, state="running")
 
+            live = ctx.mode in ("background", "drive")
+            if cmd.acts and live and wait_for > 0:
+                # The last step may have opened a window, menu or dialog that the model has not seen:
+                # wait a moment for it, and if it came, plan the rest from a new screenshot.
+                if await self._changed_since(before_opener or frame, ctx.window, wait_for):
+                    return skip(step)
+                wait_for, before_opener = 0.0, None
             # Old coordinates after the screen changed: do not fire, re-plan.
             pointed = cmd.has_point or cmd.n is not None
-            if screen_may_have_changed and pointed and cmd.acts and ctx.mode in ("background", "drive"):
+            if screen_may_have_changed and pointed and cmd.acts and live:
                 fresh = await asyncio.to_thread(self._grab_small, frame)
                 if frame_diff(frame, fresh) > STALE_DIFF:
-                    step.state = "skipped"
-                    step.detail = "the screen changed first; decide again from the new screenshot"
-                    steps.append(step)
-                    publish()
-                    return _TurnResult("continue", ran=ran, produced=produced, signature=tuple(signature))
+                    return skip(step)
 
+            opens = _opens_something(cmd, element) if cmd.acts and live else 0.0
+            if opens:
+                try:  # what it may open is told apart from what earlier steps of this reply changed
+                    before_opener = await asyncio.to_thread(self._grab_small, frame)
+                except Exception:
+                    before_opener = None
             steps.append(step)
             publish()
             if cmd.acts:
                 ev.state("working", step.text)
             ran_at = time.perf_counter()
             res = await executor.run(cmd, ctx)
-            ts = getattr(self, "_turn_stats", None)
             if ts is not None:
                 ts.exec_s += time.perf_counter() - ran_at
                 if res.ok:
                     ts.vias.append(res.via or "")
-                elif not ts.failed:
-                    ts.failed = res.error or "failed"
+                    if cmd.acts:
+                        ts.acted += 1
+                        ts.opened = ts.opened or cmd.verb == "open"
+                else:
+                    ts.failed = ts.failed or res.error or "failed"
+                    ts.errors.append(res.error or "failed")
             if cmd.verb == "type" and ctx.secure_target and not secure:
                 # a plain `type` that landed in a focused password field: never keep what was typed
                 raw = 'type "(hidden)"' if cmd.n is None else f'type #{cmd.n} "(hidden)"'
@@ -450,13 +695,14 @@ class Brain:
             ran += 1
             if cmd.verb in SCREEN_CHANGERS:
                 screen_may_have_changed = True
-            if cmd.acts and ctx.mode in ("background", "drive"):
+            if cmd.acts and live:
+                wait_for = opens
                 await asyncio.sleep(0.06)  # let the app take the input before the next line
             if ran >= MAX_COMMANDS_PER_TURN:
                 return _TurnResult("continue", ran=ran, produced=produced, signature=tuple(signature))
             return None
 
-        stream = provider.stream(messages, max_tokens=s.max_tokens, effort=s.effort)
+        stream = provider.stream(messages, max_tokens=s.max_tokens, effort=effort or s.effort)
         try:
             async for delta in stream:
                 if self._stop.is_set():
@@ -481,15 +727,18 @@ class Brain:
         return _TurnResult("continue", ran=ran, produced=produced, signature=tuple(signature))
 
     @staticmethod
-    def _log_turn(n: int, result: _TurnResult, ts: _TurnStats, observe_s: float, stream_s: float,
-                  took: float) -> None:
-        """One line per turn: counts, timings and an error code. Never the commands' text."""
+    def _log_turn(n: int, result: _TurnResult, ts: _TurnStats, timing: dict, planner: _Planner,
+                  started: float, verdict: str = "") -> None:
+        """One line per turn: counts, timings, the model and an error code. Never the commands' text."""
+        took = time.perf_counter() - started
         outcome = f"failed ({ts.failed})" if ts.failed else "ok"
-        log.info("planner turn %d: %d commands (%d ran), %.2f s, %s, ends with %s", n, result.produced, result.ran,
-                 took, outcome, result.kind)
-        if took > SLOW_TURN_S:
-            log.warning("slow planner turn %d: %.2f s (observe %.2f s, model and steps %.2f s, of which steps "
-                        "%.2f s)", n, took, observe_s, stream_s, ts.exec_s)
+        first = f"{ts.first_line_s:.2f} s" if ts.first_line_s is not None else "none"
+        extra = f", check {timing['check']:.2f} s ({verdict})" if verdict else ""
+        log.info("planner turn %d: %d commands (%d ran), %.2f s%s, %s, ends with %s; observe %.2f s (%s), "
+                 "first line %s, reply %.2f s, steps %.2f s, settle %.2f s%s, %d skipped; %s at %s effort",
+                 n, result.produced, result.ran, took, " (slow)" if took > SLOW_TURN_S else "", outcome,
+                 result.kind, timing["observe"], timing["how"], first, timing["reply"] - ts.exec_s, ts.exec_s,
+                 timing["settle"], extra, ts.skipped, planner.spec.partition(":")[2] or planner.spec, planner.effort)
 
     # ------------------------------------------------------------------ looking at the screen
 
@@ -532,6 +781,39 @@ class Brain:
                 table = None
         return frame, table, window
 
+    async def _unchanged(self, last: _Obs) -> _Obs | None:
+        """``last`` again when the same window is in front and the screen has not moved since."""
+        try:
+            window = await asyncio.to_thread(self.d.shell.foreground)
+            if window is None or last.window is None or window.hwnd != last.window.hwnd or window.title != last.window.title:
+                return None
+            fresh = await asyncio.to_thread(self._grab_small, last.frame)
+        except Exception:
+            return None
+        if frame_diff(last.frame, fresh) >= 1.0:
+            return None
+        return _Obs(last.frame, last.table, window, "same")
+
+    async def _changed_since(self, like: Frame, window: WindowInfo | None, limit_s: float) -> bool:
+        """Wait up to ``limit_s`` for the screen to change from ``like`` or another window to come to
+        the front. True as soon as either happens."""
+        deadline = time.monotonic() + limit_s
+        hwnd = window.hwnd if window is not None else None
+        while not self._stop.is_set():
+            try:
+                fg = await asyncio.to_thread(self.d.shell.foreground)
+                if hwnd is not None and fg is not None and fg.hwnd != hwnd:
+                    return True
+                fresh = await asyncio.to_thread(self._grab_small, like)
+                if frame_diff(like, fresh) > STALE_DIFF:
+                    return True
+            except Exception:
+                return True  # cannot tell: re-plan rather than act blind
+            if time.monotonic() >= deadline:
+                return False
+            await asyncio.sleep(0.08)
+        return True
+
     async def _keep_screenshot(self, runlog: RunLog, frame: Frame, table: ElementTable | None,
                                window: WindowInfo | None) -> None:
         """Save a small copy of the frame with the run (Settings > Privacy), never while a password field has focus."""
@@ -549,39 +831,78 @@ class Brain:
                 return
         await asyncio.to_thread(runlog.screenshot, frame.jpeg)
 
-    async def _settle(self, like: Frame, *, quick: bool = False) -> None:
+    async def _settle(self, like: Frame, *, quick: bool = False, opened: bool = False,
+                      prefetch: bool = False) -> _Obs | None:
         """Wait for the screen to react to what we did, then to stop moving.
 
         ``quick``: every step was a UI Automation action in the background, where nothing animates, so
-        one still sample is enough. The next turn observes the screen afresh either way.
+        one still sample is enough. ``opened``: an ``open`` ran, so first wait (up to OPEN_WAIT_S) for
+        its window to come to the front or the screen to change: a new app takes a moment to appear,
+        and a still screen before that is not "settled".
+
+        ``prefetch``: once the screen looks still, read the next observation (screenshot and element
+        list) while the last still sample is confirmed. Returned when the screen did not move while it
+        was read (so it is what a fresh read would give); otherwise None and the caller reads afresh.
         """
         s = self.d.settings
         deadline = time.monotonic() + max(0.3, s.settle_timeout_ms / 1000)
         need = 1 if quick else 2
-        await asyncio.sleep(0.22)
+        early: asyncio.Task | None = None
+        at_start: Frame | None = None
         try:
+            if opened:
+                start = await asyncio.to_thread(self.d.shell.foreground)
+                await self._changed_since(like, start, OPEN_WAIT_S)
+                deadline = time.monotonic() + max(0.3, s.settle_timeout_ms / 1000)
+            await asyncio.sleep(0.22)
             prev = await asyncio.to_thread(self._grab_small, like)
             stable = 0
             while time.monotonic() < deadline and not self._stop.is_set():
                 await asyncio.sleep(0.11)
                 cur = await asyncio.to_thread(self._grab_small, like)
-                if frame_diff(prev, cur) < 0.4:
+                if frame_diff(prev, cur) < STILL_DIFF:
                     stable += 1
                     if stable >= need:
-                        return
+                        break
+                    if prefetch and early is None:
+                        at_start = cur
+                        early = asyncio.ensure_future(self._observe())
                 else:
                     stable = 0
+                    if early is not None:  # it moved after all: that read is out of date
+                        early.cancel()
+                        early, at_start = None, None
                 prev = cur
         except Exception:
             log.warning("settle failed", exc_info=True)
+        if early is None or at_start is None:
+            return None
+        try:
+            frame, table, window = await early
+            after = await asyncio.to_thread(self._grab_small, like)
+            fg = await asyncio.to_thread(self.d.shell.foreground)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            return None
+        if frame_diff(at_start, after) >= STILL_DIFF:
+            return None
+        if (fg is None) != (window is None) or (fg is not None and window is not None and fg.hwnd != window.hwnd):
+            return None
+        return _Obs(frame, table, window, "early")
 
-    async def _verify(self, request: str, claimed: str, steps: list[Step], spec: str, usage: Usage) -> tuple[bool, str]:
-        """Ask the quick model whether the screen shows the task done. Errors count as yes."""
+    async def _verify(self, request: str, claimed: str, steps: list[Step], spec: str, usage: Usage, *,
+                      frame: Frame | None = None) -> tuple[bool, str]:
+        """Ask the quick model whether the screen shows the task done. Errors count as yes.
+
+        ``frame``: a screenshot taken once the screen had settled after the last step (the settle's
+        early read), so none needs taking again."""
         s = self.d.settings
         provider = None
         try:
-            window = await asyncio.to_thread(self.d.shell.foreground)
-            frame = await asyncio.to_thread(self._grab, window, min(s.max_edge, 1024))
+            if frame is None or not frame.jpeg:
+                window = await asyncio.to_thread(self.d.shell.foreground)
+                frame = await asyncio.to_thread(self._grab, window, min(s.max_edge, 1024))
             decided = await self._verify_by_decision(request, claimed, steps, frame)
             if decided is not None:
                 return decided
@@ -619,12 +940,18 @@ class Brain:
             return None
         if backend is None:
             return None
-        done = [st.raw for st in steps if st.state == "ok"][-10:]
+        done = [st.raw for st in steps if st.state == "ok"][-16:]
         context = (f"A screenshot of a Windows PC.\nTask: {request}\nThe assistant says it finished: {claimed}\n"
                    "Commands that ran:\n" + "\n".join(f"- {r}" for r in done))
+        # A job across several apps ends with only the last one on screen: the earlier parts cannot be
+        # seen now, and must not make a finished job look unfinished (two such "no"s fail the job).
         answers = await ask_or_none(backend, frame.jpeg, context, [Question(
-            "done", "yes_no", "Looking at the screenshot, is the task complete?",
-            yes_means="The screen shows the task finished.", no_means="Something the task needs is missing or not done.")])
+            "done", "yes_no",
+            "Looking at the screenshot and the commands that ran, is the task complete? Parts of the task done "
+            "in other windows may not be visible now: judge what the screenshot can show.",
+            yes_means="The screen shows the task, or its last part, finished, and nothing on it shows a step "
+                      "missing or wrong.",
+            no_means="The screenshot shows that something the task needs is missing, wrong or not done yet.")])
         if answers is None:
             return None
         verdict = yes_no_verdict(answers.get("done"))

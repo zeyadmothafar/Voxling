@@ -133,6 +133,17 @@ class LiveBackend(Protocol):
     async def close(self) -> None: ...
 
 
+@runtime_checkable
+class ContextSink(Protocol):
+    """Optional extra of a ``LiveBackend``: add text to the conversation without starting a turn.
+
+    The session sends the screen summary (the window in front and its key controls, with refs)
+    through it. A backend without it gets no summaries; the model then calls ``look`` as before.
+    """
+
+    async def send_context(self, text: str) -> None: ...
+
+
 class Microphone(Protocol):
     """Continuous capture. Implemented by ``vayke.voice.stream.MicStream``."""
 

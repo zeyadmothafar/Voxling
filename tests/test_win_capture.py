@@ -294,6 +294,15 @@ def test_grab_fills_every_frame_field():
 
 
 @windows_only
+def test_frame_size_predicts_the_grab_without_capturing():
+    cap = ScreenCapture()
+    for d in cap.displays():
+        for edge in (1280, 640, 320):
+            f = cap.grab(d, max_edge=edge)
+            assert cap.frame_size(d, edge) == (f.width, f.height)
+
+
+@windows_only
 def test_grab_is_thread_safe():
     cap = ScreenCapture()
     display = cap.displays()[0]

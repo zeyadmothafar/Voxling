@@ -62,6 +62,11 @@ STT_BASE: tuple[tuple[str, str], ...] = (
 )
 OPENAI_VOICES: tuple[str, ...] = ("alloy", "ash", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer")
 
+SPEED_HELP = {
+    "fast": N_("A quicker model. If a step goes wrong, the main model takes over. Best for short requests."),
+    "balanced": N_("The main model, thinking briefly. Short one-step requests still start on the quicker model."),
+    "careful": N_("The main model, thinking longer. Slower, for tricky jobs."),
+}
 FALLBACK_CHOICES = (
     ("session", N_("Ask once each session")),  # tr: a choice: ask the first time, then not again until Vayke closes
     ("always", N_("Always allow")),
@@ -494,6 +499,13 @@ class SettingsWindow(W.Window):
         _mirror_margins(self.where, 6, 4, 0, 0)
         page.addWidget(self.where)
 
+        speed_card = self._card(page)
+        self.planner_speed = W.Segmented([("fast", tr("Fast")), ("balanced", tr("Balanced")),
+                                          ("careful", tr("Careful"))])  # tr: how fast Vayke works on typed requests and long jobs
+        self.speed_row = self._fitted_row(tr("Speed"), tr(SPEED_HELP["balanced"]), self.planner_speed, 300)
+        self._rows(speed_card, self.speed_row)
+        self.planner_speed.changed.connect(self._on_planner_speed)
+
         # Names of the service's own versions: for people who know them. The defaults just work.
         tune = self._card(page, tr("For experts"))
         tune.addWidget(W.label(tr("Vayke picks all of these for you. Change them only if you know you need to."),
@@ -512,7 +524,8 @@ class SettingsWindow(W.Window):
         self._rows(
             tune,
             self.model_row,
-            self._fitted_row(tr("How carefully it thinks"), tr("Careful takes longer. Some services ignore this."),
+            self._fitted_row(tr("How carefully it thinks"), tr("Used when Speed is Balanced. Careful takes longer. "
+                                                                 "Some services ignore this."),
                              self.effort, 280),
             W.setting_row(tr("Model for quick checks"), tr("A smaller, faster version for quick checks. Leave it empty "
                                                            "and Vayke picks one."), self.fast),
@@ -545,6 +558,10 @@ class SettingsWindow(W.Window):
         self._show_vendor(vendor, s.model())
         if self.effort.value() != s.effort and s.effort in self.effort.values():
             self.effort.set_value(s.effort)
+        speed = s.planner_speed if s.planner_speed in SPEED_HELP else "balanced"
+        if self.planner_speed.value() != speed:
+            self.planner_speed.set_value(speed)
+        self.speed_row.description_label.setText(tr(SPEED_HELP[speed]))
         if not self.fast.hasFocus():
             self.fast.setText(self._fast_display(s.fast_provider))
         if not self.live_model.hasFocus():
@@ -970,6 +987,12 @@ class SettingsWindow(W.Window):
         self.pointer_px.set_value(s.pointer_tolerance_px)
         preset = {POINTER_NORMAL: "normal", POINTER_ASSISTIVE: "assistive"}.get(s.pointer_tolerance_px, "custom")
         self.pointer_preset.set_value(preset)
+
+    def _on_planner_speed(self, value: str) -> None:
+        if self._loading or value not in SPEED_HELP:
+            return
+        self.speed_row.description_label.setText(tr(SPEED_HELP[value]))
+        self._set("planner_speed", value)
 
     def _load_conversation_acts(self) -> None:
         """The Conversation page's copy of the mode and the mouse choice follows the settings."""
