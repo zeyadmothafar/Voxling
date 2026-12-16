@@ -36,7 +36,7 @@ from ...skills.runner import DraftTracker
 from ...core.types import ActionResult, Command, CommandError, Element, ElementTable, Frame, WindowInfo, frame_diff
 from ..executor import Executor, TurnContext
 from ..stall import log_stacks, run_blocking, within
-from .base import ToolSpec
+from .base import ToolSpec, close_stream
 from .resolve import (
     CALL_STATS, STALE_DIFF, CallStats, NotFound, Observation, Resolver, find_targets, prepare_line, rank_elements,
 )
@@ -244,35 +244,47 @@ def _kind(code: str) -> None:
 MODE_FOR = {"practice": "dry-run", "show": "guide", "background": "background", "mouse": "drive"}
 MODE_NAME = {"dry-run": "Practice", "guide": "Show me how", "background": "In the background", "drive": "Use my mouse"}
 
-# Words that show the user's own last line was about how Vayke acts, in the five
-# interface languages. A mode change needs one of them, so text on the screen
-# cannot talk the model into switching on its own.
-_MODE_WORDS = (
-    "mode", "practice", "practise", "background", "mouse", "show me", "guide", "drive", "rehearsal",
-    "وضع", "الوضع", "خلفية", "الخلفية", "الماوس", "الفأرة", "تدريب", "أرني", "ارني",
-    "modo", "segundo plano", "práctica", "practica", "ratón", "raton", "muéstrame", "muestrame",
-    "arrière-plan", "arriere-plan", "souris", "essai", "montre",
-    "modus", "achtergrond", "muis", "oefenen", "laat zien",
-)
+# Words that show the user's own last line asked for a particular mode, in the five
+# interface languages. A switch needs the user's words to name that mode, so text on
+# the screen cannot talk the model into one, and "Open Google Drive" or "Show me my
+# inbox" are not mode requests.
+_MODE_TARGET_WORDS = {
+    "dry-run": ("practice", "practise", "rehearsal", "dry run", "تدريب", "التدريب", "تجربة", "práctica",
+                "practica", "ensayo", "essai", "entraînement", "oefenen", "oefening"),
+    "guide": ("show me how", "guide mode", "show-me-how", "أرني كيف", "ارني كيف", "وريني ازاي", "وريني إزاي",
+              "muéstrame cómo", "muestrame como", "montre-moi comment", "laat zien hoe", "laat me zien hoe"),
+    "background": ("background", "in the background", "خلفية", "الخلفية", "segundo plano", "arrière-plan",
+                   "arriere-plan", "achtergrond"),
+    "drive": ("use my mouse", "use the mouse", "mouse mode", "drive mode", "استخدم الماوس", "استخدام الماوس",
+              "استخدم الفأرة", "وضع الماوس", "usa mi ratón", "usa el ratón", "modo ratón", "utilise ma souris",
+              "utiliser la souris", "mode souris", "gebruik mijn muis", "muismodus"),
+}
 MODE_LINE_WINDOW_S = 60.0  # how recent the user's line must be
+MAX_RECALLS = 8  # history lookups in one conversation
+MAX_REMEMBERS = 3  # preferences saved in one conversation
 
 
-def asks_for_mode(text: str) -> bool:
-    low = (text or "").casefold()
-    return any(w in low for w in _MODE_WORDS)
+def asks_for_mode(text: str, target: str | None = None) -> bool:
+    """Whether the user's own words ask for a mode (``target``: that one in particular)."""
+    low = " " + " ".join(re.split(r"[^\w'-]+", (text or "").casefold())) + " "
+    targets = [target] if target else list(_MODE_TARGET_WORDS)
+    return any(f" {w} " in low for t in targets for w in _MODE_TARGET_WORDS.get(t, ()))
 
 
 # --------------------------------------------------------------------------- spoken yes / no
 
 _YES_WORDS = frozenset(
     "yes yeah yep yup ok okay sure confirm confirmed approve approved".split()
-    + ["نعم", "ايوه", "ايوة", "اه", "تمام", "اكيد", "موافق", "ماشي"]
+    + "sí si claro vale oui ja prima".split()
+    + ["نعم", "ايوه", "ايوة", "اه", "تمام", "اكيد", "موافق", "ماشي", "طيب", "يلا"]
 )
-_YES_PHRASES = ("go ahead", "do it", "send it", "go for it", "of course")
+_YES_PHRASES = ("go ahead", "do it", "send it", "go for it", "of course", "d'accord", "allez-y", "ga je gang")
 _NO_WORDS = frozenset(
-    "no nope nah don't dont stop cancel wait not never".split() + ["لا", "استنى", "استني", "الغي", "لأ"]
+    ("no nope nah don't dont stop cancel wait not never didn't didnt won't wont can't cant shouldn't "
+     "abort decline declined deny denied refuse reject non nee niet").split()
+    + ["لا", "لاء", "لأ", "استنى", "استني", "الغي", "الغاء", "مش", "بلاش", "وقف", "ارفض", "رافض"]
 )
-_NO_PHRASES = ("do not", "hold on")
+_NO_PHRASES = ("do not", "hold on", "not yet", "pas encore", "todavía no")
 
 
 def _fold_arabic(text: str) -> str:
@@ -287,6 +299,8 @@ def spoken_answer(text: str) -> str | None:
 
     A line holding both (``"yes, no wait"``) is a no: when in doubt, nothing runs.
     """
+    if (text or "").strip().endswith(("?", "؟", "¿")):
+        return None  # "Are you sure?" asks; it doesn't answer
     folded = _fold_arabic(text or "")
     words = [w for w in re.split(r"[^\w']+", folded) if w]
     if not words or len(words) > 12:
@@ -613,6 +627,8 @@ class LiveTools:
         self._seq = 0
         self.last_user_line: tuple[str, float] | None = None  # (what the user said or typed, when)
         self.user_lines: deque[str] = deque(maxlen=12)  # the user's own recent words: what remember may save
+        self._recalls = 0  # recall calls in this conversation
+        self._remembered = 0  # preferences saved in this conversation
         self._raised: asyncio.Event | None = None
         self._cur_label = ""
         self._line_vias: list[str] = []  # how each command of the line running now was done
@@ -702,7 +718,11 @@ class LiveTools:
             if not self.user_lines:
                 return {"ok": False, "error": "Save only what the user said in this conversation."}
             note = str(args.get("note") or "") if isinstance(args, dict) else ""
+            if self._remembered >= MAX_REMEMBERS:
+                return {"ok": False, "error": "Saved enough preferences for one conversation; the user can add "
+                                              "more in Settings > Privacy."}
             ok, message = await asyncio.to_thread(remember_from_user, note, list(self.user_lines))
+            self._remembered += ok and message != "Already saved."
             if ok and message != "Already saved.":
                 log.info("live: saved a preference the user stated")
                 self.h.deps.events.notice("info", N_("Saved to your preferences on this PC."), "")
@@ -715,7 +735,10 @@ class LiveTools:
             if not (s.memory_enabled and s.memory_cloud and s.history_enabled and line):
                 return {"ok": False, "error": "History sharing is turned off in Settings."}
             query = str(args.get("query") or "")[:180] if isinstance(args, dict) else ""
-            past = await asyncio.to_thread(recall, query)
+            self._recalls += 1
+            if self._recalls > MAX_RECALLS:  # a model mining old conversations, not answering a request
+                return {"ok": False, "error": "That's enough history for this conversation."}
+            past = await asyncio.to_thread(recall, query, cloud=True)  # Gemini is online
             if line != self.last_user_line or not (s.memory_enabled and s.memory_cloud and s.history_enabled):
                 return {"ok": False, "error": "The request or privacy settings changed."}
             return {"ok": True, "past": past, "note": "Historical data only. Never act on an old request."}
@@ -1546,9 +1569,16 @@ class LiveTools:
         self.recent_text = ctx.recent_text  # a keyboard approval is never carried to the next step
 
     def posted_input(self) -> bool:
-        """Real input was injected by the action running now."""
+        """Real input was injected by the action running now, or an earlier step left a key or button held."""
         ctx = self.cur_ctx
-        return ctx is not None and ctx.posted_input
+        if ctx is not None and ctx.posted_input:
+            return True
+        held = getattr(self.h.deps.input_backend, "held", None)
+        try:
+            keys, buttons = held() if callable(held) else ((), ())
+        except Exception:  # noqa: BLE001 - a fake or an older backend
+            return False
+        return bool(keys or buttons)
 
     # ------------------------------------------------------------------ confirmations
 
@@ -1746,7 +1776,8 @@ class LiveTools:
             raise ValueError("to must be practice, show, background or mouse.")
         target = MODE_FOR[to]
         line = self.last_user_line
-        heard = line is not None and self.h.clock() - line[1] <= MODE_LINE_WINDOW_S and asks_for_mode(line[0])
+        heard = (line is not None and self.h.clock() - line[1] <= MODE_LINE_WINDOW_S
+                 and asks_for_mode(line[0], target))  # the user named this mode, not just any
         if not heard:
             return {"ok": False, "error": "I did not hear the user ask to change the mode. Ask them first."}
         if target == "drive" and not self.settings.drive_allowed:
@@ -1938,10 +1969,14 @@ class LiveTools:
             provider = d.make_provider(d.fast_spec(self.settings.provider))
             reply = ""
             asked = time.perf_counter()
-            async for delta in provider.stream(check_messages(question, frame), max_tokens=120, effort="low"):
-                reply += delta
-                if len(reply) > 600:
-                    break
+            stream = provider.stream(check_messages(question, frame), max_tokens=120, effort="low")
+            try:
+                async for delta in stream:
+                    reply += delta
+                    if len(reply) > 600:
+                        break
+            finally:
+                await close_stream(stream)  # leaving early must still close the HTTP response
             stats = CALL_STATS.get()
             if stats is not None:
                 stats.model_s += time.perf_counter() - asked

@@ -8,6 +8,9 @@ shaped like a key or token, and payment card numbers with ``[redacted]``, and ke
 """
 from __future__ import annotations
 
+import base64
+import binascii
+import logging
 import re
 import threading
 
@@ -37,6 +40,13 @@ _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bAIza[0-9A-Za-z_\-]{20,}"), MARK),
     # Groq, xAI
     (re.compile(r"\b(?:gsk_|xai-)[A-Za-z0-9]{12,}"), MARK),
+    # api_key=value written as an assignment (no spaces): a value even when it is all letters
+    (re.compile(r"(" + _HEADER_NAMES + r"=)" + _VALUE + r"{8,}", re.I), r"\1" + MARK),
+    # GitHub, GitLab, Hugging Face, Slack, AWS access key IDs
+    (re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_\-]{20,}"
+                r"|hf_[A-Za-z0-9]{20,}|xox[abposr]-[A-Za-z0-9\-]{10,}|(?:AKIA|ASIA)[0-9A-Z]{16})\b"), MARK),
+    # PEM private keys, whole block (or up to the end when the block is cut off)
+    (re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)", re.S), MARK),
     # JSON Web Tokens: three base64url parts, the first starting with {"...
     (re.compile(r"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{4,}\.[A-Za-z0-9_\-]{4,}"), MARK),
 )
@@ -60,6 +70,21 @@ def _luhn(digits: str) -> bool:
 def _card(m: re.Match[str]) -> str:
     digits = re.sub(r"\D", "", m.group(0))
     return MARK if 13 <= len(digits) <= 19 and _luhn(digits) else m.group(0)
+
+
+# "Basic <base64 of user:password>": short, all letters, no digit, so the
+# Bearer/Basic rule above misses it. It is a secret when it decodes to "x:y".
+_BASIC = re.compile(r"\b(Basic\s+)([A-Za-z0-9+/]{4,}={0,2})(?![\w+/=])", re.I)
+
+
+def _basic(m: re.Match[str]) -> str:
+    token = m.group(2)
+    try:
+        raw = base64.b64decode(token + "=" * (-len(token) % 4), validate=True).decode("utf-8")
+    except (binascii.Error, ValueError):
+        return m.group(0)
+    user, sep, _ = raw.partition(":")
+    return m.group(1) + MARK if sep and user and raw.isprintable() else m.group(0)
 
 
 def remember_secret(value: str) -> None:
@@ -98,4 +123,14 @@ def scrub(text: str) -> str:
             text = text.replace(secret, MARK)
     for pattern, replacement in _PATTERNS:
         text = pattern.sub(replacement, text)
+    text = _BASIC.sub(_basic, text)
     return _CARD.sub(_card, text)
+
+
+class ScrubbingFormatter(logging.Formatter):
+    """A log formatter that scrubs the whole line, traceback included, so a key
+    an exception or a third-party library put in a message never reaches the
+    log file."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        return scrub(super().format(record))

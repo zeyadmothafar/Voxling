@@ -24,7 +24,9 @@ Cloudflare, OpenRouter and Ollama share one request shape ("System One":
 ``SystemOneDecisions``.
 
 ``make_decider`` picks one from the settings ("auto" uses Google's Decisions
-API when a Gemini key is saved, otherwise the generative one).
+API when Gemini is the chat model and its key is saved, otherwise the generative
+one: the screen goes only where the user already sends it). With a model on this
+PC (Ollama, LM Studio, the demo) no cloud decision model is used at all.
 ``decision_backend`` returns only a real decision model, or None, for callers
 that keep their own chat-model path; they call ``ask_or_none`` so a failing
 decision model falls back to that path for the one call.
@@ -43,6 +45,7 @@ import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Protocol, Sequence
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -237,7 +240,8 @@ class _HttpDecider:
                                     hint=N_("Lower the screenshot size in Settings > Advanced.")) from None
             raise
         url = self.url()
-        client = self._client or shared_client(url.split("/", 3)[0] + "//" + url.split("/", 3)[2])
+        parts = urlsplit(url)
+        client = self._client or shared_client(f"{parts.scheme}://{parts.netloc}")
         t = time.perf_counter()
         try:
             r = await client.post(url, json=body, headers=self.headers(), timeout=TIMEOUT_S)
@@ -513,23 +517,30 @@ def _codes(payload: Any) -> str:
 
 def cloudflare_decider(token: str, account_id: str, *, model: str = CLOUDFLARE_MODEL,
                        base_url: str = CLOUDFLARE_BASE_URL, client: httpx.AsyncClient | None = None) -> SystemOneDecisions:
+    from .providers.base import check_base_url, model_path
+
     account_id = (account_id or "").strip()
     if not _ACCOUNT_RE.fullmatch(account_id):
         raise ProviderError(N_("Cloudflare needs your account ID."),
                             hint=N_("Enter it in Settings > Advanced > Decision model. It is on your Cloudflare dashboard."))
     model = (model or CLOUDFLARE_MODEL).strip()
-    path = model if model.startswith("@cf/") else f"@cf/cloudflare/{model}"
+    # The model is part of the URL path: "@cf/vendor/model" may have slashes, never "..".
+    path = model_path("Cloudflare", model if model.startswith("@cf/") else f"@cf/cloudflare/{model}", slashes=True)
+    base = check_base_url("Cloudflare", base_url or CLOUDFLARE_BASE_URL, explicit=base_url != CLOUDFLARE_BASE_URL)
     return SystemOneDecisions(
         token, model=model, service="Cloudflare", images="data_urls", envelope="workers_ai", send_model=False,
-        endpoint=f"{base_url.rstrip('/')}/accounts/{account_id}/ai/run/{path}",
+        endpoint=f"{base}/accounts/{account_id}/ai/run/{path}",
         key_hint=N_("Check the Cloudflare key in Settings > Advanced > Decision model."), client=client)
 
 
 def openrouter_decider(key: str, *, model: str = OPENROUTER_MODEL, base_url: str = OPENROUTER_BASE_URL,
                        client: httpx.AsyncClient | None = None) -> SystemOneDecisions:
+    from .providers.base import check_base_url
+
+    base = check_base_url("OpenRouter", base_url or OPENROUTER_BASE_URL, explicit=bool(base_url) and base_url != OPENROUTER_BASE_URL)
     return SystemOneDecisions(
         key, model=model or OPENROUTER_MODEL, service="OpenRouter", images="state_parts",
-        endpoint=f"{(base_url or OPENROUTER_BASE_URL).rstrip('/')}/decisions",
+        endpoint=f"{base}/decisions",
         key_hint=N_("Check the OpenRouter key in Settings > Your key."), client=client)
 
 
@@ -619,24 +630,38 @@ def _messages(system: str, text: str, jpeg: bytes | None) -> list[Any]:
 DECIDERS = ("auto", "google", "openai", "cloudflare", "openrouter", "ollama", "generative")
 
 
-def _base(settings: Any, vendor: str, default: str) -> str:
-    return ((getattr(settings, "base_urls", None) or {}).get(vendor) or "").strip() or default
+def _chat_vendor(settings: Any) -> tuple[str, bool]:
+    """(the chat model's vendor, whether it runs on this PC)."""
+    from .providers.catalog import info, split_spec
+
+    vendor = split_spec(getattr(settings, "provider", "") or "")[0]
+    row = info(vendor)
+    return vendor, bool(row is not None and row.local)
 
 
 def decision_backend(settings: Any, secrets: Any, *, client: httpx.AsyncClient | None = None) -> Any:
     """The decision model the settings pick, or None when the chat model answers ("generative", or
-    "auto" without a Gemini key). Raises ProviderError when the chosen one cannot be set up."""
-    from .providers.base import check_base_url, read_key
+    "auto" unless Gemini is the chat model and its key is saved). Raises ProviderError when the
+    chosen one cannot be set up, or is a cloud service while the chat model runs on this PC."""
+    from .providers.base import base_url_for, check_base_url, read_key
 
     choice = getattr(settings, "decider", "auto") or "auto"
     model = (getattr(settings, "decider_model", "") or "").strip()
     if choice not in DECIDERS or choice == "generative":
         return None
+    vendor, local = _chat_vendor(settings)
+    if choice == "auto" and vendor != "gemini":
+        # Only to the service the user already sends the screen to: never Google on the side
+        # of another vendor's model, and never anything from a model on this PC.
+        return None
+    if local and choice != "ollama":
+        raise ProviderError(N_("Your model runs on this PC, so Vayke does not send the screen to a cloud decision model."),
+                            hint=N_("Pick “Clef on this PC (Ollama)” or “The chat model” in Settings > Advanced > Decision model."))
     if choice in ("auto", "google"):
         key = read_key(secrets, "gemini")
         if key:
             return GoogleDecisions(key, model=model, client=client,
-                                   base_url=_base(settings, "gemini", GOOGLE_BASE_URL))
+                                   base_url=base_url_for("gemini", "Google", settings, GOOGLE_BASE_URL))
         if choice == "google":
             raise ProviderError(N_("Google's decision model needs a Gemini key."),
                                 hint=N_("Open Settings > Your key and paste your Gemini key."))
@@ -646,7 +671,8 @@ def decision_backend(settings: Any, secrets: Any, *, client: httpx.AsyncClient |
         if not key:
             raise ProviderError(N_("OpenAI's decision model needs an OpenAI key."),
                                 hint=N_("Pick OpenAI in Settings > Your key and paste your key."))
-        return OpenAIDecisions(key, model=model, base_url=_base(settings, "openai", OPENAI_BASE_URL), client=client)
+        return OpenAIDecisions(key, model=model, base_url=base_url_for("openai", "OpenAI", settings, OPENAI_BASE_URL),
+                               client=client)
     if choice == "cloudflare":
         token = read_key(secrets, "cloudflare")
         if not token:

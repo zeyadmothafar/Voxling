@@ -25,6 +25,7 @@ SDK's own resolution (``ANTHROPIC_API_KEY``, ``ANTHROPIC_AUTH_TOKEN`` or an
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import math
 import re
 import weakref
@@ -172,24 +173,48 @@ def fit_image_size(width: int, height: int, max_edge: int, max_tokens: int) -> t
 
 # --------------------------------------------------------------------------- clients
 
-# One SDK client per (event loop, key, base URL) so tasks share warm connections.
+# One SDK client per (event loop, base URL, key fingerprint) so tasks share warm
+# connections. The slot holds a hash, not the key, and a new key for the same
+# address replaces the old client, so a changed or removed key is not kept warm.
 _CLIENTS: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[tuple[str, str], AsyncAnthropic]]" = (
     weakref.WeakKeyDictionary()
 )
 
 
+def _fingerprint(key: str) -> str:
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()[:16] if key else ""
+
+
+class _NoRedirects(anthropic.DefaultAsyncHttpxClient):  # type: ignore[misc,valid-type]
+    """The SDK's own HTTP client, minus redirects. A 307/308 to another host resends the
+    whole request, screenshots included, and httpx only drops ``Authorization`` on the way
+    (an ``x-api-key`` header would go along). The API never redirects; one is an error."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        kwargs["follow_redirects"] = False
+        super().__init__(**kwargs)
+
+    def __del__(self) -> None:  # as the SDK's default client: close when dropped
+        if self.is_closed:
+            return
+        try:
+            asyncio.get_running_loop().create_task(self.aclose())
+        except Exception:
+            pass
+
+
 def build_client(key: str = "", base_url: str = "", http_client: Any = None) -> AsyncAnthropic:
     """An async client. With no key, the SDK resolves credentials itself."""
+    timeout = anthropic.Timeout(120.0, connect=10.0)
     kwargs: dict[str, Any] = {
         "max_retries": 1,  # connection errors, 429 and 5xx, before the stream opens
-        "timeout": anthropic.Timeout(120.0, connect=10.0),
+        "timeout": timeout,
+        "http_client": http_client if http_client is not None else _NoRedirects(timeout=timeout),
     }
     if key:
         kwargs["api_key"] = key
     if base_url:
         kwargs["base_url"] = base_url
-    if http_client is not None:
-        kwargs["http_client"] = http_client
     return AsyncAnthropic(**kwargs)
 
 
@@ -266,12 +291,29 @@ class AnthropicProvider:
             return self._client
         loop = asyncio.get_running_loop()
         clients = _CLIENTS.setdefault(loop, {})
-        slot = (self._key, self._base_url)
+        slot = (self._base_url, _fingerprint(self._key))
         client = clients.get(slot)
         if client is None or client.is_closed():
+            # Drop clients of an older key for this address. Not closed here: a task may still
+            # be streaming on one; the client closes itself once nothing holds it.
+            for old in [s for s in clients if s[0] == self._base_url and s != slot]:
+                clients.pop(old, None)
             client = clients[slot] = build_client(self._key, self._base_url)
         self._client = client
         return client
+
+    def _one_off_client(self) -> tuple[Any, bool]:
+        """The client for a key check or a model list, and whether to close it after.
+
+        The warm pooled client when a task already uses this key; otherwise a temporary
+        one, so testing a typed key in Settings leaves no client (and no key) behind."""
+        if self._client is not None or self._owns_client:
+            return self._get_client(), False
+        loop = asyncio.get_running_loop()
+        client = _CLIENTS.get(loop, {}).get((self._base_url, _fingerprint(self._key)))
+        if client is not None and not client.is_closed():
+            return client, False
+        return build_client(self._key, self._base_url), True
 
     # -- request
 
@@ -449,8 +491,9 @@ class AnthropicProvider:
 
     async def check(self) -> tuple[bool, str]:
         """Ask the Models API for this model: proves the credential and the model id, costs nothing."""
+        client, temporary = None, False
         try:
-            client = self._get_client()
+            client, temporary = self._one_off_client()
             if not self._key and not has_credentials(client):
                 raise _no_credentials()
             await client.models.retrieve(self.model)
@@ -464,10 +507,20 @@ class AnthropicProvider:
             return False, describe(self._status_error(exc))
         except Exception as exc:
             return False, scrub(fmt("{service} could not be checked ({error}).", service=LABEL, error=type(exc).__name__))
+        finally:
+            if temporary:
+                await _close_quietly(client)
         return True, fmt("{service} is ready with {model}.", service=LABEL, model=self.model)
 
     async def list_models(self) -> list[str]:
-        client = self._get_client()
+        client, temporary = self._one_off_client()
+        try:
+            return await self._list_models(client)
+        finally:
+            if temporary:
+                await _close_quietly(client)
+
+    async def _list_models(self, client: Any) -> list[str]:
         if not self._key and not has_credentials(client):
             raise _no_credentials()
         rows: list[tuple[str, str]] = []
@@ -492,6 +545,13 @@ class AnthropicProvider:
             except Exception:
                 pass
         # Shared clients stay warm for the next task; close_shared_clients() ends them.
+
+
+async def _close_quietly(client: Any) -> None:
+    try:
+        await client.close()
+    except Exception:
+        pass
 
 
 def _snapshot(stream: Any) -> Any:

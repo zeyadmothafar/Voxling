@@ -78,7 +78,7 @@ class CaptureHub(QObject):
         self._materials: dict[str, Material] = {}
         self._lock = threading.Lock()
         self._wake = threading.Event()
-        self._stop = False
+        self._halt = threading.Event()  # this worker's own stop token (a new worker gets a new one)
         self._thread: threading.Thread | None = None
         self._enabled = False
         self._clock = time.monotonic
@@ -223,25 +223,28 @@ class CaptureHub(QObject):
     def _start_thread(self) -> None:
         if self._thread is not None:
             return
-        self._stop = False
-        self._thread = threading.Thread(target=self._run, name="vayke-overlay-glass", daemon=True)
+        # A fresh token: a worker that outlived its join timeout keeps its own
+        # (set) one and ends, instead of running on beside the new worker.
+        self._halt = threading.Event()
+        self._thread = threading.Thread(target=self._run, args=(self._halt,), name="vayke-overlay-glass", daemon=True)
         self._thread.start()
 
     def _stop_thread(self) -> None:
-        self._stop = True
+        self._halt.set()
         self._wake.set()
         t, self._thread = self._thread, None
         if t is not None and t is not threading.current_thread():
             t.join(timeout=1.0)
 
-    def _run(self) -> None:
+    def _run(self, halt: threading.Event | None = None) -> None:
+        halt = halt if halt is not None else self._halt
         grabber = None
         try:
             if self._source is None:
                 from .overlay_win32 import ScreenGrabber
 
                 grabber = ScreenGrabber()
-            while not self._stop:
+            while not halt.is_set():
                 now = self._clock()
                 with self._lock:
                     regions = list(self._regions.values())
@@ -251,16 +254,17 @@ class CaptureHub(QObject):
                             r.due = now + r.interval_ms / 1000.0
                     next_due = min((r.due for r in regions), default=None)
                 for r in due:
-                    if self._stop:
+                    if halt.is_set():
                         break
                     t0 = time.thread_time()
                     changed = self._visit(grabber, r)
                     self.busy_s += time.thread_time() - t0
                     if changed:
                         self.changed.emit(r.name)
-                if self._stop:
+                if halt.is_set():
                     break
-                wait = 1.0 if next_due is None else max(0.0, min(1.0, next_due - self._clock()))
+                # No regions: sleep until one is set (set_region wakes us), not once a second.
+                wait = None if next_due is None else max(0.0, min(1.0, next_due - self._clock()))
                 self._wake.wait(wait)
                 self._wake.clear()
         except Exception:  # noqa: BLE001

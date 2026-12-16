@@ -191,3 +191,13 @@ class LiveEvents(Protocol):
     def caption(self, who: str, text: str, final: bool) -> None: ...
 
     def live_usage(self, info: dict[str, Any]) -> None: ...
+
+
+async def close_stream(stream) -> None:
+    """Close a provider stream left early (``break``), so its HTTP response is released now, not at GC."""
+    close = getattr(stream, "aclose", None)
+    if close is not None:
+        try:
+            await close()
+        except Exception:  # noqa: BLE001 - closing is best effort
+            pass

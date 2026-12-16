@@ -24,21 +24,30 @@ Rules for every skill:
 * Paths: ``~`` and Windows known folders ("Desktop", "Documents",
   "Downloads", "Pictures", "Music", "Videos") are resolved by
   ``ctx.resolve_path``; relative paths are relative to the Documents folder.
+  It is the one place every skill path passes, so it also refuses
+  (``UnsafePath``) device and ``\\\\?\\`` paths, network shares, NTFS streams,
+  reserved device names (CON, NUL, COM1...) and Vayke's own settings and data.
 * Nothing a skill logs may contain file contents, document text, typed text,
   window titles or command output. Counts, kinds and timings only.
 """
 from __future__ import annotations
 
+import ctypes
 import importlib
 import logging
 import os
 import pkgutil
+import re
 import threading
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Awaitable, Callable, Protocol
 
+from vayke.core.text import fmt
+
 log = logging.getLogger("vayke.skills")
+
+KNOWN_FOLDER_NAMES = ("Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos")
 
 GROUPS: dict[str, str] = {  # group -> what it covers (for the model)
     "files": "Files and folders: create, read, write, copy, move, rename, delete to the Recycle Bin, search, zip.",
@@ -58,7 +67,10 @@ GROUPS: dict[str, str] = {  # group -> what it covers (for the model)
 class Risk:
     level: str  # "safe" | "confirm" | "deny"
     reason: str = ""  # plain words for the user (wrap with N_()/fmt()); empty for "safe"
-    kind: str = ""  # system | delete | send | files | command | network | install | privacy
+    # system | delete | send | files | command | network | install | privacy | power | quit. Turning off
+    # "Ask before risky actions" skips only "files" and "system" (runner.SKIPPABLE_KINDS): anything
+    # that runs code, ends work unsaved or reaches private areas must use another kind.
+    kind: str = ""
 
     @staticmethod
     def safe() -> "Risk":
@@ -86,6 +98,87 @@ class SkillResult:
 
 class AmbiguousFileName(ValueError):
     """More than one file in the active Explorer folder matches a bare name."""
+
+
+class UnsafePath(ValueError):
+    """A path no skill may touch; ``message`` is a plain sentence for the user."""
+
+    def __init__(self, message: str):
+        super().__init__(message)
+        self.message = message
+
+
+_DEVICE_PREFIXES = ("\\\\?\\", "\\\\.\\", "\\??\\")
+_RESERVED_NAMES = frozenset({"con", "prn", "aux", "nul", "conin$", "conout$", "clock$",
+                             *(f"com{c}" for c in "0123456789¹²³"),
+                             *(f"lpt{c}" for c in "0123456789¹²³")})
+
+
+def _norm(path: Path | str) -> str:
+    return os.path.normcase(os.path.normpath(str(path)))
+
+
+def _inside(path: Path | str, root: Path | str) -> bool:
+    p, r = _norm(path), _norm(root)
+    return p == r or p.startswith(r.rstrip("\\/") + os.sep)
+
+
+def vayke_folders() -> list[tuple[Path, bool]]:
+    """Vayke's own settings and data: ``(path, whole_folder)``. Worked out without creating them.
+
+    With VAYKE_HOME (tests, portable use) the settings sit loose in that folder, so only the
+    files themselves are guarded there; the data folder is guarded whole either way.
+    """
+    override = os.environ.get("VAYKE_HOME")
+    if override:
+        home = Path(override)
+        return [(home / "data", True), (home / "settings.json", False), (home / "ui_state.json", False)]
+    roaming = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+    local = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    return [(roaming / "Vayke", True), (local / "Vayke", True)]
+
+
+def is_vayke_data(path: Path) -> bool:
+    """Is ``path`` Vayke's settings, history, memory or logs (never for a skill to read or change)?"""
+    for root, whole in vayke_folders():
+        if whole and _inside(path, root):
+            return True
+        # settings.json.tmp and other siblings written next to the settings file count too
+        if not whole and _norm(path.parent) == _norm(root.parent) and \
+                os.path.normcase(path.name).startswith(os.path.normcase(root.name)):
+            return True
+    return False
+
+
+def _redirected_share(text: str) -> bool:
+    """A network path inside a known folder Windows itself keeps on a share (folder redirection)."""
+    for name in _FOLDER_IDS:
+        real = _windows_known_folder(name)
+        if real is not None and str(real).startswith("\\\\") and _inside(text, real):
+            return True
+    return False
+
+
+def check_path(path: Path | str, *, allow_share: bool = False) -> None:
+    """Raise ``UnsafePath`` for a path no skill may touch. Pure string checks: never touches the disk."""
+    text = str(path).replace("/", "\\")
+    if text.startswith(_DEVICE_PREFIXES):
+        raise UnsafePath(fmt('"{path}" is a device path, which Vayke does not use.', path=str(path)))
+    if text.startswith("\\\\") and not (allow_share and _redirected_share(text)):
+        # Even looking at a share makes Windows sign in to that server, so refuse before any disk call.
+        raise UnsafePath(fmt('"{path}" is on a network share, which Vayke does not use.', path=str(path)))
+    drive = PureWindowsPath(text).drive
+    if ":" in text[len(drive):]:
+        raise UnsafePath(fmt('"{path}" is not a valid path: a colon may only follow the drive letter.',
+                             path=str(path)))
+    for part in PureWindowsPath(text).parts[1 if drive else 0:]:
+        stem = part.rstrip(". ").split(".", 1)[0].rstrip(" ").lower()
+        if stem in _RESERVED_NAMES:
+            raise UnsafePath(fmt('"{name}" is a name Windows keeps for devices, so Vayke will not use it.',
+                                 name=part))
+    if is_vayke_data(Path(text)):
+        raise UnsafePath(fmt("\"{path}\" holds Vayke's own settings and history, which its skills do not touch.",
+                             path=str(path)))
 
 
 @dataclass
@@ -146,13 +239,16 @@ class SkillContext:
             return by_stem[0]
         return path
 
-    @staticmethod
-    def _match_file_name(folders: list[Path], text: str) -> tuple[list[Path], list[Path]]:
+    def _match_file_name(self, folders: list[Path], text: str) -> tuple[list[Path], list[Path]]:
         want = text.lower()
         exact: list[Path] = []
         by_stem: list[Path] = []
         seen: set[str] = set()
         for base in folders:
+            try:
+                check_path(base, allow_share=self.home is None)  # an Explorer window may show a share
+            except UnsafePath:
+                continue
             try:
                 key = str(base.resolve()).lower()
                 if key in seen:
@@ -165,6 +261,10 @@ class SkillContext:
                         by_stem.append(entry.resolve())
             except OSError:
                 continue
+        # a link in a folder can lead anywhere: its target passes the same checks as a typed path
+        for found in (exact, by_stem):
+            for p in found:
+                check_path(p, allow_share=self.home is None)
         return exact, by_stem
 
     def current_folder(self) -> Path | None:
@@ -184,22 +284,32 @@ class SkillContext:
         return explorer_folders()
 
     def resolve_path(self, raw: str) -> Path:
-        """``~``, known folder names and relative paths, as described in the module docstring."""
+        """``~``, known folder names and relative paths, as described in the module docstring.
+
+        Raises ``UnsafePath`` (a ValueError) for paths no skill may touch, checked on the text
+        before anything reaches the disk and again on the result (links can lead elsewhere)."""
         text = (raw or "").strip().strip("\"'")
         if not text:
             raise ValueError("A path is needed.")
+        check_path(text, allow_share=self.home is None)
         base = self.home or Path(os.environ.get("USERPROFILE") or Path.home())
         if text.startswith("~"):
-            return (base / text[1:].lstrip("\\/")).resolve()
-        first, _, rest = text.replace("/", "\\").partition("\\")
-        for known in ("Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos"):
-            if first.lower() == known.lower():
+            joined = base / text[1:].lstrip("\\/")
+        else:
+            first, _, rest = text.replace("/", "\\").partition("\\")
+            known = next((k for k in KNOWN_FOLDER_NAMES if first.lower() == k.lower()), None)
+            if known is not None:
                 folder = self.known_folder(known)
-                return (folder / rest).resolve() if rest else folder.resolve()
-        p = Path(text)
-        if not p.is_absolute():
-            p = self.known_folder("Documents") / p
-        return p.resolve()
+                joined = folder / rest if rest else folder
+            else:
+                # "D:" and "D:notes" mean the drive's root, not the folder D: last had open
+                joined = Path(re.sub(r"^([A-Za-z]:)(?![\\/])", r"\1\\", text))
+                if not joined.is_absolute():
+                    joined = self.known_folder("Documents") / joined
+        check_path(joined, allow_share=self.home is None)
+        resolved = joined.resolve()
+        check_path(resolved, allow_share=self.home is None)
+        return resolved
 
 
 class Skill(Protocol):
@@ -301,33 +411,56 @@ _FOLDER_IDS = {
     "Videos": "{18989B1D-99B5-455B-841C-AB7C74E4DDFC}",
 }
 _folder_cache: dict[str, Path | None] = {}
+_folder_lock = threading.Lock()
+
+
+class _GUID(ctypes.Structure):
+    _fields_ = [("a", ctypes.c_uint32), ("b", ctypes.c_uint16), ("c", ctypes.c_uint16), ("d", ctypes.c_ubyte * 8)]
+
+
+_known_folder_api: tuple[Any, Any, Any] | None = None
+
+
+def _folder_api() -> tuple[Any, Any, Any]:
+    """Private DLL handles with their own prototypes: ``ctypes.windll`` is shared by every module,
+    so setting argtypes there races other threads and other code."""
+    global _known_folder_api
+    if _known_folder_api is None:
+        from ctypes import wintypes
+
+        shell32, ole32 = ctypes.WinDLL("shell32"), ctypes.WinDLL("ole32")
+        get = shell32.SHGetKnownFolderPath
+        get.argtypes = [ctypes.POINTER(_GUID), wintypes.DWORD, wintypes.HANDLE, ctypes.POINTER(ctypes.c_wchar_p)]
+        get.restype = ctypes.c_long
+        parse = ole32.CLSIDFromString
+        parse.argtypes = [ctypes.c_wchar_p, ctypes.POINTER(_GUID)]
+        parse.restype = ctypes.c_long
+        free = ole32.CoTaskMemFree
+        free.argtypes = [ctypes.c_void_p]
+        free.restype = None
+        _known_folder_api = (get, parse, free)
+    return _known_folder_api
 
 
 def _windows_known_folder(name: str) -> Path | None:
     if os.name != "nt" or name not in _FOLDER_IDS:
         return None
-    if name in _folder_cache:
-        return _folder_cache[name]
-    found: Path | None = None
-    try:
-        import ctypes
-        from ctypes import wintypes
-
-        class _GUID(ctypes.Structure):
-            _fields_ = [("a", ctypes.c_uint32), ("b", ctypes.c_uint16), ("c", ctypes.c_uint16),
-                        ("d", ctypes.c_ubyte * 8)]
-
-        guid = _GUID()
-        ctypes.oledll.ole32.CLSIDFromString(_FOLDER_IDS[name], ctypes.byref(guid))
-        out = ctypes.c_wchar_p()
-        shell32 = ctypes.windll.shell32
-        shell32.SHGetKnownFolderPath.argtypes = [ctypes.POINTER(_GUID), wintypes.DWORD, wintypes.HANDLE,
-                                                 ctypes.POINTER(ctypes.c_wchar_p)]
-        shell32.SHGetKnownFolderPath.restype = ctypes.c_long
-        if shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None, ctypes.byref(out)) == 0 and out.value:
-            found = Path(out.value)
-        ctypes.windll.ole32.CoTaskMemFree(out)
-    except Exception:
-        log.debug("SHGetKnownFolderPath failed for %s", name, exc_info=True)
-    _folder_cache[name] = found
-    return found
+    with _folder_lock:
+        if name in _folder_cache:
+            return _folder_cache[name]
+        try:
+            get, parse, free = _folder_api()
+            guid = _GUID()
+            if parse(_FOLDER_IDS[name], ctypes.byref(guid)) != 0:
+                return None
+            out = ctypes.c_wchar_p()
+            try:
+                found = Path(out.value) if get(ctypes.byref(guid), 0, None, ctypes.byref(out)) == 0 and out.value \
+                    else None
+            finally:
+                free(ctypes.cast(out, ctypes.c_void_p))
+        except Exception:
+            log.debug("SHGetKnownFolderPath failed for %s", name, exc_info=True)
+            return None  # not cached: a passing failure must not hide the folder for good
+        _folder_cache[name] = found
+        return found

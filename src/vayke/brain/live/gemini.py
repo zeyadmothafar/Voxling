@@ -54,7 +54,13 @@ from .base import INPUT_RATE, LiveEvent, LiveUsage, ToolSpec
 try:  # imported lazily in spirit: a missing package fails at connect(), not at import
     import websockets
     from websockets import exceptions as ws_exc
-    from websockets.asyncio.client import connect as ws_connect
+    from websockets.asyncio.client import connect as _ws_connect
+
+    class ws_connect(_ws_connect):  # type: ignore[no-redef]  # noqa: N801
+        """Never follow a redirect: the key travels in a header, which websockets would carry along."""
+
+        def process_redirect(self, exc: Exception) -> Exception | str:
+            return exc
 except Exception:  # pragma: no cover - depends on the install
     websockets = None  # type: ignore[assignment]
     ws_exc = None  # type: ignore[assignment]
@@ -95,6 +101,7 @@ _LANGUAGES = {
     "ml": "ml-IN",
 }
 
+CONTEXT_STALE_S = 10.0  # the service silent this long during a 'turn': the turn is over
 _THINKING_LEVELS = ("MINIMAL", "LOW", "MEDIUM", "HIGH")
 _SCHEMA_TYPES = {"object", "string", "array", "boolean", "integer", "number", "null"}
 # JSON Schema words the API's Schema object does not have: sending them gets the socket closed.
@@ -408,6 +415,7 @@ class GeminiLiveBackend:
         self._out: collections.deque[_Out] = collections.deque()
         self._audio_pending = 0
         self._context_blocked = False  # a user or model turn is in progress
+        self._last_rx = 0.0  # when the service last sent anything
         self._voice_active = False
         self._wake: asyncio.Event | None = None
         self._last_sent = self._clock()
@@ -665,7 +673,9 @@ class GeminiLiveBackend:
         address form is tried once, and whichever worked is remembered for
         reconnects. The address never reaches a log or an error message.
         """
-        styles = [self._auth_style] if self._auth_style else ["header", "query"]
+        # The address form only to Google's own host over TLS: a custom base URL never gets the key in its address.
+        official = urlsplit(self._url).scheme == "wss" and urlsplit(self._url).hostname == "generativelanguage.googleapis.com"
+        styles = [self._auth_style] if self._auth_style else (["header", "query"] if official else ["header"])
         for i, style in enumerate(styles):
             if style == "query":
                 url = self._url + ("&" if "?" in self._url else "?") + "key=" + quote(self._key, safe="")
@@ -729,6 +739,11 @@ class GeminiLiveBackend:
             self._wake.clear()
             while self._out and self._state == "open" and not self._closing:
                 ws = self._ws
+                if (self._context_blocked and self._last_rx and time.monotonic() - self._last_rx > CONTEXT_STALE_S
+                        and not self._voice_active):
+                    # A turn whose end never came (an interruption, a withdrawn tool call, a resumed
+                    # session): don't hold screen notes back for the rest of the conversation.
+                    self._context_blocked = False
                 if (self._context_blocked or self._voice_active) and self._out[0].kind == "context":
                     item = next((queued for queued in self._out if queued.kind != "context"), None)
                     if item is None:
@@ -836,6 +851,7 @@ class GeminiLiveBackend:
 
     def _handle_message(self, msg: Mapping[str, Any]) -> bool:
         """Translate one server message. True: reconnect now (goAway and a fresh handle)."""
+        self._last_rx = time.monotonic()
         content = _get(msg, "serverContent")
         if isinstance(content, Mapping):
             self._on_content(content)

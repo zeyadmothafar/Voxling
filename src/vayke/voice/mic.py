@@ -111,9 +111,14 @@ def open_stream(factory: Callable[[], Any]) -> Any:
 
 
 def close_stream(stream: Any, *, drain: bool = False) -> None:
-    """Close a stream opened with ``open_stream``. Never raises."""
+    """Close a stream opened with ``open_stream``. Never raises.
+
+    The shared lock is not held while closing: a hung Bluetooth or USB device can block here, and
+    that must not block every other microphone and speaker. The stream still counts as open until
+    it is closed, so ``refresh_devices`` cannot restart PortAudio under it.
+    """
     global _pa_open
-    with _pa_lock:
+    try:
         try:
             if drain:
                 stream.stop()
@@ -125,7 +130,9 @@ def close_stream(stream: Any, *, drain: bool = False) -> None:
             stream.close()
         except Exception:
             pass
-        _pa_open = max(0, _pa_open - 1)
+    finally:
+        with _pa_lock:
+            _pa_open = max(0, _pa_open - 1)
 
 
 def refresh_devices() -> bool:
@@ -315,6 +322,7 @@ class MicRecorder:
         self._started_at = 0.0
         self._last_block_at = 0.0
         self.truncated = False  # the last recording hit the length cap
+        self._callback_failed = False
         self.last_open_ms = 0.0  # how long opening the microphone took last time
         if sd is None:  # get the slow imports out of the way before the first key press
             threading.Thread(target=self.warm_up, name="vayke-mic-warm", daemon=True).start()
@@ -332,11 +340,12 @@ class MicRecorder:
             with _pa_lock:  # not while another thread is re-scanning
                 refresh_devices()  # see a microphone that was plugged in after launch
                 info = sd.query_devices(kind="input")
+                if not info or int(info.get("max_input_channels", 0)) < 1:
+                    return False, NO_MIC
+                name = _full_name(sd, str(info.get("name", "")))
         except Exception:
             return False, NO_MIC
-        if not info or int(info.get("max_input_channels", 0)) < 1:
-            return False, NO_MIC
-        return True, fmt("Microphone: {name}", name=_full_name(sd, str(info.get("name", ""))))  # tr: a status line in Settings > Voice; {name} is the device's name
+        return True, fmt("Microphone: {name}", name=name)  # tr: a status line in Settings > Voice; {name} is the device's name
 
     @staticmethod
     def warm_up() -> None:
@@ -526,29 +535,32 @@ class MicRecorder:
             close_stream(stream)
 
     def _callback(self, indata: Any, frames: int, time_info: Any, status: Any) -> None:
-        """Runs on the PortAudio thread for every block (about 50 ms). Must stay quick."""
-        data = bytes(indata)
-        with self._lock:
-            if not self._recording:
-                if self._ring.maxlen:
-                    self._ring.append(data)
-                return
-            self._last_block_at = time.monotonic()
-            if self._bytes < self._cap_bytes:
-                self._chunks.append(data)
-                self._bytes += len(data)
-            else:
-                self.truncated = True
-            on_level = self._on_level
-        if on_level is None:
-            return
+        """Runs on the PortAudio thread for every block (about 50 ms). Must stay quick and never raise:
+        an exception here would make sounddevice abort the stream mid-recording."""
         try:
+            data = bytes(indata)
+            with self._lock:  # held for a few list operations only
+                if not self._recording:
+                    if self._ring.maxlen:
+                        self._ring.append(data)
+                    return
+                self._last_block_at = time.monotonic()
+                if self._bytes < self._cap_bytes:
+                    self._chunks.append(data)
+                    self._bytes += len(data)
+                else:
+                    self.truncated = True
+                on_level = self._on_level
+            if on_level is None:
+                return
             raw = level_from_db(rms_dbfs(data))
             # Fast attack, slow release: jumps up with the voice, eases back down.
             self._level = raw if raw >= self._level else self._level * 0.65 + raw * 0.35
             on_level(self._level)
-        except Exception:
-            log.debug("on_level failed", exc_info=True)
+        except Exception:  # noqa: BLE001 - logged once, not on every block
+            if not self._callback_failed:
+                self._callback_failed = True
+                log.debug("microphone callback failed", exc_info=True)
 
 
 def _full_name(sd: Any, name: str) -> str:

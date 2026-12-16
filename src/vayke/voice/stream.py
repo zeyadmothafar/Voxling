@@ -31,6 +31,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+import weakref
 from collections import deque
 from typing import Any, Callable
 
@@ -77,6 +78,25 @@ HEADSET_WORDS = ("headphone", "headset", "earphone", "earbud", "airpods", "buds"
 
 class SpeakerError(MicError):
     """The speakers cannot be used. A ``MicError`` too, so one ``except`` catches both."""
+
+
+# Open speakers, so a lost microphone can still be recovered: PortAudio only sees a newly plugged or
+# newly chosen device after a restart, and it cannot restart while any stream is open.
+_speakers: "weakref.WeakSet[SpeakerStream]" = weakref.WeakSet()
+
+
+def _refresh_pausing_speakers(refresh: Callable[[], bool] | None = None) -> bool:
+    """Re-scan audio devices even while a speaker plays: close it for the re-scan, then open it again
+    (on the new default output if the old one went away). What it had queued is kept."""
+    paused = [sp for sp in list(_speakers) if sp._pause()]
+    try:
+        return bool((refresh or refresh_devices)())
+    finally:
+        for sp in paused:
+            try:
+                sp.start()
+            except Exception:
+                log.warning("could not reopen the speaker after a device change", exc_info=True)
 
 
 # --------------------------------------------------------------------------- streaming resampler
@@ -199,6 +219,7 @@ class MicStream:
         self._blocks = 0
         self._reopened = False
         self._in_callback: int | None = None  # thread id while a callback is running
+        self._may_refresh = sd is None  # restart PortAudio to find a new device (never with a fake one)
 
     # ---- Microphone protocol
 
@@ -245,8 +266,10 @@ class MicStream:
             self._gen += 1
             self._stop_evt.set()
             stream, self._stream = self._stream, None
-        if stream is not None:
-            close_stream(stream)
+            # Closed before start() can run again: start() resets the conversion state the old
+            # stream's last callback may still be using.
+            if stream is not None:
+                close_stream(stream)
 
     # ---- internals
 
@@ -414,14 +437,23 @@ class MicStream:
             log.warning("live microphone stopped delivering audio; %s", "giving up" if gave_up else "reopening")
             self._close()
             if not gave_up:
-                if self._sd_injected is None:
-                    refresh_devices()  # pick up the new default device (skipped if a speaker is open)
+                # Pick up the new default device. Skipped while a speaker is open...
+                refreshed = self._may_refresh and refresh_devices()
                 try:
                     self._open()
                     self._reopened = True
                     return True
                 except Exception:
-                    log.warning("could not reopen the microphone", exc_info=True)
+                    # ...so if the old device list does not work, the speaker is paused for a re-scan.
+                    if self._may_refresh and not refreshed and _refresh_pausing_speakers():
+                        try:
+                            self._open()
+                            self._reopened = True
+                            return True
+                        except Exception:
+                            log.warning("could not reopen the microphone", exc_info=True)
+                    else:
+                        log.warning("could not reopen the microphone", exc_info=True)
             self._running = False
             self._gen += 1
             self._stop_evt.set()
@@ -513,6 +545,7 @@ class SpeakerStream:
                         raise
                     except Exception as second:
                         raise _speaker_error(second) from first
+            _speakers.add(self)
             log.debug("live speaker open (%d Hz, %d ch)", self._out_rate, self._out_ch)
 
     def stop(self) -> None:
@@ -523,8 +556,19 @@ class SpeakerStream:
             self._sound_until = 0.0
             self._level = 0.0
             self._echo_levels = ()
-        if stream is not None:
+            # Closed before start() can run again: start() changes the rate and channel count the
+            # old stream's last callback may still be using.
+            if stream is not None:
+                close_stream(stream)
+
+    def _pause(self) -> bool:
+        """Close the device but keep the queue (for a device re-scan). False when it was not open."""
+        with self._api:
+            stream, self._stream = self._stream, None
+            if stream is None:
+                return False
             close_stream(stream)
+            return True
 
     def play(self, pcm: bytes) -> None:
         """Queue mono PCM16 at ``rate``. Returns at once."""
@@ -537,16 +581,16 @@ class SpeakerStream:
                 x = self._resampler.push(x)
             if not len(x):
                 return
-            with self._q_lock:
+            with self._q_lock:  # the audio thread waits on this lock: nothing slow in here, not even a log line
                 room = int(self._max_seconds * self._out_rate) - self._queued
-                if room <= 0:
-                    self._warn_dropped()
-                    return
-                if len(x) > room:
-                    x = x[:room]
-                    self._warn_dropped()
-                self._q.append(x)
-                self._queued += len(x)
+                dropped = room < len(x)
+                if room > 0:
+                    if dropped:
+                        x = x[:room]
+                    self._q.append(x)
+                    self._queued += len(x)
+        if dropped:
+            self._warn_dropped()
 
     def flush(self, fade: bool = True) -> None:
         """Drop everything queued. With ``fade``, the next 8 ms fade out first (no click)."""

@@ -1223,3 +1223,34 @@ def test_a_model_that_goes_quiet_mid_sentence_is_checked_and_reminded():
         await h.session.stop()
 
     run(main())
+
+
+def test_a_lost_end_of_speech_signal_does_not_keep_the_conversation_open():
+    from vayke.brain.live.base import LiveEvent
+
+    async def main():
+        h = make(live_silence_end_s=60)
+        await h.session.start()
+        h.session._handle(LiveEvent("activity", active=True))  # ...and the "stopped" never comes
+        for _ in range(12):
+            h.clock.advance(10)
+            await h.session.tick()
+        await until(lambda: h.ev.state_names[-1] == "off")
+        assert h.session._stop_reason == "silence"
+
+    run(main())
+
+
+def test_the_quiet_spell_starts_when_a_wait_ends():
+    async def main():
+        h = make(live_silence_end_s=60)
+        await h.session.start()
+        h.session._reconnecting = True  # a long wait: a reconnect, a confirmation, a reply
+        h.clock.advance(120)
+        await h.session.tick()
+        h.session._reconnecting = False
+        h.clock.advance(1)
+        await h.session.tick()
+        assert h.session.running, "ended the moment the wait was over"
+
+    run(main())

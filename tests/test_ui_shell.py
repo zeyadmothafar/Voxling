@@ -1120,7 +1120,7 @@ def test_the_decision_model_group_on_the_advanced_page(app, ctx, keep, monkeypat
     s = ctx.settings
     saved = Spy(ctx.bridge.settingsSaved)
     labels = [win.decider.itemText(i) for i in range(win.decider.count())]
-    assert labels == ["Automatic (Google, with your Gemini key)", "Google Decisions API",
+    assert labels == ["Automatic (Google when Gemini is your model)", "Google Decisions API",
                       "OpenAI Decisions API (your OpenAI key)", "Cloudflare Workers AI: Clef", "OpenRouter",
                       "Clef on this PC (Ollama)", "The chat model (slower)"]
     assert win.decider.data() == "auto" and win.decider_model.placeholderText() == "gemini-decision-2"

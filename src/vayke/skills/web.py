@@ -8,8 +8,10 @@ in; nothing is ever sent.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
 import re
+import socket
 from typing import Any, Callable
 from urllib.parse import quote, quote_plus, urlsplit
 
@@ -100,8 +102,11 @@ def normalize_url(raw: str) -> str:
         raise Refused(N_("A web address is needed."))
     if len(text) > URL_MAX:
         raise Refused(N_("That web address is too long."))
-    if any(c.isspace() or ord(c) < 32 for c in text):
+    if any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in text):
         raise Refused(N_("A web address cannot contain spaces; search for it instead."))
+    if any(c in text for c in '"<>`\\'):
+        # The browser gets the address on its command line: a quote there could add its own options.
+        raise Refused(N_("That web address contains characters a web address cannot have."))
     m = re.match(r"^([a-z][a-z0-9+.\-]*):", text, re.I)
     if m and not re.match(r"^[^:/]+:\d+(?:[/?#]|$)", text):  # "localhost:3000" is a host and port
         scheme = m.group(1).lower()
@@ -127,6 +132,35 @@ def normalize_url(raw: str) -> str:
     return text
 
 
+_LOCAL_SUFFIXES = (".localhost", ".local", ".internal", ".lan", ".home.arpa", ".intranet", ".corp")
+
+
+def is_local_address(host: str) -> bool:
+    """Is ``host`` this PC or the local network (a router, a printer, a dev server)? Pure: no DNS.
+
+    Pages there often act on a plain visit (a router's settings, a local app's API), so opening
+    one is the user's decision, not a page's."""
+    host = (host or "").strip().strip("[]").rstrip(".").lower()
+    if not host:
+        return True
+    if host == "localhost" or host.endswith(_LOCAL_SUFFIXES) or "." not in host and ":" not in host:
+        return True  # a single word is a name on the local network ("router", "nas")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+        if re.fullmatch(r"[0-9a-fx.]+", host) and not _DOMAIN.match(host):
+            try:  # browsers read "127.1", "0x7f.1" and "2130706433" as addresses too
+                ip = ipaddress.IPv4Address(socket.inet_aton(host))
+            except (OSError, ValueError):
+                return True  # numbers that are not a clear public address
+    if ip is None:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return not ip.is_global or ip.is_multicast
+
+
 def _open_risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
     try:
         url = normalize_url(str(args.get("url") or ""))
@@ -134,6 +168,9 @@ def _open_risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
         return Risk("deny", exc.message, "network")
     if _RUNNABLE_URL.search(urlsplit(url).path):
         return Risk("confirm", N_("This address downloads a program or script file."), "install")
+    if is_local_address(urlsplit(url).hostname or ""):
+        return Risk("confirm", N_("This address is on this PC or your local network (such as a router), so Vayke "
+                                  "asks first."), "network")
     return Risk.safe()
 
 

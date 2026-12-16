@@ -99,6 +99,9 @@ class Settings:
     # voice
     stt: str = "auto"  # auto | vendor:model | local:<size> | off
     language: str = ""  # speech language hint ("" = detect), e.g. "en", "ar"
+    # How a conversation speaks Arabic: "match" follows the user; or egyptian, gulf, levantine, iraqi,
+    # maghrebi, sudanese, msa (brain/live/prompt.ARABIC_DIALECTS)
+    arabic_dialect: str = "match"
     tts_enabled: bool = True
     tts: str = "windows"  # windows | openai:<voice> | off
     tts_voice: str = ""  # voice id ("" = system default)

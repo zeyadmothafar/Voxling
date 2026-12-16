@@ -20,7 +20,8 @@ log = logging.getLogger("vayke.credentials")
 __all__ = ["CredentialStore", "MemorySecretStore", "TARGET_PREFIX"]
 
 TARGET_PREFIX = "Vayke:"
-# The app was called Amrak before; keys saved then are found and moved on first use.
+# The app was called Amrak before; keys saved then are found and moved on first use
+# (and removed with the new entry, so a deleted key cannot come back from the old one).
 LEGACY_PREFIXES: tuple[str, ...] = ("Amrak:",)
 
 _CRED_TYPE_GENERIC = 1
@@ -135,8 +136,8 @@ class CredentialStore:
     def get(self, name: str) -> str | None:
         """The stored value, or ``None`` when there is none.
 
-        A key saved under the app's old name is copied to the new name the
-        first time it is read (the old entry is left in place)."""
+        A key saved under the app's old name is moved to the new name the
+        first time it is read (the old entry is removed once the copy is saved)."""
         value = self._read(self._target(name))
         if value is None and self._prefix == TARGET_PREFIX:
             for old in LEGACY_PREFIXES:
@@ -144,9 +145,14 @@ class CredentialStore:
                 if value is not None:
                     try:
                         self.set(name, value)
+                    except (OSError, ValueError):
+                        log.warning("could not copy a saved key to the new app name")
+                        break
+                    try:
+                        self._delete_target(old + _check_name(name))
                         log.info("moved a saved key from the old app name")
                     except OSError:
-                        log.warning("could not copy a saved key to the new app name")
+                        log.warning("copied a saved key to the new app name, but could not remove the old entry")
                     break
         return value
 
@@ -200,9 +206,15 @@ class CredentialStore:
             ctypes.memset(buffer, 0, len(blob))  # do not leave a copy lying in this buffer
 
     def delete(self, name: str) -> None:
-        """Remove the entry. Quiet when there is none."""
+        """Remove the entry, and any copy under the app's old name (else ``get`` would
+        bring the deleted key back from it). Quiet when there is none."""
+        self._delete_target(self._target(name))
+        if self._prefix == TARGET_PREFIX:
+            for old in LEGACY_PREFIXES:
+                self._delete_target(old + _check_name(name))
+
+    def _delete_target(self, target: str) -> None:
         api = _advapi()
-        target = self._target(name)
         if not api.CredDeleteW(target, _CRED_TYPE_GENERIC, 0):
             code = ctypes.get_last_error()
             if code != _ERROR_NOT_FOUND:

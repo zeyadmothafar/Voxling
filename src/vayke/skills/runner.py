@@ -43,7 +43,7 @@ DEFAULT_TIMEOUT_S = 60.0
 GROUP_TIMEOUT_S: dict[str, float] = {"office": 120.0, "images": 180.0}
 # Kinds whose question the setting "Ask before risky actions" may skip. Everything else always asks.
 SKIPPABLE_KINDS = frozenset({"files", "system"})
-ALWAYS_ASK_KINDS = frozenset({"delete", "send", "command", "install", "network", "privacy"})
+ALWAYS_ASK_KINDS = frozenset({"delete", "send", "command", "install", "network", "privacy", "power", "quit"})
 CATALOGUE_BUDGET = 6000  # bytes of skill catalogue in a prompt
 MAX_ARGS_TEXT = 20_000  # characters of arguments given as JSON text
 
@@ -112,7 +112,8 @@ def check_args(schema: dict[str, Any], value: Any, where: str = "args") -> tuple
     if kinds and not any(_fits_type(k, value) for k in kinds):
         want = " or ".join(_TYPE_WORDS.get(k, k) for k in kinds)
         return value, f"{where} must be {want}."
-    if isinstance(value, float) and "integer" in kinds and value.is_integer() and "number" not in kinds:
+    if (isinstance(value, float) and "integer" in kinds and value.is_integer() and "number" not in kinds
+            and abs(value) <= 2 ** 53):  # 1e308 is "an integer" too, and would become a 308-digit count
         value = int(value)
     if "enum" in schema and isinstance(schema["enum"], list) and value not in schema["enum"]:
         options = ", ".join(_show(v) for v in schema["enum"][:12])
@@ -174,6 +175,12 @@ def parse_args_text(raw: Any) -> tuple[dict | None, str]:
     if raw is None or raw == "":
         return {}, ""
     if isinstance(raw, dict):
+        try:  # the same size limit as text: an object can carry a megabyte just as well
+            size = len(json.dumps(raw, ensure_ascii=False, default=str))
+        except (TypeError, ValueError, RecursionError):
+            return None, "args contains values that are not plain text, numbers, lists or objects."
+        if size > MAX_ARGS_TEXT:
+            return None, f"args is too long: at most {MAX_ARGS_TEXT} characters."
         return raw, ""
     if isinstance(raw, str):
         text = raw.strip()

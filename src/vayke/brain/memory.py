@@ -94,8 +94,18 @@ def local_command(text: str, settings) -> str | None:
     return N_("Could not save that preference. Check for sensitive details or the 2,000 character limit.")
 
 
-def recall(query: str) -> list[str]:
-    """Rank only user-facing text. Never return action arguments, screenshots, or raw logs."""
+_LOCAL_VENDORS = ("ollama", "lmstudio")
+
+
+def _local_run(rows: list[dict]) -> bool:
+    """A conversation held with a model on this PC: it stays away from cloud models."""
+    provider = str((rows[0] if rows else {}).get("provider") or "").casefold()
+    return provider.split(":", 1)[0] in _LOCAL_VENDORS and not provider.endswith((":cloud", "-cloud"))
+
+
+def recall(query: str, *, cloud: bool = False) -> list[str]:
+    """Rank only user-facing text. Never return action arguments, screenshots, or raw logs.
+    ``cloud``: the excerpts go to an online model, so conversations held with a local model are left out."""
     def words(value: str) -> set[str]:
         return {w for w in re.findall(r"\w+", value.casefold()) if len(w) >= 3}
 
@@ -116,6 +126,8 @@ def recall(query: str) -> list[str]:
             continue
         if not rows or rows[-1].get("kind") != "end":
             continue  # omit the current run
+        if cloud and _local_run(rows):
+            continue
         lines = []
         for row in rows:
             kind = row.get("kind")
@@ -144,7 +156,7 @@ def recall(query: str) -> list[str]:
 INDEX_SIZE = 8  # recent conversations listed to the model at the start of each conversation
 
 
-def recent_index(limit: int = INDEX_SIZE) -> list[str]:
+def recent_index(limit: int = INDEX_SIZE, *, cloud: bool = False) -> list[str]:
     """One short line per finished conversation, newest first: date, what was asked, how it ended.
 
     Only user-facing text (the request and the closing summary), never actions, screen text or logs."""
@@ -162,6 +174,8 @@ def recent_index(limit: int = INDEX_SIZE) -> list[str]:
             continue
         if not rows or rows[0].get("kind") != "start" or rows[-1].get("kind") != "end":
             continue  # unfinished, so the conversation running now
+        if cloud and _local_run(rows):
+            continue
         title = " ".join(str(rows[0].get("title") or "").split())[:140]
         summary = " ".join(str(rows[-1].get("summary") or "").split())[:160]
         if not title or not _safe(title) or (summary and not _safe(summary)):
@@ -190,9 +204,11 @@ def remember_from_user(note: str, user_lines: list[str]) -> tuple[bool, str]:
         return False, "Give the preference as a short sentence."
     if any(note.casefold() == line.casefold() for line in read_preferences().splitlines()):
         return True, "Already saved."
-    heard = set().union(*(_words(line) for line in user_lines)) if user_lines else set()
     words = _words(note) - {"user", "prefers", "prefer", "likes", "wants", "always", "the", "and", "for", "with"}
-    if not words or len(words & heard) * 2 < len(words):
+    # Most of the note must come from ONE of the user's last few lines: pieces gathered from many
+    # lines (some of them reading screen text aloud) can't add up to a preference.
+    best = max((len(words & _words(line)) for line in user_lines[-4:]), default=0)
+    if not words or best * 10 < len(words) * 6:
         return False, "Not saved: save only what the user said about themselves, in their own words."
     if not _safe(note):
         return False, "Not saved: preferences never hold passwords, keys, codes or card numbers."
@@ -203,6 +219,20 @@ def remember_from_user(note: str, user_lines: list[str]) -> tuple[bool, str]:
         if not save_preferences("\n".join([*existing, note])):
             return False, "Not saved: the preferences are full (2,000 characters). The user can edit them in Settings."
     return True, "Saved on this PC."
+
+
+def _local_spec(settings, spec: str) -> bool:
+    from .providers.base import is_loopback
+    from .providers.catalog import canonical_vendor
+
+    vendor = canonical_vendor(spec.split(":", 1)[0])
+    if vendor not in _LOCAL_VENDORS or spec.casefold().endswith((":cloud", "-cloud")):
+        return False
+    address = settings.base_urls.get(vendor, "")
+    try:
+        return not address or is_loopback(urlsplit(address).hostname)
+    except ValueError:
+        return False
 
 
 def allowed(settings, spec: str) -> bool:
@@ -230,8 +260,9 @@ def model_context(settings, spec: str, query: str = "", *, index: bool = False) 
     if not allowed(settings, spec):
         return ""
     prefs = read_preferences()
-    hits = recall(query) if settings.history_enabled and query and can_recall(query) else []
-    recent = recent_index() if index and settings.history_enabled else []
+    cloud = not _local_spec(settings, spec)
+    hits = recall(query, cloud=cloud) if settings.history_enabled and query and can_recall(query) else []
+    recent = recent_index(cloud=cloud) if index and settings.history_enabled else []
     if not (hits or prefs or recent):
         return ""
     data = {"preferences": prefs}

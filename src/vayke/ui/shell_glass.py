@@ -746,9 +746,14 @@ class GlassTip(QWidget):
         self.move(x, y)
         self.backdrop.dark = is_dark()
         self.show()
-        self.backdrop.start()
         self.backdrop.refresh()
         self._hide.start(max(3500, 60 * len(text)))
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        # Here, not after show(): Qt sends the show event before Windows puts the
+        # window on screen, so it is hidden from capture before any screenshot can see it.
+        super().showEvent(event)
+        self.backdrop.start()
 
     def hideEvent(self, event) -> None:  # noqa: N802
         self.backdrop.stop()
@@ -770,7 +775,13 @@ class GlassTip(QWidget):
 
 
 class _TipFilter(QObject):
-    """Shows ``GlassTip`` instead of Qt's tooltip for widgets inside Vayke's glass windows."""
+    """Shows ``GlassTip`` instead of Qt's tooltip for widgets inside Vayke's glass windows.
+
+    It also hides every window of Vayke's from screen capture as it shows,
+    including ones no Vayke code creates directly (a text field's right-click
+    menu, a combo's list, a message box): nothing of ours may appear in a
+    screenshot Vayke sends to a model.
+    """
 
     def __init__(self) -> None:
         super().__init__()
@@ -780,7 +791,10 @@ class _TipFilter(QObject):
         t = etype(event)
         if t is None:
             return False
-        if t == QEvent.Type.ToolTip and isinstance(obj, QWidget):
+        if t == QEvent.Type.Show and isinstance(obj, QWidget) and obj.isWindow():
+            # Sent before the window reaches the screen: excluded before it is ever visible.
+            exclude_from_capture(obj)
+        elif t == QEvent.Type.ToolTip and isinstance(obj, QWidget):
             win = obj.window()
             if win is not None and win.property("vaykeGlass"):
                 text = obj.toolTip()
@@ -810,6 +824,13 @@ class _TipFilter(QObject):
 
 
 _tip_filter: _TipFilter | None = None
+
+
+def exclude_from_capture(window: QWidget) -> None:
+    """Keep one of our windows out of screen capture (no-op off Windows and offscreen)."""
+    if QGuiApplication.platformName() != "windows":
+        return
+    glass.hidden_from_capture(window)
 
 
 def install_glass_tooltips() -> None:
@@ -1013,6 +1034,9 @@ class FadeStack(QStackedWidget):
         if index == self.currentIndex() or not (0 <= index < self.count()):
             super().setCurrentIndex(index)
             return
+        # A change while the last one is still fading: settle that one first, or
+        # the page it was bringing in keeps its 0 opacity and stays blank.
+        self._settle()
         old = self.currentWidget()
         if not motion.enabled() or not self.isVisible() or old is None:
             super().setCurrentIndex(index)
@@ -1035,11 +1059,17 @@ class FadeStack(QStackedWidget):
         self._overlay.t = t
         self._overlay.update()
         if t >= 1.0:
-            self._overlay.hide()
-            w = self.currentWidget()
-            if w is not None and self._effect is not None and w.graphicsEffect() is self._effect:
-                w.setGraphicsEffect(None)
-            self._effect = None
+            self._settle()
+
+    def _settle(self) -> None:
+        """End a fade: the overlay goes and the page it brought in is fully shown."""
+        self._overlay.hide()
+        effect, self._effect = self._effect, None
+        if effect is not None:
+            for i in range(self.count()):
+                w = self.widget(i)
+                if w is not None and w.graphicsEffect() is effect:
+                    w.setGraphicsEffect(None)
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)

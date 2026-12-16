@@ -1205,6 +1205,8 @@ def _power_run(action: str) -> Callable[[dict[str, Any], SkillContext], Awaitabl
     return run
 
 
+# Shutting down, restarting and signing out use kind "power", which the setting "Ask before risky
+# actions" never skips: unsaved work in every app is at stake. Sleep keeps everything, so it stays "system".
 _POWER_RISK = {
     "sleep": N_("The PC will go to sleep, and Vayke stops listening until it wakes."),
     "shutdown": N_("Shutting down closes every app. Work that is not saved may be lost."),
@@ -1376,11 +1378,11 @@ def _register() -> None:
     add("system.sleep", "Put the PC to sleep.", nothing, _power_run("sleep"), lambda a: "Put the PC to sleep.",
         _confirm(_POWER_RISK["sleep"], "system"))
     add("system.shutdown", "Shut the PC down.", nothing, _power_run("shutdown"), lambda a: "Shut the PC down.",
-        _confirm(_POWER_RISK["shutdown"], "system"))
+        _confirm(_POWER_RISK["shutdown"], "power"))
     add("system.restart", "Restart the PC.", nothing, _power_run("restart"), lambda a: "Restart the PC.",
-        _confirm(_POWER_RISK["restart"], "system"))
+        _confirm(_POWER_RISK["restart"], "power"))
     add("system.sign_out", "Sign the user out of Windows.", nothing, _power_run("sign_out"),
-        lambda a: "Sign out of Windows.", _confirm(_POWER_RISK["sign_out"], "system"))
+        lambda a: "Sign out of Windows.", _confirm(_POWER_RISK["sign_out"], "power"))
     add("system.keep_awake", "Keep the PC from sleeping for some minutes (0 ends it) while Vayke runs.",
         _obj({"minutes": {"type": "integer", "minimum": 0, "maximum": 720}, "display": {"type": "boolean"}},
              ["minutes"]), _keep_awake,

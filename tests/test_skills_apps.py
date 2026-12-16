@@ -301,7 +301,7 @@ def test_open_risk():
     for name in ("cmd", "Command Prompt", "powershell", "terminal", "Registry Editor", "regedit.exe",
                  "services.msc", "control panel"):
         r = risk("apps.open", {"name": name})
-        assert r.level == "confirm" and r.kind == "system", name
+        assert r.level == "confirm" and r.kind == "command", name  # never skipped, like command.run
     assert risk("apps.open", {"name": "C:\\Users\\x\\Downloads\\setup.exe"}).level == "confirm"
     assert risk("apps.open", {"name": "format c:"}).level == "deny"
 
@@ -386,7 +386,7 @@ def test_close_never_touches_vaykes_own_or_admin_windows(fake):
 
 def test_force_quit_asks_and_ends_the_processes(fake):
     r = risk("apps.force_quit", {"target": "chrome"})
-    assert r.level == "confirm" and r.kind == "system" and "chrome" in r.reason
+    assert r.level == "confirm" and r.kind == "quit" and "chrome" in r.reason  # unsaved work: never skipped
     res = call("apps.force_quit", {"target": "chrome"})
     assert res.ok and sorted(c[1] for c in fake.calls if c[0] == "terminate") == [110, 120]
 

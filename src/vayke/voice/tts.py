@@ -58,6 +58,7 @@ MIN_RATE, MAX_RATE = 0.5, 2.0
 MAX_CHUNK_CHARS = 240  # longer sentences are cut at a comma or a space
 MIN_CHUNK_CHARS = 20  # shorter sentences ride along with the next one
 SYNTH_TIMEOUT_S = 15.0
+MAX_QUEUED = 200  # sentences waiting to be spoken; more is dropped (nobody listens that far ahead)
 IDLE_CLOSE_S = 1.0  # release the output device this long after the last word
 OPENAI_TTS_MODEL = "gpt-4o-mini-tts"
 OPENAI_TTS_VOICE = "alloy"
@@ -595,7 +596,8 @@ class WinRTSynth:
             syn.options.speaking_rate = self._rate  # Windows 10 1709 and later
         except Exception:
             log.debug("this Windows build has no speaking-rate option", exc_info=True)
-        self._reader, self._completed, self._syn = DataReader, AsyncStatus.COMPLETED, syn
+        self._reader, self._completed, self._started = DataReader, AsyncStatus.COMPLETED, AsyncStatus.STARTED
+        self._syn = syn
 
     def prewarm(self) -> None:
         """Load the voice engine so the first real sentence is not the slow one."""
@@ -620,22 +622,30 @@ class WinRTSynth:
             self._current_id = wanted
         return trim_edges(parse_wav(self._render(text)))
 
-    def _render(self, text: str) -> bytes:
-        op = self._syn.synthesize_text_to_stream_async(text)
-        op.wait(SYNTH_TIMEOUT_S)
+    def _finish(self, op: Any, what: str) -> None:
+        """Wait for a WinRT operation; raise (after cancelling it) unless it completed."""
+        _wait_op(op, SYNTH_TIMEOUT_S, self._started)
         if op.status != self._completed:
             try:
                 op.cancel()
             except Exception:
                 pass
-            raise RuntimeError("Windows speech synthesis did not finish.")
+            raise RuntimeError(f"Windows speech synthesis did not finish ({what}).")
+
+    def _render(self, text: str) -> bytes:
+        op = self._syn.synthesize_text_to_stream_async(text)
+        self._finish(op, "speech")
         stream = op.get_results()
         try:
             size = int(stream.size)
             reader = self._reader(stream.get_input_stream_at(0))
             try:
                 load = reader.load_async(size)
-                load.wait(SYNTH_TIMEOUT_S)
+                self._finish(load, "reading")
+                # Read only what was loaded: asking for more raises, and a short read is a broken clip.
+                loaded = int(load.get_results())
+                if loaded != size:
+                    raise RuntimeError(f"Windows speech synthesis gave {loaded} of {size} bytes.")
                 buf = bytearray(size)
                 if size:
                     reader.read_bytes(buf)
@@ -644,6 +654,33 @@ class WinRTSynth:
                 reader.close()
         finally:
             stream.close()
+
+    def close(self) -> None:
+        """Release the Windows speech engine. Call from the thread that uses it (or after it ended)."""
+        syn, self._syn = self._syn, None
+        if syn is not None:
+            try:
+                syn.close()
+            except Exception:
+                log.debug("closing the Windows speech engine failed", exc_info=True)
+
+
+def _wait_op(op: Any, timeout: float, started: Any) -> None:
+    """Block until a WinRT async operation leaves STARTED, or ``timeout`` passes.
+
+    ``wait`` is not in every winrt-runtime release, and refuses to block on a single-threaded
+    apartment; polling the status works everywhere.
+    """
+    wait = getattr(op, "wait", None)
+    if wait is not None:
+        try:
+            wait(timeout)
+            return
+        except Exception:  # noqa: BLE001 - e.g. called on an STA thread: poll instead
+            pass
+    deadline = time.monotonic() + timeout
+    while op.status == started and time.monotonic() < deadline:
+        time.sleep(0.005)
 
 
 # --------------------------------------------------------------------------- SAPI (last resort)
@@ -895,12 +932,18 @@ class QueuedTTS:
         if not chunks:
             return
         now = time.perf_counter()
+        dropped = 0
         with self._cv:
             if self._closed:
                 return
             for i, chunk in enumerate(chunks):
+                if len(self._texts) >= MAX_QUEUED:
+                    dropped = len(chunks) - i
+                    break
                 self._texts.append((self._gen, chunk, now if i == 0 else 0.0))  # time the first one
             self._cv.notify_all()
+        if dropped:
+            log.warning("too much is waiting to be spoken; %d sentences were left out", dropped)
 
     def stop(self) -> None:
         """Silence at once and forget everything queued."""
@@ -923,13 +966,8 @@ class QueuedTTS:
         for t in self._threads:
             if t is not me:
                 t.join(timeout=1.0)
-        for synth in self._synths:
-            closer = getattr(synth, "close", None)
-            if closer is not None:
-                try:
-                    closer()
-                except Exception:
-                    pass
+        # The voices are closed by the synth thread itself when it ends: one may still be in a slow
+        # request, and closing it from here would pull it out from under that thread.
 
     @property
     def speaking(self) -> bool:
@@ -966,7 +1004,21 @@ class QueuedTTS:
         return None
 
     def _synth_loop(self) -> None:
+        try:
+            self._synth_run()
+        finally:
+            for synth in self._synths:
+                closer = getattr(synth, "close", None)
+                if closer is not None:
+                    try:
+                        closer()
+                    except Exception:
+                        pass
+
+    def _synth_run(self) -> None:
         for synth in self._synths:
+            if self._closed:
+                return
             try:
                 warm = getattr(synth, "prewarm", None)
                 if warm is not None:
@@ -1110,7 +1162,18 @@ def make_tts(
             key = secrets.get("openai") or ""
         except Exception:
             key = ""
-        if key:
+        base = (settings.base_urls.get("openai") or "").strip()
+        refused = False
+        if key and base:
+            from ..brain.providers.base import check_base_url
+
+            try:
+                # Plain http only to this PC: the text and the key would cross the network unencrypted.
+                check_base_url("OpenAI", base, explicit=True)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("not using the OpenAI voice; speaking with the Windows voice: %s", exc)
+                refused = True
+        if key and not refused:
             voice, _, model = arg.strip().partition("@")  # "openai:nova" or "openai:nova@tts-1"
             cloud = OpenAISynth(
                 key,
@@ -1119,7 +1182,7 @@ def make_tts(
                 settings.base_urls.get("openai", ""),
                 settings.tts_rate,
             )
-        else:
+        elif not key:
             log.info("no OpenAI key is saved; speaking with the Windows voice")
     elif engine != "windows":
         log.warning("unknown speech engine %r; speaking with the Windows voice", engine)

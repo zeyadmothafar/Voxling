@@ -49,12 +49,15 @@ import tempfile
 import threading
 import time
 import zipfile
+import zlib
 from xml.etree import ElementTree as ET
 from pathlib import Path
 from typing import Any, Callable
 
 from ..core.text import N_, fmt
-from .base import SAFE, AmbiguousFileName, FunctionSkill, Risk, SkillContext, SkillResult, register
+from .base import (REGISTRY, SAFE, AmbiguousFileName, FunctionSkill, Risk, SkillContext, SkillResult, UnsafePath,
+                   register)
+from .files import _area_label, area, is_secret_file
 
 log = logging.getLogger("vayke.skills.office")
 
@@ -319,23 +322,30 @@ def _cell_out(value: Any) -> Any:
 # --------------------------------------------------------------------------- formulas that are never written
 
 _FORMULA_START = ("=", "+", "-", "@")
-_DDE = re.compile(r"[A-Za-z0-9_.\-]+\|\s*'?[^'!]*'?\s*!")  # =cmd|'/c calc'!A0
+# DDE is app|topic!item, and the app may be quoted or spaced (='cmd' |'/c calc'!A0). A pipe has no other use in a
+# formula, so any pipe followed by a "!" is refused, even inside a quoted text (rare, and cheap to refuse).
+_DDE = re.compile(r"\|[^\r\n]*!")
 _BLOCKED_FUNCS = re.compile(r"\b(CALL|REGISTER(\.ID)?|EXEC|EXECUTE|RUN|RTD)\s*\(", re.IGNORECASE)
-_NETWORK_FUNCS = re.compile(r"\b(WEBSERVICE)\s*\(", re.IGNORECASE)
+_WEBSERVICE = re.compile(r"\bWEBSERVICE\s*\(", re.IGNORECASE)
+_NETWORK_FUNCS = re.compile(r"\b(IMAGE|HYPERLINK|STOCKHISTORY)\s*\(", re.IGNORECASE)
+_REMOTE_REF = re.compile(r"\\\\|\b[a-z][a-z0-9+.\-]*://", re.IGNORECASE)  # \\server\share, http://, file://
 
 
 def _formula_risk(texts: Any) -> Risk | None:
     """Formulas that start programs or macros are denied; ones that reach the internet need a yes."""
-    network = False
-    for text in _strings(texts):
+    network: str | None = None
+    for raw in _strings(texts):
+        text = raw.lstrip()  # " =cmd|..." is written as a formula once the spaces are trimmed
         if not text.startswith(_FORMULA_START):
             continue
         if _DDE.search(text) or _BLOCKED_FUNCS.search(text):
             return Risk("deny", N_("Formulas that start programs or run macros are not allowed."), "command")
-        if _NETWORK_FUNCS.search(text):
-            network = True
+        if _WEBSERVICE.search(text):
+            network = N_("A formula sends data to a web address (WEBSERVICE).")
+        elif network is None and (_NETWORK_FUNCS.search(text) or _REMOTE_REF.search(text)):
+            network = N_("A formula reaches a web address or a network share.")
     if network:
-        return Risk("confirm", N_("A formula sends data to a web address (WEBSERVICE)."), "network")
+        return Risk("confirm", network, "network")
     return None
 
 
@@ -676,6 +686,7 @@ class _Worker:
         u, k, W = _w32()
         self.jobs: collections.deque[_Job | None] = collections.deque()
         self.event = k.CreateEventW(None, False, False, None)  # auto-reset: "a job is queued"
+        self._event_lock = threading.Lock()  # a closed handle's number can be reused: never signal it
         self.ready = threading.Event()
         self.init_error: BaseException | None = None
         self.abandoned = False
@@ -683,10 +694,18 @@ class _Worker:
 
     def put(self, job: _Job | None) -> None:
         self.jobs.append(job)
-        _w32()[1].SetEvent(self.event)
+        self.wake()
 
     def wake(self) -> None:
-        _w32()[1].SetEvent(self.event)
+        with self._event_lock:
+            if self.event:
+                _w32()[1].SetEvent(self.event)
+
+    def _close_event(self) -> None:
+        with self._event_lock:
+            event, self.event = self.event, None
+        if event:
+            _w32()[1].CloseHandle(event)
 
     def _run(self) -> None:
         u, k, W = _w32()
@@ -728,6 +747,7 @@ class _Worker:
                     comtypes.CoUninitialize()
                 except Exception:  # noqa: BLE001
                     pass
+            self._close_event()  # every replaced or closed worker used to leak its event handle
 
 
 def _execute(job: _Job) -> None:
@@ -955,11 +975,25 @@ class RealCom(ComLayer):
                 if progid == WORD:
                     app.Quit(_WD_DO_NOT_SAVE)
                 else:
-                    app.Quit()
+                    # PowerPoint (and Excel, now and then) disconnects every proxy in Quit, so releasing ours
+                    # afterwards raises RPC_E_DISCONNECTED inside Release, which faulthandler prints as a fatal
+                    # exception. Started by automation, invisible and with nothing open, they exit when their
+                    # last reference goes; shutdown() ends one that does not.
+                    _drop_type_info(app)
             except Exception as exc:  # noqa: BLE001
                 log.warning("private %s did not quit: %s", _LABELS.get(progid, progid), type(exc).__name__)
             finally:
-                app = None  # the last reference goes after Quit
+                app = None  # the last reference: Word has quit; Excel and PowerPoint exit on this release
+
+
+def _drop_type_info(app: Any) -> None:
+    """Release the type-information proxies ``comtypes`` keeps beside an app object, so the app object itself
+    is the last reference to go (the app may exit on that release)."""
+    attrs = getattr(app, "__dict__", None)
+    if isinstance(attrs, dict):
+        for name in ("_tcomp", "_tinfo"):
+            if attrs.get(name) is not None:
+                attrs[name] = None
 
 
 def _close_documents(progid: str, app: Any) -> None:
@@ -1272,9 +1306,9 @@ def _strict(schema: Any) -> Any:
     return schema
 
 
-def _add(name: str, summary: str, params: dict[str, Any], do, describe, risk=None) -> None:
+def _add(name: str, summary: str, params: dict[str, Any], do, describe, risk=None, prepare=None) -> None:
     register(FunctionSkill(name=name, summary=summary, params=_strict(params), do=_guard(name, do),
-                           describe_fn=describe, risk_fn=risk))
+                           describe_fn=describe, risk_fn=risk, prepare_fn=prepare))
 
 
 # --------------------------------------------------------------------------- paths and save risks
@@ -1303,6 +1337,8 @@ def _save_target(raw: str, kind: str | None, ctx: SkillContext, allowed: tuple[s
     """The file to write and its format (from ``kind`` or the file name); ``allowed[0]`` is the default."""
     try:
         p = ctx.resolve_path(raw)
+    except UnsafePath as exc:  # a device path, a network share, a stream, Vayke's own data: say which
+        raise OfficeError(exc.message) from None
     except ValueError:
         raise OfficeError(N_("A file path is needed.")) from None
     kind = (kind or "").strip().lower().lstrip(".") or None
@@ -1326,11 +1362,25 @@ def _save_risk(label: str, allowed: tuple[str, ...]):
         if not raw:
             return Risk("confirm", fmt("Saves the changes over the {app} file on disk.", app=label), "files")
         try:
+            ctx.resolve_path(raw)
+        except UnsafePath as exc:
+            return Risk("deny", exc.message, "files")
+        except ValueError:
+            return SAFE  # the run reports the problem
+        try:
             p, _kind = _save_target(raw, args.get("format"), ctx, allowed)
         except OfficeError:
             return SAFE  # the run reports the problem
-        if _in_system_folder(p):
-            return Risk("confirm", fmt("Saves a file into a system folder ({folder}).", folder=str(p.parent)), "system")
+        if is_secret_file(p):
+            return Risk("deny", fmt('Vayke will not change "{path}" because it looks like a key or password store.',
+                                    path=str(p)), "privacy")
+        kind = area(p, ctx)
+        # "privacy", not "system": the user can turn off asking for system changes, but never for these.
+        if _in_system_folder(p) or kind == "system":
+            return Risk("confirm", fmt("Saves a file into a system folder ({folder}).", folder=str(p.parent)), "privacy")
+        if kind:  # another user's profile, AppData (Startup lives there), the top of a drive
+            return Risk("confirm", fmt("Saves a file into {area} ({folder}).", area=_area_label(kind),
+                                       folder=str(p.parent)), "privacy")
         if p.exists():
             return Risk("confirm", fmt("Replaces the existing file {file}.", file=p.name), "files")
         return SAFE
@@ -1350,13 +1400,132 @@ def _source_file(raw: str, ctx: SkillContext, allowed: tuple[str, ...], label: s
         p = ctx.find_existing(raw)
     except AmbiguousFileName:
         raise OfficeError(N_("More than one file in the current File Explorer folder matches that name. Give a full path.")) from None
+    except UnsafePath as exc:
+        raise OfficeError(exc.message) from None
     except ValueError:
         raise OfficeError(N_("A file path is needed.")) from None
     if not p.is_file():
         raise OfficeError(fmt("There is no file at {path}.", path=str(p)))
     if p.suffix.lower().lstrip(".") not in allowed:
         raise OfficeError(fmt("{app} opens {formats} files here.", app=label, formats=", ".join(allowed)))
+    _refuse_secret(p)
     return p
+
+
+def _refuse_secret(p: Path) -> None:
+    """Key and password stores never reach Office (a .csv in .ssh, an attachment from a browser profile)."""
+    if is_secret_file(p):
+        raise OfficeError(fmt('Vayke will not read "{path}" because it looks like a key or password store.',
+                              path=str(p)))
+
+
+def _source_risk(raws: list[Any], ctx: SkillContext) -> Risk:
+    """Files a skill reads or attaches: like files.read, key stores are refused and protected folders ask first."""
+    for raw in raws:
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        try:
+            p = ctx.resolve_path(raw)
+        except UnsafePath as exc:
+            return Risk("deny", exc.message, "files")
+        except (ValueError, OSError):
+            continue  # the run reports it
+        if is_secret_file(p):
+            return Risk("deny", fmt('Vayke will not read "{path}" because it looks like a key or password store.',
+                                    path=str(p)), "privacy")
+        kind = area(p, ctx)
+        if kind:
+            return Risk("confirm", fmt('"{path}" is in {area}, so Vayke asks before reading it.', path=str(p),
+                                       area=_area_label(kind)), "system")
+    return SAFE
+
+
+def _source_paths(args: dict[str, Any]) -> list[Any]:
+    """Every file path in a skill's arguments: path, attachments and slide images."""
+    raws: list[Any] = [args.get("path")]
+    attachments = args.get("attachments")
+    if isinstance(attachments, list):
+        raws.extend(attachments)
+    slides = args.get("slides")
+    if isinstance(slides, list):
+        raws.extend(s.get("image") for s in slides if isinstance(s, dict))
+    return raws
+
+
+def _sources_risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
+    return _source_risk(_source_paths(args), ctx)
+
+
+def _found(raw: Any, ctx: SkillContext) -> Any:
+    """A bare name found the way the run will find it; left as it is when it cannot be (the run says why)."""
+    if not isinstance(raw, str) or not raw.strip():
+        return raw
+    try:
+        return str(ctx.find_existing(raw))
+    except (ValueError, OSError):
+        return raw
+
+
+async def _prepare_sources(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any]:
+    """Resolve the files once, off the event loop (bare names may ask File Explorer), so the risk check and the
+    run see the same files."""
+
+    def work() -> dict[str, Any]:
+        out = dict(args)
+        if "path" in out:
+            out["path"] = _found(out["path"], ctx)
+        if isinstance(out.get("attachments"), list):
+            out["attachments"] = [_found(a, ctx) for a in out["attachments"]]
+        if isinstance(out.get("slides"), list):
+            out["slides"] = [{**s, "image": _found(s["image"], ctx)} if isinstance(s, dict) and "image" in s else s
+                             for s in out["slides"]]
+        return out
+
+    return await asyncio.to_thread(work)
+
+
+def _from_internet(path: Path) -> bool:
+    """The Mark of the Web: Windows tagged the file as downloaded from the internet or an untrusted site."""
+    try:
+        with open(f"{path}:Zone.Identifier", "rb") as fh:
+            raw = fh.read(4096)
+    except OSError:
+        return False
+    text = raw.decode("utf-16", "replace") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else raw.decode("latin-1")
+    m = re.search(r"^\s*ZoneId\s*=\s*(\d+)", text, re.MULTILINE)
+    return bool(m) and int(m.group(1)) >= 3  # 3: internet, 4: restricted sites
+
+
+_PROTECTED_NOTE = (" It came from the internet, so it opened in Protected View (read-only); to change it, the user "
+                   "clicks Enable Editing in the yellow bar.")
+
+
+def _open_protected(com: ComLayer, app: Any, path: Path, label: str) -> Any:
+    """Open a downloaded file the way a double-click does: in Protected View, sandboxed and read-only.
+
+    ``Workbooks.Open``/``Documents.Open`` skip Protected View, which would let a downloaded file fetch remote
+    templates or linked objects without the user's say."""
+    try:
+        if label == "Word":
+            # FileName, AddToRecentFiles, PasswordDocument, Visible: a private test copy stays hidden.
+            window = app.ProtectedViewWindows.Open(str(path), False, com.missing, not com.private)
+        else:
+            window = app.ProtectedViewWindows.Open(str(path))
+    except Exception as exc:  # noqa: BLE001 - Office 2007, or Protected View turned off by policy
+        log.warning("%s could not open a file in Protected View: %s", label, type(exc).__name__)
+        raise OfficeError(fmt("{name} came from the internet, and {app} could not open it in Protected View. "
+                              "Open it yourself from File Explorer.", name=path.name, app=label)) from None
+    if not com.private:
+        try:
+            app.Visible = True
+            window.Activate()
+            if label == "Excel":
+                com.front(int(app.Hwnd))
+            else:
+                app.Activate()
+        except Exception as exc:  # noqa: BLE001 - the file is open either way
+            log.debug("could not show the Protected View window: %s", type(exc).__name__)
+    return window
 
 
 def _same_file(a: str, b: Path) -> bool:
@@ -1465,6 +1634,7 @@ _EXCEL_OPEN_TYPES = ("xlsx", "xlsm", "xls", "xlsb", "csv", "txt", "ods", "xltx")
 
 async def _excel_open(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     path = await asyncio.to_thread(_source_file, args.get("path", ""), ctx, _EXCEL_OPEN_TYPES, "Excel")
+    untrusted = await asyncio.to_thread(_from_internet, path)
 
     def work(com: ComLayer) -> dict[str, Any]:
         app, _ = _get_app(com, EXCEL, start=True)
@@ -1472,6 +1642,11 @@ async def _excel_open(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             if _same_file(wb.FullName, path):
                 _show_excel(com, app, wb)
                 return {"workbook": wb.Name, "already_open": True, "sheets": [s.Name for s in wb.Worksheets][:50]}
+        if untrusted:
+            window = _open_protected(com, app, path, "Excel")
+            wb = window.Workbook
+            return {"workbook": wb.Name, "already_open": False, "protected_view": True,
+                    "sheets": [s.Name for s in wb.Worksheets][:50]}
         previous = app.AutomationSecurity
         app.AutomationSecurity = _MSO_FORCE_DISABLE  # macros in the file never run
         try:
@@ -1483,7 +1658,8 @@ async def _excel_open(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
 
     data = await _job("Excel", work, FILE_TIMEOUT_S)
     verb = "was already open" if data["already_open"] else "is open"
-    return SkillResult(True, f"{data['workbook']} {verb} in Excel ({len(data['sheets'])} sheets).", data)
+    return SkillResult(True, f"{data['workbook']} {verb} in Excel ({len(data['sheets'])} sheets)."
+                       + _PROTECTED_NOTE * bool(data.get("protected_view")), data)
 
 
 async def _excel_fill(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -1887,10 +2063,10 @@ _add("office.excel_new",
      _excel_new, _describe_new, _fill_risk)
 
 _add("office.excel_open",
-     "Open a workbook file in Excel (macros stay off).",
+     "Open a workbook file in Excel (macros stay off; a downloaded file opens in Protected View).",
      {"type": "object", "properties": {"path": {"type": "string", "description": "The file, e.g. Documents\\Budget.xlsx."}},
       "required": ["path"]},
-     _excel_open, lambda a: f"Open {a.get('path')} in Excel.")
+     _excel_open, lambda a: f"Open {a.get('path')} in Excel.", _sources_risk, _prepare_sources)
 
 _add("office.excel_fill",
      "Fill cells of the workbook that is ALREADY OPEN in Excel (the active one, or a named one), in one go: rows "
@@ -2078,6 +2254,7 @@ _WORD_OPEN_TYPES = ("docx", "doc", "docm", "rtf", "txt", "odt", "dotx")
 
 async def _word_open(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     path = await asyncio.to_thread(_source_file, args.get("path", ""), ctx, _WORD_OPEN_TYPES, "Word")
+    untrusted = await asyncio.to_thread(_from_internet, path)
 
     def work(com: ComLayer) -> dict[str, Any]:
         app, _ = _get_app(com, WORD, start=True)
@@ -2085,6 +2262,9 @@ async def _word_open(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             if _same_file(doc.FullName, path):
                 _show_word(com, app, doc)
                 return {"document": doc.Name, "already_open": True}
+        if untrusted:
+            window = _open_protected(com, app, path, "Word")
+            return {"document": window.Document.Name, "already_open": False, "protected_view": True}
         previous = app.AutomationSecurity
         app.AutomationSecurity = _MSO_FORCE_DISABLE
         try:
@@ -2096,7 +2276,8 @@ async def _word_open(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
 
     data = await _job("Word", work, FILE_TIMEOUT_S)
     verb = "was already open" if data["already_open"] else "is open"
-    return SkillResult(True, f"{data['document']} {verb} in Word.", data)
+    return SkillResult(True, f"{data['document']} {verb} in Word." + _PROTECTED_NOTE * bool(data.get("protected_view")),
+                       data)
 
 
 async def _word_append(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -2205,9 +2386,9 @@ _add("office.word_new",
      _word_new, lambda a: f"Create a Word document with {len(_safe_paras(a))} paragraphs.")
 
 _add("office.word_open",
-     "Open a document file in Word (macros stay off).",
+     "Open a document file in Word (macros stay off; a downloaded file opens in Protected View).",
      {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
-     _word_open, lambda a: f"Open {a.get('path')} in Word.")
+     _word_open, lambda a: f"Open {a.get('path')} in Word.", _sources_risk, _prepare_sources)
 
 _add("office.word_append",
      "Add paragraphs to the end of an open Word document.",
@@ -2242,25 +2423,43 @@ def _safe_paras(args: dict[str, Any]) -> list:
 # =========================================================================== PowerPoint
 
 
-def _slides(args: dict[str, Any], *, updating: bool = False) -> dict[int, dict[str, str]]:
+_PP_TEXT_ROLES = ("title", "subtitle", "bullets")
+
+
+def _slides(args: dict[str, Any], *, updating: bool = False) -> dict[int, dict[str, Any]]:
+    """``{number: {title, subtitle, bullets (text), image (path text), rtl}}``, only the keys that were given."""
     items = args.get("slides") or []
     if not isinstance(items, list) or (not items and not updating):
         raise OfficeError(N_("Give the slides as a list of slide descriptions."))
     if len(items) > MAX_SLIDES:
         raise OfficeError(fmt("At most {n} slides can be written at once.", n=MAX_SLIDES))
-    out: dict[int, dict[str, str]] = {}
+    out: dict[int, dict[str, Any]] = {}
     for index, item in enumerate(items, 1):
         number = item.get("number", index)
         if number in out:
             raise OfficeError(fmt("Slide {number} is listed more than once.", number=number))
-        slide = {role: " ".join(item[role].split()) for role in ("title", "subtitle") if role in item}
+        slide: dict[str, Any] = {role: " ".join(item[role].split()) for role in ("title", "subtitle") if role in item}
         bullets = item.get("bullets") or []
         if "bullets" in item:
             slide["bullets"] = "\r".join(" ".join(b.split()) for b in bullets if b.strip())
+        if item.get("image"):
+            slide["image"] = str(item["image"])
         if not slide:
             raise OfficeError(fmt("Give the text to update on slide {number}.", number=number))
+        if item.get("rtl") is not None:
+            slide["rtl"] = bool(item["rtl"])
         out[number] = slide
     return out
+
+
+async def _slide_images(slides: dict[int, dict[str, Any]], ctx: SkillContext) -> int:
+    """Find and check every slide image before PowerPoint is touched, as office.add_image does. Returns the count."""
+    for content in slides.values():
+        if "image" in content:
+            path = await asyncio.to_thread(_source_file, content["image"], ctx, _IMAGE_TYPES, "Office")
+            await asyncio.to_thread(_check_image, path)
+            content["image"] = path
+    return sum("image" in content for content in slides.values())
 
 
 def _ppt_theme(args: dict[str, Any]) -> dict[str, int]:
@@ -2301,13 +2500,16 @@ def _ppt_text_role(shape: Any) -> str | None:
     return next((role for role, name in _PP_SLIDE_TEXT_NAMES.items() if shape.Name == name), None)
 
 
-def _write_ppt_slide(pres: Any, slide: Any, content: dict[str, str]) -> None:
+def _write_ppt_slide(pres: Any, slide: Any, content: dict[str, Any]) -> None:
     shapes = slide.Shapes
     slots = {}
     for shape in shapes:
         if shape.HasTextFrame == _MSO_TRUE and (role := _ppt_text_role(shape)) in content:
             slots.setdefault(role, shape)
-    for role, text in content.items():
+    for role in _PP_TEXT_ROLES:
+        if role not in content:
+            continue
+        text = content[role]
         shape = slots.get(role)
         if shape is None:
             if not text:
@@ -2324,17 +2526,83 @@ def _write_ppt_slide(pres: Any, slide: Any, content: dict[str, str]) -> None:
         shape.TextFrame.TextRange.Text = text
 
 
-def _add_ppt_slide(pres: Any, number: int, content: dict[str, str]) -> Any:
+def _add_ppt_slide(pres: Any, number: int, content: dict[str, Any], rtl: bool | None = None) -> Any:
+    text = any(role in content for role in _PP_TEXT_ROLES)
     if content.get("bullets"):
         layout = _PP_LAYOUT_TEXT
-    elif content and (number == 1 or content.get("subtitle")):
+    elif "image" in content:  # the title on top and the picture large under it (a title slide centres its title)
+        layout = _PP_LAYOUT_TITLE_ONLY if text else _PP_LAYOUT_BLANK
+    elif text and (number == 1 or content.get("subtitle")):
         layout = _PP_LAYOUT_TITLE
     else:
-        layout = _PP_LAYOUT_TITLE_ONLY if content else _PP_LAYOUT_BLANK
+        layout = _PP_LAYOUT_TITLE_ONLY if text else _PP_LAYOUT_BLANK
     slide = pres.Slides.Add(number, layout)
-    if content:
-        _write_ppt_slide(pres, slide, content)
+    _fill_ppt_slide(pres, slide, content, rtl)
     return slide
+
+
+def _fill_ppt_slide(pres: Any, slide: Any, content: dict[str, Any], rtl: bool | None) -> None:
+    """The slide's text, then its picture laid out around that text."""
+    if any(role in content for role in _PP_TEXT_ROLES):
+        _write_ppt_slide(pres, slide, content)
+    if "image" in content:
+        _place_ppt_image(pres, slide, content["image"], bool(content.get("rtl", rtl)))
+
+
+_PP_IMAGE_NAME = "Vayke slide image"
+_MSO_AUTOSIZE_TEXT_TO_FIT = 2  # msoAutoSizeTextToFitShape: shrink the text, never the shape onto the picture
+
+
+def _place_ppt_image(pres: Any, slide: Any, path: Path, rtl: bool) -> Any:
+    """Put a picture on a slide without covering its text, keeping the picture's shape.
+
+    Under the title (and subtitle): with body text, the text takes one half and the picture the other (the picture
+    on the left for right-to-left text); without, the picture is large below the title. A picture Vayke placed
+    before on this slide is replaced, not stacked.
+    """
+    width, height = float(pres.PageSetup.SlideWidth), float(pres.PageSetup.SlideHeight)
+    margin, gap = .05 * width, .03 * width
+    shapes = slide.Shapes
+    for old in [s for s in shapes if s.Name == _PP_IMAGE_NAME]:
+        old.Delete()
+    roles: dict[str, Any] = {}
+    for shape in shapes:
+        if shape.HasTextFrame == _MSO_TRUE and (role := _ppt_text_role(shape)) is not None:
+            roles.setdefault(role, shape)
+    title, subtitle, body = roles.get("title"), roles.get("subtitle"), roles.get("bullets")
+    top = margin
+    if title is not None:
+        top = float(title.Top) + float(title.Height) + gap / 2
+    if subtitle is not None:
+        if subtitle.Name == _PP_SLIDE_TEXT_NAMES["subtitle"]:  # Vayke's own text box: straight under the title
+            subtitle.Top = top
+        top = max(top, float(subtitle.Top) + float(subtitle.Height) + gap / 2)
+    bottom = height - margin
+    if body is not None:
+        column = (width - 2 * margin - gap) / 2
+        text_left, box_left = (margin + column + gap, margin) if rtl else (margin, margin + column + gap)
+        body.Left, body.Top, body.Width, body.Height = text_left, top, column, bottom - top
+        try:
+            body.TextFrame2.AutoSize = _MSO_AUTOSIZE_TEXT_TO_FIT
+        except Exception:  # noqa: BLE001 - PowerPoint before 2007 or a shape without TextFrame2
+            pass
+        box_width = column
+    else:
+        box_left, box_width = margin, width - 2 * margin
+    box_height = max(bottom - top, 1.0)  # a very tall title leaves a small picture, never one over the text
+    picture = shapes.AddPicture(str(path), _MSO_FALSE, _MSO_TRUE, 0, 0, -1, -1)  # not linked, saved in the deck
+    picture.LockAspectRatio = _MSO_TRUE
+    scale = min(box_width / float(picture.Width), box_height / float(picture.Height))
+    picture.Width = float(picture.Width) * scale  # the height follows: the aspect ratio is locked
+    if float(picture.Height) > box_height + .5:
+        picture.Height = box_height
+    picture.Left = box_left + (box_width - float(picture.Width)) / 2
+    picture.Top = top + (box_height - float(picture.Height)) / 2
+    picture.Name = _PP_IMAGE_NAME
+    alt = " ".join(str(title.TextFrame.TextRange.Text or "").split()) if title is not None else ""
+    if alt:
+        picture.AlternativeText = alt  # screen readers say what the slide is about
+    return picture
 
 
 def _ppt_text_ranges(shapes: Any):
@@ -2404,6 +2672,7 @@ def _ppt_undo_entry(app: Any) -> None:
 async def _ppt_new(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     slides = _slides(args)
     theme, rtl = _ppt_theme(args), args.get("rtl")
+    images = await _slide_images(slides, ctx)
 
     def work(com: ComLayer) -> dict[str, Any]:
         app, _ = _get_app(com, POWERPOINT, start=True)
@@ -2411,17 +2680,38 @@ async def _ppt_new(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             app.Visible = _MSO_TRUE
         pres = app.Presentations.Add(_MSO_FALSE if com.private else _MSO_TRUE)  # WithWindow
         for number, content in slides.items():
-            _add_ppt_slide(pres, number, content)
+            _add_ppt_slide(pres, number, content, rtl)
         _apply_ppt_style(pres, theme, rtl, len(slides))
+        _apply_slide_directions(pres, slides)
         if not com.private:
             try:
                 com.front(int(app.HWND))
             except Exception:  # noqa: BLE001
                 pass
-        return {"presentation": pres.Name, "slides": len(slides)}
+        return {"presentation": pres.Name, "slides": len(slides), "images": images}
 
     data = await _job("PowerPoint", work)
-    return SkillResult(True, f"Created {data['presentation']} in PowerPoint with {data['slides']} slides.", data)
+    return SkillResult(True, f"Created {data['presentation']} in PowerPoint with {data['slides']} slides"
+                       + (f" and {_count(images, 'picture')}." if images else "."), data)
+
+
+def _count(n: int, noun: str) -> str:
+    return f"{n} {noun}{'s' if n != 1 else ''}"
+
+
+def _apply_slide_directions(pres: Any, slides: dict[int, dict[str, Any]]) -> None:
+    """A slide's own rtl (an Arabic slide in an English deck) after the deck-wide direction."""
+    for number, content in slides.items():
+        if "rtl" in content:
+            for text, _role in _ppt_text_ranges(pres.Slides.Item(number).Shapes):
+                _format_ppt_text(text, None, content["rtl"])
+
+
+def _deck_rtl(pres: Any) -> bool:
+    try:
+        return pres.LayoutDirection == _PP_DIRECTION_RTL
+    except Exception:  # noqa: BLE001 - PowerPoint before 2010
+        return False
 
 
 async def _ppt_update(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -2433,6 +2723,7 @@ async def _ppt_update(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         raise OfficeError(N_("A slide to update is beyond the requested slide count."))
     if not edits and count is None and not theme and rtl is None:
         raise OfficeError(N_("Give the slide text, slide count, colors, or text direction to update."))
+    images = await _slide_images(edits, ctx)
 
     def work(com: ComLayer) -> dict[str, Any]:
         app, _ = _get_app(com, POWERPOINT, start=False)
@@ -2445,26 +2736,36 @@ async def _ppt_update(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             raise OfficeError(fmt("Reducing this presentation to {count} slides requires approval to remove slides.",
                                   count=target))
         _ppt_undo_entry(app)
+        side = rtl if rtl is not None else _deck_rtl(pres)  # which side a picture goes beside the text
         for number, content in edits.items():
             if number <= original:
-                _write_ppt_slide(pres, pres.Slides.Item(number), content)
+                _fill_ppt_slide(pres, pres.Slides.Item(number), content, side)
         for number in range(original + 1, target + 1):
-            _add_ppt_slide(pres, number, edits.get(number, {}))
+            _add_ppt_slide(pres, number, edits.get(number, {}), side)
         _apply_ppt_style(pres, theme, rtl, target)
+        _apply_slide_directions(pres, {n: c for n, c in edits.items() if n <= target})
         for number in range(original, target, -1):
             pres.Slides.Item(number).Delete()
-        return {"presentation": pres.Name, "slides": target, "slides_updated": sorted(edits),
-                "added": max(0, target - original), "removed": max(0, original - target)}
+        out = {"presentation": pres.Name, "slides": target, "slides_updated": sorted(edits),
+               "added": max(0, target - original), "removed": max(0, original - target)}
+        if images:
+            out["images"] = images
+        return out
 
     data = await _job("PowerPoint", work)
-    return SkillResult(True, f"Updated {data['presentation']} in PowerPoint. It now has {data['slides']} slides.", data)
+    pictures = f" Placed {_count(images, 'picture')}." if images else ""
+    return SkillResult(True, f"Updated {data['presentation']} in PowerPoint. It now has {data['slides']} slides."
+                       + pictures, data)
 
 
 def _ppt_update_risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
+    pictures = _sources_risk(args, ctx)
+    if pictures.level == "deny":
+        return pictures
     if args.get("remove_extra") and args.get("slide_count") is not None:
         return Risk("confirm", fmt("This can remove slides after slide {count} from the open presentation.",
                                    count=args["slide_count"]), "delete")
-    return SAFE
+    return pictures
 
 
 _PPT_SAVE_TYPES = ("pptx", "pdf")
@@ -2503,26 +2804,42 @@ async def _ppt_save(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
 _PPT_SLIDE_NUMBER = {"type": "integer", "minimum": 1}
 _PPT_PRESENTATION_PARAM = {"type": "string", "description": "Name of an open presentation. Default: active."}
 _PPT_SLIDE_TEXT = {"title": {"type": "string"}, "bullets": {"type": "array", "items": {"type": "string"}},
-                   "subtitle": {"type": "string"}}
+                   "subtitle": {"type": "string"},
+                   "image": {"type": "string", "description": "A local picture for this slide, e.g. one of the paths "
+                                                             "images.generate returned. Placed beside the bullets, or "
+                                                             "large under the title."},
+                   "rtl": {"type": "boolean", "description": "This slide only: right-to-left text, picture on the "
+                                                            "left."}}
 _PPT_THEME_PARAM = {"type": "object", "properties": {
     role: {"type": "string", "description": "Six-digit hex color, e.g. #F57C00."} for role in _THEME_COLORS
 }}
 _PPT_RTL_PARAM = {"type": "boolean", "description": "Use right-to-left paragraph direction and alignment."}
 
+
+def _describe_pictures(args: dict[str, Any]) -> str:
+    slides = args.get("slides") if isinstance(args.get("slides"), list) else []
+    n = sum(1 for s in slides if isinstance(s, dict) and s.get("image"))
+    return f" and {_count(n, 'picture')}" if n else ""
+
+
 _add("office.ppt_new",
-     "Create a new PowerPoint presentation from slides with titles, bullets and optional subtitles. "
-     "Supports right-to-left text and a whole-deck color theme.",
+     "Create a new PowerPoint presentation in one call: every slide with its title, bullets, optional subtitle and "
+     "optional image. Give each slide its picture as image (a local path, e.g. images.generate's data.paths[i]) in "
+     "this same call, never one picture at a time. Supports right-to-left text and a whole-deck color theme.",
      {"type": "object", "properties": {
          "slides": {"type": "array", "maxItems": MAX_SLIDES, "items": {
              "type": "object", "properties": _PPT_SLIDE_TEXT, "required": ["title"]}},
          "separate": {"type": "boolean", "description": "Only when explicitly asked to create a separate deck."},
          "rtl": _PPT_RTL_PARAM, "theme": _PPT_THEME_PARAM},
       "required": ["slides"]},
-     _ppt_new, lambda a: f"Create a PowerPoint presentation with {len(a.get('slides') or [])} slides.")
+     _ppt_new,
+     lambda a: f"Create a PowerPoint presentation with {len(a.get('slides') or [])} slides{_describe_pictures(a)}.",
+     _sources_risk, _prepare_sources)
 
 _add("office.ppt_update",
-     "Revise the same open PowerPoint presentation. Set slide text, slide count, right-to-left text, or whole-deck "
-     "theme colors. Use remove_extra when the user asks to remove trailing slides.",
+     "Revise the same open PowerPoint presentation. Set slide text, slide pictures (image on a slide replaces the "
+     "picture Vayke put there before), slide count, right-to-left text, or whole-deck theme colors. Pictures for "
+     "several slides go in one call. Use remove_extra when the user asks to remove trailing slides.",
      {"type": "object", "properties": {
          "presentation": _PPT_PRESENTATION_PARAM,
          "slides": {"type": "array", "maxItems": MAX_SLIDES, "items": {"type": "object", "properties": {
@@ -2531,7 +2848,9 @@ _add("office.ppt_update",
          "slide_count": {**_PPT_SLIDE_NUMBER, "description": "Target slide count. Can add blank slides."},
          "theme": _PPT_THEME_PARAM, "rtl": _PPT_RTL_PARAM,
          "remove_extra": {"type": "boolean", "description": "Request approval to remove slides after slide_count."}}},
-     _ppt_update, lambda a: f"Update {a.get('presentation') or 'the open PowerPoint presentation'}.", _ppt_update_risk)
+     _ppt_update,
+     lambda a: f"Update {a.get('presentation') or 'the open PowerPoint presentation'}{_describe_pictures(a)}.",
+     _ppt_update_risk, _prepare_sources)
 
 _add("office.ppt_save",
      "Save a PowerPoint presentation: no path saves it in place; a path saves as pptx or pdf.",
@@ -2614,7 +2933,7 @@ async def _add_image(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         raise OfficeError(N_("Slide and presentation apply to PowerPoint pictures."))
     if args["app"] == "powerpoint" and "document" in args:
         raise OfficeError(N_("Document applies to Word pictures."))
-    path = _source_file(args["path"], ctx, _IMAGE_TYPES, "Office")
+    path = await asyncio.to_thread(_source_file, args["path"], ctx, _IMAGE_TYPES, "Office")
     await asyncio.to_thread(_check_image, path)
     if args["app"] == "powerpoint":
         data = await _job("PowerPoint", lambda com: _insert_ppt_image(com, path, args))
@@ -2624,15 +2943,61 @@ async def _add_image(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
 
 
 _add("office.add_image",
-     "Embed a local image file in the selected PowerPoint slide or at the Word cursor. Use the path returned by "
-     "image generation. PowerPoint also takes an explicit slide number.",
+     "Embed ONE local image file in the selected PowerPoint slide (or slide number) or at the Word cursor. Use the "
+     "path returned by image generation. For pictures on several slides use office.ppt_new or office.ppt_update "
+     "with an image on each slide instead.",
      {"type": "object", "properties": {
          "app": {"type": "string", "enum": ["powerpoint", "word"]},
          "path": {"type": "string", "description": "Local PNG, JPG, GIF, BMP or TIFF file."},
          "slide": _PPT_SLIDE_NUMBER, "presentation": _PPT_PRESENTATION_PARAM, "document": _DOC_PARAM,
          "alt_text": {"type": "string", "maxLength": 1000}},
       "required": ["app", "path"]},
-     _add_image, lambda a: f"Insert {a.get('path')} into {a.get('app')}.")
+     _add_image, lambda a: f"Insert {a.get('path')} into {a.get('app')}.", _sources_risk, _prepare_sources)
+
+# The live model's near-misses, seen in use: slide_number, "image" for the path, no app beside a slide number.
+_ALIASES = {"slide_number": "slide", "slide_index": "slide", "image": "path", "file": "path", "image_path": "path"}
+_APP_NAMES = {"powerpoint": "powerpoint", "power point": "powerpoint", "ppt": "powerpoint", "pptx": "powerpoint",
+              "slides": "powerpoint", "presentation": "powerpoint", "word": "word", "docx": "word", "doc": "word",
+              "document": "word"}
+
+
+def _normalize_add_image(args: dict[str, Any]) -> dict[str, Any]:
+    for alias, key in _ALIASES.items():
+        if alias in args:
+            value = args.pop(alias)
+            args.setdefault(key, value)
+    if isinstance(args.get("slide"), str) and args["slide"].strip().isdigit():
+        args["slide"] = int(args["slide"])
+    app = args.get("app")
+    if isinstance(app, str):
+        key = " ".join(app.casefold().replace("microsoft", "").split())
+        args["app"] = _APP_NAMES.get(key, key)
+    if not args.get("app"):
+        if "document" in args:
+            args["app"] = "word"
+        elif "slide" in args or "presentation" in args:
+            args["app"] = "powerpoint"
+    return args
+
+
+def _normalize_slides(args: dict[str, Any]) -> dict[str, Any]:
+    """A slide's picture under another name ("image_path", "picture", "path") is its image."""
+    slides = args.get("slides")
+    if isinstance(slides, list):
+        fixed = []
+        for slide in slides:
+            if isinstance(slide, dict) and "image" not in slide:
+                alias = next((a for a in ("image_path", "picture", "path") if a in slide), None)
+                if alias:
+                    slide = {**{k: v for k, v in slide.items() if k != alias}, "image": slide[alias]}
+            fixed.append(slide)
+        args["slides"] = fixed
+    return args
+
+
+REGISTRY["office.add_image"].normalize = _normalize_add_image  # type: ignore[attr-defined]
+REGISTRY["office.ppt_new"].normalize = _normalize_slides  # type: ignore[attr-defined]
+REGISTRY["office.ppt_update"].normalize = _normalize_slides  # type: ignore[attr-defined]
 
 
 # =========================================================================== Outlook
@@ -2660,10 +3025,13 @@ async def _outlook_draft(args: dict[str, Any], ctx: SkillContext) -> SkillResult
             p = await asyncio.to_thread(ctx.find_existing, str(raw))
         except AmbiguousFileName:
             raise OfficeError(N_("More than one file in the current File Explorer folder matches that name. Give a full path.")) from None
+        except UnsafePath as exc:
+            raise OfficeError(exc.message) from None
         except ValueError:
             raise OfficeError(N_("An attachment path is empty.")) from None
         if not await asyncio.to_thread(p.is_file):
             raise OfficeError(fmt("There is no file to attach at {path}.", path=str(p)))
+        _refuse_secret(p)  # a draft is one click from being sent
         files.append(p)
 
     display_error = N_("Outlook may have opened the draft. Check the compose window before opening another.")
@@ -2735,7 +3103,7 @@ _add("office.outlook_draft",
          "bcc": {"type": "array", "items": {"type": "string"}}, "subject": {"type": "string"},
          "body": {"type": "string", "description": "Plain text; new lines become line breaks. Long text is fine."},
          "attachments": {"type": "array", "items": {"type": "string"}, "description": "File paths."}}},
-     _outlook_draft, _describe_draft)
+     _outlook_draft, _describe_draft, _sources_risk, _prepare_sources)
 
 
 # =========================================================================== reading presentations and documents
@@ -2751,6 +3119,8 @@ READ_MAX_CHARS = 60_000
 READ_MAX_BLOCKS = 5_000
 _MAX_PACKAGE_BYTES = 300 * 1024 * 1024
 _MAX_PART_BYTES = 60 * 1024 * 1024
+_MAX_READ_BYTES = 400 * 1024 * 1024  # all parts of one read together: one big part listed 200 times stops here
+_MAX_DEPTH = 64  # nested groups or content controls followed; Office nests a handful
 _PP_SAVE_PPTX_COPY = 24
 
 _PPT_READ_TYPES = ("pptx", "pptm", "ppsx", "ppsm", "potx", "potm", "ppt", "pps", "pot", "odp")
@@ -2774,15 +3144,26 @@ def _q(tag: str) -> str:
     return f"{{{_NS[prefix]}}}{local}"
 
 
-_DOC_DOCTYPE = re.compile(rb"<!DOCTYPE|<!ENTITY", re.IGNORECASE)
+class _DoctypeRefused(Exception):
+    pass
+
+
+class _NoDoctype(ET.TreeBuilder):
+    """Office never writes a DOCTYPE, and entities can only be declared in one: any DOCTYPE, wherever it is
+    (after kilobytes of comments, in UTF-16), stops the parse before an entity can be expanded."""
+
+    def doctype(self, name: str, pubid: str | None, system: str | None) -> None:
+        raise _DoctypeRefused()
 
 
 def _parse_xml(data: bytes | str, name: str) -> ET.Element:
     raw = data.encode("utf-8", "replace") if isinstance(data, str) else data
-    if _DOC_DOCTYPE.search(raw[:8192]):  # Office never writes these; entity tricks are refused
-        raise OfficeError(fmt("{name} contains XML that Vayke does not read.", name=name))
+    parser = ET.XMLParser(target=_NoDoctype())
     try:
-        return ET.fromstring(raw)
+        parser.feed(raw)
+        return parser.close()
+    except _DoctypeRefused:
+        raise OfficeError(fmt("{name} contains XML that Vayke does not read.", name=name)) from None
     except ET.ParseError:
         raise OfficeError(fmt("{name} is damaged; its text could not be read.", name=name)) from None
 
@@ -2804,6 +3185,7 @@ class _Package:
             # A password-protected Office file is not a zip package either.
             raise OfficeError(fmt("{name} could not be read: it is damaged, protected with a password, or not "
                                   "really this kind of file.", name=path.name)) from None
+        self.read_bytes = 0
 
     def close(self) -> None:
         self.zip.close()
@@ -2815,12 +3197,16 @@ class _Package:
             info = self.zip.getinfo(part)
         except KeyError:
             return None
-        if info.file_size > _MAX_PART_BYTES:
+        if info.file_size > _MAX_PART_BYTES or self.read_bytes + info.file_size > _MAX_READ_BYTES:
             raise OfficeError(fmt("{name} is too large to read.", name=self.name))
         try:
-            data = self.zip.read(info)
-        except (zipfile.BadZipFile, OSError, RuntimeError):
+            with self.zip.open(info) as part_file:
+                data = part_file.read(_MAX_PART_BYTES + 1)  # never more than the limit, whatever the header says
+        except (zipfile.BadZipFile, OSError, RuntimeError, EOFError, zlib.error):
             raise OfficeError(fmt("{name} is damaged; its text could not be read.", name=self.name)) from None
+        self.read_bytes += len(data)
+        if len(data) > _MAX_PART_BYTES or self.read_bytes > _MAX_READ_BYTES:
+            raise OfficeError(fmt("{name} is too large to read.", name=self.name))
         return _parse_xml(data, self.name)
 
     def rels(self, part: str) -> dict[str, tuple[str, str]]:
@@ -2873,17 +3259,18 @@ def _table_rows(tbl: ET.Element) -> list[list[str]]:
             for tr in tbl.iterfind("a:tr", _NS)]
 
 
-def _shape_texts(tree: ET.Element | None, titles: list[str], bodies: list[str], *, notes: bool = False) -> None:
+def _shape_texts(tree: ET.Element | None, titles: list[str], bodies: list[str], *, notes: bool = False,
+                 depth: int = 0) -> None:
     """Text of every shape in reading order (the order of the shape tree), groups and tables included."""
-    if tree is None:
+    if tree is None or depth > _MAX_DEPTH:  # a crafted file nesting thousands of groups is not followed down
         return
     for child in tree:
         tag = child.tag
         if tag == _q("mc:AlternateContent"):
             choice = child.find("mc:Choice", _NS)
-            _shape_texts(choice, titles, bodies, notes=notes)
+            _shape_texts(choice, titles, bodies, notes=notes, depth=depth + 1)
         elif tag == _q("p:grpSp"):
-            _shape_texts(child, titles, bodies, notes=notes)
+            _shape_texts(child, titles, bodies, notes=notes, depth=depth + 1)
         elif tag == _q("p:sp"):
             ph = child.find("p:nvSpPr/p:nvPr/p:ph", _NS)
             kind = ph.get("type", "body") if ph is not None else None
@@ -3025,8 +3412,8 @@ def _w_text(node: ET.Element) -> str:
     return "".join(parts).strip()
 
 
-def _w_blocks(body: ET.Element | None, levels: dict[str, int], out: list[dict[str, Any]]) -> None:
-    if body is None:
+def _w_blocks(body: ET.Element | None, levels: dict[str, int], out: list[dict[str, Any]], depth: int = 0) -> None:
+    if body is None or depth > _MAX_DEPTH:
         return
     for child in body:
         if len(out) > READ_MAX_BLOCKS:
@@ -3059,9 +3446,9 @@ def _w_blocks(body: ET.Element | None, levels: dict[str, int], out: list[dict[st
             if rows:
                 out.append({"table": rows})
         elif tag == _q("w:sdt"):
-            _w_blocks(child.find("w:sdtContent", _NS), levels, out)
+            _w_blocks(child.find("w:sdtContent", _NS), levels, out, depth + 1)
         elif tag == _q("mc:AlternateContent"):
-            _w_blocks(child.find("mc:Choice", _NS), levels, out)
+            _w_blocks(child.find("mc:Choice", _NS), levels, out, depth + 1)
 
 
 def docx_blocks(path: Path) -> list[dict[str, Any]]:
@@ -3217,26 +3604,48 @@ def _ppt_copy_of_file(com: ComLayer, path: Path, copy: Path) -> dict[str, Any]:
     started = app is None
     if started:
         app = com.create(POWERPOINT)
-    _ready(com, app, "PowerPoint")
+    try:
+        _ready(com, app, "PowerPoint")
+        return _ppt_save_copy(app, path, copy)  # its presentation proxies are released when it returns
+    finally:
+        if started and not com.private:
+            _quit_unused(app, POWERPOINT)  # it was started only for this, even when the read failed
+
+
+def _ppt_save_copy(app: Any, path: Path, copy: Path) -> dict[str, Any]:
     for p in app.Presentations:
         if _same_file(p.FullName, path):
             p.SaveCopyAs(str(copy), _PP_SAVE_PPTX_COPY)
             return {"name": p.Name}
-    previous = app.AutomationSecurity
-    app.AutomationSecurity = _MSO_FORCE_DISABLE
+    alerts = app.DisplayAlerts
+    app.DisplayAlerts = _PP_ALERTS_NONE  # a prompt in a window nobody sees would hang the read
     try:
-        pres = app.Presentations.Open(str(path), _MSO_TRUE, _MSO_FALSE, _MSO_FALSE)  # ReadOnly, Untitled, WithWindow
+        previous = app.AutomationSecurity
+        app.AutomationSecurity = _MSO_FORCE_DISABLE
+        try:
+            pres = app.Presentations.Open(str(path), _MSO_TRUE, _MSO_FALSE, _MSO_FALSE)  # ReadOnly, Untitled, WithWindow
+        finally:
+            app.AutomationSecurity = previous
+        try:
+            pres.SaveCopyAs(str(copy), _PP_SAVE_PPTX_COPY)
+            return {"name": pres.Name}
+        finally:
+            pres.Close()
+            pres = None
     finally:
-        app.AutomationSecurity = previous
+        app.DisplayAlerts = alerts
+
+
+def _quit_unused(app: Any, progid: str) -> None:
+    """Quit an app Vayke started for one read, unless the user has opened something in it meanwhile."""
     try:
-        pres.SaveCopyAs(str(copy), _PP_SAVE_PPTX_COPY)
-        name = pres.Name
-    finally:
-        pres.Close()
-        pres = None
-    if started and not com.private and not app.Presentations.Count:
-        app.Quit()  # it was started only for this
-    return {"name": name}
+        if progid == POWERPOINT:
+            if not app.Presentations.Count:
+                app.Quit()
+        elif not app.Documents.Count:
+            app.Quit(_WD_DO_NOT_SAVE)
+    except Exception as exc:  # noqa: BLE001 - it may already be gone
+        log.warning("%s started for a read did not quit: %s", _LABELS[progid], type(exc).__name__)
 
 
 def _word_xml_of_open(com: ComLayer, name: str | None, path: Path | None) -> dict[str, Any] | None:
@@ -3261,33 +3670,52 @@ def _word_xml_of_file(com: ComLayer, path: Path) -> dict[str, Any]:
     started = app is None
     if started:
         app = com.create(WORD)  # stays invisible: nothing here makes it visible
-    _ready(com, app, "Word")
+    try:
+        _ready(com, app, "Word")
+        return _word_xml(com, app, path)  # its document proxies are released when it returns
+    finally:
+        if started and not com.private:
+            _quit_unused(app, WORD)  # it was started only for this, even when the read failed
+
+
+def _word_xml(com: ComLayer, app: Any, path: Path) -> dict[str, Any]:
     for d in app.Documents:
         if _same_file(d.FullName, path):
             return {"name": d.Name, "xml": str(d.WordOpenXML)}
-    previous = app.AutomationSecurity
-    app.AutomationSecurity = _MSO_FORCE_DISABLE
+    alerts = app.DisplayAlerts
+    app.DisplayAlerts = _WD_ALERTS_NONE  # a prompt in a window nobody sees would hang the read
     try:
-        # FileName, ConfirmConversions, ReadOnly, AddToRecentFiles, PasswordDocument, PasswordTemplate, Revert,
-        # WritePasswordDocument, WritePasswordTemplate, Format (auto), Encoding, Visible. The empty passwords make
-        # a protected file fail instead of asking for one on screen.
-        doc = app.Documents.Open(str(path), False, True, False, "", "", False, "", "", 0, com.missing, False)
+        previous = app.AutomationSecurity
+        app.AutomationSecurity = _MSO_FORCE_DISABLE
+        try:
+            # FileName, ConfirmConversions, ReadOnly, AddToRecentFiles, PasswordDocument, PasswordTemplate, Revert,
+            # WritePasswordDocument, WritePasswordTemplate, Format (auto), Encoding, Visible. The empty passwords
+            # make a protected file fail instead of asking for one on screen.
+            doc = app.Documents.Open(str(path), False, True, False, "", "", False, "", "", 0, com.missing, False)
+        finally:
+            app.AutomationSecurity = previous
+        try:
+            return {"name": doc.Name, "xml": str(doc.WordOpenXML)}
+        finally:
+            doc.Close(_WD_DO_NOT_SAVE)
+            doc = None
     finally:
-        app.AutomationSecurity = previous
-    try:
-        xml = str(doc.WordOpenXML)
-        name = doc.Name
-    finally:
-        doc.Close(_WD_DO_NOT_SAVE)
-        doc = None
-    if started and not com.private and not app.Documents.Count:
-        app.Quit(_WD_DO_NOT_SAVE)  # it was started only for this
-    return {"name": name, "xml": xml}
+        app.DisplayAlerts = alerts
 
 
 def _needs_app(suffix: str, label: str, modern: str) -> OfficeError:
     return OfficeError(fmt("Reading .{suffix} files needs {app}, which is not installed here. Saved as .{modern}, "
                            "the file can be read without it.", suffix=suffix, app=label, modern=modern))
+
+
+async def _refuse_downloaded(path: Path, label: str, modern: str) -> None:
+    """Reading an old format means opening it in Office in the background, outside Protected View: a downloaded
+    file could fetch remote templates or linked objects there. The .pptx/.docx formats are read without Office."""
+    if await asyncio.to_thread(_from_internet, path):
+        raise OfficeError(fmt("{name} came from the internet. Reading a .{suffix} file would open it in {app} "
+                              "outside Protected View, so Vayke does not. Saved as .{modern}, it can be read "
+                              "without {app}.", name=path.name, suffix=path.suffix.lower().lstrip("."), app=label,
+                              modern=modern))
 
 
 async def _ppt_read(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -3315,6 +3743,7 @@ async def _ppt_read(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         else:
             if not office_installed(POWERPOINT):
                 raise _needs_app(path.suffix.lower().lstrip("."), "PowerPoint", "pptx")
+            await _refuse_downloaded(path, "PowerPoint", "pptx")
             await _job("PowerPoint", lambda com: _ppt_copy_of_file(com, path, copy), FILE_TIMEOUT_S)
             source = copy
         slides, total = await asyncio.to_thread(pptx_slides, source, first)
@@ -3360,6 +3789,7 @@ async def _word_read(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     else:
         if not office_installed(WORD):
             raise _needs_app(path.suffix.lower().lstrip("."), "Word", "docx")
+        await _refuse_downloaded(path, "Word", "docx")
         info = await _job("Word", lambda com: _word_xml_of_file(com, path), FILE_TIMEOUT_S)
         xml = info["xml"]
     if xml is not None:
@@ -3396,7 +3826,8 @@ _add("office.ppt_read",
          "from_slide": {"type": "integer", "minimum": 1,
                         "description": "Use next_slide from the previous result to continue a long deck."}}},
      _ppt_read, lambda a: (f"Open and read {a['path']}." if a.get("show") and a.get("path") else
-                           f"Read the text of {a.get('path') or a.get('presentation') or 'the open presentation'}."))
+                           f"Read the text of {a.get('path') or a.get('presentation') or 'the open presentation'}."),
+     _sources_risk, _prepare_sources)
 
 _add("office.word_read",
      "Read the text of a Word document: paragraphs with their heading levels (heading 0 is the title), list "
@@ -3408,4 +3839,5 @@ _add("office.word_read",
          "document": {"type": "string", "description": "Name of an open document (instead of a path)."},
          "from_block": {"type": "integer", "minimum": 1,
                         "description": "First paragraph or table to read, counted as in the result's n."}}},
-     _word_read, lambda a: f"Read the text of {a.get('path') or a.get('document') or 'the open document'}.")
+     _word_read, lambda a: f"Read the text of {a.get('path') or a.get('document') or 'the open document'}.",
+     _sources_risk, _prepare_sources)

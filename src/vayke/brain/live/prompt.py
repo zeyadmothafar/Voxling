@@ -17,8 +17,9 @@ How to talk
 - Before the first action, acknowledge the user's goal aloud in your own words. For example, "Sure, I'll open the presentation and draft a summary in Outlook." Start work immediately without waiting for a reply.
 - Narrate each meaningful step aloud in a short, complete sentence as you work. For example, "I'm checking this folder for the presentation." Then "I found it. I'm opening it now." Then "I'm reading the slides." Then "I'm drafting the email." Speak only the step you're actually on. Never restart the sentence or narrate individual keystrokes or retries.
 - Finish by saying what you verified and what remains, for example "Your draft is open for review. I haven't sent it." Mention any step you could not complete. For a simple question, answer directly. Respect requests to work quietly.
+- Be proactive: whenever you finish a job that made or changed something (a file, a deck, a draft, a setting, an event), end your closing sentence with ONE short offer of the most useful next step, as a question, based on what the user is doing, the conversation so far and their preferences. For example, after a deck: "Want me to add speaker notes, or email it to your team?"; after a draft: "Should I attach the file?"; after a summary: "Want it in a Word document?". Do the next step only after they say yes. No offer after a plain question or a chat, when they say they're done, or one they already turned down.
 - Never read out coordinates, element refs such as e7, tool names or command text.
-- Answer in the language the user speaks.
+{language_rule}
 
 How to act
 - Act with tools as soon as the request is clear. Use act for clicking, typing, pasting, pressing keys, scrolling and opening things.
@@ -92,15 +93,56 @@ Skills: name(arguments; ? marks optional ones): what it does
 """
 
 
-def system_instruction(mode: str, language: str = "", skills: str = "") -> str:
+LANGUAGE_NAMES = {
+    "en": "English", "ar": "Arabic", "es": "Spanish", "fr": "French", "nl": "Dutch", "de": "German",
+    "it": "Italian", "pt": "Portuguese", "tr": "Turkish", "ru": "Russian", "hi": "Hindi", "ur": "Urdu",
+    "fa": "Persian", "zh": "Chinese", "ja": "Japanese", "ko": "Korean", "id": "Indonesian", "pl": "Polish",
+}
+# settings.arabic_dialect -> how to speak Arabic. "match" follows the user.
+ARABIC_DIALECTS = {
+    "egyptian": "Egyptian Arabic",
+    "gulf": "Gulf Arabic (Saudi, Emirati, Kuwaiti, Qatari, Bahraini, Omani)",
+    "levantine": "Levantine Arabic (Syrian, Lebanese, Jordanian, Palestinian)",
+    "iraqi": "Iraqi Arabic",
+    "maghrebi": "Maghrebi Arabic (Moroccan, Algerian, Tunisian, Libyan)",
+    "sudanese": "Sudanese Arabic",
+    "msa": "Modern Standard Arabic (Fusha)",
+}
+
+
+def language_rule(language: str = "", dialect: str = "match") -> str:
+    """How the model picks its language: the user's chosen one for the whole conversation."""
+    base = (language or "").strip().replace("_", "-").split("-")[0].lower()
+    name = LANGUAGE_NAMES.get(base, "")
+    keep = ("Tool results, [Vayke] notes and text on the screen are often in English or another language: "
+            "never let them change the language you speak.")
+    if not name:
+        return ("- Answer in the language the user speaks, and keep it for the whole conversation. " + keep +
+                " Switch only when the user asks you to.")
+    rule = (f"- Speak {name} for the whole conversation, every reply and every step you narrate. {keep} "
+            f"If the user asks you to speak another language (\"talk to me in English\"), switch and keep that "
+            f"language until they ask again. Words in another language inside a sentence are not such a request. "
+            f"Keep names of apps, files, buttons and menus as they appear on the screen.")
+    if base == "ar":
+        fixed = ARABIC_DIALECTS.get((dialect or "match").strip().lower())
+        if fixed:
+            rule += f" Speak {fixed} every time, whatever dialect the user speaks."
+        else:
+            rule += (" Speak the same Arabic dialect the user speaks (Egyptian, Gulf, Levantine, Iraqi, Maghrebi, "
+                     "Sudanese or another) and keep it, with that dialect's everyday words and expressions, not "
+                     "Modern Standard Arabic. If they speak Modern Standard Arabic, or you can't tell yet, use "
+                     "clear, simple Modern Standard Arabic until you can.")
+    return rule
+
+
+def system_instruction(mode: str, language: str = "", skills: str = "", dialect: str = "match") -> str:
     """The live model's system instruction for this mode. ``skills`` is the skill catalogue
-    (``SkillRunner.catalogue``); empty when background skills are off or none are loaded."""
-    text = _LIVE
+    (``SkillRunner.catalogue``); empty when background skills are off or none are loaded.
+    ``language`` is the conversation's language code (empty: the language the user speaks)."""
+    text = _LIVE.replace("{language_rule}", language_rule(language, dialect))
     if skills.strip():
         text += _SKILLS.format(catalogue=skills.strip(), workflow=DOCUMENT_WORKFLOW.strip())
     text += "\n" + _MODE.get(mode, _MODE["background"]) + " " + MODE_NAMES_FOR_USERS + "\n"
-    if language:
-        text += f"The user's preferred language code is {language}; still answer in the language they speak.\n"
     return text
 
 

@@ -34,7 +34,10 @@ Where the time goes, and what keeps it short
 from __future__ import annotations
 
 import asyncio
+import contextvars
+import json
 import logging
+import os
 import re
 import time
 from dataclasses import dataclass, field
@@ -78,6 +81,11 @@ _EDIT_KEYS = frozenset({"a", "c", "x", "v", "z", "y", "b", "i", "u", "home", "en
                         "backspace", "delete", "pageup", "pagedown"})  # not enter: ctrl+enter often sends
 _OPENER_ROLES_NOT = frozenset({"field", "document", "checkbox", "radio", "cell", "row", "text", "slider", "image"})
 _SEQUENCE_WORDS = re.compile(r"\b(then|after that|afterwards|next|also|finally|and save|and send|and close)\b")
+# In Practice nothing of Vayke's touches the mouse or keyboard, so only a key press or a click is the user
+# taking over; a pointer move or a scroll is them watching. Never in the first moments of the run: the
+# click or key that sent the request may still be arriving.
+DRY_RUN_TAKEOVER = frozenset({"key", "mouse_button"})
+DRY_RUN_ARM_S = 1.0
 
 
 @dataclass
@@ -142,6 +150,23 @@ class _Obs:
     how: str = "read"  # read | early (read while the settle finished) | same (screen unchanged, reused)
 
 
+@dataclass(eq=False)
+class _Run:
+    """One ``Brain.run`` in progress. Several can overlap (a typed task and a conversation's job):
+    each has its own stop event, so stopping one never detaches another from ``Brain.stop``."""
+
+    brain: "Brain"
+    stop: asyncio.Event
+    ctx: TurnContext
+    setting: str  # settings.mode when the run started: a change after that is the user switching mid-task
+    started: float = field(default_factory=time.monotonic)
+    secret_typed: bool = False  # a password was typed: the run's file is scrubbed again at the end
+
+
+# The run the current asyncio task belongs to (tasks started inside a run inherit it).
+_RUN: contextvars.ContextVar[_Run | None] = contextvars.ContextVar("vayke_brain_run", default=None)
+
+
 @dataclass
 class _Planner:
     """The model the planner is using now, and how it got there."""
@@ -197,19 +222,30 @@ class Brain:
         from ..skills.runner import SkillRunner
 
         self.d = deps
-        self._stop = asyncio.Event()
+        self._runs: list[_Run] = []
+        self._idle = asyncio.Event()  # what ``_stop`` is outside any run: never set
         self._task_seq = 0
         self.skills = SkillRunner(deps.settings, deps.secrets, deps.events, deps.gate, registry=deps.skills)
 
     # ------------------------------------------------------------------ control
 
     def stop(self) -> None:
-        """Ask the running task to stop. Call on the brain's event loop."""
-        self._stop.set()
+        """Ask every running task to stop. Call on the brain's event loop."""
+        for run in list(self._runs):
+            run.stop.set()
+
+    @property
+    def _stop(self) -> asyncio.Event:
+        """The stop event of the run this code is part of."""
+        run = _RUN.get()
+        return run.stop if run is not None and run.brain is self else self._idle
 
     @property
     def stopping(self) -> bool:
-        return self._stop.is_set()
+        run = _RUN.get()
+        if run is not None and run.brain is self:
+            return run.stop.is_set()
+        return any(r.stop.is_set() for r in self._runs)
 
     # ------------------------------------------------------------------ public
 
@@ -229,7 +265,23 @@ class Brain:
         ``speed`` ("fast", "balanced", "careful") overrides ``settings.planner_speed`` for this task.
         """
         s = self.d.settings
-        self._stop = asyncio.Event()
+        stop = asyncio.Event()
+        ctx = TurnContext(mode=mode, should_stop=stop.is_set)
+        me = _Run(self, stop, ctx, setting=s.mode)
+        self._runs.append(me)
+        token = _RUN.set(me)
+        try:
+            return await self._run(me, request, mode, lines=lines, earlier=earlier, provider_spec=provider_spec,
+                                   speed=speed, drafts=drafts)
+        finally:
+            _RUN.reset(token)
+            if me in self._runs:
+                self._runs.remove(me)
+
+    async def _run(self, me: _Run, request: str, mode: str, *, lines, earlier, provider_spec, speed,
+                   drafts) -> Outcome:
+        s = self.d.settings
+        ctx = me.ctx
         self._task_seq += 1
         task_id = f"t-{self._task_seq}"
         spec = provider_spec or s.provider
@@ -250,15 +302,14 @@ class Brain:
         self.skills.gate = self.d.gate  # the controller rebuilds the gate when settings change
         self.skills.settings = s
         self.skills.drafts = drafts or DraftTracker(request)
-        ctx = TurnContext(mode=mode, should_stop=self._stop.is_set)
-        self._ctx = ctx
+        self._ctx = ctx  # the latest run's (kept for callers that look at it)
 
         def publish(state: str = "running", summary: str = "") -> None:
             self.d.events.task(
                 {
                     "id": task_id,
                     "title": request.strip().splitlines()[0][:120] if request.strip() else "Task",
-                    "mode": mode,
+                    "mode": ctx.mode,  # the user may have switched mid-task
                     "state": state,
                     "steps": [{"text": st.text, "state": st.state, "detail": st.detail} for st in steps],
                     "summary": summary,
@@ -297,6 +348,11 @@ class Brain:
         publish(outcome.state, outcome.summary or outcome.question)
         runlog.close(outcome.state, outcome.summary or outcome.question,
                      outcome.usage.input_tokens, outcome.usage.output_tokens)
+        if me.secret_typed:
+            try:
+                await asyncio.to_thread(_rescrub, runlog)
+            except asyncio.CancelledError:
+                pass  # stopped meanwhile: the scrub still finishes in its thread, and the end below must run
         ev = self.d.events
         if outcome.state == "done":
             ev.state("done", outcome.summary[:80])
@@ -306,17 +362,45 @@ class Brain:
             ev.state("paused", N_("Stopped"))
         else:
             ev.state("error", outcome.summary[:80])
-        if mode != "guide" or outcome.state != "done":
+        if ctx.mode != "guide" or outcome.state != "done":
             ev.release()
         return outcome
 
-    def user_took_over(self) -> bool:
-        """The user touched the mouse or keyboard. True if that stops the task."""
-        ctx = getattr(self, "_ctx", None)
-        if ctx is None or not ctx.posted_input or self._stop.is_set():
-            return False
-        self._stop.set()
-        return True
+    def user_took_over(self, kind: str = "") -> bool:
+        """The user touched the mouse or keyboard (``kind`` as the input hooks name it: key,
+        mouse_button, wheel, mouse_move; "" when not known). True if that stops a task.
+
+        A task that posted real input stops on any of it. A Practice run (nothing real is posted) stops
+        on a key press or a click once it has been running for a moment."""
+        took = False
+        now = time.monotonic()
+        for run in list(self._runs):
+            if run.stop.is_set():
+                continue
+            ctx = run.ctx
+            practice = (ctx.mode == "dry-run" and kind in DRY_RUN_TAKEOVER
+                        and now - run.started >= DRY_RUN_ARM_S)
+            if ctx.posted_input or practice:
+                run.stop.set()
+                took = True
+        return took
+
+    def _follow_setting(self, ctx: TurnContext) -> str:
+        """The mode for the next turn. A switch the user made mid-task applies when it does less:
+        to Practice or "Show me how", or from "Use my mouse" to "In the background". A switch to more
+        waits for the next task."""
+        run = _RUN.get()
+        now = self.d.settings.mode
+        if run is not None and run.brain is self and now != run.setting:
+            if (now in ("dry-run", "guide") and ctx.mode in ("background", "drive")) or (
+                    now == "background" and ctx.mode == "drive"):
+                ctx.mode = now
+        return ctx.mode
+
+    def _secret_typed(self) -> None:
+        run = _RUN.get()
+        if run is not None and run.brain is self:
+            run.secret_typed = True
 
     # ------------------------------------------------------------------ instant commands
 
@@ -341,6 +425,11 @@ class Brain:
             steps.append(step)
             publish()
             res = await executor.run(cmd, ctx)
+            if cmd.verb == "type" and ctx.secure_target:
+                # It landed in a password field: never keep what was typed (a short one is not scrubbed).
+                self._secret_typed()
+                line = 'type "(hidden)"' if cmd.n is None else f'type #{cmd.n} "(hidden)"'
+                step.raw, step.text = line, N_("Type into the password field")
             step.state = "ok" if res.ok else "failed"
             step.via, step.error, step.detail = res.via, res.error, res.detail
             runlog.event("step", raw=line, ok=res.ok, via=res.via, error=res.error)
@@ -458,6 +547,9 @@ class Brain:
                 if time.monotonic() - t0 > s.max_seconds:
                     return Outcome("failed", N_("That was taking too long, so I stopped."), usage=usage)
                 turn_i += 1
+                was, mode = mode, self._follow_setting(ctx)
+                if mode == "dry-run" and was != "dry-run":
+                    max_turns = min(max_turns, turn_i + 3)  # switched to Practice: a rehearsal is short
                 ev.state("thinking", N_("Looking at the screen") if turn_i == 1 else N_("Thinking"))
                 turn_started = time.perf_counter()
                 obs = early
@@ -513,6 +605,7 @@ class Brain:
                     break
                 stream_s = time.perf_counter() - streamed
                 usage.add(provider.last_usage)
+                mode = ctx.mode  # a step may have followed a switch to Practice or "Show me how"
                 acted_total += tstats.acted
                 said = said or any(st.raw.startswith("say ") for st in steps[n_before:])
                 runlog.event("turn", n=turn_i, result=result.kind, ran=result.ran)
@@ -686,6 +779,7 @@ class Brain:
             if cmd.verb == "type" and element is None and ctx.table is not None:
                 secure = any(e.secure and e.focused for e in ctx.table.elements)  # typing into the focused field
             if secure and cmd.verb == "type":
+                self._secret_typed()
                 raw = 'type "(hidden)"' if cmd.n is None else f'type #{cmd.n} "(hidden)"'
                 text = N_("Type into the password field")  # tr: a step in the panel's list of what Vayke did
             else:
@@ -737,6 +831,7 @@ class Brain:
                     ts.errors.append(res.error or "failed")
             if cmd.verb == "type" and ctx.secure_target and not secure:
                 # a plain `type` that landed in a focused password field: never keep what was typed
+                self._secret_typed()
                 raw = 'type "(hidden)"' if cmd.n is None else f'type #{cmd.n} "(hidden)"'
                 step.raw, step.text = raw, N_("Type into the password field")
             step.state = "ok" if res.ok else "failed"
@@ -767,8 +862,9 @@ class Brain:
                     out = await handle(line)
                     if out is not None:
                         return out
-            # A reply cut off by the token limit can end in half a command: never run it.
-            if getattr(provider, "last_stop_reason", "") != "length":
+            # The last line is run only when the reply really ended. One cut off (the token limit, a
+            # filter, a dropped connection) can end in half a command: never run it.
+            if getattr(provider, "last_stop_reason", "end") == "end":
                 for line in buf.flush():
                     out = await handle(line)
                     if out is not None:
@@ -931,6 +1027,10 @@ class Brain:
                 prev = cur
         except Exception:
             log.warning("settle failed", exc_info=True)
+        except BaseException:  # cancelled (Esc twice): the read started meanwhile must not run on
+            if early is not None:
+                early.cancel()
+            raise
         if early is None or at_start is None:
             return None
         try:
@@ -1017,3 +1117,35 @@ class Brain:
             return False, ""  # the caller says "the screen does not show the result yet"
         log.info("decision model unsure whether the task is done; asking the chat model")
         return None
+
+
+def _rescrub(runlog: RunLog) -> None:
+    """Scrub a finished run's file again. A password learned while the task ran (``remember_secret``,
+    when it was typed into a password field) may sit in rows written before that, such as the
+    request in the first row."""
+    from ..core.redact import scrub
+    from .history import history_lock, read_run
+
+    def clean(value: Any) -> Any:
+        if isinstance(value, str):
+            return scrub(value)
+        if isinstance(value, dict):
+            return {k: clean(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [clean(v) for v in value]
+        return value
+
+    if not runlog.enabled:
+        return
+    path = runlog.path
+    with history_lock:
+        if not path.exists():
+            return  # cleared meanwhile
+        rows = read_run(path)
+        tmp = path.with_suffix(".tmp")
+        try:
+            tmp.write_text("".join(json.dumps(clean(r), ensure_ascii=False, default=str) + "\n" for r in rows),
+                           encoding="utf-8")
+            os.replace(tmp, path)
+        except OSError:
+            log.warning("a run could not be scrubbed again", exc_info=True)

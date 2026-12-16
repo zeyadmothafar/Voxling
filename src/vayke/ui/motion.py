@@ -7,6 +7,7 @@ the curve are in ``vayke.ui.theme``.
 from __future__ import annotations
 
 import sys
+import time
 from typing import Any, Callable
 
 from PySide6.QtCore import QEasingCurve, QObject, QPointF, QVariantAnimation
@@ -24,18 +25,26 @@ def set_preference(value: str) -> None:
     _preference = value if value in ("system", "on", "off") else "system"
 
 
+_system_cache: tuple[float, bool] = (-1e9, True)  # (when read, value)
+SYSTEM_RECHECK_S = 2.0  # spinners ask every frame; Windows is asked at most this often
+
+
 def _system_animations() -> bool:
     """Windows > Settings > Ease of Access > Display > "Show animations in Windows"."""
+    global _system_cache
     if sys.platform != "win32":
         return True
+    now = time.monotonic()
+    if now - _system_cache[0] < SYSTEM_RECHECK_S:
+        return _system_cache[1]
     try:
-        import ctypes
+        from .overlay_win32 import client_animations_enabled  # prototyped user32, not the shared windll
 
-        on = ctypes.c_int(1)
-        ctypes.windll.user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(on), 0)  # SPI_GETCLIENTAREAANIMATION
-        return bool(on.value)
+        on = client_animations_enabled()
     except Exception:  # noqa: BLE001
-        return True
+        on = True
+    _system_cache = (now, on)
+    return on
 
 
 def enabled() -> bool:

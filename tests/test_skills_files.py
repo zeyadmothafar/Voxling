@@ -111,7 +111,8 @@ def test_areas(ctx, home):
     assert area(home) == ""
     assert area(home / "AppData" / "Roaming" / "Spotify" / "prefs") == "appdata"
     assert area(home / "AppData" / "Local" / "Google" / "Chrome") == "appdata"
-    assert area(home / "AppData" / "Roaming" / "Vayke" / "settings.json") == ""
+    # Vayke's own folders are other apps' data too (and resolve_path refuses the real ones outright)
+    assert area(home / "AppData" / "Roaming" / "Vayke" / "settings.json") == "appdata"
     assert area(home / "AppData" / "Local" / "Temp" / "x.txt") == ""
     assert area(WINDOWS + "\\System32\\drivers") == "system"
     assert area(PROGRAM_FILES + "\\App\\app.exe") == "system"
@@ -168,7 +169,8 @@ def test_writes_into_protected_areas_are_denied(ctx, target):
 def test_listing_protected_areas_asks_first(ctx, target):
     for name, args in (("files.list", {"path": target}), ("files.find", {"folder": target, "name": "*.txt"})):
         verdict = risk(name, args, ctx)
-        assert (verdict.level, verdict.kind) == ("confirm", "system"), (name, target)
+        # "privacy": turning off "Ask before risky actions" never skips looking through protected areas
+        assert (verdict.level, verdict.kind) == ("confirm", "privacy"), (name, target)
     assert risk("files.read", {"path": target + "\\a.txt"}, ctx).level == "confirm"
     assert risk("files.copy", {"paths": [target + "\\a.txt"], "to_folder": "Documents"}, ctx).level == "confirm"
 
@@ -206,10 +208,11 @@ def test_overwriting_and_runnable_types_ask_first(ctx, home):
     assert risk("files.write", {"path": "Documents\\a.txt", "text": "x"}, ctx).level == "safe"  # run refuses
     verdict = risk("files.write", {"path": "Documents\\a.txt", "text": "x", "overwrite": True}, ctx)
     assert (verdict.level, verdict.kind) == ("confirm", "files")
+    # "command": creating a script is like running a command, so it always asks
     verdict = risk("files.write", {"path": "Desktop\\run.bat", "text": "echo"}, ctx)
-    assert (verdict.level, verdict.kind) == ("confirm", "system")
+    assert (verdict.level, verdict.kind) == ("confirm", "command")
     verdict = risk("files.rename", {"path": "Documents\\a.txt", "new_name": "a.ps1"}, ctx)
-    assert (verdict.level, verdict.kind) == ("confirm", "system")
+    assert (verdict.level, verdict.kind) == ("confirm", "command")
     (home / "Desktop" / "a.txt").write_text("other")
     verdict = risk("files.copy", {"paths": ["Documents\\a.txt"], "to_folder": "Desktop", "overwrite": True}, ctx)
     assert (verdict.level, verdict.kind) == ("confirm", "files")
@@ -220,7 +223,7 @@ def test_overwriting_and_runnable_types_ask_first(ctx, home):
 def test_opening_program_files_asks_first(ctx, home):
     for name in ("setup.exe", "script.ps1", "install.msi", "macro.vbs", "x.lnk", "a.reg", "b.hta", "c.cmd"):
         verdict = risk("files.open", {"path": f"Downloads\\{name}"}, ctx)
-        assert (verdict.level, verdict.kind) == ("confirm", "system"), name
+        assert (verdict.level, verdict.kind) == ("confirm", "command"), name
     assert risk("files.open", {"path": "Documents\\report.pdf"}, ctx).level == "safe"
     assert risk("files.open", {"path": "Documents"}, ctx).level == "safe"
 

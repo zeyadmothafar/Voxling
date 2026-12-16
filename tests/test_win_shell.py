@@ -365,7 +365,7 @@ def test_live_own_process_facts():
     app, elevated = s._process_facts(sh._api(), os.getpid())
     assert app == os.path.splitext(os.path.basename(sys.executable))[0].lower()
     assert elevated is False  # never "more privileged than ourselves"
-    assert s._process_facts(sh._api(), 0) == ("", False)
+    assert s._process_facts(sh._api(), 0) == ("", True)  # no owner: never drive it (fail closed)
     level = sh._token_integrity(sh._api(), sh._api().kernel32.GetCurrentProcess())
     assert level is not None and level >= 0x1000
 

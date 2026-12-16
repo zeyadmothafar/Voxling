@@ -30,6 +30,7 @@ Levels, by how much of the desktop shows through:
 """
 from __future__ import annotations
 
+import functools
 import logging
 import threading
 import time
@@ -361,12 +362,19 @@ class Backdrop(QObject):
         self._image: QImage | None = None
         self._lock = threading.Lock()
         self._job: tuple[int, int, int, int, int, int, float] | None = None  # screen rect, logical size, dpr
+        # Each worker has its own stop and wake tokens: a worker that is still
+        # finishing a frame when the window opens again must not see the new
+        # worker's "go" and run on beside it (a thread and its GDI objects lost).
         self._wake = threading.Event()
-        self._stop = False
+        self._halt = threading.Event()
         self._thread: threading.Thread | None = None
+        self._still = 0  # captures in a row that found nothing new (written by the worker)
+        self._base_ms = max(40, int(self._interval * 1000))
         self._tick = QTimer(self)
-        self._tick.setInterval(max(40, int(self._interval * 1000)))
+        self._tick.setInterval(self._base_ms)
         self._tick.timeout.connect(self._post_job)
+        # Destroyed with its widget: let the worker finish before the signal it emits goes.
+        widget.destroyed.connect(self._teardown_for(self))
 
     def image(self) -> QImage | None:
         with self._lock:
@@ -380,26 +388,61 @@ class Backdrop(QObject):
         if not hidden_from_capture(self._widget):
             self.enabled = False
             return
-        self._stop = False
-        self._thread = threading.Thread(target=self._run, name="vayke-glass", daemon=True)
+        self._halt, self._wake = threading.Event(), threading.Event()
+        self._still = 0
+        self._tick.setInterval(self._base_ms)
+        self._thread = threading.Thread(target=self._run, args=(self._halt, self._wake), name="vayke-glass", daemon=True)
         self._thread.start()
         self._tick.start()
         self._post_job()
 
     def stop(self) -> None:
+        """Stop capturing. The worker ends on its own (it is not waited for: this runs as a window hides)."""
         self._tick.stop()
-        self._stop = True
+        self._halt.set()
         self._wake.set()
         self._thread = None
 
+    def close(self, timeout: float = 1.0) -> None:
+        """Stop and wait for the worker to finish (teardown)."""
+        thread = self._thread
+        self.stop()
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout)
+
+    @staticmethod
+    def _teardown_for(backdrop: "Backdrop"):
+        # Holds the thread and its tokens, not the Backdrop: by the time the
+        # widget's destroyed signal arrives the Backdrop's C++ half may be gone.
+        def _teardown(*_args) -> None:
+            thread, halt, wake = backdrop._thread, backdrop._halt, backdrop._wake
+            halt.set()
+            wake.set()
+            if thread is not None and thread is not threading.current_thread():
+                thread.join(1.0)
+
+        return _teardown
+
     def refresh(self) -> None:
         """Ask for a fresh render now (after a move or a resize)."""
+        self._still = 0
+        if self._tick.interval() != self._base_ms:
+            self._tick.setInterval(self._base_ms)
         self._post_job()
+
+    def _pace(self) -> int:
+        """The capture interval: the full rate while what is behind changes, slower
+        and slower (to one a second) while it stays the same. A move, a resize or
+        a change behind brings the full rate back."""
+        return min(1000, self._base_ms << min(4, self._still // 12))
 
     def _post_job(self) -> None:
         w = self._widget
-        if not w.isVisible():
+        if not w.isVisible() or w.window().isMinimized():
             return
+        pace = self._pace()
+        if self._tick.interval() != pace:
+            self._tick.setInterval(pace)
         rect = self._rect_fn()
         if rect.width() < 2 or rect.height() < 2:
             return
@@ -414,7 +457,7 @@ class Backdrop(QObject):
         )
         self._wake.set()
 
-    def _run(self) -> None:
+    def _run(self, halt: threading.Event, wake: threading.Event) -> None:
         # The overlay's grabber, not mss: mss copies with CAPTUREBLT, which makes
         # Windows hide and re-show the mouse pointer around every copy, so the
         # pointer would flicker while a glass window is open.
@@ -427,37 +470,41 @@ class Backdrop(QObject):
             return
         last_sig: bytes | None = None
         try:
-            if True:
-                while not self._stop:
-                    self._wake.wait(1.0)
-                    self._wake.clear()
-                    job = self._job
-                    if job is None or self._stop:
-                        continue
-                    started = time.monotonic()
-                    x, y, pw, ph, lw, lh, dpr = job
-                    try:
-                        behind = grabber.grab(x, y, pw, ph)
-                    except Exception:  # noqa: BLE001 - a display change mid-grab; try again next tick
-                        continue
-                    if behind is None:
-                        continue
-                    if behind.mode != "RGB":
-                        behind = behind.convert("RGB")
-                    sig = behind.resize((24, 24), Image.Resampling.BOX).tobytes() + bytes(str((lw, lh, self.dark, self.level)), "ascii")
-                    if sig == last_sig:
-                        continue
-                    last_sig = sig
-                    img = render_glass(behind, lw, lh, self.radius, level=self.level, dark=self.dark, dpr=dpr, accent=self.accent)
-                    with self._lock:
-                        self._image = img
-                    self.changed.emit()
-                    spent = time.monotonic() - started
-                    if spent < self._interval:
-                        time.sleep(self._interval - spent)
+            while not halt.is_set():
+                wake.wait(1.0)
+                wake.clear()
+                job = self._job
+                if job is None or halt.is_set():
+                    continue
+                started = time.monotonic()
+                x, y, pw, ph, lw, lh, dpr = job
+                try:
+                    behind = grabber.grab(x, y, pw, ph)
+                except Exception:  # noqa: BLE001 - a display change mid-grab; try again next tick
+                    continue
+                if behind is None:
+                    continue
+                if behind.mode != "RGB":
+                    behind = behind.convert("RGB")
+                sig = behind.resize((24, 24), Image.Resampling.BOX).tobytes() + bytes(str((lw, lh, self.dark, self.level)), "ascii")
+                if sig == last_sig:
+                    self._still += 1
+                    continue
+                last_sig = sig
+                self._still = 0
+                img = render_glass(behind, lw, lh, self.radius, level=self.level, dark=self.dark, dpr=dpr, accent=self.accent)
+                if halt.is_set():
+                    break  # stopped while rendering: the widget may be going
+                with self._lock:
+                    self._image = img
+                self.changed.emit()
+                spent = time.monotonic() - started
+                if spent < self._interval:
+                    halt.wait(self._interval - spent)
         except Exception:  # noqa: BLE001
-            log.warning("the glass backdrop stopped", exc_info=True)
-            self.enabled = False
+            if not halt.is_set():
+                log.warning("the glass backdrop stopped", exc_info=True)
+                self.enabled = False
         finally:
             try:
                 grabber.close()
@@ -488,14 +535,14 @@ def _screen_physical_origin(screen: Any, native: Any) -> tuple[int, int]:
         name = screen.name()
         monitors = enum_monitors()
         for m in monitors:
-            if getattr(m, "device", "") and getattr(m, "device", "") == name:
-                return m.x, m.y
+            if m.name and m.name == name:
+                return m.left, m.top
         # Match by size when names do not line up (Qt 6.12 reports a model name).
         dpr = screen.devicePixelRatio()
         want = (round(screen.geometry().width() * dpr), round(screen.geometry().height() * dpr))
-        same = [m for m in monitors if abs(m.w - want[0]) <= 2 and abs(m.h - want[1]) <= 2]
+        same = [m for m in monitors if abs((m.right - m.left) - want[0]) <= 2 and abs((m.bottom - m.top) - want[1]) <= 2]
         if len(same) == 1:
-            return same[0].x, same[0].y
+            return same[0].left, same[0].top
     except Exception:  # noqa: BLE001
         pass
     geo = screen.geometry()
@@ -598,14 +645,32 @@ def paint_inner(
     p.restore()
 
 
+WDA_MONITOR = 0x01
 WDA_EXCLUDEFROMCAPTURE = 0x11
+
+
+@functools.lru_cache(maxsize=1)
+def _affinity_api():
+    """user32's display-affinity calls, prototyped once (HWNDs are pointer-sized)."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.GetWindowDisplayAffinity.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetWindowDisplayAffinity.restype = wintypes.BOOL
+    user32.SetWindowDisplayAffinity.argtypes = [wintypes.HWND, wintypes.DWORD]
+    user32.SetWindowDisplayAffinity.restype = wintypes.BOOL
+    return user32
 
 
 def hidden_from_capture(widget: QWidget) -> bool:
     """Is this widget's window hidden from screen capture? Hides it when it can.
 
     True means a capture of the screen under the window shows what is behind
-    it, which is what live glass needs.
+    it, which is what live glass needs. Where Windows is older than 10 2004
+    (no ``WDA_EXCLUDEFROMCAPTURE``) the window is still kept out of every
+    screenshot as a black box (``WDA_MONITOR``), and the answer is False: a
+    capture under it would be black, so its glass stays frosted.
     """
     import sys
 
@@ -617,15 +682,18 @@ def hidden_from_capture(widget: QWidget) -> bool:
         if QGuiApplication.platformName() != "windows":
             return False
         import ctypes
+        from ctypes import wintypes
 
-        user32 = ctypes.WinDLL("user32", use_last_error=True)
-        user32.GetWindowDisplayAffinity.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint)]
-        user32.SetWindowDisplayAffinity.argtypes = [ctypes.c_void_p, ctypes.c_uint]
-        hwnd = int(widget.window().winId())
-        current = ctypes.c_uint(0)
+        user32 = _affinity_api()
+        hwnd = wintypes.HWND(int(widget.window().winId()))
+        current = wintypes.DWORD(0)
         if user32.GetWindowDisplayAffinity(hwnd, ctypes.byref(current)) and current.value == WDA_EXCLUDEFROMCAPTURE:
             return True
-        return bool(user32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE))
+        if user32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE):
+            return True
+        if current.value != WDA_MONITOR and not user32.SetWindowDisplayAffinity(hwnd, WDA_MONITOR):
+            log.warning("could not hide a window from capture (error %s)", ctypes.get_last_error())
+        return False
     except Exception:  # noqa: BLE001
         log.debug("could not check capture exclusion", exc_info=True)
         return False

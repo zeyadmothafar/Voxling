@@ -137,6 +137,28 @@ _ENTER_ONLY_UNNAMED = frozenset(
     {CT_BUTTON, CT_SPLITBUTTON, CT_CHECKBOX, CT_RADIO, CT_HYPERLINK, CT_HEADERITEM, CT_SLIDER, CT_SPINNER}
 )
 _NEVER_ENTER = frozenset({CT_TEXT, CT_IMAGE, CT_EDIT})
+
+# Text boxes that hold a secret without saying so to UI Automation: a password shown with an "eye"
+# button, a PIN, a one-time or card security code, an API key. Matched on the field's name (whole
+# words) and automation id (anywhere: ids are written like "txtPassword"). Such a field is treated
+# like a password box: never read, and typing into it asks first.
+_SECRET_NAME = re.compile(
+    r"\b(pass ?words?|passcodes?|passphrases?|pwd|pin|pin (?:code|number)s?|otp|one[- ]time (?:code|password)|"
+    r"(?:security|verification|authentication|2fa|mfa) codes?|cvv2?|cvc2?|csc|"
+    r"api[ _-]?keys?|secret(?: key)?s?|client secrets?|access keys?|private keys?)\b",
+    re.IGNORECASE,
+)
+_SECRET_ID_PARTS = ("password", "passwd", "passcode", "passphrase", "pincode", "apikey", "api_key", "secret", "cvv")
+
+
+def looks_secret(name: object, automation_id: object = "") -> bool:
+    """True when a text box's name or automation id says it holds a password, PIN, code or key."""
+    if isinstance(name, str) and name and _SECRET_NAME.search(name[:200]):
+        return True
+    if isinstance(automation_id, str) and automation_id:
+        low = automation_id[:200].lower()
+        return any(part in low for part in _SECRET_ID_PARTS)
+    return False
 # Containers that clip what is inside them.
 _CLIP_TYPES = frozenset({CT_LIST, CT_TREE, CT_DATAGRID, CT_TABLE, CT_DOCUMENT})
 # Containers whose items could fill the whole table: per container only a few items are listed,
@@ -1315,7 +1337,8 @@ class UIAElements:
                     raw_name: Any = None
                     child_clip = clip
                     child_box = box
-                    secure = bool(c.CachedIsPassword)
+                    secure = bool(c.CachedIsPassword) or (
+                        ct == CT_EDIT and looks_secret(c.CachedName, c.CachedAutomationId))
 
                     if secure:
                         # A password field: listed, never read, nothing inside it listed.
@@ -2087,6 +2110,7 @@ class UIAElements:
         secure = ref.secure
 
         def work() -> Any:
+            nonlocal secure
             if ref.flags & F_RANGE and not ref.flags & F_VALUE:
                 rng = ctx.pattern(ref.el, "RangeValue")
                 if rng is None:
@@ -2105,6 +2129,11 @@ class UIAElements:
             if p.CurrentIsReadOnly:
                 return "readonly"
             before = None
+            if not secure:
+                try:  # it may have become a password box since the snapshot
+                    secure = bool(ref.el.CurrentIsPassword)
+                except (ctx.COMError, OSError, ValueError):
+                    secure = True  # cannot tell: do not read it
             if not secure:  # a password is never read, before or after
                 try:
                     before = p.CurrentValue

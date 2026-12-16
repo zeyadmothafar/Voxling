@@ -7,12 +7,17 @@ Where a path may be touched:
 * The user's own profile (``ctx.home``, else ``%USERPROFILE%``) and other
   drives' ordinary folders: normal rules.
 * Protected areas: the Windows folder, Program Files, ProgramData, the root of
-  a drive, other users' profiles, and ``AppData`` (other apps' data; Vayke's
-  own folders and Temp excepted). Reads that list many items there ask first
-  ("confirm", kind "system"); writes, moves and deletes there are refused.
+  a drive, other users' profiles, and ``AppData`` (other apps' data; Temp
+  excepted). Reads there ask first ("confirm", kind "privacy", which the
+  setting "Ask before risky actions" never skips); writes, moves and deletes
+  there are refused. Vayke's own settings and data, network shares, device
+  paths and NTFS streams are refused for everything (``SkillContext.resolve_path``).
 * Key and password stores (``.kdbx``, ``.pem``, ``id_rsa``, ``.env``, ...) and
   everything inside browser-profile and credential folders: never read, never
-  written; zipping or copying them asks first.
+  written; zipping or copying one by name asks first, and zipping or copying a
+  folder leaves them (and links) out.
+* Creating, renaming to or opening a program or script file asks first with
+  kind "command", like running a command.
 
 Deleting always goes to the Recycle Bin, never for good; overwriting moves the
 old file to the Recycle Bin first. Results carry counts and paths, never file
@@ -38,7 +43,7 @@ from typing import Any, Callable, Iterable
 from vayke.core.safety import RUNNABLE_EXTENSIONS
 from vayke.core.text import N_, fmt, fmt_n, marked
 
-from .base import AmbiguousFileName, FunctionSkill, Risk, SkillContext, SkillResult, register
+from .base import AmbiguousFileName, FunctionSkill, Risk, SkillContext, SkillResult, UnsafePath, is_vayke_data, register
 
 log = logging.getLogger("vayke.skills.files")
 
@@ -187,8 +192,6 @@ def area(path: Path, ctx: SkillContext) -> str:
         rel = _key(path)[len(_key(home)):].lstrip("\\/")
         parts = [p for p in re.split(r"[\\/]", rel) if p]
         if parts and parts[0] == "appdata":
-            if len(parts) >= 3 and parts[2] == "vayke" and parts[1] in ("roaming", "local"):
-                return ""
             if len(parts) >= 3 and parts[1] == "local" and parts[2] == "temp":
                 return ""
             return "appdata"
@@ -210,12 +213,9 @@ def _parts(path: Path) -> list[str]:
 
 
 def in_secret_folder(path: Path) -> bool:
+    if is_vayke_data(path):
+        return True  # settings, history and memory: only Vayke itself reads them
     parts = _parts(path)
-    if "runs" in parts:
-        from ..core.config import data_dir
-
-        if path.is_relative_to(data_dir() / "runs"):
-            return True  # only the memory subsystem should retrieve previous conversations
     for run in SECRET_FOLDERS:
         n = len(run)
         for i in range(len(parts) - n + 1):
@@ -244,7 +244,15 @@ def is_runnable(path: Path) -> bool:
 def _is_home_or_known(path: Path, ctx: SkillContext) -> bool:
     home = _home(ctx)
     k = _key(path)
-    return k == _key(home) or any(k == _key(home / name) for name in KNOWN_FOLDERS)
+    if k == _key(home) or any(k == _key(home / name) for name in KNOWN_FOLDERS):
+        return True
+    for name in KNOWN_FOLDERS:  # OneDrive and other PCs move them out of the profile
+        try:
+            if k == _key(ctx.known_folder(name)):
+                return True
+        except OSError:
+            continue
+    return False
 
 
 _AREA_NAMES = {
@@ -262,6 +270,8 @@ def _area_label(kind: str) -> str:
 def _resolve(ctx: SkillContext, raw: Any) -> Path:
     try:
         return ctx.resolve_path(str(raw or ""))
+    except UnsafePath as exc:
+        raise Refused(exc.message) from None
     except ValueError:
         raise Refused(N_("A path is needed.")) from None
     except OSError as exc:
@@ -275,6 +285,8 @@ def _existing(ctx: SkillContext, raw: Any) -> Path:
     except AmbiguousFileName:
         message = N_("More than one file in the current File Explorer folder matches that name. Give a full path.")
         raise Refused(message) from None
+    except UnsafePath as exc:
+        raise Refused(exc.message) from None
     except ValueError:
         raise Refused(N_("A path is needed.")) from None
     except OSError as exc:
@@ -329,7 +341,7 @@ def _confirm_list(path: Path, ctx: SkillContext) -> Risk | None:
     kind = area(path, ctx)
     if kind:
         return Risk("confirm", fmt('"{path}" is in {area}, so Vayke asks before looking through it.',
-                                   path=str(path), area=_area_label(kind)), "system")
+                                   path=str(path), area=_area_label(kind)), "privacy")
     return None
 
 
@@ -343,7 +355,8 @@ def _guarded(fn: Callable[[dict[str, Any], SkillContext], Risk]) -> Callable[[di
             return Risk("deny", exc.message, "files")
         except Exception:
             log.exception("checking the risk of a files skill failed")
-            return Risk("confirm", N_("Vayke could not check these files first, so it asks."), "files")
+            # no skippable kind: a call nobody could check must never run unasked
+            return Risk("confirm", N_("Vayke could not check these files first, so it asks."))
 
     return risk
 
@@ -545,6 +558,25 @@ def _hidden(entry_or_path: Any, st: os.stat_result) -> bool:
     return name.startswith(".") or bool(attrs & (_FILE_ATTRIBUTE_HIDDEN | _FILE_ATTRIBUTE_SYSTEM))
 
 
+_FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+
+
+def _is_link(st: os.stat_result) -> bool:
+    """A symbolic link or a junction (from a stat that did not follow links)."""
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & _FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _left_out(path: Path) -> bool:
+    """What zipping or copying a folder leaves out: keys and passwords, Vayke's data, and links
+    (a link inside a folder can lead to a private folder elsewhere)."""
+    if is_secret_file(path):
+        return True
+    try:
+        return _is_link(path.lstat())
+    except OSError:
+        return True
+
+
 def _ext(path: Path) -> str:
     return path.suffix.lower().lstrip(".")
 
@@ -652,8 +684,14 @@ def _describe_paths(args: dict[str, Any]) -> str:
 # =========================================================================== files.list
 
 
+_SECRET_FOLDER_ERROR = N_("Vayke cannot look through a folder used to store passwords or credentials.")
+
+
 def _list_risk(args, ctx):
-    return _confirm_list(_resolve(ctx, args.get("path")), ctx) or Risk.safe()
+    folder = _resolve(ctx, args.get("path"))
+    if in_secret_folder(folder):
+        return Risk("deny", _SECRET_FOLDER_ERROR, "privacy")
+    return _confirm_list(folder, ctx) or Risk.safe()
 
 
 @_skill(
@@ -670,6 +708,8 @@ def _list_risk(args, ctx):
 )
 def list_folder(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     folder = _resolve(ctx, args.get("path"))
+    if in_secret_folder(folder):
+        raise Refused(_SECRET_FOLDER_ERROR)
     if not folder.exists():
         raise Refused(fmt('Could not find the folder "{path}".', path=str(folder)))
     if not folder.is_dir():
@@ -755,9 +795,11 @@ def _name_matcher(pattern: str) -> Callable[[str], bool]:
     return lambda name: pattern in name.lower()
 
 
-def _file_contains(path: Path, needle: str, size: int) -> bool:
+def _file_contains(path: Path, needle: str, size: int, st: os.stat_result | None = None) -> bool:
     if size > FIND_TEXT_FILE_MAX or _ext(path) in BINARY_EXTENSIONS or is_secret_file(path):
         return False
+    if st is not None and (not stat.S_ISREG(st.st_mode) or _is_link(st)):
+        return False  # a link named notes.txt may lead to a key file the name check never saw
     try:
         with open(path, "rb") as f:
             raw = f.read(FIND_TEXT_FILE_MAX)
@@ -876,7 +918,7 @@ def find(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                     continue
                 if since is not None and st.st_mtime < since:
                     continue
-                if text and not _file_contains(path, needle, st.st_size):
+                if text and not _file_contains(path, needle, st.st_size, st):
                     continue
                 item: dict[str, Any] = {"path": str(path), "kind": "folder" if is_dir else "file",
                                         "modified": _iso(st.st_mtime)}
@@ -915,7 +957,7 @@ def _read_risk(args, ctx):
     kind = area(path, ctx)
     if kind:
         return Risk("confirm", fmt('"{path}" is in {area}, so Vayke asks before reading it.', path=str(path),
-                                   area=_area_label(kind)), "system")
+                                   area=_area_label(kind)), "privacy")
     return Risk.safe()
 
 
@@ -964,13 +1006,13 @@ def read_file(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
 
 
 def _write_risk(args, ctx):
-    path = _existing(ctx, args.get("path"))
+    path = _resolve(ctx, args.get("path"))  # the very file write_file creates, not a look-alike elsewhere
     denied = _deny_write(path, ctx)
     if denied:
         return denied
     if is_runnable(path):
         return Risk("confirm", fmt('"{name}" is a program or script file type; opening it later would run it.',
-                                   name=path.name), "system")
+                                   name=path.name), "command")
     if args.get("overwrite") and path.is_file():
         return Risk("confirm", fmt('This replaces the existing file "{path}" (the old one goes to the Recycle Bin).',
                                    path=str(path)), "files")
@@ -1019,7 +1061,7 @@ def _append_risk(args, ctx):
         return denied
     if is_runnable(path):
         return Risk("confirm", fmt('"{name}" is a program or script file type; opening it later would run it.',
-                                   name=path.name), "system")
+                                   name=path.name), "command")
     return Risk.safe()
 
 
@@ -1124,7 +1166,7 @@ def _transfer_risk(args, ctx, *, moving: bool) -> Risk:
             kind = area(src, ctx)
             if kind:
                 return Risk("confirm", fmt('"{path}" is in {area}, so Vayke asks before copying from it.',
-                                           path=str(src), area=_area_label(kind)), "system")
+                                           path=str(src), area=_area_label(kind)), "privacy")
     if args.get("overwrite"):
         clashes = [dst for _src, dst in _targets(sources, folder) if dst.exists()]
         if clashes:
@@ -1166,7 +1208,7 @@ def _check_transfer(sources: list[Path], folder: Path, ctx: SkillContext, *, mov
     return pairs
 
 
-def _copy_one(src: Path, dst: Path) -> int:
+def _copy_one(src: Path, dst: Path, skipped: list[int] | None = None) -> int:
     if src.is_dir():
         n = 0
 
@@ -1175,7 +1217,13 @@ def _copy_one(src: Path, dst: Path) -> int:
             n += 1
             return shutil.copy2(s, d, follow_symlinks=follow_symlinks)
 
-        shutil.copytree(src, dst, copy_function=counting_copy, symlinks=True)
+        def leave_out(folder: str, names: list[str]) -> set[str]:
+            out = {name for name in names if _left_out(Path(folder) / name)}
+            if skipped is not None:
+                skipped[0] += len(out)
+            return out
+
+        shutil.copytree(src, dst, copy_function=counting_copy, symlinks=True, ignore=leave_out)
         return n
     shutil.copy2(src, dst)
     return 1
@@ -1198,15 +1246,20 @@ def copy(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     replaced = [dst for _src, dst in pairs if dst.exists()]
     recycle(replaced)
     files = 0
+    skipped = [0]
     done: list[str] = []
     for src, dst in pairs:
-        files += _copy_one(src, dst)
+        files += _copy_one(src, dst, skipped)
         done.append(str(dst))
     summary = f'Copied {len(pairs)} item{"s" if len(pairs) != 1 else ""} ({files} files) to "{folder}".'
     if replaced:
         summary += f" {len(replaced)} old item{'s' if len(replaced) != 1 else ''} went to the Recycle Bin."
-    return SkillResult(True, summary, {"to_folder": str(folder), "items": len(pairs), "files": files,
-                                       "replaced": len(replaced), "paths": done[:20]})
+    data = {"to_folder": str(folder), "items": len(pairs), "files": files, "replaced": len(replaced),
+            "paths": done[:20]}
+    if skipped[0]:
+        summary += f" Left out {skipped[0]} key, password or link item(s) inside the folders."
+        data["left_out"] = skipped[0]
+    return SkillResult(True, summary, data)
 
 
 @_skill(
@@ -1250,7 +1303,7 @@ def _rename_risk(args, ctx):
                                 'named.', name=new_name), "privacy")
     if new_name and is_runnable(path.with_name(new_name)) and not is_runnable(path):
         return Risk("confirm", fmt('"{name}" is a program or script file type; opening it would run it.',
-                                   name=new_name), "system")
+                                   name=new_name), "command")
     return Risk.safe()
 
 
@@ -1357,7 +1410,7 @@ def _zip_risk(args, ctx):
         kind = area(src, ctx)
         if kind:
             return Risk("confirm", fmt('"{path}" is in {area}, so Vayke asks before copying from it.',
-                                       path=str(src), area=_area_label(kind)), "system")
+                                       path=str(src), area=_area_label(kind)), "privacy")
     if args.get("overwrite") and target.exists():
         return Risk("confirm", fmt('This replaces the existing file "{path}" (the old one goes to the Recycle Bin).',
                                    path=str(target)), "files")
@@ -1388,6 +1441,7 @@ def make_zip(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     partial = target.with_name(target.name + ".partial")
     entries: list[tuple[Path, str]] = []
     total = 0
+    left_out = 0
     for src in sources:
         base = src.parent
         if base == src:
@@ -1395,13 +1449,18 @@ def make_zip(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         if src.is_dir():
             entries.append((src, src.relative_to(base).as_posix() + "/"))
             for folder, dirs, files in os.walk(src):
-                dirs.sort()
+                kept = sorted(d for d in dirs if not _left_out(Path(folder) / d))
+                left_out += len(dirs) - len(kept)
+                dirs[:] = kept  # os.walk follows junctions; never walk into a link or a private folder
                 for d in dirs:
                     full = Path(folder) / d
                     entries.append((full, full.relative_to(base).as_posix() + "/"))
                 for name in sorted(files):
                     full = Path(folder) / name
                     if _key(full) in (_key(target), _key(partial)):
+                        continue
+                    if _left_out(full):
+                        left_out += 1
                         continue
                     try:
                         total += full.stat().st_size
@@ -1436,8 +1495,12 @@ def make_zip(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         if partial.exists():
             partial.unlink()
     size = target.stat().st_size
-    return SkillResult(True, f'Zipped {files} files into "{target}" ({_size_text(size)}).',
-                       {"path": str(target), "files": files, "bytes_in": total, "size": size})
+    summary = f'Zipped {files} files into "{target}" ({_size_text(size)}).'
+    data = {"path": str(target), "files": files, "bytes_in": total, "size": size}
+    if left_out:
+        summary += f" Left out {left_out} key, password or link item(s) inside the folders."
+        data["left_out"] = left_out
+    return SkillResult(True, summary, data)
 
 
 def _unzip_target(src: Path, raw: Any, ctx: SkillContext) -> Path:
@@ -1456,6 +1519,26 @@ def _unzip_risk(args, ctx):
     return Risk.safe()
 
 
+def _zone_of(path: Path) -> bytes:
+    """The zip's "came from the internet" mark (Zone.Identifier), so extracted programs keep it."""
+    if sys.platform != "win32":
+        return b""
+    try:
+        with open(str(path) + ":Zone.Identifier", "rb") as f:
+            return f.read(4096)
+    except OSError:
+        return b""
+
+
+def _mark_zone(path: Path, zone: bytes) -> None:
+    # Explorer does the same when it extracts: Windows then warns before an extracted program runs.
+    try:
+        with open(str(path) + ":Zone.Identifier", "wb") as f:
+            f.write(zone)
+    except OSError:
+        log.debug("could not keep the download mark on an extracted file")
+
+
 def safe_member_target(folder: Path, name: str) -> Path | None:
     """Where a zip member goes inside ``folder``, or None if its name would escape it (zip-slip)."""
     clean = name.replace("\\", "/")
@@ -1466,6 +1549,8 @@ def safe_member_target(folder: Path, name: str) -> Path | None:
         return None
     if any(_INVALID_NAME.search(p) or p.endswith((" ", ".")) for p in parts):
         return None
+    if any(p.split(".", 1)[0].rstrip(" ").lower() in _RESERVED_NAMES for p in parts):
+        return None  # "CON" or "nul.txt" would open a device, not create a file
     target = folder.joinpath(*parts).resolve()
     if not _within(target, folder.resolve()) or _key(target) == _key(folder.resolve()):
         return None
@@ -1522,14 +1607,19 @@ def unzip(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             raise Refused(N_("A file in the zip has the same name as a folder that is already there."))
         recycle(clashes)
         folder.mkdir(parents=True, exist_ok=True)
+        zone = _zone_of(src)
         files = 0
         for info, target in plan:
             if info.is_dir():
                 target.mkdir(parents=True, exist_ok=True)
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
+            # zipfile never gives more than a member's header size (a larger stream fails its CRC
+            # check), so the 4 GB check above holds even for a zip whose header lies.
             with zf.open(info) as fin, open(target, "wb") as fout:
                 shutil.copyfileobj(fin, fout, 1024 * 1024)
+            if zone:
+                _mark_zone(target, zone)
             files += 1
     summary = f'Extracted {files} files into "{folder}".'
     if clashes:
@@ -1544,7 +1634,7 @@ def _open_risk(args, ctx):
     path = _resolve(ctx, args.get("path"))
     if is_runnable(path) and not path.is_dir():
         return Risk("confirm", fmt('"{name}" is a program or script file, and opening it runs it.', name=path.name),
-                    "system")
+                    "command")
     if is_secret_file(path) and not path.is_dir():
         return Risk("confirm", fmt('"{name}" looks like a key or password store.', name=path.name), "privacy")
     return Risk.safe()

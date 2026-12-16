@@ -43,7 +43,7 @@ from vayke.core.text import N_, fmt, marked
 from vayke.core.types import ActionResult, Rect, WindowInfo
 from vayke.win.shell import _WELL_KNOWN, _key, app_query, classify_target, clean_target, looks_like_path
 
-from .base import SAFE, FunctionSkill, Risk, SkillContext, SkillResult, register
+from .base import SAFE, FunctionSkill, Risk, SkillContext, SkillResult, UnsafePath, register
 
 log = logging.getLogger("vayke.skills.apps")
 
@@ -192,8 +192,22 @@ _SYSTEM_TOOL_PHRASES = (
 )
 
 
+# Programs that run whatever file or text they are given: interpreters and Windows' own
+# script and installer hosts. Opening a file "with" one of them runs it, so they ask like shells.
+CODE_RUNNERS = frozenset({
+    "python", "pythonw", "py", "pyw", "node", "deno", "bun", "java", "javaw", "dotnet", "ruby", "perl", "php",
+    "lua", "msiexec", "regsvr32", "regsvcs", "regasm", "installutil", "msbuild", "cmstp", "msdt", "hh", "pcalua",
+    "forfiles", "odbcconf", "wmic", "certutil", "bitsadmin", "schtasks", "at", "sc", "reg", "presentationhost",
+    "dfsvc", "ieexec", "msxsl", "infdefaultinstall", "syncappvpublishingserver",
+})
+_RUNS_CODE = SHELLS_AND_SYSTEM_TOOLS | CODE_RUNNERS
+# As a word in an app name, short program names are often plain words ("at", "sc"): only their
+# file names ("at.exe") count.
+_RUNS_CODE_WORDS = _RUNS_CODE - {"at", "sc", "reg", "hh", "bun", "lua"}
+
+
 def is_system_tool_name(name: str) -> bool:
-    """Does this app name mean a command shell or a system tool? Pure and fast."""
+    """Does this app name mean a command shell, a system tool or a program that runs code? Pure and fast."""
     text = clean_target(name)
     if not text:
         return False
@@ -201,25 +215,35 @@ def is_system_tool_name(name: str) -> bool:
         return True
     key = app_query(text)
     tokens = key.split()
-    if key.replace(" ", "") in SHELLS_AND_SYSTEM_TOOLS or any(t in SHELLS_AND_SYSTEM_TOOLS for t in tokens):
+    if key.replace(" ", "") in _RUNS_CODE_WORDS or any(t in _RUNS_CODE_WORDS for t in tokens):
         return True
-    if any(t.removesuffix(".msc").removesuffix(".cpl") in SHELLS_AND_SYSTEM_TOOLS for t in text.lower().split()):
-        return True
+    for t in text.lower().split():
+        stem = _program_stem(t)
+        if stem in (_RUNS_CODE_WORDS if stem == t else _RUNS_CODE):
+            return True
     for names, _display, candidates in _WELL_KNOWN:
         if key in names:
-            if any(os.path.splitext(v)[0].lower() in SHELLS_AND_SYSTEM_TOOLS for k, v in candidates if k == "exe"):
+            if any(os.path.splitext(v)[0].lower() in _RUNS_CODE for k, v in candidates if k == "exe"):
                 return True
     padded = f" {key} "
     return any(f" {phrase} " in padded for phrase in _SYSTEM_TOOL_PHRASES)
 
 
+def _program_stem(text: str) -> str:
+    """"C:\\Python311\\python.exe" -> "python"."""
+    name = text.strip().strip("\"'").replace("/", "\\").rsplit("\\", 1)[-1].lower().rstrip(". ")
+    for ext in (".exe", ".msc", ".cpl", ".com", ".lnk", ".bat", ".cmd"):
+        name = name.removesuffix(ext)
+    return name
+
+
 def resolved_is_system_tool(kind: str, value: str) -> bool:
-    """Is what the app index found a command shell or a system tool?"""
+    """Is what the app index found a command shell, a system tool or a program that runs code?"""
     if kind in ("exe", "shortcut", "path"):
-        stem = os.path.splitext(os.path.basename(value))[0].lower()
-        return stem in SHELLS_AND_SYSTEM_TOOLS or is_system_tool_name(stem)
-    if kind == "aumid":
-        return "windowsterminal" in value.lower()
+        stem = _program_stem(os.path.basename(value))
+        return stem in _RUNS_CODE or is_system_tool_name(stem)
+    if kind == "aumid":  # Store apps: Windows Terminal, PowerShell 7, Python from the Store
+        return any(word in value.lower() for word in ("windowsterminal", "powershell", "python"))
     return False
 
 
@@ -696,6 +720,16 @@ class WindowsAppsBackend:
     def open(self, name: str) -> ActionResult:
         return self.shell.open(name, activate=True)
 
+    def open_resolved(self, name: str, hit: tuple[str, str, str] | None) -> ActionResult:
+        return self.shell.open_resolved(name, hit, activate=True)
+
+    def program_of(self, kind: str, value: str) -> str:
+        """The program behind a shortcut (its target), "" for anything else."""
+        if kind != "shortcut":
+            return ""
+        reader = getattr(self.shell, "shortcut_target", None)
+        return reader(value) if callable(reader) else _shortcut_target(value)[0]
+
     def open_with(self, kind: str, value: str, file_path: str) -> None:
         from vayke.win import shell as sh
 
@@ -849,13 +883,27 @@ def _open_risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
     verdict = _text_verdict(name, "open")
     if verdict is not None and verdict.decision == "deny":
         return Risk("deny", verdict.reason, "system")
+    # Kind "command": a shell runs whatever it is given, so even with "Ask before risky actions"
+    # turned off this always asks.
     if is_system_tool_name(name):
         return Risk("confirm", fmt('"{name}" opens a command shell or a system tool, so Vayke asks first.',
-                                   name=short_title(name, 40)), "system")
+                                   name=short_title(name, 40)), "command")
     if _opens_program_file(name):
         return Risk("confirm", fmt('"{name}" is a program or script file, and opening it runs it.',
-                                   name=short_title(name, 40)), "system")
+                                   name=short_title(name, 40)), "command")
     return SAFE
+
+
+def _program_behind(b: AppsBackend, kind: str, value: str) -> str:
+    """The program a shortcut starts ("" when unknown or not a shortcut); backends may not say."""
+    program_of = getattr(b, "program_of", None)
+    if kind != "shortcut" or not callable(program_of):
+        return ""
+    try:
+        return str(program_of(kind, value) or "")
+    except Exception:
+        log.debug("reading a shortcut's program failed")
+        return ""
 
 
 def _open(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -878,7 +926,15 @@ def _open(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         return _fail(f'"{name}" turned out to be {display}, a command shell or system tool; ask for it by that name.',
                      fmt('"{name}" opens {app}, a command shell or system tool. Ask for {app} by name.',
                          name=short_title(name, 40), app=display))
-    result = b.open(name)
+    program = _program_behind(b, kind, value) if not is_system_tool_name(name) else ""
+    if program and resolved_is_system_tool("exe", program):
+        # A shortcut called "Notes" may start powershell.exe: its name was checked, not what it runs.
+        return _fail(f'"{name}" turned out to start {os.path.basename(program)}; ask for it by that name.',
+                     fmt('"{name}" opens {app}, a command shell or system tool. Ask for {app} by name.',
+                         name=short_title(name, 40), app=os.path.basename(program)))
+    # Launch the very hit checked above: resolving the name again could find something else.
+    opener = getattr(b, "open_resolved", None)
+    result = opener(name, hit) if callable(opener) else b.open(name)
     if result.ok:
         return SkillResult(True, f"Opened {display}.", {"app": display})
     if result.error == "no_target":
@@ -894,14 +950,25 @@ _RUNNABLE_SUFFIXES = tuple("." + ext for ext in RUNNABLE_EXTENSIONS)
 
 
 def _open_with_risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
+    from .files import is_runnable, is_secret_file
+
     app = clean_target(str(args.get("app") or ""))
-    path = clean_target(str(args.get("path") or ""))
+    raw = clean_target(str(args.get("path") or ""))
     if is_system_tool_name(app):
         return Risk("confirm", fmt('Opening a file with "{name}" may run it as a command, so Vayke asks first.',
-                                   name=short_title(app, 40)), "system")
-    if path.lower().endswith(_RUNNABLE_SUFFIXES):
+                                   name=short_title(app, 40)), "command")
+    try:
+        path = ctx.resolve_path(str(args.get("path") or ""))  # the file _open_with will really open
+    except UnsafePath as exc:
+        return Risk("deny", exc.message, "files")
+    except (ValueError, OSError):
+        path = None
+    if (path is not None and is_runnable(path)) or raw.lower().rstrip(". ").endswith(_RUNNABLE_SUFFIXES):
+        name = path.name if path is not None else os.path.basename(raw) or raw
         return Risk("confirm", fmt('"{name}" is a program or script file, and opening it runs it.',
-                                   name=short_title(os.path.basename(path) or path, 40)), "system")
+                                   name=short_title(name, 40)), "command")
+    if path is not None and is_secret_file(path):
+        return Risk("confirm", fmt('"{name}" looks like a key or password store.', name=path.name), "privacy")
     return SAFE
 
 
@@ -910,6 +977,8 @@ def _open_with(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     raw = str(args.get("path") or "")
     try:
         path = ctx.resolve_path(raw)
+    except UnsafePath as exc:
+        return _fail("Vayke does not open that path.", exc.message)
     except ValueError:
         return _fail("No file was given.", N_("Which file should Vayke open?"))
     if not path.exists():
@@ -926,6 +995,11 @@ def _open_with(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     if kind not in ("exe", "shortcut"):
         return _fail(f"{display} cannot be started with a file by Vayke (it is a Store app or a page).",
                      fmt("Vayke cannot open a file with {app}. Open the file from the app instead.", app=display))
+    program = _program_behind(b, kind, value) if not is_system_tool_name(app) else ""
+    if program and resolved_is_system_tool("exe", program):
+        return _fail(f'"{app}" turned out to start {os.path.basename(program)}; ask for it by that name.',
+                     fmt('"{name}" opens {app}, a command shell or system tool. Ask for {app} by name.',
+                         name=short_title(app, 40), app=os.path.basename(program)))
     try:
         b.open_with(kind, value, str(path))
     except ValueError:
@@ -980,8 +1054,9 @@ def _close(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
 
 
 def _force_quit_risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
+    # Kind "quit", not "system": unsaved work is lost, so turning off "Ask before risky actions" never skips it.
     return Risk("confirm", fmt('Force quitting "{name}" ends it at once; anything not saved is lost.',
-                               name=short_title(_target_text(args), 40)), "system")
+                               name=short_title(_target_text(args), 40)), "quit")
 
 
 def _force_quit(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -994,9 +1069,11 @@ def _force_quit(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         found = found[:1]
     pids = sorted({w.pid for w in found if w.pid and w.pid != os.getpid()})
     app = found[0].app or "the app"
-    if found[0].app.lower() in _PROTECTED_PROCESSES:
-        return _fail(f"{app} keeps Windows running; Vayke will not force it to quit.",
-                     fmt("{app} keeps Windows itself running, so Vayke will not force it to quit.", app=app))
+    # Every matched window: a title match can mix an app's window with Explorer's.
+    kept = next((w for w in found if (w.app or "").lower().removesuffix(".exe") in _PROTECTED_PROCESSES), None)
+    if kept is not None:
+        return _fail(f"{kept.app} keeps Windows running; Vayke will not force it to quit.",
+                     fmt("{app} keeps Windows itself running, so Vayke will not force it to quit.", app=kept.app))
     if any(w.elevated for w in found):
         return _elevated(next(w for w in found if w.elevated))
     if not pids:

@@ -14,6 +14,7 @@ from typing import Any
 
 from PySide6.QtCore import QObject, Slot
 
+from .brain import history as run_history
 from .brain.loop import Brain, BrainDeps, Outcome
 from .brain.stall import LoopWatchdog, log_stacks, within
 from .core.config import Settings, save_settings
@@ -28,6 +29,18 @@ OFFLINE_VENDORS = ("demo", "fake")
 # ending; after it, that conversation is left behind (its reference dropped, its events muted).
 LIVE_LOCK_WAIT_S = 5.0
 LIVE_STOP_S = 6.0  # LiveSession.stop's own time limits add up to about this
+# Right after a question pill closes, the click or key that answered it (and a second click that lands
+# where the pill was) is not taken as the user taking over, nor as a press to start or end a conversation.
+CONFIRM_GRACE_S = 1.5
+
+
+def _log_failure(fut) -> None:
+    """A job handed to the brain loop failed: say so in the log instead of losing the error."""
+    if fut.cancelled():
+        return
+    exc = fut.exception()
+    if exc is not None:
+        log.error("a job on the brain loop failed", exc_info=exc)
 
 
 class _KeyOverlay:
@@ -161,13 +174,19 @@ class Controller(QObject):
         self.events = _Events(self)
 
         self._task: asyncio.Task | None = None
+        self._task_lock: asyncio.Lock | None = None  # one task start at a time (made on the brain loop)
         self._confirms: dict[str, asyncio.Future] = {}
         self._confirm_seq = 0
+        self._pill_closed_t = 0.0  # time.monotonic() when a question pill was last answered or closed
+        self._live_toggle_t = 0.0
+        # The "may Vayke use the mouse?" answer the last save had: a change forgets session approvals.
+        self._drive_fallback_seen = settings.drive_fallback
         self._pending_question: tuple[str, str] | None = None  # (original request, question)
         self._question_owner: tuple[str, str] | None = None  # the provider that asked it
         self._memory: list[tuple[str, str]] = []  # recent (request, outcome)
         self._memory_t = 0.0
         self._memory_owner: tuple[str, str] | None = None  # the provider that produced the memory
+        self._memory_gen = run_history.history_generation  # Clear history changes it: the memory goes too
         # Esc twice bumps this; work that was in flight when it changed (a transcription, a
         # conversation still connecting) must not start anything afterwards.
         self._stop_gen = 0
@@ -211,6 +230,10 @@ class Controller(QObject):
     def start(self) -> None:
         """Build the backends and start listening. Never raises: problems are
         collected in ``self.problems`` and shown as notices."""
+        if self.settings.mode == "drive" and not self.settings.drive_allowed:
+            # "--mode drive" or an edited settings file: the real mouse needs the user's consent first.
+            self.settings.mode = "background"
+            self.bridge.modeChanged.emit(self.settings.mode)
         self._thread.start()
         # Logs where the brain loop is stuck if it ever stops answering (code locations only).
         self._watchdog = LoopWatchdog(self.loop, name="brain")
@@ -355,6 +378,9 @@ class Controller(QObject):
             return None
 
     def shutdown(self) -> None:
+        # Let go of held keys and buttons first, here: the brain loop may never get to it.
+        if self.input is not None:
+            self._release_input()
         if self.live is not None:
             try:
                 asyncio.run_coroutine_threadsafe(self._stop_live(), self.loop).result(timeout=3.0)
@@ -367,7 +393,7 @@ class Controller(QObject):
             pass
         for obj, name in ((self.input, "flush_clipboard"),  # a paste puts your clipboard back first
                           (self.monitor, "stop"), (self.tts, "stop"), (self.tts, "close"),
-                          (self.recorder, "cancel"), (self.elements, "close")):
+                          (self.recorder, "cancel"), (self.elements, "close"), (self.capture, "close")):
             fn = getattr(obj, name, None)
             if fn is not None:
                 try:
@@ -411,6 +437,18 @@ class Controller(QObject):
         if self.shell is not None:
             self._register_now(hwnd)
 
+    def unregister_window(self, hwnd: int) -> None:
+        """A window of ours was destroyed. Windows reuses handles, so a reused one must not stay 'ours'."""
+        hwnd = int(hwnd)
+        if hwnd in self._own_windows:
+            self._own_windows.remove(hwnd)
+        forget = getattr(self.shell, "unregister_own_window", None) if self.shell is not None else None
+        if forget is not None:
+            try:
+                forget(hwnd)
+            except Exception:  # noqa: BLE001
+                log.debug("forgetting an own window failed", exc_info=True)
+
     def _register_now(self, hwnd: int) -> None:
         try:
             self.shell.register_own_window(hwnd)
@@ -424,7 +462,7 @@ class Controller(QObject):
 
     def _go(self, coro) -> None:
         """Run a coroutine on the brain loop from any thread."""
-        asyncio.run_coroutine_threadsafe(coro, self.loop)
+        asyncio.run_coroutine_threadsafe(coro, self.loop).add_done_callback(_log_failure)
 
     def speak(self, text: str) -> None:
         if self.tts is not None and self.settings.tts_enabled:
@@ -487,21 +525,25 @@ class Controller(QObject):
     @Slot(str)
     def on_submit(self, text: str) -> None:
         if text and text.strip():
-            self._go(self._handle_request(text.strip()))
+            self._go(self._handle_request(text.strip(), self._stop_gen))
 
     @Slot()
     def on_demo(self) -> None:
-        self._go(self._start_task("Show me how Vayke works", "dry-run", None, provider_spec="demo:"))
+        self._go(self._start_task("Show me how Vayke works", "dry-run", None, provider_spec="demo:",
+                                  gen=self._stop_gen))
 
     @Slot()
     def on_stop(self) -> None:
         self.loop.call_soon_threadsafe(self._emergency_stop, True)
 
-    async def _handle_request(self, text: str) -> None:
+    async def _handle_request(self, text: str, gen: int | None = None) -> None:
+        """``gen``: ``_stop_gen`` when the request was made; after Esc twice it starts nothing."""
         from .brain.memory import local_command
 
         s = self.settings
         local = await asyncio.to_thread(local_command, text, s)
+        if gen is not None and gen != self._stop_gen:
+            return  # Esc twice since the request was sent
         if local is not None:
             # No cloud planner, online TTS, run log or follow-up buffer for
             # commands that display or change personal information.
@@ -544,21 +586,32 @@ class Controller(QObject):
                 )
                 self.bridge.showOnboardingRequested.emit()
                 return
-        await self._start_task(request, s.mode, lines)
+        await self._start_task(request, s.mode, lines, gen=gen)
 
-    async def _start_task(self, request: str, mode: str, lines: list[str] | None, provider_spec: str | None = None) -> None:
-        if self.busy():
-            assert self._task is not None and self.brain is not None
-            self.brain.stop()
-            self._task.cancel()
-            try:
-                await asyncio.wait_for(asyncio.shield(self._task), timeout=3.0)
-            except Exception:
-                pass
-        self._quiet()
-        self.bridge.inkClear.emit()
-        self._activity += 1
-        self._task = asyncio.create_task(self._run_task(request, mode, lines, provider_spec))
+    async def _start_task(self, request: str, mode: str, lines: list[str] | None, provider_spec: str | None = None,
+                          gen: int | None = None) -> None:
+        gen = self._stop_gen if gen is None else gen
+        if self._task_lock is None:
+            self._task_lock = asyncio.Lock()
+        # One start at a time: two requests close together must not both run, and Esc twice while
+        # this one waits (for the last task to end) must win.
+        async with self._task_lock:
+            if gen != self._stop_gen:
+                return
+            if self.busy():
+                assert self._task is not None and self.brain is not None
+                self.brain.stop()
+                self._task.cancel()
+                # asyncio.wait: however the last task ends (even cancelled twice), this one goes on.
+                await asyncio.wait({self._task}, timeout=3.0)
+                if gen != self._stop_gen:
+                    return
+            if mode == "drive" and not self.settings.drive_allowed:
+                mode = "background"  # never the real mouse without the user's consent
+            self._quiet()
+            self.bridge.inkClear.emit()
+            self._activity += 1
+            self._task = asyncio.create_task(self._run_task(request, mode, lines, provider_spec))
 
     async def _run_task(self, request: str, mode: str, lines: list[str] | None, provider_spec: str | None) -> None:
         assert self.brain is not None
@@ -566,6 +619,8 @@ class Controller(QObject):
         owner = self._provider_owner(provider_spec)
         if time.time() - self._memory_t > 600 or owner != self._memory_owner:
             self._memory.clear()  # earlier requests go only to the provider that handled them
+        remembering = self._memory_on()
+        gen = self._memory_gen
         outcome = Outcome("failed", "")
         try:
             outcome = await self.brain.run(
@@ -576,7 +631,7 @@ class Controller(QObject):
         if outcome.state == "waiting":
             self._pending_question = (request, outcome.question)
             self._question_owner = owner
-        elif lines is None:
+        elif lines is None and remembering and gen == run_history.history_generation and self._memory_on():
             self._memory.append((request.splitlines()[0][:200], outcome.summary or outcome.state))
             self._memory = self._memory[-6:]
             self._memory_t = time.time()
@@ -584,6 +639,18 @@ class Controller(QObject):
         self.bridge.historyChanged.emit()
         if outcome.state != "waiting":
             self._idle_later(2.5 if outcome.state == "done" else 5.0)
+
+    def _memory_on(self) -> bool:
+        """Whether earlier typed requests may be kept for the next one: only with Settings > Privacy's
+        memory and history on, and never across Clear history (what was cleared is not kept here either)."""
+        s = self.settings
+        if self._memory_gen != run_history.history_generation:
+            self._memory.clear()
+            self._memory_gen = run_history.history_generation
+        if not (s.memory_enabled and s.history_enabled):
+            self._memory.clear()
+            return False
+        return True
 
     def _emergency_stop(self, announce: bool = True) -> None:
         """Stop everything now. Runs on the brain loop."""
@@ -644,12 +711,15 @@ class Controller(QObject):
             return False  # an unanswered confirmation is a "no"
         finally:
             self._confirms.pop(cid, None)
+            self._pill_closed_t = time.monotonic()
             self.bridge.confirmResolved.emit(cid)
             # The question is answered: no longer "waiting for you".
             self.bridge.companionState.emit("working" if self.busy() else "idle", "")
 
     @Slot(str, bool)
     def on_confirm_answered(self, cid: str, approved: bool) -> None:
+        self._pill_closed_t = time.monotonic()  # at once, on this thread: a click right after is still the answer
+
         def resolve() -> None:
             fut = self._confirms.get(cid)
             if fut is not None and not fut.done():
@@ -697,8 +767,13 @@ class Controller(QObject):
     @Slot()
     def on_live_toggle(self) -> None:
         now = time.monotonic()
-        if now - getattr(self, "_live_toggle_t", 0.0) < 0.6:
+        if now - self._live_toggle_t < 0.6:
             return  # a double press, or the shortcut and the button together
+        if now - self._pill_closed_t < CONFIRM_GRACE_S:
+            # A click meant for the question pill (a second click, or one landing on the orb where the
+            # pill just was) must not start or end the conversation. A deliberate press after works.
+            log.info("a conversation toggle right after a question was answered was ignored")
+            return
         self._live_toggle_t = now
         self._go(self._toggle_live())
 
@@ -938,6 +1013,23 @@ class Controller(QObject):
         self.bridge.pointerRelease.emit()
         self.bridge.historyChanged.emit()
 
+    async def _stop_live_locked(self) -> None:
+        """End the conversation, after a start or end that is in progress (not for Esc twice, which
+        never waits). A start stuck past LIVE_LOCK_WAIT_S is ended without waiting for it."""
+        lock = self._live_lock
+        if lock is None:
+            await self._stop_live()
+            return
+        try:
+            await asyncio.wait_for(lock.acquire(), LIVE_LOCK_WAIT_S)
+        except asyncio.TimeoutError:
+            await self._stop_live()
+            return
+        try:
+            await self._stop_live()
+        finally:
+            lock.release()
+
     async def _begin_listen(self) -> None:
         assert self._voice_lock is not None
         async with self._voice_lock:
@@ -993,10 +1085,14 @@ class Controller(QObject):
 
         s = self.settings
         key = (s.stt, s.provider, s.language, tuple(sorted(s.base_urls.items())))
-        if self._stt is None or self._stt_key != key:
-            self._stt = make_stt(s.stt, s, self.secrets)
-            self._stt_key = key
-        return self._stt
+        stt = self._stt
+        if stt is None or self._stt_key != key:
+            stt = make_stt(s.stt, s, self.secrets)
+            self._stt, self._stt_key = stt, key
+        return stt
+
+    def _forget_stt(self) -> None:
+        self._stt = None  # on the brain loop, so it never changes under _get_stt
 
     async def _transcribe(self, pcm: bytes, rate: int, gen: int | None = None) -> None:
         gen = self._stop_gen if gen is None else gen
@@ -1065,12 +1161,20 @@ class Controller(QObject):
             self.bridge.companionState.emit("idle", "")
             return
         self.bridge.transcript.emit(text, True)
-        await self._handle_request(text)
+        await self._handle_request(text, gen)
 
     # ------------------------------------------------------------------ hook callbacks (hook thread: do nothing slow)
 
     def _hook_escape(self) -> None:
-        self.loop.call_soon_threadsafe(self._emergency_stop, True)
+        # Let go of held keys and buttons first, right here on the hook's own thread: the brain loop
+        # may be busy or stuck, and a key it holds down must not stay down until it answers.
+        # (release_all is safe from any thread and waits at most a moment.)
+        if self.input is not None:
+            self._release_input()
+        try:
+            self.loop.call_soon_threadsafe(self._emergency_stop, True)
+        except RuntimeError:
+            pass  # shutting down
 
     def _hook_user_input(self, kind: str) -> None:
         self.loop.call_soon_threadsafe(self._user_input, kind)
@@ -1085,7 +1189,12 @@ class Controller(QObject):
         self.bridge.showPanelRequested.emit()
 
     def _user_input(self, kind: str) -> None:
-        """Your input wins: real mouse or keyboard use stops a task that is driving."""
+        """Your input wins: real mouse or keyboard use stops a task that is driving (or a Practice run).
+
+        Not while a question pill is open, nor just after it closed: that input is the answer (a click
+        on Allow, a key), and answering a question must never cancel the task."""
+        if self._confirms or time.monotonic() - self._pill_closed_t < CONFIRM_GRACE_S:
+            return
         if self.live_running():
             try:
                 if self.live.user_took_over():
@@ -1095,7 +1204,7 @@ class Controller(QObject):
                 log.exception("live user_took_over failed")
         if self.brain is None or not self.busy():
             return
-        if self.brain.user_took_over():
+        if self.brain.user_took_over(kind):
             if self._task is not None:
                 self._task.cancel()
             self.bridge.companionState.emit("paused", N_("You took over"))
@@ -1117,9 +1226,18 @@ class Controller(QObject):
             self.bridge.modeChanged.emit(self.settings.mode)
             return
         self.settings.mode = mode
-        save_settings(self.settings)
+        if threading.current_thread() is self._thread:
+            # Asked for in the conversation, on the brain loop: the file write must not hold it up.
+            self.loop.run_in_executor(None, self._save_settings_quietly)
+        else:
+            self._save_settings_quietly()
         self.bridge.modeChanged.emit(mode)
-        if self.live_running():
+        live = self.live  # read once: the conversation can end on the brain loop meanwhile
+        try:
+            running = bool(live is not None and live.running)
+        except Exception:
+            running = False
+        if running:
             # The live model's instructions name the mode it started in; tell it.
             meaning = {
                 "dry-run": "Practice: act only shows what would happen; the screen does not change",
@@ -1127,14 +1245,19 @@ class Controller(QObject):
                 "drive": "Use my mouse: act moves the real mouse and types",
                 "guide": "Show me how: act is refused; point at things with draw and explain",
             }[mode]
-            live = self.live
             # This slot runs on the UI thread; the session lives on the brain loop.
             self.loop.call_soon_threadsafe(live.note, f"[Vayke] The user switched the mode to {meaning}.")
+
+    def _save_settings_quietly(self) -> None:
+        try:
+            save_settings(self.settings)
+        except OSError:
+            log.warning("the settings could not be saved", exc_info=True)
 
     @Slot()
     def on_settings_saved(self) -> None:
         s = self.settings
-        if s.drive_fallback != getattr(self, "_drive_fallback_seen", s.drive_fallback) or not s.drive_allowed:
+        if s.drive_fallback != self._drive_fallback_seen or not s.drive_allowed:
             from .brain.executor import forget_session_approvals
 
             forget_session_approvals()  # a changed answer to "may Vayke use the mouse?" starts over
@@ -1171,14 +1294,17 @@ class Controller(QObject):
                     close()
                 except Exception:
                     log.exception("closing the old voice failed")
-        self._stt = None
+        try:
+            self.loop.call_soon_threadsafe(self._forget_stt)  # a new key or voice applies to the next recording
+        except RuntimeError:
+            self._stt = None  # the brain loop is not running
         if self.live is not None and self._local_model_selected():
             # The user just chose a model on this PC: stop sending their voice and screen to Google.
             self.bridge.notice.emit(
                 "info", N_("The conversation ended because you picked an AI on this PC. Conversations go through Google."),
                 N_('To keep talking, choose "Hold to talk" in Settings > Conversation.'),
             )
-            self._go(self._stop_live())
+            self._go(self._stop_live_locked())
         try:
             from .ui import motion
 

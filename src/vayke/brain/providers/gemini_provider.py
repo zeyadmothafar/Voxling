@@ -39,6 +39,7 @@ from .base import (
     loads,
     make_error,
     mentions,
+    model_path,
     nearest_effort,
     norm_stop,
     parse_model_list,
@@ -140,7 +141,7 @@ class GeminiProvider(HttpProvider):
 
     async def _stream_once(self, prepared: Prepared, max_tokens: int, effort: str) -> AsyncIterator[str]:
         body = self._body(prepared, max_tokens, effort)
-        url = f"{self.base_url}/models/{self.model}:streamGenerateContent?alt=sse"
+        url = f"{self.base_url}/models/{model_path(LABEL, self.model)}:streamGenerateContent?alt=sse"
         wrote = False
         finish = ""
         async with self._open(url, body) as resp:
@@ -208,7 +209,7 @@ class GeminiProvider(HttpProvider):
     # -- probes
 
     async def _probe(self) -> None:
-        await self._get_json(f"{self.base_url}/models/{self.model}")
+        await self._get_json(f"{self.base_url}/models/{model_path(LABEL, self.model)}")
 
     async def list_models(self) -> list[str]:
         payload = await self._get_json(f"{self.base_url}/models?pageSize=1000")

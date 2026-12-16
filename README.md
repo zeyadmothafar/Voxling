@@ -63,6 +63,17 @@ everything else.
   reports the outcome. Ask it to work quietly if you prefer. Say “Open the
   presentation and draft a summary in Outlook” to see the slides first, or
   ask for a summary in the background to leave the presentation closed.
+- **It stays in your language.** A conversation speaks the language set in
+  Settings > Voice, or otherwise Vayke's own display language, for the whole
+  conversation, even though tool results and screens are often in English.
+  Ask it to switch ("talk to me in English") and it keeps the new language.
+- **It speaks your Arabic.** In Arabic, Vayke answers in the dialect you
+  speak: Egyptian, Gulf, Levantine, Iraqi, Maghrebi, Sudanese or Modern
+  Standard Arabic. To always use one dialect, choose it under Settings >
+  Conversation > Arabic dialect.
+- **It suggests the next step.** When a job is done and there's an obvious
+  follow-up (speaker notes for a new deck, attaching the file to a draft), it
+  offers it in one short question and waits for your yes.
 - **It works on its own, and asks before anything risky.** Sending, deleting,
   paying and typing passwords need your yes. You can say "yes" out loud or
   click. Vayke only accepts a spoken yes that its own code heard from you after
@@ -126,8 +137,10 @@ Gemini to generate a widescreen illustration of solar panels at sunset,
 save it in Pictures and insert it on slide 2”. You can also insert a
 saved picture at the Word cursor or use its path in another app.
 
-Vayke asks before sending the image description to the selected provider,
-which may charge for generation. If you omit the provider, Vayke prefers
+Ask for up to five pictures at once ("a presentation about volcanoes with
+five images"): they're made at the same time with one approval, then placed
+one per slide. Vayke asks before sending the image descriptions to the
+selected provider, which may charge for generation. If you omit the provider, Vayke prefers
 your configured provider when supported and otherwise uses an available
 key. The default output is a new PNG in `Pictures\Vayke`. Specify an
 existing folder or a new PNG filename to choose a different location.

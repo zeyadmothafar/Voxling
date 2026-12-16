@@ -1379,3 +1379,24 @@ def test_a_skill_call_logs_its_name_but_never_its_arguments(caplog):
     tool_lines = [r.getMessage() for r in caplog.records if r.name == "vayke.live.tools"]
     assert any(line.startswith("live tool skill: files.echo, ") and line.endswith("ok") for line in tool_lines)
     assert "private words" not in caplog.text and "Echoed" not in caplog.text
+
+
+def test_questions_and_refusals_are_never_taken_as_yes():
+    for line in ("Are you sure?", "ok?", "هل أنت متأكد؟", "I didn't approve that", "I won't allow it",
+                 "decline", "abort", "not yet", "بلاش", "non", "nee"):
+        assert spoken_answer(line) != "yes", line
+    for yes in ("sí", "oui", "ja", "طيب", "d'accord"):
+        assert spoken_answer(yes) == "yes", yes
+
+
+def test_only_the_named_mode_counts_as_a_mode_request():
+    from vayke.brain.live.tools import asks_for_mode
+
+    for line in ("Open Google Drive", "Show me my inbox", "Move the mouse pointer away", "what's the mode of this data"):
+        assert not asks_for_mode(line), line
+    assert asks_for_mode("switch to background mode", "background")
+    assert not asks_for_mode("switch to background mode", "drive")
+    assert asks_for_mode("use my mouse please", "drive")
+    assert asks_for_mode("let's practice first", "dry-run")
+    assert asks_for_mode("show me how to do it", "guide")
+    assert asks_for_mode("اشتغل في الخلفية", "background")

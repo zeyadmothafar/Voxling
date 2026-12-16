@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any, AsyncIterator
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -171,8 +172,13 @@ class CompatibleProvider(HttpProvider):
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         profile = PROFILES.get(vendor, PROFILES["openai-compatible"])
+        base_url = base_url or profile.base_url
+        if profile.local and not urlsplit(base_url).path.strip("/"):
+            # "http://localhost:11434", as Ollama itself and the Settings hint write it: its
+            # OpenAI-compatible API is under /v1, and the bare address answers 404.
+            base_url = base_url.rstrip("/") + "/v1"
         super().__init__(
-            vendor, model, base_url=base_url or profile.base_url, key=key, label=marked(profile.label),
+            vendor, model, base_url=base_url, key=key, label=marked(profile.label),
             local=profile.local, transport=transport,
         )
         self.profile = profile
@@ -266,8 +272,9 @@ class CompatibleProvider(HttpProvider):
         strip = ThinkStripper()
         wrote = False
         finish = ""
+        done: list[bool] = []
         async with self._open(f"{self.base_url}/chat/completions", body) as resp:
-            async for ev in iter_sse(resp.aiter_bytes()):
+            async for ev in iter_sse(resp.aiter_bytes(), on_done=lambda: done.append(True)):
                 obj = loads(ev.data)
                 if not isinstance(obj, dict):
                     continue
@@ -289,9 +296,17 @@ class CompatibleProvider(HttpProvider):
         if tail:
             wrote = True
             yield tail
-        self.last_stop_reason = norm_stop(finish) or ("end" if wrote else "")
-        if wrote:
+        # "end" only when the server said the reply is complete: a finish reason, or at
+        # least [DONE] from a server that sends none. A connection that drops mid-reply
+        # stays "" and raises below, so a half-written last command is never run.
+        self.last_stop_reason = norm_stop(finish) or ("end" if wrote and done else "")
+        if wrote and (finish or done):
             return
+        if wrote:
+            raise make_error(
+                fmt("The connection to {service} closed before the reply was finished.", service=self.label),
+                retryable=True, hint=HINT_SERVER, kind="stream",
+            )
         if self.last_stop_reason == "length":
             raise make_error(fmt("{service} ran out of room before writing anything.", service=self.label), hint=HINT_ROOM,
                              code="length")

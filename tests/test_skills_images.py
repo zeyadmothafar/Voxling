@@ -80,8 +80,8 @@ def test_openai_confirms_then_saves_one_png_via_the_official_endpoint(tmp_path, 
 
     result = generate(r, {"path": r"Desktop\fox.png", "aspect_ratio": "3:2"}, confirm=confirm)
     assert result["status"] == "done" and result["risk"] == "confirm"
-    assert result["data"] == {"path": str(path), "provider": "openai", "model": "gpt-image-2.6-flare",
-                              "width": 3, "height": 2}
+    assert result["data"] == {"path": str(path), "paths": [str(path)], "provider": "openai",
+                              "model": "gpt-image-2.6-flare", "width": 3, "height": 2}
     assert path.read_bytes() == png
     request, = calls
     assert str(request.url) == "https://api.openai.com/v1/images/generations"
@@ -181,3 +181,60 @@ def test_rejects_invalid_image_and_prompt_containing_a_saved_key(tmp_path, http)
     result = generate(r, {})
     assert not result["ok"] and "no usable PNG" in result["summary"]
     assert not (tmp_path / "Pictures" / "Vayke").exists() and len(calls) == 1
+
+
+def test_five_images_are_one_approval_made_at_the_same_time(tmp_path, http, png):
+    started = []
+
+    async def slow(request):
+        started.append(json.loads(request.content)["prompt"])
+        await asyncio.sleep(0.2)
+        return openai_response(png)
+
+    import httpx as _httpx
+
+    class _Slow(_httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request):
+            return await slow(request)
+
+    images_new_client = lambda: _httpx.AsyncClient(transport=_Slow())  # noqa: E731
+    import vayke.skills.images as mod
+    original = mod.new_client
+    mod.new_client = images_new_client
+    try:
+        r = runner(tmp_path, provider="openai:chat", confirmations=False)
+        asked = []
+
+        async def confirm(request):
+            asked.append(request)
+            assert "5 images" in request["detail"]
+            return True
+
+        prompts = [f"Slide picture {i}" for i in range(5)]
+        import time
+        start = time.perf_counter()
+        result = generate(r, {"prompts": prompts, "aspect_ratio": "16:9"}, confirm=confirm)
+        took = time.perf_counter() - start
+    finally:
+        mod.new_client = original
+    assert result["status"] == "done" and len(asked) == 1
+    paths = result["data"]["paths"]
+    assert len(paths) == 5 and len(set(paths)) == 5, result["summary"]
+    assert all(Path(p).read_bytes() == png for p in paths)
+    assert sorted(started) == sorted(prompts)
+    assert took < 0.2 * 5 * 0.6, "the images were made one after another"
+    assert all(Path(p).parent == tmp_path / "Pictures" / "Vayke" for p in paths)
+
+
+def test_near_miss_arguments_from_the_live_model_are_accepted(tmp_path, http, png):
+    calls = http(lambda _: openai_response(png))
+    r = runner(tmp_path, provider="openai:chat", confirmations=False)
+
+    async def confirm(request):
+        return True
+
+    result = generate(r, {"n": 2, "size": "4:3"}, confirm=confirm)  # PROMPT comes from generate()
+    assert result["status"] == "done" and len(result["data"]["paths"]) == 2 and len(calls) == 2
+    assert json.loads(calls[0].content)["size"] == "1536x1024"  # 4:3 -> the nearest supported, 3:2
+    too_many = generate(r, {"prompts": [f"p{i}" for i in range(6)]}, confirm=confirm)
+    assert not too_many["ok"]

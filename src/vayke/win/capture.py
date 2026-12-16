@@ -29,6 +29,16 @@ class CaptureError(RuntimeError):
     """The screen could not be captured."""
 
 
+class ScreenUnavailable(CaptureError):
+    """Windows refused to copy the screen: usually the secure desktop (a UAC prompt, the lock screen)
+    is showing. Expected and temporary; ``repeated`` is True when the last grab failed the same way,
+    so a caller logging every frame can stay quiet."""
+
+    def __init__(self, message: str, repeated: bool = False) -> None:
+        super().__init__(message)
+        self.repeated = repeated
+
+
 class _MONITORINFOEXW(ctypes.Structure):
     _fields_ = [
         ("cbSize", wintypes.DWORD),
@@ -147,6 +157,7 @@ class ScreenCapture:
         self._local = threading.local()  # one mss object per thread: they are thread-affine
         self._sessions: dict[int, tuple[threading.Thread, object]] = {}  # to free those of threads that ended
         self._sessions_lock = threading.Lock()
+        self._failing = False  # the last grab could not copy the screen (warned once until it works again)
 
     # ---- displays and pointer
 
@@ -254,7 +265,10 @@ class ScreenCapture:
             self._local.metrics = metrics
             thread = threading.current_thread()
             with self._sessions_lock:
+                old = self._sessions.get(thread.ident or 0)
                 self._sessions[thread.ident or 0] = (thread, sct)
+            if old is not None and old[0] is not thread:  # an ended thread whose id was reused
+                self._close_quietly(old[1], dead=True)
             self._sweep()
         return sct
 
@@ -272,10 +286,23 @@ class ScreenCapture:
             dead = [ident for ident, (thread, _sct) in self._sessions.items() if not thread.is_alive()]
             gone = [self._sessions.pop(ident)[1] for ident in dead]
         for sct in gone:
-            self._close_quietly(sct)
+            self._close_quietly(sct, dead=True)
 
     @staticmethod
-    def _close_quietly(sct) -> None:
+    def _close_quietly(sct, *, dead: bool = False) -> None:
+        """Close a capture session. ``dead``: its thread has ended, and this runs on another one.
+
+        The bitmap and memory DC are freed from any thread. The screen DC is not released: ReleaseDC
+        works only on the thread that got it, Windows already let it go when that thread ended, and the
+        same handle may by now belong to someone else.
+        """
+        if dead:
+            impl = getattr(sct, "_impl", sct)
+            try:
+                if getattr(impl, "_srcdc", None):
+                    impl._srcdc = None
+            except Exception:  # noqa: BLE001 - another mss version: close it as it is
+                pass
         try:
             sct.close()
         except Exception:
@@ -287,14 +314,22 @@ class ScreenCapture:
         for attempt in (0, 1):
             try:
                 shot = self._session().grab(region)
-                return shot.raw
+                raw = shot.raw
             except CaptureError:
                 raise
             except Exception as exc:  # stale DC after a display change, locked screen, ...
                 last = exc
                 self._drop_session()
-                if attempt == 0:
-                    continue
-        raise CaptureError(
-            f"Could not capture display {display.id} ({last}). The screen may be locked or showing a system prompt."
+                continue
+            if self._failing:
+                self._failing = False
+                log.info("screen capture works again")
+            return raw
+        repeated, self._failing = self._failing, True
+        if not repeated:  # once per stretch of failures, not once per frame
+            log.warning("could not capture display %s (%s); the screen may be locked or showing a system prompt",
+                        display.id, type(last).__name__)
+        raise ScreenUnavailable(
+            f"Could not capture display {display.id} ({last}). The screen may be locked or showing a system prompt.",
+            repeated=repeated,
         )

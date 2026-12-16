@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from ...core.types import Command, CommandError, Element, ElementTable, Frame, WindowInfo, frame_diff
+from .base import close_stream
 
 log = logging.getLogger("vayke.live.resolve")
 
@@ -547,13 +548,17 @@ class Resolver:
             provider = self.make_provider(spec)
             space = getattr(provider, "coordinate_space", "pixels")
             reply = ""
-            async for delta in provider.stream(
+            stream = provider.stream(
                 locate_messages(description, frame, space), max_tokens=60,
                 effort="minimal" if spec.startswith("gemini:gemini-3.5-flash-lite") else "low"
-            ):
-                reply += delta
-                if len(reply) > 300:
-                    break
+            )
+            try:
+                async for delta in stream:
+                    reply += delta
+                    if len(reply) > 300:
+                        break
+            finally:
+                await close_stream(stream)  # leaving early must still close the HTTP response
             pt = parse_point(reply)
             if pt is None:
                 return None
