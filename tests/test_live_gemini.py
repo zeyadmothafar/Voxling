@@ -1008,3 +1008,43 @@ def test_key_falls_back_to_the_address_when_the_header_is_refused():
     err = run(main())
     assert seen == [(True, False), (False, True)]
     assert KEY not in str(err) and KEY not in err.hint and KEY not in repr(err)
+
+
+def test_an_expired_session_reconnects_with_a_fresh_one():
+    """What happened on the owner's PC: Google dropped the connection (1011), then refused the
+    saved handle with "session not found or expired". Start a fresh session instead of ending."""
+    seen: dict[str, Any] = {}
+
+    async def first(s: Session) -> None:
+        await s.accept()
+        await s.send({"sessionResumptionUpdate": {"newHandle": "old", "resumable": True}})
+        await asyncio.sleep(0.05)
+        await s.conn.close(1011, "Internal error encountered.")
+
+    async def refuses_the_handle(s: Session) -> None:
+        seen["resume"] = await s.recv()
+        await s.conn.close(1008, "BidiGenerateContent session not found or expired")
+
+    async def fresh(s: Session) -> None:
+        seen["fresh"] = await s.accept()
+        await s.send({"serverContent": {"outputTranscription": {"text": "back"}}})
+        await s.conn.close(1000)
+
+    async def main() -> list[LiveEvent]:
+        async with FakeGemini(first, refuses_the_handle, fresh) as srv:
+            be = backend(srv)
+            await be.connect("", [])
+            return await collect(be)
+
+    events = run(main())
+    assert seen["resume"]["setup"]["sessionResumption"] == {"handle": "old"}
+    assert seen["fresh"]["setup"]["sessionResumption"] == {}, "the fresh session carries no handle"
+    assert kinds(events) == ["ready", "reconnecting", "ready", "transcript_out", "closed"]
+    assert not any(e.kind == "error" for e in events)
+
+
+def test_session_not_found_is_not_mistaken_for_a_key_problem():
+    from vayke.brain.live.gemini import error_for_close
+
+    err = error_for_close(1008, "BidiGenerateContent session not found or expired")
+    assert err.kind == "expired" and "key" not in str(err).lower()

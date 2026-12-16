@@ -1121,6 +1121,15 @@ class CaptionButton(QWidget):
 # --------------------------------------------------------------------------- the window
 
 
+_quitting = False
+
+
+def set_quitting() -> None:
+    """The app is quitting: windows close at once instead of playing their leaving motion."""
+    global _quitting
+    _quitting = True
+
+
 class GlassWindow(QWidget):
     """A frameless, see-through window whose one pane is live glass.
 
@@ -1295,7 +1304,9 @@ class GlassWindow(QWidget):
             then()
 
     def closeEvent(self, event) -> None:  # noqa: N802
-        if self._really_close or not self.isVisible() or not motion.enabled():
+        # When the app quits, Qt first asks every window to close and cancels the
+        # whole quit if one refuses; so while quitting, never refuse.
+        if self._really_close or not self.isVisible() or not motion.enabled() or _quitting:
             self._really_close = False
             super().closeEvent(event)
             return

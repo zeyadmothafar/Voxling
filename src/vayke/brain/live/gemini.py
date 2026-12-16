@@ -302,6 +302,9 @@ def error_for_close(code: int | None, reason: str = "", model: str = "") -> Prov
         return _err(N_("Google did not accept the Gemini key."), HINT_KEY, "auth", detail=detail)
     if any(w in low for w in ("quota", "resource_exhausted", "resource exhausted", "429", "rate limit")):
         return _err(N_("You have used up your Google quota for now."), HINT_QUOTA, "quota", retryable=True, detail=detail)
+    if "session" in low and ("not found" in low or "expired" in low):
+        # The saved resumption handle is no longer valid; a fresh session will do.
+        return _err(N_("Google could not continue the conversation."), HINT_RESTART, "expired", detail=detail)
     if "not found" in low or "not supported" in low or "unsupported model" in low:
         return _err(N_('Your Google key cannot be used for live conversations.'), HINT_MODEL, "model", detail=detail)
     if code == 1007:
@@ -894,12 +897,21 @@ class GeminiLiveBackend:
         await self._drop(old)
         started = self._clock()
         failures = 0
+        resume = True
         while not self._closing:
             left = self.RECONNECT_BUDGET - (self._clock() - started)
             try:
-                ws = await self._open(resume=True, timeout=left)
+                ws = await self._open(resume=resume, timeout=left)
             except ProviderError as err:
-                if getattr(err, "kind", "") not in _RECONNECTABLE:
+                kind = getattr(err, "kind", "")
+                if resume and self._handle and kind in ("expired", "handle"):
+                    # Google no longer knows the old session: start a fresh one rather
+                    # than end the conversation (what was said before is lost to the model).
+                    log.info("gemini live: the old session expired; starting a fresh one")
+                    self._handle = ""
+                    resume = False
+                    continue
+                if kind not in _RECONNECTABLE:
                     await self._finish(err)
                     return False
                 failures += 1

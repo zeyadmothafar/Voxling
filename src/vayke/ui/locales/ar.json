@@ -211,6 +211,7 @@
   "Google closed the conversation before it started.": "أغلقت Google المحادثة قبل أن تبدأ.",
   "Google closed the conversation unexpectedly.": "أغلقت Google المحادثة على نحو غير متوقع.",
   "Google could not continue the conversation because it is already open elsewhere.": "تعذّر على Google متابعة المحادثة لأنها مفتوحة بالفعل في مكان آخر.",
+  "Google could not continue the conversation.": "تعذّر على Google متابعة المحادثة.",
   "Google did not accept the Gemini key.": "لم تقبل Google مفتاح Gemini.",
   "Google did not accept the conversation settings.": "لم تقبل Google إعدادات المحادثة.",
   "Google did not accept the voice or language setting.": "لم تقبل Google إعداد الصوت أو اللغة.",

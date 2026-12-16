@@ -215,7 +215,24 @@ def main(argv: list[str] | None = None) -> int:
             log.exception("shutdown after a failed start failed")
         raise
 
-    bridge.quitRequested.connect(app.quit)
+    def quit_now() -> None:
+        # Qt cancels a quit if any window refuses to close. Make sure none can:
+        # glass windows stop playing their closing motion, and every window of
+        # ours is hidden first (a hidden window always accepts).
+        try:
+            from .ui import shell_glass
+
+            shell_glass.set_quitting()
+        except Exception:
+            log.debug("could not mark the app as quitting", exc_info=True)
+        for w in app.topLevelWidgets():
+            try:
+                w.hide()
+            except Exception:
+                pass
+        app.quit()
+
+    bridge.quitRequested.connect(quit_now)
     app.aboutToQuit.connect(shutdown)
 
     # Let Ctrl+C in a console stop the app: Python only sees signals while it runs bytecode.
