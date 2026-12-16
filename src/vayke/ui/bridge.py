@@ -83,6 +83,7 @@ class Bridge(QObject):
     voiceLevel = Signal(float, float)  # mic 0..1, speaker 0..1, ~20 Hz while live
     caption = Signal(str, str, bool)  # who ("you" | "vayke"), the whole line so far, final?
     liveUsage = Signal(dict)  # see module docstring
+    liveMuted = Signal(bool)  # the microphone is muted (True) or listening (False) in the conversation
 
     # ----- UI -> controller -------------------------------------------------
     submitRequested = Signal(str)  # the user typed a request
@@ -90,6 +91,7 @@ class Bridge(QObject):
     confirmAnswered = Signal(str, bool)  # confirm id, approved
     modeSelected = Signal(str)  # the user picked a mode
     liveToggleRequested = Signal()  # start a live conversation, or end the one that is on
+    muteToggleRequested = Signal()  # mute or unmute the microphone in the conversation
     talkPressed = Signal()  # hold-to-talk began (hotkey or mic button)
     talkReleased = Signal()  # hold-to-talk ended
     keyCheckRequested = Signal(str, str, str)  # vendor, model, key ("" = use the saved key)

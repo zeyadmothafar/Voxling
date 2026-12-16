@@ -1190,7 +1190,7 @@ def test_pill_paints_glass_inside_and_nothing_in_its_margin(rig):
     assert img.pixelColor(1, 1).alpha() == 0, "the margin stays transparent"
     c = pill.button_rect("primary").center()
     allow = img.pixelColor(int(c.x() - pill.button_rect("primary").width() / 2 + 6), int(c.y()))
-    assert allow.blue() > allow.red() + 60, "Allow is lapis"
+    assert allow.red() > allow.blue() + 80 and allow.red() > allow.green() + 40, "Allow is the accent orange"
 
 
 # --------------------------------------------------------------------------- ink
@@ -1397,9 +1397,16 @@ def test_windows_are_click_through_and_quiet_at_rest(offscreen):
         b = ctx.bridge
         b.liveState.emit("listening", "")
         assert ov.timer_active
+        mute = ov.mute_spot
+        assert mute is not None and mute.isVisible() and len(registered) == len(windows) + 2, \
+            "a conversation brings the mute button's click spot, registered like every window"
+        mflags = mute.windowFlags()
+        assert not (mflags & Qt.WindowType.WindowTransparentForInput), "the mute spot takes clicks"
+        assert mflags & Qt.WindowType.WindowDoesNotAcceptFocus and mute.focusPolicy() == Qt.FocusPolicy.NoFocus
+        assert mute.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         b.confirmRequested.emit({"id": "c-1", "kind": "risk", "title": "Send", "timeout_s": 5, "x": 300, "y": 200})
         pill = ov.pill
-        assert pill is not None and pill.isVisible() and len(registered) == len(windows) + 2
+        assert pill is not None and pill.isVisible() and len(registered) == len(windows) + 3
         flags = pill.windowFlags()
         assert not (flags & Qt.WindowType.WindowTransparentForInput)
         assert flags & Qt.WindowType.WindowDoesNotAcceptFocus and pill.focusPolicy() == Qt.FocusPolicy.NoFocus
@@ -1411,7 +1418,7 @@ def test_windows_are_click_through_and_quiet_at_rest(offscreen):
         assert not pill.isVisible() and not ov.timer_active
     finally:
         ov.stop()
-    assert ov.windows() == [] and ov.pill is None and ov._hit is None and not ov.timer_active
+    assert ov.windows() == [] and ov.pill is None and ov._hit is None and ov.mute_spot is None and not ov.timer_active
     ctx.bridge.liveState.emit("hearing", "after stop")  # disconnected: nothing happens
     assert ov.orb.live == "off" and not ov.timer_active
     ov.stop()  # twice is fine
@@ -1524,5 +1531,279 @@ def test_the_resting_orb_takes_a_click(offscreen):
             clock.t += 16
             ov.tick()
         assert not hit.isVisible(), "no orb, nothing to click"
+    finally:
+        ov.stop()
+
+
+# --------------------------------------------------------------------------- the mute button beside the orb
+
+
+def _orb_local(rig, mon=PRIMARY):
+    hx, hy = rig.orb.home
+    return mon.to_local(hx, hy)
+
+
+def _talk(rig, state: str = "listening", ms: float = 700.0) -> None:
+    rig.bridge.liveState.emit(state, "")
+    rig.run(ms)
+
+
+def test_mute_button_shows_only_during_a_conversation_with_the_setting_on(rig):
+    rig.settle()
+    assert not rig.overlay.mute_shown() and rig.overlay.mute_placement() is None, "no conversation, no button"
+    _talk(rig)
+    place = rig.overlay.mute_placement()
+    assert place is not None and place[0] == PRIMARY.key
+    x, y, w, h = place[1]
+    assert (w, h) == (32.0, 32.0)
+    ox, oy = _orb_local(rig)
+    assert y + h / 2 == pytest.approx(oy, abs=0.8), "centred on the orb's height"
+    widest = ORB_D / 2 * 1.2  # the orb at full voice
+    assert x + w <= ox - widest - 8, "beside the orb, on the leading side (left), never over it"
+    assert box_inside(place[1], PRIMARY.work_bounds()), "inside the work area"
+    for state in ("hearing", "thinking", "speaking", "connecting", "reconnecting"):
+        _talk(rig, state, 300)
+        assert rig.overlay.mute_shown(), state
+    _talk(rig, "error", 400)
+    assert not rig.overlay.mute_shown(), "a conversation that failed has nothing to mute"
+    _talk(rig, "listening")
+    rig.settings.live_mute_button = False
+    rig.bridge.settingsChanged.emit()
+    rig.run(400)
+    assert not rig.overlay.mute_shown() and rig.overlay.mute_placement() is None, "the setting hides it"
+    rig.settings.live_mute_button = True
+    rig.bridge.settingsChanged.emit()
+    rig.run(400)
+    assert rig.overlay.mute_shown()
+    _talk(rig, "off", 600)
+    assert not rig.overlay.mute_shown(), "it goes when the conversation ends"
+    rig.settle()
+    assert rig.overlay._mute_place is None and "mute" not in rig.overlay.capture.regions
+
+
+def test_mute_button_is_glass_and_repaints_only_its_own_rectangle(qapp):
+    from vayke.ui.overlay import MUTE_SHADOW_PAD
+    from vayke.ui.overlay_geometry import grow
+
+    r = Rig(source=desk_source)
+    try:
+        _talk(r)
+        r.settle()
+        assert "mute" in r.overlay.capture.regions, "its glass sees what is behind it, like every glass element"
+        box = r.overlay.mute_placement()[1]
+        r.overlay._mute_hovered(True)
+        r.clock.t += 16
+        r.overlay.tick()
+        dirty = r.overlay.dirty_log.get(PRIMARY.key, [])
+        assert grow(box, MUTE_SHADOW_PAD) in dirty, "hover repaints the button"
+        assert all(b[2] * b[3] <= 260 * 260 for b in dirty), "and nothing large"
+        r.run(theme.DUR_STATE + 40)
+        assert r.overlay._mute_hover.value(r.clock.t) == 1.0
+    finally:
+        r.close()
+
+
+def test_mute_button_on_the_leading_side_right_to_left(qapp):
+    from vayke.ui import i18n
+
+    i18n.set_language("ar")
+    r = Rig()
+    try:
+        _talk(r)
+        x, y, w, h = r.overlay.mute_placement()[1]
+        ox, oy = _orb_local(r)
+        assert x >= ox + ORB_D / 2 * 1.2 + 8, "right to left the button leads on the right"
+        assert y + h / 2 == pytest.approx(oy, abs=0.8)
+    finally:
+        r.close()
+        i18n.set_language("en")
+
+
+def test_mute_button_follows_the_orb_to_the_other_display(qapp):
+    r = Rig(pointer=(-900.0, 500.0))  # on the 100 % display to the left
+    try:
+        _talk(r)
+        place = r.overlay.mute_placement()
+        assert place is not None and place[0] == LEFT.key
+        x, y, w, h = place[1]
+        ox, oy = _orb_local(r, LEFT)
+        assert x + w < ox - ORB_D / 2 and box_inside(place[1], LEFT.work_bounds())
+        assert x == round(x) and y == round(y), "on whole pixels at 100 %"
+        r.pointer = [1280.0, 700.0]  # the user moves to the 125 % display
+        r.overlay._on_foreground()
+        r.run(1500)
+        place = r.overlay.mute_placement()
+        assert place is not None and place[0] == PRIMARY.key
+        x, y, _w, _h = place[1]
+        assert round(x * 1.25, 6) == round(x * 1.25) and round(y * 1.25, 6) == round(y * 1.25), "on whole device pixels at 125 %"
+    finally:
+        r.close()
+
+
+def test_mute_button_hides_while_the_orb_leaves_home_to_act(rig):
+    _talk(rig)
+    assert rig.overlay.mute_shown()
+    rig.bridge.liveState.emit("acting", "")
+    rig.bridge.companionState.emit("working", "")
+    rig.run(100)
+    rig.bridge.pointerTarget.emit(900, 400, 'Click "Send"')
+    rig.run(60)
+    assert not rig.overlay.mute_shown(), "hidden the moment the orb leaves"
+    rig.run(1500)
+    assert not rig.overlay.mute_shown(), "and while it sits on the target"
+    rig.bridge.pointerRelease.emit()
+    rig.bridge.companionState.emit("idle", "")
+    rig.bridge.liveState.emit("listening", "")
+    rig.settle()
+    assert rig.overlay.mute_shown(), "back home, back beside it"
+
+
+def test_clicking_the_mute_button_asks_the_controller(rig):
+    asked: list[int] = []
+    rig.bridge.muteToggleRequested.connect(lambda: asked.append(1))
+    rig.overlay._mute_clicked()
+    assert asked == [], "nothing to click outside a conversation"
+    _talk(rig)
+    rig.overlay._mute_clicked()
+    assert asked == [1]
+    assert not rig.orb.muted, "the look waits for the controller's answer (liveMuted)"
+
+
+def test_live_muted_changes_the_look_and_clears_when_the_conversation_ends(rig):
+    _talk(rig)
+    rig.settle()
+
+    def shot():
+        img = QImage(PRIMARY.w, PRIMARY.h, QImage.Format.Format_ARGB32_Premultiplied)
+        img.setDevicePixelRatio(PRIMARY.dpr)
+        img.fill(Qt.GlobalColor.transparent)
+        p = QPainter(img)
+        rig.overlay.paint(p, PRIMARY)
+        p.end()
+        return img
+
+    def crop(img, box):
+        x, y, w, h = box
+        d = PRIMARY.dpr
+        return img.copy(int(x * d), int(y * d), int(w * d), int(h * d))
+
+    ox, oy = _orb_local(rig)
+    orb_box = (ox - 30, oy - 30, 60, 60)
+    before = shot()
+    rig.bridge.liveMuted.emit(True)
+    assert rig.overlay.timer_active, "the muted look eases in"
+    rig.settle()
+    assert rig.orb.muted and rig.frame().muted == pytest.approx(1.0)
+    after = shot()
+    assert crop(after, orb_box) != crop(before, orb_box), "the orb shows it is muted"
+    button = rig.overlay.mute_placement()[1]
+    assert crop(after, button) != crop(before, button), "the button shows the microphone struck through"
+    rig.bridge.liveMuted.emit(False)
+    rig.settle()
+    assert not rig.orb.muted and rig.frame().muted == 0.0
+    assert rig.overlay.mute_shown(), "the button stays: unmuted, it shows the plain microphone again"
+
+    rig.bridge.liveMuted.emit(True)
+    rig.settle()
+    _talk(rig, "off", 200)
+    assert not rig.orb.muted and rig.frame().muted == 0.0, "the end of a conversation clears it"
+    _talk(rig, "listening")
+    assert not rig.orb.muted and rig.frame().muted == 0.0, "a new conversation starts unmuted"
+
+
+def test_muted_orb_is_a_still_cue_without_animation(qapp):
+    r = Rig(animations=False)
+    try:
+        _talk(r)
+        r.bridge.liveMuted.emit(True)
+        r.overlay.tick()
+        assert r.frame().muted == 1.0, "with animations off it lands in one step"
+        r.settle()
+        assert not r.overlay.timer_active
+    finally:
+        r.close()
+
+
+@pytest.mark.parametrize("theme_name", ["light", "dark"])
+def test_mute_button_paints_in_both_themes_and_dpis(qapp, theme_name):
+    from vayke.ui.overlay_paint import paint_mute_button
+
+    pal = theme.palette(theme_name)
+    for dpr in (1.0, 1.25):
+        shots = []
+        for muted in (0.0, 1.0):
+            img = QImage(int(80 * dpr), int(80 * dpr), QImage.Format.Format_ARGB32_Premultiplied)
+            img.setDevicePixelRatio(dpr)
+            img.fill(QColor("#808080"))
+            p = QPainter(img)
+            paint_mute_button(p, (24.0, 24.0, 32.0, 32.0), pal=pal, muted=muted)
+            p.end()
+            shots.append(img)
+        assert shots[0] != shots[1], (theme_name, dpr, "muted looks different")
+        c = shots[0].pixelColor(int(40 * dpr), int(28 * dpr))
+        assert c != QColor("#808080"), "the glass is there"
+
+
+def test_mute_spot_takes_a_click_and_reports_hover(offscreen):
+    from PySide6.QtCore import QPoint
+
+    from vayke.ui.overlay_hit import MuteSpot
+
+    spot = MuteSpot()
+    try:
+        clicks, hovers, presses = [], [], []
+        spot.clicked.connect(lambda: clicks.append(1))
+        spot.hovered.connect(hovers.append)
+        spot.pressed.connect(presses.append)
+        centre = QPoint(spot.width() // 2, spot.height() // 2)
+        QTest.mouseClick(spot, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, centre)
+        QTest.mouseClick(spot, Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier, centre)
+        QTest.mouseClick(spot, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(1, 1))  # off the disc
+        assert clicks == [1] and True in presses and presses[-1] is False
+        assert spot.accessibleName() == "Mute microphone"
+        spot.set_muted(True)
+        assert spot.accessibleName() == "Unmute microphone"
+        assert spot.focusPolicy() == Qt.FocusPolicy.NoFocus
+    finally:
+        spot.close()
+        spot.deleteLater()
+
+
+def test_the_mute_button_takes_a_click_on_real_windows(offscreen):
+    from PySide6.QtCore import QPoint
+
+    clock = Clock()
+    ctx = AppContext(settings=Settings(), secrets=None, bridge=Bridge())  # type: ignore[arg-type]
+    ctx.register_window = lambda hwnd: None
+    asked: list[int] = []
+    ctx.bridge.muteToggleRequested.connect(lambda: asked.append(1))
+    ov = Overlay(ctx, clock=clock, pointer=lambda: (100.0, 100.0), animations=True)
+    ov.start()
+    try:
+        for _ in range(80):
+            clock.t += 16
+            ov.tick()
+        assert ov.mute_spot is None, "made only when a conversation first needs it"
+        ctx.bridge.liveState.emit("listening", "")
+        for _ in range(40):
+            clock.t += 16
+            ov.tick()
+        spot = ov.mute_spot
+        assert spot is not None and spot.isVisible()
+        centre = QPoint(spot.width() // 2, spot.height() // 2)
+        QTest.mouseClick(spot, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, centre)
+        assert asked == [1]
+        ctx.bridge.liveMuted.emit(True)
+        assert spot.accessibleName() == "Unmute microphone"
+        # the hit spot sits over the painted button
+        mon = ov.home_monitor()
+        x, y, w, h = ov.mute_placement()[1]
+        assert abs(spot.x() - (mon.qt_x + x + w / 2 - spot.width() / 2)) <= 1
+        assert abs(spot.y() - (mon.qt_y + y + h / 2 - spot.height() / 2)) <= 1
+        ctx.bridge.liveState.emit("off", "")
+        for _ in range(40):
+            clock.t += 16
+            ov.tick()
+        assert not spot.isVisible() and spot.accessibleName() == "Mute microphone"
     finally:
         ov.stop()

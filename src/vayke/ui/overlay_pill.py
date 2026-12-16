@@ -7,7 +7,7 @@ the material behind it (``set_material``) and drives its animation from the
 shared frame timer.
 
 Controls are glass on glass (``glass.paint_inner``): resting, hovered,
-pressed, and a lapis focus ring when the keyboard is on them. A quiet ring
+pressed, and an orange focus ring when the keyboard is on them. A quiet ring
 counts down the time left.
 
 Language: the buttons and the fallback question are translated; the title and
@@ -43,6 +43,10 @@ TEXT_MAX_W = 280.0
 TEXT_WIDE_W = 380.0  # a question that would be cut at TEXT_MAX_W may grow this wide (longer languages)
 TEXT_BUTTON_GAP = 18.0
 BUTTON_H = 34.0
+# The primary button's orange (the base of ``glass.paint_inner``'s fill; its top is 12 % lighter
+# and a sheen lies over it). Deep enough in both themes that the white words hold 4.5:1 wherever
+# they sit (rest 4.7:1 on light glass, 5.5:1 on dark); hovered and pressed deepen it a little.
+ALLOW_FILL = {"rest": "#A3340A", "hover": "#952F08", "pressed": "#882A07"}
 BUTTON_PAD = 16.0
 BUTTON_MIN_W = 78.0
 BUTTON_TEXT_MAX_W = 200.0  # past this a button's words are cut with an ellipsis
@@ -325,7 +329,7 @@ class ConfirmPill(QWidget):
         paint_shadow(p, rect, radius, dark=dark)
         paint_glass(p, capsule(rect, radius), rect, level="regular", dark=dark, placed=self._placed, clarity=self._clarity, text=True)
 
-        # The countdown: a quiet ring, lapis until the last seconds.
+        # The countdown: a quiet ring, the accent orange until the last seconds (then amber).
         remaining = self.remaining_s(now)
         if remaining is not None and not self._ring.isNull():
             frac = remaining * 1000.0 / self._timeout_ms if self._timeout_ms else 0.0
@@ -335,7 +339,7 @@ class ConfirmPill(QWidget):
             p.setPen(QPen(track, 2.0))
             p.drawEllipse(ring)
             urgent = remaining <= URGENT_S
-            pen = QPen(theme.color(pal.warn) if urgent else QColor(theme.AURORA[0]), 2.0)
+            pen = QPen(theme.color(pal.warn) if urgent else theme.color(pal.accent), 2.0)
             pen.setCapStyle(Qt.PenCapStyle.RoundCap)
             p.setPen(pen)
             if frac > 0.002:
@@ -370,16 +374,14 @@ class ConfirmPill(QWidget):
         r = rect.height() / 2.0
         body = rect.adjusted(0.5, 0.5, -0.5, -0.5) if state == "pressed" else rect
         if name == "primary":
-            lapis = QColor(theme.AURORA[0])
-            accent = lapis.lighter(112) if state == "hover" else lapis.darker(112) if state == "pressed" else lapis
-            glass.paint_inner(p, body, r, dark=dark, accent=accent)
+            glass.paint_inner(p, body, r, dark=dark, accent=QColor(ALLOW_FILL[state]))
             text = QColor("#FFFFFF")
         else:
             strength = {"rest": 0.9, "hover": 1.35, "pressed": 1.7}[state]
             glass.paint_inner(p, body, r, dark=dark, strength=strength)
             text = theme.color(pal.text)
         if self.focus_button == name:
-            ring = QPen(QColor(theme.AURORA[0]), 2.0)
+            ring = QPen(theme.color(pal.accent), 2.0)
             p.setPen(ring)
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawPath(capsule(rect.adjusted(-3.0, -3.0, 3.0, 3.0)))

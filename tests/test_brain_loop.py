@@ -8,7 +8,7 @@ import pytest
 from vayke.brain.loop import Brain, BrainDeps
 from vayke.core.config import Settings
 from vayke.core.safety import SafetyGate
-from vayke.core.types import ActionResult, Display, Element, ElementTable, Frame, Usage, WindowInfo
+from vayke.core.types import ActionResult, Display, Element, ElementTable, Frame, InputEvent, Usage, WindowInfo
 
 
 class FakeCapture:
@@ -395,3 +395,138 @@ def test_enter_clears_the_typed_text_the_gate_remembers():
     assert ctx.recent_text == ""
     Executor._note_text(parse_line('type "one line\\n"'), ctx)
     assert ctx.recent_text == ""
+
+
+# --------------------------------------------------------------------------- paste and diagnostics
+
+
+BLOCK = r'paste "Name\tAge\nAda\t36\nAlan\t41"'
+
+
+def test_paste_in_drive_posts_one_paste_event():
+    brain, cap, shell, els, inp, ev, planner, _ = make([["press ctrl+home", BLOCK], ['done "Filled"']])
+    out = run(brain.run("fill the sheet", "drive"))
+    assert out.state == "done"
+    pastes = [e for e in inp.events if e.kind == "paste"]
+    assert pastes == [InputEvent("paste", text="Name\tAge\nAda\t36\nAlan\t41")]
+    assert ev.tasks[-1]["steps"][1]["text"].startswith('Paste "Name Age Ada 36')
+
+
+def test_a_block_paste_in_the_background_asks_for_the_keyboard_like_type():
+    brain, cap, shell, els, inp, ev, planner, _ = make([[BLOCK], ['done "Filled"']])
+    els.focused = Element(n=0, role="field", name="Cell", actions=frozenset({"set_value", "focus"}))
+    out = run(brain.run("fill the sheet", "background"))
+    assert out.state == "done"
+    assert ev.confirms and ev.confirms[0]["kind"] == "drive"
+    assert [e.kind for e in inp.events] == ["paste"] and els.acts == []
+
+
+def test_a_plain_paste_in_the_background_sets_the_value_like_type():
+    brain, cap, shell, els, inp, ev, planner, _ = make([['paste #2 "Ada"'], ['done "Filled"']])
+    run(brain.run("fill the name", "background"))
+    assert els.acts == [(2, "set_value", "Ada")] and inp.events == []
+
+
+def test_paste_follows_the_rules_of_type():
+    brain, cap, shell, els, inp, ev, planner, _ = make([['paste "format c: /q"'], ['done "Refused"']])
+    run(brain.run("wipe the disk", "drive"))
+    assert inp.events == [] and ev.confirms == []
+    assert ev.tasks[-1]["steps"][0]["state"] == "failed"
+    for mode in ("guide", "dry-run"):
+        brain, cap, shell, els, inp, ev, planner, _ = make([[BLOCK, 'done "x"'], ['done "x"']])
+        run(brain.run("fill", mode))
+        assert inp.events == [] and els.acts == []
+
+
+def test_the_kill_switch_and_the_foreground_check_cover_paste():
+    brain, cap, shell, els, inp, ev, planner, _ = make([[BLOCK], ['done "x"']])
+    brain.d.monitor.healthy = lambda: False
+    brain.d.monitor.probe = lambda timeout=0.25, **kw: False
+    run(brain.run("fill", "drive"))
+    assert inp.events == []
+    brain, cap, shell, els, inp, ev, planner, _ = make([[BLOCK], ['done "x"']])
+    shell.front, shell.activate_ok = 999, False
+    run(brain.run("fill", "drive"))
+    assert inp.events == []
+
+
+def test_each_planner_turn_logs_counts_and_timings_but_no_text(caplog):
+    import logging
+
+    caplog.set_level(logging.INFO, logger="vayke.brain")
+    brain, cap, shell, els, inp, ev, planner, _ = make([['type #2 "Secret name"', "click #1"], ['done "ok"']])
+    run(brain.run("search", "background"))
+    turns = [r.getMessage() for r in caplog.records if r.getMessage().startswith("planner turn")]
+    assert any("planner turn 1: 2 commands (2 ran)" in m and ", ok," in m for m in turns), turns
+    assert all("Secret" not in r.getMessage() and "Search" not in r.getMessage() for r in caplog.records)
+
+
+def test_the_planner_settles_after_one_still_sample_when_every_step_was_ui_automation():
+    brain, cap, shell, els, inp, ev, planner, _ = make([["click #1"], ['type #2 "x"'], ['done "ok"']])
+    small = []
+    original = cap.grab
+
+    def counting(display=None, *, max_edge=1280, quality=70):
+        if max_edge == 320:
+            small.append(1)
+        return original(display, max_edge=max_edge, quality=quality)
+
+    cap.grab = counting
+    run(brain.run("search", "background"))
+    assert len(small) == 4  # two settles of two samples each (it used to take three)
+
+
+# --------------------------------------------------------------------------- the done check through a decision model
+
+
+class FakeDecider:
+    """A decision model that answers every yes/no with the next probability (or raises)."""
+
+    name = "fake:decider"
+    last_ms = 0.0
+
+    def __init__(self, *yes):
+        self.yes = list(yes)
+        self.calls = []
+
+    async def ask(self, jpeg, context, questions):
+        from vayke.brain.decide import Answer
+
+        self.calls.append((jpeg, context, [q.text for q in questions]))
+        p = self.yes.pop(0) if len(self.yes) > 1 else self.yes[0]
+        if isinstance(p, Exception):
+            raise p
+        if p == "refusal":
+            return {q.key: Answer("yes_no", yes=0.5, refused=True) for q in questions}
+        return {q.key: Answer("yes_no", yes=p, confidence=max(p, 1 - p)) for q in questions}
+
+
+def test_done_is_checked_by_the_decision_model_without_the_chat_model():
+    brain, cap, shell, els, inp, ev, planner, checker = make(
+        [["click #1", 'done "Finished"'], ["click #1", 'done "Really finished"']], verify="yes: unused")
+    dec = FakeDecider(0.1, 0.92)
+    brain.d.decider = lambda: dec
+    out = run(brain.run("search for cats", "background"))
+    assert out.state == "done" and out.summary == "Really finished"
+    assert checker.calls == 0, "the chat model is not asked when the decision model is sure"
+    assert len(dec.calls) == 2 and dec.calls[0][0]  # a screenshot went with the question
+    assert "Task: search for cats" in dec.calls[0][1] and "click #1" in dec.calls[0][1]
+    assert "not complete" in planner.messages[1][1].text
+
+
+def test_an_unsure_or_failing_decision_model_hands_the_done_check_to_the_chat_model():
+    from vayke.core.types import ProviderError
+
+    for answer in (0.5, "refusal", ProviderError("Google did not accept the key.")):
+        brain, cap, shell, els, inp, ev, planner, checker = make([["click #1", 'done "Finished"']],
+                                                                 verify="yes: the results are shown")
+        brain.d.decider = lambda dec=FakeDecider(answer): dec
+        out = run(brain.run("search", "background"))
+        assert out.state == "done" and checker.calls == 1, answer
+
+
+def test_no_decision_model_keeps_the_chat_model_check():
+    brain, cap, shell, els, inp, ev, planner, checker = make([["click #1", 'done "Finished"']],
+                                                             verify="yes: the results are shown")
+    brain.d.decider = lambda: None
+    assert run(brain.run("search", "background")).state == "done" and checker.calls == 1

@@ -709,3 +709,312 @@ def test_a_refusal_in_show_me_how_names_the_mode_and_offers_to_switch():
 
 def test_the_mode_tool_is_offered_to_the_model():
     assert "mode" in [t.name for t in TOOL_SPECS]
+
+
+# --------------------------------------------------------------------------- speed: paste, light observes, settle, logs
+
+
+def test_a_table_goes_in_with_one_paste_line():
+    async def main():
+        h = await started(mode="drive")
+        out = await call_tool(h, "act", lines=["press ctrl+home", r'paste "Name\tAge\nAda\t36"'])
+        assert out["ok"] is True, out
+        assert [e for e in h.inp.events if e.kind == "paste"] == [
+            __import__("vayke.core.types", fromlist=["InputEvent"]).InputEvent("paste", text="Name\tAge\nAda\t36")]
+        assert out["results"][1].startswith('Paste "Name Age Ada 36"')
+        await h.session.stop()
+
+    run(main())
+
+
+def test_a_block_paste_in_the_background_asks_for_the_keyboard():
+    async def main():
+        h = await started()
+        out = await call_tool(h, "act", lines=[r'paste "Name\tAge\nAda\t36"'])
+        assert "needs_confirmation" in out and h.ev.confirms[-1]["kind"] == "drive"
+        await say_line(h, "yes")
+        await until(lambda: any(e.kind == "paste" for e in h.inp.events))
+        await h.session.stop()
+
+    run(main())
+
+
+def test_paste_at_a_point_clicks_it_then_pastes():
+    async def main():
+        h = await started(mode="drive", checker_turns=[["500 300"]])
+        out = await call_tool(h, "act", lines=[r'paste @"first empty cell of the sheet" "a\tb"'])
+        assert out["ok"] is True, out
+        assert [e.kind for e in h.inp.events if e.kind != "sleep"][-1] == "paste"
+        assert out["results"] == ['Paste "a b" into "first empty cell of the sheet": done.']
+        await h.session.stop()
+
+    run(main())
+
+
+def test_lines_without_targets_skip_reading_the_controls():
+    async def main():
+        h = await started(mode="drive")
+        snaps = []
+        original = h.els.snapshot
+
+        def counting(frame, hwnd=None, *, limit=160):
+            snaps.append(frame.seq)
+            return original(frame, hwnd, limit=limit)
+
+        h.els.snapshot = counting
+        out = await call_tool(h, "act", lines=["press ctrl+home", 'type "Ada"', "press tab", 'click @"Search"'])
+        assert out["ok"] is True, out
+        assert len(snaps) == 1  # only the line with a target needed the element table
+        await h.session.stop()
+
+    run(main())
+
+
+def _small_grabs(h):
+    grabs = []
+    original = h.cap.grab
+
+    def counting(display=None, *, max_edge=1280, quality=70):
+        if max_edge == 320:
+            grabs.append(max_edge)
+        return original(display, max_edge=max_edge, quality=quality)
+
+    h.cap.grab = counting
+    return grabs
+
+
+def test_settle_ends_after_one_still_sample_for_a_background_ui_automation_action():
+    async def main():
+        h = await started()
+        grabs = _small_grabs(h)
+        out = await call_tool(h, "act", call_id="a", lines=['click @"Search"'])
+        assert out["ok"] is True and h.els.acts == [(1, "invoke", "")]
+        assert len(grabs) == 2  # the first sample, then one still one
+        h.session.tools.settings.mode = "drive"
+        grabs.clear()
+        out = await call_tool(h, "act", call_id="b", lines=['click @"Search"'])
+        assert out["ok"] is True and len(grabs) == 3  # real input: two still samples in a row
+        await h.session.stop()
+
+    run(main())
+
+
+def test_settle_after_open_waits_for_the_window_to_appear():
+    async def main():
+        h = await started()
+        tools = h.session.tools
+        frame = h.cap.grab(None)
+        grabs = _small_grabs(h)
+        seen = {"n": 0}
+        original = h.cap.grab
+
+        def appears_later(display=None, *, max_edge=1280, quality=70):
+            seen["n"] += 1
+            if seen["n"] == 4:
+                h.cap.level = 99  # the new window shows up on the fourth sample
+            return original(display, max_edge=max_edge, quality=quality)
+
+        h.cap.grab = appears_later
+        await tools.settle(frame, quick=True, opens=True)
+        assert seen["n"] == 6  # three unchanged, the change, then two still samples
+        await h.session.stop()
+
+    run(main())
+
+
+def test_each_tool_call_logs_one_line_without_screen_text(caplog):
+    import logging
+
+    caplog.set_level(logging.INFO, logger="vayke.live.tools")
+
+    async def main():
+        h = await started()
+        await call_tool(h, "act", call_id="a", lines=['type @"name field" "Secret Jev"', 'click @"Search button"'])
+        await call_tool(h, "act", call_id="b", lines=['click @"purple elephant"'])
+        await call_tool(h, "look", call_id="c")
+        await h.session.stop()
+
+    run(main())
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("live tool")]
+    assert lines[0].startswith("live tool act: 2 lines, ") and lines[0].endswith(", ok"), lines
+    assert lines[1].startswith("live tool act: 1 lines, ") and lines[1].endswith("failed (not_found)"), lines
+    assert lines[2].startswith("live tool look: ") and lines[2].endswith(", ok")
+    for record in caplog.records:
+        text = record.getMessage()
+        assert "Jev" not in text and "elephant" not in text and "Fixture" not in text and "Search" not in text
+
+
+def test_a_slow_tool_call_logs_where_the_time_went(caplog, monkeypatch):
+    import logging
+
+    from vayke.brain.live import tools as tools_module
+
+    caplog.set_level(logging.INFO, logger="vayke.live.tools")
+    monkeypatch.setattr(tools_module, "SLOW_CALL_S", 0.0)
+
+    async def main():
+        h = await started(mode="drive")
+        await call_tool(h, "act", lines=['click @"Search"', "press enter"])
+        await h.session.stop()
+
+    run(main())
+    slow = [r for r in caplog.records if r.levelno == logging.WARNING and "slow live tool act" in r.getMessage()]
+    assert len(slow) == 1
+    msg = slow[0].getMessage()
+    for part in ("observe", "x2", "resolve", "execute", "settle", "model 0.00 s x0"):
+        assert part in msg, msg
+
+
+def test_pasting_has_its_own_progress_word():
+    from vayke.brain.live.tools import _ing
+
+    assert _ing('Paste "Name Age"') == 'Pasting "Name Age"'
+    assert _ing("Paste") == "Pasting"
+
+
+def test_the_live_instruction_teaches_fast_spreadsheet_filling_and_doing_jobs_itself():
+    text = system_instruction("background")
+    assert "paste" in text and "never fill cells one call" in text and "ctrl+home" in text
+    assert 'paste "Name\\tAge\\nAda' in text
+    assert "Do jobs yourself with act" in text and "really spans several apps" in text
+    assert "do not call look or check just to confirm" in text
+
+
+def test_tab_between_cells_does_not_wait_for_the_screen_but_ctrl_tab_does():
+    from vayke.brain.live.tools import _changes_screen
+    from vayke.core.commands import parse_line
+
+    assert not _changes_screen(parse_line("press tab")) and not _changes_screen(parse_line("press shift+tab"))
+    assert _changes_screen(parse_line("press ctrl+tab")) and _changes_screen(parse_line("press enter"))
+    assert not _changes_screen(parse_line('paste "a\\tb"'))
+
+
+# --------------------------------------------------------------------------- the decision model: check and the resolver
+
+
+class ChoiceDecider:
+    """Answers yes/no with ``yes`` and choices with ``pick`` at ``confidence``; or raises ``fail``."""
+
+    name = "fake:decider"
+    last_ms = 0.0
+
+    def __init__(self, yes=0.9, pick=None, confidence=0.9, fail=None):
+        self.yes, self.pick, self.confidence, self.fail = yes, pick, confidence, fail
+        self.asked = []
+
+    async def ask(self, jpeg, context, questions):
+        from vayke.brain.decide import Answer
+
+        self.asked.append((jpeg, context, questions))
+        if self.fail is not None:
+            raise self.fail
+        out = {}
+        for q in questions:
+            if q.kind == "yes_no":
+                out[q.key] = Answer("yes_no", yes=self.yes, confidence=max(self.yes, 1 - self.yes))
+            else:
+                out[q.key] = Answer("choice", choice=self.pick, confidence=self.confidence,
+                                    probabilities={self.pick: self.confidence})
+        return out
+
+
+def test_check_asks_the_decision_model_and_maps_its_probability():
+    async def main():
+        h = await started(checker_turns=[["yes: unused"]])
+        for yes, answer, why in ((0.87, "yes", "Decision model, 87% sure."), (0.2, "no", "Decision model, 80% sure."),
+                                 (0.55, "unsure", "Decision model, not sure (55% yes).")):
+            dec = ChoiceDecider(yes=yes)
+            h.deps.decider = lambda dec=dec: dec
+            out = await call_tool(h, "check", call_id=f"c{yes}", question="Is the file saved?")
+            assert out == {"answer": answer, "why": why, "confidence": round(max(yes, 1 - yes), 2)}
+            jpeg, context, qs = dec.asked[0]
+            assert jpeg and qs[0].kind == "yes_no" and qs[0].text == "Is the file saved?"
+            assert 'In front: fixture, window "Fixture".' in context
+        assert h.checker.calls == 0, "the chat model is not asked"
+        await h.session.stop()
+
+    run(main())
+
+
+def test_check_falls_back_to_the_chat_model_when_the_decision_model_fails():
+    from vayke.core.types import ProviderError
+
+    async def main():
+        h = await started(checker_turns=[["no: a dialog is open"]])
+        dec = ChoiceDecider(fail=ProviderError("Google did not accept the key."))
+        h.deps.decider = lambda: dec
+        out = await call_tool(h, "check", question="Is the file saved?")
+        assert out == {"answer": "no", "why": "a dialog is open"}
+        assert len(dec.asked) == 1 and h.checker.calls == 1
+        h.deps.decider = lambda: (_ for _ in ()).throw(ProviderError("no key"))  # cannot even be made
+        out = await call_tool(h, "check", call_id="c2", question="Is it saved?")
+        assert out["answer"] in ("yes", "no", "unsure") and h.checker.calls == 2
+        await h.session.stop()
+
+    run(main())
+
+
+TWO_OKS = [el(1, "button", "OK", rect=(10, 10, 40, 20), actions=frozenset({"invoke"})),
+           el(2, "button", "OK", rect=(900, 600, 40, 20), actions=frozenset({"invoke"}))]
+
+
+def test_the_resolver_lets_the_decision_model_choose_between_close_matches():
+    async def main():
+        h = await started(elements=TableElements(TWO_OKS), checker_turns=[["none"]])
+        dec = ChoiceDecider(pick="e2", confidence=0.91)
+        h.deps.decider = lambda: dec
+        out = await call_tool(h, "act", lines=['click @"OK button"'])
+        assert out["ok"] is True, out
+        assert h.els.acts == [(2, "invoke", "")] and h.checker.calls == 0
+        q = dec.asked[0][2][0]
+        assert q.kind == "choice" and set(q.options) == {"e1", "e2", "other"}
+        assert q.options["e1"] == 'button "OK", at the top left (2% across, 3% down)'
+        assert q.options["e2"].endswith("at the bottom right (72% across, 85% down)")
+        assert '"OK button"' in q.text and dec.asked[0][0]
+        assert no_coordinates(out)
+        await h.session.stop()
+
+    run(main())
+
+
+def test_the_resolver_ignores_an_unsure_or_none_of_these_answer():
+    from vayke.core.types import ProviderError
+
+    for dec in (ChoiceDecider(pick="e1", confidence=0.45), ChoiceDecider(pick="other", confidence=0.99),
+                ChoiceDecider(fail=ProviderError("Cloudflare could not answer (error 500)."))):
+        async def main(dec=dec):
+            h = await started(mode="drive", elements=TableElements(TWO_OKS), checker_turns=[["500 300"]])
+            h.deps.decider = lambda: dec
+            out = await call_tool(h, "act", lines=['click @"OK button"'])
+            assert out["ok"] is True, out
+            assert len(dec.asked) == 1 and h.checker.calls == 1, "the point model decides instead"
+            assert [(e.x, e.y) for e in h.inp.events if e.kind == "mouse_down"] == [(500, 300)]
+            await h.session.stop()
+
+        run(main())
+
+
+def test_the_decision_model_is_not_asked_for_a_clear_winner_or_no_candidates():
+    async def main():
+        h = await started(checker_turns=[["none"]])
+        dec = ChoiceDecider(pick="e1")
+        h.deps.decider = lambda: dec
+        out = await call_tool(h, "act", lines=['click @"Search button"'])
+        assert out["ok"] is True and dec.asked == []
+        out = await call_tool(h, "act", call_id="t2", lines=['click @"purple elephant"'])
+        assert out["ok"] is False and dec.asked == [] and h.checker.calls == 1
+        await h.session.stop()
+
+    run(main())
+
+
+def test_choice_options_never_carry_a_password():
+    from vayke.brain.live.resolve import option_text, rank_elements
+
+    frame = Frame(jpeg=b"j", width=1280, height=720, region=(0, 0, 1280, 720))
+    table = ElementTable(elements=[el(1, "field", "Password", value="hunter2", secure=True, rect=(10, 10, 100, 20)),
+                                   el(2, "field", "Password", value="hunter2", secure=True, rect=(10, 40, 100, 20))])
+    winner, near = rank_elements("password field", table, frame)
+    assert winner is None and [e.n for e in near] == [1, 2]
+    assert all("hunter2" not in option_text(e, frame) for e in near)
+    assert "(password field)" in option_text(near[0], frame)

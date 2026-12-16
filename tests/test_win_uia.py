@@ -99,7 +99,7 @@ class FixtureApp:
     """The fixture process, its window handle and its state file."""
 
     def __init__(self, folder: Path, *, lifetime: float = 60.0, freeze: float = 2.5, slot: int = 0,
-                 win32: bool = False) -> None:
+                 win32: bool = False, grid: bool = False) -> None:
         w32 = uia._w32()
         w32.dpi_aware_process()
         width, height = w32._GetSystemMetrics(0), w32._GetSystemMetrics(1)
@@ -110,7 +110,8 @@ class FixtureApp:
         self.state_path = folder / ("state-%d-%d.json" % (os.getpid(), time.monotonic_ns()))
         self.process = subprocess.Popen(
             [sys.executable, str(FIXTURE), "--state", str(self.state_path), "--x", str(x), "--y", str(y),
-             "--lifetime", str(lifetime), "--freeze", str(freeze), "--ghost"] + (["--win32"] if win32 else []),
+             "--lifetime", str(lifetime), "--freeze", str(freeze), "--ghost"] + (["--win32"] if win32 else [])
+            + (["--grid"] if grid else []),
             stdin=subprocess.DEVNULL,
             # The fixture needs a real window. Other test files set QT_QPA_PLATFORM=offscreen
             # for this whole process; it must not reach the fixture.
@@ -191,6 +192,14 @@ def own_app(tmp_path: Path) -> Iterator[FixtureApp]:
 def win32_app(tmp_path: Path) -> Iterator[FixtureApp]:
     """The same form built from classic Win32 controls (the MSAA bridge)."""
     fixture = FixtureApp(tmp_path, lifetime=45.0, slot=2, win32=True)
+    yield fixture
+    fixture.close()
+
+
+@pytest.fixture()
+def grid_app(tmp_path: Path) -> Iterator[FixtureApp]:
+    """A spreadsheet-like window: toolbar buttons and a name box, a 1000-row table, sheet buttons."""
+    fixture = FixtureApp(tmp_path, lifetime=45.0, slot=3, grid=True)
     yield fixture
     fixture.close()
 
@@ -720,6 +729,27 @@ def test_scrolling_a_list_without_the_wheel(ui: UIAElements, win32_app: FixtureA
     # Nothing to scroll around a button: that takes the real wheel.
     refused = ui.act(find(table, "button", "Search"), "scroll", "down")
     assert not refused.ok and refused.error == "needs_drive"
+
+
+@windows_only
+def test_a_big_grid_lists_a_few_cells_and_leaves_room_for_the_rest_of_the_window(
+    ui: UIAElements, grid_app: FixtureApp, frame: Frame
+) -> None:
+    """A spreadsheet's cells must not crowd out its toolbar, name box and sheet tabs."""
+    table = ui.snapshot(frame, grid_app.hwnd, limit=24)
+    assert ui.last_error == ""
+    grid = find(table, "list", "Sheet")
+    assert grid.value is not None and grid.value.startswith("table, 1000 rows, 6 columns")
+    assert "more not listed" in grid.value
+    cells = [e for e in table.elements if e.role == "row"]
+    assert uia.GRID_ITEMS <= len(cells) <= uia.GRID_ITEMS + 1  # a handful, plus the current cell
+    current = find(table, "row", "r5c2")  # beyond the first few, but it has the focus
+    assert current.focused and current.value == "selected"
+    for role, name in (("button", "Bold"), ("button", "Italic"), ("field", "Name Box"),
+                       ("button", "Sheet1"), ("button", "Sheet2")):
+        assert has(table, role, name), (role, name)
+    assert not table.truncated
+    assert ui.last_stats["calls"] < 60  # the cells left out are not entered either
 
 
 @windows_only

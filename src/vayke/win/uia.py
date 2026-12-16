@@ -98,6 +98,11 @@ NAME_MAX = 80
 VALUE_MAX = 200
 TEXT_RAW_MAX = 160  # static text longer than this is body copy, not a label
 RECT_TOLERANCE = 6  # px of drift is_current forgives
+GRID_ITEMS = 8  # items listed per data grid or table in the window (a spreadsheet has thousands)
+# Items listed per list or tree in the window; the focused and selected ones come on top. Higher than
+# for grids: a file list's or the desktop's items are what people ask for by name, and a name found in
+# the table resolves at once, while one left out needs the slower look at the picture.
+LIST_ITEMS = 30
 
 # --------------------------------------------------------------------------- control types and roles
 
@@ -134,6 +139,11 @@ _ENTER_ONLY_UNNAMED = frozenset(
 _NEVER_ENTER = frozenset({CT_TEXT, CT_IMAGE, CT_EDIT})
 # Containers that clip what is inside them.
 _CLIP_TYPES = frozenset({CT_LIST, CT_TREE, CT_DATAGRID, CT_TABLE, CT_DOCUMENT})
+# Containers whose items could fill the whole table: per container only a few items are listed,
+# so the rest of the window (toolbars, a ribbon, a name box, menus, tabs) still gets in.
+# Open popups (a drop-down list, a menu) are not capped: their items are what the user just opened.
+_CAP_ITEMS: dict[int, int] = {CT_DATAGRID: GRID_ITEMS, CT_TABLE: GRID_ITEMS, CT_LIST: LIST_ITEMS, CT_TREE: LIST_ITEMS}
+_CAP_WORDS: dict[int, str] = {CT_DATAGRID: "grid", CT_TABLE: "table", CT_LIST: "list", CT_TREE: "tree"}
 # Roles whose Value pattern holds something worth showing or setting.
 _VALUE_ROLES = frozenset({"field", "combobox", "document", "slider"})
 # Frameworks whose list rows only contain read-only column text.
@@ -616,6 +626,9 @@ class _Ctx:
         self.pid: dict[str, int] = {}
         for name in _PROPERTIES + ("ValueValue", "RangeValueValue"):
             self.pid[name] = int(getattr(U, "UIA_%sPropertyId" % name))
+        # Read only for the few grids a snapshot lists, never cached for every element.
+        self.pid["GridRowCount"] = int(getattr(U, "UIA_GridRowCountPropertyId", 30062))
+        self.pid["GridColumnCount"] = int(getattr(U, "UIA_GridColumnCountPropertyId", 30063))
         self.req_children = self._request(_PROPERTIES, U.TreeScope_Element | U.TreeScope_Children)
         self.req_element = self._request(_PROPERTIES, U.TreeScope_Element)
         self.req_probe = self._request(("BoundingRectangle", "IsEnabled", "IsOffscreen"), U.TreeScope_Element)
@@ -691,7 +704,7 @@ class _Cand:
     __slots__ = (
         "el", "ct", "role", "name", "named", "raw", "vis", "enabled", "focused", "secure", "actions", "state",
         "flags", "automation_id", "help", "tier", "group", "hwnd", "anc", "order", "transparent", "kids", "value",
-        "labelled",
+        "labelled", "box", "box_only",
     )
 
     def __init__(self) -> None:
@@ -719,6 +732,19 @@ class _Cand:
         self.kids: list[_Cand] = []  # label text found inside an unnamed control
         self.value: str | None = None
         self.labelled = False
+        self.box: _Box | None = None  # set on a grid, table, list or tree whose items are capped
+        self.box_only = False  # listed only to carry the box's description
+
+
+class _Box:
+    """How many items of one grid, table, list or tree have been listed, and how many were left out."""
+
+    __slots__ = ("cap", "listed", "skipped")
+
+    def __init__(self, cap: int) -> None:
+        self.cap = cap
+        self.listed = 0
+        self.skipped = 0
 
 
 class _WalkState:
@@ -1244,9 +1270,12 @@ class UIAElements:
         req = ctx.req_children
         cands = state.cands
         perf = time.perf_counter
-        # (element with cached children, clip, nearest listed ancestor, its control type, its framework)
-        pending: collections.deque[tuple[Any, tuple[int, int, int, int], _Cand | None, int, str]] = collections.deque()
-        pending.append((root, clip0, None, 0, ""))
+        # (element with cached children, clip, nearest listed ancestor, its control type, its framework,
+        #  the capped container it is inside)
+        pending: collections.deque[
+            tuple[Any, tuple[int, int, int, int], _Cand | None, int, str, _Box | None]
+        ] = collections.deque()
+        pending.append((root, clip0, None, 0, "", None))
 
         while pending:
             if state.nodes >= NODE_CAP:
@@ -1255,7 +1284,7 @@ class UIAElements:
             if perf() > state.deadline:
                 state.partial = "time"
                 break
-            parent, clip, anc, parent_ct, parent_framework = pending.popleft()
+            parent, clip, anc, parent_ct, parent_framework, box = pending.popleft()
             try:
                 children = parent.GetCachedChildren()
                 count = children.Length if children else 0
@@ -1285,6 +1314,7 @@ class UIAElements:
                     enter = descend
                     raw_name: Any = None
                     child_clip = clip
+                    child_box = box
                     secure = bool(c.CachedIsPassword)
 
                     if secure:
@@ -1427,10 +1457,17 @@ class UIAElements:
                                 editable = True
                         if ct == CT_DOCUMENT and c.GetCachedPropertyValue(p_txt):
                             flags |= F_TEXT
-                        if sized and (clickable or scrollable or editable or ct == CT_DOCUMENT or ct == CT_WINDOW):
+                        capped = group == 1 and ct in _CAP_ITEMS and descend
+                        if capped:
+                            child_box = _Box(_CAP_ITEMS[ct])
+                        if sized and (clickable or scrollable or editable or capped or ct == CT_DOCUMENT
+                                      or ct == CT_WINDOW):
                             focusable = bool(c.CachedIsKeyboardFocusable)
-                            if clickable or scrollable or editable or focusable or c.CachedName:
+                            if clickable or scrollable or editable or focusable or capped or c.CachedName:
                                 cand = _Cand()
+                                if capped:
+                                    cand.box = child_box
+                                    cand.box_only = not (clickable or scrollable or editable)
                                 if clickable:
                                     acts.add("invoke")
                                     cand.role = "button"  # the role is all the model sees of what a thing can do
@@ -1438,13 +1475,30 @@ class UIAElements:
                                 else:
                                     cand.role = role
                                     cand.transparent = True
-                                    cand.tier = TIER_ACTIVE if editable else TIER_UNNAMED if scrollable else TIER_CONTEXT
+                                    cand.tier = (TIER_ACTIVE if editable or capped else TIER_UNNAMED if scrollable
+                                                 else TIER_CONTEXT)
                                 if editable:
                                     acts.add("set_value")
                                 if focusable:
                                     acts.add("focus")
                                 cand.flags = flags
                                 cand.actions = frozenset(acts)
+
+                    if box is not None:
+                        # Inside a capped grid, table, list or tree: a few items, plus the focused or
+                        # selected one; the rest is neither listed nor entered.
+                        counts = cand is not None and cand.role != "text" and cand.role != "image" and (
+                            sized and vis is not None and vis[2] - vis[0] >= 3 and vis[3] - vis[1] >= 3)
+                        if box.listed >= box.cap:
+                            special = bool(c.CachedHasKeyboardFocus) or (
+                                cand is not None and bool(cand.flags & F_SELECT) and "selected" in cand.state)
+                            if not special:
+                                if counts:
+                                    box.skipped += 1
+                                cand = None
+                                enter = False
+                        elif counts:
+                            box.listed += 1
 
                     if cand is not None:
                         if not sized or vis is None or vis[2] - vis[0] < 3 or vis[3] - vis[1] < 3:
@@ -1491,7 +1545,8 @@ class UIAElements:
                         next_anc = anc
                         if cand is not None and not cand.transparent:
                             next_anc = cand
-                        pending.append((fetched, child_clip, next_anc, ct, c.CachedFrameworkId or parent_framework))
+                        pending.append((fetched, child_clip, next_anc, ct, c.CachedFrameworkId or parent_framework,
+                                        child_box))
                 except (COMError, OSError):
                     state.errors += 1
                     continue
@@ -1546,6 +1601,18 @@ class UIAElements:
                     cand.labelled = bool(cand.name)
             if not cand.name:
                 cand.name = _name_from_id(cand.automation_id)
+
+        # 2b. A capped grid, table, list or tree says how big it is and that items were left out.
+        boxed: list[_Cand] = []
+        for cand in live:
+            if cand.box is None:
+                boxed.append(cand)
+                continue
+            described = self._describe_box(ctx, cand, value_deadline)
+            if cand.box_only and not described:
+                continue  # nothing to scroll, press or name, and nothing left out: it says nothing
+            boxed.append(cand)
+        live = boxed
 
         # 3. Drop what says nothing, what is listed twice, and what a popup covers.
         popup_rects = [w32.rect(p) for p in popups]
@@ -1652,6 +1719,32 @@ class UIAElements:
         return ElementTable(
             elements=elements, window=info, frame_seq=frame.seq if frame is not None else 0, truncated=truncated
         )
+
+    def _describe_box(self, ctx: _Ctx, cand: _Cand, deadline: float) -> bool:
+        """Put "grid, 1048576 rows, 16384 columns, 8 shown, more not listed" in the state of a capped container.
+
+        True when there is something to say (a size from the Grid pattern, or items left out).
+        """
+        box = cand.box
+        assert box is not None
+        parts = [_CAP_WORDS.get(cand.ct, cand.role)]
+        sized = False
+        if cand.ct in (CT_DATAGRID, CT_TABLE) or box.skipped:
+            if time.perf_counter() < deadline:
+                for key, word in (("GridRowCount", "rows"), ("GridColumnCount", "columns")):
+                    try:
+                        count = cand.el.GetCurrentPropertyValue(ctx.pid[key])
+                    except (ctx.COMError, OSError, ValueError):
+                        break
+                    if isinstance(count, int) and not isinstance(count, bool) and count > 0:
+                        parts.append("%d %s" % (count, word))
+                        sized = True
+        if box.skipped:
+            parts.append("%d shown, more not listed" % box.listed)
+        if not sized and not box.skipped:
+            return False
+        cand.state = ", ".join(parts)
+        return True
 
     def _labelled_by(self, ctx: _Ctx, el: Any) -> str:
         try:

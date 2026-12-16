@@ -101,6 +101,27 @@ Rules that keep it safe and cheap:
   speakers.
 - Esc twice ends the conversation and anything it was doing.
 
+## Decision models
+
+Quick questions with a fixed set of answers ("is this step done?", "which of
+these controls did the user mean?") go to a decision model: it scores every
+option in one pass and writes no text, so it is faster and cheaper than asking
+a chat model. `brain/decide.py` has the backends, chosen by `settings.decider`:
+
+| Value | Backend | Needs |
+|---|---|---|
+| `auto` | Google when a Gemini key is saved, else the chat model | |
+| `google` | Google Decisions API (`gemini-decision-2`) | Gemini key |
+| `openai` | OpenAI Decisions API (`gpt-6-luna`) | OpenAI key |
+| `cloudflare` | Cloudflare Workers AI, Clef (`clef-flash`) | account ID, Cloudflare key |
+| `openrouter` | OpenRouter's Decisions API | OpenRouter key |
+| `ollama` | Clef on this PC through Ollama | `ollama pull clef-flash` |
+| `generative` | the fast chat model, asked for one line | |
+
+Used by the live `check` tool, the planner's done-check and the resolver (a
+choice between close candidate controls). Any failure falls back to the chat
+model for that call, so a misconfigured decision model never breaks a task.
+
 ## Threads
 
 | Thread | Runs | Owner |
@@ -136,6 +157,7 @@ move X Y                                move #N
 drag X1 Y1 X2 Y2
 scroll X Y DX DY                        scroll #N DX DY          scroll DX DY   (at the pointer)
 type "text"                             type #N "text"
+paste "text"                            paste #N "text"
 press KEY[+KEY...]                      e.g. press enter, press ctrl+shift+t
 hold KEY          release KEY           hold mouse [button]      release mouse [button]
 focus #N
@@ -161,6 +183,15 @@ highlight X Y W H       highlight #N        clear
   surrounding backticks, commas between numbers, smart quotes, single quotes,
   a trailing `# comment`. Blank lines and code-fence lines are noise, not errors.
 - Strings use double quotes with `\"`, `\\`, `\n`, `\t` escapes.
+  In `type` and `paste`, a tab presses Tab and a new line presses Enter.
+- `paste` puts its text on the clipboard (kept out of the clipboard history),
+  presses Ctrl+V, and puts the previous clipboard text back a moment later
+  unless something else was copied meanwhile. It is a `type` command
+  underneath (`Command.verb == "type"`, `keys == PASTE_KEYS`, see
+  `commands.is_paste`), so every rule for typing applies to it unchanged: the
+  safety gate, confirmations, the modes, the Background fallback to the
+  keyboard, the kill switch and the foreground check. It is for blocks of
+  text, such as a tab-separated table pasted into a spreadsheet in one step.
 
 ## Modes
 

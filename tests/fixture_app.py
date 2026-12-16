@@ -196,6 +196,55 @@ class Fixture(QWidget):
             pass  # the test is reading it right now; the next change writes again
 
 
+GRID_TITLE = "Vayke Fixture Grid"
+GRID_ROWS, GRID_COLUMNS = 1000, 6
+
+
+class GridFixture(QWidget):
+    """A spreadsheet-like window: a toolbar and a name box above a big table, sheet buttons below it."""
+
+    def __init__(self, state_path: str, ghost: bool = False) -> None:
+        super().__init__()
+        from PySide6.QtWidgets import QTableWidget, QTableWidgetItem
+
+        self.state_path = state_path
+        if ghost:
+            self.setWindowFlag(Qt.WindowType.Tool, True)
+            self.setWindowOpacity(GHOST_OPACITY)
+        self.setWindowTitle(GRID_TITLE)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        tools = QHBoxLayout()
+        for label in ("Bold", "Italic"):
+            tools.addWidget(QPushButton(label))
+        self.name_box = QLineEdit("C6")
+        self.name_box.setAccessibleName("Name Box")
+        tools.addWidget(self.name_box)
+        self.table = QTableWidget(GRID_ROWS, GRID_COLUMNS)
+        self.table.setAccessibleName("Sheet")
+        for r in range(12):
+            for c in range(GRID_COLUMNS):
+                self.table.setItem(r, c, QTableWidgetItem("r%dc%d" % (r, c)))
+        self.table.setCurrentCell(5, 2)
+        sheets = QHBoxLayout()
+        for label in ("Sheet1", "Sheet2"):
+            sheets.addWidget(QPushButton(label))
+        layout = QVBoxLayout(self)
+        layout.addLayout(tools)
+        layout.addWidget(self.table)
+        layout.addLayout(sheets)
+
+    def write_state(self, *_args: object) -> None:
+        state = {"ready": True, "pid": os.getpid(), "hwnd": int(self.winId()),
+                 "current": [self.table.currentRow(), self.table.currentColumn()]}
+        tmp = self.state_path + ".tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(state, fh)
+            os.replace(tmp, self.state_path)
+        except OSError:
+            pass
+
+
 def place(hwnd: int, x: int, y: int) -> None:
     """Move to physical screen px without activating or resizing."""
     if sys.platform != "win32":
@@ -456,6 +505,7 @@ def main() -> int:
     parser.add_argument("--lifetime", type=float, default=60.0)
     parser.add_argument("--freeze", type=float, default=4.0)
     parser.add_argument("--win32", action="store_true")
+    parser.add_argument("--grid", action="store_true", help="a spreadsheet-like window instead of the form")
     parser.add_argument("--ghost", action="store_true",
                         help="almost transparent and off the taskbar, so a test run does not disturb whoever is at the PC")
     args = parser.parse_args()
@@ -465,9 +515,12 @@ def main() -> int:
     app = QApplication(sys.argv[:1])
     # A tool window does not count as "the last window": closing the dialog must not end the app.
     app.setQuitOnLastWindowClosed(False)
-    window = Fixture(args.state, args.freeze, args.ghost)
-    if args.ghost:
-        window.colour.view().window().setWindowOpacity(GHOST_OPACITY)  # the drop-down list
+    if args.grid:
+        window = GridFixture(args.state, args.ghost)
+    else:
+        window = Fixture(args.state, args.freeze, args.ghost)
+        if args.ghost:
+            window.colour.view().window().setWindowOpacity(GHOST_OPACITY)  # the drop-down list
     window.resize(300, 440)
     window.move(args.x, args.y)
     window.show()

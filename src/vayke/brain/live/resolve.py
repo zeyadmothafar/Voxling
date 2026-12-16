@@ -8,7 +8,10 @@ observation:
 1. the element table of the foreground window, scored by how well each
    element's name, value and role match the words, with a clear winner
    required;
-2. only when the table has no confident match, the fast model is shown the
+2. when several elements fit about equally well, the decision model (if one
+   is set up) is shown the frame and asked which of them it is, with "none of
+   these" as an option; its pick is taken only when it is sure;
+3. only when that leaves no confident match, the fast model is shown the
    frame and asked for the point (never a guess: "none" means not found).
 
 The line is then rewritten into the ordinary grammar (``#N`` or frame
@@ -18,7 +21,9 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 import unicodedata
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -29,6 +34,8 @@ log = logging.getLogger("vayke.live.resolve")
 STALE_DIFF = 2.5  # thumbnail mean-abs-diff above which "the screen changed" (as in loop.py)
 CLEAR_MARGIN = 0.12  # the best match must beat the runner-up by this much
 MIN_SCORE = 0.6
+CHOICE_MAX = 6  # at most this many candidates go to the decision model
+CHOICE_SURE = 0.6  # the decision model's pick is taken from this confidence up
 
 # A target: @"words", @“words”, @'words', or a ref @e7 / @p2.
 TARGET_RE = re.compile(
@@ -86,6 +93,30 @@ _ORDINALS: dict[str, int] = {
 
 
 @dataclass
+class CallStats:
+    """Where the time of one live tool call went (for the log; never any screen content)."""
+
+    observe_s: float = 0.0
+    observes: int = 0
+    resolve_s: float = 0.0
+    execute_s: float = 0.0
+    settle_s: float = 0.0
+    settles: int = 0
+    model_s: float = 0.0  # the fast model: points for targets, check
+    models: int = 0
+    kind: str = ""  # why it failed, as a short code: not_found, bad_line, needs_drive, ...
+
+    def breakdown(self) -> str:
+        return (f"observe {self.observe_s:.2f} s x{self.observes}, resolve {self.resolve_s:.2f} s, "
+                f"execute {self.execute_s:.2f} s, settle {self.settle_s:.2f} s x{self.settles}, "
+                f"model {self.model_s:.2f} s x{self.models}")
+
+
+# The stats of the tool call running in this task (asyncio copies it into tasks it starts).
+CALL_STATS: ContextVar[CallStats | None] = ContextVar("vayke_live_call_stats", default=None)
+
+
+@dataclass
 class Observation:
     """One fresh look at the screen: what the executor and the resolver work from."""
 
@@ -102,7 +133,7 @@ class Target:
     description: str
     element: Element | None = None
     point: tuple[int, int] | None = None  # frame px
-    via: str = "table"  # table | model | ref
+    via: str = "table"  # table | decision | model | ref
 
     @property
     def center(self) -> tuple[int, int]:
@@ -236,27 +267,65 @@ def _reading_order(e: Element) -> tuple[int, int]:
     return (y + h // 2) // 12, x  # elements within ~12 px vertically share a line
 
 
-def match_element(description: str, table: ElementTable | None, frame: Frame | None) -> Element | None:
-    """The one element that clearly matches, or None (no match, or no clear winner)."""
+def rank_elements(description: str, table: ElementTable | None,
+                  frame: Frame | None) -> tuple[Element | None, list[Element]]:
+    """(the one element that clearly matches or None, the plausible candidates best first).
+
+    The candidates are the elements that score close to the best when there is no clear winner
+    (empty when there is one, or when nothing matches at all)."""
     if table is None or not table.elements:
-        return None
+        return None, []
     q = parse_query(description)
     if not q.words and q.roles is None:
-        return None
+        return None, []
     scored = [(score(e, q, frame), e) for e in table.elements]
     scored = [(s, e) for s, e in scored if s >= MIN_SCORE]
     if not scored:
-        return None
+        return None, []
     scored.sort(key=lambda p: p[0], reverse=True)
     best = scored[0][0]
     if q.ordinal:
         pool = [e for s, e in scored if s >= best - CLEAR_MARGIN]
         pool.sort(key=_reading_order)
         i = q.ordinal - 1 if q.ordinal > 0 else len(pool) - 1
-        return pool[i] if 0 <= i < len(pool) else None
+        return (pool[i] if 0 <= i < len(pool) else None), []
     if len(scored) > 1 and scored[1][0] > best - CLEAR_MARGIN:
-        return None  # two things fit about equally well: not a clear winner
-    return scored[0][1]
+        # two things fit about equally well: not a clear winner
+        near = [e for s, e in scored if s > best - CLEAR_MARGIN]
+        return None, near[:CHOICE_MAX]
+    return scored[0][1], []
+
+
+def match_element(description: str, table: ElementTable | None, frame: Frame | None) -> Element | None:
+    """The one element that clearly matches, or None (no match, or no clear winner)."""
+    return rank_elements(description, table, frame)[0]
+
+
+def _where(e: Element, frame: Frame | None) -> str:
+    """Where an element is on the frame, in words and percent: "top right (81% across, 28% down)"."""
+    if frame is None or frame.width <= 0 or frame.height <= 0:
+        return ""
+    cx, cy = e.center
+    fx, fy = min(1.0, max(0.0, cx / frame.width)), min(1.0, max(0.0, cy / frame.height))
+    row = ("top", "middle", "bottom")[min(2, int(fy * 3))]
+    col = ("left", "centre", "right")[min(2, int(fx * 3))]
+    words = "middle" if (row, col) == ("middle", "centre") else f"{row} {col}"
+    return f"{words} ({round(fx * 100)}% across, {round(fy * 100)}% down)"
+
+
+def option_text(e: Element, frame: Frame | None) -> str:
+    """``button "Send" = "…", at the top right``: what one candidate is, for a choice question."""
+    parts = [e.role or "control"]
+    if e.name:
+        parts.append('"' + " ".join(e.name.split())[:80] + '"')
+    if e.value and not e.secure:
+        parts.append('showing "' + " ".join(e.value.split())[:60] + '"')
+    if e.secure:
+        parts.append("(password field)")
+    if not e.enabled:
+        parts.append("(disabled)")
+    where = _where(e, frame)
+    return " ".join(parts) + (f", at the {where}" if where else "")
 
 
 # --------------------------------------------------------------------------- refs
@@ -370,10 +439,12 @@ class Resolver:
         make_provider: Callable[[str], Any],
         fast_spec: Callable[[str], str],
         settings: Any,
+        decider: Callable[[], Any] | None = None,
     ) -> None:
         self.make_provider = make_provider
         self.fast_spec = fast_spec
         self.settings = settings
+        self.decider = decider  # returns the decision model, or None
         self.refs = Refs()
 
     async def resolve(self, text: str, obs: Observation) -> Target:
@@ -383,13 +454,50 @@ class Resolver:
             raise NotFound("The target is empty. Describe it in a few words.")
         if _REF_RE.match(text):
             return self.refs.lookup(text, obs)
-        el = match_element(text, obs.table, obs.frame)
+        el, candidates = rank_elements(text, obs.table, obs.frame)
         if el is not None:
             return Target(description=text, element=el, via="table")
+        if len(candidates) >= 2:
+            el = await self.choose(text, candidates, obs)
+            if el is not None:
+                return Target(description=text, element=el, via="decision")
         point = await self.locate(text, obs)
         if point is None:
             raise NotFound(f'I could not find "{_clip(text)}" on the screen.')
         return Target(description=text, point=point, via="model")
+
+    async def choose(self, description: str, candidates: list[Element], obs: Observation) -> Element | None:
+        """Ask the decision model which candidate ``description`` means. None when there is no decision
+        model, it is not sure, it says none of them, or it failed."""
+        from ..decide import Question, ask_or_none
+
+        frame = obs.frame
+        backend = None
+        if self.decider is not None:
+            try:
+                backend = self.decider()
+            except Exception as exc:
+                log.warning("the decision model is not usable (%s)", type(exc).__name__)
+        if backend is None or frame is None or not frame.jpeg:
+            return None
+        by_key = {f"e{e.n}": e for e in candidates}
+        options = {k: option_text(e, frame) for k, e in by_key.items()}
+        options["other"] = "None of these, or it is not on the screen"
+        q = Question("target", "choice", f'Which control on the screen is "{_clip(description, 120)}"?', options=options)
+        started = time.perf_counter()
+        try:
+            answers = await ask_or_none(backend, frame.jpeg, "A screenshot of a Windows PC. The options are "
+                                        "controls of the window in front.", [q])
+        finally:
+            stats = CALL_STATS.get()
+            if stats is not None:
+                stats.model_s += time.perf_counter() - started
+                stats.models += 1
+        a = (answers or {}).get("target")
+        if a is None or a.refused or a.choice not in by_key or a.confidence < CHOICE_SURE:
+            log.info("decision model left the target open (%d candidates)", len(candidates))
+            return None
+        return by_key[a.choice]
 
     async def locate(self, description: str, obs: Observation) -> tuple[int, int] | None:
         """Ask the fast model where something is on ``obs.frame``. Frame px, or None."""
@@ -400,6 +508,7 @@ class Resolver:
         if frame is None or not frame.jpeg:
             return None
         provider = None
+        started = time.perf_counter()
         try:
             provider = self.make_provider(self.fast_spec(self.settings.provider))
             space = getattr(provider, "coordinate_space", "pixels")
@@ -423,6 +532,10 @@ class Resolver:
             log.warning("locating a target failed", exc_info=True)
             return None
         finally:
+            stats = CALL_STATS.get()
+            if stats is not None:
+                stats.model_s += time.perf_counter() - started
+                stats.models += 1
             if provider is not None:
                 try:
                     await provider.aclose()
@@ -555,13 +668,13 @@ async def prepare_line(line: str, obs: Observation, resolver: Resolver, *, ink_o
             commands = [parse_line(f"{head}{fx} {fy} 60 40{tail}")]
         elif word == "press":  # "press @thing" means click it
             commands = [parse_line(f"click {x} {y}")]
-        elif word in ("type", "focus"):
-            # No element to address: click the spot first, then type at the focus.
+        elif word in ("type", "paste", "focus"):
+            # No element to address: click the spot first, then type (or paste) at the focus.
             click = parse_line(f"click {x} {y}")
             if word == "focus":
                 commands = [click]
             else:
-                commands = [click, parse_line(f"type{tail}")]
+                commands = [click, parse_line(f"{word}{tail}")]
         else:
             commands = [parse_line(f"{head}{x} {y}{tail}")]
     main = commands[-1] if word != "focus" else commands[0]
@@ -569,7 +682,8 @@ async def prepare_line(line: str, obs: Observation, resolver: Resolver, *, ink_o
         raise CommandError("draw only takes point, circle, arrow, highlight and clear.")
     label = describe(main, name_el)
     if main.verb == "type" and len(commands) == 2:
-        label = f'Type "{_clip(main.text, 40)}" into "{_clip(t.description, 40)}"'
+        verb = "Paste" if word == "paste" else "Type"
+        label = f'{verb} "{_clip(main.text, 40)}" into "{_clip(t.description, 40)}"'
     if main.verb == "highlight":
         label = f'Highlight "{_clip(t.description, 40)}"'
     if main.verb == "point" and not main.text:

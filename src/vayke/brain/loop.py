@@ -43,6 +43,7 @@ log = logging.getLogger("vayke.brain")
 MAX_COMMANDS_PER_TURN = 10
 MAX_CHECKS = 2  # a done the screen check disputes twice is reported as not finished
 STALE_DIFF = 2.5  # thumbnail mean-abs-diff above which "the screen changed"
+SLOW_TURN_S = 8.0  # a planner turn slower than this logs where its time went
 SCREEN_CHANGERS = frozenset({"click", "double", "drag", "open", "press"})
 
 
@@ -67,6 +68,9 @@ class BrainDeps:
     events: BrainEvents
     make_provider: Callable[[str], Provider]
     fast_spec: Callable[[str], str]
+    # The decision model for quick yes/no checks (vayke.brain.decide.decision_backend), or None when
+    # the fast chat model answers them. Called once per check; may return None.
+    decider: Callable[[], Any] | None = None
 
 
 @dataclass
@@ -76,6 +80,15 @@ class _TurnResult:
     ran: int = 0
     produced: int = 0  # command lines seen (run, failed or skipped)
     signature: tuple[str, ...] = ()
+
+
+@dataclass
+class _TurnStats:
+    """Where one planner turn's time went, for the log (never any screen content or text)."""
+
+    exec_s: float = 0.0
+    failed: str = ""  # the error code of the first step that failed
+    vias: list[str] = field(default_factory=list)  # how each command that ran was done
 
 
 class Brain:
@@ -252,7 +265,9 @@ class Brain:
                     return Outcome("failed", N_("That was taking too long, so I stopped."), usage=usage)
                 turn_i += 1
                 ev.state("thinking", N_("Looking at the screen") if turn_i == 1 else N_("Thinking"))
+                turn_started = time.perf_counter()
                 frame, table, window = await self._observe()
+                observe_s = time.perf_counter() - turn_started
                 if s.keep_screenshots and runlog.enabled:
                     await self._keep_screenshot(runlog, frame, table, window)
                 if ctx.window is not None and window is not None and window.hwnd != ctx.window.hwnd:
@@ -273,8 +288,13 @@ class Brain:
                 notes = []
                 acted_before = ctx.acted
                 n_before = len(steps)
+                tstats = _TurnStats()
+                self._turn_stats = tstats
+                streamed = time.perf_counter()
                 result = await self._run_turn(provider, messages, ctx, steps, executor, publish, runlog)
+                stream_s = time.perf_counter() - streamed
                 usage.add(provider.last_usage)
+                self._log_turn(turn_i, result, tstats, observe_s, stream_s, time.perf_counter() - turn_started)
                 said = said or any(st.raw.startswith("say ") for st in steps[n_before:])
                 runlog.event("turn", n=turn_i, result=result.kind, ran=result.ran)
 
@@ -321,7 +341,10 @@ class Brain:
                     )
                     continue
                 if ctx.acted and (ctx.acted != acted_before or result.ran):
-                    await self._settle(frame)
+                    settled = time.perf_counter()
+                    quick = bool(tstats.vias) and all(v.startswith("uia-") for v in tstats.vias)
+                    await self._settle(frame, quick=quick)
+                    log.info("planner turn %d: settled in %.2f s", turn_i, time.perf_counter() - settled)
                 if result.signature and result.signature == last_signature:
                     fresh = await asyncio.to_thread(self._grab_small, frame)
                     if frame_diff(frame, fresh) < 1.0:
@@ -402,7 +425,15 @@ class Brain:
             publish()
             if cmd.acts:
                 ev.state("working", step.text)
+            ran_at = time.perf_counter()
             res = await executor.run(cmd, ctx)
+            ts = getattr(self, "_turn_stats", None)
+            if ts is not None:
+                ts.exec_s += time.perf_counter() - ran_at
+                if res.ok:
+                    ts.vias.append(res.via or "")
+                elif not ts.failed:
+                    ts.failed = res.error or "failed"
             if cmd.verb == "type" and ctx.secure_target and not secure:
                 # a plain `type` that landed in a focused password field: never keep what was typed
                 raw = 'type "(hidden)"' if cmd.n is None else f'type #{cmd.n} "(hidden)"'
@@ -448,6 +479,17 @@ class Brain:
                 except Exception:
                     pass
         return _TurnResult("continue", ran=ran, produced=produced, signature=tuple(signature))
+
+    @staticmethod
+    def _log_turn(n: int, result: _TurnResult, ts: _TurnStats, observe_s: float, stream_s: float,
+                  took: float) -> None:
+        """One line per turn: counts, timings and an error code. Never the commands' text."""
+        outcome = f"failed ({ts.failed})" if ts.failed else "ok"
+        log.info("planner turn %d: %d commands (%d ran), %.2f s, %s, ends with %s", n, result.produced, result.ran,
+                 took, outcome, result.kind)
+        if took > SLOW_TURN_S:
+            log.warning("slow planner turn %d: %.2f s (observe %.2f s, model and steps %.2f s, of which steps "
+                        "%.2f s)", n, took, observe_s, stream_s, ts.exec_s)
 
     # ------------------------------------------------------------------ looking at the screen
 
@@ -507,10 +549,15 @@ class Brain:
                 return
         await asyncio.to_thread(runlog.screenshot, frame.jpeg)
 
-    async def _settle(self, like: Frame) -> None:
-        """Wait for the screen to react to what we did, then to stop moving."""
+    async def _settle(self, like: Frame, *, quick: bool = False) -> None:
+        """Wait for the screen to react to what we did, then to stop moving.
+
+        ``quick``: every step was a UI Automation action in the background, where nothing animates, so
+        one still sample is enough. The next turn observes the screen afresh either way.
+        """
         s = self.d.settings
         deadline = time.monotonic() + max(0.3, s.settle_timeout_ms / 1000)
+        need = 1 if quick else 2
         await asyncio.sleep(0.22)
         try:
             prev = await asyncio.to_thread(self._grab_small, like)
@@ -520,7 +567,7 @@ class Brain:
                 cur = await asyncio.to_thread(self._grab_small, like)
                 if frame_diff(prev, cur) < 0.4:
                     stable += 1
-                    if stable >= 2:
+                    if stable >= need:
                         return
                 else:
                     stable = 0
@@ -535,6 +582,9 @@ class Brain:
         try:
             window = await asyncio.to_thread(self.d.shell.foreground)
             frame = await asyncio.to_thread(self._grab, window, min(s.max_edge, 1024))
+            decided = await self._verify_by_decision(request, claimed, steps, frame)
+            if decided is not None:
+                return decided
             provider = self.d.make_provider(self.d.fast_spec(spec))
             reply = ""
             async for delta in provider.stream(verify_messages(request, claimed, steps, frame), max_tokens=120, effort="low"):
@@ -552,3 +602,35 @@ class Brain:
                     await provider.aclose()
                 except Exception:
                     pass
+
+    async def _verify_by_decision(self, request: str, claimed: str, steps: list[Step],
+                                  frame: Frame) -> tuple[bool, str] | None:
+        """The done check through the decision model. None when there is none, it failed, or it is
+        unsure (P(yes) between 0.4 and 0.6): the quick chat model then checks, with a reason."""
+        from .decide import Question, ask_or_none, yes_no_verdict
+
+        make = self.d.decider
+        if make is None or frame is None or not frame.jpeg:
+            return None
+        try:
+            backend = make()
+        except Exception as exc:
+            log.warning("the decision model is not usable (%s)", type(exc).__name__)
+            return None
+        if backend is None:
+            return None
+        done = [st.raw for st in steps if st.state == "ok"][-10:]
+        context = (f"A screenshot of a Windows PC.\nTask: {request}\nThe assistant says it finished: {claimed}\n"
+                   "Commands that ran:\n" + "\n".join(f"- {r}" for r in done))
+        answers = await ask_or_none(backend, frame.jpeg, context, [Question(
+            "done", "yes_no", "Looking at the screenshot, is the task complete?",
+            yes_means="The screen shows the task finished.", no_means="Something the task needs is missing or not done.")])
+        if answers is None:
+            return None
+        verdict = yes_no_verdict(answers.get("done"))
+        if verdict == "yes":
+            return True, ""
+        if verdict == "no":
+            return False, ""  # the caller says "the screen does not show the result yet"
+        log.info("decision model unsure whether the task is done; asking the chat model")
+        return None

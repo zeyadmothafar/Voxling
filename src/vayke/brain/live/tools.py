@@ -21,6 +21,7 @@ import asyncio
 import logging
 import math
 import re
+import time
 import unicodedata
 from dataclasses import dataclass, field
 from typing import Any
@@ -29,7 +30,7 @@ from ...core.text import N_, clip, fmt
 from ...core.types import ActionResult, Command, CommandError, ElementTable, Frame, WindowInfo, frame_diff
 from ..executor import Executor, TurnContext
 from .base import ToolSpec
-from .resolve import NotFound, Observation, Resolver, prepare_line
+from .resolve import CALL_STATS, CallStats, NotFound, Observation, Resolver, find_targets, prepare_line
 
 log = logging.getLogger("vayke.live.tools")
 
@@ -39,15 +40,22 @@ EDIT_KEYS = frozenset({
     "ctrl", "shift", "a", "c", "x", "v", "z", "y", "left", "right", "up", "down", "home", "end",
     "backspace", "delete", "space",
 })
+# Tab and Shift+Tab only move between fields or cells (Ctrl+Tab switches tabs, so it still settles).
+FIELD_KEYS = (frozenset({"tab"}), frozenset({"shift", "tab"}))
 
 
 def _changes_screen(cmd: Command) -> bool:
     if cmd.verb != "press":
         return cmd.verb in SCREEN_CHANGERS
     keys = set(cmd.keys)
+    if keys in FIELD_KEYS:
+        return False
     return not keys or not keys <= EDIT_KEYS or keys <= {"ctrl", "shift"}
-MAX_LINES = 12
+
+
+MAX_LINES = 20  # a call over this is refused, which costs the model a round trip
 LOOK_LIMIT = 60
+SLOW_CALL_S = 8.0  # a tool call slower than this logs where its time went
 CONFIRM_GRACE_S = 2.0  # how long confirm(approved=True) waits for the user's "yes" transcript to arrive
 
 # --------------------------------------------------------------------------- tool declarations
@@ -128,6 +136,16 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         blocking=False,
     ),
 )
+
+_TOOL_NAMES = frozenset(t.name for t in TOOL_SPECS)
+
+
+def _kind(code: str) -> None:
+    """Note why the running tool call failed (a short code such as needs_drive)."""
+    stats = CALL_STATS.get()
+    if stats is not None and not stats.kind:
+        stats.kind = re.sub(r"[^a-z_]", "", (code or "failed").lower())[:24] or "failed"
+
 
 # --------------------------------------------------------------------------- switching mode
 
@@ -254,6 +272,7 @@ _ING: dict[str, tuple[str, str]] = {
     "Middle-click": (N_("Middle-clicking"), N_("Middle-clicking {what}")),  # tr: what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. "Send")
     "Triple-click": (N_("Triple-clicking"), N_("Triple-clicking {what}")),  # tr: what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. "Send")
     "Type": (N_("Typing"), N_("Typing {what}")),  # tr: what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. "Send")
+    "Paste": (N_("Pasting"), N_("Pasting {what}")),  # tr: what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. "Send")
     "Press": (N_("Pressing"), N_("Pressing {what}")),  # tr: what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. "Send")
     "Scroll": (N_("Scrolling"), N_("Scrolling {what}")),  # tr: what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. "Send")
     "Open": (N_("Opening"), N_("Opening {what}")),  # tr: what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. "Send")
@@ -367,7 +386,8 @@ class LiveTools:
             gate=d.gate,
             events=_ConfirmingEvents(d.events, self),
         )
-        self.resolver = Resolver(make_provider=d.make_provider, fast_spec=d.fast_spec, settings=d.settings)
+        self.resolver = Resolver(make_provider=d.make_provider, fast_spec=d.fast_spec, settings=d.settings,
+                                 decider=self.decision_backend)
         self.lock = asyncio.Lock()
         self.confirm_grace_s = CONFIRM_GRACE_S
         self.pending: Pending | None = None
@@ -379,6 +399,7 @@ class LiveTools:
         self.last_user_line: tuple[str, float] | None = None  # (what the user said or typed, when)
         self._raised: asyncio.Event | None = None
         self._cur_label = ""
+        self._line_vias: list[str] = []  # how each command of the line running now was done
         self._continuations: set[asyncio.Future] = set()
         self.job: asyncio.Task | None = None
         self.job_text = ""
@@ -392,7 +413,45 @@ class LiveTools:
         return self.job is not None and not self.job.done()
 
     async def call(self, name: str, args: dict) -> dict:
-        """Run one tool call. Never raises except ``CancelledError``."""
+        """Run one tool call. Never raises except ``CancelledError``.
+
+        Logs one line per call: the tool, how many lines, how long, ok or why not (a short code).
+        Never what is on the screen, what was typed, or the targets.
+        """
+        stats = CallStats()
+        token = CALL_STATS.set(stats)
+        started = time.perf_counter()
+        out: dict | None = None
+        try:
+            out = await self._call(name, args)
+            return out
+        except asyncio.CancelledError:
+            stats.kind = stats.kind or "cancelled"
+            raise
+        finally:
+            CALL_STATS.reset(token)
+            self._log_call(name, args, out, stats, time.perf_counter() - started)
+
+    @staticmethod
+    def _log_call(name: str, args: Any, out: dict | None, stats: CallStats, took: float) -> None:
+        lines = args.get("lines") if isinstance(args, dict) else None
+        count = (len(lines) if isinstance(lines, list) else len(lines.splitlines()) if isinstance(lines, str)
+                 else 0)
+        ok = out is not None and out.get("ok", "error" not in out) is not False and out.get("found") is not False
+        if out is not None and "needs_confirmation" in out:
+            ok, stats.kind = False, "needs_confirmation"
+        kind = stats.kind or ("" if ok else "error" if out is None or "error" in out else "failed")
+        what = f"{count} lines, " if count else ""
+        op = args.get("op") if isinstance(args, dict) and name == "task" else None
+        if isinstance(op, str) and op in ("delegate", "status", "stop"):
+            what += f"op {op}, "
+        log.info("live tool %s: %s%.2f s, %s", name if name in _TOOL_NAMES else "unknown", what, took,
+                 "ok" if ok else f"failed ({kind})")
+        if took > SLOW_CALL_S:
+            log.warning("slow live tool %s: %.2f s (%s)", name if name in _TOOL_NAMES else "unknown", took,
+                        stats.breakdown())
+
+    async def _call(self, name: str, args: dict) -> dict:
         handler = {
             "act": self.act, "look": self.look, "find": self.find, "check": self.check, "say": self.say,
             "draw": self.draw, "confirm": self.confirm, "task": self.task, "mode": self.mode,
@@ -434,14 +493,28 @@ class LiveTools:
         display = next((d for d in cap.displays() if d.id == like.display_id), None)
         return cap.grab(display, max_edge=320, quality=30)
 
-    async def observe(self) -> Observation:
-        """Frame, element table and foreground window, as ``Brain._observe`` gets them."""
+    async def observe(self, *, elements: bool = True) -> Observation:
+        """Frame, element table and foreground window, as ``Brain._observe`` gets them.
+
+        ``elements=False`` skips the element table, for a line that names no target (a key press,
+        typing at the focus): reading a big window's controls can take a few hundred milliseconds.
+        """
+        started = time.perf_counter()
+        try:
+            return await self._observe(elements)
+        finally:
+            stats = CALL_STATS.get()
+            if stats is not None:
+                stats.observe_s += time.perf_counter() - started
+                stats.observes += 1
+
+    async def _observe(self, elements: bool) -> Observation:
         d = self.h.deps
         s = self.settings
         window = await asyncio.to_thread(d.shell.foreground)
         frame = await asyncio.to_thread(self.grab, window, s.max_edge)
         table: ElementTable | None = None
-        if d.elements is not None and window is not None and not window.elevated:
+        if elements and d.elements is not None and window is not None and not window.elevated:
             try:
                 table = await asyncio.wait_for(
                     asyncio.to_thread(d.elements.snapshot, frame, window.hwnd, limit=s.element_limit), timeout=5.0
@@ -451,25 +524,46 @@ class LiveTools:
                 table = None
         return Observation(frame=frame, table=table, window=window, t=self.h.clock())
 
-    async def settle(self, like: Frame | None) -> None:
-        """Wait for the screen to react, then to stop moving (the same rule as ``Brain._settle``)."""
+    async def settle(self, like: Frame | None, *, quick: bool = False, opens: bool = False) -> None:
+        """Wait for the screen to react, then to stop moving (the rule of ``Brain._settle``).
+
+        It ends as soon as the screen is still: two still samples in a row, or one with ``quick``
+        (a UI Automation action in the background, where nothing animates). With ``opens`` (an app
+        or window is opening, which takes a moment to show) stillness counts only once the screen
+        has changed, so it does not end before the window is there. The next line observes the
+        screen afresh either way.
+        """
         if like is None:
             return
+        started = time.perf_counter()
+        try:
+            await self._settle(like, quick, opens)
+        finally:
+            stats = CALL_STATS.get()
+            if stats is not None:
+                stats.settle_s += time.perf_counter() - started
+                stats.settles += 1
+
+    async def _settle(self, like: Frame, quick: bool, opens: bool) -> None:
         s = self.settings
         timeout = max(0.3, s.settle_timeout_ms / 1000)
         deadline = self.h.clock() + timeout
+        need = 1 if quick and not opens else 2
         await self.h.sleep(0.15)  # the app takes the input
         try:
             prev = await asyncio.to_thread(self._grab_small, like)
+            changed = not opens or frame_diff(like, prev) >= 0.4
             stable = 0
             for _ in range(int(math.ceil(timeout / 0.09)) + 1):
                 if self.h.clock() >= deadline or self.h.halted:
                     return
                 await self.h.sleep(0.09)
                 cur = await asyncio.to_thread(self._grab_small, like)
-                if frame_diff(prev, cur) < 0.4:
+                if not changed:
+                    changed = frame_diff(like, cur) >= 0.4
+                elif frame_diff(prev, cur) < 0.4:
                     stable += 1
-                    if stable >= 2:
+                    if stable >= need:
                         return
                 else:
                     stable = 0
@@ -505,16 +599,24 @@ class LiveTools:
         mode = self.settings.mode
         for i in range(start, len(lines)):
             if self.h.halted:
+                _kind("stopped")
                 results.append("Stopped by the user.")
                 return await self._outcome(False, results)
             if obs is None:
-                obs = await self.observe()
+                obs = await self.observe(elements=bool(find_targets(lines[i])))
+            resolve_started = time.perf_counter()
             try:
                 prep = await prepare_line(lines[i], obs, self.resolver, ink_only=ink_only)
             except (NotFound, CommandError) as exc:
+                _kind("not_found" if isinstance(exc, NotFound) else "bad_line")
                 results.append(f"Line {i + 1} not done: {exc}")
                 return await self._outcome(False, results)
+            finally:
+                stats = CALL_STATS.get()
+                if stats is not None:
+                    stats.resolve_s += time.perf_counter() - resolve_started
             if mode == "guide" and any(c.acts for c in prep.commands):
+                _kind("mode")
                 results.append(
                     f"{prep.label}: not done. The mode is Show me how, where Vayke only points and explains. "
                     "Show it with draw and explain aloud, or tell the user they are in Show me how and offer "
@@ -536,7 +638,9 @@ class LiveTools:
         if not any(c.acts for c in commands) or self.settings.mode not in ("background", "drive"):
             return obs  # nothing changed (or a rehearsal, where nothing can)
         if any(_changes_screen(c) for c in commands):
-            await self.settle(obs.frame)
+            vias = self._line_vias
+            quick = bool(vias) and all(v.startswith("uia-") for v in vias)
+            await self.settle(obs.frame, quick=quick, opens=any(c.verb == "open" for c in commands))
         else:
             await self.h.sleep(0.06)  # let the app take the input before the next line
         return None
@@ -546,9 +650,11 @@ class LiveTools:
         """Run the commands of one line. A dict ends the call (failure or a parked line); None = go on."""
         self._cur_label = label
         self.h.set_acting(_ing(label))
+        self._line_vias = []
         for k, cmd in enumerate(cmds):
             res, pc = await self._exec(cmd, obs)
             if pc is not None:
+                _kind("needs_confirmation")
                 pc.lines, pc.index, pc.rest, pc.obs = lines, i, list(cmds[k + 1:]), obs
                 pc.label, pc.results, pc.ink_only = label, results, ink_only
                 results.append(f"{label}: waiting for the user's answer.")
@@ -559,7 +665,9 @@ class LiveTools:
                 out["needs_confirmation"] = {"id": pc.id, "what": pc.what, "why": pc.why}
                 return out
             assert res is not None
+            self._line_vias.append(res.via or "")
             if not res.ok:
+                _kind(res.error)
                 results.append(_failed(label, res))
                 return await self._outcome(False, results)
         results.append(f"{label}: done.")
@@ -576,6 +684,7 @@ class LiveTools:
         self._raised = raised
         run = asyncio.ensure_future(self.executor.run(cmd, ctx))
         waiter = asyncio.ensure_future(raised.wait())
+        started = time.perf_counter()
         try:
             await asyncio.wait({run, waiter}, return_when=asyncio.FIRST_COMPLETED)
         except asyncio.CancelledError:
@@ -588,6 +697,9 @@ class LiveTools:
         finally:
             if self._raised is raised:
                 self._raised = None
+            stats = CALL_STATS.get()
+            if stats is not None:
+                stats.execute_s += time.perf_counter() - started
         waiter.cancel()
         if run.done():
             res = run.result()
@@ -887,6 +999,7 @@ class LiveTools:
         try:
             t = await self.resolver.resolve(target, obs)
         except NotFound as exc:
+            _kind("not_found")
             return {"found": False, "why": str(exc)}
         ref = self.resolver.refs.name(t, obs)
         el = t.element
@@ -903,12 +1016,20 @@ class LiveTools:
         try:
             window = await asyncio.to_thread(d.shell.foreground)
             frame = await asyncio.to_thread(self.grab, window, min(self.settings.max_edge, 1024))
+            decided = await self._check_by_decision(question, frame, window)
+            if decided is not None:
+                return decided
             provider = d.make_provider(d.fast_spec(self.settings.provider))
             reply = ""
+            asked = time.perf_counter()
             async for delta in provider.stream(check_messages(question, frame), max_tokens=120, effort="low"):
                 reply += delta
                 if len(reply) > 600:
                     break
+            stats = CALL_STATS.get()
+            if stats is not None:
+                stats.model_s += time.perf_counter() - asked
+                stats.models += 1
             answer, why = parse_check(reply)
             return {"answer": answer, "why": why[:200]}
         except asyncio.CancelledError:
@@ -922,6 +1043,45 @@ class LiveTools:
                     await provider.aclose()
                 except Exception:
                     pass
+
+    def decision_backend(self) -> Any:
+        """The decision model, or None when the fast chat model answers quick questions."""
+        make = getattr(self.h.deps, "decider", None)
+        if make is None:
+            return None
+        try:
+            return make()
+        except Exception as exc:
+            log.warning("the decision model is not usable (%s)", type(exc).__name__)
+            return None
+
+    async def _check_by_decision(self, question: str, frame: Any, window: WindowInfo | None) -> dict | None:
+        """check through the decision model: P(yes) >= 0.6 is yes, <= 0.4 no, else unsure.
+        None when there is no decision model or it failed (the chat model answers instead)."""
+        from ..decide import Question, ask_or_none, yes_no_verdict
+
+        backend = self.decision_backend()
+        if backend is None or frame is None or not getattr(frame, "jpeg", b""):
+            return None
+        asked = time.perf_counter()
+        answers = await ask_or_none(backend, frame.jpeg, "A screenshot of a Windows PC. " + screen_sentence(window),
+                                    [Question("answer", "yes_no", question)])
+        stats = CALL_STATS.get()
+        if stats is not None:
+            stats.model_s += time.perf_counter() - asked
+            stats.models += 1
+        if answers is None:
+            return None
+        a = answers.get("answer")
+        verdict = yes_no_verdict(a)
+        yes = a.yes if a is not None and a.yes is not None else 0.5
+        if a is None or a.refused:
+            why = "Decision model could not answer this one."
+        elif verdict == "unsure":
+            why = f"Decision model, not sure ({round(yes * 100)}% yes)."
+        else:
+            why = f"Decision model, {round(max(yes, 1 - yes) * 100)}% sure."
+        return {"answer": verdict, "why": why, "confidence": round(max(yes, 1 - yes), 2)}
 
     async def say(self, args: dict) -> dict:
         text = _text_arg(args, "text", 500)

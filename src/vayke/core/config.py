@@ -67,6 +67,11 @@ class Settings:
     # models. Specs are "vendor:model".
     provider: str = "gemini:gemini-4-hydrogen"  # one key covers the screen and voice
     fast_provider: str = ""  # "" = the vendor's fast model, chosen automatically
+    # The decision model for quick yes/no and choice questions:
+    # auto | google | openai | cloudflare | openrouter | ollama | generative
+    decider: str = "auto"
+    decider_model: str = ""  # "" = the chosen backend's default model
+    cloudflare_account_id: str = ""  # for decider "cloudflare" (the API token is in Credential Manager)
     effort: str = "low"  # planner reasoning effort where the model supports it
     base_urls: dict[str, str] = field(default_factory=dict)  # vendor -> base URL override
     max_turns: int = 15
@@ -96,6 +101,8 @@ class Settings:
     live_max_minutes: int = 20  # and never let one conversation run longer than this
     live_speaker: str = "auto"  # auto | headphones | speakers: how hard to guard against Vayke hearing itself
     live_captions: bool = True  # show what was said on screen
+    live_mute_button: bool = True  # a mute button beside the orb while a conversation is on
+    live_noise_filter: str = "standard"  # standard | strong: how much background noise to ignore
 
     # shortcuts
     hotkey_talk: str = "ctrl+win"  # live: press to start or end a conversation. push: hold to talk

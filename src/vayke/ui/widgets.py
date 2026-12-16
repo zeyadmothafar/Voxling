@@ -2,7 +2,7 @@
 settings, history), in the glass language of ``shell_glass``.
 
 Every control here paints itself: glass on glass, a top sheen, a specular
-edge, a lapis focus ring that follows its squircle, and eased hover, press and
+edge, an orange focus ring that follows its squircle, and eased hover, press and
 focus states. Qt's own widgets are used for behaviour only (text editing,
 lists, spin boxes); none of their stock drawing shows.
 
@@ -731,6 +731,14 @@ def _g_mic() -> tuple[QPainterPath, QPainterPath]:
     return s, QPainterPath()
 
 
+def _g_mic_off() -> tuple[QPainterPath, QPainterPath]:
+    """The microphone struck through (muted)."""
+    s, f = _g_mic()
+    s.moveTo(4.0, 3.0)
+    s.lineTo(16.0, 17.0)
+    return s, f
+
+
 def _g_send() -> tuple[QPainterPath, QPainterPath]:
     s = QPainterPath()
     s.moveTo(10, 15.5)
@@ -972,7 +980,7 @@ def _mirrored(builder: Callable[[], tuple[QPainterPath, QPainterPath]]) -> Calla
 
 
 _GLYPH_BUILDERS: dict[str, Callable[[], tuple[QPainterPath, QPainterPath]]] = {
-    "mic": _g_mic, "send": _g_send, "stop": _g_stop, "close": _g_close, "check": _g_check,
+    "mic": _g_mic, "mic-off": _g_mic_off, "send": _g_send, "stop": _g_stop, "close": _g_close, "check": _g_check,
     "minus": _g_minus, "plus": _g_plus, "chevron-down": _g_chevron_down, "chevron-right": _g_chevron_right,
     "chevron-left": _mirrored(_g_chevron_right),
     "history": _g_history, "settings": _g_settings, "pin": _g_pin, "eye": _g_eye, "eye-off": _g_eye_off,
@@ -1132,8 +1140,48 @@ def paint_mark(painter: QPainter, rect: QRectF, state: str = "idle", frame: int 
     painter.restore()
 
 
+_mark_source: QPixmap | None = None
+_mark_pixmaps: dict[tuple[int, int], QPixmap] = {}
+
+
+def mark_pixmap(size: int, dpr: float = 1.0) -> QPixmap | None:
+    """The orange V of the logo fitted in a ``size`` square (cached per size and
+    ratio), or None when the picture is missing."""
+    global _mark_source
+    key = (int(size), int(round(dpr * 100)))
+    pm = _mark_pixmaps.get(key)
+    if pm is not None:
+        return pm
+    if _mark_source is None:
+        path = Path(__file__).with_name("assets") / "vayke-mark.png"
+        source = QPixmap(str(path)) if path.is_file() else QPixmap()
+        _mark_source = source
+    if _mark_source.isNull():
+        return None
+    px = max(1, round(size * dpr))
+    pm = _mark_source.scaled(px, px, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+    pm.setDevicePixelRatio(dpr)
+    if len(_mark_pixmaps) > 32:
+        _mark_pixmaps.clear()
+    _mark_pixmaps[key] = pm
+    return pm
+
+
 class Mark(SG.Drop):
-    """Vayke's mark in a window: a drop of lapis glass."""
+    """Vayke's mark in a window: the orange V of the logo (the glass orb if the
+    picture is missing). The orb itself lives on the desktop."""
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        p = QPainter(self)
+        dpr = float(self.devicePixelRatioF()) or 1.0
+        side = min(self.width(), self.height())
+        pm = mark_pixmap(side, dpr)
+        if pm is None:
+            SG.paint_drop(p, QRectF(self.rect()))
+            return
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        w, h = pm.width() / dpr, pm.height() / dpr
+        p.drawPixmap(QPointF((self.width() - w) / 2.0, (self.height() - h) / 2.0), pm)
 
 
 def tray_icon(state: str = "idle", frame: int = 0) -> QIcon:
@@ -1366,7 +1414,7 @@ BUTTON_KINDS = ("primary", "secondary", "ghost", "danger", "stop", "link", "exam
 class GlassButton(QPushButton):
     """A capsule of glass with words in it.
 
-    kind: primary (lapis, the one main action), secondary (glass on glass),
+    kind: primary (orange, the one main action), secondary (glass on glass),
     ghost (quiet until hovered), danger (red words), stop (red glass, for Stop),
     link (words only), example (a wide row that fills the field).
     ``set_busy`` shows a spinner and holds clicks; ``set_error`` rings it red.
@@ -1544,7 +1592,7 @@ def _open_url_hook(url: str) -> None:
 class IconButton(QAbstractButton):
     """A round glass button with a line icon, a tooltip and a focus ring.
 
-    ``kind``: "ghost" (default: quiet until hovered), "filled" (a lapis drop),
+    ``kind``: "ghost" (default: quiet until hovered), "filled" (an orange drop),
     "glass" (always glass on glass) or "danger".
     """
 
@@ -2096,7 +2144,7 @@ class Toggle(QAbstractButton):
 
 
 class GlassLineEdit(QLineEdit):
-    """A text field of glass with a lapis caret and a lapis ring while typing.
+    """A text field of glass with an orange caret and an orange ring while typing.
 
     ``bare=True`` draws no well (the parent control draws it). ``set_error``
     rings it red until the text changes.
@@ -2450,7 +2498,7 @@ class Stepper(QWidget):
 
 
 class Slider(QSlider):
-    """A capsule track that fills with lapis, and a bead of glass to drag."""
+    """A capsule track that fills with orange, and a bead of glass to drag."""
 
     def __init__(self, low: int, high: int, value: int, parent: QWidget | None = None):
         super().__init__(Qt.Orientation.Horizontal, parent)
@@ -2481,7 +2529,7 @@ class Slider(QSlider):
 
     def fills_from_right(self) -> bool:
         """True when the low end is on the right (a slider right to left, or
-        inverted): the lapis fill then runs from the right to the handle."""
+        inverted): the orange fill then runs from the right to the handle."""
         if self.maximum() == self.minimum():
             return self.isRightToLeft()
         return self.handle_rect(self.minimum()).center().x() > self.handle_rect(self.maximum()).center().x()
@@ -2573,7 +2621,7 @@ class InlineNotice(QFrame):
 
     _GLYPHS = {"info": "info", "warn": "warn", "error": "error", "ok": "ok"}
     _TONES = {"info": "accent", "warn": "warn", "error": "danger", "ok": "ok"}
-    _WASH = {"info": "#2F6BFF", "warn": "#F5A524", "error": "#F26464", "ok": "#34C77B"}
+    _WASH = {"info": theme.BRAND, "warn": "#F5A524", "error": "#F26464", "ok": "#34C77B"}
 
     def __init__(self, level: str, message: str, hint: str = "", action_text: str = "", closable: bool = True,
                  parent: QWidget | None = None):
@@ -2798,7 +2846,7 @@ class RadioCard(QAbstractButton):
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.setPen(QPen(c, 1.6))
                 p.drawPath(glass.squircle(body.adjusted(0.8, 0.8, -0.8, -0.8), radius - 0.8))
-            # radio: a glass dot that fills with lapis (on the leading side)
+            # radio: a glass dot that fills with orange (on the leading side)
             rtl = self.isRightToLeft()
             tf = theme.font(11, 600)
             fm = QFontMetricsF(tf)
@@ -3045,7 +3093,7 @@ class Disclosure(QAbstractButton):
 
 
 class Dots(QWidget):
-    """Where you are in a short guide: a lapis capsule slides along the dots."""
+    """Where you are in a short guide: an orange capsule slides along the dots."""
 
     def __init__(self, count: int, parent: QWidget | None = None):
         super().__init__(parent)
@@ -4058,7 +4106,7 @@ class NavRail(QWidget):
         return max(0, min(len(self._items) - 1, int((y - rail.top()) // self.ROW_H)))
 
     def _text_rect(self, row: QRectF) -> QRectF:
-        """Where a page's name goes: after the lapis mark (mirrored while right to left)."""
+        """Where a page's name goes: after the orange mark (mirrored while right to left)."""
         return row.adjusted(10, 0, -26, 0) if self.isRightToLeft() else row.adjusted(26, 0, -10, 0)
 
     def sizeHint(self) -> QSize:  # noqa: N802
@@ -4118,7 +4166,7 @@ class NavRail(QWidget):
             p.setOpacity(0.55 * self.fx.hover)
             glass.paint_inner(p, hr, hr.height() / 2, dark=SG.is_dark(), strength=0.9)
             p.restore()
-        rtl = self.isRightToLeft()  # the lapis mark leads: on the right while right to left
+        rtl = self.isRightToLeft()  # the orange mark leads: on the right while right to left
         if self._row >= 0:
             thumb = self._row_rect(self._pos.value)
             with SG.press_scale(p, thumb, self.fx.press):

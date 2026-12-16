@@ -13,7 +13,7 @@ small pieces every control is painted from.
 * ``Fx``            hover, press and focus as eased values for a painted control.
 * ``paint_control`` / ``paint_focus_ring`` / ``press_scale``: the one way a
                     control is drawn: glass on glass, a top sheen, a specular
-                    edge, a lapis ring that follows the squircle.
+                    edge, an orange ring that follows the squircle.
 
 Ink colours (text on glass) are here too: the palette's accent and status
 colours are tuned for opaque surfaces and fall under 4.5:1 on light glass, so
@@ -80,9 +80,9 @@ def is_dark(p: theme.Palette | None = None) -> bool:
 # every body ink reaches 4.5:1, every secondary ink 3:1 or more.
 
 _INK = {
-    "light": {"text": "#15171A", "muted": "#4E545E", "accent": "#1A44BE", "ok": "#0B5E30",
+    "light": {"text": "#15171A", "muted": "#4E545E", "accent": "#963210", "ok": "#0B5E30",
               "warn": "#7A4800", "danger": "#A61B1B", "on-accent": "#FFFFFF"},
-    "dark": {"text": "#ECEEF2", "muted": "#A9AFBA", "accent": "#7AA2FF", "ok": "#3DD68A",
+    "dark": {"text": "#ECEEF2", "muted": "#A9AFBA", "accent": "#FF8A5C", "ok": "#3DD68A",
              "warn": "#F5B341", "danger": "#FF8A8A", "on-accent": "#0B0F1A"},
 }
 # Secondary text on glass comes from the shared token when theme has it (4.5:1 on thin glass).
@@ -103,15 +103,17 @@ def ink_hex(tone: str = "text", p: theme.Palette | None = None) -> str:
 
 
 def accent_fill(p: theme.Palette | None = None) -> tuple[QColor, QColor]:
-    """Top and bottom of the lapis fill of a primary control.
+    """Top and bottom of the orange fill of a primary control.
 
-    Light: white text holds 4.5:1 at every point of the fill, top stop
-    included (5.3:1 at the top, 7.2:1 at the bottom; 4.7:1 or more under the
-    sheen). Dark: the near-black on-accent ink holds 5.2:1 or more.
+    Light: the logo's orange deepened to burnt orange, so white text holds
+    4.5:1 at every point of the fill (5.2:1 at the top, 6.9:1 at the bottom;
+    4.7:1 or more where the resting sheen lies over the words). Dark: the
+    logo's own orange at the bottom, a lighter one at the top, under the
+    near-black on-accent ink (5.8:1 or more, 6.1:1 or more under the sheen).
     """
     if is_dark(p):
-        return QColor("#6A97FF"), QColor("#4F80F5")
-    return QColor("#2A60EB"), QColor("#1D4BCC")
+        return QColor("#FF7038"), QColor(theme.BRAND)
+    return QColor("#C23F0C"), QColor("#A3340A")
 
 
 def danger_fill(p: theme.Palette | None = None) -> tuple[QColor, QColor]:
@@ -139,10 +141,10 @@ def body_rect(widget_rect: QRectF | QRect, pad: float = FOCUS_PAD) -> QRectF:
     return r.adjusted(pad, pad, -pad, -pad)
 
 
-# --------------------------------------------------------------------------- the caret: lapis, drawn by us
+# --------------------------------------------------------------------------- the caret: orange, drawn by us
 
 class _NoCaretStyle(QProxyStyle):
-    """Hides Qt's own text caret so fields can draw a lapis one."""
+    """Hides Qt's own text caret so fields can draw an orange one."""
 
     def pixelMetric(self, metric, option=None, widget=None):  # noqa: N802
         if metric == QStyle.PixelMetric.PM_TextCursorWidth:
@@ -304,7 +306,7 @@ class press_scale:  # noqa: N801 - used as a context manager
 
 
 def paint_focus_ring(p: QPainter, body: QRectF, radius: float, amount: float, color: QColor | None = None) -> None:
-    """A soft lapis ring that follows the control's squircle, ``amount`` 0..1."""
+    """A soft orange ring that follows the control's squircle, ``amount`` 0..1."""
     if amount <= 0.01:
         return
     c = QColor(color) if color is not None else QColor(theme.palette("dark" if is_dark() else "light").accent)
@@ -377,7 +379,7 @@ def paint_control(
 ) -> None:
     """The body of a control, in its state.
 
-    kind: "secondary" (glass on glass), "primary" (lapis), "danger" (red, for
+    kind: "secondary" (glass on glass), "primary" (orange), "danger" (red, for
     Stop), "ghost" (nothing until hovered), "field" (a text field's well).
     """
     hover = fx.hover if fx else 0.0
@@ -847,7 +849,7 @@ def paint_pane(p: QPainter, rect: QRectF, radius: float, backdrop: glass.Backdro
 
 class GlassMenu(QMenu):
     """A menu of regular glass. Rows are capsules; the current one is glass on
-    glass, a checked one carries a lapis dot."""
+    glass, a checked one carries an orange dot."""
 
     PAD = 6
     ROW_RADIUS = 12.0

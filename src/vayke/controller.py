@@ -168,6 +168,7 @@ class Controller(QObject):
         b.settingsSaved.connect(self.on_settings_saved)
         b.demoRequested.connect(self.on_demo)
         b.liveToggleRequested.connect(self.on_live_toggle)
+        b.muteToggleRequested.connect(self.on_mute_toggle)
 
     # ------------------------------------------------------------------ lifecycle
 
@@ -195,6 +196,7 @@ class Controller(QObject):
                 events=self.events,
                 make_provider=self._make_provider,
                 fast_spec=self._fast_spec,
+                decider=self._decider,
             )
         )
         for hwnd in self._own_windows:
@@ -288,6 +290,17 @@ class Controller(QObject):
 
         return fast_spec_for(spec, self.settings)
 
+    def _decider(self):
+        """The decision model for quick checks, or None for the fast chat model. Never raises: a
+        decision model that cannot be set up (no key, no account ID) leaves the chat model to answer."""
+        from .brain.decide import decision_backend
+
+        try:
+            return decision_backend(self.settings, self.secrets)
+        except Exception as exc:
+            log.warning("the decision model is not usable (%s); the chat model answers instead", type(exc).__name__)
+            return None
+
     def shutdown(self) -> None:
         if self.live is not None:
             try:
@@ -299,7 +312,8 @@ class Controller(QObject):
                 self.loop.call_soon_threadsafe(self._emergency_stop, False)
         except RuntimeError:
             pass
-        for obj, name in ((self.monitor, "stop"), (self.tts, "stop"), (self.tts, "close"),
+        for obj, name in ((self.input, "flush_clipboard"),  # a paste puts your clipboard back first
+                          (self.monitor, "stop"), (self.tts, "stop"), (self.tts, "close"),
                           (self.recorder, "cancel"), (self.elements, "close")):
             fn = getattr(obj, name, None)
             if fn is not None:
@@ -596,6 +610,20 @@ class Controller(QObject):
 
     # ------------------------------------------------------------------ the live conversation
 
+    @Slot()
+    def on_mute_toggle(self) -> None:
+        """The mute button: mute or unmute the microphone in the conversation that is on."""
+        def toggle() -> None:
+            live = self.live
+            if live is None or not self.live_running():
+                self.bridge.liveMuted.emit(False)
+                return
+            muted = not live.muted
+            live.set_muted(muted)
+            self.bridge.liveMuted.emit(muted)
+
+        self.loop.call_soon_threadsafe(toggle)
+
     def live_running(self) -> bool:
         live = self.live
         try:
@@ -693,6 +721,7 @@ class Controller(QObject):
                     brain=self.brain,
                     make_provider=self._make_provider,
                     fast_spec=self._fast_spec,
+                    decider=self._decider,
                     echo=echo,
                     detector=detector,
                 )
@@ -741,6 +770,7 @@ class Controller(QObject):
         """The conversation can end by itself (silence, the time limit, the service closing)."""
         if state == "off" and self.live is not None and not self.live_running():
             self.live = None
+            self.bridge.liveMuted.emit(False)
             self.bridge.historyChanged.emit()
 
     def _live_failed(self, label: str) -> None:
@@ -752,6 +782,7 @@ class Controller(QObject):
         if start is not None and not start.done():
             start.cancel()  # ending a conversation that is still connecting
         live, self.live = self.live, None
+        self.bridge.liveMuted.emit(False)  # the next conversation starts listening
         if live is None:
             return
         try:

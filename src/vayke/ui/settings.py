@@ -8,11 +8,15 @@ from __future__ import annotations
 
 import logging
 
-from PySide6.QtCore import Qt, QTimer
+import asyncio
+import threading
+
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QFontMetricsF
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from ..core.config import Settings, data_dir, log_path
+from ..core.types import ProviderInfo
 from . import autostart, i18n, theme
 from . import shell_glass as SG
 from . import widgets as W
@@ -85,11 +89,41 @@ SPEAKER_HELP = {
     "speakers": N_("Vayke takes care not to hear its own voice, so talking over it may take a moment to work."),
 }
 
+NOISE_HELP = {
+    "standard": N_("Vayke hears you in an ordinary room."),  # tr: the "Standard" choice for background noise
+    "strong": N_("Vayke ignores more background sound, so speak a little louder or closer to the microphone."),  # tr: the "Strong filter" choice for background noise
+}
+
 MOTION_HELP = {
     "system": N_("Follows the Windows setting “Show animations”."),  # tr: use the name of the Windows setting in your language
     "on": N_("Panes grow in, switches slide and pages cross-fade."),
     "off": N_("Everything changes in one step."),
 }
+
+# The decision model: quick yes-or-no and "which one" questions about the screen.
+DECIDER_CHOICES: tuple[tuple[str, str], ...] = (
+    ("auto", N_("Automatic (Google, with your Gemini key)")),
+    ("google", N_("Google Decisions API")),
+    ("openai", N_("OpenAI Decisions API (your OpenAI key)")),
+    ("cloudflare", N_("Cloudflare Workers AI: Clef")),
+    ("openrouter", N_("OpenRouter")),
+    ("ollama", N_("Clef on this PC (Ollama)")),
+    ("generative", N_("The chat model (slower)")),  # tr: the decision model choice that asks the ordinary AI model instead
+)
+DECIDER_HELP = {
+    "auto": N_("Google's decision model when a Gemini key is saved, otherwise the chat model. Nothing to set up."),
+    "google": N_("About a second for each check, and very cheap. Uses the Gemini key from Your key."),
+    "openai": N_("OpenAI's decision model. Pick OpenAI on the Your key page and save an OpenAI key there first."),
+    "cloudflare": N_("Fast and cheap. Needs your Cloudflare account ID and a Cloudflare key that can use Workers AI."),
+    "openrouter": N_("Decision models from several companies with one OpenRouter key, saved on the Your key page. "
+                     "The price depends on the model."),
+    "ollama": N_("Free, and nothing leaves your PC. Needs Ollama and a 12 GB download: run “ollama pull clef-flash” "
+                 "first. Its speed depends on your graphics card."),  # tr: keep the command as it is
+    "generative": N_("Asks the model for quick checks instead. Slower, about one and a half seconds for each check, "
+                     "and works with every service."),
+}
+CLOUDFLARE_TOKEN = ProviderInfo(id="cloudflare", label="Cloudflare", key_name="cloudflare",
+                                key_url="https://dash.cloudflare.com/profile/api-tokens")
 
 # A control wider than this (in pixels) goes under its words instead of beside them.
 SIDE_CONTROL_MAX = 340
@@ -154,6 +188,35 @@ def _fit(control: QWidget, width: int, below: bool = False) -> bool:
         control.setFixedWidth(need)
         return False
     return True
+
+
+class _DeciderTest(QObject):
+    """Runs the decision model test off the UI thread; ``done`` comes back on the UI thread."""
+
+    done = Signal(bool, float, str)
+
+    def start(self, settings: Settings, secrets) -> None:
+        def work() -> None:
+            from ..brain.decide import run_test
+            from ..brain.providers.base import close_shared_clients
+
+            async def go():
+                try:
+                    return await run_test(settings, secrets)
+                finally:
+                    await close_shared_clients()  # this thread's own loop: nothing else uses its clients
+
+            try:
+                ok, ms, text = asyncio.run(go())
+            except Exception as exc:  # never the exception text: it could carry a key
+                log.warning("the decision model test crashed (%s)", type(exc).__name__)
+                ok, ms, text = False, 0.0, N_("The test failed because of a problem inside Vayke.")
+            try:
+                self.done.emit(ok, float(ms), str(text))
+            except RuntimeError:  # the window closed meanwhile
+                pass
+
+        threading.Thread(target=work, name="vayke-decider-test", daemon=True).start()
 
 
 class SettingsWindow(W.Window):
@@ -330,14 +393,25 @@ class SettingsWindow(W.Window):
                                          ("speakers", tr("Speakers"))])
         self.speaker_row = self._fitted_row(tr("Headphones or speakers"), tr(SPEAKER_HELP["auto"]), self.live_speaker,
                                             330, below=True)
+        self.live_noise_filter = W.Segmented([("standard", tr("Standard")),  # tr: background noise: the usual filter
+                                              ("strong", tr("Strong filter"))])  # tr: background noise: filters out more sound
+        self.noise_row = self._fitted_row(tr("Background noise"), tr(NOISE_HELP["standard"]),  # tr: a setting: how much background sound Vayke ignores
+                                          self.live_noise_filter, 280)
         self.live_captions = W.Toggle(name=tr("Captions on screen"))
+        self.live_mute_button = W.Toggle(name=tr("Mute button beside the orb"))  # tr: a setting; the small button that mutes the microphone in a conversation
+        self.mute_button_row = W.setting_row(
+            tr("Mute button beside the orb"),
+            tr("During a conversation, a small button next to the orb mutes your microphone."),
+            self.live_mute_button)
         self._rows(
             how,
             self.interaction_row,
             W.setting_row(tr("Voice"), tr("The Google voice Vayke talks with in a conversation."), self.live_voice),
             self.speaker_row,
+            self.noise_row,
             W.setting_row(tr("Captions on screen"), tr("Shows what you and Vayke say, next to the orb."),
                           self.live_captions),
+            self.mute_button_row,
         )
 
         ends = self._card(page, tr("When a conversation ends"))
@@ -358,6 +432,8 @@ class SettingsWindow(W.Window):
         self.live_voice.currentIndexChanged.connect(lambda _i: self._set("live_voice", self.live_voice.data()))
         self.live_speaker.changed.connect(self._on_speaker)
         self.live_captions.toggled.connect(lambda on: self._set("live_captions", bool(on)))
+        self.live_noise_filter.changed.connect(self._on_noise_filter)
+        self.live_mute_button.toggled.connect(lambda on: self._set("live_mute_button", bool(on)))
         self.live_silence_end_s.valueChanged.connect(lambda v: self._set("live_silence_end_s", int(v)))
         self.live_max_minutes.valueChanged.connect(lambda v: self._set("live_max_minutes", int(v)))
 
@@ -375,6 +451,11 @@ class SettingsWindow(W.Window):
         self.live_speaker.set_value(speaker)
         self.speaker_row.description_label.setText(tr(SPEAKER_HELP[speaker]))
         self.live_captions.set_checked(s.live_captions)
+        noise = getattr(s, "live_noise_filter", "standard")
+        noise = noise if noise in NOISE_HELP else "standard"
+        self.live_noise_filter.set_value(noise)
+        self.noise_row.description_label.setText(tr(NOISE_HELP[noise]))
+        self.live_mute_button.set_checked(bool(getattr(s, "live_mute_button", True)))
         self.live_silence_end_s.set_value(s.live_silence_end_s)
         self.live_max_minutes.set_value(s.live_max_minutes)
 
@@ -382,6 +463,11 @@ class SettingsWindow(W.Window):
         self.interaction_row.description_label.setText(tr(INTERACTION_HELP.get(value, "")))
         self._set("interaction", value)
         self._load_shortcut_words()
+
+    def _on_noise_filter(self, value: str) -> None:
+        value = value if value in NOISE_HELP else "standard"
+        self.noise_row.description_label.setText(tr(NOISE_HELP[value]))
+        self._set("live_noise_filter", value)
 
     def _on_speaker(self, value: str) -> None:
         self.speaker_row.description_label.setText(tr(SPEAKER_HELP.get(value, "")))
@@ -1189,6 +1275,7 @@ class SettingsWindow(W.Window):
             W.setting_row(tr("Controls read per window"), tr("How many buttons, fields and links Vayke reads in each "
                                                              "window."), self.element_limit),
         )
+        self._build_decider(page)
         row = QHBoxLayout()
         row.setContentsMargins(0, 8, 0, 0)
         self.reset_advanced = W.InlineConfirm(tr("Reset this page to the defaults"), tr("Reset all eight?"),  # tr: the eight settings on this page
@@ -1215,6 +1302,103 @@ class SettingsWindow(W.Window):
             stepper.set_value(int(getattr(s, name)))
         self.max_tokens.set_value(tokens_to_words(int(s.max_tokens)))
         self.verify_done.set_checked(s.verify_done)
+        self._load_decider()
+
+    # ---- the decision model
+    def _build_decider(self, page: QVBoxLayout) -> None:
+        card = self._card(page, tr("Decision model"))  # tr: a fast AI model that only answers yes-or-no and pick-one questions
+        card.addWidget(W.label(tr("Answers quick questions about the screen, such as “is this step done?” or "
+                                  "“which of these buttons is it?”, much faster than the chat model."),
+                               "muted", wrap=True))
+        self.decider = W.Combo()
+        self.decider.setMinimumWidth(300)
+        self.decider.set_items([(v, tr(t)) for v, t in DECIDER_CHOICES])
+        self.decider.setAccessibleName(tr("Decision model"))
+        self.decider_row = W.setting_row(tr("Decision model"), tr(DECIDER_HELP["auto"]), self.decider, below=True)
+        self.decider_model = W.GlassLineEdit()
+        self.decider_model.setFixedWidth(280)
+        self.decider_model.setAccessibleName(tr("Decision model name"))
+        self.decider_model_row = W.setting_row(tr("Model"), tr("Leave it empty for the usual one."),
+                                               self.decider_model)
+        self.cloudflare_account_id = W.GlassLineEdit()
+        self.cloudflare_account_id.setFixedWidth(280)
+        self.cloudflare_account_id.setPlaceholderText(tr("32 letters and digits"))  # tr: what a Cloudflare account ID looks like
+        self.cloudflare_account_id.setAccessibleName(tr("Cloudflare account ID"))
+        self.cloudflare_account_row = W.setting_row(
+            tr("Cloudflare account ID"), tr("On your Cloudflare dashboard, under Workers AI."), self.cloudflare_account_id)
+        self.cloudflare_token = W.KeyField(self.ctx, saved_note=tr("Vayke does not show it again."))
+        self.cloudflare_token.set_provider(CLOUDFLARE_TOKEN)
+        self.cloudflare_token.test.setVisible(False)  # the Test button below checks the whole decision model
+        self.cloudflare_token_row = W.setting_row(
+            tr("Cloudflare key"), tr("Kept in Windows Credential Manager, never in a file."),
+            self.cloudflare_token, below=True)
+        test_row = QWidget()
+        test_lay = QHBoxLayout(test_row)
+        test_lay.setContentsMargins(0, 0, 0, 0)
+        test_lay.setSpacing(12)
+        self.decider_test = W.button(tr("Test"))  # tr: button that asks the decision model one question
+        self.decider_test.setToolTip(tr("Ask the decision model one question about a small picture"))
+        self.decider_result = W.StatusLine()
+        test_lay.addWidget(self.decider_test, 0, Qt.AlignmentFlag.AlignTop)
+        test_lay.addWidget(self.decider_result, 1)
+        self._rows(card, self.decider_row, self.decider_model_row, self.cloudflare_account_row,
+                   self.cloudflare_token_row, test_row)
+        self._decider_tester = _DeciderTest(self)
+        self._decider_tester.done.connect(self._on_decider_result)
+
+        self.decider.currentIndexChanged.connect(lambda _i: self._on_decider(self.decider.data()))
+        self.decider_model.editingFinished.connect(
+            lambda: self._set("decider_model", self.decider_model.text().strip()))
+        self.cloudflare_account_id.editingFinished.connect(
+            lambda: self._set("cloudflare_account_id", self.cloudflare_account_id.text().strip()))
+        self.cloudflare_token.changed.connect(self.bridge.settingsSaved.emit)
+        self.decider_test.clicked.connect(self._test_decider)
+
+    def _load_decider(self) -> None:
+        from ..brain.decide import DECIDERS
+
+        s = self.ctx.settings
+        choice = s.decider if s.decider in DECIDERS else "auto"
+        if self.decider.data() != choice:
+            self.decider.set_items([(v, tr(t)) for v, t in DECIDER_CHOICES], choice)
+        self._show_decider(choice)
+        if not self.decider_model.hasFocus():
+            self.decider_model.setText(s.decider_model)
+        if not self.cloudflare_account_id.hasFocus():
+            self.cloudflare_account_id.setText(s.cloudflare_account_id)
+
+    def _show_decider(self, choice: str) -> None:
+        from ..brain.decide import DEFAULT_MODELS
+
+        self.decider_row.description_label.setText(tr(DECIDER_HELP.get(choice, DECIDER_HELP["auto"])))
+        default = DEFAULT_MODELS.get("google" if choice == "auto" else choice, "")
+        self.decider_model.setPlaceholderText(default)
+        W.show_row(self.decider_model_row, choice != "generative")
+        W.show_row(self.cloudflare_account_row, choice == "cloudflare")
+        W.show_row(self.cloudflare_token_row, choice == "cloudflare")
+
+    def _on_decider(self, choice: str) -> None:
+        if self._loading or not choice:
+            return
+        self._show_decider(choice)
+        self.decider_result.set("", "")
+        if choice != self.ctx.settings.decider:
+            self.ctx.settings.decider_model = ""  # a model name belongs to one service
+            self.decider_model.setText("")
+        self._set("decider", choice)
+
+    def _test_decider(self) -> None:
+        self.decider_test.set_busy(True)
+        self.decider_result.set("busy", tr("Asking the decision model"))  # tr: shown while the Test runs
+        self._decider_tester.start(self.ctx.settings, self.ctx.secrets)
+
+    def _on_decider_result(self, ok: bool, ms: float, text: str) -> None:
+        self.decider_test.set_busy(False)
+        if ok:
+            self.decider_result.set("ok", tr("It works. It answered in {ms} ms.", ms=int(round(ms))))  # tr: {ms} is a number of milliseconds
+        else:
+            # The sentence comes from outside the UI (English): a catalogue entry is used if one exists.
+            self.decider_result.set("error", tr(text))
 
     def _reset_advanced(self) -> None:
         defaults = Settings()

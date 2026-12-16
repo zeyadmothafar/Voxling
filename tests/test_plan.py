@@ -297,3 +297,23 @@ def test_every_event_kind_is_in_the_contract():
             assert event.kind in allowed
             if event.kind.startswith("mouse") or event.kind == "scroll":
                 assert isinstance(event.x, int) and isinstance(event.y, int)
+
+
+# --------------------------------------------------------------------------- paste
+
+
+def test_paste_is_one_event_with_the_whole_text():
+    evs = events(r'paste "Name\tAge\nAda\t36"')
+    assert evs == [InputEvent("paste", text="Name\tAge\nAda\t36")]
+    long = "x" * 1200  # never split: half a block must not be pasted
+    assert events(f'paste "{long}"') == [InputEvent("paste", text=long)]
+
+
+def test_paste_into_an_element_clicks_it_first():
+    evs = events('paste #2 "a\tb"')
+    assert kinds(no_sleep(evs)) == ["mouse_move", "mouse_down", "mouse_up", "paste"]
+    assert (evs[0].x, evs[0].y) == FIELD_CENTRE and evs[-1].text == "a\tb"
+
+
+def test_type_keeps_tabs_and_newlines_for_the_backend_to_press():
+    assert events(r'type "a\tb\nc"') == [InputEvent("text", text="a\tb\nc")]

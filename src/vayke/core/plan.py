@@ -3,10 +3,14 @@
 Drive mode posts the events; Dry-run shows them. Both call ``plan_events``, so
 a preview is exactly what a live run would do. Every coordinate in the result
 is screen px.
+
+A ``paste`` line (``type`` with ``keys == PASTE_KEYS``) becomes one ``paste``
+event: the input backend puts the text on the clipboard, presses Ctrl+V and
+puts the previous clipboard text back afterwards.
 """
 from __future__ import annotations
 
-from .commands import MOUSE
+from .commands import MOUSE, is_paste
 from .types import INK_VERBS, TALK_VERBS, Command, CommandError, Element, ElementTable, Frame, InputEvent
 
 # Timings in milliseconds, tuned to look like a person without being slow.
@@ -134,7 +138,9 @@ def _scroll(point: Point, dx: int, dy: int, *, move: bool) -> list[InputEvent]:
     return events
 
 
-def _text(text: str) -> list[InputEvent]:
+def _text(text: str, paste: bool = False) -> list[InputEvent]:
+    if paste:
+        return [InputEvent("paste", text=text)]  # one piece: half a block must never be pasted
     return [InputEvent("text", text=text[i:i + TYPE_CHUNK]) for i in range(0, len(text), TYPE_CHUNK)]
 
 
@@ -184,9 +190,10 @@ def plan_events(
         point = target if target is not None else _pointer(cmd, cursor)
         return _scroll(point, cmd.dx, cmd.dy, move=target is not None)
     if v == "type":
+        paste = is_paste(cmd)
         if target is None:
-            return _text(cmd.text)
-        return _click(target, "left", 1, move=True) + [InputEvent("sleep", ms=FOCUS_SETTLE_MS)] + _text(cmd.text)
+            return _text(cmd.text, paste)
+        return _click(target, "left", 1, move=True) + [InputEvent("sleep", ms=FOCUS_SETTLE_MS)] + _text(cmd.text, paste)
     if v == "focus":
         if target is None:
             raise CommandError("focus needs #N (an element number)")

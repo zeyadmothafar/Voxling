@@ -141,7 +141,7 @@ def state_word(state: str) -> str:
 
 class RunRows(QStyledItemDelegate):
     """Paints one past request as a row on glass: the current one is a lens of
-    glass with a lapis mark, a hovered one brightens."""
+    glass with an orange mark, a hovered one brightens."""
 
     def __init__(self, window: "HistoryWindow"):
         super().__init__(window)

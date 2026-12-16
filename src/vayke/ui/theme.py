@@ -8,8 +8,15 @@ desktop, not a window. Every surface is ``vayke.ui.glass``: the desktop shows
 through, blurred and vivid, bent at a lens rim and lit from the top left.
 Shapes are capsules and soft squircles. Text sits directly on the glass, so
 the glass tints itself until body text holds 4.5:1 over whatever is behind.
-One accent, lapis blue. The aurora (blue, cyan, violet) lives only inside the
-orb, which is the one thing that moves on its own.
+One accent: Vayke orange, the orange of the logo (``BRAND``, #FE5014). Pure
+brand orange is a light colour (white on it is only 3.3:1), so it is used as
+it is only where it is a mark or a stroke, or under dark text; the accent
+fills that carry white words are deepened to a burnt orange, and accent text
+on light glass is a dark orange (see ``shell_glass``). The aurora (blue, cyan,
+violet) lives only inside the orb, which is the one thing that moves on its
+own: its colours carry what the conversation is doing, so the orb keeps them
+and the warm colours inside it stay reserved for amber (reconnecting, paused),
+red (error) and green (done).
 """
 from __future__ import annotations
 
@@ -38,6 +45,9 @@ class Palette:
     shadow: str  # rgba string for soft shadows
 
 
+# The orange of the logo (docs/assets/vayke-logo.png, sampled #FE4F14 to #FE5014).
+BRAND = "#FE5014"
+
 LIGHT = Palette(
     name="light",
     bg="#F7F7F5",
@@ -47,8 +57,8 @@ LIGHT = Palette(
     text="#15171A",
     text_muted="#5B616B",
     text_faint="#9AA0A8",
-    accent="#2F6BFF",
-    accent_hover="#2459DB",
+    accent="#C23F0C",  # the brand orange deepened: white on it 5.2:1; a focus ring 3.26:1 on the darkest light glass
+    accent_hover="#A3340A",
     accent_text="#FFFFFF",
     ok="#1F9D55",
     warn="#C98200",
@@ -65,8 +75,8 @@ DARK = Palette(
     text="#ECEEF2",
     text_muted="#A3A9B4",
     text_faint="#6B7280",
-    accent="#5B8CFF",
-    accent_hover="#7AA2FF",
+    accent=BRAND,  # the logo's own orange: near-black on it 5.8:1; a focus ring 4.28:1 on the lightest dark glass
+    accent_hover="#FF7038",
     accent_text="#0B0F1A",
     ok="#34C77B",
     warn="#F5A524",
@@ -85,7 +95,15 @@ STATE_COLORS: dict[str, str] = {
     "done": "#34C77B",
 }
 
-# The aurora: the living colour inside the orb. Nowhere else.
+# What Vayke draws on the screen (circle, arrow, highlight): the brand orange
+# over a dark under-stroke, with a pale core so it still reads over orange.
+INK_STROKE = BRAND
+INK_CORE = "#FFE1D2"
+
+# The aurora: the living colour inside the orb. Nowhere else. It stays blue,
+# cyan and violet while the accent is orange: the orb's colour says what the
+# conversation is doing, and an orange resting orb would read as amber
+# (reconnecting, paused) at a glance.
 AURORA: tuple[str, str, str] = ("#3D7BFF", "#38D6FF", "#8B6BFF")  # lapis, cyan, violet
 # What the orb is doing, as colour. Live states first, then the task states.
 ORB_COLORS: dict[str, tuple[str, str, str]] = {
