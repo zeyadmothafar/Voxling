@@ -99,7 +99,7 @@ def test_every_verb_parses():
         "release": "release a", "focus": "focus #1", "open": 'open "x"', "wait": "wait 1",
         "say": 'say "x"', "ask": 'ask "x"', "done": "done", "point": "point 1 2",
         "circle": "circle 1 2 3", "arrow": "arrow 1 2 3 4", "highlight": "highlight 1 2 3 4",
-        "clear": "clear",
+        "clear": "clear", "do": "do files.list {}",
     }
     assert set(samples) == VERBS
     for verb, line in samples.items():
@@ -745,3 +745,41 @@ def test_paste_errors_name_paste(line, words):
 def test_grammar_help_teaches_paste_and_tab_separated_blocks():
     assert 'paste "text"' in GRAMMAR_HELP and "\\t presses Tab" in GRAMMAR_HELP
     assert 'paste "Name\\tAge\\nAda\\t36' in GRAMMAR_HELP
+
+
+# --------------------------------------------------------------------------- do: background skills
+
+
+def test_do_lines_carry_a_skill_name_and_json_arguments():
+    from vayke.core.commands import skill_call, skill_command
+
+    cmd = parse_line('do files.write {"path": "Desktop\\\\a.txt", "text": "a # b", "rows": [[1, "x"]]}  # note')
+    assert cmd.verb == "do" and cmd.acts
+    assert skill_call(cmd) == ("files.write", {"path": "Desktop\\a.txt", "text": "a # b", "rows": [[1, "x"]]})
+    line = format_command(cmd)
+    assert line == 'do files.write {"path":"Desktop\\\\a.txt","text":"a # b","rows":[[1,"x"]]}'
+    assert parse_line(line).text == cmd.text  # the canonical text reads back unchanged
+    assert skill_call(parse_line("do system.battery")) == ("system.battery", {})
+    assert skill_call(parse_line("- `do media.pause {}`")) == ("media.pause", {})
+    assert skill_command("files.list", {"path": "é"}).text == 'files.list {"path":"é"}'
+    assert describe(parse_line("do nothing.known {}")) == "Use nothing.known"
+
+
+@pytest.mark.parametrize("line, message", [
+    ("do", "skill name"),
+    ("do Files.write {}", "skill name"),
+    ("do files {}", "skill name"),
+    ('do files.write "x"', "skill name"),
+    ('do files.write {"path": }', "not valid JSON"),
+    ('do files.write {"a": 1} extra', "after the JSON"),
+    ("do files.write [1, 2]", "skill name"),
+])
+def test_bad_do_lines_say_what_is_wrong(line, message):
+    with pytest.raises(CommandError, match=message):
+        parse_line(line)
+
+
+def test_do_is_in_the_grammar_help_and_prose_about_doing_is_noise():
+    assert 'do skill.name {"arg": "value"}' in GRAMMAR_HELP
+    assert is_noise("Do the following:") and is_noise("Here is what I will do:")
+    assert not is_noise("do files.list {}")

@@ -25,9 +25,14 @@ Representation notes for callers:
   whose backslashes all look like escapes (``"C:\\temp\\notes.txt"``) cannot be
   told from text with line breaks and is refused with a message asking for
   doubled backslashes.
+* ``do skill.name {"arg": "value"}`` runs a background skill. The command keeps
+  the skill name and its arguments as compact JSON in ``text``
+  (``"files.write {"path":"notes.txt"}"``); ``skill_call(cmd)`` gives them back
+  as ``(name, args)``. The JSON is read as JSON (no escapes of this grammar).
 """
 from __future__ import annotations
 
+import json
 import math
 import re
 from dataclasses import replace
@@ -47,6 +52,8 @@ MAX_WAIT_MS = 60_000
 MAX_CLICKS = 5
 MAX_SCROLL = 100  # wheel notches in one command, each axis
 MAX_COORD = 100_000
+MAX_SKILL_ARGS = 20_000  # characters of JSON arguments in one do line
+SKILL_NAME = re.compile(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*")
 DEFAULT_SCROLL = 3  # notches for "scroll down" with no amount
 GRID = 1000  # the "norm1000" coordinate space runs 0..GRID on both axes
 
@@ -72,6 +79,7 @@ done "one-sentence summary; ends the task"
 point X Y ["label"]     point #N ["label"]
 circle X Y R            arrow X1 Y1 X2 Y2
 highlight X Y W H       highlight #N        clear
+do skill.name {"arg": "value"}          (a background skill from the list of skills; JSON arguments)
 
 - Scroll amounts are wheel notches: DY > 0 scrolls down, DX > 0 scrolls right.
 - Keys: ctrl shift alt win, enter tab escape space backspace delete insert home end
@@ -553,13 +561,63 @@ def _parse_clear(verb: str, rest: str) -> Command:
     return Command(verb)
 
 
+def _skill_text(name: str, args: dict) -> str:
+    return name + " " + json.dumps(args, ensure_ascii=False, separators=(",", ":"))
+
+
+def _parse_do(verb: str, rest: str) -> Command:
+    usage = 'do needs a skill name and its arguments as JSON: do files.write {"path": "notes.txt", "text": "hi"}'
+    body = rest.strip()
+    m = SKILL_NAME.match(body)
+    if not m:
+        raise CommandError(usage)
+    name, tail = m.group(0), body[m.end():].strip()
+    if tail and not tail.startswith(("{", "#")):
+        raise CommandError(usage)
+    if len(tail) > MAX_SKILL_ARGS:
+        raise CommandError(f"do arguments are longer than {MAX_SKILL_ARGS} characters")
+    args: object = {}
+    if tail.startswith("{"):
+        try:
+            args, end = json.JSONDecoder().raw_decode(tail)
+        except ValueError as exc:
+            raise CommandError(f"do arguments are not valid JSON ({exc.msg}); write them as one JSON object") from None
+        after = tail[end:].strip()
+        if after and not after.startswith("#"):
+            raise CommandError("unexpected text after the JSON arguments of do")
+    if not isinstance(args, dict):
+        raise CommandError(usage)
+    return Command(verb, text=_skill_text(name, args))
+
+
+def skill_call(cmd: Command) -> tuple[str, dict]:
+    """``(skill name, arguments)`` of a ``do`` command. Raises ``CommandError``."""
+    if cmd.verb != "do":
+        raise CommandError("not a do command")
+    name, _, raw = cmd.text.partition(" ")
+    try:
+        args = json.loads(raw) if raw.strip() else {}
+    except ValueError:
+        raise CommandError("do arguments are not valid JSON") from None
+    if not SKILL_NAME.fullmatch(name) or not isinstance(args, dict):
+        raise CommandError("do needs a skill name and a JSON object")
+    return name, args
+
+
+def skill_command(name: str, args: dict) -> Command:
+    """The ``do`` command for a call (the inverse of ``skill_call``)."""
+    if not SKILL_NAME.fullmatch(name or "") or not isinstance(args, dict):
+        raise CommandError("do needs a skill name and a JSON object")
+    return Command("do", text=_skill_text(name, args))
+
+
 _PARSERS: dict[str, Callable[[str, str], Command]] = {
     "click": _parse_click, "double": _parse_click, "move": _parse_move, "drag": _parse_drag,
     "scroll": _parse_scroll, "type": _parse_type, "paste": _parse_type, "press": _parse_press,
     "hold": _parse_hold, "release": _parse_hold, "focus": _parse_focus, "wait": _parse_wait,
     "open": _parse_open, "say": _parse_talk, "ask": _parse_talk, "done": _parse_talk,
     "point": _parse_point, "circle": _parse_circle, "arrow": _parse_arrow,
-    "highlight": _parse_highlight, "clear": _parse_clear,
+    "highlight": _parse_highlight, "clear": _parse_clear, "do": _parse_do,
 }
 
 
@@ -615,6 +673,8 @@ def is_noise(line: str) -> bool:
         return True  # <commands>
     if s.endswith(":"):
         found = _verb_of(_clean(s))
+        if found is not None and found[0] == "do":
+            return SKILL_NAME.match(found[3]) is None  # "Do the following:" is prose
         return found is None or found[0] not in VERBS  # "Plan:", "Here is what I will do:"
     return False
 
@@ -657,6 +717,9 @@ def format_command(cmd: Command) -> str:
         parts = [v, target, f"{cmd.w} {cmd.h}" if cmd.n is None else ""]
     elif v == "clear":
         parts = [v]
+    elif v == "do":
+        name, args = skill_call(cmd)
+        parts = [v, _skill_text(name, args)]
     else:
         raise CommandError(f'unknown command "{v}"')
     return " ".join(p for p in parts if p)
@@ -739,6 +802,14 @@ def describe(cmd: Command, element: Element | None = None) -> str:
         return f"Highlight {where}" if named else "Highlight an area"
     if v == "clear":
         return "Clear the drawings"
+    if v == "do":
+        try:
+            name, args = skill_call(cmd)
+        except CommandError:
+            return "Use a skill"
+        from ..skills.runner import describe_call  # the skill's own words for the call
+
+        return describe_call(name, args)
     return v.capitalize()
 
 

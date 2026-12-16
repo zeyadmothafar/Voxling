@@ -9,7 +9,8 @@ Vayke typed recently; it never calls a model.
   or download-and-run command.
 * ``confirm`` (with a ``risk``): sending, deleting, paying, entering
   credentials, running a program file.
-* ``allow``: everything else.
+* ``allow``: everything else, and ``do`` (a background skill), which the
+  ``SkillRunner`` judges by the skill's own risk.
 
 With ``confirmations=False``, and in Dry-run mode (nothing is posted), a
 ``confirm`` becomes ``allow``; the verdict keeps its ``risk`` and ``reason``
@@ -337,6 +338,29 @@ def _opens_program_file(target: str) -> bool:
     return is_path and _RUNNABLE.search(t) is not None
 
 
+# Command shells and system tools: Vayke may open them only with the user's yes, whether by
+# name (open "cmd"), through the Run dialog, or by typing the name and pressing Enter.
+SHELLS_AND_SYSTEM_TOOLS = frozenset({
+    "cmd", "powershell", "powershell_ise", "pwsh", "wt", "windowsterminal", "wsl", "bash", "conhost",
+    "regedit", "regedt32", "gpedit", "secpol", "mmc", "taskschd", "services", "compmgmt", "diskmgmt",
+    "devmgmt", "eventvwr", "lusrmgr", "msconfig", "control", "rundll32", "mshta", "wscript", "cscript",
+})
+
+
+def _program_name(text: str) -> str:
+    """The program a command line or Run entry starts: "C:\\x\\PowerShell.exe -c ..." -> "powershell"."""
+    t = (text or "").strip().strip("\"'").lower()
+    first = t.split(" ", 1)[0] if t else ""
+    name = first.replace("/", "\\").rsplit("\\", 1)[-1]
+    for ext in (".exe", ".msc", ".cpl", ".com"):
+        name = name.removesuffix(ext)
+    return name
+
+
+def _starts_shell_or_tool(text: str) -> bool:
+    return _program_name(text) in SHELLS_AND_SYSTEM_TOOLS
+
+
 def _app(window: WindowInfo | None) -> str:
     if window is None:
         return ""
@@ -406,6 +430,10 @@ class SafetyGate:
                 recent_text: str) -> Verdict:
         if not cmd.acts:
             return _ALLOW
+        if cmd.verb == "do":
+            # A background skill: the SkillRunner applies the skill's own risk (deny, confirm, safe)
+            # and the mode (Practice describes, Show me how refuses), with its own confirmations.
+            return _ALLOW
         if mode not in MODES:
             return Verdict("deny", fmt('Vayke does not know the mode "{mode}", so it will not act.', mode=_short(str(mode), 20)),
                            "system")
@@ -465,6 +493,9 @@ class SafetyGate:
         refused = _text_verdict(target, "open")
         if refused is not None:
             return refused
+        if _starts_shell_or_tool(target):
+            return Verdict("confirm", fmt('"{name}" opens a command shell or a system tool, so Vayke asks first.',
+                                          name=_short(target)), "system")
         if _opens_program_file(target):
             return Verdict("confirm", fmt('"{name}" is a program or script file, and opening it runs it.', name=_short(target)),
                            "system")
@@ -475,6 +506,12 @@ class SafetyGate:
             return _ALLOW
         keys = frozenset(base_modifier(k) or k for k in cmd.keys)
         app = _app(window)
+        if keys == {"win", "r"}:
+            return Verdict("confirm", N_("Win+R opens the Run dialog, which can start any program, so Vayke asks first."),
+                           "system")
+        if keys == {"enter"} and _starts_shell_or_tool(_current_line(recent_text)):
+            return Verdict("confirm", N_("Pressing Enter would start a command shell or a system tool, so Vayke asks first."),
+                           "system")
         if "enter" in keys:
             refused = _text_verdict(_current_line(recent_text), "run")
             if refused is not None and refused.decision == "deny":

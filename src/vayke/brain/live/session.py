@@ -32,7 +32,7 @@ from ...core.text import N_, fmt, fmt_n
 from ...core.types import Frame, Provider, ProviderError, frame_diff
 from .base import LiveBackend, LiveEvent, LiveUsage, Microphone, Speaker
 from .prompt import system_instruction
-from .tools import TOOL_SPECS, LiveTools
+from .tools import LiveTools, tool_specs
 
 log = logging.getLogger("vayke.live")
 
@@ -63,6 +63,8 @@ class LiveDeps:
     make_provider: Callable[[str], Provider]  # for check/find, same factory BrainDeps uses
     fast_spec: Callable[[str], str]
     decider: Callable[[], Any] | None = None  # the decision model for check and the resolver, or None
+    secrets: Any = None  # SecretStore, handed to background skills
+    skills: Any = None  # the background skills to offer: None for every registered one; tests pass a dict
     echo: Any = None  # EchoGuard-like or None
     detector: Any = None  # SpeechDetector-like or None
     # Windows' change signals for settling after an action (vayke.win.events.ChangeWatcher). None:
@@ -169,7 +171,12 @@ class LiveSession:
         # before the user's first request and does not have to call look first.
         summary = asyncio.ensure_future(self.tools.summary_now()) if self.tools.summaries else None
         try:
-            await d.backend.connect(system_instruction(d.settings.mode, d.settings.language), TOOL_SPECS)
+            names = await asyncio.to_thread(self.tools.skill_names)  # the first call imports the skill modules
+            catalogue = self.tools.skill_catalogue() if names else ""
+            instruction = system_instruction(d.settings.mode, d.settings.language, catalogue)
+            if names:
+                log.info("live instruction: %d bytes, %d skills", len(instruction.encode("utf-8")), len(names))
+            await d.backend.connect(instruction, tool_specs(names))
         except BaseException as exc:
             if summary is not None:
                 summary.cancel()

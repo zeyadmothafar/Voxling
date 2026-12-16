@@ -34,6 +34,13 @@ shows you where to click.
 
 - **A companion on screen** shows what Vayke is looking at, what it is about to
   do, and what it says. It never takes focus and never blocks your clicks.
+- **Background skills.** 88 things Vayke does directly, with no window to
+  click through: create and fill Excel workbooks, write Word documents and
+  PowerPoint slides, prepare Outlook drafts (never sent), find, move, zip and
+  recycle files, change volume, brightness, Wi-Fi, Bluetooth and dark mode,
+  control media, arrange windows, open sites and searches, and run commands
+  without a window. Commands are shown to you first, and dangerous ones are
+  always refused. Turn skills off in Settings > Safety.
 - **Instant commands.** "Scroll down", "new tab", "press ctrl+s" run straight
   away without calling a model.
 - **Your choice of model.** Gemini (default), GPT, Claude, OpenRouter, Groq, a
@@ -304,6 +311,9 @@ Not yet verified:
 - Working in the background inside browsers, Electron apps and modern Windows apps.
 - Hold-to-talk recording and Windows spoken replies on real hardware.
 - The tray icon, its menu and its notifications on the real taskbar.
+- Background skills on a real PC: Excel, Word and PowerPoint windows opening in
+  front of you, and real changes to Wi-Fi, Bluetooth, volume and brightness.
+  They were tested with stand-ins, and Office invisibly.
 - Windows 11.
 - Apps running as administrator, games, and remote-desktop sessions.
 

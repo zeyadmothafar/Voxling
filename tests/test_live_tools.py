@@ -528,6 +528,7 @@ def test_moving_on_or_esc_twice_drops_a_waiting_step():
     async def main():
         h = await started()
         await raise_send(h, call_id="a1")
+        await say_line(h, "never mind, search instead")  # the user moves on in their own words
         out = await call_tool(h, "act", call_id="a2", lines=['click @"Search"'])
         assert out["ok"] is True and h.els.acts == [(1, "invoke", "")]
         cid = await raise_send(h, call_id="a3")
@@ -1018,3 +1019,248 @@ def test_choice_options_never_carry_a_password():
     assert winner is None and [e.n for e in near] == [1, 2]
     assert all("hunter2" not in option_text(e, frame) for e in near)
     assert "(password field)" in option_text(near[0], frame)
+
+
+def test_a_new_act_does_not_throw_away_a_question_the_user_has_not_answered():
+    """Gemini acted again 4 s after Vayke asked for the mouse; the user's Allow was lost as 'Cancelled'."""
+    async def main():
+        h = await started()
+        out = await call_tool(h, "act", call_id="a1", lines=["press ctrl+t"])
+        assert "needs_confirmation" in out
+        out = await call_tool(h, "act", call_id="a2", lines=["press ctrl+w"])
+        assert out.get("waiting") and "Still waiting" in out["error"]
+        assert h.session.tools.pending is not None and not h.session.tools.pending.decision.done(), "still open"
+        await say_line(h, "sure")  # the user answers: the waiting step runs
+        await until(lambda: any(e.kind == "key_down" for e in h.inp.events))
+        await h.session.stop()
+
+    run(main())
+
+
+def test_a_new_act_after_the_user_spoke_moves_on():
+    async def main():
+        h = await started()
+        out = await call_tool(h, "act", call_id="a1", lines=["press ctrl+t"])
+        assert "needs_confirmation" in out
+        await say_line(h, "actually open notepad instead")
+        out = await call_tool(h, "act", call_id="a2", lines=['open "notepad"'])
+        assert not out.get("waiting")
+        await h.session.stop()
+
+    run(main())
+
+
+# --------------------------------------------------------------------------- background skills
+
+
+async def call_skill(h, call_id="t1", **args):
+    """A ``skill`` tool call (``call_tool`` takes the tool's name as ``name``, which the skill tool also uses)."""
+    h.backend.push(LiveEvent("tool_call", call_id=call_id, name="skill", args=args))
+    await until(lambda: h.backend.result(call_id) is not None)
+    return h.backend.result(call_id)
+
+
+def skilled(**kw):
+    from tests.test_skills_runner import Calls, make_registry
+
+    calls = Calls()
+    return calls, started(skills=make_registry(calls), **kw)
+
+
+def test_the_skill_tool_and_its_catalogue_are_offered_only_when_there_are_skills():
+    async def main():
+        calls, h = skilled()
+        h = await h
+        spec = {t.name: t for t in h.backend.tools}["skill"]
+        props = spec.parameters["properties"]
+        assert "files.echo" in props["name"]["enum"] and props["args"]["type"] == "string"
+        assert spec.blocking is True and spec.parameters["required"] == ["name"]
+        text = h.backend.system
+        assert "Background skills" in text and "files.remove(path): Move a file to the Recycle Bin." in text
+        assert "Never use the Run dialog, Command Prompt or PowerShell windows" in text and "command skill" in text
+        assert text.index("Background skills") < text.index("Mode: In the background")
+        await h.session.stop()
+        for kw in ({}, {"skills_enabled": False}):
+            h = await (skilled(**kw)[1] if kw else started())
+            assert "skill" not in {t.name for t in h.backend.tools} and "Background skills" not in h.backend.system
+            await h.session.stop()
+
+    run(main())
+
+
+def test_a_safe_skill_runs_at_once_with_args_as_text_or_object():
+    async def main():
+        calls, h = skilled()
+        h = await h
+        out = await call_skill(h, name="files.echo", args='{"text": "hi"}')
+        assert out == {"ok": True, "summary": "Echoed 2 characters.", "data": {"n": 0}, "skill": "files.echo",
+                       "risk": "safe", "status": "done"}
+        out = await call_skill(h, call_id="t2", name="files.echo", args={"text": "abc", "n": 2})
+        assert out["ok"] is True and calls.ran == [{"text": "hi"}, {"text": "abc", "n": 2}]
+        out = await call_skill(h, call_id="t3", name="files.echo", args='{"text": 1}')
+        assert out["ok"] is False and out["status"] == "invalid" and len(calls.ran) == 2
+        out = await call_skill(h, call_id="t4", args="{}")
+        assert "name must be" in out["error"]
+        assert h.ev.confirms == [] and h.inp.events == []
+        await h.session.stop()
+
+    run(main())
+
+
+async def raise_remove(h, call_id="s1"):
+    out = await call_skill(h, call_id, name="files.remove", args='{"path": "Desktop\\\\old.txt"}')
+    nc = out["needs_confirmation"]
+    assert out["ok"] is False and out["skill"] == "files.remove"
+    assert nc["what"] == "Move a file to the Recycle Bin" and nc["why"] == "This deletes a file."
+    assert h.ev.confirms[-1]["kind"] == "delete" and h.ev.confirms[-1]["title"] == "Move a file to the Recycle Bin"
+    return nc["id"]
+
+
+def test_a_skill_that_wants_a_yes_runs_after_a_spoken_yes_heard_after_asking():
+    async def main():
+        calls, h = skilled()
+        h = await h
+        await say_line(h, "yes")  # a yes before the question does not count
+        cid = await raise_remove(h)
+        assert calls.ran == []
+        out = await call_tool(h, "confirm", call_id="k1", id=cid, approved=True)
+        assert out == {"ok": False, "error": "I did not hear the user say yes. Ask them."} and calls.ran == []
+        await say_line(h, "yes, go ahead")
+        out = await call_tool(h, "confirm", call_id="k2", id=cid, approved=True)
+        assert out["ok"] is True and out["summary"] == "Moved it to the Recycle Bin."
+        assert calls.ran == [{"path": "Desktop\\old.txt"}] and h.ev.pill_cancelled == 1
+        await h.session.stop()
+
+    run(main())
+
+
+def test_a_click_on_the_pill_runs_a_waiting_skill_and_the_model_is_told():
+    async def main():
+        calls, h = skilled()
+        h = await h
+        await raise_remove(h)
+        h.ev.click(True)
+        await until(lambda: calls.ran == [{"path": "Desktop\\old.txt"}])
+        await until(lambda: any("said yes on the screen" in t and "Moved it to the Recycle Bin" in t
+                                for t in h.backend.texts))
+        await h.session.stop()
+
+    run(main())
+
+
+def test_a_skill_the_user_refuses_never_runs():
+    async def main():
+        calls, h = skilled()
+        h = await h
+        cid = await raise_remove(h)
+        await say_line(h, "no, keep it")
+        await until(lambda: any("Not done" in t and "said no" in t for t in h.backend.texts))
+        out = await call_tool(h, "confirm", call_id="k", id=cid, approved=True)
+        assert out["ok"] is False and calls.ran == []
+        cid = await raise_remove(h, call_id="s2")
+        out = await call_tool(h, "confirm", call_id="k2", id=cid, approved=False)  # the model passes on a no
+        assert out == {"ok": False, "skill": "files.remove", "error": "Not done, because the user did not agree."}
+        assert calls.ran == []
+        await h.session.stop()
+
+    run(main())
+
+
+def test_a_denied_skill_is_refused_without_asking():
+    async def main():
+        calls, h = skilled()
+        h = await h
+        out = await call_skill(h, name="system.format")
+        assert out["ok"] is False and out["status"] == "denied" and out["error"] == "Vayke never formats a drive."
+        assert h.ev.confirms == [] and h.session.tools.pending is None and calls.ran == []
+        await h.session.stop()
+
+    run(main())
+
+
+def test_a_new_call_while_a_skill_question_is_open_waits_until_the_user_speaks():
+    async def main():
+        calls, h = skilled()
+        h = await h
+        await raise_remove(h)
+        out = await call_skill(h, call_id="s2", name="files.echo", args='{"text": "x"}')
+        assert out.get("waiting") and "Still waiting" in out["error"] and out["skill"] == "files.echo"
+        out = await call_tool(h, "act", call_id="a1", lines=['click @"Search"'])
+        assert out.get("waiting") and h.els.acts == []
+        assert not h.session.tools.pending.decision.done() and calls.ran == []
+        await say_line(h, "sure")
+        await until(lambda: calls.ran == [{"path": "Desktop\\old.txt"}])
+        out = await call_skill(h, call_id="s3", name="files.echo", args='{"text": "x"}')
+        assert out["ok"] is True
+        await h.session.stop()
+
+    run(main())
+
+
+def test_moving_on_esc_twice_or_no_answer_drops_a_waiting_skill():
+    async def main():
+        calls, h = skilled(confirm_timeout_s=30)
+        h = await h
+        await raise_remove(h, call_id="s1")
+        await say_line(h, "actually, echo something instead")
+        out = await call_skill(h, call_id="s2", name="files.echo", args='{"text": "x"}')
+        assert out["ok"] is True and calls.ran == [{"text": "x"}]
+        cid = await raise_remove(h, call_id="s3")
+        h.session.stop_actions()
+        await until(lambda: h.session.tools.pending is None)
+        out = await call_tool(h, "confirm", call_id="k", id=cid, approved=True)
+        assert out["ok"] is False and calls.ran == [{"text": "x"}]
+        await h.session.stop()
+
+        calls, h = skilled(confirm_timeout_s=0.05)
+        h = await h
+        await raise_remove(h)
+        await until(lambda: any("nobody answered" in t for t in h.backend.texts))
+        assert calls.ran == [] and h.session.tools.pending is None
+        await h.session.stop()
+
+    run(main())
+
+
+def test_skills_follow_practice_and_show_me_how():
+    async def main():
+        calls, h = skilled(mode="dry-run")
+        h = await h
+        out = await call_skill(h, name="files.remove", args='{"path": "a"}')
+        assert out["ok"] is True and out["status"] == "practice" and h.ev.confirms == []
+        await h.session.stop()
+        calls2, h = skilled(mode="guide")
+        h = await h
+        out = await call_skill(h, name="files.echo", args='{"text": "x"}')
+        assert out["ok"] is False and "Show me how" in out["summary"]
+        assert calls.ran == [] and calls2.ran == []
+        await h.session.stop()
+
+    run(main())
+
+
+def test_a_do_line_in_act_runs_the_skill_through_the_same_runner():
+    async def main():
+        calls, h = skilled()
+        h = await h
+        out = await call_tool(h, "act", lines=['do files.echo {"text": "z"}'])
+        assert out["ok"] is True and calls.ran == [{"text": "z"}]
+        await h.session.stop()
+
+    run(main())
+
+
+def test_a_skill_call_logs_its_name_but_never_its_arguments(caplog):
+    async def main():
+        calls, h = skilled()
+        h = await h
+        await call_skill(h, name="files.echo", args='{"text": "private words"}')
+        await h.session.stop()
+
+    import logging
+
+    with caplog.at_level(logging.INFO):
+        run(main())
+    tool_lines = [r.getMessage() for r in caplog.records if r.name == "vayke.live.tools"]
+    assert any(line.startswith("live tool skill: files.echo, ") and line.endswith("ok") for line in tool_lines)
+    assert "private words" not in caplog.text and "Echoed" not in caplog.text

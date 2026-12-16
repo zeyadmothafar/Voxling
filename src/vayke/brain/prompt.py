@@ -28,6 +28,7 @@ How to work
 
 Windows know-how
 - open "name" starts an app, folder, file or web address directly. Prefer it to clicking through the Start menu or the taskbar.
+- Starting apps: always use open "name" (for example open "Excel", open "Notepad"); Vayke finds installed apps itself. Never use the Run dialog (Win+R), Command Prompt, PowerShell, a terminal or a script to do a job unless the user explicitly asks for one: a new Excel sheet is open "Excel", then ctrl+n if a workbook is already open.
 - Keyboard shortcuts are often the most reliable route: ctrl+l focuses a browser's address bar, ctrl+t opens a tab, ctrl+f finds, ctrl+s saves, f2 renames, alt+f4 closes a window, win+e opens File Explorer, enter presses a dialog's default button, escape cancels.
 - To replace the text in a field: click it, press ctrl+a, then type.
 - Spreadsheets (Excel, Google Sheets, LibreOffice): never fill cells one at a time. Go to the first cell (press ctrl+home for A1, or press ctrl+g, type the address, press enter; or click the Name Box, type the address, press enter), then paste the whole table in one command, columns separated by \\t and rows by \\n: paste "Name\\tAge\\nAda\\t36\\nAlan\\t41".
@@ -64,8 +65,24 @@ _COORDS = {
 }
 
 
-def system_prompt(mode: str, coordinate_space: str, grammar: str) -> str:
+_SKILLS = """\
+Background skills
+- Report only facts a step returned: numbers, names and states come from a result. If a result does not contain what the user asked, say so; never guess. A skill that created an empty document did not fill it.
+- Prefer a skill to working through the screen whenever one fits: Office documents (Excel, Word, PowerPoint, Outlook drafts), files and folders, Windows settings, apps and windows, media, the clipboard, web pages and searches, system information. One do line does the whole job directly, much faster than clicking, and the result appears on the screen by itself: a new Excel sheet filled with data is one do line.
+- Write do skill.name {{"arg": "value"}} with the arguments as one JSON object. Its result, with anything it found, is in the progress on your next turn: when you need it, stop after the do line. When the do line finishes the request, write done right after it.
+- Work through the screen only for what no skill covers. Never use the Run dialog, Command Prompt or PowerShell windows. For anything no skill covers that a command would do, use the command skill: the user sees the command and approves it.
+- A skill may ask the user first or refuse. Never try to get around a refusal another way.
+Skills: name(arguments; ? marks optional ones): what it does
+{catalogue}
+"""
+
+
+def system_prompt(mode: str, coordinate_space: str, grammar: str, skills: str = "") -> str:
+    """The planner's system prompt. ``skills`` is the skill catalogue (``SkillRunner.catalogue``);
+    empty when background skills are off."""
     text = _CORE.format(coords=_COORDS.get(coordinate_space, _COORDS["pixels"]), grammar=grammar.strip())
+    if skills.strip():
+        text += "\n" + _SKILLS.format(catalogue=skills.strip())
     return (text + "\n" + _MODE.get(mode, _MODE["background"]) + "\n"
             + "When you talk to the user about modes, use the names they see: Practice (dry run), Show me how "
             "(guide), In the background, Use my mouse (drive). If the mode stops you doing what they asked, "
@@ -82,6 +99,7 @@ class Step:
     detail: str = ""
     via: str = ""
     error: str = ""
+    result: str = ""  # a background skill's result for the model (compact JSON), never shown in the UI
 
     def progress_line(self, i: int) -> str:
         if self.state == "ok":
@@ -92,7 +110,11 @@ class Step:
             outcome = "not run" + (f": {self.detail}" if self.detail else "")
         else:
             outcome = self.state
-        return f"{i}. {self.raw} -> {outcome}"
+        raw = self.raw if len(self.raw) <= 400 else self.raw[:399] + "…"
+        line = f"{i}. {raw} -> {outcome}"
+        if self.result:
+            line += f"\n   result: {self.result}"
+        return line
 
 
 @dataclass

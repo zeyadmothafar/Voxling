@@ -219,9 +219,10 @@ class ElementTable:
 # --------------------------------------------------------------------------- commands
 
 
-# Verbs that change the computer.
+# Verbs that change the computer. "do" runs a background skill (vayke.skills) through the SkillRunner,
+# which applies the skill's own risk; it never touches the pointer or the keyboard.
 ACTING_VERBS: frozenset[str] = frozenset(
-    {"move", "click", "double", "drag", "scroll", "type", "press", "hold", "release", "focus", "open"}
+    {"move", "click", "double", "drag", "scroll", "type", "press", "hold", "release", "focus", "open", "do"}
 )
 # Verbs that only draw on Vayke's overlay (the only ones allowed in guide mode).
 INK_VERBS: frozenset[str] = frozenset({"point", "circle", "arrow", "highlight", "clear"})

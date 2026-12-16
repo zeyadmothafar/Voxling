@@ -31,8 +31,20 @@ def typed(text: str, **kw) -> Verdict:
 # --------------------------------------------------------------------------- modes and windows
 
 
+SKILL_LINE = 'do files.delete {"path": "Desktop\\\\old.txt"}'
+
+
 def test_the_acting_lines_cover_every_acting_verb():
-    assert {parse_line(line).verb for line in ACTING_LINES} == ACTING_VERBS
+    assert {parse_line(line).verb for line in ACTING_LINES + [SKILL_LINE]} == ACTING_VERBS
+
+
+@pytest.mark.parametrize("mode", list(MODES) + ["turbo"])
+def test_do_goes_through_to_the_skill_runner_in_every_mode(mode):
+    """The gate lets a background skill through; the SkillRunner applies the mode and the skill's own risk."""
+    for window in (None, NOTEPAD, WindowInfo(hwnd=9, app="regedit", elevated=True),
+                   WindowInfo(hwnd=8, app="vayke", own=True)):
+        assert check(SKILL_LINE, mode=mode, window=window) == Verdict("allow", "", "")
+    assert SafetyGate(confirmations=False).check(parse_line(SKILL_LINE), mode=mode).decision == "allow"
 
 
 @pytest.mark.parametrize("line", ACTING_LINES)
@@ -453,7 +465,7 @@ def test_alt_s_asks_in_mail_apps():
 
 
 @pytest.mark.parametrize("line", ["press alt+f4", "press win+l", "press win+d", "press ctrl+w", "press ctrl+s",
-                                  "press ctrl+a", "press f5", "press escape", "press win+r", "hold mouse",
+                                  "press ctrl+a", "press f5", "press escape", "hold mouse",
                                   "release mouse", "hold ctrl", "release ctrl", "press ctrl+c", "press ctrl+v"])
 def test_everyday_keys_are_allowed(line):
     assert check(line, window=NOTEPAD) == Verdict("allow", "", "")
@@ -548,3 +560,18 @@ def test_the_gate_is_stateless():
     first = check("click #1", element=el("Send"))
     check('type "format c:"')
     assert check("click #1", element=el("Send")) == first
+
+
+@pytest.mark.parametrize("line, recent", [
+    ("press win+r", ""), ('open "cmd"', ""), ('open "PowerShell"', ""), ('open "C:\\\\Windows\\\\System32\\\\cmd.exe"', ""),
+    ('open "gpedit.msc"', ""), ('open "regedit"', ""), ('open "wt"', ""), ("press enter", "powershell"),
+    ("press enter", "cmd /c del x"),
+])
+def test_the_run_dialog_shells_and_system_tools_need_a_yes(line, recent):
+    verdict = check(line, mode="drive", recent_text=recent)
+    assert verdict.decision in ("confirm", "deny") and verdict.decision != "allow"
+
+
+@pytest.mark.parametrize("line, recent", [('open "Excel"', ""), ('open "notepad"', ""), ("press enter", "hello")])
+def test_ordinary_apps_and_enter_are_not_held_up(line, recent):
+    assert check(line, mode="drive", recent_text=recent).decision == "allow"

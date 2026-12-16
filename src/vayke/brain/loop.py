@@ -12,6 +12,11 @@ Why it is shaped this way
   fired at old coordinates or into a window that is not there yet.
 - ``done`` is checked against a fresh screenshot before it is believed. When the
   check disagrees a second time, the task ends as not finished, never as success.
+  A job done only through background skills (``do`` lines) is not checked against
+  the screen: the skill's own result says what happened, and the screen may not show it.
+- A ``do`` line runs a background skill (``vayke.skills``) through the executor's
+  ``SkillRunner``; its result (summary and small data) goes into the next turn's
+  progress lines so the planner can use what it found.
 
 Where the time goes, and what keeps it short
 - The planner model's reply is most of a turn. ``settings.planner_speed`` picks
@@ -61,7 +66,7 @@ MAX_CHECKS = 2  # a done the screen check disputes twice is reported as not fini
 STALE_DIFF = 2.5  # thumbnail mean-abs-diff above which "the screen changed"
 STILL_DIFF = 0.4  # below this two samples count as the same still screen
 SLOW_TURN_S = 8.0  # a planner turn slower than this is marked slow in its log line
-SCREEN_CHANGERS = frozenset({"click", "double", "drag", "open", "press"})
+SCREEN_CHANGERS = frozenset({"click", "double", "drag", "open", "press", "do"})  # do: a skill may open a window
 OPEN_WAIT_S = 2.5  # how long `open` may take to show its window
 OPENER_WAIT_S = 0.5  # how long a click or key that may open a menu or dialog may take to show it
 # Steps that can fail because of what the model wrote: on the fast model, the main model takes over.
@@ -98,6 +103,10 @@ class BrainDeps:
     # The decision model for quick yes/no checks (vayke.brain.decide.decision_backend), or None when
     # the fast chat model answers them. Called once per check; may return None.
     decider: Callable[[], Any] | None = None
+    secrets: Any = None  # SecretStore, handed to background skills (vayke.skills)
+    # The background skills to offer: None for every registered one (vayke.skills.load_all); tests
+    # pass a dict of their own.
+    skills: Any = None
 
 
 @dataclass
@@ -184,9 +193,12 @@ def _opens_something(cmd: Command, element: Element | None) -> float:
 
 class Brain:
     def __init__(self, deps: BrainDeps):
+        from ..skills.runner import SkillRunner
+
         self.d = deps
         self._stop = asyncio.Event()
         self._task_seq = 0
+        self.skills = SkillRunner(deps.settings, deps.secrets, deps.events, deps.gate, registry=deps.skills)
 
     # ------------------------------------------------------------------ control
 
@@ -231,7 +243,10 @@ class Brain:
             monitor=self.d.monitor,
             gate=self.d.gate,
             events=self.d.events,
+            skills=self.skills,
         )
+        self.skills.gate = self.d.gate  # the controller rebuilds the gate when settings change
+        self.skills.settings = s
         ctx = TurnContext(mode=mode, should_stop=self._stop.is_set)
         self._ctx = ctx
 
@@ -303,7 +318,7 @@ class Brain:
     # ------------------------------------------------------------------ instant commands
 
     async def _run_instant(self, lines, ctx, steps, executor, publish, runlog) -> Outcome:
-        from ..core.commands import describe, parse_line
+        from ..core.commands import parse_line
 
         ctx.user_directed = True
         self.d.events.state("working", "")
@@ -319,7 +334,7 @@ class Brain:
                 cmd = parse_line(line)
             except CommandError as exc:
                 return Outcome("failed", str(exc))
-            step = Step(text=describe(cmd, None), raw=line, state="running")
+            step = Step(text=self._describe(cmd, None), raw=line, state="running")
             steps.append(step)
             publish()
             res = await executor.run(cmd, ctx)
@@ -417,6 +432,7 @@ class Brain:
         notes: list[str] = []
         t0 = time.monotonic()
         max_turns = min(s.max_turns, 4) if mode == "dry-run" else s.max_turns
+        skills = self._skill_catalogue()
         turn_i = 0
         empty_turns = 0
         repeats = 0
@@ -469,7 +485,8 @@ class Brain:
                 while True:
                     provider = planner.provider
                     system = ChatMessage(role="system",
-                                         text=system_prompt(mode, provider.coordinate_space, GRAMMAR_HELP))
+                                         text=system_prompt(mode, provider.coordinate_space, GRAMMAR_HELP,
+                                                            skills=skills))
                     turn = Turn(
                         request=request, frame=frame, table=table, window=window, steps=steps,
                         notes=turn_notes, earlier=earlier, coordinate_space=provider.coordinate_space,
@@ -577,9 +594,29 @@ class Brain:
             except Exception:
                 pass
 
+    def _describe(self, cmd: Command, element: Element | None) -> str:
+        """Step text: a ``do`` line in its skill's own words, anything else as ``commands.describe`` says."""
+        from ..core.commands import describe, skill_call
+
+        if cmd.verb == "do":
+            try:
+                name, args = skill_call(cmd)
+                return self.skills.describe(name, args)
+            except Exception:
+                pass
+        return describe(cmd, element)
+
+    def _skill_catalogue(self) -> str:
+        """The background skills for the planner prompt ("" when they are off or none loaded)."""
+        try:
+            return self.skills.catalogue()
+        except Exception as exc:
+            log.warning("the skill catalogue could not be built: %s", type(exc).__name__)
+            return ""
+
     async def _run_turn(self, provider, messages, ctx, steps, executor, publish, runlog,
                         effort: str | None = None) -> _TurnResult:
-        from ..core.commands import LineBuffer, describe, format_command, is_noise, parse_line, to_frame_px
+        from ..core.commands import LineBuffer, format_command, is_noise, parse_line, to_frame_px
 
         s = self.d.settings
         ev = self.d.events
@@ -640,11 +677,12 @@ class Brain:
                 raw = 'type "(hidden)"' if cmd.n is None else f'type #{cmd.n} "(hidden)"'
                 text = N_("Type into the password field")  # tr: a step in the panel's list of what Vayke did
             else:
-                raw, text = format_command(cmd), describe(cmd, element)
+                raw, text = format_command(cmd), self._describe(cmd, element)
             step = Step(text=text, raw=raw, state="running")
 
             live = ctx.mode in ("background", "drive")
-            if cmd.acts and live and wait_for > 0:
+            skill = cmd.verb == "do"  # a background skill does not depend on what the screen shows
+            if cmd.acts and live and wait_for > 0 and not skill:
                 # The last step may have opened a window, menu or dialog that the model has not seen:
                 # wait a moment for it, and if it came, plan the rest from a new screenshot.
                 if await self._changed_since(before_opener or frame, ctx.window, wait_for):
@@ -657,7 +695,7 @@ class Brain:
                 if frame_diff(frame, fresh) > STALE_DIFF:
                     return skip(step)
 
-            opens = _opens_something(cmd, element) if cmd.acts and live else 0.0
+            opens = _opens_something(cmd, element) if cmd.acts and live and not skill else 0.0
             if opens:
                 try:  # what it may open is told apart from what earlier steps of this reply changed
                     before_opener = await asyncio.to_thread(self._grab_small, frame)
@@ -668,7 +706,13 @@ class Brain:
             if cmd.acts:
                 ev.state("working", step.text)
             ran_at = time.perf_counter()
+            ctx.skill_out = None
             res = await executor.run(cmd, ctx)
+            if skill and ctx.skill_out is not None:
+                from ..skills.runner import short_result
+
+                step.result = short_result(ctx.skill_out)  # what the skill found, for the next turn
+                ctx.skill_out = None
             if ts is not None:
                 ts.exec_s += time.perf_counter() - ran_at
                 if res.ok:
@@ -695,7 +739,7 @@ class Brain:
             ran += 1
             if cmd.verb in SCREEN_CHANGERS:
                 screen_may_have_changed = True
-            if cmd.acts and live:
+            if cmd.acts and live and not skill:
                 wait_for = opens
                 await asyncio.sleep(0.06)  # let the app take the input before the next line
             if ran >= MAX_COMMANDS_PER_TURN:
