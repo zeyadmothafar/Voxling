@@ -1,0 +1,60 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vayke"
+version = "0.1.0"
+description = "Vayke: an open-source voice and screen agent for Windows 10 and 11. Say it, and it is done."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.11"
+authors = [{ name = "Vayke contributors" }]
+classifiers = [
+  "Operating System :: Microsoft :: Windows :: Windows 10",
+  "Operating System :: Microsoft :: Windows :: Windows 11",
+  "Programming Language :: Python :: 3",
+]
+dependencies = [
+  "PySide6-Essentials>=6.7",
+  "anthropic>=2.0",
+  "httpx>=0.27",
+  "websockets>=15",  # the live conversation
+  "mss>=9.0",
+  "pillow>=10.0",
+  "comtypes>=1.4",
+  "sounddevice>=0.4.6",
+  "numpy>=1.26",
+  # Windows voices for spoken replies
+  "winrt-runtime>=3.0",
+  "winrt-Windows.Media.SpeechSynthesis>=3.0",
+  "winrt-Windows.Storage.Streams>=3.0",
+  "winrt-Windows.Foundation>=3.0",
+  "winrt-Windows.Foundation.Collections>=3.0",
+]
+
+[project.optional-dependencies]
+# Speech-to-text on your own machine (no key, nothing leaves the PC).
+local-voice = ["faster-whisper>=1.0"]
+dev = ["pytest>=8.0"]
+
+[project.urls]
+Homepage = "https://github.com/zeyadmothafar/Vayke"
+Issues = "https://github.com/zeyadmothafar/Vayke/issues"
+
+[project.scripts]
+vayke = "vayke.__main__:main"
+
+[project.gui-scripts]
+vaykew = "vayke.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+vayke = ["ui/assets/*", "ui/locales/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

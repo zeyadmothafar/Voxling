@@ -1,0 +1,270 @@
+"""What is behind each glass element of the overlay, kept fresh by one worker.
+
+The overlay windows cover whole displays, so one backdrop per window would
+capture the whole screen many times a second. Instead each glass element
+(the orb, a caption, the label, the say card, the pill) registers a small
+*region*: its own rectangle in physical px plus a margin, and how often it
+may be refreshed. One worker thread with one screen grabber visits the
+regions that are due, and only when what it sees has changed does it build a
+new ``Material`` and report it (``changed(name)``, delivered on the UI thread).
+
+The windows must be hidden from capture (they are: ``WDA_EXCLUDEFROMCAPTURE``),
+so a capture shows what is behind them. When that is not possible, or glass
+is switched off, the hub is disabled: regions are still tracked (so the
+overlay's bookkeeping is the same) but nothing is captured and every element
+paints frosted glass.
+
+For review stills and tests a ``source(box) -> PIL.Image`` can stand in for
+the screen, and ``pump()`` does the work on the calling thread.
+"""
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from dataclasses import dataclass
+from typing import Callable
+
+from PySide6.QtCore import QObject, Signal
+
+from .overlay_geometry import Box
+from .overlay_glass import Material, make_material, signature
+
+log = logging.getLogger("vayke.overlay")
+
+IntBox = tuple[int, int, int, int]
+Source = Callable[[IntBox], object]  # (x, y, w, h) physical px -> PIL image or None
+
+KEEP_AREA_RATIO = 2.6  # a region this much larger than needed is shrunk to fit again
+
+
+@dataclass
+class Region:
+    name: str
+    box: IntBox  # physical px
+    dpr: float
+    interval_ms: float
+    level: str
+    due: float = 0.0  # monotonic seconds
+    sig: bytes = b""
+    version: int = 0
+
+
+def region_box(need: Box, margin_px: float) -> IntBox:
+    x0 = int(need[0] - margin_px)
+    y0 = int(need[1] - margin_px)
+    x1 = int(need[0] + need[2] + margin_px + 0.999)
+    y1 = int(need[1] + need[3] + margin_px + 0.999)
+    return (x0, y0, max(1, x1 - x0), max(1, y1 - y0))
+
+
+def _inside(inner: Box, outer: IntBox, slack: float = 1.0) -> bool:
+    return (
+        inner[0] >= outer[0] + slack and inner[1] >= outer[1] + slack
+        and inner[0] + inner[2] <= outer[0] + outer[2] - slack and inner[1] + inner[3] <= outer[1] + outer[3] - slack
+    )
+
+
+class CaptureHub(QObject):
+    """Regions of the screen under glass elements, and their materials."""
+
+    changed = Signal(str)  # a region's material is new
+
+    def __init__(self, parent: QObject | None = None, *, source: Source | None = None, threaded: bool = True) -> None:
+        super().__init__(parent)
+        self._source = source
+        self._threaded = threaded and source is None
+        self._regions: dict[str, Region] = {}
+        self._materials: dict[str, Material] = {}
+        self._lock = threading.Lock()
+        self._wake = threading.Event()
+        self._stop = False
+        self._thread: threading.Thread | None = None
+        self._enabled = False
+        self._clock = time.monotonic
+        # Measurements (read them for the review numbers).
+        self.grabs = 0
+        self.renders = 0
+        self.busy_s = 0.0  # thread CPU time spent capturing and rendering
+        self.compare_s = 0.0  # time spent deciding nothing changed
+        self.render_s = 0.0  # time spent making new glass
+
+    # ----- switches -----------------------------------------------------------
+
+    @property
+    def enabled(self) -> bool:
+        return self._enabled
+
+    def set_enabled(self, on: bool) -> None:
+        """Capture (True) or paint everything frosted (False)."""
+        on = bool(on)
+        if on == self._enabled:
+            return
+        self._enabled = on
+        if on:
+            if self._threaded:
+                self._start_thread()
+            with self._lock:
+                for r in self._regions.values():
+                    r.due = 0.0
+                    r.sig = b""
+            self._wake.set()
+        else:
+            self._stop_thread()
+            with self._lock:
+                names = list(self._materials)
+                self._materials.clear()
+            for name in names:
+                self.changed.emit(name)
+
+    def close(self) -> None:
+        self._stop_thread()
+        with self._lock:
+            self._regions.clear()
+            self._materials.clear()
+
+    # ----- regions ------------------------------------------------------------
+
+    @property
+    def regions(self) -> dict[str, Region]:
+        with self._lock:
+            return dict(self._regions)
+
+    def material(self, name: str) -> Material | None:
+        with self._lock:
+            return self._materials.get(name)
+
+    def set_region(self, name: str, need: Box, dpr: float, interval_ms: float, level: str, margin: float = 16.0) -> None:
+        """``need`` is the element's box in physical px; ``margin`` is in DIPs."""
+        with self._lock:
+            r = self._regions.get(name)
+            if r is not None and r.dpr == dpr and r.level == level and _inside(need, r.box):
+                want = region_box(need, margin * dpr)
+                if r.box[2] * r.box[3] <= KEEP_AREA_RATIO * want[2] * want[3]:
+                    if r.interval_ms != interval_ms:
+                        # Faster now: be due no later than the new interval allows.
+                        r.due = min(r.due, self._clock() + interval_ms / 1000.0)
+                        r.interval_ms = interval_ms
+                        self._wake.set()
+                    return
+            box = region_box(need, margin * dpr)
+            if r is None:
+                self._regions[name] = Region(name, box, dpr, interval_ms, level)
+            else:
+                # Moved or resized: new glass is needed, but no sooner than the
+                # region's rate allows (a flying orb moves its region every frame).
+                r.box, r.dpr, r.level, r.sig = box, dpr, level, b""
+                if interval_ms < r.interval_ms:
+                    r.due = min(r.due, self._clock() + interval_ms / 1000.0)
+                r.interval_ms = interval_ms
+        self._wake.set()
+
+    def remove(self, name: str) -> None:
+        with self._lock:
+            self._regions.pop(name, None)
+            had = self._materials.pop(name, None) is not None
+        if had:
+            self.changed.emit(name)
+
+    # ----- the work -------------------------------------------------------------
+
+    def _grab(self, grabber: object, box: IntBox) -> object:
+        if self._source is not None:
+            return self._source(box)
+        return grabber.grab(*box)  # type: ignore[attr-defined]
+
+    def _visit(self, grabber: object, r: Region) -> bool:
+        """Capture one region; True when its material changed."""
+        try:
+            behind = self._grab(grabber, r.box)
+        except Exception:  # noqa: BLE001 - a display change mid-grab: try again next time
+            log.debug("capture failed", exc_info=True)
+            return False
+        self.grabs += 1
+        if behind is None:
+            return False
+        t0 = time.perf_counter()
+        sig = signature(behind) + bytes(repr((r.box, r.dpr, r.level)), "ascii")  # type: ignore[arg-type]
+        if sig == r.sig:
+            self.compare_s += time.perf_counter() - t0
+            return False
+        mat = make_material(behind, r.box, r.dpr, r.level, r.version + 1)  # type: ignore[arg-type]
+        self.render_s += time.perf_counter() - t0
+        self.renders += 1
+        with self._lock:
+            live = self._regions.get(r.name)
+            if live is None or live.box != r.box:
+                return False  # moved or gone while we worked
+            live.sig = sig
+            live.version = mat.version
+            self._materials[r.name] = mat
+        return True
+
+    def pump(self, force: bool = True) -> list[str]:
+        """Do the work now, on this thread (review stills, tests). Returns the names that changed."""
+        if not self._enabled:
+            return []
+        now = self._clock()
+        with self._lock:
+            due = [Region(**vars(r)) for r in self._regions.values() if force or now >= r.due]
+        changed = []
+        for r in due:
+            if self._visit(None, r):
+                changed.append(r.name)
+        with self._lock:
+            for r in due:
+                live = self._regions.get(r.name)
+                if live is not None:
+                    live.due = now + live.interval_ms / 1000.0
+        for name in changed:
+            self.changed.emit(name)
+        return changed
+
+    def _start_thread(self) -> None:
+        if self._thread is not None:
+            return
+        self._stop = False
+        self._thread = threading.Thread(target=self._run, name="vayke-overlay-glass", daemon=True)
+        self._thread.start()
+
+    def _stop_thread(self) -> None:
+        self._stop = True
+        self._wake.set()
+        t, self._thread = self._thread, None
+        if t is not None and t is not threading.current_thread():
+            t.join(timeout=1.0)
+
+    def _run(self) -> None:
+        grabber = None
+        try:
+            if self._source is None:
+                from .overlay_win32 import ScreenGrabber
+
+                grabber = ScreenGrabber()
+            while not self._stop:
+                now = self._clock()
+                with self._lock:
+                    regions = list(self._regions.values())
+                    due = [Region(**vars(r)) for r in regions if now >= r.due]
+                    for r in regions:
+                        if now >= r.due:
+                            r.due = now + r.interval_ms / 1000.0
+                    next_due = min((r.due for r in regions), default=None)
+                for r in due:
+                    if self._stop:
+                        break
+                    t0 = time.thread_time()
+                    changed = self._visit(grabber, r)
+                    self.busy_s += time.thread_time() - t0
+                    if changed:
+                        self.changed.emit(r.name)
+                if self._stop:
+                    break
+                wait = 1.0 if next_due is None else max(0.0, min(1.0, next_due - self._clock()))
+                self._wake.wait(wait)
+                self._wake.clear()
+        except Exception:  # noqa: BLE001
+            log.warning("the overlay's glass capture stopped", exc_info=True)
+        finally:
+            if grabber is not None:
+                grabber.close()

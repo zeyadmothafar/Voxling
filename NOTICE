@@ -1,0 +1,85 @@
+Vayke
+Copyright (c) 2026 Vayke contributors
+Licensed under the MIT License (see LICENSE).
+
+Vayke is an independent project. It is not affiliated with, endorsed by or
+maintained by the Freefall project or its contributors.
+
+
+Freefall
+--------
+
+Vayke's design follows Freefall (https://github.com/walidboulanouar/freefall):
+line commands dispatched as they stream, the change-gated screen, the numbered
+element table, the mode set and the safety rules. Parts of Vayke's code were
+written with the Freefall source as a reference and adapt its approach. No
+Freefall file is included unchanged.
+
+Freefall files that Vayke code adapts:
+
+  Commands, keys, planning, safety gate, instant commands (src/vayke/core/)
+    src/freefall/commands.py
+    src/freefall/act/keys.py
+    src/freefall/act/events.py
+    src/freefall/safety/gate.py
+    src/freefall/instant.py
+    src/freefall/redact.py
+
+  Voice (src/vayke/voice/)
+    src/freefall/audio/stt.py
+    src/freefall/audio/sources.py
+    src/freefall/audio/vad.py
+
+  Windows input, hooks, capture and windows (src/vayke/win/)
+    src/freefall/act/windows.py
+    src/freefall/act/interrupt_win.py
+    src/freefall/capture/displays_win.py
+    src/freefall/capture/backends.py
+    src/freefall/_win32.py
+
+Freefall is distributed under the MIT License:
+
+  MIT License
+
+  Copyright (c) 2026 Freefall contributors
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+
+Design credit (no code copied): the live conversation's tool set (act, find,
+check, say, draw, task), naming on-screen targets as @"description", and the
+change-gated screen frames follow the design of Freefall's live agent
+(src/freefall/live/agent.py). Vayke's implementation in src/vayke/brain/live/
+was written separately.
+
+Third-party libraries
+---------------------
+
+Vayke depends on these libraries at run time. They are installed separately
+and are not included in this repository. Each is under its own licence.
+
+  PySide6 (Qt for Python)     LGPL-3.0 / GPL / commercial
+  anthropic                   MIT
+  httpx                       BSD-3-Clause
+  mss                         MIT
+  Pillow                      MIT-CMU
+  comtypes                    MIT
+  sounddevice                 MIT
+  numpy                       BSD-3-Clause
+  winrt (PyWinRT)             MIT

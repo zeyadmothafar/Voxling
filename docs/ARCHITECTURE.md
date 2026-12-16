@@ -1,0 +1,378 @@
+# Vayke architecture
+
+Vayke is a voice and screen agent for Windows 10 (version 2004 or later) and
+Windows 11. You say or type what you want; a model looks at your screen and a
+numbered list of the controls in the window you are using, writes one command
+per line, and Vayke carries each line out the moment it is complete.
+
+It is one Python process (3.11+). There is no server and no second runtime.
+
+```
+ you ── hold Ctrl+Win and talk, or type in the panel
+  │
+  ▼
+ voice (mic → speech-to-text)        instant commands ("scroll down") skip the model
+  │                                   │
+  ▼                                   ▼
+ brain loop ── observe ──► screen frame + element table (#1 button "Send" …)
+  │                         ▲
+  │ planner model streams   │ fresh frame after every step
+  ▼ one command per line    │
+ safety gate ── allow / confirm / deny
+  │
+  ▼
+ executor ── Background: UI Automation, no pointer
+          ── Drive: real mouse and keyboard (SendInput)
+          ── Dry-run: shows where it would act, does nothing
+          ── Guide: points and draws, never acts
+```
+
+## Layout and ownership
+
+Each file has one owner. Do not edit a file you do not own; if a contract
+needs to change, say so in your report instead.
+
+```
+src/vayke/
+  __init__.py  __main__.py  app.py  controller.py        lead
+  core/
+    types.py     shared dataclasses and Protocols          lead (the contract: read it first)
+    config.py    Settings, file locations                  lead
+    commands.py  the command grammar: parser, formatter    core
+    keys.py      canonical key names, VK table             core
+    plan.py      Command -> list[InputEvent] (pure)        core
+    safety.py    the safety gate (pure, offline)           core
+    instant.py   requests that need no model               core
+    redact.py    scrub secrets from text                   core
+  win/                                                     (__init__.py: lead, stays empty)
+    dpi.py capture.py input.py hooks.py shell.py           win-io
+    uia.py credentials.py                                  win-uia
+  voice/
+    __init__.py mic.py stt.py tts.py                       voice
+  brain/
+    history.py prompt.py loop.py executor.py               lead
+    providers/   model adapters and the catalogue          providers
+  ui/
+    bridge.py theme.py                                     lead (the UI contract: read both)
+    overlay.py (+ helpers it needs)                        overlay
+    tray.py panel.py onboarding.py settings.py history.py widgets.py assets/   shell-ui
+tests/           each owner writes tests for their own files
+```
+
+## The live conversation
+
+The main way to use Vayke. One realtime model (Gemini Live) hears the
+microphone, sees the screen at about one frame a second, speaks, and acts only
+by calling tools.
+
+```
+MicStream (16 kHz) -> EchoGuard -> GeminiLiveBackend.send_audio
+screen (change-gated, <= 1 fps) ->            .send_frame
+                                              .events() -> audio  -> SpeakerStream (24 kHz)
+                                                        -> text   -> captions
+                                                        -> tool calls -> LiveSession tools
+                                                                          -> Executor, SafetyGate, UI Automation
+```
+
+| Piece | File | Notes |
+|---|---|---|
+| Contracts | `brain/live/base.py` | `LiveBackend`, `LiveEvent`, `ToolSpec`, `LiveUsage`, `Microphone`, `Speaker`, `LiveEvents` |
+| Connection | `brain/live/gemini.py` | raw WebSocket; key in a header; reconnects with a resumption handle; sliding context window so a conversation is not capped at two minutes of video |
+| Session | `brain/live/session.py` | pumps, states, captions, the cost guard, tool dispatch |
+| Tools | `brain/live/tools.py`, `resolve.py` | `act`, `look`, `find`, `check`, `say`, `draw`, `confirm`, `task` |
+| Audio | `voice/stream.py` | continuous capture and playback, barge-in flush, the echo guard |
+
+Rules that keep it safe and cheap:
+
+- The live model never sees pixel coordinates and never supplies them. It names
+  a target (`@"Save button"`); `resolve.py` finds it in the UI Automation
+  element table, and only falls back to a grounding model for a point when the
+  table has no confident match.
+- Every action still goes through `Executor` and `SafetyGate`. A step the gate
+  wants confirmed is held by Vayke, not by the model: a spoken yes counts only
+  if Vayke's own code saw a user transcript line meaning yes after the request
+  was raised. The model saying "approved" is not enough.
+- A conversation is billed while it is open, so the session ends itself after
+  `live_silence_end_s` of silence and after `live_max_minutes` at most. Frames
+  are sent only when the screen changed.
+- Voice detection is the service's (automatic activity detection). The local
+  `SpeechDetector` only drives the interface, and the `EchoGuard` keeps
+  Vayke's own voice from reaching the microphone stream when the user is on
+  speakers.
+- Esc twice ends the conversation and anything it was doing.
+
+## Threads
+
+| Thread | Runs | Owner |
+|---|---|---|
+| UI | Qt event loop, all widgets | app.py |
+| Brain | one asyncio loop: planner streaming, the task loop | controller.py |
+| Hooks | Win32 message pump for the low-level keyboard and mouse hooks | win/hooks.py |
+| UIA | a COM apartment for UI Automation | win/uia.py |
+| Audio | PortAudio callbacks, speech playback | voice/ |
+| Glass | one worker per glass window: grabs the screen under it and renders the backdrop | ui/glass.py |
+
+Rules:
+
+- Widgets are touched only on the UI thread. Everything else reaches the UI by
+  emitting a `Bridge` signal (safe from any thread).
+- The hook callbacks do almost nothing: read the struct, update a few fields,
+  call the callback, return. Windows silently removes a low-level hook whose
+  callback is slow, and the hook is the kill switch.
+- `ElementsBackend`, `CaptureBackend`, `ShellBackend` and `InputBackend`
+  methods are blocking and callable from any thread. The brain calls them
+  through `loop.run_in_executor`.
+
+## The command grammar (authoritative)
+
+One command per line. Coordinates are frame pixels of the newest screenshot
+(or 0..1000 on both axes for models that work that way; `commands.to_frame_px`
+converts). `#N` is an element number from the element table.
+
+```
+click X Y [left|right|middle] [xN]      click #N [right|middle] [xN]
+double X Y                              double #N
+move X Y                                move #N
+drag X1 Y1 X2 Y2
+scroll X Y DX DY                        scroll #N DX DY          scroll DX DY   (at the pointer)
+type "text"                             type #N "text"
+press KEY[+KEY...]                      e.g. press enter, press ctrl+shift+t
+hold KEY          release KEY           hold mouse [button]      release mouse [button]
+focus #N
+wait MS
+open "app name, folder, file path or URL"
+say "short message to the user"
+ask "a question; ends the turn and waits for the user's answer"
+done "one-sentence summary; ends the task"
+point X Y ["label"]     point #N ["label"]                       (overlay only)
+circle X Y R            arrow X1 Y1 X2 Y2
+highlight X Y W H       highlight #N        clear
+```
+
+- Scroll amounts are wheel notches. `DY > 0` scrolls down, `DX > 0` right.
+- Key names are canonical lower case: `ctrl shift alt win`, `enter tab escape
+  space backspace delete insert home end pageup pagedown up down left right`,
+  `f1..f24`, letters, digits, punctuation, `printscreen`, `volumeup` ….
+  Aliases are accepted and normalised: `control`, `cmd`/`super`/`meta`/`windows`
+  → `win`, `option` → `alt`, `return` → `enter`, `esc` → `escape`, `del` →
+  `delete`, `pgup`/`pgdn`.
+- `press #N` is accepted as an alias of `click #N`. `key` is an alias of `press`.
+- The parser is forgiving about what models add: leading bullets or numbering,
+  surrounding backticks, commas between numbers, smart quotes, single quotes,
+  a trailing `# comment`. Blank lines and code-fence lines are noise, not errors.
+- Strings use double quotes with `\"`, `\\`, `\n`, `\t` escapes.
+
+## Modes
+
+| Mode | What the executor does | Pointer |
+|---|---|---|
+| `dry-run` | Plans every event, shows the companion at the target, posts nothing. | untouched |
+| `background` | Acts through UI Automation on `#N` elements (invoke, toggle, select, expand, set value, focus). A coordinate click is resolved to the element under that point. Anything that truly needs the pointer or keyboard returns `needs_drive`. | never moves |
+| `drive` | Real mouse and keyboard through `SendInput`, like a person. | moves |
+| `guide` | Only `point`, `circle`, `arrow`, `highlight`, `clear`, `say`, `ask`, `done`. Every acting verb is refused. | never moves |
+
+When a Background step returns `needs_drive`, the executor follows
+`settings.drive_fallback`: ask the user (a confirm pill of kind `drive`),
+switch silently, or fail the step. A yes to that question covers that one
+step only; only the standing setting `drive_fallback == "always"` covers more.
+
+The executor re-reads the mode after every confirmation and before posting:
+switching to `dry-run` (or `guide`) mid-task means nothing further is posted
+for real, including a step that was already approved or a live conversation's
+delegated job.
+
+## Safety rules every module keeps
+
+1. **Esc twice within one second stops everything**, in every mode, and
+   releases any held keys and buttons. It must keep working while a model call
+   or an action is in flight. It also cancels what is still starting: a
+   conversation that is connecting and a recording that is being transcribed;
+   nothing that finishes afterwards may start a task.
+2. **Your input wins.** In Drive and Dry-run, real mouse or keyboard input
+   from the user (not Vayke's own tagged events) stops the current task.
+   **No real input without the hooks:** if the input monitor (the kill switch)
+   is missing or dead, no mouse or keyboard event is posted; UI Automation
+   actions may still run. **No input into the wrong window:** right before
+   posting, the target window (or its own dialog) must be in front; if it
+   cannot be brought forward, nothing is posted.
+3. **Password fields are never read.** `Element.secure` elements carry no
+   value, their descendants are not listed, and Vayke never types into them
+   without an explicit confirmation.
+4. **Confirm what cannot be undone**: sending, deleting, paying, entering
+   credentials, system changes. An unanswered confirmation is a "no". One
+   approval covers one step. **`done` is checked against the screen**; if a
+   second check still says not done, the task ends as failed, not as success.
+5. **Elevated windows are refused** with a clear message, not half-driven.
+6. **Keys stay in Windows Credential Manager.** Never in settings, logs, run
+   history, error messages or process command lines.
+7. **No telemetry.** Screens and voice go only to the AI service doing the
+   work: Google for live conversations, the picked provider for typed and
+   hold-to-talk requests. With a local model selected, a live conversation does
+   not start (it would send audio and the screen to Google). The short memory
+   of earlier requests belongs to one provider and is cleared when the provider
+   or its address changes. Run history stays on disk, every string scrubbed of
+   secrets (`core/redact.py`, plus anything typed into a password field), and
+   holds no screenshots unless the user turns that on.
+8. **Vayke's own windows are never targets** and are excluded from capture
+   (`SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`).
+   Windows refuses that call (error 8) for a see-through window drawn through
+   `UpdateLayeredWindow`, which is Qt's default for translucent widgets. So
+   `vayke.ui.prepare_qt()` sets `QT_WIDGETS_RHI=1` before the `QApplication`
+   exists; widgets are then composed on the GPU and the call succeeds. Any new
+   entry point that shows a window must call `prepare_qt()` first.
+
+## Public APIs between modules
+
+Signatures other modules rely on. Keep them exactly.
+
+### core (owner: core)
+
+```python
+# commands.py
+def parse_line(line: str) -> Command                      # raises CommandError
+def is_noise(line: str) -> bool                           # blank, code fence, prose marker
+def format_command(cmd: Command) -> str                   # canonical text
+def describe(cmd: Command, element: Element | None = None) -> str   # 'Click "Send"', 'Press Ctrl+T'
+def to_frame_px(cmd: Command, space: str, frame_w: int, frame_h: int) -> Command   # "norm1000" -> px
+class LineBuffer:                                         # streaming text -> complete lines
+    def feed(self, delta: str) -> list[str]
+    def flush(self) -> list[str]
+GRAMMAR_HELP: str                                         # the grammar block for the planner prompt
+
+# keys.py
+MODIFIERS: tuple[str, ...]                                # ("ctrl", "shift", "alt", "win")
+VK: dict[str, int]                                        # canonical name -> virtual-key code
+EXTENDED_KEYS: frozenset[str]
+def canonical(key: str) -> str                            # raises CommandError for unknown keys
+def parse_combo(text: str) -> tuple[str, ...]             # "Ctrl+Shift+T" -> ("ctrl", "shift", "t")
+def display_combo(keys: Sequence[str]) -> str             # ("ctrl", "t") -> "Ctrl+T"
+
+# plan.py
+def target_point(cmd: Command, frame: Frame | None, table: ElementTable | None) -> tuple[int, int] | None  # screen px
+def plan_events(cmd: Command, frame: Frame | None, table: ElementTable | None,
+                *, cursor: tuple[int, int] | None = None) -> list[InputEvent]   # raises CommandError
+
+# safety.py
+class SafetyGate:
+    def __init__(self, confirmations: bool = True): ...
+    def check(self, cmd: Command, *, mode: str, element: Element | None = None,
+              window: WindowInfo | None = None, recent_text: str = "") -> Verdict
+
+# instant.py
+class InstantState: ...                                   # remembers the last scroll for "again"
+def match_instant(text: str, state: InstantState | None = None) -> list[str] | None   # command lines
+
+# redact.py
+def remember_secret(value: str) -> None
+def scrub(text: str) -> str
+```
+
+### win (owners: win-io, win-uia)
+
+```python
+# dpi.py
+def ensure_dpi_aware() -> None                            # per-monitor v2, idempotent
+
+# capture.py
+class ScreenCapture:                                      # implements CaptureBackend
+    def displays(self) -> list[Display]
+    def cursor_pos(self) -> tuple[int, int]
+    def display_at(self, sx: int, sy: int) -> Display
+    def grab(self, display=None, *, max_edge=1280, quality=70) -> Frame
+
+# input.py
+OUR_TAG: int                                              # dwExtraInfo marker on every injected event
+class SendInputBackend:                                   # implements InputBackend
+    name = "sendinput"
+
+# hooks.py
+class InputMonitor:
+    def __init__(self, *, on_escape_twice, on_user_input, on_talk_down, on_talk_up,
+                 on_panel=None, talk_hotkey="ctrl+win", panel_hotkey="ctrl+alt+space",
+                 pointer_tolerance_px=6): ...
+    def start(self) -> None
+    def stop(self) -> None
+    def healthy(self) -> bool
+    def set_hotkeys(self, talk_hotkey: str, panel_hotkey: str) -> None
+    def held_modifiers(self) -> frozenset[str]            # modifiers the user is physically holding
+    error: str                                            # "" or why the hooks are not running
+
+# shell.py
+class WindowsShell:                                       # implements ShellBackend
+    def exclude_from_capture(self, hwnd: int) -> bool
+    def is_elevated(self) -> bool                         # is Vayke itself elevated
+
+# uia.py
+class UIAElements:                                        # implements ElementsBackend
+    def close(self) -> None
+
+# credentials.py
+class CredentialStore:                                    # implements SecretStore (Credential Manager)
+class MemorySecretStore:                                  # dict-backed, for tests
+```
+
+### voice (owner: voice)
+
+```python
+from vayke.voice import make_stt, make_tts, list_voices, MicRecorder
+def make_stt(spec: str, settings: Settings, secrets: SecretStore) -> STT | None    # None = no usable STT
+def stt_status(settings: Settings, secrets: SecretStore) -> tuple[bool, str]       # (usable, one sentence)
+def make_tts(settings: Settings, secrets: SecretStore) -> TTS                      # a silent TTS when off
+def list_voices() -> list[tuple[str, str]]                                         # (id, display name)
+class MicRecorder:                                                                 # implements Recorder
+    @staticmethod
+    def available() -> tuple[bool, str]
+```
+
+### brain.providers (owner: providers)
+
+```python
+from vayke.brain.providers import make_provider, fast_spec_for, CATALOG, info, list_models, FakeProvider
+def make_provider(spec: str, settings: Settings, secrets: SecretStore) -> Provider   # raises ProviderError
+def fast_spec_for(spec: str, settings: Settings) -> str                              # the quick-check model
+CATALOG: tuple[ProviderInfo, ...]
+def info(vendor: str) -> ProviderInfo | None
+async def list_models(vendor: str, settings: Settings, secrets: SecretStore, key: str = "") -> list[str]
+class FakeProvider:                                       # "demo:" / "fake:" scripted, offline, no key
+```
+
+### ui (owners: overlay, shell-ui)
+
+```python
+from vayke.ui.overlay import Overlay
+class Overlay(QObject):
+    def __init__(self, ctx: AppContext): ...
+    def start(self) -> None                               # create the per-display overlay windows
+    def stop(self) -> None
+
+from vayke.ui.tray import Tray
+class Tray(QObject):
+    def __init__(self, ctx: AppContext): ...
+    def start(self) -> None                               # tray icon, menu, panel, windows on demand
+```
+
+Everything the UI shows or asks for goes through `ui/bridge.py`.
+
+## Code rules
+
+- Python 3.11, type hints, `from __future__ import annotations`, standard
+  library first. No new dependency without asking: the allowed set is in
+  `pyproject.toml`.
+- Win32 through `ctypes` with `argtypes` and `restype` set on every function
+  you call (64-bit handles are truncated otherwise). COM through `comtypes`.
+- Every module imports cleanly on any OS and fails with a clear message only
+  when a Windows-only function is actually called; guard with
+  `sys.platform == "win32"` at call time, not at import time.
+- Logging through `logging.getLogger("vayke.<module>")`. Never log keys,
+  screenshots, typed text or element values.
+- Tests never post real input, open the microphone, speak aloud or call a
+  real model. They run with `.venv\Scripts\python.exe -m pytest`.
+- User-facing text is plain, short and specific: say what happened and what
+  to do next.
+
+## Credit
+
+Vayke's design (line commands dispatched as they stream, the change-gated
+screen, the numbered element table, the mode set and the safety rules) follows
+[Freefall](https://github.com/walidboulanouar/freefall) (MIT). Code adapted
+from it is listed in `NOTICE`.

@@ -1,0 +1,117 @@
+"""The one seam between the UI and everything else.
+
+The controller (brain thread, hooks thread, voice) and the widgets never call
+each other directly: they talk through the signals on ``Bridge``. Qt delivers
+signals emitted from other threads on the UI thread, so emitting is safe from
+anywhere.
+
+Payload shapes
+--------------
+task (``taskChanged``)::
+
+    {"id": "t-3", "title": "Search for Jev", "mode": "background",
+     "state": "running" | "waiting" | "done" | "failed" | "stopped",
+     "steps": [{"text": 'Click "Search"', "state": "pending" | "running" | "ok" | "failed" | "skipped",
+                "detail": ""}],
+     "summary": "", "started": 1765800000.0}
+
+confirm (``confirmRequested``)::
+
+    {"id": "c-7", "kind": "risk" | "drive", "title": 'Click "Send"',
+     "detail": "This sends a message.", "timeout_s": 30,
+     "x": 812, "y": 440}          # screen px of the target, or None
+
+live (``liveState``): the state of the live conversation, one of ``LIVE_STATES``:
+
+    off           no conversation
+    connecting    starting up (under two seconds)
+    listening     open and quiet: waiting for the user to speak
+    hearing       the user is speaking right now
+    thinking      the user stopped; Vayke is working out what to do
+    speaking      Vayke is talking
+    acting        Vayke is doing something on the computer
+    reconnecting  the connection dropped and is being restored
+    error         it could not start or could not recover (the label says why)
+
+``voiceLevel(mic, speaker)`` arrives about 20 times a second while a
+conversation is on, each 0..1. ``caption(who, text, final)`` carries what was
+said: ``who`` is "you" or "vayke", ``text`` is the whole line so far (not a
+delta), and ``final`` marks the end of that line.
+
+usage (``liveUsage``)::
+
+    {"seconds": 84, "cost_usd": 0.07, "silence_left_s": 41}   # silence_left_s: None while not counting down
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Callable
+
+from PySide6.QtCore import QObject, Signal
+
+from ..core.config import Settings
+from ..core.types import SecretStore
+
+# Companion states, in the order a task usually moves through them.
+COMPANION_STATES: tuple[str, ...] = ("idle", "listening", "thinking", "working", "paused", "error", "done")
+LIVE_STATES: tuple[str, ...] = (
+    "off", "connecting", "listening", "hearing", "thinking", "speaking", "acting", "reconnecting", "error",
+)
+
+
+class Bridge(QObject):
+    # ----- controller -> UI -------------------------------------------------
+    companionState = Signal(str, str)  # state (COMPANION_STATES), short label ("" = none)
+    pointerTarget = Signal(int, int, str)  # fly the companion to screen px (x, y) with a label
+    pointerRelease = Signal()  # go back to following the user's pointer
+    inkDraw = Signal(str, list, int)  # shape (circle|arrow|highlight), params in screen px, ttl_ms (0 = until cleared)
+    inkClear = Signal()
+    bubble = Signal(str, int)  # text for the speech bubble, ttl_ms
+    micLevel = Signal(float)  # 0..1 loudness while listening
+    transcript = Signal(str, bool)  # what was heard, final?
+    taskChanged = Signal(dict)  # see module docstring
+    confirmRequested = Signal(dict)  # see module docstring
+    confirmResolved = Signal(str)  # confirm id: hide its pill (answered or timed out)
+    notice = Signal(str, str, str)  # level (info|warn|error), message, hint (what to do)
+    modeChanged = Signal(str)  # the active mode changed
+    settingsChanged = Signal()  # settings were saved; re-read what you show
+    historyChanged = Signal()
+    keyCheckResult = Signal(str, bool, str)  # vendor, ok, message
+    modelsResult = Signal(str, list)  # vendor, model ids
+    busyChanged = Signal(bool)  # a task is running
+    liveState = Signal(str, str)  # LIVE_STATES, short label ("" = none)
+    voiceLevel = Signal(float, float)  # mic 0..1, speaker 0..1, ~20 Hz while live
+    caption = Signal(str, str, bool)  # who ("you" | "vayke"), the whole line so far, final?
+    liveUsage = Signal(dict)  # see module docstring
+
+    # ----- UI -> controller -------------------------------------------------
+    submitRequested = Signal(str)  # the user typed a request
+    stopRequested = Signal()  # Stop button
+    confirmAnswered = Signal(str, bool)  # confirm id, approved
+    modeSelected = Signal(str)  # the user picked a mode
+    liveToggleRequested = Signal()  # start a live conversation, or end the one that is on
+    talkPressed = Signal()  # hold-to-talk began (hotkey or mic button)
+    talkReleased = Signal()  # hold-to-talk ended
+    keyCheckRequested = Signal(str, str, str)  # vendor, model, key ("" = use the saved key)
+    modelsRequested = Signal(str, str)  # vendor, key ("" = use the saved key)
+    settingsSaved = Signal()  # the UI changed ctx.settings and wants it saved and applied
+    demoRequested = Signal()  # run the scripted dry-run demo (onboarding)
+    showPanelRequested = Signal()
+    showSettingsRequested = Signal(str)  # page name ("" = last)
+    showHistoryRequested = Signal()
+    showOnboardingRequested = Signal()
+    quitRequested = Signal()
+
+
+@dataclass
+class AppContext:
+    """What every window gets. ``settings`` is the live object: edit it, then
+    emit ``bridge.settingsSaved`` to persist and apply."""
+
+    settings: Settings
+    secrets: SecretStore
+    bridge: Bridge
+    version: str = "0.1.0"
+    # Registers a top-level window handle as Vayke's own, so it is never
+    # treated as the user's target and is hidden from screen capture.
+    register_window: Callable[[int], None] = lambda hwnd: None

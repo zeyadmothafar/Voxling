@@ -1,0 +1,535 @@
+"""Real mouse and keyboard input through ``SendInput``.
+
+Every injected event carries ``OUR_TAG`` in ``dwExtraInfo`` so the low-level
+hooks (``vayke.win.hooks``) can tell Vayke's input from the user's.
+
+Manual smoke test (moves the pointer and taps Shift; never run by pytest):
+``python -m vayke.win.input --selftest``
+"""
+from __future__ import annotations
+
+import ctypes
+import logging
+import sys
+import threading
+import time
+from ctypes import wintypes
+from typing import Sequence
+
+from vayke.core.types import CommandError, InputBlocked, InputEvent
+from vayke.win.dpi import ensure_dpi_aware
+
+log = logging.getLogger("vayke.input")
+
+# "AMRK": marks events Vayke injected. The hooks ignore events that carry it.
+OUR_TAG: int = 0x414D524B
+
+INPUT_MOUSE = 0
+INPUT_KEYBOARD = 1
+
+MOUSEEVENTF_MOVE = 0x0001
+MOUSEEVENTF_LEFTDOWN = 0x0002
+MOUSEEVENTF_LEFTUP = 0x0004
+MOUSEEVENTF_RIGHTDOWN = 0x0008
+MOUSEEVENTF_RIGHTUP = 0x0010
+MOUSEEVENTF_MIDDLEDOWN = 0x0020
+MOUSEEVENTF_MIDDLEUP = 0x0040
+MOUSEEVENTF_XDOWN = 0x0080
+MOUSEEVENTF_XUP = 0x0100
+MOUSEEVENTF_WHEEL = 0x0800
+MOUSEEVENTF_HWHEEL = 0x1000
+MOUSEEVENTF_VIRTUALDESK = 0x4000
+MOUSEEVENTF_ABSOLUTE = 0x8000
+
+KEYEVENTF_EXTENDEDKEY = 0x0001
+KEYEVENTF_KEYUP = 0x0002
+KEYEVENTF_UNICODE = 0x0004
+
+WHEEL_DELTA = 120
+MAX_NOTCHES = 100  # per scroll event; more than this is a mistake, not a scroll
+
+VK_RETURN = 0x0D
+VK_TAB = 0x09
+
+_SM_XVIRTUALSCREEN, _SM_YVIRTUALSCREEN, _SM_CXVIRTUALSCREEN, _SM_CYVIRTUALSCREEN = 76, 77, 78, 79
+
+ULONG_PTR = ctypes.c_size_t
+
+
+class MOUSEINPUT(ctypes.Structure):
+    _fields_ = [
+        ("dx", wintypes.LONG),
+        ("dy", wintypes.LONG),
+        ("mouseData", wintypes.DWORD),
+        ("dwFlags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", ULONG_PTR),
+    ]
+
+
+class KEYBDINPUT(ctypes.Structure):
+    _fields_ = [
+        ("wVk", wintypes.WORD),
+        ("wScan", wintypes.WORD),
+        ("dwFlags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", ULONG_PTR),
+    ]
+
+
+class HARDWAREINPUT(ctypes.Structure):
+    _fields_ = [("uMsg", wintypes.DWORD), ("wParamL", wintypes.WORD), ("wParamH", wintypes.WORD)]
+
+
+class _INPUTUNION(ctypes.Union):
+    _fields_ = [("mi", MOUSEINPUT), ("ki", KEYBDINPUT), ("hi", HARDWAREINPUT)]
+
+
+class INPUT(ctypes.Structure):
+    _anonymous_ = ("u",)
+    _fields_ = [("type", wintypes.DWORD), ("u", _INPUTUNION)]
+
+
+# button -> (down flag, up flag, mouseData)
+_BUTTONS: dict[str, tuple[int, int, int]] = {
+    "left": (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, 0),
+    "right": (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, 0),
+    "middle": (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, 0),
+    "x1": (MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, 1),
+    "x2": (MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, 2),
+}
+
+# Virtual keys whose scan code has the E0 prefix. Without the flag Windows
+# treats arrows, Home/End and friends as their numeric-keypad twins.
+EXTENDED_VKS: frozenset[int] = frozenset(
+    {
+        0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28,  # pageup pagedown end home left up right down
+        0x2C, 0x2D, 0x2E,  # printscreen insert delete
+        0x5B, 0x5C, 0x5D,  # left win, right win, menu
+        0x6F, 0x90,  # numpad divide, numlock
+        0xA3, 0xA5,  # right ctrl, right alt
+        *range(0xA6, 0xB8),  # browser, volume, media and launch keys
+    }
+)
+
+# Used only when vayke.core.keys cannot be imported (it is the source of truth).
+_FALLBACK_VK: dict[str, int] = {
+    **{chr(c): c - 32 for c in range(ord("a"), ord("z") + 1)},
+    **{str(d): 0x30 + d for d in range(10)},
+    **{f"f{n}": 0x6F + n for n in range(1, 25)},
+    "ctrl": 0x11, "shift": 0x10, "alt": 0x12, "win": 0x5B,
+    "enter": 0x0D, "tab": 0x09, "escape": 0x1B, "space": 0x20, "backspace": 0x08,
+    "delete": 0x2E, "insert": 0x2D, "home": 0x24, "end": 0x23, "pageup": 0x21, "pagedown": 0x22,
+    "up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27,
+    "capslock": 0x14, "printscreen": 0x2C, "menu": 0x5D,
+    "volumeup": 0xAF, "volumedown": 0xAE, "volumemute": 0xAD,
+    ";": 0xBA, "=": 0xBB, ",": 0xBC, "-": 0xBD, ".": 0xBE, "/": 0xBF, "`": 0xC0,
+    "[": 0xDB, "\\": 0xDC, "]": 0xDD, "'": 0xDE,
+}
+_FALLBACK_ALIASES = {
+    "control": "ctrl", "cmd": "win", "super": "win", "meta": "win", "windows": "win", "option": "alt",
+    "return": "enter", "esc": "escape", "del": "delete", "pgup": "pageup", "pgdn": "pagedown",
+}
+_MODIFIER_NAMES = ("ctrl", "shift", "alt", "win")
+
+
+# --------------------------------------------------------------------------- Win32 access (patched in tests)
+
+_user32 = None
+
+
+def _api():
+    """user32 with prototypes set. Windows only."""
+    global _user32
+    if sys.platform != "win32":
+        raise InputBlocked("Sending input needs Windows.")
+    if _user32 is None:
+        u = ctypes.WinDLL("user32", use_last_error=True)
+        u.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
+        u.SendInput.restype = wintypes.UINT
+        u.GetSystemMetrics.argtypes = [ctypes.c_int]
+        u.GetSystemMetrics.restype = ctypes.c_int
+        u.MapVirtualKeyW.argtypes = [wintypes.UINT, wintypes.UINT]
+        u.MapVirtualKeyW.restype = wintypes.UINT
+        u.VkKeyScanW.argtypes = [wintypes.WCHAR]
+        u.VkKeyScanW.restype = ctypes.c_short
+        u.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+        u.GetCursorPos.restype = wintypes.BOOL
+        _user32 = u
+    return _user32
+
+
+def _send_input(inputs: Sequence[INPUT]) -> int:
+    """Call SendInput; returns how many events Windows accepted."""
+    if not inputs:
+        return 0
+    user32 = _api()
+    array = (INPUT * len(inputs))(*inputs)
+    return int(user32.SendInput(len(inputs), array, ctypes.sizeof(INPUT)))
+
+
+def _virtual_screen() -> tuple[int, int, int, int]:
+    """(left, top, width, height) of the virtual screen in screen px."""
+    user32 = _api()
+    ensure_dpi_aware()
+    m = user32.GetSystemMetrics
+    return (m(_SM_XVIRTUALSCREEN), m(_SM_YVIRTUALSCREEN), m(_SM_CXVIRTUALSCREEN), m(_SM_CYVIRTUALSCREEN))
+
+
+def _scan_code(vk: int) -> int:
+    """The hardware scan code for a virtual key (0 when the layout has none)."""
+    return int(_api().MapVirtualKeyW(vk, 0)) & 0xFF  # MAPVK_VK_TO_VSC
+
+
+def _vk_for_char(ch: str) -> int | None:
+    """The virtual key that types a character on the current layout."""
+    res = int(_api().VkKeyScanW(ch))
+    return None if res == -1 else res & 0xFF
+
+
+# --------------------------------------------------------------------------- keys
+
+
+def split_combo(text: str) -> tuple[str, ...]:
+    """'Ctrl+Shift+T' -> ('ctrl', 'shift', 't'), through vayke.core.keys when it is there."""
+    try:
+        from vayke.core.keys import parse_combo
+    except Exception:
+        parse_combo = None
+    if parse_combo is not None:
+        return tuple(parse_combo(text))
+    raw = text.strip().lower()
+    if raw.endswith("++"):  # "ctrl++" means ctrl and the plus key
+        parts = [p for p in raw[:-2].split("+") if p.strip()] + ["="]
+    else:
+        parts = [p for p in raw.split("+") if p.strip()]
+    return tuple(_FALLBACK_ALIASES.get(p.strip(), p.strip()) for p in parts)
+
+
+def key_to_vk(key: str) -> tuple[int, bool]:
+    """Canonical key name -> (virtual-key code, needs KEYEVENTF_EXTENDEDKEY)."""
+    name = key if len(key) == 1 else key.strip().lower()
+    table: dict[str, int] = _FALLBACK_VK
+    extended_names: frozenset[str] = frozenset()
+    canonical = None
+    try:
+        from vayke.core import keys as _keys
+
+        table, extended_names, canonical = _keys.VK, _keys.EXTENDED_KEYS, _keys.canonical
+    except Exception:
+        pass
+    vk = table.get(name)
+    if vk is None:
+        vk = table.get(name.lower())
+    if vk is None and canonical is not None:
+        try:
+            name = canonical(key)
+            vk = table.get(name)
+        except Exception:
+            vk = None
+    if vk is None:
+        alias = _FALLBACK_ALIASES.get(name.lower())
+        vk = table.get(alias) if alias else None
+        if vk is None:
+            vk = _FALLBACK_VK.get(alias or name.lower())
+    if vk is None and len(name) == 1 and sys.platform == "win32":
+        vk = _vk_for_char(name)
+    if vk is None:
+        raise CommandError(f'Unknown key "{key}".')
+    return int(vk), (name in extended_names or int(vk) in EXTENDED_VKS)
+
+
+# --------------------------------------------------------------------------- translation (pure)
+
+
+def normalize_absolute(x: int, y: int, left: int, top: int, width: int, height: int) -> tuple[int, int]:
+    """Screen px -> SendInput absolute coordinates (0..65535 over the virtual screen).
+
+    Windows maps a normalised value back with ``value * span / 65536`` rounded
+    down, so the plain ratio can land one pixel short. One extra unit keeps
+    the result on the requested pixel for every span below 65536.
+    """
+
+    def axis(value: int, origin: int, span: int) -> int:
+        if span <= 0:
+            return 0
+        offset = max(0, min(span - 1, int(value) - origin))
+        return max(0, min(65535, (offset * 65536) // span + 1))
+
+    return axis(x, left, width), axis(y, top, height)
+
+
+def mouse_input(flags: int, dx: int = 0, dy: int = 0, data: int = 0) -> INPUT:
+    inp = INPUT()
+    inp.type = INPUT_MOUSE
+    inp.mi = MOUSEINPUT(dx, dy, data & 0xFFFFFFFF, flags, 0, OUR_TAG)
+    return inp
+
+
+def key_input(vk: int = 0, scan: int = 0, flags: int = 0) -> INPUT:
+    inp = INPUT()
+    inp.type = INPUT_KEYBOARD
+    inp.ki = KEYBDINPUT(vk, scan, flags, 0, OUR_TAG)
+    return inp
+
+
+def still_move_input() -> INPUT | None:
+    """A tagged absolute move to where the pointer already is, or None if Windows will not say where that is.
+
+    The pointer does not move, but the event still travels through the
+    low-level mouse hook (a relative move of 0,0 does not: Windows drops it).
+    The hooks use this to prove they are alive.
+    """
+    user32 = _api()
+    ensure_dpi_aware()
+    pt = wintypes.POINT()
+    if not user32.GetCursorPos(ctypes.byref(pt)):
+        return None
+    nx, ny = normalize_absolute(pt.x, pt.y, *_virtual_screen())
+    return mouse_input(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK, nx, ny)
+
+
+def unicode_inputs(text: str) -> list[INPUT]:
+    """Down and up events for every UTF-16 code unit (surrogate pairs become two units)."""
+    data = text.encode("utf-16-le", "surrogatepass")
+    out: list[INPUT] = []
+    for i in range(0, len(data), 2):
+        unit = data[i] | (data[i + 1] << 8)
+        out.append(key_input(scan=unit, flags=KEYEVENTF_UNICODE))
+        out.append(key_input(scan=unit, flags=KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
+    return out
+
+
+def _blocked_message(sent: int, wanted: int) -> str:
+    return (
+        f"Windows blocked the input ({sent} of {wanted} events went through). "
+        "The window may be running as administrator: Vayke cannot control it unless Vayke is started as "
+        "administrator too."
+    )
+
+
+# --------------------------------------------------------------------------- backend
+
+
+class SendInputBackend:
+    """``InputBackend`` that drives the real mouse and keyboard.
+
+    ``post`` may be called from any thread. ``release_all`` may be called from
+    another thread while a ``post`` is in flight: it releases whatever is held
+    and makes that ``post`` stop before its next event.
+    """
+
+    name = "sendinput"
+
+    def __init__(self, *, text_chunk: int = 16, text_pause_s: float = 0.006) -> None:
+        self.text_chunk = max(1, int(text_chunk))  # characters per SendInput call
+        self.text_pause_s = max(0.0, float(text_pause_s))  # pause after each chunk
+        #: Screen px of the last pointer position Vayke set, or None.
+        self.last_injected_pos: tuple[int, int] | None = None
+        self._lock = threading.RLock()
+        self._generation = 0  # bumped by release_all() to interrupt a running post()
+        self._keys_down: dict[str, tuple[int, int, bool]] = {}  # name -> (vk, scan, extended)
+        self._buttons_down: dict[str, None] = {}  # ordered set
+
+    # ---- InputBackend
+
+    def post(self, events: Sequence[InputEvent]) -> None:
+        """Inject events in order. Blocks for ``sleep`` events. Raises InputBlocked."""
+        gen = self._generation
+        for ev in events:
+            if self._generation != gen:
+                return  # release_all() was called: stop quietly
+            if ev.kind == "sleep":
+                self._sleep(ev.ms / 1000.0, gen)
+            elif ev.kind == "text":
+                self._type_text(ev.text, gen)
+            else:
+                inputs = self.translate(ev)
+                with self._lock:
+                    if self._generation != gen:
+                        return
+                    self._remember(ev)
+                    self._dispatch(inputs)
+
+    def release_all(self) -> None:
+        """Release every key and mouse button this backend is holding. Never raises."""
+        with self._lock:
+            self._generation += 1
+            inputs: list[INPUT] = []
+            for button in reversed(list(self._buttons_down)):
+                _down, up, data = _BUTTONS[button]
+                inputs.append(mouse_input(up, data=data))
+            for _name, (vk, scan, extended) in reversed(list(self._keys_down.items())):
+                flags = KEYEVENTF_KEYUP | (KEYEVENTF_EXTENDEDKEY if extended else 0)
+                inputs.append(key_input(vk=vk, scan=scan, flags=flags))
+            self._buttons_down.clear()
+            self._keys_down.clear()
+            if not inputs:
+                return
+            try:
+                self._dispatch(inputs)
+            except Exception as exc:
+                log.warning("could not release held keys or buttons: %s", exc)
+
+    # ---- additions
+
+    def held(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """(keys, mouse buttons) this backend is currently holding down."""
+        with self._lock:
+            return tuple(self._keys_down), tuple(self._buttons_down)
+
+    def translate(self, ev: InputEvent) -> list[INPUT]:
+        """One mouse or key ``InputEvent`` -> the ``INPUT`` structs for it."""
+        kind = ev.kind
+        if kind in ("mouse_move", "mouse_down", "mouse_up", "scroll"):
+            inputs: list[INPUT] = []
+            if ev.x is not None and ev.y is not None:
+                nx, ny = normalize_absolute(int(ev.x), int(ev.y), *_virtual_screen())
+                inputs.append(mouse_input(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK, nx, ny))
+            elif kind == "mouse_move":
+                raise CommandError("A pointer move needs a position.")
+            if kind in ("mouse_down", "mouse_up"):
+                if ev.button not in _BUTTONS:
+                    raise CommandError(f'Unknown mouse button "{ev.button}".')
+                down, up, data = _BUTTONS[ev.button]
+                inputs.append(mouse_input(down if kind == "mouse_down" else up, data=data))
+            elif kind == "scroll":
+                # types.py: dy > 0 scrolls down (Windows: negative wheel data),
+                # dx > 0 scrolls right (Windows: positive horizontal wheel data).
+                # One event per notch: some apps treat a big delta as a single step.
+                dy = max(-MAX_NOTCHES, min(MAX_NOTCHES, int(ev.dy)))
+                dx = max(-MAX_NOTCHES, min(MAX_NOTCHES, int(ev.dx)))
+                step = -WHEEL_DELTA if dy > 0 else WHEEL_DELTA
+                inputs.extend(mouse_input(MOUSEEVENTF_WHEEL, data=step) for _ in range(abs(dy)))
+                step = WHEEL_DELTA if dx > 0 else -WHEEL_DELTA
+                inputs.extend(mouse_input(MOUSEEVENTF_HWHEEL, data=step) for _ in range(abs(dx)))
+            return inputs
+        if kind in ("key_down", "key_up"):
+            vk, extended = key_to_vk(ev.key)
+            flags = (KEYEVENTF_KEYUP if kind == "key_up" else 0) | (KEYEVENTF_EXTENDEDKEY if extended else 0)
+            return [key_input(vk=vk, scan=_scan_code(vk), flags=flags)]
+        raise CommandError(f'Unknown input event "{kind}".')
+
+    # ---- internals
+
+    def _remember(self, ev: InputEvent) -> None:
+        """Track what is held and where the pointer was put (call with the lock held)."""
+        if ev.x is not None and ev.y is not None and ev.kind in ("mouse_move", "mouse_down", "mouse_up", "scroll"):
+            self.last_injected_pos = (int(ev.x), int(ev.y))
+        if ev.kind == "mouse_down":
+            self._buttons_down[ev.button] = None
+        elif ev.kind == "mouse_up":
+            self._buttons_down.pop(ev.button, None)
+        elif ev.kind == "key_down":
+            vk, extended = key_to_vk(ev.key)
+            self._keys_down[ev.key] = (vk, _scan_code(vk), extended)
+        elif ev.kind == "key_up":
+            self._keys_down.pop(ev.key, None)
+
+    def _dispatch(self, inputs: Sequence[INPUT]) -> None:
+        if not inputs:
+            return
+        sent = _send_input(inputs)
+        if sent != len(inputs):
+            raise InputBlocked(_blocked_message(sent, len(inputs)))
+
+    def _sleep(self, seconds: float, gen: int) -> None:
+        """Sleep in short slices so release_all() can cut it short."""
+        end = time.monotonic() + max(0.0, seconds)
+        while self._generation == gen:
+            left = end - time.monotonic()
+            if left <= 0:
+                return
+            time.sleep(min(left, 0.02))
+
+    def _type_text(self, text: str, gen: int) -> None:
+        """Type text as Unicode packets; newlines become Enter and tabs become Tab."""
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+        chunk: list[str] = []
+
+        def flush() -> bool:
+            if chunk:
+                inputs = unicode_inputs("".join(chunk))
+                chunk.clear()
+                with self._lock:
+                    if self._generation != gen:
+                        return False
+                    self._dispatch(inputs)
+                if self.text_pause_s:
+                    time.sleep(self.text_pause_s)
+            return self._generation == gen
+
+        for ch in text:
+            if ch in "\n\t":
+                if not flush():
+                    return
+                vk = VK_RETURN if ch == "\n" else VK_TAB
+                scan = _scan_code(vk)
+                with self._lock:
+                    if self._generation != gen:
+                        return
+                    self._dispatch([key_input(vk=vk, scan=scan), key_input(vk=vk, scan=scan, flags=KEYEVENTF_KEYUP)])
+                if self.text_pause_s:
+                    time.sleep(self.text_pause_s)
+                continue
+            chunk.append(ch)
+            if len(chunk) >= self.text_chunk and not flush():
+                return
+        flush()
+
+
+# --------------------------------------------------------------------------- manual smoke test
+
+
+def _selftest() -> int:
+    """Moves the real pointer and taps Shift. Run by hand only."""
+    from vayke.win.capture import ScreenCapture
+
+    cap = ScreenCapture()
+    backend = SendInputBackend()
+    print("Vayke input self-test. This MOVES THE REAL POINTER for about two seconds and taps Shift once.")
+    print("It does not click or type. Press Ctrl+C now to cancel.")
+    for n in (3, 2, 1):
+        print(f"  starting in {n}...", flush=True)
+        time.sleep(1.0)
+    start = cap.cursor_pos()
+    worst = 0
+    try:
+        for d in cap.displays():
+            inset = 40
+            points = [
+                (d.x + d.width // 2, d.y + d.height // 2),
+                (d.x + inset, d.y + inset),
+                (d.x + d.width - 1 - inset, d.y + inset),
+                (d.x + inset, d.y + d.height - 1 - inset),
+                (d.x + d.width - 1 - inset, d.y + d.height - 1 - inset),
+            ]
+            for x, y in points:
+                backend.post([InputEvent("mouse_move", x=x, y=y), InputEvent("sleep", ms=60)])
+                gx, gy = cap.cursor_pos()
+                err = max(abs(gx - x), abs(gy - y))
+                worst = max(worst, err)
+                flag = "ok" if err <= 1 else "OFF"
+                print(f"  display {d.id} ({d.scale:.2f}x): asked ({x},{y}) got ({gx},{gy})  {flag}")
+        backend.post([InputEvent("key_down", key="shift"), InputEvent("sleep", ms=30), InputEvent("key_up", key="shift")])
+        print("  tapped Shift")
+    except InputBlocked as exc:
+        print(f"  BLOCKED: {exc}")
+        return 2
+    finally:
+        backend.release_all()
+        backend.post([InputEvent("mouse_move", x=start[0], y=start[1])])
+    print(f"Largest pointer error: {worst} px. " + ("PASS" if worst <= 1 else "FAIL"))
+    return 0 if worst <= 1 else 1
+
+
+def _main(argv: Sequence[str]) -> int:
+    if list(argv) != ["--selftest"]:
+        print("usage: python -m vayke.win.input --selftest")
+        print("Moves the real pointer across every display and taps Shift, to check SendInput by hand.")
+        return 64
+    return _selftest()
+
+
+if __name__ == "__main__":
+    raise SystemExit(_main(sys.argv[1:]))

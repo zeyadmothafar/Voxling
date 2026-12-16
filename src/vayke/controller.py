@@ -1,0 +1,1033 @@
+"""Ties everything together: UI signals, voice, the input hooks and the brain.
+
+Threads: this object lives on the UI thread and owns a second thread running
+one asyncio loop (the "brain loop"). UI slots and hook callbacks only hand
+work to that loop; nothing here blocks the UI.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import threading
+import time
+from typing import Any
+
+from PySide6.QtCore import QObject, Slot
+
+from .brain.loop import Brain, BrainDeps, Outcome
+from .core.config import Settings, save_settings
+from .core.text import N_, fmt, join, marked
+from .core.types import ProviderError, SecretStore
+from .ui.bridge import Bridge
+
+log = logging.getLogger("vayke.controller")
+
+OFFLINE_VENDORS = ("demo", "fake")
+
+
+class _KeyOverlay:
+    """A SecretStore that answers one name with a key typed in the UI but not saved yet."""
+
+    def __init__(self, base: SecretStore, name: str | None, value: str):
+        self._base, self._name, self._value = base, name, value
+
+    def get(self, name: str) -> str | None:
+        if self._name and name == self._name and self._value:
+            return self._value
+        return self._base.get(name)
+
+    def set(self, name: str, value: str) -> None:  # pragma: no cover - never used
+        self._base.set(name, value)
+
+    def delete(self, name: str) -> None:  # pragma: no cover - never used
+        self._base.delete(name)
+
+
+class _Events:
+    """BrainEvents implemented with Bridge signals (safe from any thread)."""
+
+    def __init__(self, controller: "Controller"):
+        self.c = controller
+
+    def state(self, state: str, label: str = "") -> None:
+        self.c.bridge.companionState.emit(state, label)
+
+    def target(self, x: int, y: int, label: str) -> None:
+        self.c.bridge.pointerTarget.emit(int(x), int(y), label)
+
+    def release(self) -> None:
+        self.c.bridge.pointerRelease.emit()
+
+    def ink(self, shape: str, params: list[int], ttl_ms: int) -> None:
+        self.c.bridge.inkDraw.emit(shape, [int(p) for p in params], int(ttl_ms))
+
+    def ink_clear(self) -> None:
+        self.c.bridge.inkClear.emit()
+
+    def say(self, text: str) -> None:
+        text = (text or "").strip()
+        if not text:
+            return
+        ttl = int(min(14_000, 2_500 + 55 * len(text)))
+        self.c.bridge.bubble.emit(text, ttl)
+        if not self.c.live_running():  # in a live conversation the model speaks for itself
+            self.c.speak(text)
+
+    def task(self, view: dict) -> None:
+        self.c.bridge.taskChanged.emit(view)
+
+    def notice(self, level: str, message: str, hint: str = "") -> None:
+        self.c.bridge.notice.emit(level, message, hint)
+
+    async def confirm(self, request: dict) -> bool:
+        return await self.c._confirm(request)
+
+    # ---- the live conversation (vayke.brain.live.base.LiveEvents)
+
+    def live_state(self, state: str, label: str = "") -> None:
+        self.c.bridge.liveState.emit(state, label or "")
+        if state == "off":
+            self.c.loop.call_soon_threadsafe(self.c._watch_live, state)
+
+    def voice_level(self, mic: float, speaker: float) -> None:
+        self.c.bridge.voiceLevel.emit(float(mic), float(speaker))
+
+    def caption(self, who: str, text: str, final: bool) -> None:
+        self.c.bridge.caption.emit(who, text, bool(final))
+
+    def live_usage(self, info: dict) -> None:
+        self.c.bridge.liveUsage.emit(dict(info))
+
+
+class Controller(QObject):
+    def __init__(self, settings: Settings, secrets: SecretStore, bridge: Bridge):
+        super().__init__()
+        self.settings = settings
+        self.secrets = secrets
+        self.bridge = bridge
+        self.problems: list[str] = []  # what could not be started, in plain words
+
+        self.loop = asyncio.new_event_loop()
+        self._thread = threading.Thread(target=self._run_loop, name="vayke-brain", daemon=True)
+
+        self.capture: Any = None
+        self.shell: Any = None
+        self.elements: Any = None
+        self.input: Any = None
+        self.monitor: Any = None
+        self.recorder: Any = None
+        self.tts: Any = None
+        self._stt: Any = None
+        self._stt_key: tuple | None = None
+        self.brain: Brain | None = None
+        self.events = _Events(self)
+
+        self._task: asyncio.Task | None = None
+        self._confirms: dict[str, asyncio.Future] = {}
+        self._confirm_seq = 0
+        self._pending_question: tuple[str, str] | None = None  # (original request, question)
+        self._question_owner: tuple[str, str] | None = None  # the provider that asked it
+        self._memory: list[tuple[str, str]] = []  # recent (request, outcome)
+        self._memory_t = 0.0
+        self._memory_owner: tuple[str, str] | None = None  # the provider that produced the memory
+        # Esc twice bumps this; work that was in flight when it changed (a transcription, a
+        # conversation still connecting) must not start anything afterwards.
+        self._stop_gen = 0
+        self._live_start: asyncio.Future | None = None  # a conversation that is still connecting
+        self._transcribing: asyncio.Future | None = None  # a hold-to-talk transcription in flight
+        self._instant_state: Any = None
+        self._listening = False
+        self._voice_lock: asyncio.Lock | None = None
+        self.live: Any = None  # the live conversation (vayke.brain.live.session.LiveSession) or None
+        self._live_lock: asyncio.Lock | None = None
+        self._own_windows: list[int] = []
+        self._activity = 0
+        self._last_esc_notice = 0.0
+
+        b = bridge
+        b.submitRequested.connect(self.on_submit)
+        b.stopRequested.connect(self.on_stop)
+        b.confirmAnswered.connect(self.on_confirm_answered)
+        b.modeSelected.connect(self.on_mode_selected)
+        b.talkPressed.connect(self.on_talk_pressed)
+        b.talkReleased.connect(self.on_talk_released)
+        b.keyCheckRequested.connect(self.on_key_check)
+        b.modelsRequested.connect(self.on_models_requested)
+        b.settingsSaved.connect(self.on_settings_saved)
+        b.demoRequested.connect(self.on_demo)
+        b.liveToggleRequested.connect(self.on_live_toggle)
+
+    # ------------------------------------------------------------------ lifecycle
+
+    def _run_loop(self) -> None:
+        asyncio.set_event_loop(self.loop)
+        self._voice_lock = asyncio.Lock()
+        self._live_lock = asyncio.Lock()
+        self.loop.run_forever()
+
+    def start(self) -> None:
+        """Build the backends and start listening. Never raises: problems are
+        collected in ``self.problems`` and shown as notices."""
+        self._thread.start()
+        self._build_backends()
+        gate = self._make_gate()
+        self.brain = Brain(
+            BrainDeps(
+                settings=self.settings,
+                capture=self.capture,
+                elements=self.elements,
+                shell=self.shell,
+                input_backend=self.input,
+                monitor=self.monitor,
+                gate=gate,
+                events=self.events,
+                make_provider=self._make_provider,
+                fast_spec=self._fast_spec,
+            )
+        )
+        for hwnd in self._own_windows:
+            self._register_now(hwnd)
+        for p in self.problems:
+            self.bridge.notice.emit("warn", p, "")
+
+    def _try(self, what: str, fn):
+        try:
+            return fn()
+        except Exception as exc:
+            log.exception("could not start %s", what)
+            self.problems.append(fmt("{part} is not available ({error}).",  # tr: {part} is a part of Vayke, such as "Screen capture"; {error} is a technical reason
+                                     part=marked(what), error=f"{type(exc).__name__}: {str(exc)[:120]}"))
+            return None
+
+    def _build_backends(self) -> None:
+        def dpi():
+            from .win.dpi import ensure_dpi_aware
+
+            ensure_dpi_aware()
+
+        self._try(N_("High-DPI support"), dpi)
+
+        def capture():
+            from .win.capture import ScreenCapture
+
+            return ScreenCapture()
+
+        def shell():
+            from .win.shell import WindowsShell
+
+            return WindowsShell()
+
+        def elements():
+            from .win.uia import UIAElements
+
+            return UIAElements()
+
+        def input_backend():
+            from .win.input import SendInputBackend
+
+            return SendInputBackend()
+
+        def monitor():
+            from .win.hooks import InputMonitor
+
+            m = InputMonitor(
+                on_escape_twice=self._hook_escape,
+                on_user_input=self._hook_user_input,
+                on_talk_down=self._hook_talk_down,
+                on_talk_up=self._hook_talk_up,
+                on_panel=self._hook_panel,
+                talk_hotkey=self.settings.hotkey_talk,
+                panel_hotkey=self.settings.hotkey_panel,
+                pointer_tolerance_px=self.settings.pointer_tolerance_px,
+            )
+            m.start()
+            return m
+
+        def recorder():
+            from .voice import MicRecorder
+
+            return MicRecorder()
+
+        self.capture = self._try(N_("Screen capture"), capture)
+        self.shell = self._try(N_("Window control"), shell)
+        self.elements = self._try(N_("Accessibility (UI Automation)"), elements)
+        self.input = self._try(N_("Mouse and keyboard control"), input_backend)
+        self.monitor = self._try(N_("The stop shortcut and hold-to-talk"), monitor)
+        self.recorder = self._try(N_("The microphone"), recorder)
+        self.tts = self._try(N_("Spoken replies"), self._make_tts)
+
+    def _make_gate(self):
+        from .core.safety import SafetyGate
+
+        return SafetyGate(confirmations=self.settings.confirmations)
+
+    def _make_tts(self):
+        from .voice import make_tts
+
+        return make_tts(self.settings, self.secrets)
+
+    def _make_provider(self, spec: str):
+        from .brain.providers import make_provider
+
+        return make_provider(spec, self.settings, self.secrets)
+
+    def _fast_spec(self, spec: str) -> str:
+        from .brain.providers import fast_spec_for
+
+        return fast_spec_for(spec, self.settings)
+
+    def shutdown(self) -> None:
+        if self.live is not None:
+            try:
+                asyncio.run_coroutine_threadsafe(self._stop_live(), self.loop).result(timeout=3.0)
+            except Exception:
+                log.debug("ending the conversation at shutdown failed", exc_info=True)
+        try:
+            if self.brain is not None:
+                self.loop.call_soon_threadsafe(self._emergency_stop, False)
+        except RuntimeError:
+            pass
+        for obj, name in ((self.monitor, "stop"), (self.tts, "stop"), (self.tts, "close"),
+                          (self.recorder, "cancel"), (self.elements, "close")):
+            fn = getattr(obj, name, None)
+            if fn is not None:
+                try:
+                    fn()
+                except Exception:
+                    log.exception("shutdown: %s.%s failed", type(obj).__name__, name)
+        try:
+            asyncio.run_coroutine_threadsafe(self._close_clients(), self.loop).result(timeout=2.0)
+        except Exception:
+            pass
+        try:
+            self.loop.call_soon_threadsafe(self.loop.stop)
+        except RuntimeError:
+            pass
+        self._thread.join(timeout=2.0)
+
+    async def _close_clients(self) -> None:
+        """Close pooled HTTP connections (model providers, speech-to-text)."""
+        try:
+            from .brain.providers import close_shared_clients
+
+            await close_shared_clients()
+        except Exception:
+            log.debug("closing provider clients failed", exc_info=True)
+        try:
+            from .voice import stt
+
+            await stt.aclose()
+        except Exception:
+            log.debug("closing speech clients failed", exc_info=True)
+
+    # ------------------------------------------------------------------ Vayke's own windows
+
+    def register_window(self, hwnd: int) -> None:
+        """A window of ours: never a target, never in screenshots."""
+        hwnd = int(hwnd)
+        if hwnd and hwnd not in self._own_windows:
+            self._own_windows.append(hwnd)
+        if self.shell is not None:
+            self._register_now(hwnd)
+
+    def _register_now(self, hwnd: int) -> None:
+        try:
+            self.shell.register_own_window(hwnd)
+            exclude = getattr(self.shell, "exclude_from_capture", None)
+            if exclude is not None:
+                exclude(hwnd)
+        except Exception:
+            log.exception("register_window failed")
+
+    # ------------------------------------------------------------------ helpers
+
+    def _go(self, coro) -> None:
+        """Run a coroutine on the brain loop from any thread."""
+        asyncio.run_coroutine_threadsafe(coro, self.loop)
+
+    def speak(self, text: str) -> None:
+        if self.tts is not None and self.settings.tts_enabled:
+            try:
+                self.tts.speak(text)
+            except Exception:
+                log.exception("speak failed")
+
+    def _quiet(self) -> None:
+        if self.tts is not None:
+            try:
+                self.tts.stop()
+            except Exception:
+                log.exception("tts stop failed")
+
+    def _provider_owner(self, provider_spec: str | None) -> tuple[str, str]:
+        """Who receives the planner's prompts: the model spec and the address it is reached at."""
+        spec = (provider_spec or self.settings.provider or "").strip()
+        vendor = spec.split(":", 1)[0].strip().lower()
+        return spec, str((self.settings.base_urls or {}).get(vendor, "")).strip()
+
+    def _local_model_selected(self) -> bool:
+        """The user picked a model that runs on this PC (Ollama, LM Studio, or a server at this PC's address)."""
+        s = self.settings
+        try:
+            from .brain.providers.catalog import canonical_vendor
+
+            vendor = canonical_vendor(s.vendor())
+        except Exception:
+            vendor = s.vendor().strip().lower()
+        if vendor in ("ollama", "lmstudio"):
+            return True
+        if vendor == "openai-compatible":
+            from urllib.parse import urlsplit
+
+            from .brain.providers.base import is_loopback
+
+            url = str((s.base_urls or {}).get("openai-compatible", "")).strip()
+            try:
+                return is_loopback(urlsplit(url).hostname)
+            except ValueError:
+                return False
+        return False
+
+    def busy(self) -> bool:
+        return self._task is not None and not self._task.done()
+
+    def _idle_later(self, delay: float = 4.0) -> None:
+        self._activity += 1
+        seq = self._activity
+
+        def maybe() -> None:
+            if seq == self._activity and not self.busy() and not self._listening:
+                self.bridge.companionState.emit("idle", "")
+
+        self.loop.call_later(delay, maybe)
+
+    # ------------------------------------------------------------------ requests
+
+    @Slot(str)
+    def on_submit(self, text: str) -> None:
+        if text and text.strip():
+            self._go(self._handle_request(text.strip()))
+
+    @Slot()
+    def on_demo(self) -> None:
+        self._go(self._start_task("Show me how Vayke works", "dry-run", None, provider_spec="demo:"))
+
+    @Slot()
+    def on_stop(self) -> None:
+        self.loop.call_soon_threadsafe(self._emergency_stop, True)
+
+    async def _handle_request(self, text: str) -> None:
+        s = self.settings
+        if self.brain is None or self.capture is None or self.shell is None:
+            self.bridge.notice.emit(
+                "error", N_("Vayke could not start its screen and window access."),
+                N_("Restart Vayke. The log file has details."),
+            )
+            return
+        if self.live_running():
+            self.live.send_text(text)  # typed while talking: part of the same conversation
+            return
+        request = text
+        if self._pending_question is not None:
+            original, question = self._pending_question
+            self._pending_question = None
+            if self._question_owner == self._provider_owner(None):  # never hand it to another provider
+                request = f'{original}\n(You asked: "{question}" The user answered: "{text}")'
+
+        lines = None
+        try:
+            from .core.instant import InstantState, match_instant
+
+            if self._instant_state is None:
+                self._instant_state = InstantState()
+            lines = match_instant(text, self._instant_state)
+        except Exception:
+            log.exception("instant matcher failed")
+            lines = None
+
+        if lines is None:
+            vendor = s.vendor()
+            if vendor not in OFFLINE_VENDORS and not s.disclosure_accepted:
+                self.bridge.notice.emit(
+                    "warn",
+                    N_("Before Vayke can look at your screen, it needs you to accept what it sends to the AI service."),
+                    N_("Finish setup to continue."),
+                )
+                self.bridge.showOnboardingRequested.emit()
+                return
+        await self._start_task(request, s.mode, lines)
+
+    async def _start_task(self, request: str, mode: str, lines: list[str] | None, provider_spec: str | None = None) -> None:
+        if self.busy():
+            assert self._task is not None and self.brain is not None
+            self.brain.stop()
+            self._task.cancel()
+            try:
+                await asyncio.wait_for(asyncio.shield(self._task), timeout=3.0)
+            except Exception:
+                pass
+        self._quiet()
+        self.bridge.inkClear.emit()
+        self._activity += 1
+        self._task = asyncio.create_task(self._run_task(request, mode, lines, provider_spec))
+
+    async def _run_task(self, request: str, mode: str, lines: list[str] | None, provider_spec: str | None) -> None:
+        assert self.brain is not None
+        self.bridge.busyChanged.emit(True)
+        owner = self._provider_owner(provider_spec)
+        if time.time() - self._memory_t > 600 or owner != self._memory_owner:
+            self._memory.clear()  # earlier requests go only to the provider that handled them
+        outcome = Outcome("failed", "")
+        try:
+            outcome = await self.brain.run(
+                request, mode, lines=lines, earlier=list(self._memory), provider_spec=provider_spec
+            )
+        finally:
+            self.bridge.busyChanged.emit(False)
+        if outcome.state == "waiting":
+            self._pending_question = (request, outcome.question)
+            self._question_owner = owner
+        elif lines is None:
+            self._memory.append((request.splitlines()[0][:200], outcome.summary or outcome.state))
+            self._memory = self._memory[-6:]
+            self._memory_t = time.time()
+            self._memory_owner = owner
+        self.bridge.historyChanged.emit()
+        if outcome.state != "waiting":
+            self._idle_later(2.5 if outcome.state == "done" else 5.0)
+
+    def _emergency_stop(self, announce: bool = True) -> None:
+        """Stop everything now. Runs on the brain loop."""
+        was_busy = self.busy()
+        self._stop_gen += 1  # nothing that was in flight may start anything from here on
+        for pending in (self._live_start, self._transcribing):
+            if pending is not None and not pending.done():
+                pending.cancel()  # a conversation still connecting, speech still being transcribed
+        if self.live_running():
+            try:
+                self.live.stop_actions()
+            except Exception:
+                log.exception("stopping live actions failed")
+            asyncio.ensure_future(self._stop_live())  # "stop everything" includes listening
+        if self.brain is not None:
+            self.brain.stop()
+        for fut in list(self._confirms.values()):
+            if not fut.done():
+                fut.set_result(False)
+        self._quiet()
+        if self._listening:
+            self._listening = False
+            asyncio.ensure_future(self._discard_recording())
+        if self.input is not None:
+            self.loop.run_in_executor(None, self._release_input)
+        if self._task is not None and not self._task.done():
+            self._task.cancel()
+        self._pending_question = None
+        if announce and was_busy:
+            self.bridge.companionState.emit("paused", N_("Stopped"))
+            self._idle_later(2.5)
+        elif not was_busy:
+            self.bridge.companionState.emit("idle", "")
+            self.bridge.inkClear.emit()
+
+    def _release_input(self) -> None:
+        try:
+            self.input.release_all()
+        except Exception:
+            log.exception("release_all failed")
+
+    # ------------------------------------------------------------------ confirmations
+
+    async def _confirm(self, request: dict) -> bool:
+        self._confirm_seq += 1
+        cid = f"c-{self._confirm_seq}"
+        fut: asyncio.Future = self.loop.create_future()
+        self._confirms[cid] = fut
+        timeout = max(5, int(self.settings.confirm_timeout_s))
+        self.bridge.confirmRequested.emit({**request, "id": cid, "timeout_s": timeout})
+        self.bridge.companionState.emit("paused", N_("Waiting for you"))
+        try:
+            return bool(await asyncio.wait_for(fut, timeout))
+        except asyncio.TimeoutError:
+            return False  # an unanswered confirmation is a "no"
+        finally:
+            self._confirms.pop(cid, None)
+            self.bridge.confirmResolved.emit(cid)
+
+    @Slot(str, bool)
+    def on_confirm_answered(self, cid: str, approved: bool) -> None:
+        def resolve() -> None:
+            fut = self._confirms.get(cid)
+            if fut is not None and not fut.done():
+                fut.set_result(bool(approved))
+
+        self.loop.call_soon_threadsafe(resolve)
+
+    # ------------------------------------------------------------------ voice
+
+    @Slot()
+    def on_talk_pressed(self) -> None:
+        if self.settings.interaction == "live":
+            self.on_live_toggle()  # press to start a conversation, press again to end it
+        else:
+            self._go(self._begin_listen())
+
+    @Slot()
+    def on_talk_released(self) -> None:
+        if self.settings.interaction != "live":
+            self._go(self._end_listen())
+
+    # ------------------------------------------------------------------ the live conversation
+
+    def live_running(self) -> bool:
+        live = self.live
+        try:
+            return bool(live is not None and live.running)
+        except Exception:
+            return False
+
+    @Slot()
+    def on_live_toggle(self) -> None:
+        now = time.monotonic()
+        if now - getattr(self, "_live_toggle_t", 0.0) < 0.6:
+            return  # a double press, or the shortcut and the button together
+        self._live_toggle_t = now
+        self._go(self._toggle_live())
+
+    async def _toggle_live(self) -> None:
+        assert self._live_lock is not None
+        start = self._live_start
+        if start is not None and not start.done():
+            start.cancel()  # pressed again while it is still connecting: end it before it listens
+            return
+        async with self._live_lock:
+            if self.live_running():
+                await self._stop_live()
+            else:
+                await self._start_live()
+
+    def _live_parts(self) -> tuple[Any, Any, Any, Any, Any]:
+        """(backend, microphone, speaker, echo guard, speech detector) for a new conversation."""
+        s = self.settings
+        if s.vendor() in OFFLINE_VENDORS:
+            # The practice conversation: scripted, silent, no key, nothing leaves this PC.
+            from .brain.live import fake
+
+            return fake.demo_backend(), fake.FakeMic(), fake.FakeSpeaker(), None, None
+        from .brain.live.gemini import make_live_backend
+        from .voice.stream import EchoGuard, MicStream, SpeakerStream, SpeechDetector
+
+        return make_live_backend(s, self.secrets), MicStream(), SpeakerStream(), EchoGuard(s.live_speaker), SpeechDetector()
+
+    async def _start_live(self) -> None:
+        s = self.settings
+        if self.brain is None or self.capture is None or self.shell is None:
+            self.bridge.notice.emit(
+                "error", N_("Vayke could not start its screen and window access."),
+                N_("Restart Vayke. The log file has details."),
+            )
+            return
+        if self._local_model_selected():
+            # A conversation always goes through Google (Gemini Live): never send the voice and
+            # screen of someone who chose a model on this PC there.
+            self.bridge.notice.emit(
+                "warn",
+                N_("Conversations go through Google, so Vayke does not start one while an AI on this PC is selected."),
+                N_('To talk with Vayke, pick Google in Settings > Your key. Or choose "Hold to talk" in '
+                   "Settings > Conversation and speak one request at a time."),
+            )
+            self.bridge.liveState.emit("off", "")
+            return
+        if s.vendor() not in OFFLINE_VENDORS and not s.disclosure_accepted:
+            self.bridge.notice.emit(
+                "warn",
+                N_("Before Vayke can listen and look at your screen, it needs you to accept what it sends to the AI service."),
+                N_("Finish setup to continue."),
+            )
+            self.bridge.showOnboardingRequested.emit()
+            return
+        if self.busy():
+            self._emergency_stop(False)
+        self._quiet()
+        if self._listening:
+            self._listening = False
+            await self._discard_recording()
+        gen = self._stop_gen
+        self.bridge.liveState.emit("connecting", "")
+        backend = None
+        start: asyncio.Future | None = None
+        try:
+            from .brain.live.session import LiveDeps, LiveSession
+
+            backend, mic, speaker, echo, detector = self._live_parts()
+            session = LiveSession(
+                LiveDeps(
+                    settings=s,
+                    backend=backend,
+                    mic=mic,
+                    speaker=speaker,
+                    capture=self.capture,
+                    shell=self.shell,
+                    elements=self.elements,
+                    input_backend=self.input,
+                    monitor=self.monitor,
+                    gate=self.brain.d.gate,
+                    events=self.events,
+                    brain=self.brain,
+                    make_provider=self._make_provider,
+                    fast_spec=self._fast_spec,
+                    echo=echo,
+                    detector=detector,
+                )
+            )
+            self.live = session
+            start = asyncio.ensure_future(session.start())
+            self._live_start = start  # Esc twice or a second press cancels it while it connects
+            try:
+                await start
+            finally:
+                if self._live_start is start:
+                    self._live_start = None
+        except asyncio.CancelledError:
+            me = asyncio.current_task()
+            if start is None or not start.cancelled() or (me is not None and me.cancelling()):
+                raise  # not ours: the brain loop itself is shutting down
+            self.live = None
+            if backend is not None:
+                try:
+                    await asyncio.wait_for(backend.close(), timeout=2.0)
+                except Exception:
+                    log.debug("closing a cancelled connection failed", exc_info=True)
+            self.bridge.liveState.emit("off", "")
+            return
+        except ProviderError as exc:
+            self.live = None
+            self.bridge.notice.emit("error", str(exc), exc.hint)
+            self._live_failed(N_("Could not start"))
+        except Exception as exc:
+            self.live = None
+            log.exception("the live conversation could not start")
+            name = type(exc).__name__
+            if name == "MicError":
+                self.bridge.notice.emit("error", str(exc)[:200], N_("Check your microphone in Settings > Voice."))
+            else:
+                self.bridge.notice.emit(
+                    "error", fmt("The conversation could not start ({error}).", error=name),
+                    N_("The details are in the log file."),
+                )
+            self._live_failed(N_("Could not start"))
+        else:
+            if gen != self._stop_gen:
+                await self._stop_live()  # Esc twice came while it was connecting: it must not stay open
+
+    def _watch_live(self, state: str) -> None:
+        """The conversation can end by itself (silence, the time limit, the service closing)."""
+        if state == "off" and self.live is not None and not self.live_running():
+            self.live = None
+            self.bridge.historyChanged.emit()
+
+    def _live_failed(self, label: str) -> None:
+        self.bridge.liveState.emit("error", label)
+        self.loop.call_later(4.0, lambda: None if self.live_running() else self.bridge.liveState.emit("off", ""))
+
+    async def _stop_live(self) -> None:
+        start = self._live_start
+        if start is not None and not start.done():
+            start.cancel()  # ending a conversation that is still connecting
+        live, self.live = self.live, None
+        if live is None:
+            return
+        try:
+            await asyncio.wait_for(live.stop("ended"), timeout=4.0)
+        except Exception:
+            log.exception("ending the conversation failed")
+        self.bridge.liveState.emit("off", "")
+        self.bridge.historyChanged.emit()
+
+    async def _begin_listen(self) -> None:
+        assert self._voice_lock is not None
+        async with self._voice_lock:
+            if self._listening:
+                return
+            self._quiet()
+            if self.recorder is None:
+                self.bridge.notice.emit("warn", N_("No microphone was found."), N_("Plug one in, or type your request instead."))
+                return
+            gen = self._stop_gen
+            try:
+                await asyncio.to_thread(self.recorder.start, self._on_level)
+            except Exception as exc:
+                log.exception("microphone start failed")
+                self.bridge.notice.emit("error", join(N_("The microphone could not be opened."), str(exc)[:160]),
+                                        N_("Check Settings > Voice."))
+                return
+            if gen != self._stop_gen:  # Esc twice while the microphone was opening
+                await self._discard_recording()
+                return
+            self._listening = True
+            self._activity += 1
+            self.bridge.companionState.emit("listening", "")
+
+    def _on_level(self, level: float) -> None:
+        self.bridge.micLevel.emit(float(level))
+
+    async def _discard_recording(self) -> None:
+        try:
+            await asyncio.to_thread(getattr(self.recorder, "cancel", None) or self.recorder.stop)
+        except Exception:
+            pass
+
+    async def _end_listen(self) -> None:
+        assert self._voice_lock is not None
+        async with self._voice_lock:
+            if not self._listening:
+                return
+            self._listening = False
+            gen = self._stop_gen
+            try:
+                pcm, rate = await asyncio.to_thread(self.recorder.stop)
+            except Exception:
+                log.exception("microphone stop failed")
+                self.bridge.companionState.emit("idle", "")
+                return
+        await self._transcribe(pcm, rate, gen)
+
+    def _get_stt(self):
+        from .voice import make_stt
+
+        s = self.settings
+        key = (s.stt, s.provider, s.language, tuple(sorted(s.base_urls.items())))
+        if self._stt is None or self._stt_key != key:
+            self._stt = make_stt(s.stt, s, self.secrets)
+            self._stt_key = key
+        return self._stt
+
+    async def _transcribe(self, pcm: bytes, rate: int, gen: int | None = None) -> None:
+        gen = self._stop_gen if gen is None else gen
+        if gen != self._stop_gen:
+            return  # Esc twice since the user let go: drop what was heard
+        if len(pcm) < rate * 2 * 0.25:  # under a quarter of a second: an accidental tap
+            self.bridge.companionState.emit("idle", "")
+            return
+        try:
+            from .voice.mic import has_speech, trim_silence
+
+            if not has_speech(pcm, rate):
+                self.bridge.companionState.emit("idle", "")
+                return
+            pcm = trim_silence(pcm, rate) or pcm
+        except ImportError:
+            pass
+        try:
+            stt = self._get_stt()
+        except Exception as exc:
+            log.exception("speech-to-text setup failed")
+            stt = None
+            self.bridge.notice.emit("error", join(N_("Speech-to-text could not start."), str(exc)[:160]),
+                                    N_("Check Settings > Voice."))
+        if stt is None:
+            message = N_("Voice is not set up yet.")  # tr: a notice
+            try:
+                from .voice import stt_status
+
+                message = stt_status(self.settings, self.secrets)[1]
+            except Exception:
+                pass
+            self.bridge.notice.emit("warn", message, N_("Open Settings > Voice, or type your request."))
+            self.bridge.companionState.emit("idle", "")
+            return
+        if gen != self._stop_gen:
+            return
+        self.bridge.companionState.emit("thinking", N_("Turning speech into text"))
+        job = asyncio.ensure_future(stt.transcribe(pcm, rate, self.settings.language or None))
+        self._transcribing = job  # Esc twice cancels it
+        try:
+            text = (await job).strip()
+        except asyncio.CancelledError:
+            me = asyncio.current_task()
+            if not job.cancelled() or (me is not None and me.cancelling()):
+                raise
+            return  # stopped with Esc twice: nothing heard is acted on
+        except ProviderError as exc:
+            self.bridge.notice.emit("error", str(exc), exc.hint)
+            self.bridge.companionState.emit("error", N_("Could not hear that"))
+            self._idle_later()
+            return
+        except Exception as exc:
+            log.exception("transcription failed")
+            self.bridge.notice.emit("error", fmt("Speech-to-text failed ({error}).", error=type(exc).__name__),
+                                    N_("Try again, or type your request."))
+            self.bridge.companionState.emit("error", N_("Could not hear that"))
+            self._idle_later()
+            return
+        finally:
+            if self._transcribing is job:
+                self._transcribing = None
+        if gen != self._stop_gen:
+            return
+        if not text:
+            self.bridge.companionState.emit("idle", "")
+            return
+        self.bridge.transcript.emit(text, True)
+        await self._handle_request(text)
+
+    # ------------------------------------------------------------------ hook callbacks (hook thread: do nothing slow)
+
+    def _hook_escape(self) -> None:
+        self.loop.call_soon_threadsafe(self._emergency_stop, True)
+
+    def _hook_user_input(self, kind: str) -> None:
+        self.loop.call_soon_threadsafe(self._user_input, kind)
+
+    def _hook_talk_down(self) -> None:
+        self.bridge.talkPressed.emit()
+
+    def _hook_talk_up(self) -> None:
+        self.bridge.talkReleased.emit()
+
+    def _hook_panel(self) -> None:
+        self.bridge.showPanelRequested.emit()
+
+    def _user_input(self, kind: str) -> None:
+        """Your input wins: real mouse or keyboard use stops a task that is driving."""
+        if self.live_running():
+            try:
+                if self.live.user_took_over():
+                    self.bridge.companionState.emit("paused", N_("You took over"))
+                    self._idle_later(2.5)
+            except Exception:
+                log.exception("live user_took_over failed")
+        if self.brain is None or not self.busy():
+            return
+        if self.brain.user_took_over():
+            if self._task is not None:
+                self._task.cancel()
+            self.bridge.companionState.emit("paused", N_("You took over"))
+            self._idle_later(2.5)
+
+    # ------------------------------------------------------------------ settings
+
+    @Slot(str)
+    def on_mode_selected(self, mode: str) -> None:
+        from .core.types import MODES
+
+        if mode not in MODES:
+            return
+        if mode == "drive" and not self.settings.drive_allowed:
+            # The panel asks for consent before it sends this; never trust that alone.
+            self.bridge.notice.emit(
+                "warn", N_("Vayke cannot use your mouse until you allow it."), N_("Turn it on in Settings > Safety.")
+            )
+            self.bridge.modeChanged.emit(self.settings.mode)
+            return
+        self.settings.mode = mode
+        save_settings(self.settings)
+        self.bridge.modeChanged.emit(mode)
+        if self.live_running():
+            # The live model's instructions name the mode it started in; tell it.
+            meaning = {
+                "dry-run": "Practice: act only shows what would happen; the screen does not change",
+                "background": "In the background: act works inside apps through accessibility",
+                "drive": "Use my mouse: act moves the real mouse and types",
+                "guide": "Show me how: act is refused; point at things with draw and explain",
+            }[mode]
+            live = self.live
+            # This slot runs on the UI thread; the session lives on the brain loop.
+            self.loop.call_soon_threadsafe(live.note, f"[Vayke] The user switched the mode to {meaning}.")
+
+    @Slot()
+    def on_settings_saved(self) -> None:
+        s = self.settings
+        try:
+            save_settings(s)
+        except OSError as exc:
+            self.bridge.notice.emit("error", fmt("Settings could not be saved ({error}).", error=str(exc)), "")
+        if self.monitor is not None:
+            try:
+                self.monitor.set_hotkeys(s.hotkey_talk, s.hotkey_panel)
+            except Exception as exc:
+                self.bridge.notice.emit("warn", fmt("That shortcut could not be used ({error}).", error=str(exc)[:100]),
+                                        N_("Pick another in Settings > Shortcuts."))
+        if self.brain is not None:
+            try:
+                gate = getattr(self.brain.d, "gate", None)
+                if gate is not None and hasattr(gate, "confirmations"):
+                    # Updated in place: a running task and a running conversation hold this same
+                    # object, so the change applies to every step that runs after the save.
+                    gate.confirmations = bool(s.confirmations)
+                else:
+                    self.brain.d.gate = self._make_gate()
+            except Exception:
+                log.exception("gate rebuild failed")
+        self._quiet()
+        old_tts = self.tts
+        fresh = self._try(N_("Spoken replies"), self._make_tts)
+        if fresh is not None:
+            self.tts = fresh
+            close = getattr(old_tts, "close", None)
+            if close is not None and old_tts is not fresh:
+                try:
+                    close()
+                except Exception:
+                    log.exception("closing the old voice failed")
+        self._stt = None
+        if self.live is not None and self._local_model_selected():
+            # The user just chose a model on this PC: stop sending their voice and screen to Google.
+            self.bridge.notice.emit(
+                "info", N_("The conversation ended because you picked an AI on this PC. Conversations go through Google."),
+                N_('To keep talking, choose "Hold to talk" in Settings > Conversation.'),
+            )
+            self._go(self._stop_live())
+        try:
+            from .ui import motion
+
+            motion.set_preference(s.motion)
+        except Exception:
+            log.debug("motion preference not applied", exc_info=True)
+        self.bridge.settingsChanged.emit()
+        self.bridge.modeChanged.emit(s.mode)
+
+    @Slot(str, str, str)
+    def on_key_check(self, vendor: str, model: str, key: str) -> None:
+        self._go(self._key_check(vendor, model, key))
+
+    async def _key_check(self, vendor: str, model: str, key: str) -> None:
+        provider = None
+        try:
+            from .brain.providers import info, make_provider
+
+            row = info(vendor)
+            spec = f"{vendor}:{model or (row.default_model if row else '')}"
+            secrets = _KeyOverlay(self.secrets, row.key_name if row else vendor, key.strip())
+            provider = make_provider(spec, self.settings, secrets)
+            ok, message = await asyncio.wait_for(provider.check(), timeout=30)
+        except ProviderError as exc:
+            english = f"{exc} {exc.hint}".strip()
+            both = join(str(exc), exc.hint)  # the error and what to do, each translated on its own
+            ok, message = False, (both if both == english else english)
+        except asyncio.TimeoutError:
+            ok, message = False, N_("The provider did not answer in time.")  # tr: the result of checking a key
+        except Exception as exc:
+            log.exception("key check failed")
+            ok, message = False, fmt("The check could not run ({error}).", error=type(exc).__name__)  # tr: the result of checking a key
+        finally:
+            if provider is not None:
+                try:
+                    await provider.aclose()
+                except Exception:
+                    pass
+        self.bridge.keyCheckResult.emit(vendor, bool(ok), str(message))
+
+    @Slot(str, str)
+    def on_models_requested(self, vendor: str, key: str) -> None:
+        self._go(self._models(vendor, key))
+
+    async def _models(self, vendor: str, key: str) -> None:
+        models: list[str] = []
+        try:
+            from .brain.providers import list_models
+
+            models = await asyncio.wait_for(list_models(vendor, self.settings, self.secrets, key.strip()), timeout=20)
+        except Exception:
+            log.warning("model list failed", exc_info=True)
+        self.bridge.modelsResult.emit(vendor, list(models))
