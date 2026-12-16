@@ -63,6 +63,12 @@ class Settings:
     confirmations: bool = True  # ask before send / delete / pay / credentials
     confirm_timeout_s: int = 30  # an unanswered confirmation is denied after this
     pointer_tolerance_px: int = 6  # pointer drift below this is not "the user took over"
+    # Background skills (vayke.skills): jobs done directly (files, Office, settings, apps) instead
+    # of through the screen. Off: every job goes through the screen.
+    skills_enabled: bool = True
+    # Commands the command skill runs: "ask" (every command asks, showing it) or "quiet" (commands
+    # the command skill marks read-only run without asking; everything else still asks).
+    command_policy: str = "ask"
 
     # models. Specs are "vendor:model".
     provider: str = "gemini:gemini-4-hydrogen"  # one key covers the screen and voice
@@ -141,6 +147,7 @@ def settings_path() -> Path:
 
 
 SETTINGS_VERSION = 2  # 2: drive_fallback gained "session", the new default
+COMMAND_POLICIES: tuple[str, ...] = ("ask", "quiet")
 LEGACY_APP_NAMES: tuple[str, ...] = ("Amrak",)  # what the app was called before
 
 
@@ -189,6 +196,8 @@ def load_settings(path: Path | None = None) -> Settings:
             ok = isinstance(value, str)
         if ok:
             setattr(s, f.name, value)
+    if s.command_policy not in COMMAND_POLICIES:
+        s.command_policy = "ask"  # an unknown value never loosens anything
     if s.settings_version < 2 and s.drive_fallback == "ask":
         s.drive_fallback = "session"  # "ask" was only the old default; asking once per session replaced it
     s.settings_version = SETTINGS_VERSION

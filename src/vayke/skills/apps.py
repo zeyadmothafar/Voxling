@@ -1,0 +1,1294 @@
+"""Apps and windows: open, close, switch, list, arrange.
+
+Every window call goes through an ``AppsBackend`` (``set_backend`` swaps it,
+so tests use a fake and the controller can share its ``WindowsShell``). The
+Windows backend never lists, matches or touches Vayke's own windows, and the
+skills filter them out again.
+
+* Opening goes through the shell's app index (``WindowsShell.resolve`` /
+  ``open``). Command shells and system tools (``SHELLS_AND_SYSTEM_TOOLS``) ask
+  first.
+* Closing is polite: ``WM_CLOSE`` to the app's top windows, so an app with
+  unsaved work asks the user itself. Nothing is killed unless the user asks
+  for "force quit", which asks first.
+* Arranging uses ``SetWindowPos`` in physical pixels (per-monitor DPI aware),
+  on the visible frame (the invisible resize borders of Windows 10 and 11 are
+  added back), and never activates a window it moves.
+
+Results carry window titles to the model; nothing here logs a title.
+"""
+from __future__ import annotations
+
+import asyncio
+import ctypes
+import logging
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+from ctypes import wintypes
+from dataclasses import dataclass
+from typing import Any, Callable, Protocol
+
+from vayke.core.safety import (
+    RUNNABLE_EXTENSIONS,
+    SHELLS_AND_SYSTEM_TOOLS,
+    _opens_program_file,
+    _starts_shell_or_tool,
+    _text_verdict,
+)
+from vayke.core.text import N_, fmt, marked
+from vayke.core.types import ActionResult, Rect, WindowInfo
+from vayke.win.shell import _WELL_KNOWN, _key, app_query, classify_target, clean_target, looks_like_path
+
+from .base import SAFE, FunctionSkill, Risk, SkillContext, SkillResult, register
+
+log = logging.getLogger("vayke.skills.apps")
+
+TITLE_CHARS = 60
+MAX_LISTED = 40
+CLOSE_WAIT_S = 2.0
+
+# --------------------------------------------------------------------------- the backend
+
+
+class OwnWindowError(PermissionError):
+    """The window is one of Vayke's own (never a target)."""
+
+
+class WindowGoneError(Exception):
+    """The window closed before Vayke could act on it."""
+
+
+class NotRespondingError(Exception):
+    """The window's app is not responding."""
+
+
+@dataclass(frozen=True)
+class Screen:
+    """One display: its id (as Windows numbers it, e.g. DISPLAY2 -> 2), whole area and work area, in screen px."""
+
+    id: int
+    rect: Rect
+    work: Rect
+    primary: bool = False
+    scale: float = 1.0
+
+
+class AppsBackend(Protocol):
+    def windows(self) -> list[WindowInfo]:
+        """App windows (what Alt+Tab shows), front to back, minimised ones included; never Vayke's own."""
+
+    def foreground(self) -> WindowInfo | None: ...
+
+    def window_info(self, hwnd: int) -> WindowInfo | None: ...
+
+    def resolve(self, name: str) -> tuple[str, str, str] | None: ...
+
+    def open(self, name: str) -> ActionResult: ...
+
+    def open_with(self, kind: str, value: str, file_path: str) -> None:
+        """Start the resolved app with a file. Raises OSError (or ValueError for a kind it cannot do)."""
+
+    def close(self, hwnd: int) -> bool:
+        """Ask a window to close (WM_CLOSE)."""
+
+    def is_window(self, hwnd: int) -> bool: ...
+
+    def terminate(self, pid: int) -> bool: ...
+
+    def activate(self, hwnd: int) -> bool: ...
+
+    def show(self, hwnd: int, state: str) -> bool:
+        """state: minimize | maximize | restore | show (restore without activating)."""
+
+    def placement(self, hwnd: int) -> str:
+        """normal | minimized | maximized."""
+
+    def screens(self) -> list[Screen]: ...
+
+    def frame_rect(self, hwnd: int) -> Rect: ...
+
+    def move(self, hwnd: int, rect: Rect, *, raise_window: bool = False) -> bool:
+        """Put the window's visible frame at ``rect`` (restoring it first if needed); never activates."""
+
+    def set_topmost(self, hwnd: int, on: bool) -> bool: ...
+
+    def is_topmost(self, hwnd: int) -> bool: ...
+
+
+_backend: AppsBackend | None = None
+_backend_lock = threading.Lock()
+
+
+def set_backend(backend: AppsBackend | None) -> AppsBackend | None:
+    """Use ``backend`` for every apps skill (None: the default Windows backend). Returns the previous one."""
+    global _backend
+    with _backend_lock:
+        previous, _backend = _backend, backend
+    return previous
+
+
+def use_shell(shell: Any) -> None:
+    """Share the app's ``WindowsShell`` (its app index and its list of Vayke's own windows)."""
+    set_backend(WindowsAppsBackend(shell))
+
+
+def backend() -> AppsBackend:
+    global _backend
+    with _backend_lock:
+        if _backend is None:
+            _backend = WindowsAppsBackend()
+        return _backend
+
+
+# --------------------------------------------------------------------------- pure helpers
+
+_FRONT_WORDS = frozenset({"", "this", "this window", "this app", "current", "current window", "the window",
+                          "front", "front window", "active", "active window", "it", "foreground"})
+
+# Names people say -> process names of the windows they mean.
+_EXTRA_ALIASES: dict[str, tuple[str, ...]] = {
+    "calculator": ("calculatorapp", "calculator", "calc"),
+    "calc": ("calculatorapp", "calculator", "calc"),
+    "settings": ("systemsettings",),
+    "windows settings": ("systemsettings",),
+    "terminal": ("windowsterminal", "wt", "openconsole"),
+    "windows terminal": ("windowsterminal", "wt", "openconsole"),
+    "file explorer": ("explorer",), "explorer": ("explorer",), "files": ("explorer",),
+    "teams": ("ms-teams", "teams", "msteams"), "microsoft teams": ("ms-teams", "teams", "msteams"),
+    "outlook": ("outlook", "olk"), "new outlook": ("olk",),
+    "photos": ("photos", "microsoft.photos"),
+    "store": ("winstore.app",), "microsoft store": ("winstore.app",),
+    "snipping tool": ("snippingtool", "screenclippinghost"),
+    "paint": ("mspaint",),
+    "task manager": ("taskmgr",),
+    "visual studio": ("devenv",),
+    "acrobat": ("acrobat", "acrord32"), "adobe reader": ("acrord32", "acrobat"),
+}
+
+
+def _aliases() -> dict[str, tuple[str, ...]]:
+    out: dict[str, list[str]] = {}
+    for names, _display, candidates in _WELL_KNOWN:
+        stems = [os.path.splitext(value)[0].lower() for kind, value in candidates if kind == "exe"]
+        for name in names:
+            out.setdefault(name, []).extend(stems)
+    for name, stems in _EXTRA_ALIASES.items():
+        out.setdefault(name, []).extend(stems)
+    return {name: tuple(dict.fromkeys(stems)) for name, stems in out.items()}
+
+
+APP_ALIASES = _aliases()
+
+# Friendly names of command shells and system tools (beyond their program names).
+_SYSTEM_TOOL_PHRASES = (
+    "command prompt", "terminal", "registry", "group policy", "local security policy", "task scheduler",
+    "computer management", "disk management", "device manager", "event viewer", "local users and groups",
+    "system configuration", "services", "windows subsystem for linux", "git bash", "developer powershell",
+    "control panel",
+)
+
+
+def is_system_tool_name(name: str) -> bool:
+    """Does this app name mean a command shell or a system tool? Pure and fast."""
+    text = clean_target(name)
+    if not text:
+        return False
+    if _starts_shell_or_tool(text):
+        return True
+    key = app_query(text)
+    tokens = key.split()
+    if key.replace(" ", "") in SHELLS_AND_SYSTEM_TOOLS or any(t in SHELLS_AND_SYSTEM_TOOLS for t in tokens):
+        return True
+    if any(t.removesuffix(".msc").removesuffix(".cpl") in SHELLS_AND_SYSTEM_TOOLS for t in text.lower().split()):
+        return True
+    for names, _display, candidates in _WELL_KNOWN:
+        if key in names:
+            if any(os.path.splitext(v)[0].lower() in SHELLS_AND_SYSTEM_TOOLS for k, v in candidates if k == "exe"):
+                return True
+    padded = f" {key} "
+    return any(f" {phrase} " in padded for phrase in _SYSTEM_TOOL_PHRASES)
+
+
+def resolved_is_system_tool(kind: str, value: str) -> bool:
+    """Is what the app index found a command shell or a system tool?"""
+    if kind in ("exe", "shortcut", "path"):
+        stem = os.path.splitext(os.path.basename(value))[0].lower()
+        return stem in SHELLS_AND_SYSTEM_TOOLS or is_system_tool_name(stem)
+    if kind == "aumid":
+        return "windowsterminal" in value.lower()
+    return False
+
+
+def short_title(title: str, limit: int = TITLE_CHARS) -> str:
+    flat = " ".join((title or "").split())
+    return flat if len(flat) <= limit else flat[: limit - 1].rstrip() + "…"
+
+
+def match_windows(query: str, windows: list[WindowInfo]) -> tuple[list[WindowInfo], str]:
+    """The windows a name means: by app (all its windows), else by title. ``(windows, "app" | "title" | "")``.
+    ``#<id>`` picks one window by the id the window list gave. Vayke's own windows never match."""
+    pool = [w for w in windows if not w.own]
+    text = clean_target(query)
+    m = re.fullmatch(r"#\s*(\d+)", text)
+    if m:
+        hit = [w for w in pool if w.hwnd == int(m.group(1))]
+        return hit, "title" if hit else ""
+    key = app_query(text)
+    if not key:
+        return [], ""
+    compact = key.replace(" ", "")
+    stems = set(APP_ALIASES.get(key, ())) | {compact, key}
+    by_app = [w for w in pool if w.app.lower() in stems]
+    if by_app:
+        return by_app, "app"
+    folded = text.casefold()
+    by_title = [w for w in pool if folded in (w.title or "").casefold()]
+    if by_title:
+        return by_title, "title"
+    if len(compact) >= 4:
+        by_prefix = [w for w in pool if w.app.lower().startswith(compact)]
+        if by_prefix:
+            return by_prefix, "app"
+    words = key.split()
+    by_words = [w for w in pool if words and all(word in _key(w.title or "").split() for word in words)]
+    if by_words:
+        return by_words, "title"
+    return [], ""
+
+
+# Whole sentences per state, so every language can order the words its own way.
+_STATE_SENTENCES = {
+    "minimize": N_("Minimise {target}."),
+    "maximize": N_("Maximise {target}."),
+    "restore": N_("Restore {target}."),
+}
+# Names of the screen areas for "Put {target} on the {position} of the screen."
+_POSITION_NAMES = {
+    "left": N_("left half"), "right": N_("right half"), "top": N_("top half"), "bottom": N_("bottom half"),
+    "top_left": N_("top-left quarter"), "top_right": N_("top-right quarter"),
+    "bottom_left": N_("bottom-left quarter"), "bottom_right": N_("bottom-right quarter"),
+    "left_third": N_("left third"), "middle_third": N_("middle third"), "right_third": N_("right third"),
+    "center": N_("centre"), "full": N_("whole"),
+}
+POSITIONS = ("left", "right", "top", "bottom", "top_left", "top_right", "bottom_left", "bottom_right",
+             "left_third", "middle_third", "right_third", "center", "full")
+
+
+def position_rect(work: Rect, position: str) -> Rect:
+    """Where a window goes inside a display's work area."""
+    x, y, w, h = work
+    hw, hh, tw = w // 2, h // 2, w // 3
+    table: dict[str, Rect] = {
+        "left": (x, y, hw, h),
+        "right": (x + hw, y, w - hw, h),
+        "top": (x, y, w, hh),
+        "bottom": (x, y + hh, w, h - hh),
+        "top_left": (x, y, hw, hh),
+        "top_right": (x + hw, y, w - hw, hh),
+        "bottom_left": (x, y + hh, hw, h - hh),
+        "bottom_right": (x + hw, y + hh, w - hw, h - hh),
+        "left_third": (x, y, tw, h),
+        "middle_third": (x + tw, y, w - 2 * tw, h),
+        "right_third": (x + w - tw, y, tw, h),
+        "center": (x + w // 6, y + h // 8, w - 2 * (w // 6), h - 2 * (h // 8)),
+        "full": (x, y, w, h),
+    }
+    if position not in table:
+        raise ValueError(f"unknown position {position!r}")
+    return table[position]
+
+
+def screen_of(rect: Rect, screens: list[Screen]) -> Screen | None:
+    """The display holding a rectangle's centre (the nearest one when it is in a gap)."""
+    if not screens:
+        return None
+    cx, cy = rect[0] + rect[2] // 2, rect[1] + rect[3] // 2
+    best, best_d = screens[0], None
+    for s in screens:
+        sx, sy, sw, sh = s.rect
+        if sx <= cx < sx + sw and sy <= cy < sy + sh:
+            return s
+        dx = max(sx - cx, 0, cx - (sx + sw - 1))
+        dy = max(sy - cy, 0, cy - (sy + sh - 1))
+        if best_d is None or dx * dx + dy * dy < best_d:
+            best, best_d = s, dx * dx + dy * dy
+    return best
+
+
+_ORDINALS = {"first": "1", "one": "1", "second": "2", "two": "2", "third": "3", "three": "3", "fourth": "4",
+             "four": "4", "main": "primary"}
+
+
+def pick_screen(screens: list[Screen], spec: str | None, current: Screen | None) -> Screen | None:
+    """A display from what the user said: current, primary, next, previous, left, right or a number."""
+    if not screens:
+        return None
+    words = [w for w in re.split(r"[\s_\-]+", (spec or "").strip().lower())
+             if w and w not in ("display", "screen", "monitor", "the", "my", "on", "to", "number", "no", "#")]
+    s = " ".join(_ORDINALS.get(w, w) for w in words)
+    primary = next((x for x in screens if x.primary), screens[0])
+    ordered = sorted(screens, key=lambda x: (x.rect[0], x.rect[1]))
+    here = current or primary
+    if s in ("", "current", "this", "same"):
+        return here
+    if s == "primary":
+        return primary
+    if s in ("next", "other", "another"):
+        i = ordered.index(here) if here in ordered else 0
+        return ordered[(i + 1) % len(ordered)]
+    if s in ("previous", "prev", "last"):
+        i = ordered.index(here) if here in ordered else 0
+        return ordered[(i - 1) % len(ordered)]
+    if s in ("left", "leftmost"):
+        return ordered[0]
+    if s in ("right", "rightmost"):
+        return ordered[-1]
+    if s.isdigit():
+        n = int(s)
+        hit = next((x for x in screens if x.id == n), None)
+        if hit is not None:
+            return hit
+        return ordered[n - 1] if 1 <= n <= len(ordered) else None
+    return None
+
+
+def map_rect(rect: Rect, src: Rect, dst: Rect) -> Rect:
+    """The same place and proportions on another work area (never larger than it)."""
+    x, y, w, h = rect
+    sx, sy, sw, sh = src
+    dx, dy, dw, dh = dst
+    fx = dw / max(1, sw)
+    fy = dh / max(1, sh)
+    nw = max(200, min(dw, round(w * fx)))
+    nh = max(150, min(dh, round(h * fy)))
+    nx = dx + round((x - sx) * fx)
+    ny = dy + round((y - sy) * fy)
+    nx = max(dx, min(nx, dx + dw - nw))
+    ny = max(dy, min(ny, dy + dh - nh))
+    return (nx, ny, min(nw, dw), min(nh, dh))
+
+
+def outer_from_frame(target: Rect, outer: Rect, frame: Rect) -> Rect:
+    """The window rectangle that puts its visible frame at ``target`` (adds the invisible borders back)."""
+    left = frame[0] - outer[0]
+    top = frame[1] - outer[1]
+    right = (outer[0] + outer[2]) - (frame[0] + frame[2])
+    bottom = (outer[1] + outer[3]) - (frame[1] + frame[3])
+    if not (0 <= left <= 32 and 0 <= top <= 32 and 0 <= right <= 32 and 0 <= bottom <= 32):
+        left = top = right = bottom = 0  # nonsense from an odd window: use the frame as it is
+    x, y, w, h = target
+    return (x - left, y - top, w + left + right, h + top + bottom)
+
+
+# --------------------------------------------------------------------------- Windows backend
+
+_GWL_STYLE, _GWL_EXSTYLE = -16, -20
+_WS_EX_TOPMOST = 0x00000008
+_WS_EX_TOOLWINDOW = 0x00000080
+_WS_EX_APPWINDOW = 0x00040000
+_WS_EX_NOACTIVATE = 0x08000000
+_GW_OWNER = 4
+_WM_CLOSE = 0x0010
+_SW_MAXIMIZE, _SW_SHOWMINNOACTIVE, _SW_SHOWNOACTIVATE, _SW_RESTORE = 3, 7, 4, 9
+_SWP_NOSIZE, _SWP_NOMOVE, _SWP_NOZORDER, _SWP_NOACTIVATE, _SWP_NOOWNERZORDER = 0x1, 0x2, 0x4, 0x10, 0x200
+_HWND_TOP, _HWND_TOPMOST, _HWND_NOTOPMOST = 0, -1, -2
+_DWMWA_EXTENDED_FRAME_BOUNDS, _DWMWA_CLOAKED = 9, 14
+_MONITORINFOF_PRIMARY = 1
+_PROCESS_TERMINATE = 0x0001
+_SKIP_CLASSES = frozenset({"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
+                           "Windows.UI.Core.CoreWindow", "NotifyIconOverflowWindow"})
+
+
+class _MONITORINFOEXW(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT),
+                ("dwFlags", wintypes.DWORD), ("szDevice", wintypes.WCHAR * 32)]
+
+
+class _W32:
+    """Our own user32/kernel32/dwmapi handles with prototypes (independent of other modules')."""
+
+    def __init__(self) -> None:
+        H, B, D, I = wintypes.HWND, wintypes.BOOL, wintypes.DWORD, ctypes.c_int
+        u = self.user32 = ctypes.WinDLL("user32", use_last_error=True)
+        k = self.kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        self.WNDENUMPROC = ctypes.WINFUNCTYPE(B, H, wintypes.LPARAM)
+        self.MONITORENUMPROC = ctypes.WINFUNCTYPE(B, wintypes.HMONITOR, wintypes.HDC, ctypes.POINTER(wintypes.RECT),
+                                                  wintypes.LPARAM)
+
+        def proto(dll, name, argtypes, restype):
+            fn = getattr(dll, name)
+            fn.argtypes, fn.restype = argtypes, restype
+
+        proto(u, "EnumWindows", [self.WNDENUMPROC, wintypes.LPARAM], B)
+        proto(u, "IsWindow", [H], B)
+        proto(u, "IsWindowVisible", [H], B)
+        proto(u, "IsIconic", [H], B)
+        proto(u, "IsZoomed", [H], B)
+        proto(u, "IsHungAppWindow", [H], B)
+        proto(u, "GetWindow", [H, wintypes.UINT], H)
+        proto(u, "GetClassNameW", [H, wintypes.LPWSTR, I], I)
+        proto(u, "GetWindowTextLengthW", [H], I)
+        proto(u, "GetWindowRect", [H, ctypes.POINTER(wintypes.RECT)], B)
+        proto(u, "PostMessageW", [H, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM], B)
+        proto(u, "ShowWindowAsync", [H, I], B)
+        proto(u, "SetWindowPos", [H, H, I, I, I, I, wintypes.UINT], B)
+        proto(u, "EnumDisplayMonitors", [wintypes.HDC, ctypes.POINTER(wintypes.RECT), self.MONITORENUMPROC,
+                                         wintypes.LPARAM], B)
+        proto(u, "GetMonitorInfoW", [wintypes.HMONITOR, ctypes.POINTER(_MONITORINFOEXW)], B)
+        self.GetWindowLongPtr = getattr(u, "GetWindowLongPtrW", None) or u.GetWindowLongW
+        self.GetWindowLongPtr.argtypes, self.GetWindowLongPtr.restype = [H, I], ctypes.c_ssize_t
+        proto(k, "OpenProcess", [D, B, D], wintypes.HANDLE)
+        proto(k, "TerminateProcess", [wintypes.HANDLE, wintypes.UINT], B)
+        proto(k, "CloseHandle", [wintypes.HANDLE], B)
+        try:
+            d = self.dwmapi = ctypes.WinDLL("dwmapi", use_last_error=True)
+            proto(d, "DwmGetWindowAttribute", [H, D, ctypes.c_void_p, D], ctypes.c_long)
+        except OSError:
+            self.dwmapi = None
+
+
+_w32: _W32 | None = None
+
+
+def _api() -> _W32:
+    global _w32
+    if sys.platform != "win32":
+        raise OSError("Windows only")
+    if _w32 is None:
+        _w32 = _W32()
+    return _w32
+
+
+class WindowsAppsBackend:
+    """``AppsBackend`` for Windows, on top of ``WindowsShell``. Every method is blocking."""
+
+    def __init__(self, shell: Any = None) -> None:
+        self._shell = shell
+        self._lock = threading.Lock()
+
+    @property
+    def shell(self) -> Any:
+        with self._lock:
+            if self._shell is None:
+                from vayke.win.shell import WindowsShell
+
+                self._shell = WindowsShell()
+            return self._shell
+
+    # ---- reading
+
+    def _class(self, hwnd: int) -> str:
+        buf = ctypes.create_unicode_buffer(256)
+        _api().user32.GetClassNameW(hwnd, buf, 256)
+        return buf.value
+
+    def _cloaked(self, hwnd: int) -> bool:
+        L = _api()
+        if L.dwmapi is None:
+            return False
+        value = wintypes.DWORD(0)
+        hr = L.dwmapi.DwmGetWindowAttribute(hwnd, _DWMWA_CLOAKED, ctypes.byref(value), ctypes.sizeof(value))
+        return hr == 0 and value.value != 0
+
+    def _is_app_window(self, hwnd: int) -> bool:
+        """A window Alt+Tab would show (minimised ones included)."""
+        L = _api()
+        u = L.user32
+        if not u.IsWindowVisible(hwnd):
+            return False
+        ex = L.GetWindowLongPtr(hwnd, _GWL_EXSTYLE)
+        app_window = bool(ex & _WS_EX_APPWINDOW)
+        if not app_window and (ex & (_WS_EX_TOOLWINDOW | _WS_EX_NOACTIVATE) or u.GetWindow(hwnd, _GW_OWNER)):
+            return False
+        if u.GetWindowTextLengthW(hwnd) <= 0 or self._cloaked(hwnd):
+            return False
+        return self._class(hwnd) not in _SKIP_CLASSES
+
+    def windows(self) -> list[WindowInfo]:
+        from vayke.win.dpi import ensure_dpi_aware
+
+        L = _api()
+        ensure_dpi_aware()
+        found: list[int] = []
+
+        def collect(hwnd, _lparam):
+            if hwnd:
+                found.append(int(hwnd))
+            return True
+
+        L.user32.EnumWindows(L.WNDENUMPROC(collect), 0)
+        out: list[WindowInfo] = []
+        for hwnd in found:
+            try:
+                if not self._is_app_window(hwnd):
+                    continue
+                info = self.shell.window_info(hwnd)
+            except Exception:
+                continue
+            if info is not None and not info.own:
+                out.append(info)
+        return out
+
+    def foreground(self) -> WindowInfo | None:
+        info = self.shell.foreground()
+        return None if info is None or info.own else info
+
+    def window_info(self, hwnd: int) -> WindowInfo | None:
+        return self.shell.window_info(hwnd)
+
+    def is_window(self, hwnd: int) -> bool:
+        return bool(hwnd) and bool(_api().user32.IsWindow(hwnd))
+
+    def placement(self, hwnd: int) -> str:
+        u = _api().user32
+        if u.IsIconic(hwnd):
+            return "minimized"
+        if u.IsZoomed(hwnd):
+            return "maximized"
+        return "normal"
+
+    def is_topmost(self, hwnd: int) -> bool:
+        return bool(_api().GetWindowLongPtr(hwnd, _GWL_EXSTYLE) & _WS_EX_TOPMOST)
+
+    def screens(self) -> list[Screen]:
+        from vayke.win.dpi import ensure_dpi_aware, monitor_scale
+
+        L = _api()
+        ensure_dpi_aware()
+        found: list[Screen] = []
+
+        def collect(hmonitor, _hdc, _rect, _lparam):
+            try:
+                info = _MONITORINFOEXW()
+                info.cbSize = ctypes.sizeof(_MONITORINFOEXW)
+                if L.user32.GetMonitorInfoW(hmonitor, ctypes.byref(info)):
+                    m, w = info.rcMonitor, info.rcWork
+                    digits = re.search(r"(\d+)$", info.szDevice or "")
+                    found.append(Screen(
+                        id=int(digits.group(1)) if digits else len(found) + 1,
+                        rect=(m.left, m.top, m.right - m.left, m.bottom - m.top),
+                        work=(w.left, w.top, w.right - w.left, w.bottom - w.top),
+                        primary=bool(info.dwFlags & _MONITORINFOF_PRIMARY),
+                        scale=monitor_scale(int(hmonitor or 0)),
+                    ))
+            except Exception:  # never let an exception cross the C callback
+                pass
+            return True
+
+        L.user32.EnumDisplayMonitors(None, None, L.MONITORENUMPROC(collect), 0)
+        found.sort(key=lambda s: (not s.primary, s.rect[0], s.rect[1]))
+        return found
+
+    def _outer_rect(self, hwnd: int) -> Rect:
+        rc = wintypes.RECT()
+        if not _api().user32.GetWindowRect(hwnd, ctypes.byref(rc)):
+            return (0, 0, 0, 0)
+        return (rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top)
+
+    def frame_rect(self, hwnd: int) -> Rect:
+        from vayke.win.dpi import ensure_dpi_aware
+
+        L = _api()
+        ensure_dpi_aware()
+        if L.dwmapi is not None:
+            rc = wintypes.RECT()
+            if L.dwmapi.DwmGetWindowAttribute(hwnd, _DWMWA_EXTENDED_FRAME_BOUNDS, ctypes.byref(rc),
+                                              ctypes.sizeof(rc)) == 0:
+                return (rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top)
+        return self._outer_rect(hwnd)
+
+    # ---- acting (each re-checks that the window is not Vayke's)
+
+    def _guard(self, hwnd: int) -> WindowInfo:
+        info = self.shell.window_info(hwnd) if hwnd else None
+        if info is None:
+            raise WindowGoneError()
+        if info.own:
+            raise OwnWindowError()
+        return info
+
+    def _settle(self, check: Callable[[], bool], timeout: float = 0.6) -> bool:
+        end = time.monotonic() + timeout
+        while True:
+            if check():
+                return True
+            if time.monotonic() >= end:
+                return False
+            time.sleep(0.02)
+
+    def close(self, hwnd: int) -> bool:
+        self._guard(hwnd)
+        return bool(_api().user32.PostMessageW(hwnd, _WM_CLOSE, 0, 0))
+
+    def terminate(self, pid: int) -> bool:
+        if not pid or pid == os.getpid():
+            raise OwnWindowError()
+        L = _api()
+        handle = L.kernel32.OpenProcess(_PROCESS_TERMINATE, False, pid)
+        if not handle:
+            return False
+        try:
+            return bool(L.kernel32.TerminateProcess(handle, 1))
+        finally:
+            L.kernel32.CloseHandle(handle)
+
+    def activate(self, hwnd: int) -> bool:
+        self._guard(hwnd)
+        return bool(self.shell.activate(hwnd))
+
+    def show(self, hwnd: int, state: str) -> bool:
+        self._guard(hwnd)
+        u = _api().user32
+        command = {"minimize": _SW_SHOWMINNOACTIVE, "maximize": _SW_MAXIMIZE, "restore": _SW_RESTORE,
+                   "show": _SW_SHOWNOACTIVATE}[state]
+        before = self.placement(hwnd)
+        # ShowWindowAsync returns the previous visibility, not success (and never waits on a hung
+        # app): check the placement afterwards instead.
+        u.ShowWindowAsync(hwnd, command)
+        if state == "minimize":
+            return self._settle(lambda: self.placement(hwnd) == "minimized")
+        if state == "maximize":
+            return self._settle(lambda: self.placement(hwnd) == "maximized")
+        if before == "minimized":  # back to how it was before (which may be maximised)
+            return self._settle(lambda: self.placement(hwnd) != "minimized")
+        return self._settle(lambda: self.placement(hwnd) == "normal")
+
+    def move(self, hwnd: int, rect: Rect, *, raise_window: bool = False) -> bool:
+        from vayke.win.dpi import ensure_dpi_aware
+
+        self._guard(hwnd)
+        L = _api()
+        u = L.user32
+        ensure_dpi_aware()
+        if u.IsHungAppWindow(hwnd):
+            raise NotRespondingError()
+        if self.placement(hwnd) != "normal":
+            u.ShowWindowAsync(hwnd, _SW_SHOWNOACTIVATE)
+            self._settle(lambda: self.placement(hwnd) == "normal")
+        flags = _SWP_NOACTIVATE | _SWP_NOOWNERZORDER | (0 if raise_window else _SWP_NOZORDER)
+        ok = False
+        for _attempt in range(2):
+            # Moving to a display with another scale makes the app resize itself (WM_DPICHANGED),
+            # and its invisible borders change with it: measure again and place it a second time.
+            x, y, w, h = outer_from_frame(rect, self._outer_rect(hwnd), self.frame_rect(hwnd))
+            ok = bool(u.SetWindowPos(hwnd, _HWND_TOP, x, y, w, h, flags))
+            got = self.frame_rect(hwnd)
+            if all(abs(a - b) <= 2 for a, b in zip(got, rect)):
+                return True
+        return ok
+
+    def set_topmost(self, hwnd: int, on: bool) -> bool:
+        self._guard(hwnd)
+        u = _api().user32
+        after = _HWND_TOPMOST if on else _HWND_NOTOPMOST
+        u.SetWindowPos(hwnd, after, 0, 0, 0, 0, _SWP_NOMOVE | _SWP_NOSIZE | _SWP_NOACTIVATE | _SWP_NOOWNERZORDER)
+        return self.is_topmost(hwnd) == on
+
+    # ---- opening
+
+    def resolve(self, name: str) -> tuple[str, str, str] | None:
+        return self.shell.resolve(name)
+
+    def open(self, name: str) -> ActionResult:
+        return self.shell.open(name, activate=True)
+
+    def open_with(self, kind: str, value: str, file_path: str) -> None:
+        from vayke.win import shell as sh
+
+        target, extra = value, ""
+        if kind == "shortcut":
+            target, extra = _shortcut_target(value)
+        elif kind != "exe":
+            raise ValueError(kind)
+        if not target or not os.path.isfile(target):
+            raise ValueError("no program behind this shortcut")
+        L = sh._api()
+        try:
+            self.shell._claim_last_input()  # let the app come to the front
+        except Exception:
+            pass
+        L.user32.AllowSetForegroundWindow(0xFFFFFFFF)  # ASFW_ANY
+        info = sh._SHELLEXECUTEINFOW()
+        info.cbSize = ctypes.sizeof(info)
+        info.fMask = 0x00000100 | 0x00000400  # SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI
+        info.lpFile = target
+        info.lpParameters = (extra + " " if extra else "") + subprocess.list2cmdline([file_path])
+        info.lpDirectory = os.path.dirname(file_path) or None
+        info.nShow = 1  # SW_SHOWNORMAL
+        with sh._Com():
+            ok = L.shell32.ShellExecuteExW(ctypes.byref(info))
+            err = ctypes.get_last_error()
+        if not ok:
+            raise ctypes.WinError(err or 1)
+
+
+def _shortcut_target(lnk: str) -> tuple[str, str]:
+    """(program, its arguments) behind a .lnk shortcut; ("", "") when there is none (Store apps)."""
+    if not lnk.lower().endswith(".lnk"):
+        return "", ""
+    import comtypes.client
+    from vayke.win import shell as sh
+
+    with sh._Com():
+        link = comtypes.client.CreateObject("WScript.Shell", dynamic=True).CreateShortcut(lnk)
+        return str(link.TargetPath or ""), str(link.Arguments or "")
+
+
+# --------------------------------------------------------------------------- skills: shared parts
+
+
+def _fail(summary: str, error: str, **data: Any) -> SkillResult:
+    return SkillResult(False, summary, dict(data), error=error)
+
+
+def _window_facts(w: WindowInfo, b: AppsBackend | None = None, screens: list[Screen] | None = None) -> dict[str, Any]:
+    facts: dict[str, Any] = {"id": w.hwnd, "app": w.app, "title": short_title(w.title)}
+    if b is not None:
+        try:
+            state = b.placement(w.hwnd)
+            if state != "normal":
+                facts["state"] = state
+        except Exception:
+            pass
+    if screens and len(screens) > 1:
+        s = screen_of(w.rect, screens)
+        if s is not None:
+            facts["display"] = s.id
+    if w.elevated:
+        facts["admin"] = True
+    return facts
+
+
+def _label(w: WindowInfo) -> str:
+    """How a window is named in a summary for the model."""
+    title = short_title(w.title, 40)
+    return f"{w.app} ({title})" if title and w.app else (w.app or title or "the window")
+
+
+def _targets(b: AppsBackend, target: str | None) -> tuple[list[WindowInfo], str]:
+    """The windows ``target`` names; the front window when it names none."""
+    text = clean_target(str(target or ""))
+    if text.lower() in _FRONT_WORDS:
+        front = b.foreground()
+        return ([front], "front") if front is not None and not front.own else ([], "")
+    return match_windows(text, b.windows())
+
+
+def _no_match(target: str | None) -> SkillResult:
+    text = clean_target(str(target or ""))
+    if not text or text.lower() in _FRONT_WORDS:
+        return _fail("There is no window in front to act on.", N_("There is no window in front to act on."))
+    return _fail(f'No open window matches "{text}".', fmt('No open window matches "{name}".', name=text))
+
+
+def _elevated(w: WindowInfo) -> SkillResult:
+    return _fail(f"{w.app or 'That window'} runs as administrator, so it cannot be controlled.",
+                 fmt("{app} runs as administrator, so Vayke cannot control it.", app=w.app or "This window"))
+
+
+def _one(b: AppsBackend, target: str | None) -> tuple[WindowInfo | None, SkillResult | None]:
+    """The single window to act on (the front-most match)."""
+    found, _how = _targets(b, target)
+    if not found:
+        return None, _no_match(target)
+    w = found[0]
+    if w.own:
+        return None, _no_match(target)
+    if w.elevated:
+        return None, _elevated(w)
+    return w, None
+
+
+def _skill(name: str, summary: str, params: dict[str, Any], fn: Callable[[dict[str, Any], SkillContext], SkillResult],
+           *, describe: Callable[[dict[str, Any]], str], risk: Callable[[dict[str, Any], SkillContext], Risk] | None = None
+           ) -> None:
+    async def do(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+        try:
+            return await asyncio.to_thread(fn, dict(args or {}), ctx)
+        except OwnWindowError:
+            return _fail("Vayke does not act on its own windows.", N_("Vayke does not act on its own windows."))
+        except WindowGoneError:
+            return _fail("The window closed before Vayke could act on it.",
+                         N_("The window closed before Vayke could act on it."))
+        except NotRespondingError:
+            return _fail("The app is not responding.", N_("The app is not responding, so Vayke left it alone."))
+        except Exception as exc:
+            log.warning("%s failed: %s", name, type(exc).__name__)  # never the message: it may hold a title
+            return _fail(f"{name} failed.", N_("Something went wrong while arranging the windows."))
+
+    register(FunctionSkill(name=name, summary=summary, params=params, do=do, describe_fn=describe, risk_fn=risk))
+
+
+def _obj(properties: dict[str, Any], required: list[str] | None = None) -> dict[str, Any]:
+    schema: dict[str, Any] = {"type": "object", "properties": properties, "additionalProperties": False}
+    if required:
+        schema["required"] = required
+    return schema
+
+
+_TARGET = {"type": "string", "description": "App name (e.g. 'chrome'), words from a window title, or '#<id>' from "
+                                            "apps.list. Empty: the window in front."}
+_DISPLAY = {"type": "string", "description": "current (default), primary, next, previous, left, right, or a "
+                                             "display number."}
+
+
+def _target_text(args: dict[str, Any], key: str = "target") -> str:
+    text = clean_target(str(args.get(key) or ""))
+    return text if text.lower() not in _FRONT_WORDS else marked(N_("the front window"))
+
+
+# --------------------------------------------------------------------------- apps.open
+
+
+def _open_risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
+    name = clean_target(str(args.get("name") or ""))
+    verdict = _text_verdict(name, "open")
+    if verdict is not None and verdict.decision == "deny":
+        return Risk("deny", verdict.reason, "system")
+    if is_system_tool_name(name):
+        return Risk("confirm", fmt('"{name}" opens a command shell or a system tool, so Vayke asks first.',
+                                   name=short_title(name, 40)), "system")
+    if _opens_program_file(name):
+        return Risk("confirm", fmt('"{name}" is a program or script file, and opening it runs it.',
+                                   name=short_title(name, 40)), "system")
+    return SAFE
+
+
+def _open(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    name = clean_target(str(args.get("name") or ""))
+    if not name:
+        return _fail("No app name was given.", N_("Which app should Vayke open?"))
+    if classify_target(name) is not None or looks_like_path(name):
+        return _fail("That is a web address or a path, not an app name; use the web or files skills.",
+                     fmt('"{name}" is not an app name.', name=short_title(name, 40)))
+    b = backend()
+    hit = b.resolve(name)
+    if hit is None:
+        return _fail(f'No app called "{name}" was found on this PC.',
+                     fmt('Could not find an app called "{name}".', name=name))
+    kind, value, display = hit
+    if kind in ("url", "path"):
+        return _fail("That is not an app.", fmt('"{name}" is not an app name.', name=short_title(name, 40)))
+    if resolved_is_system_tool(kind, value) and not is_system_tool_name(name):
+        # The user asked for something that turned out to be a shell: ask by its real name, so they are asked.
+        return _fail(f'"{name}" turned out to be {display}, a command shell or system tool; ask for it by that name.',
+                     fmt('"{name}" opens {app}, a command shell or system tool. Ask for {app} by name.',
+                         name=short_title(name, 40), app=display))
+    result = b.open(name)
+    if result.ok:
+        return SkillResult(True, f"Opened {display}.", {"app": display})
+    if result.error == "no_target":
+        return _fail(f'No app called "{name}" was found.', fmt('Could not find an app called "{name}".', name=name))
+    if result.error == "cancelled":
+        return _fail(f"Opening {display} was cancelled.", fmt("Opening {app} was cancelled.", app=display))
+    return _fail(f"Windows could not open {display}.", fmt("Windows could not open {app}.", app=display))
+
+
+# --------------------------------------------------------------------------- apps.open_file_with
+
+_RUNNABLE_SUFFIXES = tuple("." + ext for ext in RUNNABLE_EXTENSIONS)
+
+
+def _open_with_risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
+    app = clean_target(str(args.get("app") or ""))
+    path = clean_target(str(args.get("path") or ""))
+    if is_system_tool_name(app):
+        return Risk("confirm", fmt('Opening a file with "{name}" may run it as a command, so Vayke asks first.',
+                                   name=short_title(app, 40)), "system")
+    if path.lower().endswith(_RUNNABLE_SUFFIXES):
+        return Risk("confirm", fmt('"{name}" is a program or script file, and opening it runs it.',
+                                   name=short_title(os.path.basename(path) or path, 40)), "system")
+    return SAFE
+
+
+def _open_with(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    app = clean_target(str(args.get("app") or ""))
+    raw = str(args.get("path") or "")
+    try:
+        path = ctx.resolve_path(raw)
+    except ValueError:
+        return _fail("No file was given.", N_("Which file should Vayke open?"))
+    if not path.exists():
+        return _fail("The file does not exist.", fmt('Could not find the file "{name}".', name=path.name or str(path)))
+    b = backend()
+    hit = b.resolve(app) if app and classify_target(app) is None and not looks_like_path(app) else None
+    if hit is None:
+        return _fail(f'No app called "{app}" was found.', fmt('Could not find an app called "{name}".', name=app))
+    kind, value, display = hit
+    if resolved_is_system_tool(kind, value) and not is_system_tool_name(app):
+        return _fail(f'"{app}" turned out to be {display}; ask for it by that name.',
+                     fmt('"{name}" opens {app}, a command shell or system tool. Ask for {app} by name.',
+                         name=short_title(app, 40), app=display))
+    if kind not in ("exe", "shortcut"):
+        return _fail(f"{display} cannot be started with a file by Vayke (it is a Store app or a page).",
+                     fmt("Vayke cannot open a file with {app}. Open the file from the app instead.", app=display))
+    try:
+        b.open_with(kind, value, str(path))
+    except ValueError:
+        return _fail(f"{display} cannot be started with a file by Vayke.",
+                     fmt("Vayke cannot open a file with {app}. Open the file from the app instead.", app=display))
+    except OSError as exc:
+        code = getattr(exc, "winerror", None) or 0
+        if code == 1223:
+            return _fail(f"Opening the file with {display} was cancelled.", fmt("Opening {app} was cancelled.", app=display))
+        return _fail(f"Windows could not open the file with {display}.", fmt("Windows could not open {app}.", app=display))
+    return SkillResult(True, f"Opened {path.name} with {display}.", {"app": display, "path": str(path)})
+
+
+# --------------------------------------------------------------------------- apps.close / force_quit / switch_to
+
+# Processes that keep Windows itself running: never force-quit.
+_PROTECTED_PROCESSES = frozenset({"explorer", "dwm", "csrss", "winlogon", "wininit", "lsass", "services", "smss",
+                                  "svchost", "system", "sihost", "fontdrvhost", "ctfmon", "logonui", "taskhostw",
+                                  "startmenuexperiencehost", "shellexperiencehost", "searchhost", "textinputhost"})
+
+
+def _close(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    b = backend()
+    found, how = _targets(b, args.get("target"))
+    found = [w for w in found if not w.own]
+    if not found:
+        return _no_match(args.get("target"))
+    if how == "title" and len({w.app for w in found}) > 1:
+        names = sorted({w.app for w in found})
+        return _fail(f"Several apps have a window like that: {', '.join(names)}. Say which one.",
+                     N_("Several windows match. Say which app to close."),
+                     matches=[_window_facts(w) for w in found[:10]])
+    if how in ("title", "front"):
+        found = found[:1]  # one window by its title; every window when the app is named
+    if any(w.elevated for w in found):
+        return _elevated(next(w for w in found if w.elevated))
+    asked = [w for w in found if b.close(w.hwnd)]
+    end = time.monotonic() + CLOSE_WAIT_S
+    still = list(asked)
+    while still and time.monotonic() < end:
+        time.sleep(0.05)
+        still = [w for w in still if b.is_window(w.hwnd)]
+    closed = len(asked) - len(still)
+    app = found[0].app or "the app"
+    data = {"app": app, "asked": len(asked), "closed": closed, "still_open": len(still)}
+    if not asked:
+        return _fail(f"{app} did not accept the request to close.", fmt("{app} did not close.", app=app), **data)
+    if still:
+        return SkillResult(True, f"Asked {len(asked)} {app} window(s) to close; {len(still)} still open, probably "
+                                 f"asking about unsaved work. The user decides there.", data)
+    return SkillResult(True, f"Closed {closed} {app} window(s).", data)
+
+
+def _force_quit_risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
+    return Risk("confirm", fmt('Force quitting "{name}" ends it at once; anything not saved is lost.',
+                               name=short_title(_target_text(args), 40)), "system")
+
+
+def _force_quit(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    b = backend()
+    found, how = _targets(b, args.get("target"))
+    found = [w for w in found if not w.own]
+    if not found:
+        return _no_match(args.get("target"))
+    if how in ("title", "front"):
+        found = found[:1]
+    pids = sorted({w.pid for w in found if w.pid and w.pid != os.getpid()})
+    app = found[0].app or "the app"
+    if found[0].app.lower() in _PROTECTED_PROCESSES:
+        return _fail(f"{app} keeps Windows running; Vayke will not force it to quit.",
+                     fmt("{app} keeps Windows itself running, so Vayke will not force it to quit.", app=app))
+    if any(w.elevated for w in found):
+        return _elevated(next(w for w in found if w.elevated))
+    if not pids:
+        return _no_match(args.get("target"))
+    ended = sum(1 for pid in pids if b.terminate(pid))
+    data = {"app": app, "processes": len(pids), "ended": ended}
+    if not ended:
+        return _fail(f"Windows would not end {app}.", fmt("Windows would not end {app}.", app=app), **data)
+    return SkillResult(True, f"Force quit {app} ({ended} process(es)).", data)
+
+
+def _switch_to(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    b = backend()
+    target = clean_target(str(args.get("target") or ""))
+    if not target:
+        return _fail("No app or window was named.", N_("Which app or window should Vayke switch to?"))
+    w, problem = _one(b, target)
+    if problem:
+        return problem
+    assert w is not None
+    if b.activate(w.hwnd):
+        return SkillResult(True, f"Switched to {_label(w)}.", _window_facts(w))
+    return _fail(f"Windows did not bring {w.app} to the front.",
+                 fmt("Windows did not let Vayke bring {app} to the front.", app=w.app or "the window"))
+
+
+# --------------------------------------------------------------------------- apps.list / front
+
+
+def _list(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    b = backend()
+    wins = [w for w in b.windows() if not w.own]
+    screens = b.screens() if len(wins) else []
+    apps: dict[str, int] = {}
+    for w in wins:
+        apps[w.app or "?"] = apps.get(w.app or "?", 0) + 1
+    listed = [_window_facts(w, b, screens) for w in wins[:MAX_LISTED]]
+    running = [{"app": a, "windows": n} for a, n in apps.items()]
+    summary = (f"{len(wins)} window(s) open in {len(apps)} app(s): "
+               + ", ".join(f"{a} ({n})" for a, n in apps.items()) + "." if wins else "No app windows are open.")
+    data: dict[str, Any] = {"windows": listed, "apps": running}
+    if len(wins) > MAX_LISTED:
+        data["more"] = len(wins) - MAX_LISTED
+    return SkillResult(True, summary, data)
+
+
+def _front(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    b = backend()
+    w = b.foreground()
+    if w is None or w.own:
+        return SkillResult(True, "No app window is in front (the desktop, or only Vayke).", {})
+    return SkillResult(True, f"In front: {_label(w)}.", _window_facts(w, b, b.screens()))
+
+
+# --------------------------------------------------------------------------- apps.show_desktop / window_state
+
+_minimised_by_us: list[int] = []
+_minimised_lock = threading.Lock()
+
+
+def _show_desktop(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    b = backend()
+    if args.get("undo"):
+        with _minimised_lock:
+            hwnds = list(_minimised_by_us)
+            _minimised_by_us.clear()
+        restored = 0
+        for hwnd in reversed(hwnds):  # back to front, so the one that was in front ends in front
+            try:
+                if b.is_window(hwnd) and b.placement(hwnd) == "minimized" and b.show(hwnd, "show"):
+                    restored += 1
+            except (OwnWindowError, WindowGoneError, NotRespondingError):
+                continue
+        return SkillResult(True, f"Brought back {restored} window(s).", {"restored": restored})
+    done: list[int] = []
+    for w in b.windows():
+        if w.own or w.elevated or b.placement(w.hwnd) == "minimized":
+            continue
+        try:
+            if b.show(w.hwnd, "minimize"):
+                done.append(w.hwnd)
+        except (OwnWindowError, WindowGoneError, NotRespondingError):
+            continue
+    with _minimised_lock:
+        _minimised_by_us[:] = done
+    return SkillResult(True, f"Minimised {len(done)} window(s); the desktop is showing.", {"minimized": len(done)})
+
+
+_STATES = ("minimize", "maximize", "restore")
+
+
+def _window_state(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    state = str(args.get("state") or "")
+    if state not in _STATES:
+        return _fail("Unknown window state.", N_("Vayke can minimise, maximise or restore a window."))
+    b = backend()
+    w, problem = _one(b, args.get("target"))
+    if problem:
+        return problem
+    assert w is not None
+    if b.show(w.hwnd, state):
+        done = {"minimize": "Minimised", "maximize": "Maximised", "restore": "Restored"}[state]
+        return SkillResult(True, f"{done} {_label(w)}.", _window_facts(w))
+    return _fail(f"{w.app} did not change.", fmt("{app} did not change.", app=w.app or "The window"))
+
+
+# --------------------------------------------------------------------------- arranging
+
+
+def _bad_display(spec: Any) -> SkillResult:
+    return _fail(f'There is no display "{spec}".', fmt('There is no display called "{name}".', name=str(spec)))
+
+
+def _arrange(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    position = str(args.get("position") or "")
+    if position not in POSITIONS:
+        return _fail("Unknown position.", N_("Vayke does not know that position."))
+    b = backend()
+    w, problem = _one(b, args.get("target"))
+    if problem:
+        return problem
+    assert w is not None
+    screens = b.screens()
+    here = screen_of(b.frame_rect(w.hwnd), screens)
+    screen = pick_screen(screens, args.get("display"), here)
+    if screen is None:
+        return _bad_display(args.get("display"))
+    rect = position_rect(screen.work, position)
+    ok = b.move(w.hwnd, rect, raise_window=True)
+    data = {**_window_facts(w), "position": position, "display": screen.id, "rect": list(rect)}
+    if not ok:
+        return _fail(f"{w.app} did not move.", fmt("{app} would not move.", app=w.app or "The window"), **data)
+    return SkillResult(True, f"Put {_label(w)} on the {position.replace('_', ' ')} of display {screen.id}.", data)
+
+
+def _snap_pair(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    b = backend()
+    left, problem = _one(b, args.get("left"))
+    if problem:
+        return problem
+    right, problem = _one(b, args.get("right"))
+    if problem:
+        return problem
+    assert left is not None and right is not None
+    if left.hwnd == right.hwnd:
+        found, _how = _targets(b, args.get("right"))
+        others = [w for w in found if w.hwnd != left.hwnd and not w.own and not w.elevated]
+        if not others:
+            return _fail("Both names mean the same window.", N_("Both names mean the same window. Name two windows."))
+        right = others[0]
+    screens = b.screens()
+    here = screen_of(b.frame_rect(left.hwnd), screens)
+    screen = pick_screen(screens, args.get("display"), here)
+    if screen is None:
+        return _bad_display(args.get("display"))
+    ok_left = b.move(left.hwnd, position_rect(screen.work, "left"), raise_window=True)
+    ok_right = b.move(right.hwnd, position_rect(screen.work, "right"), raise_window=True)
+    data = {"left": _window_facts(left), "right": _window_facts(right), "display": screen.id}
+    if not (ok_left and ok_right):
+        stuck = left if not ok_left else right
+        return _fail(f"{stuck.app} would not move.", fmt("{app} would not move.", app=stuck.app or "A window"), **data)
+    return SkillResult(True, f"{_label(left)} is on the left and {_label(right)} on the right of display {screen.id}.",
+                       data)
+
+
+def _move_to_display(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    b = backend()
+    w, problem = _one(b, args.get("target"))
+    if problem:
+        return problem
+    assert w is not None
+    screens = b.screens()
+    frame = b.frame_rect(w.hwnd)
+    here = screen_of(frame, screens)
+    screen = pick_screen(screens, args.get("display") or "next", here)
+    if screen is None:
+        return _bad_display(args.get("display"))
+    if here is not None and screen.id == here.id:
+        return SkillResult(True, f"{_label(w)} is already on display {screen.id}.", {**_window_facts(w),
+                                                                                     "display": screen.id})
+    state = b.placement(w.hwnd)
+    if state == "maximized":
+        rect = position_rect(screen.work, "center")
+    else:
+        rect = map_rect(frame, here.work if here else screen.work, screen.work)
+    ok = b.move(w.hwnd, rect, raise_window=True)
+    if ok and state == "maximized":
+        ok = b.show(w.hwnd, "maximize")
+    data = {**_window_facts(w), "display": screen.id}
+    if not ok:
+        return _fail(f"{w.app} did not move.", fmt("{app} would not move.", app=w.app or "The window"), **data)
+    return SkillResult(True, f"Moved {_label(w)} to display {screen.id}.", data)
+
+
+def _keep_on_top(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    on = args.get("on", True) is not False
+    b = backend()
+    w, problem = _one(b, args.get("target"))
+    if problem:
+        return problem
+    assert w is not None
+    if b.set_topmost(w.hwnd, on):
+        what = "now stays on top of other windows" if on else "no longer stays on top"
+        return SkillResult(True, f"{_label(w)} {what}.", {**_window_facts(w), "on_top": on})
+    return _fail(f"{w.app} did not change.", fmt("{app} did not change.", app=w.app or "The window"))
+
+
+# --------------------------------------------------------------------------- registration
+
+_skill(
+    "apps.open", "Open an installed app by name (e.g. 'notepad', 'excel', 'spotify'). Not for web pages or files.",
+    _obj({"name": {"type": "string", "description": "The app's name."}}, ["name"]),
+    _open, risk=_open_risk,
+    describe=lambda a: fmt("Open {app}.", app=clean_target(str(a.get("name") or ""))),
+)
+_skill(
+    "apps.open_file_with", "Open a file with a specific app (e.g. a .txt with Notepad++).",
+    _obj({"path": {"type": "string", "description": "The file."},
+          "app": {"type": "string", "description": "The app to open it with."}}, ["path", "app"]),
+    _open_with, risk=_open_with_risk,
+    describe=lambda a: fmt("Open {file} with {app}.", file=str(a.get("path") or ""),
+                           app=clean_target(str(a.get("app") or ""))),
+)
+_skill(
+    "apps.close", "Close an app (all its windows) or one window politely; an app with unsaved work asks the user.",
+    _obj({"target": _TARGET}),
+    _close,
+    describe=lambda a: fmt("Close {target}.", target=_target_text(a)),
+)
+_skill(
+    "apps.force_quit", "End an app at once without saving (only when it is stuck or the user says force quit).",
+    _obj({"target": _TARGET}, ["target"]),
+    _force_quit, risk=_force_quit_risk,
+    describe=lambda a: fmt("Force quit {target}.", target=_target_text(a)),
+)
+_skill(
+    "apps.switch_to", "Bring an open app or window to the front.",
+    _obj({"target": _TARGET}, ["target"]),
+    _switch_to,
+    describe=lambda a: fmt("Switch to {target}.", target=_target_text(a)),
+)
+_skill(
+    "apps.list", "List open windows (app, short title, id, state) and the apps running them.",
+    _obj({}),
+    _list,
+    describe=lambda a: N_("List the open windows and apps."),
+)
+_skill(
+    "apps.front", "Which app and window is in front right now.",
+    _obj({}),
+    _front,
+    describe=lambda a: N_("Say which window is in front."),
+)
+_skill(
+    "apps.show_desktop", "Minimise every window to show the desktop; undo=true brings them back.",
+    _obj({"undo": {"type": "boolean", "description": "Bring back the windows minimised last time."}}),
+    _show_desktop,
+    describe=lambda a: N_("Bring the minimised windows back.") if a.get("undo") else N_("Minimise all windows."),
+)
+_skill(
+    "apps.window_state", "Minimise, maximise or restore a window.",
+    _obj({"target": _TARGET, "state": {"type": "string", "enum": list(_STATES)}}, ["state"]),
+    _window_state,
+    describe=lambda a: fmt(_STATE_SENTENCES.get(str(a.get("state") or ""), N_("Change how {target} is shown.")),
+                           target=_target_text(a)),
+)
+_skill(
+    "apps.arrange", "Put a window on a half, quarter, third, the centre or the whole of a display.",
+    _obj({"target": _TARGET, "position": {"type": "string", "enum": list(POSITIONS)}, "display": _DISPLAY},
+         ["position"]),
+    _arrange,
+    describe=lambda a: fmt("Put {target} on the {position} of the screen.", target=_target_text(a),
+                           position=marked(_POSITION_NAMES.get(str(a.get("position") or ""), N_("chosen part")))),
+)
+_skill(
+    "apps.snap_side_by_side", "Put two windows side by side (left and right halves of one display).",
+    _obj({"left": _TARGET, "right": _TARGET, "display": _DISPLAY}, ["left", "right"]),
+    _snap_pair,
+    describe=lambda a: fmt("Put {left} and {right} side by side.", left=_target_text(a, "left"),
+                           right=_target_text(a, "right")),
+)
+_skill(
+    "apps.move_to_display", "Move a window to another display (next by default), keeping its place and size.",
+    _obj({"target": _TARGET, "display": _DISPLAY}),
+    _move_to_display,
+    describe=lambda a: fmt("Move {target} to display {display}.", target=_target_text(a),
+                           display=str(a.get("display") or "next")),
+)
+_skill(
+    "apps.keep_on_top", "Keep a window above all others (on=false stops it).",
+    _obj({"target": _TARGET, "on": {"type": "boolean"}}),
+    _keep_on_top,
+    describe=lambda a: (fmt("Keep {target} on top.", target=_target_text(a)) if a.get("on", True) is not False
+                        else fmt("Stop keeping {target} on top.", target=_target_text(a))),
+)

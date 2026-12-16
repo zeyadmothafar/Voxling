@@ -178,7 +178,7 @@ def _home(tmp_path, monkeypatch):
 
 
 def make(*, mode="background", checker_turns=None, coordinate_space="pixels", echo=True, detector=True,
-         elements=None, **settings):
+         elements=None, skills=None, **settings):
     s = Settings()
     s.history_enabled = False
     s.mode = mode
@@ -200,6 +200,7 @@ def make(*, mode="background", checker_turns=None, coordinate_space="pixels", ec
         settings=s, backend=backend, mic=mic, speaker=speaker, capture=cap, shell=shell, elements=els,
         input_backend=inp, monitor=FakeMonitor(), gate=SafetyGate(confirmations=s.confirmations), events=ev,
         brain=brain, make_provider=lambda spec: checker, fast_spec=lambda spec: "fast",
+        skills=skills if skills is not None else {},  # no real skill module is imported here
         echo=FakeEcho() if echo else None, detector=FakeDetector() if detector else None,
         clock=clock, sleep=_no_sleep, run_ticker=False,
     )

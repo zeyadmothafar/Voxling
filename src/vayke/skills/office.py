@@ -1,0 +1,2385 @@
+"""Office skills: Excel, Word, PowerPoint and Outlook through the apps' own automation (COM).
+
+"Fill a new Excel sheet with dummy data" is one call here: the workbook appears
+already filled, in the real Excel, in about a second, instead of Vayke clicking
+cells. The user sees and keeps the result in the app.
+
+How the apps are reached
+------------------------
+* Every COM call runs on one dedicated thread ("vayke-office") that joins a
+  single-threaded apartment and pumps messages while idle. Vayke's UI and
+  asyncio threads never touch COM for these skills: ``comtypes`` is imported on
+  that thread only, skills hand it a job through ``asyncio.to_thread``, and a job
+  returns plain Python data (no COM object ever leaves the thread, so every
+  object is released where it was made).
+* Dynamic dispatch (``comtypes.client`` with ``dynamic=True``), so no type
+  library wrappers are generated.
+* An app the user already has open is used as it is (``GetActiveObject``, then
+  the front-most Excel window), and its active workbook or document is the
+  target unless one is named. An app the skill starts is made visible and left
+  to the user. These skills never quit an app and never close the user's files.
+* Excel values go in with ONE ``Range.Value2`` assignment of a 2-D array.
+* Busy apps (a dialog box open, a cell being edited) are retried for a few
+  seconds, then reported in a plain sentence. Macros never run: files are
+  opened with macros forced off, macro formats cannot be saved, and formulas
+  that start programs or macros are refused.
+
+Tests swap the COM layer (``use_com_layer``): a fake object model for the unit
+tests, or ``RealCom(private=True)``, which starts its own invisible instances,
+never attaches to the user's, and quits them on ``shutdown()``.
+
+Nothing here logs cell values, document text, file names or window titles:
+counts, kinds and timings only.
+"""
+from __future__ import annotations
+
+import asyncio
+import collections
+import ctypes
+import datetime as _dt
+import decimal
+import logging
+import math
+import os
+import random
+import re
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable
+
+from ..core.text import N_, fmt
+from .base import SAFE, FunctionSkill, Risk, SkillContext, SkillResult, register
+
+log = logging.getLogger("vayke.skills.office")
+
+EXCEL = "Excel.Application"
+WORD = "Word.Application"
+POWERPOINT = "PowerPoint.Application"
+OUTLOOK = "Outlook.Application"
+_LABELS = {EXCEL: "Excel", WORD: "Word", POWERPOINT: "PowerPoint", OUTLOOK: "Outlook"}
+_IMAGES = {EXCEL: "EXCEL.EXE", WORD: "WINWORD.EXE", POWERPOINT: "POWERPNT.EXE", OUTLOOK: "OUTLOOK.EXE"}
+
+CALL_TIMEOUT_S = 45.0  # one skill's work inside the app
+FILE_TIMEOUT_S = 120.0  # opening and saving files
+BUSY_WAIT_S = 3.0  # how long a busy app (dialog open, cell being edited) is retried
+
+MAX_ROWS = 1_048_576
+MAX_COLS = 16_384
+MAX_FILL_CELLS = 250_000
+MAX_FILL_COLS = 500
+MAX_CELL_TEXT = 32_767
+READ_MAX_ROWS = 200
+READ_MAX_COLS = 50
+READ_MAX_TEXT = 500  # characters of one cell handed to the model
+MAX_GENERATE_ROWS = 5_000
+MAX_DOC_CHARS = 200_000
+MAX_SLIDES = 100
+
+# HRESULTs
+_BUSY = {0x80010001, 0x8001010A, 0x800AC472}  # call rejected, retry later, Excel "ignore" (edit mode)
+_NOT_INSTALLED = {0x800401F3, 0x80040154}  # invalid class string, class not registered
+_GONE = {0x800706BA, 0x800706BE, 0x80010108, 0x80010012}  # server unavailable, call failed, disconnected
+_RPC_E_CHANGED_MODE = 0x80010106
+_CLSCTX_LOCAL_SERVER = 4
+
+# Excel constants
+_XL_OPENXML = 51
+_XL_CSV_UTF8 = 62
+_XL_CSV = 6
+_XL_PDF = 0
+_XL_SRC_RANGE = 1
+_XL_YES = 1
+_XL_NO = 2
+_XL_ASCENDING = 1
+_XL_DESCENDING = 2
+_XL_MINIMIZED = -4140
+_XL_NORMAL = -4143
+_MSO_FORCE_DISABLE = 3  # msoAutomationSecurityForceDisable: no macros in files we open
+
+CHART_TYPES = {
+    "column": 51,
+    "stacked_column": 52,
+    "bar": 57,
+    "line": 65,  # with markers
+    "pie": 5,
+    "doughnut": -4120,
+    "area": 1,
+    "scatter": -4169,
+}
+
+# Word constants
+_WD_FORMAT_DOCX = 16
+_WD_EXPORT_PDF = 17
+_WD_ALERTS_NONE = 0
+_WD_DO_NOT_SAVE = 0
+_WORD_STYLES = {  # WdBuiltinStyle: works whatever language Word is in
+    "normal": -1, "body": -1, "text": -1, "paragraph": -1,
+    "title": -63, "subtitle": -75,
+    "heading 1": -2, "heading1": -2, "h1": -2, "heading": -2,
+    "heading 2": -3, "heading2": -3, "h2": -3,
+    "heading 3": -4, "heading3": -4, "h3": -4,
+    "heading 4": -5, "heading4": -5, "h4": -5,
+    "list bullet": -49, "bullet": -49, "bullets": -49,
+    "list number": -50, "numbered": -50, "number": -50,
+    "quote": -181,
+}
+
+# PowerPoint constants
+_PP_LAYOUT_TITLE = 1
+_PP_LAYOUT_TEXT = 2
+_PP_LAYOUT_TITLE_ONLY = 11
+_PP_SAVE_PPTX = 24
+_PP_SAVE_PDF = 32
+_PP_ALERTS_NONE = 1
+_MSO_TRUE = -1
+_MSO_FALSE = 0
+
+_CELL_ERRORS = {2000: "#NULL!", 2007: "#DIV/0!", 2015: "#VALUE!", 2023: "#REF!", 2029: "#NAME?",
+                2036: "#NUM!", 2042: "#N/A", 2043: "#GETTING_DATA", 2045: "#SPILL!", 2047: "#BLOCKED!",
+                2050: "#CALC!"}
+
+
+class OfficeError(Exception):
+    """A failure the user reads: ``args[0]`` is a plain sentence made with ``N_``/``fmt``."""
+
+    @property
+    def message(self) -> str:
+        return self.args[0] if self.args else N_("The Office app could not do that.")
+
+
+# --------------------------------------------------------------------------- range maths
+
+_CELL_RE = re.compile(r"^\$?([A-Za-z]{1,3})\$?([0-9]{1,7})$")
+
+
+def col_number(letters: str) -> int:
+    """``"A"`` -> 1, ``"AA"`` -> 27. Raises ``OfficeError`` for anything else."""
+    text = (letters or "").strip().upper()
+    if not text or not text.isalpha() or not text.isascii() or len(text) > 3:
+        raise OfficeError(fmt("{column} is not a column letter.", column=letters))
+    n = 0
+    for ch in text:
+        n = n * 26 + (ord(ch) - 64)
+    if n > MAX_COLS:
+        raise OfficeError(fmt("Column {column} is past the last column of a sheet (XFD).", column=text))
+    return n
+
+
+def col_letters(n: int) -> str:
+    """1 -> ``"A"``, 27 -> ``"AA"``."""
+    if not 1 <= n <= MAX_COLS:
+        raise OfficeError(fmt("Column number {n} is outside the sheet.", n=n))
+    out = ""
+    while n:
+        n, rem = divmod(n - 1, 26)
+        out = chr(65 + rem) + out
+    return out
+
+
+def parse_cell(text: str) -> tuple[int, int]:
+    """``"B3"`` (or ``"$B$3"``) -> ``(row 3, column 2)``."""
+    m = _CELL_RE.match((text or "").strip())
+    if not m:
+        raise OfficeError(fmt("{cell} is not a cell address like A1.", cell=text))
+    col = col_number(m.group(1))
+    row = int(m.group(2))
+    if not 1 <= row <= MAX_ROWS:
+        raise OfficeError(fmt("Row {row} is outside the sheet.", row=row))
+    return row, col
+
+
+def cell_address(row: int, col: int) -> str:
+    return f"{col_letters(col)}{row}"
+
+
+def range_address(row: int, col: int, nrows: int, ncols: int) -> str:
+    """Top-left corner and size -> ``"B3:E53"`` (``"B3"`` for one cell)."""
+    if nrows < 1 or ncols < 1:
+        raise OfficeError(N_("A range needs at least one row and one column."))
+    last_row, last_col = row + nrows - 1, col + ncols - 1
+    if last_row > MAX_ROWS or last_col > MAX_COLS:
+        raise OfficeError(N_("That data does not fit on the sheet from that cell."))
+    first = cell_address(row, col)
+    return first if (nrows, ncols) == (1, 1) else f"{first}:{cell_address(last_row, last_col)}"
+
+
+def parse_range(text: str) -> tuple[int, int, int, int]:
+    """``"A1:D20"`` or ``"C5"`` -> ``(row, col, nrows, ncols)``; corners in any order."""
+    raw = (text or "").strip()
+    if "!" in raw:
+        raise OfficeError(N_("Give the sheet separately; the range is just cells like A1:D20."))
+    first, sep, second = raw.partition(":")
+    r1, c1 = parse_cell(first)
+    r2, c2 = parse_cell(second) if sep else (r1, c1)
+    top, left = min(r1, r2), min(c1, c2)
+    return top, left, abs(r2 - r1) + 1, abs(c2 - c1) + 1
+
+
+# --------------------------------------------------------------------------- cell values
+
+_LEADING_ZERO = re.compile(r"^0\d+$")
+_LONG_DIGITS = re.compile(r"^\d{16,}$")
+
+
+def _cell_in(value: Any) -> Any:
+    """One cell for Excel: text, number, true/false, empty, or a date (dummy data)."""
+    if value is None or isinstance(value, (bool, _dt.datetime)):
+        return value
+    if isinstance(value, _dt.date):
+        return _dt.datetime(value.year, value.month, value.day)
+    if isinstance(value, int):
+        if abs(value) < 2**31:
+            return value
+        if abs(value) < 10**15:
+            return float(value)
+        return "'" + str(value)  # keep every digit: Excel numbers hold 15
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise OfficeError(N_("A cell value is not a finite number."))
+        return value
+    if isinstance(value, str):
+        if len(value) > MAX_CELL_TEXT:
+            raise OfficeError(N_("A cell can hold at most 32,767 characters of text."))
+        if _LEADING_ZERO.match(value) or _LONG_DIGITS.match(value):
+            return "'" + value  # an ID or a phone number stays text (007 stays 007)
+        return value
+    raise OfficeError(N_("Cell values must be text, numbers, true/false or empty."))
+
+
+def normalize_rows(values: Any) -> list[list[Any]]:
+    """A rectangular 2-D list for Excel; short rows are padded with empty cells."""
+    if not isinstance(values, (list, tuple)) or not values:
+        raise OfficeError(N_("Give the values as a list of rows, for example [[\"Name\", \"Age\"], [\"Ana\", 31]]."))
+    rows = [list(r) if isinstance(r, (list, tuple)) else [r] for r in values]
+    width = max(len(r) for r in rows)
+    if width == 0:
+        raise OfficeError(N_("The rows have no values."))
+    if width > MAX_FILL_COLS:
+        raise OfficeError(fmt("At most {n} columns can be filled at once.", n=MAX_FILL_COLS))
+    if len(rows) * width > MAX_FILL_CELLS:
+        raise OfficeError(fmt("At most {n} cells can be filled at once.", n=f"{MAX_FILL_CELLS:,}"))
+    return [[_cell_in(v) for v in r] + [None] * (width - len(r)) for r in rows]
+
+
+def _as_2d(value: Any) -> tuple:
+    """``Range.Value`` gives a scalar for one cell and a tuple of row tuples otherwise."""
+    if isinstance(value, tuple) and (not value or isinstance(value[0], tuple)):
+        return value
+    if isinstance(value, (list, tuple)):
+        return tuple(tuple(r) if isinstance(r, (list, tuple)) else (r,) for r in value)
+    return ((value,),)
+
+
+def _cell_out(value: Any) -> Any:
+    """One cell for the model: JSON-friendly and short."""
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, float):
+        if math.isfinite(value) and value.is_integer() and abs(value) < 1e15:
+            return int(value)
+        return value if math.isfinite(value) else str(value)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, _dt.datetime):
+        if (value.hour, value.minute, value.second) == (0, 0, 0):
+            return value.date().isoformat()
+        return value.isoformat(timespec="minutes")
+    if isinstance(value, decimal.Decimal):
+        return float(value)
+    if isinstance(value, str):
+        return value if len(value) <= READ_MAX_TEXT else value[:READ_MAX_TEXT] + "..."
+    if getattr(value, "vt", None) == 10:  # VT_ERROR: a cell showing #DIV/0! and friends
+        try:
+            code = value._.scode & 0xFFFF
+        except Exception:  # noqa: BLE001
+            code = 0
+        return _CELL_ERRORS.get(code, "#ERROR")
+    return str(value)[:READ_MAX_TEXT]
+
+
+# --------------------------------------------------------------------------- formulas that are never written
+
+_FORMULA_START = ("=", "+", "-", "@")
+_DDE = re.compile(r"[A-Za-z0-9_.\-]+\|\s*'?[^'!]*'?\s*!")  # =cmd|'/c calc'!A0
+_BLOCKED_FUNCS = re.compile(r"\b(CALL|REGISTER(\.ID)?|EXEC|EXECUTE|RUN|RTD)\s*\(", re.IGNORECASE)
+_NETWORK_FUNCS = re.compile(r"\b(WEBSERVICE)\s*\(", re.IGNORECASE)
+
+
+def _formula_risk(texts: Any) -> Risk | None:
+    """Formulas that start programs or macros are denied; ones that reach the internet need a yes."""
+    network = False
+    for text in _strings(texts):
+        if not text.startswith(_FORMULA_START):
+            continue
+        if _DDE.search(text) or _BLOCKED_FUNCS.search(text):
+            return Risk("deny", N_("Formulas that start programs or run macros are not allowed."), "command")
+        if _NETWORK_FUNCS.search(text):
+            network = True
+    if network:
+        return Risk("confirm", N_("A formula sends data to a web address (WEBSERVICE)."), "network")
+    return None
+
+
+def _strings(value: Any, _depth: int = 0):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, (list, tuple)) and _depth < 3:
+        for v in value:
+            yield from _strings(v, _depth + 1)
+
+
+# --------------------------------------------------------------------------- dummy data
+
+_FIRST = ["Ana", "Omar", "Lena", "Yusuf", "Mia", "Karim", "Sofia", "Noah", "Layla", "Ethan", "Hana", "Lucas",
+          "Amira", "Leo", "Zara", "Adam", "Nora", "Samir", "Emma", "Rami", "Chloe", "Tariq", "Ines", "Daniel",
+          "Maya", "Hugo", "Salma", "Felix", "Aisha", "Jonas", "Clara", "Idris", "Elena", "Marco", "Dina", "Theo"]
+_LAST = ["Garcia", "Hassan", "Muller", "Rossi", "Khan", "Silva", "Novak", "Haddad", "Smith", "Dubois", "Kim",
+         "Ibrahim", "Jensen", "Costa", "Nakamura", "Ali", "Fischer", "Lopez", "Mansour", "Brown", "Petrov",
+         "Santos", "Farah", "Weber", "Moreau", "Aziz", "Larsen", "Romano", "Nasser", "Walker"]
+_CITIES = [("Cairo", "Egypt"), ("London", "United Kingdom"), ("Berlin", "Germany"), ("Madrid", "Spain"),
+           ("Paris", "France"), ("Dubai", "United Arab Emirates"), ("Toronto", "Canada"), ("Sydney", "Australia"),
+           ("Tokyo", "Japan"), ("Lisbon", "Portugal"), ("Rome", "Italy"), ("Amman", "Jordan"),
+           ("Istanbul", "Turkey"), ("Chicago", "United States"), ("Austin", "United States"), ("Dublin", "Ireland"),
+           ("Oslo", "Norway"), ("Vienna", "Austria"), ("Casablanca", "Morocco"), ("Doha", "Qatar")]
+_DEPARTMENTS = ["Sales", "Marketing", "Finance", "Engineering", "Support", "Operations", "HR", "Legal"]
+_REGIONS = ["North", "South", "East", "West", "Central"]
+_PRODUCTS = [("Laptop", "Electronics", 899.0), ("Monitor", "Electronics", 229.0), ("Keyboard", "Accessories", 49.0),
+             ("Mouse", "Accessories", 25.0), ("Desk Chair", "Furniture", 179.0), ("Standing Desk", "Furniture", 449.0),
+             ("Headphones", "Audio", 129.0), ("Speaker", "Audio", 89.0), ("Webcam", "Electronics", 69.0),
+             ("Notebook", "Stationery", 4.5), ("Pen Set", "Stationery", 12.0), ("Backpack", "Bags", 59.0)]
+
+# kind -> column -> other names the model may use for it. The first columns listed are the default set.
+_GEN_COLUMNS: dict[str, dict[str, tuple[str, ...]]] = {
+    "customers": {
+        "Name": ("name", "full name", "customer", "customer name"),
+        "Email": ("email", "e-mail", "mail", "email address"),
+        "Age": ("age",),
+        "City": ("city", "town", "location"),
+        "Joined": ("joined", "join date", "signup", "signup date", "date", "since", "customer since"),
+        "Spent": ("spent", "spend", "amount", "total", "total spent", "purchases"),
+        "Country": ("country",),
+        "Phone": ("phone", "phone number", "mobile", "telephone"),
+    },
+    "employees": {
+        "Employee ID": ("employee id", "id", "staff id"),
+        "Name": ("name", "full name", "employee", "employee name"),
+        "Department": ("department", "dept", "team"),
+        "Start Date": ("start date", "date", "hired", "hire date", "joined"),
+        "Salary": ("salary", "pay", "wage"),
+        "Email": ("email", "e-mail", "mail", "email address"),
+        "City": ("city", "office", "location"),
+    },
+    "sales": {
+        "Date": ("date", "order date", "sale date"),
+        "Region": ("region", "area"),
+        "Product": ("product", "item"),
+        "Units": ("units", "quantity", "qty"),
+        "Unit Price": ("unit price", "price"),
+        "Total": ("total", "amount", "revenue", "sales"),
+    },
+    "products": {
+        "SKU": ("sku", "id", "code", "product id"),
+        "Product": ("product", "name", "product name", "item"),
+        "Category": ("category", "type"),
+        "Price": ("price", "unit price", "cost"),
+        "Stock": ("stock", "quantity", "qty", "inventory"),
+    },
+}
+_GEN_DEFAULT = {"customers": 6, "employees": 5, "sales": 6, "products": 5}  # how many of the columns by default
+_GEN_FORMATS = {"Joined": "yyyy-mm-dd", "Spent": "#,##0.00", "Start Date": "yyyy-mm-dd", "Salary": "#,##0",
+                "Date": "yyyy-mm-dd", "Unit Price": "#,##0.00", "Total": "#,##0.00", "Price": "#,##0.00"}
+GENERATE_KINDS = {kind: ", ".join(cols) for kind, cols in _GEN_COLUMNS.items()}
+DEFAULT_GENERATE_ROWS = 10
+
+
+def _column_key(text: Any) -> str:
+    return " ".join(str(text or "").strip().casefold().replace("_", " ").replace("-", " ").split())
+
+
+def _match_column(kind: str, wanted: str) -> str | None:
+    key = _column_key(wanted)
+    for column, aliases in _GEN_COLUMNS[kind].items():
+        if key == _column_key(column) or key in (_column_key(a) for a in aliases):
+            return column
+    return None
+
+
+def resolve_generate(gen: Any, columns: Any = None) -> tuple[str, int, int, list[str]]:
+    """``generate`` as the model sent it -> ``(kind, rows, seed, columns)``.
+
+    Accepts ``true`` (customers, 10 rows), a kind name, or ``{kind, rows, seed, columns}``;
+    the kind is guessed from the columns when it is left out.
+    """
+    if gen is True:
+        gen = {}
+    elif isinstance(gen, str):
+        gen = {"kind": gen}
+    elif not isinstance(gen, dict):
+        raise OfficeError(N_('generate is an object such as {"kind": "customers", "rows": 10}, '
+                             'with columns to pick, for example ["name", "email", "city", "age"].'))
+    if columns is None:
+        columns = gen.get("columns")
+    if columns is not None and (not isinstance(columns, list) or not all(isinstance(c, str) for c in columns)):
+        raise OfficeError(N_("columns is a list of column names, for example [\"name\", \"email\"]."))
+    columns = [c for c in (columns or []) if c.strip()]
+    kind = _column_key(gen.get("kind"))
+    if kind and kind not in _GEN_COLUMNS:
+        kind = {"customer": "customers", "people": "customers", "person": "customers", "clients": "customers",
+                "employee": "employees", "staff": "employees", "sale": "sales", "orders": "sales",
+                "product": "products", "inventory": "products"}.get(kind, kind)
+    if kind and kind not in _GEN_COLUMNS:
+        raise OfficeError(fmt("Dummy data can be one of: {kinds}.", kinds=", ".join(_GEN_COLUMNS)))
+    if not kind:  # the kind that has most of the asked-for columns; customers when nothing says otherwise
+        kind = max(_GEN_COLUMNS, key=lambda k: sum(_match_column(k, c) is not None for c in columns))
+    picked: list[str] = []
+    for c in columns:
+        column = _match_column(kind, c)
+        if column is None:
+            raise OfficeError(fmt("Dummy {kind} data has no {column} column. It has: {columns}.",
+                                  kind=kind, column=c, columns=GENERATE_KINDS[kind]))
+        if column not in picked:
+            picked.append(column)
+    if not picked:
+        picked = list(_GEN_COLUMNS[kind])[:_GEN_DEFAULT[kind]]
+    try:
+        rows = DEFAULT_GENERATE_ROWS if gen.get("rows") is None else int(gen["rows"])
+        seed = 1 if gen.get("seed") is None else int(gen["seed"])
+    except (TypeError, ValueError):
+        raise OfficeError(N_("generate rows and seed are whole numbers.")) from None
+    if not 1 <= rows <= MAX_GENERATE_ROWS:
+        raise OfficeError(fmt("Dummy data can have 1 to {n} rows.", n=MAX_GENERATE_ROWS))
+    return kind, rows, seed, picked
+
+
+def _dummy_record(kind: str, i: int, rnd: random.Random) -> dict[str, Any]:
+    """Every column of one row; drawn in a fixed order so a seed always gives the same data."""
+    base = _dt.datetime(2024, 1, 1)
+    first, last = rnd.choice(_FIRST), rnd.choice(_LAST)
+    city, country = rnd.choice(_CITIES)
+    email = f"{first}.{last}{i + 1}@example.com".lower()
+    if kind == "customers":
+        return {"Name": f"{first} {last}", "Email": email, "Age": rnd.randint(18, 75), "City": city,
+                "Joined": base + _dt.timedelta(days=rnd.randint(0, 900)), "Spent": round(rnd.uniform(15, 2500), 2),
+                "Country": country, "Phone": f"+1 555 01{rnd.randint(0, 99):02d}"}  # 555-01xx: fictional numbers
+    if kind == "employees":
+        return {"Employee ID": f"E{1001 + i}", "Name": f"{first} {last}", "Department": rnd.choice(_DEPARTMENTS),
+                "Start Date": base - _dt.timedelta(days=rnd.randint(0, 3650)),
+                "Salary": rnd.randrange(32000, 145000, 500), "Email": email, "City": city}
+    if kind == "sales":
+        product, _, unit_price = rnd.choice(_PRODUCTS)
+        units = rnd.randint(1, 40)
+        return {"Date": base + _dt.timedelta(days=rnd.randint(0, 364)), "Region": rnd.choice(_REGIONS),
+                "Product": product, "Units": units, "Unit Price": unit_price, "Total": round(units * unit_price, 2)}
+    product, category, unit_price = _PRODUCTS[i % len(_PRODUCTS)]
+    return {"SKU": f"SKU-{10001 + i}",
+            "Product": product if i < len(_PRODUCTS) else f"{product} {i // len(_PRODUCTS) + 1}",
+            "Category": category, "Price": round(unit_price * rnd.uniform(0.9, 1.1), 2), "Stock": rnd.randint(0, 500)}
+
+
+def generate_rows(kind: str, count: int, seed: int = 1, *, top: int = 1, left: int = 1,
+                  columns: list[str] | None = None) -> tuple[list[list[Any]], dict[int, str]]:
+    """Deterministic dummy rows (header first) and number formats by column offset.
+
+    ``columns`` picks and orders the columns (names or their usual synonyms).
+    ``top``/``left`` are where the header lands, so formulas point at the right cells.
+    """
+    kind, count, seed, picked = resolve_generate({"kind": kind, "rows": count, "seed": seed}, columns)
+    rnd = random.Random(f"{kind}:{seed}")
+    rows: list[list[Any]] = [list(picked)]
+    total_formula = kind == "sales" and {"Total", "Units", "Unit Price"} <= set(picked)
+    if total_formula:
+        units = col_letters(left + picked.index("Units"))
+        price = col_letters(left + picked.index("Unit Price"))
+    for i in range(count):
+        record = _dummy_record(kind, i, rnd)
+        if total_formula:
+            r = top + 1 + i
+            record["Total"] = f"={units}{r}*{price}{r}"
+        rows.append([record[c] for c in picked])
+    formats = {i: _GEN_FORMATS[c] for i, c in enumerate(picked) if c in _GEN_FORMATS}
+    return rows, formats
+
+
+# --------------------------------------------------------------------------- the COM layer
+
+
+def _hresult(exc: BaseException) -> int | None:
+    for attr in ("hresult", "winerror"):
+        v = getattr(exc, attr, None)
+        if isinstance(v, int):
+            return v & 0xFFFFFFFF
+    args = getattr(exc, "args", ())
+    if args and isinstance(args[0], int):
+        return args[0] & 0xFFFFFFFF
+    return None
+
+
+class ComLayer:
+    """What the skills need from COM. ``RealCom`` is the real one; tests pass a fake.
+
+    ``call`` runs a job on the COM thread and returns its result. The other
+    methods are only used inside a job.
+    """
+
+    private = False  # True: own invisible instances only (tests); never the user's apps
+    missing: Any = None  # an optional argument left out
+
+    def call(self, fn: Callable[[], Any], timeout: float) -> Any:
+        raise NotImplementedError
+
+    def active(self, progid: str) -> Any | None:
+        """The running app the user has (never started here), or None."""
+        raise NotImplementedError
+
+    def create(self, progid: str) -> Any:
+        """Start the app (or, for single-instance apps, get the running one)."""
+        raise NotImplementedError
+
+    def array2d(self, rows: list[list[Any]]) -> Any:
+        """A value for ``Range.Value2`` holding all the rows at once."""
+        return rows
+
+    def front(self, hwnd: int) -> None:
+        """Bring an app window to the front (not in private mode)."""
+
+    def hresult(self, exc: BaseException) -> int | None:
+        return _hresult(exc)
+
+    def shutdown(self) -> None:
+        """Stop the COM thread; in private mode, quit the instances it started."""
+
+
+class _Job:
+    __slots__ = ("fn", "result", "error", "done", "cancelled")
+
+    def __init__(self, fn: Callable[[], Any]) -> None:
+        self.fn: Callable[[], Any] | None = fn
+        self.result: Any = None
+        self.error: BaseException | None = None
+        self.done = threading.Event()
+        self.cancelled = False
+
+
+_W32: Any = None
+
+
+def _w32() -> Any:
+    """Private ``user32``/``kernel32`` handles with their own prototypes."""
+    global _W32
+    if _W32 is None:
+        from ctypes import wintypes as W
+
+        u = ctypes.WinDLL("user32", use_last_error=True)
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        u.MsgWaitForMultipleObjects.argtypes = [W.DWORD, ctypes.POINTER(W.HANDLE), W.BOOL, W.DWORD, W.DWORD]
+        u.MsgWaitForMultipleObjects.restype = W.DWORD
+        u.PeekMessageW.argtypes = [ctypes.POINTER(W.MSG), W.HWND, W.UINT, W.UINT, W.UINT]
+        u.PeekMessageW.restype = W.BOOL
+        u.TranslateMessage.argtypes = [ctypes.POINTER(W.MSG)]
+        u.TranslateMessage.restype = W.BOOL
+        u.DispatchMessageW.argtypes = [ctypes.POINTER(W.MSG)]
+        u.DispatchMessageW.restype = ctypes.c_ssize_t
+        u.FindWindowExW.argtypes = [W.HWND, W.HWND, W.LPCWSTR, W.LPCWSTR]
+        u.FindWindowExW.restype = W.HWND
+        u.IsWindowVisible.argtypes = [W.HWND]
+        u.IsWindowVisible.restype = W.BOOL
+        u.GetWindowThreadProcessId.argtypes = [W.HWND, ctypes.POINTER(W.DWORD)]
+        u.GetWindowThreadProcessId.restype = W.DWORD
+        k.CreateEventW.argtypes = [ctypes.c_void_p, W.BOOL, W.BOOL, W.LPCWSTR]
+        k.CreateEventW.restype = W.HANDLE
+        k.SetEvent.argtypes = [W.HANDLE]
+        k.SetEvent.restype = W.BOOL
+        k.CloseHandle.argtypes = [W.HANDLE]
+        k.CloseHandle.restype = W.BOOL
+        k.CreateToolhelp32Snapshot.argtypes = [W.DWORD, W.DWORD]
+        k.CreateToolhelp32Snapshot.restype = W.HANDLE
+        k.Process32FirstW.argtypes = [W.HANDLE, ctypes.POINTER(_ProcessEntry)]
+        k.Process32FirstW.restype = W.BOOL
+        k.Process32NextW.argtypes = [W.HANDLE, ctypes.POINTER(_ProcessEntry)]
+        k.Process32NextW.restype = W.BOOL
+        _W32 = (u, k, W)
+    return _W32
+
+
+class _ProcessEntry(ctypes.Structure):
+    _fields_ = [("dwSize", ctypes.c_uint32), ("cntUsage", ctypes.c_uint32), ("th32ProcessID", ctypes.c_uint32),
+                ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", ctypes.c_uint32),
+                ("cntThreads", ctypes.c_uint32), ("th32ParentProcessID", ctypes.c_uint32),
+                ("pcPriClassBase", ctypes.c_long), ("dwFlags", ctypes.c_uint32), ("szExeFile", ctypes.c_wchar * 260)]
+
+
+def process_ids(image: str) -> list[int]:
+    """Ids of the processes with this file name (e.g. ``WINWORD.EXE``), anyone's."""
+    _u, k, W = _w32()
+    snap = k.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
+    if not snap or snap == W.HANDLE(-1).value:
+        return []
+    found = []
+    try:
+        entry = _ProcessEntry()
+        entry.dwSize = ctypes.sizeof(_ProcessEntry)
+        ok = k.Process32FirstW(snap, ctypes.byref(entry))
+        target = image.casefold()
+        while ok:
+            if entry.szExeFile.casefold() == target:
+                found.append(int(entry.th32ProcessID))
+            ok = k.Process32NextW(snap, ctypes.byref(entry))
+        return found
+    finally:
+        k.CloseHandle(snap)
+
+
+def process_running(image: str) -> bool:
+    return bool(process_ids(image))
+
+
+def _init_sta() -> None:
+    """Join a single-threaded apartment on the calling (COM) thread."""
+    import comtypes  # first import in the process initialises this thread, which is what we want
+
+    try:
+        comtypes.CoInitializeEx(comtypes.COINIT_APARTMENTTHREADED)
+    except OSError as exc:
+        if _hresult(exc) != _RPC_E_CHANGED_MODE:
+            raise
+        comtypes.CoUninitialize()
+        comtypes.CoInitializeEx(comtypes.COINIT_APARTMENTTHREADED)
+
+
+class _Worker:
+    """One STA thread: runs queued jobs, pumps window messages while idle."""
+
+    def __init__(self, serial: int) -> None:
+        u, k, W = _w32()
+        self.jobs: collections.deque[_Job | None] = collections.deque()
+        self.event = k.CreateEventW(None, False, False, None)  # auto-reset: "a job is queued"
+        self.ready = threading.Event()
+        self.init_error: BaseException | None = None
+        self.abandoned = False
+        self.thread = threading.Thread(target=self._run, name=f"vayke-office-{serial}", daemon=True)
+
+    def put(self, job: _Job | None) -> None:
+        self.jobs.append(job)
+        _w32()[1].SetEvent(self.event)
+
+    def wake(self) -> None:
+        _w32()[1].SetEvent(self.event)
+
+    def _run(self) -> None:
+        u, k, W = _w32()
+        com_ready = False
+        try:
+            try:
+                _init_sta()
+                com_ready = True
+            except BaseException as exc:  # noqa: BLE001 - reported to the caller
+                self.init_error = exc
+                return
+            finally:
+                self.ready.set()
+            handles = (W.HANDLE * 1)(self.event)
+            msg = W.MSG()
+            while True:
+                while self.jobs:
+                    job = self.jobs.popleft()
+                    if job is None:
+                        return
+                    if not job.cancelled:
+                        _execute(job)
+                    if self.abandoned:
+                        return
+                if self.abandoned:
+                    return
+                rc = u.MsgWaitForMultipleObjects(1, handles, False, 0xFFFFFFFF, 0x04FF)  # INFINITE, QS_ALLINPUT
+                if rc == 1:  # a window message for this thread (COM's own hidden window)
+                    while u.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):  # PM_REMOVE
+                        u.TranslateMessage(ctypes.byref(msg))
+                        u.DispatchMessageW(ctypes.byref(msg))
+                elif rc == 0xFFFFFFFF:  # WAIT_FAILED: never spin
+                    time.sleep(0.05)
+        finally:
+            if com_ready:
+                try:
+                    import comtypes
+
+                    comtypes.CoUninitialize()
+                except Exception:  # noqa: BLE001
+                    pass
+
+
+def _execute(job: _Job) -> None:
+    fn, job.fn = job.fn, None
+    try:
+        job.result = fn() if fn is not None else None
+    except OfficeError as exc:
+        job.error = OfficeError(*exc.args)  # fresh: no traceback holding COM objects
+    except BaseException as exc:  # noqa: BLE001 - handed to the caller as a plain error
+        log.error("office job failed unexpectedly: %s", type(exc).__name__)
+        job.error = OfficeError(N_("The Office app could not do that."))
+    finally:
+        fn = None
+        job.done.set()
+
+
+class _ComThread:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._worker: _Worker | None = None
+        self._serial = 0
+        self._closed = False
+
+    def _ensure(self) -> _Worker:
+        with self._lock:
+            if self._closed:
+                raise OfficeError(N_("Office automation has been shut down."))
+            worker = self._worker
+            if worker is None or not worker.thread.is_alive():
+                self._serial += 1
+                worker = _Worker(self._serial)
+                self._worker = worker
+                worker.thread.start()
+        if not worker.ready.wait(20.0) or worker.init_error is not None:
+            with self._lock:
+                if self._worker is worker:
+                    self._worker = None
+            log.error("office COM thread did not start: %s", type(worker.init_error).__name__)
+            raise OfficeError(N_("Office automation could not start on this PC."))
+        return worker
+
+    def call(self, fn: Callable[[], Any], timeout: float) -> Any:
+        worker = self._ensure()
+        job = _Job(fn)
+        worker.put(job)
+        if not job.done.wait(timeout):
+            job.cancelled = True
+            self._abandon(worker)
+            raise OfficeError(N_("The Office app did not answer in time. It may be showing a dialog box; "
+                                 "close it and try again."))
+        if job.error is not None:
+            raise job.error
+        return job.result
+
+    def _abandon(self, worker: _Worker) -> None:
+        """The thread is stuck inside the app: later jobs go to a fresh thread."""
+        with self._lock:
+            if self._worker is not worker:
+                return
+            self._worker = None
+            pending = []
+            while worker.jobs:
+                j = worker.jobs.popleft()
+                if j is not None:
+                    pending.append(j)
+            worker.abandoned = True
+            worker.wake()
+        log.warning("office COM thread replaced after a call ran out of time")
+        if pending:
+            fresh = self._ensure()
+            for j in pending:
+                fresh.put(j)
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            worker, self._worker = self._worker, None
+        if worker is not None:
+            worker.put(None)
+            worker.thread.join(timeout=5.0)
+
+
+class RealCom(ComLayer):
+    """COM through ``comtypes`` on a dedicated STA thread.
+
+    ``private=True`` (tests): instances are created here, kept invisible
+    (Excel: ``Visible``/``ScreenUpdating``/``DisplayAlerts`` off), never looked
+    up among the user's running apps, and quit by ``shutdown()``. Word and
+    PowerPoint are refused when they are already running, because Windows would
+    hand back the user's own instance; Outlook is always refused.
+    """
+
+    def __init__(self, *, private: bool = False) -> None:
+        self.private = private
+        self._thread = _ComThread()
+        self._owned: dict[str, Any] = {}  # private mode only; touched on the COM thread only
+        self.pids: list[int] = []  # private Excel processes started here (tests wait for them to exit)
+
+    def call(self, fn: Callable[[], Any], timeout: float) -> Any:
+        return self._thread.call(fn, timeout)
+
+    @property
+    def missing(self) -> Any:  # type: ignore[override]
+        from comtypes.automation import VARIANT
+
+        return VARIANT.missing
+
+    def active(self, progid: str) -> Any | None:
+        if self.private:
+            return self._owned.get(progid)
+        import comtypes.client
+
+        try:
+            return comtypes.client.GetActiveObject(progid, dynamic=True)
+        except Exception as exc:  # noqa: BLE001
+            if _hresult(exc) in _NOT_INSTALLED:
+                raise
+        if progid == EXCEL:
+            return _excel_from_windows()
+        return None
+
+    def create(self, progid: str) -> Any:
+        import comtypes.client
+
+        if self.private:
+            if progid in self._owned:
+                return self._owned[progid]
+            if progid == OUTLOOK:
+                raise OfficeError(N_("Outlook is not used in private test mode."))
+            if progid != EXCEL and process_running(_IMAGES[progid]):
+                # Word and PowerPoint hand every caller the one running instance: it would be the user's.
+                raise OfficeError(fmt("{app} is already open, so a private test copy cannot be started.",
+                                      app=_LABELS[progid]))
+        app = comtypes.client.CreateObject(progid, clsctx=_CLSCTX_LOCAL_SERVER, dynamic=True)
+        if self.private:
+            self._make_private(progid, app)
+            self._owned[progid] = app
+        return app
+
+    def _make_private(self, progid: str, app: Any) -> None:
+        if progid == EXCEL:
+            if app.Visible or app.Workbooks.Count:
+                raise OfficeError(N_("Windows returned an Excel that is already in use; the test stops here."))
+            app.Visible = False
+            app.ScreenUpdating = False
+            app.DisplayAlerts = False
+            try:
+                u, _k, W = _w32()
+                pid = W.DWORD()
+                u.GetWindowThreadProcessId(int(app.Hwnd), ctypes.byref(pid))
+                if pid.value:
+                    self.pids.append(int(pid.value))
+            except Exception:  # noqa: BLE001
+                pass
+        elif progid == WORD:
+            if app.Visible or app.Documents.Count:
+                raise OfficeError(N_("Windows returned a Word that is already in use; the test stops here."))
+            app.DisplayAlerts = _WD_ALERTS_NONE
+        elif progid == POWERPOINT:
+            if app.Presentations.Count:
+                raise OfficeError(N_("Windows returned a PowerPoint that is already in use; the test stops here."))
+            app.DisplayAlerts = _PP_ALERTS_NONE
+        if progid in (WORD, POWERPOINT):  # it was not running before ``create``, so a single one is ours
+            pids = process_ids(_IMAGES[progid])
+            if len(pids) == 1 and pids[0] not in self.pids:
+                self.pids.append(pids[0])
+
+    def array2d(self, rows: list[list[Any]]) -> Any:
+        """A 2-D ``SAFEARRAY`` of ``VARIANT`` (rows x columns) inside one ``VARIANT``."""
+        from comtypes import _safearray
+        from comtypes.automation import VARIANT, VT_ARRAY, VT_VARIANT
+
+        nrows, ncols = len(rows), len(rows[0])
+        bounds = (_safearray.SAFEARRAYBOUND * 2)()
+        bounds[0].cElements, bounds[0].lBound = nrows, 0
+        bounds[1].cElements, bounds[1].lBound = ncols, 0
+        pa = _safearray.SafeArrayCreateEx(VT_VARIANT, 2, bounds, None)
+        if not pa:
+            raise MemoryError()
+        out = VARIANT()
+        out.vt = VT_ARRAY | VT_VARIANT
+        out._.c_void_p = ctypes.cast(pa, ctypes.c_void_p).value  # ``out`` now owns the array
+        data = ctypes.POINTER(VARIANT)()
+        _safearray.SafeArrayAccessData(pa, ctypes.byref(data))
+        try:
+            for r, row in enumerate(rows):
+                for c, value in enumerate(row):
+                    if value is not None:  # cells start out VT_EMPTY
+                        data[c * nrows + r].value = value  # column-major, like every SAFEARRAY
+        finally:
+            _safearray.SafeArrayUnaccessData(pa)
+        return out
+
+    def front(self, hwnd: int) -> None:
+        if self.private or not hwnd:
+            return
+        try:
+            from ..win.shell import WindowsShell
+
+            WindowsShell(warm_index=False).activate(int(hwnd))
+        except Exception as exc:  # noqa: BLE001 - the window is open either way
+            log.debug("could not bring the Office window forward: %s", type(exc).__name__)
+
+    def shutdown(self) -> None:
+        if self.private and self._owned:
+            try:
+                self.call(self._quit_owned, 10.0)
+            except OfficeError:
+                log.warning("a private Office instance did not quit cleanly")
+        self._thread.close()
+        if self.private:
+            # An invisible instance now and then hangs in its own shutdown (seen with Excel 16, about one run in
+            # four, whatever was done in it): it is ours, so it is ended rather than left behind.
+            for pid in self.pids:
+                _end_private_process(pid, 8.0)
+
+    def _quit_owned(self) -> None:
+        owned, self._owned = self._owned, {}
+        while owned:
+            progid, app = owned.popitem()
+            try:
+                _close_documents(progid, app)  # their proxies are released before Quit
+                if progid == WORD:
+                    app.Quit(_WD_DO_NOT_SAVE)
+                else:
+                    app.Quit()
+            except Exception as exc:  # noqa: BLE001
+                log.warning("private %s did not quit: %s", _LABELS.get(progid, progid), type(exc).__name__)
+            finally:
+                app = None  # the last reference goes after Quit
+
+
+def _close_documents(progid: str, app: Any) -> None:
+    """Close every document of a private instance without saving (tests only)."""
+    if progid == EXCEL:
+        app.DisplayAlerts = False
+        books = list(app.Workbooks)
+        while books:
+            books.pop().Close(False)
+    elif progid == WORD:
+        docs = list(app.Documents)
+        while docs:
+            docs.pop().Close(_WD_DO_NOT_SAVE)
+    elif progid == POWERPOINT:
+        decks = list(app.Presentations)
+        while decks:
+            decks.pop().Close()
+
+
+def _end_private_process(pid: int, wait_s: float = 15.0) -> None:
+    """Wait for a private test instance to exit; end it if it hangs. Never used on the user's apps."""
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+    k.OpenProcess.restype = ctypes.c_void_p
+    k.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    k.WaitForSingleObject.restype = ctypes.c_uint32
+    k.TerminateProcess.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+    k.TerminateProcess.restype = ctypes.c_int
+    k.CloseHandle.argtypes = [ctypes.c_void_p]
+    handle = k.OpenProcess(0x00100000 | 0x0001, False, pid)  # SYNCHRONIZE | PROCESS_TERMINATE
+    if not handle:
+        return  # already gone
+    try:
+        if k.WaitForSingleObject(handle, int(wait_s * 1000)) != 0:
+            log.warning("a private Office test instance did not exit; ending it")
+            k.TerminateProcess(handle, 1)
+            k.WaitForSingleObject(handle, 5000)
+    finally:
+        k.CloseHandle(handle)
+
+
+def _excel_from_windows() -> Any | None:
+    """The Excel behind the front-most visible Excel window (one not in the running-object table)."""
+    import comtypes.client
+    from comtypes import GUID
+    from comtypes.automation import IDispatch
+
+    u, _k, W = _w32()
+    oleacc = ctypes.WinDLL("oleacc")
+    fn = oleacc.AccessibleObjectFromWindow
+    fn.argtypes = [W.HWND, W.DWORD, ctypes.POINTER(GUID), ctypes.POINTER(ctypes.POINTER(IDispatch))]
+    fn.restype = ctypes.c_long
+    hwnd = u.FindWindowExW(None, None, "XLMAIN", None)
+    while hwnd:
+        if u.IsWindowVisible(hwnd):
+            desk = u.FindWindowExW(hwnd, None, "XLDESK", None)
+            child = u.FindWindowExW(desk, None, "EXCEL7", None) if desk else None
+            if child:
+                ptr = ctypes.POINTER(IDispatch)()
+                iid = IDispatch._iid_
+                if fn(child, 0xFFFFFFF0, ctypes.byref(iid), ctypes.byref(ptr)) == 0 and ptr:  # OBJID_NATIVEOM
+                    window = comtypes.client.dynamic.Dispatch(ptr)
+                    return window.Application
+        hwnd = u.FindWindowExW(None, hwnd, "XLMAIN", None)
+    return None
+
+
+_layer: ComLayer | None = None
+_layer_lock = threading.Lock()
+
+
+def com_layer() -> ComLayer:
+    global _layer
+    with _layer_lock:
+        if _layer is None:
+            _layer = RealCom()
+        return _layer
+
+
+def use_com_layer(layer: ComLayer | None) -> ComLayer | None:
+    """Swap the COM layer (tests). Returns the previous one."""
+    global _layer
+    with _layer_lock:
+        previous, _layer = _layer, layer
+    return previous
+
+
+# --------------------------------------------------------------------------- shared helpers (COM thread)
+
+
+def _explain(com: ComLayer, exc: BaseException, label: str) -> str:
+    """A plain sentence for a COM failure. Logs the code only."""
+    h = com.hresult(exc)
+    if h in _BUSY:
+        return fmt("{app} is busy, probably with a dialog box open or a cell being edited. "
+                   "Finish or close it in {app}, then try again.", app=label)
+    if h in _NOT_INSTALLED:
+        return fmt("{app} is not installed on this PC.", app=label)
+    if h in _GONE:
+        return fmt("{app} closed or stopped answering. Try again.", app=label)
+    if isinstance(exc, (AttributeError, TypeError, KeyError, IndexError, ValueError)) and h is None:
+        log.error("%s job failed: %s", label, type(exc).__name__)
+        return fmt("Something went wrong while working in {app}.", app=label)
+    log.warning("%s call failed: hresult %s", label, f"0x{h:08X}" if h is not None else type(exc).__name__)
+    detail = ""
+    details = getattr(exc, "details", None)
+    if isinstance(details, tuple) and details and isinstance(details[0], str):
+        detail = " ".join(details[0].split())
+    if detail:
+        return fmt("{app} could not do that: {detail}", app=label, detail=detail[:300])
+    if h is not None:
+        return fmt("{app} could not do that (error {code}).", app=label, code=f"0x{h:08X}")
+    return fmt("{app} could not do that.", app=label)
+
+
+def _ready(com: ComLayer, app: Any, label: str) -> None:
+    """Wait briefly while the app rejects calls (a dialog box, a cell being edited)."""
+    deadline = time.monotonic() + BUSY_WAIT_S
+    while True:
+        try:
+            app.Name
+            return
+        except Exception as exc:  # noqa: BLE001
+            if com.hresult(exc) in _BUSY and time.monotonic() < deadline:
+                time.sleep(0.25)
+                continue
+            raise
+
+
+def _get_app(com: ComLayer, progid: str, *, start: bool) -> tuple[Any, bool]:
+    """``(app, started_here)``; ``start=False`` -> an error when the app is not open."""
+    label = _LABELS[progid]
+    app = com.active(progid)
+    started = False
+    if app is None:
+        if not start:
+            raise OfficeError(fmt("{app} is not open.", app=label))
+        app = com.create(progid)
+        started = True
+    _ready(com, app, label)
+    if started and not com.private:
+        if progid == EXCEL:
+            app.Visible = True
+            app.UserControl = True  # the user's now: it stays open when Vayke lets go
+        elif progid == WORD:
+            app.Visible = True
+    return app, started
+
+
+def _same_name(actual: str, wanted: str) -> bool:
+    a, w = (actual or "").casefold(), (wanted or "").strip().casefold()
+    return a == w or Path(a).stem == w
+
+
+def _workbook(app: Any, name: str | None, *, create: bool) -> tuple[Any, bool]:
+    if name:
+        for wb in app.Workbooks:
+            if _same_name(wb.Name, name):
+                return wb, False
+        raise OfficeError(fmt("No open workbook is called {name}.", name=name))
+    wb = app.ActiveWorkbook
+    if wb is not None:
+        return wb, False
+    if not create:
+        raise OfficeError(N_("No workbook is open in Excel."))
+    return app.Workbooks.Add(), True
+
+
+_BAD_SHEET_CHARS = set('[]:*?/\\')
+
+
+def _check_sheet_name(name: str) -> str:
+    name = (name or "").strip()
+    if not name or len(name) > 31 or _BAD_SHEET_CHARS & set(name) or name.startswith("'") or name.endswith("'"):
+        raise OfficeError(N_("A sheet name has 1 to 31 characters and none of [ ] : * ? / \\."))
+    return name
+
+
+def _sheet(com: ComLayer, wb: Any, name: str | None, *, create: bool, new_workbook: bool = False) -> tuple[Any, bool]:
+    """``(worksheet, created_here)``. In a workbook made just now, the first sheet is renamed."""
+    if not name:
+        return wb.ActiveSheet, False
+    for ws in wb.Worksheets:
+        if ws.Name.casefold() == name.strip().casefold():
+            return ws, False
+    if not create:
+        raise OfficeError(fmt("No sheet is called {name}.", name=name))
+    name = _check_sheet_name(name)
+    if new_workbook:
+        ws = wb.ActiveSheet
+    else:
+        sheets = wb.Worksheets
+        ws = sheets.Add(com.missing, sheets.Item(sheets.Count))
+    ws.Name = name
+    return ws, True
+
+
+def _bounds(rng: Any) -> tuple[int, int, int, int]:
+    return int(rng.Row), int(rng.Column), int(rng.Rows.Count), int(rng.Columns.Count)
+
+
+def _filled(app: Any, rng: Any) -> int:
+    return int(app.WorksheetFunction.CountA(rng) or 0)
+
+
+def _show_excel(com: ComLayer, app: Any, wb: Any) -> None:
+    if com.private:
+        return
+    try:
+        app.Visible = True
+        if app.WindowState == _XL_MINIMIZED:
+            app.WindowState = _XL_NORMAL
+        wb.Activate()
+        try:
+            hwnd = int(wb.Windows.Item(1).Hwnd)
+        except Exception:  # noqa: BLE001 - Excel before 2013
+            hwnd = int(app.Hwnd)
+        com.front(hwnd)
+    except Exception as exc:  # noqa: BLE001 - the workbook is there either way
+        log.debug("could not show the workbook: %s", type(exc).__name__)
+
+
+def _data_region(ws: Any, raw_range: str | None) -> tuple[int, int, int, int]:
+    """The cells a table, sort or chart works on: the given range, the sheet's first table, or the used range."""
+    if raw_range:
+        return parse_range(raw_range)
+    tables = ws.ListObjects
+    if tables.Count:
+        return _bounds(tables.Item(1).Range)
+    top, left, nrows, ncols = _bounds(ws.UsedRange)
+    if nrows == 1 and ncols == 1 and ws.Range(cell_address(top, left)).Value2 is None:
+        raise OfficeError(N_("The sheet is empty."))
+    return top, left, nrows, ncols
+
+
+# --------------------------------------------------------------------------- running jobs from skills
+
+
+async def _job(label: str, fn: Callable[[ComLayer], Any], timeout: float = CALL_TIMEOUT_S) -> Any:
+    com = com_layer()
+
+    def work() -> Any:
+        try:
+            return fn(com)
+        except OfficeError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - every COM failure becomes a plain sentence
+            raise OfficeError(_explain(com, exc, label)) from None
+
+    return await asyncio.to_thread(com.call, work, timeout)
+
+
+def _guard(name: str, do: Callable[[dict[str, Any], SkillContext], Any]):
+    async def run(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+        t0 = time.perf_counter()
+        try:
+            result = await do(args, ctx)
+        except OfficeError as exc:
+            log.info("%s failed after %.0f ms", name, (time.perf_counter() - t0) * 1000)
+            return SkillResult(False, summary=str(exc.message), error=exc.message)
+        log.info("%s done in %.0f ms", name, (time.perf_counter() - t0) * 1000)
+        return result
+
+    return run
+
+
+def _strict(schema: Any) -> Any:
+    """Every object schema refuses keys it does not list (``additionalProperties: false``)."""
+    if isinstance(schema, dict):
+        out = {k: _strict(v) for k, v in schema.items()}
+        kinds = schema.get("type")
+        if (kinds == "object" or isinstance(kinds, list) and "object" in kinds) and "additionalProperties" not in out:
+            out["additionalProperties"] = False
+        return out
+    if isinstance(schema, list):
+        return [_strict(v) for v in schema]
+    return schema
+
+
+def _add(name: str, summary: str, params: dict[str, Any], do, describe, risk=None) -> None:
+    register(FunctionSkill(name=name, summary=summary, params=_strict(params), do=_guard(name, do),
+                           describe_fn=describe, risk_fn=risk))
+
+
+# --------------------------------------------------------------------------- paths and save risks
+
+
+def _system_folders() -> list[Path]:
+    out = []
+    for var in ("SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"):
+        v = os.environ.get(var)
+        if v:
+            out.append(Path(v))
+    return out
+
+
+def _in_system_folder(p: Path) -> bool:
+    for root in _system_folders():
+        try:
+            if p.is_relative_to(root):
+                return True
+        except (ValueError, OSError):
+            continue
+    return False
+
+
+def _save_target(raw: str, kind: str | None, ctx: SkillContext, allowed: tuple[str, ...]) -> tuple[Path, str]:
+    """The file to write and its format (from ``kind`` or the file name); ``allowed[0]`` is the default."""
+    try:
+        p = ctx.resolve_path(raw)
+    except ValueError:
+        raise OfficeError(N_("A file path is needed.")) from None
+    kind = (kind or "").strip().lower().lstrip(".") or None
+    if kind is not None and kind not in allowed:
+        raise OfficeError(fmt("This can save as {formats}.", formats=", ".join(allowed)))
+    suffix = p.suffix.lower().lstrip(".")
+    if suffix in allowed:
+        if kind and kind != suffix:
+            raise OfficeError(fmt("The file name ends in .{suffix} but the format asked for is {kind}.",
+                                  suffix=suffix, kind=kind))
+        return p, suffix
+    if suffix in ("xlsm", "xltm", "xlsb", "xls", "docm", "dotm", "doc", "pptm", "potm", "ppt"):
+        raise OfficeError(fmt("This can save as {formats}, not .{suffix}.", formats=", ".join(allowed), suffix=suffix))
+    kind = kind or allowed[0]
+    return p.with_name(p.name + "." + kind), kind
+
+
+def _save_risk(label: str, allowed: tuple[str, ...]):
+    def risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
+        raw = args.get("path")
+        if not raw:
+            return Risk("confirm", fmt("Saves the changes over the {app} file on disk.", app=label), "files")
+        try:
+            p, _kind = _save_target(raw, args.get("format"), ctx, allowed)
+        except OfficeError:
+            return SAFE  # the run reports the problem
+        if _in_system_folder(p):
+            return Risk("confirm", fmt("Saves a file into a system folder ({folder}).", folder=str(p.parent)), "system")
+        if p.exists():
+            return Risk("confirm", fmt("Replaces the existing file {file}.", file=p.name), "files")
+        return SAFE
+
+    return risk
+
+
+def _ready_to_write(p: Path) -> None:
+    if not p.parent.is_dir():
+        raise OfficeError(fmt("The folder {folder} does not exist.", folder=str(p.parent)))
+    if p.is_dir():
+        raise OfficeError(fmt("{path} is a folder.", path=str(p)))
+
+
+def _source_file(raw: str, ctx: SkillContext, allowed: tuple[str, ...], label: str) -> Path:
+    try:
+        p = ctx.resolve_path(raw)
+    except ValueError:
+        raise OfficeError(N_("A file path is needed.")) from None
+    if not p.is_file():
+        raise OfficeError(fmt("There is no file at {path}.", path=str(p)))
+    if p.suffix.lower().lstrip(".") not in allowed:
+        raise OfficeError(fmt("{app} opens {formats} files here.", app=label, formats=", ".join(allowed)))
+    return p
+
+
+def _same_file(a: str, b: Path) -> bool:
+    try:
+        return bool(a) and os.path.normcase(os.path.abspath(a)) == os.path.normcase(str(b))
+    except (OSError, ValueError):
+        return False
+
+
+def _str(args: dict[str, Any], key: str) -> str | None:
+    v = args.get(key)
+    if v is None:
+        return None
+    v = str(v).strip()
+    return v or None
+
+
+# =========================================================================== Excel
+
+_WB_PARAM = {"type": "string", "description": "Name of an open workbook (e.g. Budget.xlsx). Default: the active one."}
+_SHEET_PARAM = {"type": "string", "description": "Sheet name. Default: the active sheet."}
+
+
+class _FillPlan:
+    """What a fill writes, worked out (and checked) before Excel is touched."""
+
+    def __init__(self, rows: list[list[Any]], formats: dict[int, str], header: bool, autofit: bool,
+                 top: int, left: int, generated: bool) -> None:
+        self.rows, self.formats, self.header, self.autofit = rows, formats, header, autofit
+        self.top, self.left, self.generated = top, left, generated
+        self.nrows, self.ncols = len(rows), len(rows[0])
+        self.address = range_address(top, left, self.nrows, self.ncols)
+
+
+def _plan_fill(args: dict[str, Any], *, required: bool) -> _FillPlan | None:
+    """``values`` or ``generate`` (with ``columns``, ``start``, ``header``, ``autofit``) -> a plan."""
+    values = args.get("values")
+    gen = args.get("generate")
+    if gen is False:
+        gen = None
+    if values is not None and gen is not None:
+        raise OfficeError(N_("Give either values (rows of cells) or generate (dummy data), not both."))
+    if values is None and gen is None:
+        if args.get("columns"):
+            gen = {}  # columns alone: dummy data with those columns
+        elif required:
+            raise OfficeError(N_('Give values (rows of cells) or generate, such as {"kind": "customers", '
+                                 '"rows": 10}.'))
+        else:
+            return None
+    top, left = parse_cell(_str(args, "start") or "A1")
+    if gen is not None:
+        kind, count, seed, columns = resolve_generate(gen, args.get("columns"))
+        rows, formats = generate_rows(kind, count, seed, top=top, left=left, columns=columns)
+        return _FillPlan(normalize_rows(rows), formats, bool(args.get("header", True)),
+                         bool(args.get("autofit", True)), top, left, True)
+    if args.get("columns"):
+        raise OfficeError(N_("columns is for generated dummy data; with values, the first row is the header."))
+    return _FillPlan(normalize_rows(values), {}, bool(args.get("header", False)), bool(args.get("autofit", True)),
+                     top, left, False)
+
+
+def _write_plan(com: ComLayer, ws: Any, plan: _FillPlan) -> None:
+    rng = ws.Range(plan.address)
+    rng.Value2 = com.array2d(plan.rows)  # every cell in one call
+    body = 1 if plan.generated else 0  # generated data always has its header row
+    if plan.nrows > body:
+        for offset, number_format in plan.formats.items():
+            ws.Range(range_address(plan.top + body, plan.left + offset, plan.nrows - body, 1)).NumberFormat = \
+                number_format
+    if plan.header:
+        ws.Range(range_address(plan.top, plan.left, 1, plan.ncols)).Font.Bold = True
+    if plan.autofit:
+        rng.Columns.AutoFit()
+
+
+async def _excel_new(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    sheet = _str(args, "sheet")
+    if sheet:
+        sheet = _check_sheet_name(sheet)
+    plan = _plan_fill(args, required=False)
+
+    def work(com: ComLayer) -> dict[str, Any]:
+        t0 = time.perf_counter()
+        app, _ = _get_app(com, EXCEL, start=True)
+        wb = app.Workbooks.Add()
+        ws = wb.ActiveSheet
+        if sheet:
+            ws.Name = sheet
+        out = {"workbook": wb.Name, "sheet": ws.Name}
+        if plan is not None:
+            _write_plan(com, ws, plan)
+            out.update(range=plan.address, rows=plan.nrows, columns=plan.ncols)
+        _show_excel(com, app, wb)
+        out["ms"] = round((time.perf_counter() - t0) * 1000)
+        return out
+
+    data = await _job("Excel", work)
+    if plan is None:
+        return SkillResult(True, f"Created {data['workbook']} with sheet {data['sheet']} in Excel.", data)
+    return SkillResult(True, f"Created {data['workbook']} and filled {data['range']} on {data['sheet']}.", data)
+
+
+_EXCEL_OPEN_TYPES = ("xlsx", "xlsm", "xls", "xlsb", "csv", "txt", "ods", "xltx")
+
+
+async def _excel_open(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    path = _source_file(args.get("path", ""), ctx, _EXCEL_OPEN_TYPES, "Excel")
+
+    def work(com: ComLayer) -> dict[str, Any]:
+        app, _ = _get_app(com, EXCEL, start=True)
+        for wb in app.Workbooks:
+            if _same_file(wb.FullName, path):
+                _show_excel(com, app, wb)
+                return {"workbook": wb.Name, "already_open": True, "sheets": [s.Name for s in wb.Worksheets][:50]}
+        previous = app.AutomationSecurity
+        app.AutomationSecurity = _MSO_FORCE_DISABLE  # macros in the file never run
+        try:
+            wb = app.Workbooks.Open(str(path), 0)  # UpdateLinks = 0: no external links refreshed
+        finally:
+            app.AutomationSecurity = previous
+        _show_excel(com, app, wb)
+        return {"workbook": wb.Name, "already_open": False, "sheets": [s.Name for s in wb.Worksheets][:50]}
+
+    data = await _job("Excel", work, FILE_TIMEOUT_S)
+    verb = "was already open" if data["already_open"] else "is open"
+    return SkillResult(True, f"{data['workbook']} {verb} in Excel ({len(data['sheets'])} sheets).", data)
+
+
+async def _excel_fill(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    plan = _plan_fill(args, required=True)
+    assert plan is not None
+    replace = bool(args.get("replace", False))
+    new_wb = bool(args.get("new_workbook", False))
+    wb_name, sheet_name = _str(args, "workbook"), _str(args, "sheet")
+    if new_wb and wb_name:
+        raise OfficeError(N_("Give a workbook name or ask for a new workbook, not both."))
+    if sheet_name:
+        _check_sheet_name(sheet_name)
+    address = plan.address
+
+    def work(com: ComLayer) -> dict[str, Any]:
+        t0 = time.perf_counter()
+        app, _ = _get_app(com, EXCEL, start=True)
+        if new_wb:
+            wb, wb_created = app.Workbooks.Add(), True
+        else:
+            wb, wb_created = _workbook(app, wb_name, create=True)
+        ws, sheet_created = _sheet(com, wb, sheet_name, create=True, new_workbook=wb_created)
+        if not (wb_created or sheet_created or replace) and _filled(app, ws.Range(address)):
+            raise OfficeError(fmt("{range} on {sheet} already has data. Ask again with replace set to true "
+                                  "to write over it.", range=address, sheet=ws.Name))
+        _write_plan(com, ws, plan)
+        if wb_created or sheet_created:
+            try:
+                ws.Activate()
+            except Exception:  # noqa: BLE001 - only the view
+                pass
+        if wb_created:
+            _show_excel(com, app, wb)
+        return {"workbook": wb.Name, "sheet": ws.Name, "range": address, "rows": plan.nrows, "columns": plan.ncols,
+                "new_workbook": wb_created, "new_sheet": sheet_created,
+                "ms": round((time.perf_counter() - t0) * 1000)}
+
+    data = await _job("Excel", work)
+    return SkillResult(True, f"Filled {data['range']} on {data['sheet']} of {data['workbook']}.", data)
+
+
+async def _excel_read(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    raw = _str(args, "range")
+    wanted = parse_range(raw) if raw else None
+    wb_name, sheet_name = _str(args, "workbook"), _str(args, "sheet")
+
+    def work(com: ComLayer) -> dict[str, Any]:
+        app, _ = _get_app(com, EXCEL, start=False)
+        wb, _ = _workbook(app, wb_name, create=False)
+        ws, _ = _sheet(com, wb, sheet_name, create=False)
+        top, left, nrows, ncols = wanted if wanted else _bounds(ws.UsedRange)
+        rows_out, cols_out = min(nrows, READ_MAX_ROWS), min(ncols, READ_MAX_COLS)
+        address = range_address(top, left, rows_out, cols_out)
+        grid = _as_2d(ws.Range(address).Value())
+        values = [[_cell_out(v) for v in row] for row in grid]
+        if not wanted:  # the used range of an empty sheet is A1
+            if nrows == 1 and ncols == 1 and values == [[None]]:
+                values = []
+        return {"workbook": wb.Name, "sheet": ws.Name, "range": address, "values": values,
+                "rows": len(values), "columns": cols_out if values else 0,
+                "truncated": rows_out < nrows or cols_out < ncols,
+                "total_range": range_address(top, left, nrows, ncols)}
+
+    data = await _job("Excel", work)
+    if not data["values"]:
+        return SkillResult(True, f"{data['sheet']} of {data['workbook']} is empty.", data)
+    more = f" (the data is larger: {data['total_range']}; read more with a range)" if data["truncated"] else ""
+    return SkillResult(True, f"Read {data['range']} from {data['sheet']} of {data['workbook']}{more}.", data)
+
+
+async def _excel_formula_column(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    header = _str(args, "header")
+    formula = _str(args, "formula")
+    if not header or not formula or not formula.startswith("="):
+        raise OfficeError(N_("Give a header and a formula that starts with =, written for the first data row."))
+    col_arg = _str(args, "column")
+    col_fixed = col_number(col_arg) if col_arg else None
+    header_row_arg = args.get("header_row")
+    last_row_arg = args.get("last_row")
+    replace = bool(args.get("replace", False))
+    wb_name, sheet_name = _str(args, "workbook"), _str(args, "sheet")
+
+    def work(com: ComLayer) -> dict[str, Any]:
+        app, _ = _get_app(com, EXCEL, start=False)
+        wb, _ = _workbook(app, wb_name, create=False)
+        ws, _ = _sheet(com, wb, sheet_name, create=False)
+        top, left, nrows, ncols = _bounds(ws.UsedRange)
+        header_row = int(header_row_arg) if header_row_arg else top
+        last_row = int(last_row_arg) if last_row_arg else top + nrows - 1
+        if last_row <= header_row:
+            raise OfficeError(N_("There are no data rows below the header row."))
+        col = col_fixed or (left + ncols)
+        letter = col_letters(col)
+        target = ws.Range(f"{letter}{header_row}:{letter}{last_row}")
+        if not replace and _filled(app, target):
+            raise OfficeError(fmt("Column {column} already has data. Ask again with replace set to true "
+                                  "to write over it.", column=letter))
+        head = ws.Range(f"{letter}{header_row}")
+        head.Value2 = header
+        ws.Range(f"{letter}{header_row + 1}:{letter}{last_row}").Formula = formula  # Excel adjusts each row
+        if col > 1:
+            try:
+                if ws.Range(cell_address(header_row, col - 1)).Font.Bold:
+                    head.Font.Bold = True
+            except Exception:  # noqa: BLE001 - cosmetic
+                pass
+        target.Columns.AutoFit()
+        return {"workbook": wb.Name, "sheet": ws.Name, "column": letter,
+                "range": f"{letter}{header_row + 1}:{letter}{last_row}", "rows": last_row - header_row}
+
+    data = await _job("Excel", work)
+    return SkillResult(True, f"Added column {data['column']} with a formula in {data['range']} "
+                             f"on {data['sheet']} of {data['workbook']}.", data)
+
+
+def _formula_column_risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
+    r = _formula_risk([args.get("formula"), args.get("header")])
+    if r:
+        return r
+    if args.get("replace"):
+        return Risk("confirm", N_("This writes over cells that already have data; Excel cannot undo it."), "files")
+    return SAFE
+
+
+async def _excel_table(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    raw = _str(args, "range")
+    if raw:
+        parse_range(raw)
+    style = _str(args, "style")
+    name = _str(args, "name")
+    has_header = args.get("has_header", True)
+    wb_name, sheet_name = _str(args, "workbook"), _str(args, "sheet")
+
+    def work(com: ComLayer) -> dict[str, Any]:
+        app, _ = _get_app(com, EXCEL, start=False)
+        wb, _ = _workbook(app, wb_name, create=False)
+        ws, _ = _sheet(com, wb, sheet_name, create=False)
+        if raw:
+            top, left, nrows, ncols = parse_range(raw)
+        else:
+            top, left, nrows, ncols = _bounds(ws.UsedRange)
+        address = range_address(top, left, nrows, ncols)
+        table = ws.ListObjects.Add(_XL_SRC_RANGE, ws.Range(address), com.missing, _XL_YES if has_header else _XL_NO)
+        if style:
+            table.TableStyle = style
+        if name:
+            table.Name = name
+        return {"workbook": wb.Name, "sheet": ws.Name, "range": address, "table": table.Name}
+
+    data = await _job("Excel", work)
+    return SkillResult(True, f"Made {data['range']} on {data['sheet']} a table ({data['table']}).", data)
+
+
+async def _excel_sort(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    column = _str(args, "column")
+    if not column:
+        raise OfficeError(N_("Say which column to sort by: its letter or its header."))
+    raw = _str(args, "range")
+    if raw:
+        parse_range(raw)
+    descending = str(args.get("order", "ascending")).lower().startswith("desc")
+    has_header = args.get("has_header", True)
+    wb_name, sheet_name = _str(args, "workbook"), _str(args, "sheet")
+
+    def work(com: ComLayer) -> dict[str, Any]:
+        app, _ = _get_app(com, EXCEL, start=False)
+        wb, _ = _workbook(app, wb_name, create=False)
+        ws, _ = _sheet(com, wb, sheet_name, create=False)
+        top, left, nrows, ncols = _data_region(ws, raw)
+        col = None
+        if has_header:
+            heads = _as_2d(ws.Range(range_address(top, left, 1, ncols)).Value2)[0]
+            for i, h in enumerate(heads):
+                if isinstance(h, str) and h.strip().casefold() == column.casefold():
+                    col = left + i
+                    break
+        if col is None:
+            try:
+                col = col_number(column)
+            except OfficeError:
+                raise OfficeError(fmt("No column is called {column}.", column=column)) from None
+        if not left <= col < left + ncols:
+            raise OfficeError(fmt("Column {column} is outside the data ({range}).",
+                                  column=col_letters(col), range=range_address(top, left, nrows, ncols)))
+        body = 1 if has_header else 0
+        if nrows - body < 2:
+            raise OfficeError(N_("There is nothing to sort."))
+        sort = ws.Sort
+        sort.SortFields.Clear()
+        sort.SortFields.Add(ws.Range(range_address(top + body, col, nrows - body, 1)), 0,
+                            _XL_DESCENDING if descending else _XL_ASCENDING)
+        sort.SetRange(ws.Range(range_address(top, left, nrows, ncols)))
+        sort.Header = _XL_YES if has_header else _XL_NO
+        sort.MatchCase = False
+        sort.Apply()
+        return {"workbook": wb.Name, "sheet": ws.Name, "range": range_address(top, left, nrows, ncols),
+                "column": col_letters(col), "rows": nrows - body, "descending": descending}
+
+    data = await _job("Excel", work)
+    order = "descending" if data["descending"] else "ascending"
+    return SkillResult(True, f"Sorted {data['range']} on {data['sheet']} by column {data['column']} ({order}).", data)
+
+
+async def _excel_chart(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    kind = (_str(args, "type") or "column").lower()
+    if kind not in CHART_TYPES:
+        raise OfficeError(fmt("A chart can be: {types}.", types=", ".join(CHART_TYPES)))
+    raw = _str(args, "range")
+    if raw:
+        parse_range(raw)
+    title = _str(args, "title")
+    wb_name, sheet_name = _str(args, "workbook"), _str(args, "sheet")
+
+    def work(com: ComLayer) -> dict[str, Any]:
+        app, _ = _get_app(com, EXCEL, start=False)
+        wb, _ = _workbook(app, wb_name, create=False)
+        ws, _ = _sheet(com, wb, sheet_name, create=False)
+        top, left, nrows, ncols = _data_region(ws, raw)
+        address = range_address(top, left, nrows, ncols)
+        x = float(ws.Range(cell_address(top, min(left + ncols, MAX_COLS))).Left) + 15
+        y = float(ws.Range(cell_address(top, left)).Top)
+        try:
+            chart = ws.Shapes.AddChart2(-1, CHART_TYPES[kind], x, y, 480, 288).Chart
+        except AttributeError:  # Excel 2010
+            chart = ws.ChartObjects().Add(x, y, 480, 288).Chart
+            chart.ChartType = CHART_TYPES[kind]
+        chart.SetSourceData(ws.Range(address))
+        if title:
+            chart.HasTitle = True
+            chart.ChartTitle.Text = title
+        return {"workbook": wb.Name, "sheet": ws.Name, "range": address, "type": kind, "chart": chart.Parent.Name}
+
+    data = await _job("Excel", work)
+    return SkillResult(True, f"Added a {data['type']} chart of {data['range']} on {data['sheet']}.", data)
+
+
+_EXCEL_SAVE_TYPES = ("xlsx", "csv", "pdf")
+
+
+async def _excel_save(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    raw = _str(args, "path")
+    target = _save_target(raw, args.get("format"), ctx, _EXCEL_SAVE_TYPES) if raw else None
+    if target:
+        _ready_to_write(target[0])
+    wb_name, sheet_name = _str(args, "workbook"), _str(args, "sheet")
+
+    def work(com: ComLayer) -> dict[str, Any]:
+        app, _ = _get_app(com, EXCEL, start=False)
+        wb, _ = _workbook(app, wb_name, create=False)
+        if target is None:
+            if not wb.Path:
+                raise OfficeError(fmt("{name} has never been saved. Give a path to save it to.", name=wb.Name))
+            wb.Save()
+            return {"workbook": wb.Name, "path": str(wb.FullName), "format": "same"}
+        path, kind = target
+        alerts = app.DisplayAlerts
+        app.DisplayAlerts = False  # the yes for replacing a file was asked before this ran
+        try:
+            if kind == "xlsx":
+                wb.SaveAs(str(path), _XL_OPENXML)
+            elif kind == "pdf":
+                if sheet_name:
+                    ws, _ = _sheet(com, wb, sheet_name, create=False)
+                    ws.ExportAsFixedFormat(_XL_PDF, str(path))
+                else:
+                    wb.ExportAsFixedFormat(_XL_PDF, str(path))
+            else:  # csv: one sheet, written from a copy so the workbook stays as it is
+                ws, _ = _sheet(com, wb, sheet_name, create=False)
+                updating = app.ScreenUpdating
+                app.ScreenUpdating = False
+                try:
+                    ws.Copy()
+                    copy = app.ActiveWorkbook
+                    try:
+                        try:
+                            copy.SaveAs(str(path), _XL_CSV_UTF8)
+                        except Exception:  # noqa: BLE001 - Excel before 2016 has no UTF-8 CSV
+                            copy.SaveAs(str(path), _XL_CSV)
+                    finally:
+                        copy.Close(False)
+                    wb.Activate()
+                finally:
+                    app.ScreenUpdating = updating
+        finally:
+            app.DisplayAlerts = alerts
+        return {"workbook": wb.Name, "path": str(path), "format": kind}
+
+    data = await _job("Excel", work, FILE_TIMEOUT_S)
+    if data["format"] == "same":
+        return SkillResult(True, f"Saved {data['workbook']}.", data)
+    return SkillResult(True, f"Saved {data['workbook']} as {data['format'].upper()} to {data['path']}.", data)
+
+
+async def _excel_list(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    def work(com: ComLayer) -> dict[str, Any]:
+        app = com.active(EXCEL)
+        if app is None:
+            return {"running": False, "workbooks": []}
+        _ready(com, app, "Excel")
+        active = app.ActiveWorkbook
+        active_name = active.Name if active is not None else None
+        books = []
+        for wb in app.Workbooks:
+            name = wb.Name
+            if name.upper().startswith("PERSONAL."):
+                continue  # the hidden macro workbook
+            try:
+                active_sheet = wb.ActiveSheet.Name
+            except Exception:  # noqa: BLE001
+                active_sheet = None
+            books.append({"name": name, "path": str(wb.FullName) if wb.Path else "",
+                          "sheets": [s.Name for s in wb.Worksheets][:50], "active_sheet": active_sheet,
+                          "saved": bool(wb.Saved), "active": name == active_name})
+            if len(books) >= 30:
+                break
+        return {"running": True, "workbooks": books}
+
+    data = await _job("Excel", work)
+    if not data["running"]:
+        return SkillResult(True, "Excel is not open.", data)
+    n = len(data["workbooks"])
+    return SkillResult(True, f"Excel has {n} workbook{'s' if n != 1 else ''} open.", data)
+
+
+def _fill_risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
+    r = _formula_risk(args.get("values"))
+    if r:
+        return r
+    if args.get("replace"):
+        return Risk("confirm", N_("This writes over cells that already have data; Excel cannot undo it."), "files")
+    return SAFE
+
+
+def _where(args: dict[str, Any]) -> str:
+    parts = []
+    if args.get("sheet"):
+        parts.append(f"sheet {args['sheet']}")
+    if args.get("new_workbook"):
+        parts.append("a new workbook")
+    elif args.get("workbook"):
+        parts.append(str(args["workbook"]))
+    else:
+        parts.append("the active workbook")
+    return " of ".join(parts)
+
+
+def _describe_data(args: dict[str, Any]) -> str:
+    """"10 rows of dummy customers", "3 rows x 4 columns", or "" when there is no data."""
+    gen = args.get("generate")
+    if gen is not None and gen is not False or args.get("columns") and args.get("values") is None:
+        try:
+            kind, rows, _seed, columns = resolve_generate({} if gen is None else gen, args.get("columns"))
+        except OfficeError:
+            return "dummy data"
+        return f"{rows} rows of dummy {kind} ({', '.join(columns)})"
+    values = args.get("values")
+    if not values:
+        return ""
+    width = max((len(r) for r in values if isinstance(r, list)), default=0)
+    return f"{len(values)} rows x {width} columns"
+
+
+def _describe_fill(args: dict[str, Any]) -> str:
+    what = _describe_data(args) or "cells"
+    return f"Fill {what} from {args.get('start') or 'A1'} on {_where(args)} in Excel."
+
+
+def _describe_new(args: dict[str, Any]) -> str:
+    sheet = f" with sheet {args['sheet']}" if args.get("sheet") else ""
+    what = _describe_data(args)
+    return f"Create a new Excel workbook{sheet}" + (f" filled with {what}." if what else ".")
+
+
+_DATA_PROPS: dict[str, Any] = {
+    "values": {"type": "array", "items": {"type": "array", "items": {"type": ["string", "number", "boolean", "null"]}},
+               "description": "Rows of cells, first row first (usually the header). Text starting with = is a "
+                              "formula."},
+    "generate": {"type": ["object", "boolean", "string"],
+                 "description": "Dummy data instead of values: {\"kind\", \"rows\" (default 10), \"seed\"}. "
+                                + "; ".join(f"{k}: {v}" for k, v in GENERATE_KINDS.items()) + ".",
+                 "properties": {
+                     "kind": {"type": "string", "enum": list(GENERATE_KINDS)},
+                     "rows": {"type": "integer", "minimum": 1, "maximum": MAX_GENERATE_ROWS,
+                              "description": "Data rows; a header row is added."},
+                     "seed": {"type": "integer", "description": "Change it for different data."},
+                     "columns": {"type": "array", "items": {"type": "string"}}}},
+    "columns": {"type": "array", "items": {"type": "string"},
+                "description": "For dummy data: the columns to include, in order, e.g. [\"name\", \"email\", \"city\", "
+                               "\"age\"]. The kind is guessed from them when it is not given."},
+    "start": {"type": "string", "description": "Top-left cell. Default A1."},
+    "header": {"type": "boolean", "description": "Make the first row bold. Default: true for dummy data."},
+    "autofit": {"type": "boolean", "description": "Fit column widths. Default true."},
+}
+
+_add("office.excel_new",
+     "Create a NEW Excel workbook, visible and in front, optionally filled in the same call (values, or dummy data "
+     "with generate and columns). Use this for \"a new sheet with ...\"; to fill a workbook that is already open, "
+     "use office.excel_fill.",
+     {"type": "object", "properties": {"sheet": {"type": "string", "description": "Name for the first sheet."},
+                                       **_DATA_PROPS}},
+     _excel_new, _describe_new, _fill_risk)
+
+_add("office.excel_open",
+     "Open a workbook file in Excel (macros stay off).",
+     {"type": "object", "properties": {"path": {"type": "string", "description": "The file, e.g. Documents\\Budget.xlsx."}},
+      "required": ["path"]},
+     _excel_open, lambda a: f"Open {a.get('path')} in Excel.")
+
+_add("office.excel_fill",
+     "Fill cells of the workbook that is ALREADY OPEN in Excel (the active one, or a named one), in one go: rows "
+     "of values or dummy data (generate, columns). For a new workbook use office.excel_new instead. Refuses to "
+     "write over cells that have data unless replace is true.",
+     {"type": "object", "properties": {
+         **_DATA_PROPS,
+         "workbook": _WB_PARAM,
+         "sheet": {"type": "string", "description": "Sheet name; created if it does not exist. Default: active sheet."},
+         "new_workbook": {"type": "boolean", "description": "Same as office.excel_new: put the data in a new workbook."},
+         "replace": {"type": "boolean", "description": "Allow writing over cells that have data."}}},
+     _excel_fill, _describe_fill, _fill_risk)
+
+_add("office.excel_read",
+     f"Read cell values from Excel so you can answer questions about a sheet (at most {READ_MAX_ROWS} rows x "
+     f"{READ_MAX_COLS} columns; default: the used range of the active sheet).",
+     {"type": "object", "properties": {"range": {"type": "string", "description": "e.g. A1:D20."},
+                                       "workbook": _WB_PARAM, "sheet": _SHEET_PARAM}},
+     _excel_read, lambda a: f"Read {a.get('range') or 'the used cells'} from {_where(a)}.")
+
+_add("office.excel_formula_column",
+     "Add a column with a header and one formula filled down every data row (write the formula for the first data "
+     "row, e.g. =B2*C2). Default column: the first empty one right of the data.",
+     {"type": "object", "properties": {
+         "header": {"type": "string"}, "formula": {"type": "string", "description": "Starts with =."},
+         "column": {"type": "string", "description": "Column letter."},
+         "header_row": {"type": "integer", "description": "Default: the first used row."},
+         "last_row": {"type": "integer", "description": "Default: the last used row."},
+         "replace": {"type": "boolean", "description": "Allow writing over a column that has data."},
+         "workbook": _WB_PARAM, "sheet": _SHEET_PARAM},
+      "required": ["header", "formula"]},
+     _excel_formula_column,
+     lambda a: f"Add the column {a.get('header')} with the formula {a.get('formula')} on {_where(a)}.",
+     _formula_column_risk)
+
+_add("office.excel_table",
+     "Format a range as an Excel table (filter buttons, banded rows). Default: the used range.",
+     {"type": "object", "properties": {
+         "range": {"type": "string"}, "style": {"type": "string", "description": "e.g. TableStyleMedium2."},
+         "name": {"type": "string"}, "has_header": {"type": "boolean", "description": "Default true."},
+         "workbook": _WB_PARAM, "sheet": _SHEET_PARAM}},
+     _excel_table, lambda a: f"Format {a.get('range') or 'the data'} on {_where(a)} as a table.")
+
+_add("office.excel_sort",
+     "Sort rows by one column (its letter or header text). Default range: the sheet's table or used range.",
+     {"type": "object", "properties": {
+         "column": {"type": "string"}, "order": {"type": "string", "enum": ["ascending", "descending"]},
+         "range": {"type": "string"}, "has_header": {"type": "boolean", "description": "Default true."},
+         "workbook": _WB_PARAM, "sheet": _SHEET_PARAM},
+      "required": ["column"]},
+     _excel_sort, lambda a: f"Sort {a.get('range') or 'the data'} on {_where(a)} by {a.get('column')} "
+                            f"({a.get('order') or 'ascending'}).")
+
+_add("office.excel_chart",
+     "Add a chart of a range next to the data. Default range: the sheet's table or used range.",
+     {"type": "object", "properties": {
+         "type": {"type": "string", "enum": list(CHART_TYPES)}, "range": {"type": "string"},
+         "title": {"type": "string"}, "workbook": _WB_PARAM, "sheet": _SHEET_PARAM}},
+     _excel_chart, lambda a: f"Add a {a.get('type') or 'column'} chart of {a.get('range') or 'the data'} "
+                             f"on {_where(a)}.")
+
+_add("office.excel_save",
+     "Save a workbook: no path saves it in place; a path saves as xlsx, csv (one sheet) or pdf.",
+     {"type": "object", "properties": {
+         "path": {"type": "string", "description": "e.g. Documents\\Report.xlsx."},
+         "format": {"type": "string", "enum": list(_EXCEL_SAVE_TYPES)},
+         "workbook": _WB_PARAM, "sheet": {"type": "string", "description": "For csv or pdf: the sheet to save."}}},
+     _excel_save,
+     lambda a: f"Save {a.get('workbook') or 'the active workbook'}" + (f" to {a['path']}." if a.get("path") else "."),
+     _save_risk("Excel", _EXCEL_SAVE_TYPES))
+
+_add("office.excel_list",
+     "List the workbooks open in Excel and their sheets.",
+     {"type": "object", "properties": {}},
+     _excel_list, lambda a: "List the open Excel workbooks.")
+
+
+# =========================================================================== Word
+
+
+def _paragraphs(args: dict[str, Any]) -> list[tuple[int | str | None, str]]:
+    """``[(style, text)]`` from ``paragraphs`` ([{style, text}]) or ``text`` (one paragraph per line)."""
+    out: list[tuple[int | str | None, str]] = []
+    items = args.get("paragraphs")
+    if items:
+        if not isinstance(items, list):
+            raise OfficeError(N_("paragraphs is a list of {style, text}."))
+        for item in items:
+            if isinstance(item, str):
+                item = {"text": item}
+            if not isinstance(item, dict):
+                raise OfficeError(N_("paragraphs is a list of {style, text}."))
+            style = _word_style(item.get("style"))
+            for line in _lines(item.get("text")):
+                out.append((style, line))
+    if args.get("text"):
+        out.extend((None, line) for line in _lines(args.get("text")))
+    if not out:
+        raise OfficeError(N_("Give the text to write."))
+    if sum(len(t) + 1 for _, t in out) > MAX_DOC_CHARS:
+        raise OfficeError(fmt("At most {n} characters can be written at once.", n=f"{MAX_DOC_CHARS:,}"))
+    return out
+
+
+def _lines(text: Any) -> list[str]:
+    text = "" if text is None else str(text)
+    return text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+
+
+def _word_style(name: Any) -> int | str | None:
+    if not name:
+        return None
+    key = " ".join(str(name).strip().casefold().replace("_", " ").split())
+    return _WORD_STYLES.get(key, str(name).strip())
+
+
+def _word_write(doc: Any, paras: list[tuple[int | str | None, str]]) -> int:
+    """Write paragraphs at the end of a document in one text call, then set styles. Returns the count."""
+    text = "\r".join(t for _, t in paras)
+    content = doc.Content
+    if int(content.End) <= 1:  # an empty document
+        content.Text = text
+        first = 1
+    else:
+        first = int(doc.Paragraphs.Count) + 1
+        content.InsertAfter("\r" + text)
+    start = int(doc.Paragraphs.Item(first).Range.Start)
+    doc.Range(start, int(doc.Content.End)).Style = -1  # Normal; new text does not inherit a heading
+    for i, (style, _) in enumerate(paras):
+        if style is not None and style != -1:
+            try:
+                doc.Paragraphs.Item(first + i).Style = style
+            except Exception:  # noqa: BLE001 - an unknown style name: leave the paragraph Normal
+                log.debug("a Word style was not found")
+    return len(paras)
+
+
+def _document(app: Any, name: str | None) -> Any:
+    docs = app.Documents
+    if name:
+        for doc in docs:
+            if _same_name(doc.Name, name):
+                return doc
+        raise OfficeError(fmt("No open document is called {name}.", name=name))
+    if not docs.Count:
+        raise OfficeError(N_("No document is open in Word."))
+    return app.ActiveDocument
+
+
+def _show_word(com: ComLayer, app: Any, doc: Any) -> None:
+    if com.private:
+        return
+    try:
+        app.Visible = True
+        doc.Activate()
+        window = app.ActiveWindow
+        if window.WindowState == 2:  # minimised
+            window.WindowState = 0
+        try:
+            hwnd = int(window.Hwnd)
+        except Exception:  # noqa: BLE001 - Word before 2013
+            hwnd = 0
+        app.Activate()
+        com.front(hwnd)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("could not show the document: %s", type(exc).__name__)
+
+
+async def _word_new(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    paras = _paragraphs(args)
+
+    def work(com: ComLayer) -> dict[str, Any]:
+        app, _ = _get_app(com, WORD, start=True)
+        doc = app.Documents.Add()
+        n = _word_write(doc, paras)
+        _show_word(com, app, doc)
+        return {"document": doc.Name, "paragraphs": n}
+
+    data = await _job("Word", work)
+    return SkillResult(True, f"Created {data['document']} in Word with {data['paragraphs']} paragraphs.", data)
+
+
+_WORD_OPEN_TYPES = ("docx", "doc", "docm", "rtf", "txt", "odt", "dotx")
+
+
+async def _word_open(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    path = _source_file(args.get("path", ""), ctx, _WORD_OPEN_TYPES, "Word")
+
+    def work(com: ComLayer) -> dict[str, Any]:
+        app, _ = _get_app(com, WORD, start=True)
+        for doc in app.Documents:
+            if _same_file(doc.FullName, path):
+                _show_word(com, app, doc)
+                return {"document": doc.Name, "already_open": True}
+        previous = app.AutomationSecurity
+        app.AutomationSecurity = _MSO_FORCE_DISABLE
+        try:
+            doc = app.Documents.Open(str(path), False, False, False)  # no conversion prompt, not read-only, not in recent
+        finally:
+            app.AutomationSecurity = previous
+        _show_word(com, app, doc)
+        return {"document": doc.Name, "already_open": False}
+
+    data = await _job("Word", work, FILE_TIMEOUT_S)
+    verb = "was already open" if data["already_open"] else "is open"
+    return SkillResult(True, f"{data['document']} {verb} in Word.", data)
+
+
+async def _word_append(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    paras = _paragraphs(args)
+    name = _str(args, "document")
+
+    def work(com: ComLayer) -> dict[str, Any]:
+        app, _ = _get_app(com, WORD, start=False)
+        doc = _document(app, name)
+        n = _word_write(doc, paras)
+        return {"document": doc.Name, "paragraphs": n}
+
+    data = await _job("Word", work)
+    return SkillResult(True, f"Added {data['paragraphs']} paragraphs to the end of {data['document']}.", data)
+
+
+def _count_matches(text: str, find: str, match_case: bool, whole_word: bool) -> int:
+    pattern = re.escape(find)
+    if whole_word:
+        pattern = rf"(?<!\w){pattern}(?!\w)"
+    return len(re.findall(pattern, text, 0 if match_case else re.IGNORECASE))
+
+
+async def _word_replace(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    find = args.get("find") or ""
+    replacement = args.get("replace")
+    replacement = "" if replacement is None else str(replacement)
+    if not find or "\n" in find or "\r" in find or "\n" in replacement:
+        raise OfficeError(N_("Give the text to find on one line."))
+    if len(find) > 255 or len(replacement) > 255:
+        raise OfficeError(N_("Word finds and replaces at most 255 characters at a time."))
+    match_case = bool(args.get("match_case", False))
+    whole_word = bool(args.get("whole_word", False))
+    name = _str(args, "document")
+
+    def work(com: ComLayer) -> dict[str, Any]:
+        app, _ = _get_app(com, WORD, start=False)
+        doc = _document(app, name)
+        count = _count_matches(str(doc.Content.Text or ""), find, match_case, whole_word)
+        if count:
+            finder = doc.Content.Find
+            finder.ClearFormatting()
+            finder.Replacement.ClearFormatting()
+            # FindText, MatchCase, MatchWholeWord, MatchWildcards, MatchSoundsLike, MatchAllWordForms, Forward,
+            # Wrap (stop), Format, ReplaceWith, Replace (all). "^" is Word's escape character.
+            finder.Execute(find.replace("^", "^^"), match_case, whole_word, False, False, False, True, 0, False,
+                           replacement.replace("^", "^^"), 2)
+        return {"document": doc.Name, "replaced": count}
+
+    data = await _job("Word", work)
+    n = data["replaced"]
+    if not n:
+        return SkillResult(True, f"Found no matches in {data['document']}; nothing changed.", data)
+    return SkillResult(True, f"Replaced {n} match{'es' if n != 1 else ''} in {data['document']}.", data)
+
+
+_WORD_SAVE_TYPES = ("docx", "pdf")
+
+
+async def _word_save(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    raw = _str(args, "path")
+    target = _save_target(raw, args.get("format"), ctx, _WORD_SAVE_TYPES) if raw else None
+    if target:
+        _ready_to_write(target[0])
+    name = _str(args, "document")
+
+    def work(com: ComLayer) -> dict[str, Any]:
+        app, _ = _get_app(com, WORD, start=False)
+        doc = _document(app, name)
+        if target is None:
+            if not doc.Path:
+                raise OfficeError(fmt("{name} has never been saved. Give a path to save it to.", name=doc.Name))
+            doc.Save()
+            return {"document": doc.Name, "path": str(doc.FullName), "format": "same"}
+        path, kind = target
+        alerts = app.DisplayAlerts
+        app.DisplayAlerts = _WD_ALERTS_NONE
+        try:
+            if kind == "pdf":
+                doc.ExportAsFixedFormat(str(path), _WD_EXPORT_PDF)
+            else:
+                try:
+                    doc.SaveAs2(str(path), _WD_FORMAT_DOCX)
+                except AttributeError:  # Word 2007
+                    doc.SaveAs(str(path), _WD_FORMAT_DOCX)
+        finally:
+            app.DisplayAlerts = alerts
+        return {"document": doc.Name, "path": str(path), "format": kind}
+
+    data = await _job("Word", work, FILE_TIMEOUT_S)
+    if data["format"] == "same":
+        return SkillResult(True, f"Saved {data['document']}.", data)
+    return SkillResult(True, f"Saved the document as {data['format'].upper()} to {data['path']}.", data)
+
+
+_PARAS_PARAM = {"type": "array", "description": "Paragraphs in order. style: Title, Subtitle, Heading 1-4, Normal, "
+                                                "List Bullet, List Number or Quote (default Normal).",
+                "items": {"type": "object", "properties": {"style": {"type": "string"}, "text": {"type": "string"}},
+                          "required": ["text"]}}
+_TEXT_PARAM = {"type": "string", "description": "Plain text; each line becomes a paragraph."}
+_DOC_PARAM = {"type": "string", "description": "Name of an open document. Default: the active one."}
+
+_add("office.word_new",
+     "Create a new Word document with text (paragraphs with optional heading styles), visible and in front.",
+     {"type": "object", "properties": {"paragraphs": _PARAS_PARAM, "text": _TEXT_PARAM}},
+     _word_new, lambda a: f"Create a Word document with {len(_safe_paras(a))} paragraphs.")
+
+_add("office.word_open",
+     "Open a document file in Word (macros stay off).",
+     {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
+     _word_open, lambda a: f"Open {a.get('path')} in Word.")
+
+_add("office.word_append",
+     "Add paragraphs to the end of an open Word document.",
+     {"type": "object", "properties": {"paragraphs": _PARAS_PARAM, "text": _TEXT_PARAM, "document": _DOC_PARAM}},
+     _word_append, lambda a: f"Add {len(_safe_paras(a))} paragraphs to {a.get('document') or 'the active document'}.")
+
+_add("office.word_replace",
+     "Find and replace text everywhere in the body of an open Word document.",
+     {"type": "object", "properties": {
+         "find": {"type": "string"}, "replace": {"type": "string"},
+         "match_case": {"type": "boolean"}, "whole_word": {"type": "boolean"}, "document": _DOC_PARAM},
+      "required": ["find", "replace"]},
+     _word_replace,
+     lambda a: f"Replace \"{a.get('find')}\" with \"{a.get('replace')}\" in {a.get('document') or 'the active document'}.")
+
+_add("office.word_save",
+     "Save a Word document: no path saves it in place; a path saves as docx or pdf.",
+     {"type": "object", "properties": {"path": {"type": "string"}, "format": {"type": "string", "enum": list(_WORD_SAVE_TYPES)},
+                                       "document": _DOC_PARAM}},
+     _word_save,
+     lambda a: f"Save {a.get('document') or 'the active document'}" + (f" to {a['path']}." if a.get("path") else "."),
+     _save_risk("Word", _WORD_SAVE_TYPES))
+
+
+def _safe_paras(args: dict[str, Any]) -> list:
+    try:
+        return _paragraphs(args)
+    except OfficeError:
+        return []
+
+
+# =========================================================================== PowerPoint
+
+
+def _slides(args: dict[str, Any]) -> list[dict[str, Any]]:
+    items = args.get("slides")
+    if not isinstance(items, list) or not items:
+        raise OfficeError(N_("Give the slides as a list of {title, bullets}."))
+    if len(items) > MAX_SLIDES:
+        raise OfficeError(fmt("At most {n} slides can be made at once.", n=MAX_SLIDES))
+    out = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise OfficeError(N_("Give the slides as a list of {title, bullets}."))
+        bullets = item.get("bullets") or []
+        if isinstance(bullets, str):
+            bullets = _lines(bullets)
+        if not isinstance(bullets, list):
+            raise OfficeError(N_("A slide's bullets are a list of text."))
+        out.append({"title": " ".join(str(item.get("title") or "").split()),
+                    "bullets": [" ".join(str(b).split()) for b in bullets if str(b).strip()],
+                    "subtitle": " ".join(str(item.get("subtitle") or "").split())})
+    return out
+
+
+def _presentation(app: Any, name: str | None) -> Any:
+    pres = app.Presentations
+    if name:
+        for p in pres:
+            if _same_name(p.Name, name):
+                return p
+        raise OfficeError(fmt("No open presentation is called {name}.", name=name))
+    if not pres.Count:
+        raise OfficeError(N_("No presentation is open in PowerPoint."))
+    try:
+        return app.ActivePresentation
+    except Exception:  # noqa: BLE001 - none is active (no window has focus): the newest one
+        return pres.Item(pres.Count)
+
+
+async def _ppt_new(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    slides = _slides(args)
+
+    def work(com: ComLayer) -> dict[str, Any]:
+        app, _ = _get_app(com, POWERPOINT, start=True)
+        if not com.private:
+            app.Visible = _MSO_TRUE
+        pres = app.Presentations.Add(_MSO_FALSE if com.private else _MSO_TRUE)  # WithWindow
+        for i, s in enumerate(slides, 1):
+            if s["bullets"]:
+                layout = _PP_LAYOUT_TEXT
+            elif i == 1 or s["subtitle"]:
+                layout = _PP_LAYOUT_TITLE
+            else:
+                layout = _PP_LAYOUT_TITLE_ONLY
+            slide = pres.Slides.Add(i, layout)
+            holders = slide.Shapes.Placeholders
+            holders.Item(1).TextFrame.TextRange.Text = s["title"]
+            if s["bullets"]:
+                holders.Item(2).TextFrame.TextRange.Text = "\r".join(s["bullets"])
+            elif layout == _PP_LAYOUT_TITLE and s["subtitle"]:
+                holders.Item(2).TextFrame.TextRange.Text = s["subtitle"]
+        if not com.private:
+            try:
+                com.front(int(app.HWND))
+            except Exception:  # noqa: BLE001
+                pass
+        return {"presentation": pres.Name, "slides": len(slides)}
+
+    data = await _job("PowerPoint", work)
+    return SkillResult(True, f"Created {data['presentation']} in PowerPoint with {data['slides']} slides.", data)
+
+
+_PPT_SAVE_TYPES = ("pptx", "pdf")
+
+
+async def _ppt_save(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    raw = _str(args, "path")
+    target = _save_target(raw, args.get("format"), ctx, _PPT_SAVE_TYPES) if raw else None
+    if target:
+        _ready_to_write(target[0])
+    name = _str(args, "presentation")
+
+    def work(com: ComLayer) -> dict[str, Any]:
+        app, _ = _get_app(com, POWERPOINT, start=False)
+        pres = _presentation(app, name)
+        if target is None:
+            if not pres.Path:
+                raise OfficeError(fmt("{name} has never been saved. Give a path to save it to.", name=pres.Name))
+            pres.Save()
+            return {"presentation": pres.Name, "path": str(pres.FullName), "format": "same"}
+        path, kind = target
+        alerts = app.DisplayAlerts
+        app.DisplayAlerts = _PP_ALERTS_NONE
+        try:
+            pres.SaveAs(str(path), _PP_SAVE_PDF if kind == "pdf" else _PP_SAVE_PPTX)
+        finally:
+            app.DisplayAlerts = alerts
+        return {"presentation": pres.Name, "path": str(path), "format": kind}
+
+    data = await _job("PowerPoint", work, FILE_TIMEOUT_S)
+    if data["format"] == "same":
+        return SkillResult(True, f"Saved {data['presentation']}.", data)
+    return SkillResult(True, f"Saved the presentation as {data['format'].upper()} to {data['path']}.", data)
+
+
+_add("office.ppt_new",
+     "Create a new PowerPoint presentation from slides [{title, bullets}] (a slide without bullets is a title "
+     "slide; subtitle optional), visible and in front.",
+     {"type": "object", "properties": {"slides": {"type": "array", "items": {"type": "object", "properties": {
+         "title": {"type": "string"}, "bullets": {"type": "array", "items": {"type": "string"}},
+         "subtitle": {"type": "string"}}, "required": ["title"]}}},
+      "required": ["slides"]},
+     _ppt_new, lambda a: f"Create a PowerPoint presentation with {len(a.get('slides') or [])} slides.")
+
+_add("office.ppt_save",
+     "Save a PowerPoint presentation: no path saves it in place; a path saves as pptx or pdf.",
+     {"type": "object", "properties": {"path": {"type": "string"}, "format": {"type": "string", "enum": list(_PPT_SAVE_TYPES)},
+                                       "presentation": {"type": "string", "description": "Default: the active one."}}},
+     _ppt_save,
+     lambda a: f"Save {a.get('presentation') or 'the active presentation'}" + (f" to {a['path']}." if a.get("path") else "."),
+     _save_risk("PowerPoint", _PPT_SAVE_TYPES))
+
+
+# =========================================================================== Outlook
+
+
+def _addresses(value: Any) -> list[str]:
+    if value is None:
+        return []
+    items = value if isinstance(value, list) else re.split(r"[;,]", str(value))
+    out = [" ".join(str(v).split()) for v in items if str(v).strip()]
+    if len(out) > 100 or any(len(v) > 320 for v in out):
+        raise OfficeError(N_("Too many or too long recipients."))
+    return out
+
+
+async def _outlook_draft(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    to, cc, bcc = _addresses(args.get("to")), _addresses(args.get("cc")), _addresses(args.get("bcc"))
+    subject = str(args.get("subject") or "")
+    body = str(args.get("body") or "")
+    if len(subject) > 1000 or len(body) > MAX_DOC_CHARS:
+        raise OfficeError(N_("The subject or the message is too long."))
+    files = []
+    for raw in args.get("attachments") or []:
+        try:
+            p = ctx.resolve_path(str(raw))
+        except ValueError:
+            raise OfficeError(N_("An attachment path is empty.")) from None
+        if not p.is_file():
+            raise OfficeError(fmt("There is no file to attach at {path}.", path=str(p)))
+        files.append(p)
+
+    def work(com: ComLayer) -> dict[str, Any]:
+        app, _ = _get_app(com, OUTLOOK, start=True)
+        mail = app.CreateItem(0)  # olMailItem
+        if to:
+            mail.To = "; ".join(to)
+        if cc:
+            mail.CC = "; ".join(cc)
+        if bcc:
+            mail.BCC = "; ".join(bcc)
+        mail.Subject = subject
+        if body:
+            mail.Body = body
+        for p in files:
+            mail.Attachments.Add(str(p))
+        mail.Display(False)  # shown for the user to read and send; never sent here
+        try:
+            mail.GetInspector.Activate()
+        except Exception:  # noqa: BLE001 - it is on screen either way
+            pass
+        return {"to": len(to), "cc": len(cc), "bcc": len(bcc), "attachments": len(files)}
+
+    data = await _job("Outlook", work)
+    return SkillResult(True, "Opened a draft email in Outlook for the user to check and send; it has not been sent.",
+                       data)
+
+
+def _describe_draft(args: dict[str, Any]) -> str:
+    to = ", ".join(_safe_addresses(args.get("to"))) or "no one yet"
+    subject = args.get("subject")
+    extra = f" with the subject \"{subject}\"" if subject else ""
+    n = len(args.get("attachments") or [])
+    files = f" and {n} attachment{'s' if n != 1 else ''}" if n else ""
+    return f"Open a draft email to {to}{extra}{files} in Outlook, without sending it."
+
+
+def _safe_addresses(value: Any) -> list[str]:
+    try:
+        return _addresses(value)
+    except OfficeError:
+        return []
+
+
+_add("office.outlook_draft",
+     "Open a new email draft in Outlook (to, cc, subject, body, attachments) for the user to review and send. "
+     "It never sends.",
+     {"type": "object", "properties": {
+         "to": {"type": "array", "items": {"type": "string"}}, "cc": {"type": "array", "items": {"type": "string"}},
+         "bcc": {"type": "array", "items": {"type": "string"}}, "subject": {"type": "string"},
+         "body": {"type": "string", "description": "Plain text."},
+         "attachments": {"type": "array", "items": {"type": "string"}, "description": "File paths."}}},
+     _outlook_draft, _describe_draft)

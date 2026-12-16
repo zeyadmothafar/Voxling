@@ -14,6 +14,9 @@ confirmations as the typed path. What is different here:
   that Vayke itself heard, or ``confirm`` from the model once such a yes was
   heard. A spoken no, ``confirm(..., False)``, moving on, Esc twice or the
   timeout make it a no.
+- ``skill`` runs a background skill (``vayke.skills``) through the ``SkillRunner``.
+  A skill whose risk is "confirm" is parked the same way: ``skill`` returns
+  ``needs_confirmation`` at once and the call runs only after a yes as above.
 """
 from __future__ import annotations
 
@@ -153,7 +156,40 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     ),
 )
 
-_TOOL_NAMES = frozenset(t.name for t in TOOL_SPECS)
+SKILL_TOOL = "skill"
+
+
+def skill_spec(names: list[str]) -> ToolSpec:
+    """The ``skill`` tool, offered when background skills are on and some are loaded.
+
+    ``args`` is declared as JSON text, not as an object: the Gemini API's schema form needs the
+    properties of every object spelled out, and each skill takes different ones. The handler takes
+    an object as well."""
+    return ToolSpec(
+        SKILL_TOOL,
+        "Do a job directly in the background with one of Vayke's skills (listed in the instructions under "
+        "Background skills): faster and surer than act. name is the skill; args its arguments as a JSON "
+        "object written as text, {} when it takes none. Returns what happened and anything it found. May "
+        "return needs_confirmation: ask the user, then call confirm.",
+        {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "enum": list(names)},
+                "args": {"type": "string", "description": 'JSON object text, e.g. {"path": "Desktop"}'},
+            },
+            "required": ["name"],
+        },
+    )
+
+
+def tool_specs(skill_names: list[str] | None = None) -> tuple[ToolSpec, ...]:
+    """Every tool for a conversation: ``TOOL_SPECS``, plus ``skill`` when there are skills to offer."""
+    if not skill_names:
+        return TOOL_SPECS
+    return TOOL_SPECS + (skill_spec(skill_names),)
+
+
+_TOOL_NAMES = frozenset(t.name for t in TOOL_SPECS) | {SKILL_TOOL}
 
 
 def _kind(code: str) -> None:
@@ -252,6 +288,7 @@ class Pending:
     timer: asyncio.Future | None = None
     model_waiting: bool = False
     outcome: dict | None = None
+    skill: str = ""  # a background skill call waiting for the answer (run is the SkillRunner's call)
 
 
 class _ConfirmingEvents:
@@ -463,9 +500,14 @@ class LiveTools:
     """Carries out the live model's tool calls. ``host`` is the ``LiveSession``."""
 
     def __init__(self, host: Any) -> None:
+        from ...skills.runner import SkillRunner
+
         self.h = host
         d = host.deps
         self.settings = d.settings
+        # Background skills: the same runner for the skill tool and for do lines in act.
+        self.skills = SkillRunner(d.settings, getattr(d, "secrets", None), d.events, d.gate,
+                                  registry=getattr(d, "skills", None))
         self.executor = Executor(
             settings=d.settings,
             capture=d.capture,
@@ -475,6 +517,7 @@ class LiveTools:
             monitor=d.monitor,
             gate=d.gate,
             events=_ConfirmingEvents(d.events, self),
+            skills=self.skills,
         )
         self.resolver = Resolver(make_provider=d.make_provider, fast_spec=d.fast_spec, settings=d.settings,
                                  decider=self.decision_backend)
@@ -548,9 +591,16 @@ class LiveTools:
             ok, stats.kind = False, "needs_confirmation"
         kind = stats.kind or ("" if ok else "error" if out is None or "error" in out else "failed")
         what = f"{count} lines, " if count else ""
+        if isinstance(lines, list) and lines:
+            verbs = [str(line).strip().split(" ", 1)[0].lower()[:10] for line in lines[:20]]
+            verbs = [v if v.isalpha() else "?" for v in verbs]
+            what += f"({' '.join(verbs)}), "
         op = args.get("op") if isinstance(args, dict) and name == "task" else None
         if isinstance(op, str) and op in ("delegate", "status", "stop"):
             what += f"op {op}, "
+        skill = out.get("skill") if out is not None and name == SKILL_TOOL else None
+        if isinstance(skill, str) and re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", skill):
+            what += f"{skill}, "  # the skill's name only, never its arguments
         log.info("live tool %s: %s%.2f s, %s", name if name in _TOOL_NAMES else "unknown", what, took,
                  "ok" if ok else f"failed ({kind})")
         if took > SLOW_CALL_S:
@@ -561,6 +611,7 @@ class LiveTools:
         handler = {
             "act": self.act, "look": self.look, "find": self.find, "check": self.check, "say": self.say,
             "draw": self.draw, "confirm": self.confirm, "task": self.task, "mode": self.mode,
+            SKILL_TOOL: self.skill,
         }.get(name)
         if handler is None:
             return {"error": f'There is no tool called "{str(name)[:40]}".'}
@@ -952,12 +1003,114 @@ class LiveTools:
         lines = _lines_arg(args)
         if self.job_running:
             return {"ok": False, "error": "A longer job is still working on the screen. Wait for it, or stop it first."}
-        await self.drop_pending("moved_on")
+        waiting = self._still_waiting()
+        if waiting is not None:
+            return waiting
+        await self.drop_pending("moved_on")  # the user spoke since: they moved on
         return await self._run_lines(lines, [], 0, ink_only=False)
+
+    def _still_waiting(self) -> dict | None:
+        """The answer to a new acting call while a question is open and the user has not spoken since
+        Vayke asked (they may be reaching for the Allow button right now): keep the question open and
+        never answer it for them. None when nothing is waiting, or the user has spoken (moved on)."""
+        pc = self.pending
+        if pc is None or pc.decision.done():
+            return None
+        heard = self.last_user_line
+        if heard is not None and heard[1] >= pc.raised_at:
+            return None
+        return {"ok": False, "waiting": True,
+                "error": f"Still waiting for the user's answer to: {pc.what}. Do not act on anything else "
+                         "until they answer; it continues by itself after a yes."}
 
     async def draw(self, args: dict) -> dict:
         lines = _lines_arg(args)
         return await self._run_lines(lines, [], 0, ink_only=True)
+
+    # ------------------------------------------------------------------ background skills
+
+    def skill_names(self) -> list[str]:
+        """The skills to offer the model ([] when they are off or none could be loaded)."""
+        try:
+            return self.skills.names()
+        except Exception as exc:
+            log.warning("the skills could not be listed: %s", type(exc).__name__)
+            return []
+
+    def skill_catalogue(self) -> str:
+        try:
+            return self.skills.catalogue()
+        except Exception as exc:
+            log.warning("the skill catalogue could not be built: %s", type(exc).__name__)
+            return ""
+
+    async def skill(self, args: dict) -> dict:
+        """One background skill call. A call whose skill wants the user's yes is parked like a risky
+        act line: the result is ``needs_confirmation`` at once, and it runs only after a click on the
+        pill, a yes Vayke itself heard after asking, or ``confirm`` once such a yes was heard."""
+        name = args.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("name must be the name of a skill, such as files.write.")
+        name = name.strip()[:80]
+        if self.job_running:
+            return {"ok": False, "skill": name,
+                    "error": "A longer job is still working on the screen. Wait for it, or stop it first."}
+        waiting = self._still_waiting()
+        if waiting is not None:
+            _kind("waiting")
+            return {**waiting, "skill": name}
+        await self.drop_pending("moved_on")  # the user spoke since: they moved on
+        self._cur_label = ""  # the confirmation is titled with the skill's own sentence
+        self.h.set_acting(N_("Working in the background"))  # tr: what Vayke is doing now, beside the orb in a conversation
+        raised = asyncio.Event()
+        self._raised = raised
+        run = asyncio.ensure_future(
+            self.skills.call(name, args.get("args"), mode=self.settings.mode, confirm=self._raise_confirm))
+        waiter = asyncio.ensure_future(raised.wait())
+        started = time.perf_counter()
+        try:
+            await asyncio.wait({run, waiter}, return_when=asyncio.FIRST_COMPLETED)
+        except asyncio.CancelledError:
+            run.cancel()
+            waiter.cancel()
+            pc = self.pending
+            if pc is not None and pc.run is None:
+                self._decide(pc, False, "stopped")
+            raise
+        finally:
+            if self._raised is raised:
+                self._raised = None
+            stats = CALL_STATS.get()
+            if stats is not None:
+                stats.execute_s += time.perf_counter() - started
+        waiter.cancel()
+        if run.done():
+            return self._skill_out(run.result())
+        pc = self.pending
+        assert pc is not None
+        pc.run, pc.skill, pc.label = run, name, N_("Working in the background")
+        _kind("needs_confirmation")
+        pc.continuation = asyncio.ensure_future(self._continue(pc))
+        self._continuations.add(pc.continuation)
+        pc.continuation.add_done_callback(self._continuations.discard)
+        return {"ok": False, "skill": name, "needs_confirmation": {"id": pc.id, "what": pc.what, "why": pc.why}}
+
+    def _skill_out(self, out: dict) -> dict:
+        out = dict(out)
+        status = out.get("status", "")
+        if status == "done":
+            self.forget_table()  # it may have changed what is on the screen
+        if not out.get("ok"):
+            _kind(status or "failed")
+        return out
+
+    async def _resume_skill(self, pc: Pending) -> dict:
+        """The user said yes to a parked skill call: let it run and wait for its result."""
+        self.h.halted = False
+        self.h.set_acting(N_("Working in the background"))
+        self._release(pc, True)
+        assert pc.run is not None
+        return self._skill_out(await pc.run)
 
     async def _run_lines(self, lines: list[str], results: list[str], start: int, *, ink_only: bool,
                          obs: Observation | None = None) -> dict:
@@ -1144,7 +1297,7 @@ class LiveTools:
         try:
             if approved:
                 async with self.lock:
-                    out = await self._resume(pc)
+                    out = await (self._resume_skill(pc) if pc.skill else self._resume(pc))
             else:
                 self._release(pc, False)
                 if pc.run is not None:
@@ -1153,11 +1306,14 @@ class LiveTools:
                     except BaseException:
                         pass
                 reason = _NO_REASONS.get(pc.how, "it was not allowed")
-                results = list(pc.results)
-                if results:
-                    results[-1] = f"{pc.label}: not done, because {reason}."
-                out = await self._outcome(False, results)
-                out["error"] = f"Not done, because {reason}."
+                if pc.skill:
+                    out = {"ok": False, "skill": pc.skill, "error": f"Not done, because {reason}."}
+                else:
+                    results = list(pc.results)
+                    if results:
+                        results[-1] = f"{pc.label}: not done, because {reason}."
+                    out = await self._outcome(False, results)
+                    out["error"] = f"Not done, because {reason}."
         except asyncio.CancelledError:
             self._release(pc, False)
             if pc.run is not None:
@@ -1209,7 +1365,12 @@ class LiveTools:
     def _note_for(pc: Pending, out: dict) -> str:
         if pc.how in ("click", "voice") and pc.decision.result():
             how = "on the screen" if pc.how == "click" else "aloud"
-            state = "It is done." if out.get("ok") else "; ".join(out.get("results", [])[-1:]) or "It did not work."
+            if pc.skill:
+                from ...skills.runner import short_result
+
+                state = ("It is done. " if out.get("ok") else "It did not work. ") + short_result(out, 600)
+            else:
+                state = "It is done." if out.get("ok") else "; ".join(out.get("results", [])[-1:]) or "It did not work."
             extra = " Another step needs an answer: " + out["needs_confirmation"]["what"] + "." \
                 if "needs_confirmation" in out else ""
             return f"[Vayke] The user said yes {how} to: {pc.what}. {state}{extra}"

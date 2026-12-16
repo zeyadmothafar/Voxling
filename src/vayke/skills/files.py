@@ -1,0 +1,1533 @@
+"""Files and folders: list, find, read, write, copy, move, rename, delete to the
+Recycle Bin, zip, unzip, open, show in Explorer, properties.
+
+Where a path may be touched:
+
+* The user's own profile (``ctx.home``, else ``%USERPROFILE%``) and other
+  drives' ordinary folders: normal rules.
+* Protected areas: the Windows folder, Program Files, ProgramData, the root of
+  a drive, other users' profiles, and ``AppData`` (other apps' data; Vayke's
+  own folders and Temp excepted). Reads that list many items there ask first
+  ("confirm", kind "system"); writes, moves and deletes there are refused.
+* Key and password stores (``.kdbx``, ``.pem``, ``id_rsa``, ``.env``, ...) and
+  everything inside browser-profile and credential folders: never read, never
+  written; zipping or copying them asks first.
+
+Deleting always goes to the Recycle Bin, never for good; overwriting moves the
+old file to the Recycle Bin first. Results carry counts and paths, never file
+contents in logs (``files.read`` returns text to the model in ``data`` only).
+"""
+from __future__ import annotations
+
+import asyncio
+import ctypes
+import fnmatch
+import logging
+import os
+import re
+import shutil
+import stat
+import sys
+import time
+import zipfile
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Callable, Iterable
+
+from vayke.core.safety import RUNNABLE_EXTENSIONS
+from vayke.core.text import N_, fmt, fmt_n, marked
+
+from .base import FunctionSkill, Risk, SkillContext, SkillResult, register
+
+log = logging.getLogger("vayke.skills.files")
+
+# --------------------------------------------------------------------------- limits
+
+LIST_LIMIT_MAX = 500
+LIST_SCAN_MAX = 20_000  # entries read from one folder before giving up on sorting all of them
+FIND_LIMIT_MAX = 200
+FIND_TIME_MAX_S = 30.0
+FIND_SCAN_MAX = 200_000  # files and folders looked at by one search
+FIND_TEXT_FILE_MAX = 2 * 1024 * 1024  # content search skips larger files
+READ_MAX_BYTES = 20 * 1024
+WRITE_MAX_CHARS = 1_000_000
+MANY_ITEMS = 50  # moving or deleting more than this asks first
+COUNT_CAP = 10_000  # risk() stops counting here
+COUNT_TIME_S = 0.25  # and after this long
+ZIP_MAX_FILES = 20_000
+ZIP_MAX_BYTES = 4 * 1024 ** 3
+PATHS_MAX = 100
+_clock = time.monotonic  # tests replace it to run out a search's time
+
+KNOWN_FOLDERS = ("Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos")
+
+# File types that run code when opened (safety's list plus a few shell formats).
+RUNNABLE = frozenset(RUNNABLE_EXTENSIONS) | {
+    "msc", "appref-ms", "url", "settingcontent-ms", "application", "gadget", "inf", "ws", "xll", "diagcab",
+    "library-ms", "search-ms", "scf", "chm",
+}
+
+# Key and password stores: never read or written.
+SECRET_EXTENSIONS = frozenset({
+    "kdbx", "kdb", "pem", "key", "pfx", "p12", "ppk", "jks", "keystore", "keychain", "gpg", "pgp", "agilekeychain",
+    "opvault", "1pif", "psafe3", "ovpn", "rdp", "kwallet", "cer", "crt", "der", "p7b", "asc", "sig", "token",
+})
+SECRET_NAMES = frozenset({
+    "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ecdsa_sk", "id_ed25519_sk", "identity",
+    ".env", ".netrc", "_netrc", ".pgpass", ".git-credentials", ".npmrc", ".pypirc", ".dockercfg", "credentials",
+    "credentials.json", "credentials.db", "access_tokens.db", "wallet.dat", "login data", "login data for account",
+    "cookies", "web data", "key3.db", "key4.db", "logins.json", "cert9.db", "signons.sqlite", "local state",
+    "authorized_keys", "known_hosts", "secrets.json", "secrets.yaml", "secrets.yml", "htpasswd", ".htpasswd",
+    "shadow", "sam", "system", "security", "ntuser.dat",
+})
+_SECRET_NAME_RE = re.compile(r"^\.env(\..+)?$|^id_[a-z0-9_]+$|\.env$", re.I)
+_PUBLIC_KEY_RE = re.compile(r"\.pub$", re.I)
+# Folders whose contents are credentials or browser profiles (matched as a run of path parts).
+SECRET_FOLDERS: tuple[tuple[str, ...], ...] = (
+    (".ssh",), (".gnupg",), (".aws",), (".azure",), (".kube",), (".docker",), (".password-store",),
+    ("google", "chrome", "user data"), ("google", "chrome beta", "user data"), ("chromium", "user data"),
+    ("microsoft", "edge", "user data"), ("bravesoftware",), ("vivaldi", "user data"), ("opera software",),
+    ("mozilla", "firefox"), ("thunderbird", "profiles"), ("yandex", "yandexbrowser"),
+    ("microsoft", "credentials"), ("microsoft", "protect"), ("microsoft", "vault"), ("microsoft", "crypto"),
+    ("microsoft", "systemcertificates"), ("1password",), ("bitwarden",), ("keepass",), ("keepassxc",),
+    ("dashlane",), ("lastpass",), ("nordpass",), ("enpass",), ("gnupg",), ("putty",),
+    ("telegram desktop", "tdata"), ("discord", "local storage"),
+)
+
+# Document and media types that are not text: refused by files.read with a hint.
+BINARY_EXTENSIONS = frozenset({
+    "doc", "docx", "docm", "xls", "xlsx", "xlsm", "xlsb", "ppt", "pptx", "pptm", "odt", "ods", "odp", "pdf",
+    "rtf", "epub", "png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff", "webp", "heic", "ico", "svgz", "psd",
+    "mp3", "wav", "flac", "ogg", "m4a", "aac", "wma", "mp4", "mkv", "avi", "mov", "wmv", "webm",
+    "zip", "7z", "rar", "gz", "tgz", "bz2", "xz", "tar", "cab", "iso", "img", "vhd", "vhdx",
+    "exe", "dll", "sys", "msi", "msp", "com", "scr", "ocx", "lib", "obj", "o", "so", "dylib", "class", "jar",
+    "pyc", "pyd", "db", "sqlite", "sqlite3", "mdb", "accdb", "pst", "ost", "bin", "dat", "lnk", "woff", "woff2",
+    "ttf", "otf", "eot",
+})
+
+_SKIP_DIRS = frozenset({"node_modules", ".git", ".hg", ".svn", "__pycache__", "$recycle.bin",
+                        "system volume information", ".venv", "venv", ".tox", ".mypy_cache", ".pytest_cache"})
+_FILE_ATTRIBUTE_HIDDEN = 0x2
+_FILE_ATTRIBUTE_SYSTEM = 0x4
+_FILE_ATTRIBUTE_READONLY = 0x1
+_INVALID_NAME = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+_RESERVED_NAMES = frozenset({"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)),
+                             *(f"lpt{i}" for i in range(1, 10))})
+
+
+# --------------------------------------------------------------------------- errors
+
+
+class Refused(Exception):
+    """A plain sentence for the user: why the skill did not (fully) do its job."""
+
+    def __init__(self, message: str):
+        super().__init__(message)
+        self.message = message
+
+
+def _fail(message: str, data: dict[str, Any] | None = None) -> SkillResult:
+    return SkillResult(False, str(message), data or {}, message)
+
+
+def _os_error(exc: OSError, path: Path | None = None) -> str:
+    name = str(path) if path is not None else (exc.filename or "the file")
+    if isinstance(exc, FileNotFoundError):
+        return fmt('Could not find "{path}".', path=name)
+    if isinstance(exc, PermissionError):
+        return fmt('Windows did not allow access to "{path}". It may be open in another app or protected.', path=name)
+    if isinstance(exc, FileExistsError):
+        return fmt('"{path}" already exists.', path=name)
+    reason = (exc.strerror or str(exc)).strip().rstrip(".")
+    return fmt('Windows could not use "{path}": {reason}.', path=name, reason=reason)
+
+
+# --------------------------------------------------------------------------- paths and areas
+
+
+def _home(ctx: SkillContext) -> Path:
+    return Path(ctx.home or os.environ.get("USERPROFILE") or Path.home()).resolve()
+
+
+def _key(path: Path | str) -> str:
+    return os.path.normcase(os.path.normpath(str(path)))
+
+
+def _within(path: Path, root: Path | str) -> bool:
+    p, r = _key(path), _key(root)
+    if p == r:
+        return True
+    return p.startswith(r.rstrip("\\/") + os.sep)
+
+
+def _system_roots() -> list[str]:
+    env = os.environ
+    drive = env.get("SystemDrive", "C:")
+    roots = [env.get("SystemRoot"), env.get("WINDIR"), drive + "\\Windows",
+             env.get("ProgramFiles"), env.get("ProgramFiles(x86)"), env.get("ProgramW6432"),
+             drive + "\\Program Files", drive + "\\Program Files (x86)",
+             env.get("ProgramData"), env.get("ALLUSERSPROFILE"), drive + "\\ProgramData"]
+    return [r for r in dict.fromkeys(roots) if r]
+
+
+def _users_root() -> Path:
+    profile = os.environ.get("USERPROFILE")
+    if profile:
+        return Path(profile).resolve().parent
+    return Path(os.environ.get("SystemDrive", "C:") + "\\Users")
+
+
+def area(path: Path, ctx: SkillContext) -> str:
+    """Which protected area ``path`` is in: ``""`` (none), ``"root"`` (the top of a drive or an
+    item directly in it), ``"system"``, ``"user"`` (another user's profile, or the Users folder)
+    or ``"appdata"``."""
+    home = _home(ctx)
+    if _within(path, home):
+        rel = _key(path)[len(_key(home)):].lstrip("\\/")
+        parts = [p for p in re.split(r"[\\/]", rel) if p]
+        if parts and parts[0] == "appdata":
+            if len(parts) >= 3 and parts[2] == "vayke" and parts[1] in ("roaming", "local"):
+                return ""
+            if len(parts) >= 3 and parts[1] == "local" and parts[2] == "temp":
+                return ""
+            return "appdata"
+        return ""
+    if path.parent == path:
+        return "root"
+    for root in _system_roots():
+        if _within(path, root):
+            return "system"
+    if _within(path, _users_root()):
+        return "user"
+    if _key(path.parent) == _key(path.anchor):
+        return "root"  # an item directly in the top of a drive
+    return ""
+
+
+def _parts(path: Path) -> list[str]:
+    return [p.lower() for p in path.parts]
+
+
+def in_secret_folder(path: Path) -> bool:
+    parts = _parts(path)
+    for run in SECRET_FOLDERS:
+        n = len(run)
+        for i in range(len(parts) - n + 1):
+            if tuple(parts[i:i + n]) == run:
+                return True
+    return False
+
+
+def is_secret_file(path: Path) -> bool:
+    """A key or password store by its name, or anything in a credential or browser-profile folder."""
+    name = path.name.lower()
+    if not _PUBLIC_KEY_RE.search(name):
+        ext = name.rsplit(".", 1)[-1] if "." in name.lstrip(".") else ""
+        if ext in SECRET_EXTENSIONS or name in SECRET_NAMES or _SECRET_NAME_RE.search(name):
+            return True
+    return in_secret_folder(path)
+
+
+def is_runnable(path: Path) -> bool:
+    name = path.name.lower().rstrip(". ")
+    return "." in name and name.rsplit(".", 1)[-1] in RUNNABLE
+
+
+def _is_home_or_known(path: Path, ctx: SkillContext) -> bool:
+    home = _home(ctx)
+    k = _key(path)
+    return k == _key(home) or any(k == _key(home / name) for name in KNOWN_FOLDERS)
+
+
+_AREA_NAMES = {
+    "root": N_("the top of a drive"),  # tr: completes "... is in {area}"
+    "system": N_("a Windows or program folder"),  # tr: completes "... is in {area}"
+    "user": N_("another user's folder"),  # tr: completes "... is in {area}"
+    "appdata": N_("another app's data folder (AppData)"),  # tr: completes "... is in {area}"
+}
+
+
+def _area_label(kind: str) -> str:
+    return marked(_AREA_NAMES[kind])
+
+
+def _resolve(ctx: SkillContext, raw: Any) -> Path:
+    try:
+        return ctx.resolve_path(str(raw or ""))
+    except ValueError:
+        raise Refused(N_("A path is needed.")) from None
+    except OSError as exc:
+        raise Refused(fmt('"{path}" is not a valid path.', path=str(raw))) from exc
+
+
+def _paths(ctx: SkillContext, raws: Any) -> list[Path]:
+    if isinstance(raws, str):
+        raws = [raws]
+    raws = list(raws or [])
+    if not raws:
+        raise Refused(N_("At least one path is needed."))
+    if len(raws) > PATHS_MAX:
+        raise Refused(fmt("At most {n} paths can be given at once.", n=PATHS_MAX))
+    out: list[Path] = []
+    for raw in raws:
+        p = _resolve(ctx, raw)
+        if all(_key(p) != _key(q) for q in out):
+            out.append(p)
+    return out
+
+
+# ---- risk building blocks (pure apart from quick stats)
+
+
+def _deny_write(path: Path, ctx: SkillContext) -> Risk | None:
+    kind = area(path, ctx)
+    if kind:
+        return Risk("deny", fmt('Vayke will not change "{path}" because it is in {area}.', path=str(path),
+                                area=_area_label(kind)), "system")
+    if is_secret_file(path):
+        return Risk("deny", fmt('Vayke will not change "{path}" because it looks like a key or password store.',
+                                path=str(path)), "privacy")
+    return None
+
+
+def _deny_remove(path: Path, ctx: SkillContext) -> Risk | None:
+    denied = _deny_write(path, ctx)
+    if denied:
+        return denied
+    if _is_home_or_known(path, ctx):
+        return Risk("deny", fmt('Vayke will not move, rename or delete "{path}" itself.', path=str(path)), "system")
+    return None
+
+
+def _confirm_list(path: Path, ctx: SkillContext) -> Risk | None:
+    kind = area(path, ctx)
+    if kind:
+        return Risk("confirm", fmt('"{path}" is in {area}, so Vayke asks before looking through it.',
+                                   path=str(path), area=_area_label(kind)), "system")
+    return None
+
+
+def _guarded(fn: Callable[[dict[str, Any], SkillContext], Risk]) -> Callable[[dict[str, Any], SkillContext], Risk]:
+    """A risk function that turns a bad path into a refusal instead of an exception."""
+
+    def risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
+        try:
+            return fn(args, ctx)
+        except Refused as exc:
+            return Risk("deny", exc.message, "files")
+        except Exception:
+            log.exception("checking the risk of a files skill failed")
+            return Risk("confirm", N_("Vayke could not check these files first, so it asks."), "files")
+
+    return risk
+
+
+def count_items(paths: Iterable[Path], cap: int = COUNT_CAP, time_s: float = COUNT_TIME_S) -> tuple[int, bool]:
+    """Files and folders in ``paths`` (each path and everything inside it). ``(count, capped)``."""
+    deadline = time.monotonic() + time_s
+    n = 0
+    stack: list[str] = []
+    for p in paths:
+        n += 1
+        if p.is_dir() and not p.is_symlink():
+            stack.append(str(p))
+    while stack:
+        if n >= cap or time.monotonic() > deadline:
+            return n, True
+        folder = stack.pop()
+        try:
+            with os.scandir(folder) as it:
+                for entry in it:
+                    n += 1
+                    if n >= cap:
+                        return n, True
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                    except OSError:
+                        pass
+        except OSError:
+            continue
+    return n, False
+
+
+def _count_text(n: int, capped: bool) -> str:
+    return f"more than {n}" if capped else str(n)
+
+
+# --------------------------------------------------------------------------- injectable Windows calls
+
+
+class _SHFILEOPSTRUCTW(ctypes.Structure):
+    _fields_ = [
+        ("hwnd", ctypes.c_void_p),
+        ("wFunc", ctypes.c_uint),
+        ("pFrom", ctypes.c_wchar_p),
+        ("pTo", ctypes.c_wchar_p),
+        ("fFlags", ctypes.c_ushort),
+        ("fAnyOperationsAborted", ctypes.c_int),
+        ("hNameMappings", ctypes.c_void_p),
+        ("lpszProgressTitle", ctypes.c_wchar_p),
+    ]
+
+
+_FO_DELETE = 0x0003
+_FOF_SILENT = 0x0004
+_FOF_NOCONFIRMATION = 0x0010
+_FOF_ALLOWUNDO = 0x0040
+_FOF_NOERRORUI = 0x0400
+_FOF_WANTNUKEWARNING = 0x4000
+_DRIVE_FIXED = 3
+
+
+def recycle_windows(paths: list[Path]) -> None:
+    """Move ``paths`` to the Recycle Bin with SHFileOperationW (FOF_ALLOWUNDO, no progress or error UI).
+
+    Refuses drives without a Recycle Bin (network, removable). FOF_WANTNUKEWARNING
+    stays on: if Windows would still delete something for good (an item larger
+    than the Recycle Bin), it asks the user instead of doing it silently.
+    """
+    if sys.platform != "win32":
+        raise Refused(N_("The Recycle Bin is only available on Windows."))
+    if not paths:
+        return
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.GetDriveTypeW.argtypes = [ctypes.c_wchar_p]
+    k32.GetDriveTypeW.restype = ctypes.c_uint
+    for p in paths:
+        if not p.is_absolute() or str(p).startswith("\\\\"):
+            raise Refused(fmt('"{path}" is on a network location without a Recycle Bin, so Vayke will not delete it.',
+                              path=str(p)))
+        if k32.GetDriveTypeW(p.anchor) != _DRIVE_FIXED:
+            raise Refused(fmt('"{path}" is on a drive without a Recycle Bin, so Vayke will not delete it.',
+                              path=str(p)))
+    shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+    shell32.SHFileOperationW.argtypes = [ctypes.POINTER(_SHFILEOPSTRUCTW)]
+    shell32.SHFileOperationW.restype = ctypes.c_int
+    buf = "\0".join(str(p) for p in paths) + "\0\0"
+    op = _SHFILEOPSTRUCTW()
+    op.hwnd = None
+    op.wFunc = _FO_DELETE
+    op.pFrom = buf
+    op.pTo = None
+    op.fFlags = _FOF_ALLOWUNDO | _FOF_NOCONFIRMATION | _FOF_SILENT | _FOF_NOERRORUI | _FOF_WANTNUKEWARNING
+    rc = shell32.SHFileOperationW(ctypes.byref(op))
+    if rc != 0:
+        raise Refused(fmt("Windows could not move the items to the Recycle Bin (error {code}).", code=f"0x{rc:X}"))
+    if op.fAnyOperationsAborted:
+        raise Refused(N_("Moving the items to the Recycle Bin was cancelled."))
+
+
+def _open_windows(path: Path) -> tuple[bool, str]:
+    from vayke.win.shell import WindowsShell
+
+    result = WindowsShell(warm_index=False).open(str(path))
+    return result.ok, result.detail
+
+
+def _reveal_windows(path: Path) -> None:
+    """Open the containing folder in Explorer with ``path`` selected (SHOpenFolderAndSelectItems)."""
+    if sys.platform != "win32":
+        raise Refused(N_("Showing a file in Explorer needs Windows."))
+    shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+    ole32 = ctypes.WinDLL("ole32", use_last_error=True)
+    shell32.ILCreateFromPathW.argtypes = [ctypes.c_wchar_p]
+    shell32.ILCreateFromPathW.restype = ctypes.c_void_p
+    shell32.ILFree.argtypes = [ctypes.c_void_p]
+    shell32.ILFree.restype = None
+    shell32.SHOpenFolderAndSelectItems.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_uint]
+    shell32.SHOpenFolderAndSelectItems.restype = ctypes.c_long
+    ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+    ole32.CoInitializeEx.restype = ctypes.c_long
+    ole32.CoUninitialize.argtypes = []
+    ole32.CoUninitialize.restype = None
+    hr_init = ole32.CoInitializeEx(None, 0x2)
+    try:
+        pidl = shell32.ILCreateFromPathW(str(path))
+        if not pidl:
+            raise Refused(fmt('Could not find "{path}".', path=str(path)))
+        try:
+            hr = shell32.SHOpenFolderAndSelectItems(pidl, 0, None, 0)
+        finally:
+            shell32.ILFree(pidl)
+        if hr != 0:
+            raise Refused(fmt("Explorer could not show the file (error {code}).", code=f"0x{hr & 0xFFFFFFFF:08X}"))
+    finally:
+        if hr_init in (0, 1):
+            ole32.CoUninitialize()
+
+
+# Tests replace these; they are looked up at call time.
+RECYCLER: Callable[[list[Path]], None] = recycle_windows
+OPENER: Callable[[Path], tuple[bool, str]] = _open_windows
+REVEALER: Callable[[Path], None] = _reveal_windows
+
+
+def recycle(paths: list[Path]) -> None:
+    """Move ``paths`` to the Recycle Bin through the current ``RECYCLER``."""
+    if paths:
+        RECYCLER(list(paths))
+
+
+# --------------------------------------------------------------------------- small helpers
+
+
+def _iso(ts: float) -> str:
+    return datetime.fromtimestamp(ts).isoformat(timespec="seconds")
+
+
+def _size_text(n: int) -> str:
+    size = float(n)
+    for unit in ("bytes", "KB", "MB", "GB", "TB"):
+        if size < 1024 or unit == "TB":
+            return f"{int(size)} bytes" if unit == "bytes" else f"{size:.1f} {unit}"
+        size /= 1024
+    return f"{n} bytes"
+
+
+def _hidden(entry_or_path: Any, st: os.stat_result) -> bool:
+    name = entry_or_path.name
+    attrs = getattr(st, "st_file_attributes", 0)
+    return name.startswith(".") or bool(attrs & (_FILE_ATTRIBUTE_HIDDEN | _FILE_ATTRIBUTE_SYSTEM))
+
+
+def _ext(path: Path) -> str:
+    return path.suffix.lower().lstrip(".")
+
+
+def _check_name(name: str) -> str:
+    name = (name or "").strip()
+    if not name or name in (".", ".."):
+        raise Refused(N_("A new name is needed."))
+    if _INVALID_NAME.search(name):
+        raise Refused(fmt('"{name}" cannot be a file name: names cannot contain \\ / : * ? " < > |.', name=name))
+    if name.endswith((".", " ")):
+        raise Refused(fmt('"{name}" cannot be a file name: it cannot end with a dot or a space.', name=name))
+    if name.split(".", 1)[0].lower() in _RESERVED_NAMES:
+        raise Refused(fmt('"{name}" is a name Windows keeps for itself.', name=name))
+    if len(name) > 255:
+        raise Refused(N_("That name is too long."))
+    return name
+
+
+def _decode(raw: bytes) -> tuple[str, str] | None:
+    """(text, encoding) for text bytes, None for binary."""
+    if raw.startswith(b"\xef\xbb\xbf"):
+        return raw[3:].decode("utf-8", errors="replace"), "utf-8-sig"
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        enc = "utf-16-le" if raw.startswith(b"\xff\xfe") else "utf-16-be"
+        body = raw[2:]
+        return body[: len(body) - len(body) % 2].decode(enc, errors="replace"), enc
+    sample = raw[:8192]
+    if b"\x00" in sample:
+        return None
+    controls = sum(1 for b in sample if b < 9 or 13 < b < 32 and b != 27)
+    if sample and controls / len(sample) > 0.05:
+        return None
+    try:
+        return raw.decode("utf-8"), "utf-8"
+    except UnicodeDecodeError as exc:
+        if exc.start >= len(raw) - 4:  # cut in the middle of a character at the end of the sample
+            return raw[: exc.start].decode("utf-8"), "utf-8"
+        return raw.decode("cp1252", errors="replace"), "cp1252"
+
+
+def _encoding_of(path: Path) -> str:
+    with open(path, "rb") as f:
+        head = f.read(4)
+    if head.startswith(b"\xff\xfe"):
+        return "utf-16-le"
+    if head.startswith(b"\xfe\xff"):
+        return "utf-16-be"
+    return "utf-8"
+
+
+def _skill(name: str, summary: str, params: dict[str, Any], *, risk: Callable | None = None,
+           describe: Callable[[dict[str, Any]], str] | None = None):
+    """Register a blocking ``fn(args, ctx) -> SkillResult`` as a skill run off the event loop."""
+
+    def wrap(fn: Callable[[dict[str, Any], SkillContext], SkillResult]):
+        async def do(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+            started = time.perf_counter()
+            try:
+                result = await asyncio.to_thread(fn, args, ctx)
+            except Refused as exc:
+                result = _fail(exc.message)
+            except OSError as exc:
+                result = _fail(_os_error(exc))
+            except Exception:  # never let a bug escape as a crash; the log has the details
+                log.exception("skill %s failed", name)
+                result = _fail(N_("Something went wrong while working with the files."))
+            log.info("%s: ok=%s in %.2f s", name, result.ok, time.perf_counter() - started)
+            return result
+
+        register(FunctionSkill(name, summary, params, do, describe, _guarded(risk) if risk else None))
+        return fn
+
+    return wrap
+
+
+def _obj(properties: dict[str, Any], required: list[str]) -> dict[str, Any]:
+    return {"type": "object", "properties": properties, "required": required, "additionalProperties": False}
+
+
+_PATH_HELP = ('A full path, or a path starting with Desktop, Documents, Downloads, Pictures, Music, Videos or ~ '
+              '(e.g. "Downloads\\report.pdf"); other relative paths are inside Documents.')
+_PATH = {"type": "string", "minLength": 1, "maxLength": 1024, "description": _PATH_HELP}
+_PATHS = {"type": "array", "items": _PATH, "minItems": 1, "maxItems": PATHS_MAX,
+          "description": "Files or folders. " + _PATH_HELP}
+
+
+def _describe_path(args: dict[str, Any], key: str = "path") -> str:
+    return str(args.get(key) or "")
+
+
+def _describe_paths(args: dict[str, Any]) -> str:
+    paths = list(args.get("paths") or [])
+    return ", ".join(str(p) for p in paths[:3]) + (f" and {len(paths) - 3} more" if len(paths) > 3 else "")
+
+
+# =========================================================================== files.list
+
+
+def _list_risk(args, ctx):
+    return _confirm_list(_resolve(ctx, args.get("path")), ctx) or Risk.safe()
+
+
+@_skill(
+    "files.list",
+    "List what is in a folder: names, file or folder, sizes and modified times (newest first, largest first or by name).",
+    _obj({
+        "path": _PATH,
+        "sort": {"type": "string", "enum": ["name", "modified", "size"], "default": "name"},
+        "limit": {"type": "integer", "minimum": 1, "maximum": LIST_LIMIT_MAX, "default": 100},
+        "include_hidden": {"type": "boolean", "default": False},
+    }, ["path"]),
+    risk=_list_risk,
+    describe=lambda a: f"List the folder {_describe_path(a)}.",
+)
+def list_folder(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    folder = _resolve(ctx, args.get("path"))
+    if not folder.exists():
+        raise Refused(fmt('Could not find the folder "{path}".', path=str(folder)))
+    if not folder.is_dir():
+        raise Refused(fmt('"{path}" is a file, not a folder.', path=str(folder)))
+    limit = max(1, min(int(args.get("limit") or 100), LIST_LIMIT_MAX))
+    sort = args.get("sort") or "name"
+    include_hidden = bool(args.get("include_hidden"))
+    items: list[dict[str, Any]] = []
+    total = hidden = 0
+    scan_capped = False
+    with os.scandir(folder) as it:
+        for entry in it:
+            if total >= LIST_SCAN_MAX:
+                scan_capped = True
+                break
+            try:
+                st = entry.stat(follow_symlinks=False)
+                is_dir = entry.is_dir(follow_symlinks=False)
+            except OSError:
+                continue
+            if not include_hidden and _hidden(entry, st):
+                hidden += 1
+                continue
+            total += 1
+            item: dict[str, Any] = {"name": entry.name, "kind": "folder" if is_dir else "file",
+                                    "modified": _iso(st.st_mtime)}
+            if not is_dir:
+                item["size"] = int(st.st_size)
+            item["_m"] = st.st_mtime
+            items.append(item)
+    if sort == "modified":
+        items.sort(key=lambda i: -i["_m"])
+    elif sort == "size":
+        items.sort(key=lambda i: (i["kind"] != "file", -i.get("size", 0), i["name"].lower()))
+    else:
+        items.sort(key=lambda i: (i["kind"] != "folder", i["name"].lower()))
+    shown = items[:limit]
+    for i in shown:
+        i.pop("_m", None)
+    folders = sum(1 for i in items if i["kind"] == "folder")
+    summary = (f'"{folder}" has {len(items)} items ({folders} folders, {len(items) - folders} files)'
+               + (f"; showing {len(shown)}" if len(shown) < len(items) else "")
+               + (f"; {hidden} hidden items not shown" if hidden else "") + ".")
+    if scan_capped:
+        summary += f" The folder has more than {LIST_SCAN_MAX} items; only the first ones were read."
+    return SkillResult(True, summary, {"path": str(folder), "total": len(items), "shown": len(shown),
+                                       "hidden": hidden, "items": shown, "complete": not scan_capped})
+
+
+# =========================================================================== files.find
+
+
+def _find_risk(args, ctx):
+    return _confirm_list(_resolve(ctx, args.get("folder") or "~"), ctx) or Risk.safe()
+
+
+def _name_matcher(pattern: str) -> Callable[[str], bool]:
+    pattern = (pattern or "").strip().lower()
+    if not pattern:
+        return lambda _name: True
+    if any(c in pattern for c in "*?["):
+        return lambda name: fnmatch.fnmatchcase(name.lower(), pattern)
+    return lambda name: pattern in name.lower()
+
+
+def _file_contains(path: Path, needle: str, size: int) -> bool:
+    if size > FIND_TEXT_FILE_MAX or _ext(path) in BINARY_EXTENSIONS or is_secret_file(path):
+        return False
+    try:
+        with open(path, "rb") as f:
+            raw = f.read(FIND_TEXT_FILE_MAX)
+    except OSError:
+        return False
+    decoded = _decode(raw)
+    return decoded is not None and needle in decoded[0].casefold()
+
+
+@_skill(
+    "files.find",
+    "Search a folder and its subfolders for files or folders by name (\"*.pdf\", \"invoice\") and/or by text inside "
+    "text files. Stops at the result limit or the time limit.",
+    _obj({
+        "folder": {**_PATH, "description": "Where to search (default: the user's folder ~). " + _PATH_HELP},
+        "name": {"type": "string", "maxLength": 200,
+                 "description": 'A wildcard pattern ("*.xlsx", "report*") or a part of the name (case ignored).'},
+        "text": {"type": "string", "minLength": 2, "maxLength": 200,
+                 "description": "Text the file must contain (case ignored; text files up to 2 MB only)."},
+        "kind": {"type": "string", "enum": ["any", "file", "folder"], "default": "any"},
+        "modified_within_days": {"type": "integer", "minimum": 1, "maximum": 3650},
+        "limit": {"type": "integer", "minimum": 1, "maximum": FIND_LIMIT_MAX, "default": 50},
+        "time_limit_s": {"type": "number", "minimum": 1, "maximum": FIND_TIME_MAX_S, "default": 10},
+        "include_hidden": {"type": "boolean", "default": False},
+    }, []),
+    risk=_find_risk,
+    describe=lambda a: (f"Search {a.get('folder') or 'your user folder'} for "
+                        + " and ".join(x for x in (f'names like "{a["name"]}"' if a.get("name") else "",
+                                                   f'files containing "{a["text"]}"' if a.get("text") else "") if x)
+                        + "."),
+)
+def find(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    root = _resolve(ctx, args.get("folder") or "~")
+    name_pattern = str(args.get("name") or "").strip()
+    text = str(args.get("text") or "").strip()
+    if not name_pattern and not text:
+        raise Refused(N_("Give a name pattern, a text to look for, or both."))
+    if not root.is_dir():
+        raise Refused(fmt('Could not find the folder "{path}".', path=str(root)))
+    kind = args.get("kind") or "any"
+    if text and kind == "folder":
+        raise Refused(N_("Folders do not contain text; search for files instead."))
+    limit = max(1, min(int(args.get("limit") or 50), FIND_LIMIT_MAX))
+    time_limit = max(1.0, min(float(args.get("time_limit_s") or 10), FIND_TIME_MAX_S))
+    include_hidden = bool(args.get("include_hidden"))
+    since = time.time() - int(args["modified_within_days"]) * 86400 if args.get("modified_within_days") else None
+    matches_name = _name_matcher(name_pattern)
+    needle = text.casefold()
+    root_area = area(root, ctx)
+    deadline = _clock() + time_limit
+    results: list[dict[str, Any]] = []
+    scanned = 0
+    stopped = ""
+    stack = [root]
+    while stack and not stopped:
+        folder = stack.pop()
+        try:
+            it = os.scandir(folder)
+        except OSError:
+            continue
+        with it:
+            subfolders = []
+            for entry in it:
+                scanned += 1
+                if scanned >= FIND_SCAN_MAX:
+                    stopped = "scan"
+                    break
+                if _clock() > deadline:
+                    stopped = "time"
+                    break
+                try:
+                    st = entry.stat(follow_symlinks=False)
+                    is_dir = entry.is_dir(follow_symlinks=False)
+                except OSError:
+                    continue
+                if not include_hidden and _hidden(entry, st):
+                    continue
+                path = Path(entry.path)
+                if is_dir:
+                    if entry.name.lower() in _SKIP_DIRS or in_secret_folder(path):
+                        continue
+                    if not root_area and area(path, ctx):
+                        continue  # do not wander from the user's files into AppData or system folders
+                    subfolders.append(path)
+                    if kind == "file" or text:
+                        continue
+                elif kind == "folder":
+                    continue
+                if not matches_name(entry.name):
+                    continue
+                if since is not None and st.st_mtime < since:
+                    continue
+                if text and not _file_contains(path, needle, st.st_size):
+                    continue
+                item: dict[str, Any] = {"path": str(path), "kind": "folder" if is_dir else "file",
+                                        "modified": _iso(st.st_mtime)}
+                if not is_dir:
+                    item["size"] = int(st.st_size)
+                results.append(item)
+                if len(results) >= limit:
+                    stopped = "limit"
+                    break
+            stack.extend(reversed(sorted(subfolders, key=lambda p: p.name.lower())))
+        if not stopped and _clock() > deadline:
+            stopped = "time"
+    what = f'"{name_pattern}"' if name_pattern else ""
+    if text:
+        what = (what + " containing " if what else "files containing ") + f'"{text}"'
+    summary = f"Found {len(results)} match{'es' if len(results) != 1 else ''} for {what} in \"{root}\""
+    summary += {"limit": f"; stopped at the limit of {limit}.",
+                "time": f"; stopped after {time_limit:g} seconds, so there may be more.",
+                "scan": f"; stopped after looking at {FIND_SCAN_MAX} items, so there may be more."}.get(stopped, ".")
+    return SkillResult(True, summary, {"folder": str(root), "matches": results, "count": len(results),
+                                       "scanned": scanned, "complete": not stopped or stopped == "limit",
+                                       "stopped": stopped})
+
+
+# =========================================================================== files.read
+
+
+def _read_risk(args, ctx):
+    path = _resolve(ctx, args.get("path"))
+    if is_secret_file(path):
+        return Risk("deny", fmt('Vayke will not read "{path}" because it looks like a key or password store.',
+                                path=str(path)), "privacy")
+    kind = area(path, ctx)
+    if kind:
+        return Risk("confirm", fmt('"{path}" is in {area}, so Vayke asks before reading it.', path=str(path),
+                                   area=_area_label(kind)), "system")
+    return Risk.safe()
+
+
+@_skill(
+    "files.read",
+    "Read a text file (txt, md, csv, json, code, logs...): returns its first 20 KB of text. Not for Word, Excel, PDF "
+    "or images, and never for key or password files.",
+    _obj({"path": _PATH,
+          "max_chars": {"type": "integer", "minimum": 100, "maximum": READ_MAX_BYTES, "default": READ_MAX_BYTES}},
+         ["path"]),
+    risk=_read_risk,
+    describe=lambda a: f"Read the text file {_describe_path(a)}.",
+)
+def read_file(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    path = _resolve(ctx, args.get("path"))
+    if is_secret_file(path):
+        raise Refused(fmt('Vayke will not read "{path}" because it looks like a key or password store.',
+                          path=str(path)))
+    if not path.exists():
+        raise Refused(fmt('Could not find "{path}".', path=str(path)))
+    if path.is_dir():
+        raise Refused(fmt('"{path}" is a folder; list it instead of reading it.', path=str(path)))
+    ext = _ext(path)
+    if ext in BINARY_EXTENSIONS:
+        raise Refused(fmt('"{name}" is not a text file ({ext}), so Vayke cannot read it as text.', name=path.name,
+                          ext=ext.upper()))
+    size = path.stat().st_size
+    with open(path, "rb") as f:
+        raw = f.read(READ_MAX_BYTES + 4)
+    decoded = _decode(raw)
+    if decoded is None:
+        raise Refused(fmt('"{name}" is not a text file, so Vayke cannot read it as text.', name=path.name))
+    text, encoding = decoded
+    text = text.replace("\r\n", "\n")
+    max_chars = max(100, min(int(args.get("max_chars") or READ_MAX_BYTES), READ_MAX_BYTES))
+    truncated = size > READ_MAX_BYTES or len(text) > max_chars
+    text = text[:max_chars]
+    lines = text.count("\n") + (1 if text and not text.endswith("\n") else 0)
+    summary = f'Read {len(text)} characters ({lines} lines) from "{path.name}"'
+    summary += f"; the file is {_size_text(size)}, so only the start was read." if truncated else "."
+    return SkillResult(True, summary, {"path": str(path), "text": text, "truncated": truncated, "size": size,
+                                       "encoding": encoding})
+
+
+# =========================================================================== files.write / append
+
+
+def _write_risk(args, ctx):
+    path = _resolve(ctx, args.get("path"))
+    denied = _deny_write(path, ctx)
+    if denied:
+        return denied
+    if is_runnable(path):
+        return Risk("confirm", fmt('"{name}" is a program or script file type; opening it later would run it.',
+                                   name=path.name), "system")
+    if args.get("overwrite") and path.is_file():
+        return Risk("confirm", fmt('This replaces the existing file "{path}" (the old one goes to the Recycle Bin).',
+                                   path=str(path)), "files")
+    return Risk.safe()
+
+
+@_skill(
+    "files.write",
+    "Create a text file with the given text. Fails if the file exists unless overwrite is true (the old file then "
+    "goes to the Recycle Bin).",
+    _obj({"path": _PATH,
+          "text": {"type": "string", "maxLength": WRITE_MAX_CHARS},
+          "overwrite": {"type": "boolean", "default": False}}, ["path", "text"]),
+    risk=_write_risk,
+    describe=lambda a: (f"{'Overwrite' if a.get('overwrite') else 'Create'} the text file {_describe_path(a)} "
+                        f"with {len(str(a.get('text') or ''))} characters."),
+)
+def write_file(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    path = _resolve(ctx, args.get("path"))
+    denied = _deny_write(path, ctx)
+    if denied:
+        raise Refused(denied.reason)
+    text = str(args.get("text") or "")
+    if len(text) > WRITE_MAX_CHARS:
+        raise Refused(fmt("The text is too long (more than {n} characters).", n=WRITE_MAX_CHARS))
+    if path.is_dir():
+        raise Refused(fmt('"{path}" is a folder.', path=str(path)))
+    replaced = False
+    if path.exists():
+        if not args.get("overwrite"):
+            raise Refused(fmt('"{path}" already exists. Ask to overwrite it, or pick another name.', path=str(path)))
+        recycle([path])
+        replaced = True
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "x", encoding="utf-8", newline="") as f:
+        f.write(text)
+    verb = "Replaced" if replaced else "Created"
+    return SkillResult(True, f'{verb} "{path}" ({len(text)} characters).',
+                       {"path": str(path), "chars": len(text), "replaced": replaced})
+
+
+def _append_risk(args, ctx):
+    path = _resolve(ctx, args.get("path"))
+    denied = _deny_write(path, ctx)
+    if denied:
+        return denied
+    if is_runnable(path):
+        return Risk("confirm", fmt('"{name}" is a program or script file type; opening it later would run it.',
+                                   name=path.name), "system")
+    return Risk.safe()
+
+
+@_skill(
+    "files.append",
+    "Add text to the end of a text file (created if missing); starts on a new line unless new_line is false.",
+    _obj({"path": _PATH,
+          "text": {"type": "string", "minLength": 1, "maxLength": WRITE_MAX_CHARS},
+          "new_line": {"type": "boolean", "default": True}}, ["path", "text"]),
+    risk=_append_risk,
+    describe=lambda a: f"Add {len(str(a.get('text') or ''))} characters to the end of {_describe_path(a)}.",
+)
+def append_file(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    path = _resolve(ctx, args.get("path"))
+    denied = _deny_write(path, ctx)
+    if denied:
+        raise Refused(denied.reason)
+    text = str(args.get("text") or "")
+    if path.is_dir():
+        raise Refused(fmt('"{path}" is a folder.', path=str(path)))
+    created = not path.exists()
+    if created:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        encoding = "utf-8"
+    else:
+        if _ext(path) in BINARY_EXTENSIONS:
+            raise Refused(fmt('"{name}" is not a text file, so Vayke will not add text to it.', name=path.name))
+        with open(path, "rb") as f:
+            head = f.read(8192)
+            size = f.seek(0, os.SEEK_END)
+            if size:
+                f.seek(max(0, size - 2))
+                tail = f.read()
+            else:
+                tail = b""
+        if _decode(head) is None:
+            raise Refused(fmt('"{name}" is not a text file, so Vayke will not add text to it.', name=path.name))
+        encoding = _encoding_of(path)
+        ends_with_newline = tail.endswith(b"\n") or tail.endswith(b"\n\x00") or tail.endswith(b"\x00\n")
+        if args.get("new_line", True) and size and not ends_with_newline and not text.startswith(("\n", "\r")):
+            text = "\r\n" + text
+    with open(path, "a", encoding=encoding, newline="") as f:
+        f.write(text)
+    return SkillResult(True, f'{"Created" if created else "Added to"} "{path}" ({len(text)} characters added).',
+                       {"path": str(path), "chars": len(text), "created": created})
+
+
+# =========================================================================== files.create_folder
+
+
+def _mkdir_risk(args, ctx):
+    return _deny_write(_resolve(ctx, args.get("path")), ctx) or Risk.safe()
+
+
+@_skill(
+    "files.create_folder",
+    "Create a folder (and any missing parent folders). Does nothing if it already exists.",
+    _obj({"path": _PATH}, ["path"]),
+    risk=_mkdir_risk,
+    describe=lambda a: f"Create the folder {_describe_path(a)}.",
+)
+def create_folder(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    path = _resolve(ctx, args.get("path"))
+    denied = _deny_write(path, ctx)
+    if denied:
+        raise Refused(denied.reason)
+    if path.is_file():
+        raise Refused(fmt('"{path}" is already a file.', path=str(path)))
+    if path.is_dir():
+        return SkillResult(True, f'The folder "{path}" already exists.', {"path": str(path), "created": False})
+    path.mkdir(parents=True)
+    return SkillResult(True, f'Created the folder "{path}".', {"path": str(path), "created": True})
+
+
+# =========================================================================== files.copy / move
+
+
+def _targets(sources: list[Path], folder: Path) -> list[tuple[Path, Path]]:
+    return [(src, folder / src.name) for src in sources]
+
+
+def _transfer_risk(args, ctx, *, moving: bool) -> Risk:
+    sources = _paths(ctx, args.get("paths"))
+    folder = _resolve(ctx, args.get("to_folder"))
+    denied = _deny_write(folder, ctx)
+    if denied:
+        return denied
+    for src in sources:
+        if moving:
+            denied = _deny_remove(src, ctx)
+            if denied:
+                return denied
+    if moving:
+        n, capped = count_items(sources, cap=COUNT_CAP)
+        if n > MANY_ITEMS:
+            return Risk("confirm", fmt("This moves {count} files and folders.", count=_count_text(n, capped)), "files")
+    secret = next((s for s in sources if is_secret_file(s)), None)
+    if secret is not None:
+        return Risk("confirm", fmt('"{name}" looks like a key or password store.', name=secret.name), "privacy")
+    if not moving:
+        for src in sources:
+            kind = area(src, ctx)
+            if kind:
+                return Risk("confirm", fmt('"{path}" is in {area}, so Vayke asks before copying from it.',
+                                           path=str(src), area=_area_label(kind)), "system")
+    if args.get("overwrite"):
+        clashes = [dst for _src, dst in _targets(sources, folder) if dst.exists()]
+        if clashes:
+            return Risk("confirm", fmt_n('This replaces {n} item in "{folder}" (the old one goes to the Recycle Bin).',
+                                         'This replaces {n} items in "{folder}" (the old ones go to the Recycle Bin).',
+                                         len(clashes), folder=str(folder)), "files")
+    return Risk.safe()
+
+
+def _check_transfer(sources: list[Path], folder: Path, ctx: SkillContext, *, moving: bool,
+                    overwrite: bool) -> list[tuple[Path, Path]]:
+    denied = _deny_write(folder, ctx)
+    if denied:
+        raise Refused(denied.reason)
+    if folder.exists() and not folder.is_dir():
+        raise Refused(fmt('"{path}" is a file, not a folder.', path=str(folder)))
+    pairs = _targets(sources, folder)
+    names: set[str] = set()
+    for src, dst in pairs:
+        if moving:
+            denied = _deny_remove(src, ctx)
+            if denied:
+                raise Refused(denied.reason)
+        if not src.exists():
+            raise Refused(fmt('Could not find "{path}".', path=str(src)))
+        if _key(dst.name) in names:
+            raise Refused(fmt('Two of the items are called "{name}".', name=src.name))
+        names.add(_key(dst.name))
+        if src.is_dir() and _within(folder, src):
+            raise Refused(fmt('Cannot put the folder "{path}" inside itself.', path=str(src)))
+        if _key(src) == _key(dst):
+            raise Refused(fmt('"{path}" is already in that folder.', path=str(src)))
+    clashes = [dst for _src, dst in pairs if dst.exists()]
+    if clashes and not overwrite:
+        raise Refused(fmt_n('{n} item with the same name is already in "{folder}". Ask to overwrite, or pick another '
+                            'folder.',
+                            '{n} items with the same names are already in "{folder}". Ask to overwrite, or pick '
+                            'another folder.', len(clashes), folder=str(folder)))
+    return pairs
+
+
+def _copy_one(src: Path, dst: Path) -> int:
+    if src.is_dir():
+        n = 0
+
+        def counting_copy(s, d, *, follow_symlinks=True):
+            nonlocal n
+            n += 1
+            return shutil.copy2(s, d, follow_symlinks=follow_symlinks)
+
+        shutil.copytree(src, dst, copy_function=counting_copy, symlinks=True)
+        return n
+    shutil.copy2(src, dst)
+    return 1
+
+
+@_skill(
+    "files.copy",
+    "Copy files or folders into a folder (created if missing). Existing items with the same name are only replaced "
+    "when overwrite is true.",
+    _obj({"paths": _PATHS, "to_folder": {**_PATH, "description": "The folder to copy into. " + _PATH_HELP},
+          "overwrite": {"type": "boolean", "default": False}}, ["paths", "to_folder"]),
+    risk=lambda a, c: _transfer_risk(a, c, moving=False),
+    describe=lambda a: f"Copy {_describe_paths(a)} to {a.get('to_folder')}.",
+)
+def copy(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    sources = _paths(ctx, args.get("paths"))
+    folder = _resolve(ctx, args.get("to_folder"))
+    pairs = _check_transfer(sources, folder, ctx, moving=False, overwrite=bool(args.get("overwrite")))
+    folder.mkdir(parents=True, exist_ok=True)
+    replaced = [dst for _src, dst in pairs if dst.exists()]
+    recycle(replaced)
+    files = 0
+    done: list[str] = []
+    for src, dst in pairs:
+        files += _copy_one(src, dst)
+        done.append(str(dst))
+    summary = f'Copied {len(pairs)} item{"s" if len(pairs) != 1 else ""} ({files} files) to "{folder}".'
+    if replaced:
+        summary += f" {len(replaced)} old item{'s' if len(replaced) != 1 else ''} went to the Recycle Bin."
+    return SkillResult(True, summary, {"to_folder": str(folder), "items": len(pairs), "files": files,
+                                       "replaced": len(replaced), "paths": done[:20]})
+
+
+@_skill(
+    "files.move",
+    "Move files or folders into another folder (created if missing). Existing items with the same name are only "
+    "replaced when overwrite is true.",
+    _obj({"paths": _PATHS, "to_folder": {**_PATH, "description": "The folder to move into. " + _PATH_HELP},
+          "overwrite": {"type": "boolean", "default": False}}, ["paths", "to_folder"]),
+    risk=lambda a, c: _transfer_risk(a, c, moving=True),
+    describe=lambda a: f"Move {_describe_paths(a)} to {a.get('to_folder')}.",
+)
+def move(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    sources = _paths(ctx, args.get("paths"))
+    folder = _resolve(ctx, args.get("to_folder"))
+    pairs = _check_transfer(sources, folder, ctx, moving=True, overwrite=bool(args.get("overwrite")))
+    folder.mkdir(parents=True, exist_ok=True)
+    replaced = [dst for _src, dst in pairs if dst.exists()]
+    recycle(replaced)
+    done: list[str] = []
+    for src, dst in pairs:
+        shutil.move(str(src), str(dst))
+        done.append(str(dst))
+    summary = f'Moved {len(pairs)} item{"s" if len(pairs) != 1 else ""} to "{folder}".'
+    if replaced:
+        summary += f" {len(replaced)} old item{'s' if len(replaced) != 1 else ''} went to the Recycle Bin."
+    return SkillResult(True, summary, {"to_folder": str(folder), "items": len(pairs), "replaced": len(replaced),
+                                       "paths": done[:20]})
+
+
+# =========================================================================== files.rename
+
+
+def _rename_risk(args, ctx):
+    path = _resolve(ctx, args.get("path"))
+    denied = _deny_remove(path, ctx)
+    if denied:
+        return denied
+    new_name = str(args.get("new_name") or "").strip()
+    if new_name and is_secret_file(path.with_name(new_name)):
+        return Risk("deny", fmt('Vayke will not name a file "{name}" because that is how key or password stores are '
+                                'named.', name=new_name), "privacy")
+    if new_name and is_runnable(path.with_name(new_name)) and not is_runnable(path):
+        return Risk("confirm", fmt('"{name}" is a program or script file type; opening it would run it.',
+                                   name=new_name), "system")
+    return Risk.safe()
+
+
+@_skill(
+    "files.rename",
+    "Rename a file or folder in place (new_name is just the name, e.g. \"Budget 2026.xlsx\"). Never replaces another "
+    "item.",
+    _obj({"path": _PATH,
+          "new_name": {"type": "string", "minLength": 1, "maxLength": 255,
+                       "description": "The new name only, with the extension for files; no folders."}},
+         ["path", "new_name"]),
+    risk=_rename_risk,
+    describe=lambda a: f'Rename {_describe_path(a)} to "{a.get("new_name")}".',
+)
+def rename(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    path = _resolve(ctx, args.get("path"))
+    denied = _deny_remove(path, ctx)
+    if denied:
+        raise Refused(denied.reason)
+    new_name = _check_name(str(args.get("new_name") or ""))
+    if not path.exists():
+        raise Refused(fmt('Could not find "{path}".', path=str(path)))
+    target = path.with_name(new_name)
+    if target.name == path.name:
+        return SkillResult(True, f'"{path.name}" already has that name.', {"path": str(path)})
+    if target.exists() and _key(target) != _key(path):
+        raise Refused(fmt('"{name}" already exists in that folder.', name=new_name))
+    path.rename(target)
+    return SkillResult(True, f'Renamed "{path.name}" to "{new_name}".', {"old_path": str(path), "path": str(target)})
+
+
+# =========================================================================== files.delete
+
+
+def _delete_risk(args, ctx):
+    paths = _paths(ctx, args.get("paths"))
+    for p in paths:
+        denied = _deny_remove(p, ctx)
+        if denied:
+            return denied
+    n, capped = count_items([p for p in paths if p.exists()])
+    if len(paths) == 1 and n <= 1:
+        reason = fmt('This moves "{name}" to the Recycle Bin.', name=paths[0].name or str(paths[0]))
+    elif n == len(paths):
+        reason = fmt("This moves {n} items to the Recycle Bin.", n=len(paths))
+    else:
+        reason = fmt("This moves {n} items ({total} files and folders in all) to the Recycle Bin.", n=len(paths),
+                     total=_count_text(n, capped))
+    return Risk("confirm", reason, "delete")
+
+
+@_skill(
+    "files.delete",
+    "Delete files or folders by moving them to the Recycle Bin (never deletes for good; they can be restored).",
+    _obj({"paths": _PATHS}, ["paths"]),
+    risk=_delete_risk,
+    describe=lambda a: f"Move {_describe_paths(a)} to the Recycle Bin.",
+)
+def delete(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    paths = _paths(ctx, args.get("paths"))
+    for p in paths:
+        denied = _deny_remove(p, ctx)
+        if denied:
+            raise Refused(denied.reason)
+    missing = [p for p in paths if not os.path.lexists(p)]
+    if missing:
+        raise Refused(fmt('Could not find "{path}".', path=str(missing[0])))
+    n, capped = count_items(paths, cap=1_000_000, time_s=5.0)
+    recycle(paths)
+    still = [p for p in paths if os.path.lexists(p)]
+    if still:
+        raise Refused(fmt_n("{n} item could not be moved to the Recycle Bin.",
+                            "{n} items could not be moved to the Recycle Bin.", len(still)))
+    summary = (f"Moved {len(paths)} item{'s' if len(paths) != 1 else ''} "
+               f"({_count_text(n, capped)} files and folders in all) to the Recycle Bin.")
+    return SkillResult(True, summary, {"items": len(paths), "total": n, "paths": [str(p) for p in paths[:20]]})
+
+
+# =========================================================================== files.zip / unzip
+
+
+def _zip_target(sources: list[Path], raw: Any, ctx: SkillContext) -> Path:
+    if raw:
+        target = _resolve(ctx, raw)
+    else:
+        first = sources[0]
+        base = first.name if first.is_dir() or not first.suffix else first.stem
+        target = first.parent / f"{base or 'Archive'}.zip"
+    if target.suffix.lower() != ".zip":
+        target = target.with_name(target.name + ".zip")
+    return target
+
+
+def _zip_risk(args, ctx):
+    sources = _paths(ctx, args.get("paths"))
+    target = _zip_target(sources, args.get("to"), ctx)
+    denied = _deny_write(target, ctx)
+    if denied:
+        return denied
+    secret = next((s for s in sources if is_secret_file(s) or in_secret_folder(s)), None)
+    if secret is not None:
+        return Risk("confirm", fmt('"{name}" looks like a key or password store.', name=secret.name), "privacy")
+    for src in sources:
+        kind = area(src, ctx)
+        if kind:
+            return Risk("confirm", fmt('"{path}" is in {area}, so Vayke asks before copying from it.',
+                                       path=str(src), area=_area_label(kind)), "system")
+    if args.get("overwrite") and target.exists():
+        return Risk("confirm", fmt('This replaces the existing file "{path}" (the old one goes to the Recycle Bin).',
+                                   path=str(target)), "files")
+    return Risk.safe()
+
+
+@_skill(
+    "files.zip",
+    "Compress files and/or folders into a .zip file (default: next to the first item, named after it).",
+    _obj({"paths": _PATHS,
+          "to": {**_PATH, "description": "The .zip file to create (optional). " + _PATH_HELP},
+          "overwrite": {"type": "boolean", "default": False}}, ["paths"]),
+    risk=_zip_risk,
+    describe=lambda a: f"Zip {_describe_paths(a)}" + (f" into {a['to']}." if a.get("to") else "."),
+)
+def make_zip(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    sources = _paths(ctx, args.get("paths"))
+    for src in sources:
+        if not src.exists():
+            raise Refused(fmt('Could not find "{path}".', path=str(src)))
+    target = _zip_target(sources, args.get("to"), ctx)
+    denied = _deny_write(target, ctx)
+    if denied:
+        raise Refused(denied.reason)
+    if target.exists() and not args.get("overwrite"):
+        raise Refused(fmt('"{path}" already exists. Ask to overwrite it, or pick another name.', path=str(target)))
+    # Collect first, so limits are checked before anything is written.
+    partial = target.with_name(target.name + ".partial")
+    entries: list[tuple[Path, str]] = []
+    total = 0
+    for src in sources:
+        base = src.parent
+        if base == src:
+            raise Refused(fmt('Vayke will not zip a whole drive ("{path}").', path=str(src)))
+        if src.is_dir():
+            entries.append((src, src.relative_to(base).as_posix() + "/"))
+            for folder, dirs, files in os.walk(src):
+                dirs.sort()
+                for d in dirs:
+                    full = Path(folder) / d
+                    entries.append((full, full.relative_to(base).as_posix() + "/"))
+                for name in sorted(files):
+                    full = Path(folder) / name
+                    if _key(full) in (_key(target), _key(partial)):
+                        continue
+                    try:
+                        total += full.stat().st_size
+                    except OSError:
+                        continue
+                    entries.append((full, full.relative_to(base).as_posix()))
+                    if len(entries) > ZIP_MAX_FILES:
+                        raise Refused(fmt("There are more than {n} files to zip; zip smaller parts.",
+                                          n=ZIP_MAX_FILES))
+        else:
+            total += src.stat().st_size
+            entries.append((src, src.name))
+        if total > ZIP_MAX_BYTES:
+            raise Refused(N_("The files are larger than 4 GB together; zip smaller parts."))
+    arcnames = [a for _p, a in entries]
+    if len(set(a.lower() for a in arcnames)) != len(arcnames):
+        raise Refused(N_("Two of the items have the same name, so they cannot go into one zip file."))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    files = 0
+    try:
+        with zipfile.ZipFile(partial, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as zf:
+            for full, arcname in entries:
+                if arcname.endswith("/"):
+                    zf.writestr(zipfile.ZipInfo(arcname), b"")
+                else:
+                    zf.write(full, arcname)
+                    files += 1
+        if target.exists():
+            recycle([target])
+        os.replace(partial, target)
+    finally:
+        if partial.exists():
+            partial.unlink()
+    size = target.stat().st_size
+    return SkillResult(True, f'Zipped {files} files into "{target}" ({_size_text(size)}).',
+                       {"path": str(target), "files": files, "bytes_in": total, "size": size})
+
+
+def _unzip_target(src: Path, raw: Any, ctx: SkillContext) -> Path:
+    return _resolve(ctx, raw) if raw else src.with_suffix("") if src.suffix else src.with_name(src.name + " files")
+
+
+def _unzip_risk(args, ctx):
+    src = _resolve(ctx, args.get("path"))
+    folder = _unzip_target(src, args.get("to_folder"), ctx)
+    denied = _deny_write(folder, ctx)
+    if denied:
+        return denied
+    if args.get("overwrite") and folder.exists():
+        return Risk("confirm", fmt('Files in "{path}" with the same names are replaced (the old ones go to the '
+                                   'Recycle Bin).', path=str(folder)), "files")
+    return Risk.safe()
+
+
+def safe_member_target(folder: Path, name: str) -> Path | None:
+    """Where a zip member goes inside ``folder``, or None if its name would escape it (zip-slip)."""
+    clean = name.replace("\\", "/")
+    if not clean or clean.startswith("/") or re.match(r"^[a-zA-Z]:", clean) or ":" in clean:
+        return None
+    parts = [p for p in clean.split("/") if p not in ("", ".")]
+    if not parts or any(p == ".." for p in parts):
+        return None
+    if any(_INVALID_NAME.search(p) or p.endswith((" ", ".")) for p in parts):
+        return None
+    target = folder.joinpath(*parts).resolve()
+    if not _within(target, folder.resolve()) or _key(target) == _key(folder.resolve()):
+        return None
+    return target
+
+
+@_skill(
+    "files.unzip",
+    "Extract a .zip file into a folder (default: a folder next to it with the zip's name). Refuses archives with "
+    "unsafe paths.",
+    _obj({"path": _PATH,
+          "to_folder": {**_PATH, "description": "Where to extract (optional). " + _PATH_HELP},
+          "overwrite": {"type": "boolean", "default": False}}, ["path"]),
+    risk=_unzip_risk,
+    describe=lambda a: f"Extract {_describe_path(a)}" + (f" into {a['to_folder']}." if a.get("to_folder") else "."),
+)
+def unzip(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    src = _resolve(ctx, args.get("path"))
+    if not src.is_file():
+        raise Refused(fmt('Could not find the zip file "{path}".', path=str(src)))
+    folder = _unzip_target(src, args.get("to_folder"), ctx)
+    denied = _deny_write(folder, ctx)
+    if denied:
+        raise Refused(denied.reason)
+    if folder.exists() and not folder.is_dir():
+        raise Refused(fmt('"{path}" is a file, not a folder.', path=str(folder)))
+    if not zipfile.is_zipfile(src):
+        raise Refused(fmt('"{name}" is not a zip file Vayke can open.', name=src.name))
+    with zipfile.ZipFile(src) as zf:
+        infos = zf.infolist()
+        if len(infos) > ZIP_MAX_FILES:
+            raise Refused(fmt("The zip file has more than {n} items, so Vayke will not extract it.", n=ZIP_MAX_FILES))
+        if sum(i.file_size for i in infos) > ZIP_MAX_BYTES:
+            raise Refused(N_("The zip file would take more than 4 GB once extracted, so Vayke will not extract it."))
+        plan: list[tuple[zipfile.ZipInfo, Path]] = []
+        for info in infos:
+            target = safe_member_target(folder, info.filename)
+            if target is None:
+                raise Refused(fmt('The zip file contains an unsafe path ("{name}") that would land outside the '
+                                  'folder, so Vayke extracted nothing.', name=info.filename[:120]))
+            if info.flag_bits & 0x1:
+                raise Refused(N_("The zip file is password protected; Vayke cannot extract it."))
+            mode = (info.external_attr >> 16) & 0xFFFF
+            if stat.S_ISLNK(mode):
+                raise Refused(fmt('The zip file contains a link ("{name}"), so Vayke extracted nothing.',
+                                  name=info.filename[:120]))
+            plan.append((info, target))
+        clashes = [t for i, t in plan if not i.is_dir() and t.exists()]
+        if clashes and not args.get("overwrite"):
+            raise Refused(fmt_n('{n} file is already in "{folder}". Ask to overwrite, or pick another folder.',
+                                '{n} files are already in "{folder}". Ask to overwrite, or pick another folder.',
+                                len(clashes), folder=str(folder)))
+        if any(t.is_dir() for i, t in plan if not i.is_dir()):
+            raise Refused(N_("A file in the zip has the same name as a folder that is already there."))
+        recycle(clashes)
+        folder.mkdir(parents=True, exist_ok=True)
+        files = 0
+        for info, target in plan:
+            if info.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(info) as fin, open(target, "wb") as fout:
+                shutil.copyfileobj(fin, fout, 1024 * 1024)
+            files += 1
+    summary = f'Extracted {files} files into "{folder}".'
+    if clashes:
+        summary += f" {len(clashes)} old file{'s' if len(clashes) != 1 else ''} went to the Recycle Bin."
+    return SkillResult(True, summary, {"folder": str(folder), "files": files, "replaced": len(clashes)})
+
+
+# =========================================================================== files.open / reveal / properties
+
+
+def _open_risk(args, ctx):
+    path = _resolve(ctx, args.get("path"))
+    if is_runnable(path) and not path.is_dir():
+        return Risk("confirm", fmt('"{name}" is a program or script file, and opening it runs it.', name=path.name),
+                    "system")
+    if is_secret_file(path) and not path.is_dir():
+        return Risk("confirm", fmt('"{name}" looks like a key or password store.', name=path.name), "privacy")
+    return Risk.safe()
+
+
+@_skill(
+    "files.open",
+    "Open a file in its default app, or a folder in File Explorer.",
+    _obj({"path": _PATH}, ["path"]),
+    risk=_open_risk,
+    describe=lambda a: f"Open {_describe_path(a)}.",
+)
+def open_path(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    path = _resolve(ctx, args.get("path"))
+    if not path.exists():
+        raise Refused(fmt('Could not find "{path}".', path=str(path)))
+    ok, detail = OPENER(path)
+    if not ok:
+        raise Refused(fmt('Could not open "{name}": {detail}', name=path.name, detail=detail or "unknown error"))
+    kind = "folder" if path.is_dir() else "file"
+    return SkillResult(True, f'Opened the {kind} "{path.name or path}".', {"path": str(path), "kind": kind})
+
+
+@_skill(
+    "files.reveal",
+    "Show a file or folder in File Explorer with it selected (\"show me where it is\").",
+    _obj({"path": _PATH}, ["path"]),
+    describe=lambda a: f"Show {_describe_path(a)} in File Explorer.",
+)
+def reveal(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    path = _resolve(ctx, args.get("path"))
+    if not path.exists():
+        raise Refused(fmt('Could not find "{path}".', path=str(path)))
+    REVEALER(path)
+    return SkillResult(True, f'Showed "{path.name or path}" in File Explorer.', {"path": str(path)})
+
+
+def _folder_totals(folder: Path, time_s: float = 2.0, cap: int = 200_000) -> tuple[int, int, int, bool]:
+    """(bytes, files, folders, complete) inside ``folder``."""
+    deadline = time.monotonic() + time_s
+    size = files = folders = seen = 0
+    stack = [str(folder)]
+    while stack:
+        if time.monotonic() > deadline or seen > cap:
+            return size, files, folders, False
+        try:
+            with os.scandir(stack.pop()) as it:
+                for entry in it:
+                    seen += 1
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            folders += 1
+                            stack.append(entry.path)
+                        else:
+                            files += 1
+                            size += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        pass
+        except OSError:
+            continue
+    return size, files, folders, True
+
+
+@_skill(
+    "files.properties",
+    "Get a file's or folder's details: size (folder sizes add up their contents), created and modified dates, type, "
+    "read-only and hidden.",
+    _obj({"path": _PATH}, ["path"]),
+    describe=lambda a: f"Look up the details of {_describe_path(a)}.",
+)
+def properties(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    path = _resolve(ctx, args.get("path"))
+    if not os.path.lexists(path):
+        raise Refused(fmt('Could not find "{path}".', path=str(path)))
+    st = path.stat()
+    attrs = getattr(st, "st_file_attributes", 0)
+    is_dir = path.is_dir()
+    data: dict[str, Any] = {
+        "path": str(path),
+        "name": path.name or str(path),
+        "kind": "folder" if is_dir else "file",
+        "created": _iso(getattr(st, "st_birthtime", st.st_ctime)),
+        "modified": _iso(st.st_mtime),
+        "accessed": _iso(st.st_atime),
+        "read_only": bool(attrs & _FILE_ATTRIBUTE_READONLY) or not os.access(path, os.W_OK),
+        "hidden": bool(attrs & _FILE_ATTRIBUTE_HIDDEN) or path.name.startswith("."),
+    }
+    if is_dir:
+        size, files, folders, complete = _folder_totals(path)
+        data.update(size=size, files=files, folders=folders, complete=complete)
+        summary = (f'"{data["name"]}" is a folder with {files} files and {folders} folders, '
+                   f"{'' if complete else 'at least '}{_size_text(size)}; modified {data['modified']}.")
+    else:
+        data.update(size=int(st.st_size), type=_ext(path) or "file", runnable=is_runnable(path))
+        summary = (f'"{data["name"]}" is a {data["type"].upper()} file of {_size_text(st.st_size)}; '
+                   f"modified {data['modified']}.")
+    return SkillResult(True, summary, data)

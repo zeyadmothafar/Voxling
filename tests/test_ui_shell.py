@@ -1048,6 +1048,40 @@ def test_settings_edits_apply_at_once(app, ctx, keep, home):
     assert "saved-key" not in json.dumps(asdict(s))
 
 
+def test_background_skills_rows_on_the_safety_page(app, ctx, keep, home):
+    win = SettingsWindow(ctx)
+    keep(win)
+    s = ctx.settings
+    saved = Spy(ctx.bridge.settingsSaved)
+    assert s.skills_enabled is True and s.command_policy == "ask"
+    assert win.skills_enabled.isChecked() and win.command_policy.data() == "ask" and win.command_policy.isEnabled()
+    assert [win.command_policy.itemText(i) for i in range(win.command_policy.count())] == [
+        "Always ask, showing the command", "Run read-only commands without asking"]
+    assert "waits for your yes" in win.command_policy_row.description_label.text()
+
+    win.command_policy.setCurrentIndex(win.command_policy.findData("quiet"))
+    assert s.command_policy == "quiet" and len(saved) == 1
+    assert "still asks" in win.command_policy_row.description_label.text()
+    win.skills_enabled.click()
+    assert s.skills_enabled is False and len(saved) == 2 and not win.command_policy.isEnabled()
+    win.skills_enabled.click()
+    assert s.skills_enabled is True and win.command_policy.isEnabled()
+
+    s.command_policy, s.skills_enabled = "ask", False  # read back from settings without saving
+    before = len(saved)
+    ctx.bridge.settingsChanged.emit()
+    assert len(saved) == before and win.command_policy.data() == "ask" and not win.skills_enabled.isChecked()
+
+
+def test_an_unknown_command_policy_is_read_as_ask(tmp_path):
+    from vayke.core.config import load_settings
+
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"command_policy": "never-ask", "skills_enabled": False}), encoding="utf-8")
+    s = load_settings(path)
+    assert s.command_policy == "ask" and s.skills_enabled is False
+
+
 def test_refreshing_settings_does_not_save(app, ctx, keep):
     win = SettingsWindow(ctx)
     keep(win)
@@ -2327,7 +2361,7 @@ def test_modes_have_plain_names_everywhere_a_user_reads(app, ctx, keep):
     assert W.MODE_LABELS == {"dry-run": "Practice", "background": "In the background", "drive": "Use my mouse",
                              "guide": "Show me how"}
     assert W.MODE_ORDER == ("dry-run", "background", "drive", "guide"), "the stored values do not change"
-    jargon = re.compile(r"\bDrive\b|\bDry[- ]?run\b|\bdry run\b|\bBackground\b(?! noise)|Answered by|Models\b")  # "Background noise" is sound, not the mode
+    jargon = re.compile(r"\bDrive\b|\bDry[- ]?run\b|\bdry run\b|\bBackground\b(?! noise| skills)|Answered by|Models\b")  # "Background noise" is sound and "Background skills" jobs done directly, not the mode
     for name in OWNED_UI:
         for text in _user_strings(name):
             assert not jargon.search(text), f"{name}: {text!r}"

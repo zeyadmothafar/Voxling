@@ -5,6 +5,10 @@
     drive       real mouse and keyboard through SendInput
     guide       overlay only; every acting verb is refused
 
+A ``do`` line runs a background skill through the ``SkillRunner`` instead
+(``vayke.skills.runner``): the gate lets it through, and the runner applies the
+mode and the skill's own risk, asking through ``events.confirm``.
+
 Every acting command passes the safety gate first. A Background step that
 truly needs the pointer or keyboard falls back to Drive according to
 ``settings.drive_fallback`` (ask, always, never).
@@ -79,6 +83,10 @@ class TurnContext:
     posted_input: bool = False  # real input was injected (arms "your input wins")
     activated: bool = False  # the target window was brought forward this turn
     should_stop: Callable[[], bool] = lambda: False
+    # The last ``do`` line: the SkillRunner's result (for the planner's next turn), and whether a
+    # skill really ran (it changes the computer without the screen showing it: no done-check).
+    skill_out: dict | None = None
+    skill_ran: bool = False
 
 
 def _lock_workstation() -> bool:
@@ -180,6 +188,8 @@ class Executor:
         monitor: Any,
         gate: Any,
         events: BrainEvents,
+        skills: Any = None,
+        secrets: Any = None,
     ):
         self.settings = settings
         self.capture = capture
@@ -189,6 +199,16 @@ class Executor:
         self.monitor = monitor
         self.gate = gate
         self.events = events
+        self._skills = skills  # a vayke.skills.runner.SkillRunner; made on first use when None
+        self._secrets = secrets
+
+    @property
+    def skills(self) -> Any:
+        if self._skills is None:
+            from ..skills.runner import SkillRunner
+
+            self._skills = SkillRunner(self.settings, self._secrets, self.events, self.gate)
+        return self._skills
 
     # ------------------------------------------------------------------ entry
 
@@ -237,6 +257,8 @@ class Executor:
         )
         if verdict.decision == "deny":
             return _fail("denied", verdict.reason or N_("Vayke does not do that."))
+        if verb == "do":
+            return await self._skill(cmd, ctx)
         label = describe(cmd, element)
         point = None
         try:
@@ -291,6 +313,35 @@ class Executor:
             if allowed is not True:
                 return allowed
         return await self._drive(cmd, ctx, element)
+
+    # ------------------------------------------------------------------ background skills
+
+    _SKILL_ERRORS = {
+        "invalid": "bad_command", "unknown": "bad_command", "off": "refused", "refused": "refused",
+        "denied": "denied", "declined": "cancelled", "timeout": "failed", "failed": "failed",
+    }
+
+    async def _skill(self, cmd: Command, ctx: TurnContext) -> ActionResult:
+        """A ``do`` line: the SkillRunner checks the arguments, the mode and the skill's own risk,
+        asks through ``events.confirm`` (the pill) when the skill wants a yes, and runs it."""
+        from ..core.commands import skill_call
+
+        name, args = skill_call(cmd)  # CommandError -> bad_command
+
+        async def confirm(request: dict) -> bool:
+            approved = bool(await self.events.confirm(request))
+            self._follow_mode(ctx)  # the user may have switched to Practice or "Show me how" meanwhile
+            return approved and ctx.mode in ("background", "drive")
+
+        out = await self.skills.call(name, args, mode=ctx.mode, confirm=confirm)
+        ctx.skill_out = out
+        status = out.get("status", "failed")
+        if out.get("ok") and status in ("done", "practice"):
+            if status == "done":
+                ctx.skill_ran = True
+            return _ok("skill" if status == "done" else "dry-run", str(out.get("summary") or ""))
+        detail = out.get("error") or out.get("summary") or N_("That did not work.")
+        return _fail(self._SKILL_ERRORS.get(status, "failed"), detail)
 
     # ------------------------------------------------------------------ helpers
 

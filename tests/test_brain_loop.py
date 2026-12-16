@@ -191,7 +191,7 @@ def _home(tmp_path, monkeypatch):
     monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
 
 
-def make(turns, *, mode_settings=None, approve=True, verify=None, on_turn=None):
+def make(turns, *, mode_settings=None, approve=True, verify=None, on_turn=None, skills=None):
     s = Settings()
     s.history_enabled = False
     s.settle_timeout_ms = 300
@@ -208,7 +208,8 @@ def make(turns, *, mode_settings=None, approve=True, verify=None, on_turn=None):
 
     brain = Brain(BrainDeps(settings=s, capture=cap, elements=els, shell=shell, input_backend=inp,
                             monitor=FakeMonitor(), gate=SafetyGate(confirmations=s.confirmations), events=ev,
-                            make_provider=make_provider, fast_spec=lambda spec: "fast"))
+                            make_provider=make_provider, fast_spec=lambda spec: "fast",
+                            skills=skills if skills is not None else {}))  # no real skill module is imported
     return brain, cap, shell, els, inp, ev, planner, checker
 
 
@@ -787,3 +788,80 @@ def test_each_turn_logs_where_its_time_went(caplog):
     for part in ("observe ", "first line ", "reply ", "steps ", "settle ", "gemini-4-hydrogen at low effort"):
         assert part in first, first
     assert all("Secret" not in m for m in lines)
+
+
+# --------------------------------------------------------------------------- background skills (do lines)
+
+
+def skilled(turns, **kw):
+    from tests.test_skills_runner import Calls, make_registry
+
+    calls = Calls()
+    return calls, make(turns, skills=make_registry(calls), **kw)
+
+
+def test_a_do_line_runs_a_skill_and_its_result_reaches_the_next_turn():
+    calls, (brain, cap, shell, els, inp, ev, planner, checker) = skilled(
+        [['do files.echo {"text": "hi", "n": 4}'], ['done "Echoed it."']], verify="no: nothing on screen")
+    out = run(brain.run("echo hi", "background"))
+    assert out.state == "done" and out.summary == "Echoed it."
+    assert calls.ran == [{"text": "hi", "n": 4}] and els.acts == [] and inp.events == []
+    assert checker.calls == 0, "a job done by skills alone is not checked against the screen"
+    system, second = planner.messages[0][0].text, planner.messages[1][1].text
+    assert "Background skills" in system and "files.echo(text, n?:int" in system
+    assert "Never use the Run dialog, Command Prompt or PowerShell windows" in system
+    assert 'do skill.name {"arg": "value"}' in system
+    assert '1. do files.echo {"text":"hi","n":4} -> ok (skill)' in second
+    assert 'result: {"ok":true,"summary":"Echoed 2 characters.","data":{"n":4}}' in second
+    steps = ev.tasks[-1]["steps"]
+    assert steps[0]["text"] == "Echo 'hi'" and steps[0]["state"] == "ok"
+
+
+def test_a_do_line_whose_skill_wants_a_yes_asks_through_the_pill():
+    calls, (brain, *_, ev, planner, _) = skilled([['do files.remove {"path": "a.txt"}'], ['done "Stopped."']],
+                                                 approve=False)
+    run(brain.run("delete a.txt", "background"))
+    assert calls.ran == [] and len(ev.confirms) == 1
+    req = ev.confirms[0]
+    assert req["kind"] == "delete" and req["title"] == "Move a file to the Recycle Bin"
+    assert req["detail"] == "This deletes a file."
+    assert "FAILED [cancelled]: You did not allow this step." in planner.messages[1][1].text
+
+    calls, (brain, *_, ev, planner, _) = skilled([['do files.remove {"path": "a.txt"}', 'done "Deleted."']])
+    out = run(brain.run("delete a.txt", "background"))
+    assert out.state == "done" and calls.ran == [{"path": "a.txt"}] and len(ev.confirms) == 1
+
+
+def test_do_lines_follow_practice_and_show_me_how():
+    calls, (brain, *_, ev, planner, _) = skilled([['do files.remove {"path": "a.txt"}', 'done "Practised."']])
+    out = run(brain.run("delete a.txt", "dry-run"))
+    assert out.state == "done" and calls.ran == [] and ev.confirms == []
+    calls, (brain, *_, ev, planner, _) = skilled([['do files.echo {"text": "x"}'], ['done "Explained."']])
+    run(brain.run("echo", "guide"))
+    assert calls.ran == [] and "FAILED [refused]" in planner.messages[1][1].text
+    assert "Show me how" in planner.messages[1][1].text
+
+
+def test_a_bad_do_line_is_reported_back_and_hands_over_like_any_mistake():
+    calls, (brain, *_, ev, planner, _) = skilled(
+        [['do files.wipe {"path": "a"}'], ['do files.echo {"text": 5}'], ["do files.echo {text: 1}"], ['done "x"']])
+    run(brain.run("wipe a", "background"))
+    texts = [m[1].text for m in planner.messages]
+    assert "FAILED [bad_command]" in texts[1] and 'There is no skill called \\"files.wipe\\"' in texts[1]
+    assert "args.text must be text" in texts[2]
+    assert "not valid JSON" in texts[3]
+    assert calls.ran == []
+
+
+def test_skills_turned_off_leave_the_prompt_without_them_and_refuse_do_lines():
+    calls, (brain, *_, ev, planner, _) = skilled([['do files.echo {"text": "x"}'], ['done "x"']],
+                                                 mode_settings={"skills_enabled": False})
+    run(brain.run("echo", "background"))
+    assert "Background skills" not in planner.messages[0][0].text and calls.ran == []
+    assert "turned off in Settings > Safety" in planner.messages[1][1].text
+
+
+def test_an_instant_do_line_runs_without_a_model():
+    calls, (brain, *_, ev, planner, _) = skilled([["done"]])
+    out = run(brain.run("echo", "background", lines=['do files.echo {"text": "now"}']))
+    assert out.state == "done" and calls.ran == [{"text": "now"}] and planner.calls == 0

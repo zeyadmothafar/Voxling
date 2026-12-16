@@ -43,6 +43,7 @@ hold KEY        release KEY              wait MS
 open "app name, folder, file or web address"
 Lines for draw (they only show, never act)
 point @"target" ["label"]    circle @"target"    arrow @"from" @"to"    highlight @"target"    clear
+Starting apps: always use open "name" (for example open "Excel", open "Notepad"); Vayke finds installed apps itself. Never use the Run dialog (Win+R), Command Prompt, PowerShell, a terminal or a script to do a job unless the user explicitly asks for one: a new Excel sheet is open "Excel", then ctrl+n if a workbook is already open.
 Know-how: open "name" starts apps, folders, files and web addresses directly. ctrl+l focuses a browser's address bar, ctrl+t opens a tab, ctrl+f finds, enter presses a dialog's default button, escape cancels. To replace text in a field: click it, press ctrl+a, then type.
 Spreadsheets (Excel, Google Sheets, LibreOffice): never fill cells one call or one line at a time. Go to the first cell (press ctrl+home for A1, or press ctrl+g, type the address such as "B2", press enter), then paste the whole table in one line, columns separated by \\t and rows by \\n. Filling the first rows with names and ages is one act call:
 press ctrl+home
@@ -73,9 +74,25 @@ MODE_NAMES_FOR_USERS = (
 )
 
 
-def system_instruction(mode: str, language: str = "") -> str:
-    """The live model's system instruction for this mode."""
-    text = _LIVE + "\n" + _MODE.get(mode, _MODE["background"]) + " " + MODE_NAMES_FOR_USERS + "\n"
+_SKILLS = """\
+Background skills (they come first: use act only when no skill fits)
+- Prefer the skill tool to acting on the screen whenever a skill fits: Office documents (Excel, Word, PowerPoint, Outlook drafts), files and folders, Windows settings, apps and windows, media, the clipboard, web pages and searches, system information. One skill call does the whole job directly and the result appears on the screen by itself: a new Excel sheet filled with dummy data is one call.
+- Call skill with name and args: the arguments as a JSON object written as text, such as {{"path": "Desktop\\\\notes.txt"}}, or {{}} when there are none. It returns what happened and anything it found.
+- A skill may return needs_confirmation: ask the user aloud in a few words, wait for the answer, then call confirm with the id, as for act. A skill may refuse: never try to get around a refusal another way.
+- Use act for everything no skill covers. Never use the Run dialog, Command Prompt or PowerShell windows. For anything no skill covers that a command would do, use the command skill: the user sees the command and approves it.
+- Say only facts a tool returned: numbers, names, levels and states come from a result's data. If a result does not contain what the user asked for, say so, never guess. A skill that says done did only what its summary says: when it created an empty document, fill it with another call before saying done.
+Skills: name(arguments; ? marks optional ones): what it does
+{catalogue}
+"""
+
+
+def system_instruction(mode: str, language: str = "", skills: str = "") -> str:
+    """The live model's system instruction for this mode. ``skills`` is the skill catalogue
+    (``SkillRunner.catalogue``); empty when background skills are off or none are loaded."""
+    text = _LIVE
+    if skills.strip():
+        text += _SKILLS.format(catalogue=skills.strip())
+    text += "\n" + _MODE.get(mode, _MODE["background"]) + " " + MODE_NAMES_FOR_USERS + "\n"
     if language:
         text += f"The user's preferred language code is {language}; still answer in the language they speak.\n"
     return text

@@ -52,6 +52,9 @@ src/vayke/
   brain/
     history.py prompt.py loop.py executor.py               lead
     providers/   model adapters and the catalogue          providers
+  skills/
+    base.py runner.py   the skill contract and the runner  lead
+    files.py office.py system.py apps.py media.py clipboard.py web.py command.py   one module per group
   ui/
     bridge.py theme.py                                     lead (the UI contract: read both)
     overlay.py (+ helpers it needs)                        overlay
@@ -79,7 +82,7 @@ screen (change-gated, <= 1 fps) ->            .send_frame
 | Contracts | `brain/live/base.py` | `LiveBackend`, `LiveEvent`, `ToolSpec`, `LiveUsage`, `Microphone`, `Speaker`, `LiveEvents` |
 | Connection | `brain/live/gemini.py` | raw WebSocket; key in a header; reconnects with a resumption handle; sliding context window so a conversation is not capped at two minutes of video |
 | Session | `brain/live/session.py` | pumps, states, captions, the cost guard, tool dispatch |
-| Tools | `brain/live/tools.py`, `resolve.py` | `act`, `look`, `find`, `check`, `say`, `draw`, `confirm`, `task` |
+| Tools | `brain/live/tools.py`, `resolve.py` | `act`, `look`, `find`, `check`, `say`, `draw`, `confirm`, `task`, `mode`, `skill` (see Background skills) |
 | Audio | `voice/stream.py` | continuous capture and playback, barge-in flush, the echo guard |
 
 Rules that keep it safe and cheap:
@@ -189,6 +192,7 @@ done "one-sentence summary; ends the task"
 point X Y ["label"]     point #N ["label"]                       (overlay only)
 circle X Y R            arrow X1 Y1 X2 Y2
 highlight X Y W H       highlight #N        clear
+do skill.name {"arg": "value"}          a background skill, JSON arguments (see Background skills)
 ```
 
 - Scroll amounts are wheel notches. `DY > 0` scrolls down, `DX > 0` right.
@@ -212,6 +216,94 @@ highlight X Y W H       highlight #N        clear
   safety gate, confirmations, the modes, the Background fallback to the
   keyboard, the kill switch and the foreground check. It is for blocks of
   text, such as a tab-separated table pasted into a spreadsheet in one step.
+
+## Background skills
+
+Many jobs have a direct way that is faster and surer than driving the screen:
+Office through COM, files through the file system, settings through Windows
+APIs. A **skill** is one such job ("fill a new Excel sheet with these rows"
+is one call, and the filled sheet appears). Skills never run code the model
+wrote, except the command skill, which shows the exact command and follows the
+user's command policy.
+
+```
+live model ── skill {name, args} ──┐
+planner ──── do name {json} ─► Executor (gate lets do through)
+                                   ▼
+                       SkillRunner (skills/runner.py)
+        check args ─► mode ─► skill.risk(args) ─► ask? ─► skill.run(args) with a timeout
+```
+
+**The contract** (`skills/base.py`). A skill has a `name` (`group.action`,
+the group one of `GROUPS`: files, office, system, apps, media, clipboard, web,
+command), a one-line `summary` for the model, `params` (JSON Schema),
+`risk(args, ctx) -> Risk`, `describe(args) -> str` and
+`async run(args, ctx) -> SkillResult`. Most are `FunctionSkill`s. Each module
+under `skills/` registers its skills on import; `load_all()` imports them all
+once (the controller does it off the brain loop at start), and a module that
+fails to load is logged and left out. `SkillContext` carries the settings, the
+secret store, the mode, the events and `resolve_path` (`~`, known folders,
+relative to Documents).
+
+**Risk levels.** `risk` is pure and fast: `safe` runs, `confirm` needs the
+user's yes (with a plain reason and a kind: system, delete, send, files,
+command, network, install, privacy), `deny` never runs (with the reason).
+Deleting, sending, paying, security and network changes, installing, commands
+and system folders are never `safe`.
+
+**The runner** (`SkillRunner.call(name, args, mode=, confirm=)`), the same
+for both paths:
+
+1. Background skills turned off (`settings.skills_enabled`), an unknown skill,
+   or arguments that do not fit `params` (a small JSON Schema checker: type,
+   properties, required, unknown keys, enum, minimum/maximum, min/maxLength,
+   items, min/maxItems) are refused with a plain error the model can fix.
+2. **Show me how** refuses and tells the model to explain how the user can do
+   it. **Practice** returns `describe(args)` (and whether it would ask or be
+   refused) and runs nothing. An unknown mode never runs.
+3. `deny` refuses with the reason. `confirm` calls the caller's `confirm`
+   with the executor's request shape (`kind` = the risk kind, `title` =
+   `describe(args)`, `detail` = the reason) and runs only on a yes; no answer
+   within the confirmation timeout is a no. **Ask before risky actions** off
+   skips the question only for the kinds `files` and `system`; delete, send,
+   command, install, network and privacy always ask.
+4. `run` with a timeout (60 s; Office 120 s; a skill may set `timeout_s`).
+   Every exception becomes a plain failed result; nothing is raised into the
+   event loop except cancellation (Esc twice, the conversation ending).
+5. It returns `SkillResult.for_model()` plus `skill`, `risk` and `status`
+   (done, practice, invalid, unknown, off, refused, denied, declined, timeout,
+   failed), and logs one INFO line: the skill, its risk level, the time, ok or
+   why not. Never the arguments or the result.
+
+**How each path reaches skills.**
+
+- *Live conversation:* one tool `skill {name, args}`, `name` an enum of the
+  registered skills and `args` the arguments as JSON text (the Gemini schema
+  form wants every object's properties spelled out; the handler also takes an
+  object). The system instruction lists the catalogue (`runner.catalogue`:
+  grouped by `GROUPS`, `name(args; ? optional): summary`, tightened to stay
+  under 6 KB) and the rule: prefer a skill to the screen whenever one fits;
+  `act` for everything else; never the Run dialog, Command Prompt or
+  PowerShell windows; anything else a command would do goes through the
+  command skill. A `confirm` risk is parked exactly like a risky `act` line:
+  `skill` returns `needs_confirmation` at once, the pill shows, and the call
+  runs only after a click, a yes Vayke's own transcript heard after asking,
+  or `confirm` once such a yes was heard. A new acting call while the question
+  is open and the user has not spoken returns "still waiting"; Esc twice,
+  moving on or the timeout make it a no.
+- *Typed and hold-to-talk (planner):* the line `do skill.name {json}`
+  (`commands.skill_call` / `skill_command`). The gate lets `do` through; the
+  executor hands it to the runner with `events.confirm` (the pill) as the way
+  to ask. The planner prompt lists the same catalogue and preference. A skill's
+  result goes into the next turn's progress lines (`result: {...}`), and a job
+  done by skills alone is not checked against the screen (it may not show it).
+- A `do` line inside a live `act` call runs through the same runner.
+
+**The command policy** (`settings.command_policy`, Settings > Safety >
+Background skills > Commands): `ask` (default) shows every command and waits
+for a yes; `quiet` lets commands the command skill marks read-only run without
+asking, and everything else still asks. The command skill reads it in its
+`risk`. An unknown value is read as `ask`.
 
 ## Modes
 

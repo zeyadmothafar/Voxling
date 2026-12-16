@@ -79,6 +79,15 @@ DRIVE_FALLBACK_HELP = {
     "always": N_("Vayke uses your mouse for that step without asking."),
     "never": N_("The step is skipped and Vayke tells you why."),
 }
+SKILLS_NAME = N_("Let Vayke work in the background")  # tr: a switch: Vayke does jobs directly (files, Office, settings) instead of clicking through windows
+COMMAND_POLICY_CHOICES = (
+    ("ask", N_("Always ask, showing the command")),  # tr: a choice for commands (PowerShell or Command Prompt) Vayke wants to run
+    ("quiet", N_("Run read-only commands without asking")),  # tr: a choice for commands (PowerShell or Command Prompt) Vayke wants to run
+)
+COMMAND_POLICY_HELP = {
+    "ask": N_("Vayke shows you every command it wants to run and waits for your yes."),
+    "quiet": N_("Commands that only look, such as listing files, run at once; anything that changes something still asks."),
+}
 # Other names a hint may use for a page ("Settings > Your key").
 PAGE_ALIASES: dict[str, str] = {"your key": "models", "key": "models", "your": "models", "models": "models"}
 
@@ -944,6 +953,19 @@ class SettingsWindow(W.Window):
         )
         confirm.insertWidget(1, self.confirm_warning)
 
+        skills = self._card(page, tr("Background skills"))  # tr: a group of settings: jobs Vayke does directly, without clicking through windows
+        self.skills_enabled = W.Toggle(name=tr(SKILLS_NAME))
+        self.command_policy = W.Combo()
+        self.command_policy.setMinimumWidth(240)
+        self.command_policy.set_items([(v, tr(t)) for v, t in COMMAND_POLICY_CHOICES])
+        self.command_policy_row = W.setting_row(tr("Commands"), "", self.command_policy)  # tr: a setting: what Vayke does before it runs a command (PowerShell or Command Prompt)
+        self._rows(
+            skills,
+            W.setting_row(tr(SKILLS_NAME), tr("Vayke does jobs such as files, Office documents and settings directly, "
+                                              "without clicking through windows."), self.skills_enabled),
+            self.command_policy_row,
+        )
+
         take = self._card(page, tr("Taking over"))  # tr: the user taking control of the mouse back from Vayke
         self.pointer_preset = W.Segmented([("normal", tr("Normal")), ("assistive", tr("Assistive pointer")),
                                            ("custom", tr("Custom"))])
@@ -962,6 +984,8 @@ class SettingsWindow(W.Window):
         self.drive_fallback.currentIndexChanged.connect(lambda _i: self._on_fallback(self.drive_fallback.data()))
         self.confirmations.toggled.connect(self._on_confirmations)
         self.confirm_timeout.valueChanged.connect(lambda v: self._set("confirm_timeout_s", int(v)))
+        self.skills_enabled.toggled.connect(self._on_skills_enabled)
+        self.command_policy.currentIndexChanged.connect(lambda _i: self._on_command_policy(self.command_policy.data()))
         self.pointer_preset.changed.connect(self._on_pointer_preset)
         self.pointer_px.valueChanged.connect(self._on_pointer_px)
 
@@ -984,6 +1008,15 @@ class SettingsWindow(W.Window):
         self.confirmations.set_checked(s.confirmations)
         self.confirm_warning.setVisible(not s.confirmations)
         self.confirm_timeout.set_value(s.confirm_timeout_s)
+        self.skills_enabled.set_checked(s.skills_enabled)
+        policy = s.command_policy if s.command_policy in COMMAND_POLICY_HELP else "ask"
+        self.command_policy.blockSignals(True)
+        self.command_policy.setCurrentIndex(max(0, self.command_policy.findData(policy)))
+        self.command_policy.blockSignals(False)
+        self.command_policy.update()
+        self.command_policy.setEnabled(s.skills_enabled)
+        self.command_policy_row.description_label.setText(tr(COMMAND_POLICY_HELP[policy]))
+        self.command_policy_row.description_label.setVisible(True)
         self.pointer_px.set_value(s.pointer_tolerance_px)
         preset = {POINTER_NORMAL: "normal", POINTER_ASSISTIVE: "assistive"}.get(s.pointer_tolerance_px, "custom")
         self.pointer_preset.set_value(preset)
@@ -1076,6 +1109,16 @@ class SettingsWindow(W.Window):
     def _on_confirmations(self, on: bool) -> None:
         self.confirm_warning.setVisible(not on)
         self._set("confirmations", bool(on))
+
+    def _on_skills_enabled(self, on: bool) -> None:
+        self.command_policy.setEnabled(bool(on))
+        self._set("skills_enabled", bool(on))
+
+    def _on_command_policy(self, value: str) -> None:
+        if self._loading or value not in COMMAND_POLICY_HELP:
+            return
+        self.command_policy_row.description_label.setText(tr(COMMAND_POLICY_HELP[value]))
+        self._set("command_policy", value)
 
     def _on_pointer_preset(self, preset: str) -> None:
         if preset == "normal":

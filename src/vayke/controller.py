@@ -197,8 +197,10 @@ class Controller(QObject):
                 make_provider=self._make_provider,
                 fast_spec=self._fast_spec,
                 decider=self._decider,
+                secrets=self.secrets,
             )
         )
+        self._go(self._load_skills())
         for hwnd in self._own_windows:
             self._register_now(hwnd)
         for p in self.problems:
@@ -264,11 +266,29 @@ class Controller(QObject):
 
         self.capture = self._try(N_("Screen capture"), capture)
         self.shell = self._try(N_("Window control"), shell)
+        if self.shell is not None:
+            try:
+                from .skills import apps as _apps_skills
+
+                _apps_skills.use_shell(self.shell)  # the skills share the app index and Vayke's own windows
+            except Exception:
+                log.debug("the apps skills could not share the window shell", exc_info=True)
         self.elements = self._try(N_("Accessibility (UI Automation)"), elements)
         self.input = self._try(N_("Mouse and keyboard control"), input_backend)
         self.monitor = self._try(N_("The stop shortcut and hold-to-talk"), monitor)
         self.recorder = self._try(N_("The microphone"), recorder)
         self.tts = self._try(N_("Spoken replies"), self._make_tts)
+
+    async def _load_skills(self) -> None:
+        """Import the background skill modules once, off the brain loop, so the first request or
+        conversation does not wait for them. A module that fails to load is logged and left out."""
+        try:
+            from .skills.base import load_all
+
+            skills = await asyncio.to_thread(load_all)
+            log.info("background skills: %d loaded", len(skills))
+        except Exception as exc:
+            log.warning("background skills could not be loaded: %s", type(exc).__name__)
 
     def _make_gate(self):
         from .core.safety import SafetyGate
@@ -722,6 +742,7 @@ class Controller(QObject):
                     make_provider=self._make_provider,
                     fast_spec=self._fast_spec,
                     decider=self._decider,
+                    secrets=self.secrets,
                     echo=echo,
                     detector=detector,
                 )
