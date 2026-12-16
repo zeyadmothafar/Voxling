@@ -34,6 +34,18 @@ from .resolve import NotFound, Observation, Resolver, prepare_line
 log = logging.getLogger("vayke.live.tools")
 
 SCREEN_CHANGERS = frozenset({"click", "double", "drag", "open", "press"})
+# Keys that edit text or move the caret: the screen barely changes, so no wait for it to settle.
+EDIT_KEYS = frozenset({
+    "ctrl", "shift", "a", "c", "x", "v", "z", "y", "left", "right", "up", "down", "home", "end",
+    "backspace", "delete", "space",
+})
+
+
+def _changes_screen(cmd: Command) -> bool:
+    if cmd.verb != "press":
+        return cmd.verb in SCREEN_CHANGERS
+    keys = set(cmd.keys)
+    return not keys or not keys <= EDIT_KEYS or keys <= {"ctrl", "shift"}
 MAX_LINES = 12
 LOOK_LIMIT = 60
 CONFIRM_GRACE_S = 2.0  # how long confirm(approved=True) waits for the user's "yes" transcript to arrive
@@ -446,14 +458,14 @@ class LiveTools:
         s = self.settings
         timeout = max(0.3, s.settle_timeout_ms / 1000)
         deadline = self.h.clock() + timeout
-        await self.h.sleep(0.22)
+        await self.h.sleep(0.15)  # the app takes the input
         try:
             prev = await asyncio.to_thread(self._grab_small, like)
             stable = 0
-            for _ in range(int(math.ceil(timeout / 0.11)) + 1):
+            for _ in range(int(math.ceil(timeout / 0.09)) + 1):
                 if self.h.clock() >= deadline or self.h.halted:
                     return
-                await self.h.sleep(0.11)
+                await self.h.sleep(0.09)
                 cur = await asyncio.to_thread(self._grab_small, like)
                 if frame_diff(prev, cur) < 0.4:
                     stable += 1
@@ -523,7 +535,7 @@ class LiveTools:
         """Settle after a line that may have changed the screen. None = observe again."""
         if not any(c.acts for c in commands) or self.settings.mode not in ("background", "drive"):
             return obs  # nothing changed (or a rehearsal, where nothing can)
-        if any(c.verb in SCREEN_CHANGERS for c in commands):
+        if any(_changes_screen(c) for c in commands):
             await self.settle(obs.frame)
         else:
             await self.h.sleep(0.06)  # let the app take the input before the next line

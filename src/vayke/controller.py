@@ -51,6 +51,10 @@ class _Events:
 
     def state(self, state: str, label: str = "") -> None:
         self.c.bridge.companionState.emit(state, label)
+        # An ending (done, stopped, failed) is shown for a moment, then the orb goes back to rest,
+        # or to the conversation's own state: it must not stay orange after the job is over.
+        if state in ("done", "error") or (state == "paused" and label in ("Stopped", "You took over")):
+            self.c.loop.call_soon_threadsafe(self.c._idle_later, 3.0)
 
     def target(self, x: int, y: int, label: str) -> None:
         self.c.bridge.pointerTarget.emit(int(x), int(y), label)
@@ -564,6 +568,8 @@ class Controller(QObject):
         finally:
             self._confirms.pop(cid, None)
             self.bridge.confirmResolved.emit(cid)
+            # The question is answered: no longer "waiting for you".
+            self.bridge.companionState.emit("working" if self.busy() else "idle", "")
 
     @Slot(str, bool)
     def on_confirm_answered(self, cid: str, approved: bool) -> None:

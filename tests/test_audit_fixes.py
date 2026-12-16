@@ -753,3 +753,29 @@ def test_2_live_ask_once_each_session_covers_later_steps():
             await h.session.stop()
 
     run(main())
+
+
+# --------------------------------------------------------------------------- the orb does not stay orange
+
+
+def test_the_orb_returns_to_rest_after_a_job_stops_and_after_a_question_is_answered():
+    async def main():
+        c, rec = make_controller()
+        states: list[tuple[str, str]] = []
+        c.bridge.companionState.connect(lambda st, label: states.append((st, label)))
+        c._idle_later_delay = None
+        # a job that ended as stopped: shown, then back to rest
+        c.events.state("paused", "Stopped")
+        assert states[-1] == ("paused", "Stopped")
+        await asyncio.sleep(3.3)
+        assert states[-1] == ("idle", ""), "the orange pause cleared itself"
+        # a question: waiting while it is open, back to rest once answered
+        t = asyncio.ensure_future(c._confirm({"kind": "drive", "title": "Click"}))
+        await asyncio.sleep(0.05)
+        assert states[-1] == ("paused", "Waiting for you")
+        for fut in list(c._confirms.values()):
+            fut.set_result(True)
+        assert await t is True
+        assert states[-1] == ("idle", ""), "answered: no longer waiting"
+
+    run(main())
