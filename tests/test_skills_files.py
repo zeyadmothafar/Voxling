@@ -350,7 +350,81 @@ def test_find_limits(ctx, home, monkeypatch):
 
 def test_find_needs_something_to_look_for(ctx):
     result = run("files.find", {"folder": "Documents"}, ctx)
-    assert not result.ok and result.error == "Give a name pattern, a text to look for, or both."
+    assert not result.ok and result.error == "Give a name pattern, file extensions or text to look for."
+
+
+def test_deck_foreground_selects_matching_window_only(monkeypatch):
+    from vayke.core.types import WindowInfo
+    from vayke.skills import apps
+
+    other = WindowInfo(1, app="POWERPNT", title="Review extras.pptx - PowerPoint")
+    wrong_app = WindowInfo(2, app="notepad", title="Review.pptx - Notepad")
+    deck = WindowInfo(3, app="POWERPNT", title="Review.pptx - PowerPoint")
+    windows = [other, wrong_app]
+    front = [other]
+
+    def activate(hwnd):
+        assert hwnd == deck.hwnd
+        front.append(deck)
+        return True
+
+    monkeypatch.setattr(apps, "backend", lambda: SimpleNamespace(
+        foreground=lambda: front[-1], windows=lambda: windows, activate=activate))
+    assert not files._deck_in_front(Path("Review.pptx"), timeout=0)
+    windows.append(deck)
+    assert files._deck_in_front(Path("Review.pptx"), timeout=0)
+    assert files._deck_in_front(Path("Review.pptx"), timeout=0)
+    assert front == [other, deck]
+
+
+def test_current_folder_find_returns_the_only_deck_without_searching_other_locations(home, monkeypatch, fakes):
+    from vayke.skills.runner import SkillRunner
+
+    work = home / "Projects" / "Q3"
+    (work / "Archive").mkdir(parents=True)
+    deck = work / "Q3 review.PPTX"
+    for file in (deck, work / "notes.txt", work / "~$Q3 review.PPTX", work / "Archive" / "Old.pptx",
+                 home / "Downloads" / "Other.pptx"):
+        file.touch()
+    locations = iter([work])  # exactly one lookup before the risk check and execution
+    monkeypatch.setattr(files, "_deck_in_front", lambda path: True)
+    monkeypatch.setattr(SkillContext, "current_folder", lambda self: next(locations))
+    runner = SkillRunner(SimpleNamespace(), home=home, registry=REGISTRY)
+    args = {"scope": "current_folder", "extensions": [".PPTX", "ppt", "odp"]}
+    found = asyncio.run(runner.call("files.find", args, mode="background"))
+    assert found["ok"] and found["data"]["complete"] and found["data"]["count"] == 1
+    path = found["data"]["matches"][0]["path"]
+    assert Path(path) == deck
+    opened = asyncio.run(runner.call("files.open", {"path": path}, mode="background"))
+    assert opened["ok"] and fakes["opened"] == [deck]
+
+
+def test_current_folder_find_leaves_ambiguous_and_capped_matches_to_the_caller(home, monkeypatch, fakes):
+    from vayke.skills.runner import SkillRunner
+
+    work = home / "Documents"
+    for name in ("Review.pptx", "Planning.ppt"):
+        (work / name).touch()
+    monkeypatch.setattr(SkillContext, "current_folder", lambda self: work)
+    runner = SkillRunner(SimpleNamespace(), home=home, registry=REGISTRY)
+    args = {"scope": "current_folder", "extensions": ["pptx", "ppt"]}
+    found = asyncio.run(runner.call("files.find", args, mode="background"))["data"]
+    assert found["complete"] and found["count"] == 2
+    limited = asyncio.run(runner.call("files.find", {**args, "limit": 1}, mode="background"))["data"]
+    assert not limited["complete"] and limited["count"] == 1 and limited["stopped"] == "limit"
+    assert fakes["opened"] == []
+
+
+def test_current_folder_find_requires_a_foreground_folder_and_rejects_conflicting_path(home):
+    from vayke.skills.runner import SkillRunner
+
+    (home / "Documents" / "other.pptx").touch()
+    runner = SkillRunner(SimpleNamespace(), home=home, registry=REGISTRY)
+    args = {"scope": "current_folder", "extensions": ["pptx"]}
+    missing = asyncio.run(runner.call("files.find", args, mode="background"))
+    assert not missing["ok"] and "bring it to the front" in missing["summary"]
+    conflict = asyncio.run(runner.call("files.find", {**args, "folder": "Documents"}, mode="background"))
+    assert not conflict["ok"] and "or give a folder path" in conflict["summary"]
 
 
 def test_read_text_and_limits(ctx, home):
@@ -823,6 +897,42 @@ def test_a_file_in_a_folder_open_in_file_explorer_is_found_and_the_extension_may
     (work / "Q3 Review.docx").write_bytes(b"y")
     assert ctx.find_existing("Q3 Review") == (tmp_path / "Documents" / "Q3 Review").resolve()
     assert SkillContext(settings=None, home=tmp_path).open_folders() == []
+
+
+def test_an_open_name_prefers_the_active_folder_and_checks_the_resolved_file_before_opening(home, monkeypatch, fakes):
+    from vayke.skills.runner import SkillRunner
+
+    work = home / "Downloads"
+    lookup = work / "Demo.exe"
+    lookup.touch()
+    (home / "Documents" / "Demo").touch()
+    locations = iter([work])  # resolving again would switch or lose the folder
+    monkeypatch.setattr(SkillContext, "current_folder", lambda self: next(locations))
+    runner = SkillRunner(SimpleNamespace(confirmations=True), home=home, registry=REGISTRY)
+    confirmations = []
+
+    async def confirm(request):
+        confirmations.append(request)
+        return True
+
+    opened = asyncio.run(runner.call("files.open", {"path": "Demo"}, mode="background", confirm=confirm))
+    assert opened["ok"] and fakes["opened"] == [lookup]
+    assert len(confirmations) == 1 and "Demo.exe" in confirmations[0]["detail"]
+    assert str(lookup) in confirmations[0]["title"]
+
+
+def test_an_ambiguous_open_name_in_explorer_does_not_fall_back_to_documents(home, monkeypatch, fakes):
+    from vayke.skills.runner import SkillRunner
+
+    work = home / "Downloads"
+    (work / "Review.pptx").touch()
+    (work / "Review.docx").touch()
+    (home / "Documents" / "Review").touch()
+    monkeypatch.setattr(SkillContext, "current_folder", lambda self: work)
+    runner = SkillRunner(SimpleNamespace(), home=home, registry=REGISTRY)
+    result = asyncio.run(runner.call("files.open", {"path": "Review"}, mode="background"))
+    assert not result["ok"] and "More than one file" in result["summary"]
+    assert fakes["opened"] == []
 
 
 def test_known_folders_come_from_windows_when_there_is_no_test_home():

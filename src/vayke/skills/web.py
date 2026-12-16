@@ -115,7 +115,11 @@ def normalize_url(raw: str) -> str:
         if not (local or _DOMAIN.match(host)):
             raise Refused(fmt('"{text}" does not look like a web address.', text=text[:80]))
         text = ("http://" if local else "https://") + text
-    parts = urlsplit(text)
+    try:
+        parts = urlsplit(text)
+        _ = parts.port  # accessing it validates the port number
+    except ValueError:
+        raise Refused(N_("That is not a complete web address.")) from None
     if not parts.hostname:
         raise Refused(N_("That is not a complete web address."))
     if parts.username or parts.password:
@@ -150,6 +154,40 @@ _skill(
     _open,
     risk=_open_risk,
     describe=lambda a: f"Open {a.get('url')} in the browser.",
+)
+
+
+# =========================================================================== web.calendar
+
+
+def _calendar(args: dict, ctx: SkillContext) -> SkillResult:
+    from .calendar_event import event_link
+
+    try:
+        url, data = event_link(args)
+    except ValueError as exc:
+        return SkillResult(False, f"{exc} Nothing was opened.")
+    if len(url) > URL_MAX:
+        raise Refused(N_("That web address is too long."))
+    _launch(url, marked(N_("the page")))
+    when = f"{data['date']} at {data['start']} ({data['timezone']})"
+    if data["action"] == "edit":
+        return SkillResult(True, f"Opened Calendar day view. Find the existing event, open Edit, change its "
+                           f"START to {when} and preserve its duration. Never create a copy. Nothing saved yet.", data)
+    return SkillResult(True, f"Opened an unsaved Google Calendar editor for {when}. Verify date, start time and "
+                       "zone before saving. Check the saved event on the calendar before reporting success.", data)
+
+
+_skill(
+    "web.calendar", "Open Google Calendar to create or edit an event.",
+    {"type": "object", "properties": {
+        "action": {"type": "string", "enum": ["create", "edit"]},
+        "date": {"type": "string"}, "start": {"type": "string"},
+        "title": {"type": "string", "maxLength": 200},
+        "duration": {"type": "integer", "minimum": 1, "maximum": 1440},
+        "timezone": {"type": "string"}},
+     "required": ["action", "date", "start"], "additionalProperties": False},
+    _calendar, describe=lambda a: f"Open Google Calendar for {a.get('date')} at {a.get('start')}.",
 )
 
 

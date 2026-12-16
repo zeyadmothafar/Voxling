@@ -10,6 +10,7 @@ from __future__ import annotations
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -88,6 +89,24 @@ def test_errors_on_the_com_thread_come_back_plain(monkeypatch):
     with pytest.raises(desktop_view.DesktopViewError) as caught:
         desktop_view.desktop_state()
     assert caught.value.message == "Windows Explorer reported an error (0x80004005)."
+
+
+def test_active_explorer_folder_uses_the_foreground_tab_and_ignores_other_windows(tmp_path, monkeypatch):
+    def window(hwnd, tab, path):
+        folder = SimpleNamespace(Self=SimpleNamespace(Path=str(path)))
+        return SimpleNamespace(HWND=hwnd, tab=tab, Document=SimpleNamespace(Folder=folder))
+
+    first, current = (tmp_path / name for name in ("First tab", "Current tab"))
+    first.mkdir()
+    current.mkdir()
+    windows = [window(11, 111, first), window(22, 221, first), window(22, 222, current)]
+    monkeypatch.setattr(desktop_view, "_shell_browser", lambda w: SimpleNamespace(GetWindow=lambda: w.tab))
+    assert desktop_view._explorer_folder_at(windows, 22, 222) == current
+    assert desktop_view._explorer_folder_at(windows, 11, 0) == first  # a window without tabs
+    assert desktop_view._explorer_folder_at(windows, 22, 0) is None  # unidentified tab
+    assert desktop_view._explorer_folder_at(windows, 22, 223) is None  # active tab has not registered yet
+    windows.append(window(22, 224, "::{This-PC}"))
+    assert desktop_view._explorer_folder_at(windows, 22, 224) is None
 
 
 # --------------------------------------------------------------------------- sorting, on a desktop in memory

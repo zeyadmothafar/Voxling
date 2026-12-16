@@ -39,10 +39,16 @@ def run(name: str, args: dict, ctx: SkillContext):
 
 
 def test_skills_are_registered():
-    for name in ("web.open", "web.search", "web.email"):
+    for name in ("web.open", "web.search", "web.email", "web.calendar"):
         skill = REGISTRY[name]
         assert skill.group == "web" and skill.summary
         assert skill.describe({"url": "x", "query": "q", "to": ["a@b.co"], "subject": "s"}).endswith(".")
+
+
+@pytest.mark.parametrize("url", ["https://example.com:99999/", "https://example.com:bad/", "https://[abc"])
+def test_malformed_address_never_launches_browser(url, ctx, opened):
+    result = run("web.open", {"url": url}, ctx)
+    assert not result.ok and "complete web address" in result.error and not opened
 
 
 # --------------------------------------------------------------------------- web.open

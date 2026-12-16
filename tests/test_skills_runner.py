@@ -150,6 +150,25 @@ def test_the_schema_checker_on_its_own():
     assert check_args({"type": "boolean"}, 1)[1] and check_args({"type": "integer"}, True)[1]
     assert parse_args_text(None) == ({}, "") and parse_args_text("  ") == ({}, "")
     assert parse_args_text(5)[0] is None
+    assert parse_args_text('{"n":' + '1' * 5000 + '}')[0] is None
+    assert parse_args_text('[' * 1500 + ']' * 1500)[0] is None
+    for value in (float("inf"), float("-inf"), float("nan")):
+        assert check_args({"type": "number", "maximum": 100}, value)[1]
+
+
+@pytest.mark.parametrize("change", ["guide", "dry-run", "disabled"])
+def test_a_change_while_a_skill_is_being_approved_stops_real_actions(change):
+    r, calls = runner()
+
+    async def approve(_):
+        if change == "disabled":
+            r.settings.skills_enabled = False
+        else:
+            r.settings.mode = change
+        return True
+
+    out = run(r.call("files.remove", {"path": "a"}, mode="background", confirm=approve))
+    assert not calls.ran and out["status"] in ("refused", "practice", "off")
 
 
 def test_unknown_skills_are_refused_with_the_skills_of_that_group():

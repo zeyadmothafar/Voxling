@@ -138,8 +138,8 @@ def _to_int16(x: Any) -> Any:
 
 
 def _db_to_level_inverse(level: float) -> float:
-    """0..1 loudness (``level_from_db``) back to dBFS."""
-    level = min(1.0, max(0.0, float(level)))
+    """Loudness on the meter's scale back to dBFS (echo levels can exceed 1)."""
+    level = max(0.0, float(level))
     return LEVEL_FLOOR_DB + level * (LEVEL_CEIL_DB - LEVEL_FLOOR_DB)
 
 
@@ -455,6 +455,7 @@ class SpeakerStream:
     FADE_IN_MS = 5
     FADE_OUT_MS = 8
     TAIL_FADE_MS = 3
+    ECHO_REFERENCE_S = 0.12  # cover the microphone's capture block and input latency
     AUDIBLE = 33.0  # about -60 dBFS: quieter than this is silence for ``playing``
 
     def __init__(
@@ -484,6 +485,7 @@ class SpeakerStream:
         self._fade_step = 0.0
         self._sound_until = 0.0
         self._level = 0.0
+        self._echo_levels: tuple[tuple[float, float], ...] = ()  # (expiry, level) per audible block
         self._latency = 0.05
         self._dropped_warned = False
         self._clock: Callable[[], float] = time.monotonic
@@ -520,6 +522,7 @@ class SpeakerStream:
             self.flush(fade=False)
             self._sound_until = 0.0
             self._level = 0.0
+            self._echo_levels = ()
         if stream is not None:
             close_stream(stream)
 
@@ -576,6 +579,14 @@ class SpeakerStream:
     def level(self) -> float:
         """Loudness of what is leaving the speaker now, 0..1 (smoothed; 0 when silent)."""
         return self._level if self.playing else 0.0
+
+    def echo_reference(self) -> tuple[bool, float]:
+        """Loudest playback block that can overlap the most recent microphone chunk."""
+        if self._stream is None:
+            return False, 0.0
+        now = self._clock()
+        levels = [level for until, level in self._echo_levels if until > now]
+        return bool(levels), max(levels, default=0.0)
 
     def pending_ms(self) -> float:
         """How much audio is queued and not yet played, in milliseconds."""
@@ -681,10 +692,14 @@ class SpeakerStream:
                 pcm = np.repeat(pcm, self._out_ch)
             outdata[:] = pcm.tobytes()
             peak = float(np.max(np.abs(out))) if frames else 0.0
-            if peak > self.AUDIBLE:
-                self._sound_until = self._clock() + frames / self._out_rate + self._latency
             ms = float(np.dot(out, out)) / max(1, frames)
             db = -120.0 if ms <= 0 else max(-120.0, 10.0 * float(np.log10(ms / (32768.0 * 32768.0))))
+            if peak > self.AUDIBLE:
+                now = self._clock()
+                self._sound_until = now + frames / self._out_rate + self._latency
+                level = max(0.0, (db - LEVEL_FLOOR_DB) / (LEVEL_CEIL_DB - LEVEL_FLOOR_DB))
+                recent = tuple(item for item in self._echo_levels if item[0] > now)
+                self._echo_levels = (*recent, (self._sound_until + self.ECHO_REFERENCE_S, level))
             raw = level_from_db(db)
             self._level = raw if raw >= self._level else self._level * 0.6 + raw * 0.4
         except Exception:
@@ -819,6 +834,7 @@ class EchoGuard:
     CLOSE_HYSTERESIS_DB = 4.0
     MIN_OPEN_DB = -50.0
     LEARN_MIN_SPEAKER_DB = -45.0  # learn the coupling only from clearly audible output
+    LEARN_MIN_COUPLING_DB = -32.0  # silence or a delayed echo must not make the gate too permissive
 
     def __init__(
         self,
@@ -927,8 +943,8 @@ class EchoGuard:
                 self._held, self._quiet_ms = True, 0.0
         else:
             self._loud = 0
-            if ref_db >= self.LEARN_MIN_SPEAKER_DB:
-                obs = mic_db - ref_db
+            if ref_db >= self.LEARN_MIN_SPEAKER_DB and mic_db > self.noise_db + self.CLOSE_HYSTERESIS_DB:
+                obs = max(self.LEARN_MIN_COUPLING_DB, mic_db - ref_db)
                 rate = 0.5 if obs > self.coupling_db else 0.1  # quick to rise, slower to fall
                 self.coupling_db += (obs - self.coupling_db) * rate
         self._open = self._held

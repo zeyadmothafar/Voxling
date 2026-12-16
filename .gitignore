@@ -8,3 +8,10 @@ dist/
 *.log
 .env
 /scratch/
+# Local profiles and run transcripts, including portable VAYKE_HOME folders
+vayke-memory.json*
+**/data/runs/
+**/data/vayke.log*
+/runs/
+/settings.json
+/ui_state.json

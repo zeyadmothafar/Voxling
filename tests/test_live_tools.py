@@ -1021,6 +1021,100 @@ def test_choice_options_never_carry_a_password():
     assert "(password field)" in option_text(near[0], frame)
 
 
+def test_contact_form_first_and_last_names_and_email_to_have_literal_labels():
+    table = ElementTable(elements=[
+        el(1, "field", "Last name"), el(2, "field", "First name"),
+        el(3, "field", "To"), el(4, "button", "Save as"), el(5, "button", "Save"),
+    ])
+    for target, n in [("First name field", 2), ("Last name", 1), ("To field", 3), ("Save button", 5)]:
+        assert match_element(target, table, None).n == n
+
+
+def test_semantic_edit_icon_uses_decision_instead_of_slow_coordinate_model():
+    async def main():
+        table = TableElements([el(1, "button", "Edit", actions=frozenset({"invoke"})),
+                               el(2, "button", "More actions", actions=frozenset({"invoke"}))])
+        h = await started(elements=table)
+        dec = ChoiceDecider(pick="e1", confidence=0.98)
+        h.deps.decider = lambda: dec
+        out = await call_tool(h, "act", lines=['click @"pencil icon for modifying this appointment"'])
+        assert out["ok"] and table.acts == [(1, "invoke", "")]
+        assert len(dec.asked) == 1 and h.checker.calls == 0
+        await h.session.stop()
+
+    run(main())
+
+
+def test_wait_for_inbox_compose_control_stops_at_first_match_without_a_model():
+    async def main():
+        els = TableElements([el(1, "button", "Loading")])
+        h = await started(elements=els)
+        sleeps = []
+
+        async def progress(seconds):
+            sleeps.append(seconds)
+            els.elements = [el(2, "button", "Compose", actions=frozenset({"invoke"}))]
+
+        h.session.sleep = progress
+        result = await call_tool(h, "look", "load", wait_for="Compose")
+        assert result["target"].startswith("e2 ") and len(sleeps) == 1 and sum(sleeps) < 0.2
+        again = await call_tool(h, "look", "loaded", wait_for="Compose")
+        assert again["target"] == result["target"] and len(sleeps) == 1
+        assert not h.checker.calls
+        await h.session.stop()
+
+    run(main())
+
+
+def test_switching_tabs_with_identical_thumbnails_refreshes_controls():
+    async def main():
+        els = TableElements([el(1, "button", "Archive")])
+        h = await started(elements=els)
+        first = await call_tool(h, "look", "first")
+        assert "Archive" in first["elements"]
+        els.elements = [el(1, "button", "Download")]
+        h.shell.window = WindowInfo(hwnd=100, pid=1, app="fixture", title="New tab", rect=(0, 0, 800, 600))
+        second = await call_tool(h, "look", "second")
+        assert "Download" in second["elements"] and "Archive" not in second["elements"]
+        await h.session.stop()
+
+    run(main())
+
+
+def test_resolving_one_live_control_does_not_revive_old_point_on_changed_page():
+    async def main():
+        h = await started(mode="drive", checker_turns=[["320 200"]])
+        await call_tool(h, "look", "before")
+        found = await call_tool(h, "find", "logo", target="purple elephant")
+        assert found["ref"] == "p1"
+        h.cap.level = 180
+        assert (await call_tool(h, "find", "today", target="e1"))["found"]
+        out = await call_tool(h, "act", "stale", lines=["click @p1"])
+        assert not out["ok"] and not h.inp.events
+        await h.session.stop()
+
+    run(main())
+
+
+def test_stuck_coordinate_provider_releases_the_action_without_clicking(monkeypatch):
+    from vayke.brain.live import resolve
+
+    async def main():
+        h = await started(mode="drive")
+
+        async def hang(*args):
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(resolve, "LOCATE_TIMEOUT_S", 0.02)
+        monkeypatch.setattr(h.session.tools.resolver, "locate", hang)
+        out = await call_tool(h, "act", "slow", lines=['click @"purple elephant"'])
+        assert not out["ok"] and "fresh ref" in out["results"][0] and not h.inp.events
+        assert "elements" in await call_tool(h, "look", "next")
+        await h.session.stop()
+
+    run(main())
+
+
 def test_a_new_act_does_not_throw_away_a_question_the_user_has_not_answered():
     """Gemini acted again 4 s after Vayke asked for the mouse; the user's Allow was lost as 'Cancelled'."""
     async def main():
@@ -1074,7 +1168,7 @@ def test_the_skill_tool_and_its_catalogue_are_offered_only_when_there_are_skills
         spec = {t.name: t for t in h.backend.tools}["skill"]
         props = spec.parameters["properties"]
         assert "files.echo" in props["name"]["enum"] and props["args"]["type"] == "string"
-        assert spec.blocking is True and spec.parameters["required"] == ["name"]
+        assert spec.blocking is True and spec.parameters["required"] == ["name", "args"]
         text = h.backend.system
         assert "Background skills" in text and "files.remove(path): Move a file to the Recycle Bin." in text
         assert "Never use the Run dialog, Command Prompt or PowerShell windows" in text and "command skill" in text

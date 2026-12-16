@@ -108,10 +108,10 @@ def test_control_sets_are_compared_for_a_new_screen():
     assert similar(a, b) and not similar(a, c) and similar(frozenset(), frozenset())
 
 
-def test_the_live_instruction_asks_for_short_step_lines_and_teaches_the_summary():
+def test_the_live_instruction_avoids_fragmented_narration_and_teaches_the_summary():
     text = system_instruction("background")
-    assert "two to five words what you are doing now" in text and "Say each step once, never twice" in text and '"Reading the presentation."' in text
-    assert '"Done."' in text and "Never repeat the request back" in text
+    assert "acknowledge the user's goal aloud" in text and "Never restart the sentence" in text
+    assert "Narrate each meaningful step aloud" in text and "Respect requests to work quietly" in text
     assert "[Vayke] In front:" in text and "without calling look first" in text
 
 
@@ -194,6 +194,34 @@ def test_a_new_window_is_summarised_when_the_model_is_quiet():
         await tools.watch_screen(False)
         assert len(h.backend.contexts) == 2  # nothing new
         await h.session.stop()
+
+    run(main())
+
+
+def test_screen_summary_binds_its_refs_after_the_context_reaches_the_writer():
+    async def main():
+        h = made()
+        await h.session.start()
+        try:
+            tools = h.session.tools
+            old_hwnd = tools._told_hwnd
+            h.shell.window = EXCEL
+            started, delivered = asyncio.Event(), asyncio.Event()
+
+            async def write_context(text):
+                started.set()
+                await delivered.wait()
+                return True
+
+            h.backend.write_context = write_context
+            watch = asyncio.create_task(tools.watch_screen(False))
+            await asyncio.wait_for(started.wait(), 1.0)
+            assert tools._told_hwnd == old_hwnd
+            delivered.set()
+            await watch
+            assert tools._told_hwnd == EXCEL.hwnd
+        finally:
+            await h.session.stop()
 
     run(main())
 

@@ -244,7 +244,8 @@ def test_start_and_stop_lifecycle_is_idempotent():
         await h.session.start()
         assert h.session.running and h.backend.connected
         assert "Vayke" in h.backend.system and "Mode: In the background" in h.backend.system
-        assert {t.name for t in h.backend.tools} == {"act", "look", "find", "check", "say", "draw", "confirm", "task", "mode"}
+        assert {t.name for t in h.backend.tools} == {"act", "look", "find", "check", "say", "draw", "confirm", "task", "mode",
+                                                    "remember"}
         assert h.mic.running and h.speaker.started
         assert h.ev.state_names[:2] == ["connecting", "listening"]
         await h.session.start()  # a second start does nothing
@@ -289,6 +290,7 @@ def test_the_service_closing_ends_the_session():
         await h.session.start()
         h.backend.push(LiveEvent("closed"))
         await until(lambda: not h.session.running and h.ev.state_names[-1] == "off")
+        assert h.ev.notices[-1][0] == "error" and "cut off" in h.ev.notices[-1][1]
 
     run(main())
 
@@ -336,6 +338,57 @@ def test_audio_without_an_echo_guard_goes_straight_through():
     run(main())
 
 
+def test_microphone_uses_recent_playback_even_after_the_speaker_meter_is_quiet():
+    async def main():
+        h = make()
+        h.speaker.echo_reference = lambda: (True, 0.8)
+        await h.session.start()
+        try:
+            assert not h.speaker.playing
+            h.mic.feed(b"\x00\x40" * 640)
+            await until(lambda: h.backend.audio)
+            assert h.backend.audio == [bytes(1280)]
+            assert h.deps.echo.calls[0][1:] == (True, 0.8)
+        finally:
+            await h.session.stop()
+
+    run(main())
+
+
+def test_context_waits_through_packet_gaps_and_queued_playback():
+    async def main():
+        h = make()
+        contexts = []
+
+        async def send_context(text):
+            contexts.append(text)
+
+        h.backend.send_context = send_context
+        pending = [0]
+        h.speaker.pending_ms = lambda: pending[0]
+        await h.session.start()
+        try:
+            assert h.session.context_ok()
+            send = asyncio.create_task(h.session.write_context("a queued screen update"))
+            h.session._handle(LiveEvent("audio", audio=b"word one"))
+            assert not await send
+            assert contexts == []
+            assert not h.session.context_ok()  # between audio packets, with the speaker quiet
+
+            pending[0] = 40
+            h.session._handle(LiveEvent("turn_complete"))
+            assert not h.session.context_ok()  # the last audio is still queued
+            pending[0] = 0
+            assert h.session.context_ok()
+            assert await h.session.write_context("a new screen update")
+            assert contexts == ["a new screen update"]
+            assert h.speaker.flushes == 0
+        finally:
+            await h.session.stop()
+
+    run(main())
+
+
 def test_audio_events_play_and_an_interruption_flushes_and_finishes_the_caption():
     async def main():
         h = make()
@@ -348,6 +401,11 @@ def test_audio_events_play_and_an_interruption_flushes_and_finishes_the_caption(
         assert h.speaker.played == [b"pcm1"]
         # No word-by-word caption: only the finished line.
         assert h.ev.captions == [("vayke", "Opening it now", True)]
+        h.backend.push(LiveEvent("turn_complete"))
+        h.backend.push(LiveEvent("audio", audio=b"pcm2"))
+        await until(lambda: len(h.speaker.played) == 2)
+        assert h.speaker.played == [b"pcm1", b"pcm2"]
+        assert h.speaker.flushes == 1
         await h.session.stop()
 
     run(main())
@@ -590,6 +648,77 @@ def test_silence_countdown_reports_then_ends_the_conversation():
     run(main())
 
 
+@pytest.mark.parametrize("kind", ["partial", "final", "empty_turn", "typed"])
+def test_silent_first_request_gets_one_retry_then_a_fresh_idle_period(kind, caplog):
+    from vayke.brain.live.session import REPLY_TEXT
+
+    async def main():
+        h = make(live_silence_end_s=20)
+        await h.session.start()
+        secret = "Private user request"
+        if kind == "typed":
+            h.session.send_text(secret)
+        else:
+            h.session._handle(LiveEvent("transcript_in", text=secret, final=kind != "partial"))
+        if kind == "empty_turn":
+            h.session._handle(LiveEvent("turn_complete"))
+        h.clock.advance(6.1)
+        await h.session.tick()
+        await until(lambda: REPLY_TEXT in h.backend.texts)
+        assert h.ev.usages[-1]["silence_left_s"] is None
+        assert secret not in REPLY_TEXT
+        h.clock.advance(14)
+        await h.session.tick()
+        await asyncio.sleep(0)
+        assert h.session.running and h.ev.state_names[-1] == "listening"
+        assert h.ev.notices[-1][0] == "warn" and h.backend.texts.count(REPLY_TEXT) == 1
+        h.clock.advance(20.1)
+        await h.session.tick()
+        await until(lambda: "off" in h.ev.state_names)
+        assert "reason=silence" in caplog.text and secret not in caplog.text
+
+    with caplog.at_level("INFO", logger="vayke.live"):
+        run(main())
+
+
+def test_late_answer_and_interruption_cancel_first_reply_retry():
+    async def main():
+        h = make(live_silence_end_s=10)
+        await h.session.start()
+        await say_line(h, "Hello")
+        h.clock.advance(6.1)
+        await h.session.tick()
+        h.session._handle(LiveEvent("audio", audio=b"pcm"))
+        h.session._handle(LiveEvent("turn_complete"))
+        await asyncio.sleep(0.01)
+        assert not h.backend.texts
+        await say_line(h, "Open that folder")
+        h.session._handle(LiveEvent("interrupted"))
+        h.session._handle(LiveEvent("turn_complete"))
+        h.clock.advance(8)
+        await h.session.tick()
+        await asyncio.sleep(0.01)
+        assert not h.backend.texts and not h.ev.notices
+        await h.session.stop()
+
+    run(main())
+
+
+def test_speech_without_transcription_asks_for_a_repeat_without_guessing_an_action():
+    async def main():
+        h = make(live_silence_end_s=20)
+        await h.session.start()
+        h.session._handle(LiveEvent("activity", active=True))
+        h.session._handle(LiveEvent("activity", active=False))
+        h.clock.advance(9)
+        await h.session.tick()
+        assert h.ev.notices[-1][0] == "warn" and not h.backend.texts and not h.inp.events
+        assert h.session.running and h.ev.state_names[-1] == "listening"
+        await h.session.stop()
+
+    run(main())
+
+
 def test_speech_and_tools_reset_the_silence_countdown():
     async def main():
         h = make(live_silence_end_s=60)
@@ -746,6 +875,31 @@ def test_tool_cancel_from_the_service_sends_no_result():
     run(main())
 
 
+def test_inflight_replays_run_once_and_stop_reaches_even_calls_with_no_id():
+    async def main():
+        h = make()
+        calls, stopped = [], []
+
+        async def pending(name, args):
+            calls.append(name)
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.append(name)
+
+        h.session.tools.call = pending
+        await h.session.start()
+        for call_id, name in (("id", "look"), ("id", "look"), ("", "find"), ("", "check")):
+            h.backend.push(FakeLiveBackend.tool_call(call_id, name))
+        await until(lambda: "check" in calls)
+        h.session.stop_actions()
+        await until(lambda: len(stopped) == len(calls))
+        assert sorted(stopped) == ["check", "find", "look"]
+        await h.session.stop()
+
+    run(main())
+
+
 def test_a_tool_that_raises_becomes_an_error_result():
     async def main():
         h = make()
@@ -810,6 +964,20 @@ def test_muting_sends_silence_and_ends_the_users_turn():
     run(main())
 
 
+def test_unmuting_before_the_loop_runs_does_not_leak_muted_samples():
+    async def main():
+        h = make()
+        await h.session.start()
+        h.session.set_muted(True)
+        h.mic.feed(b"\x10\x27" * 640)
+        h.session.set_muted(False)
+        await until(lambda: h.backend.audio)
+        assert h.backend.audio == [bytes(1280)]
+        await h.session.stop()
+
+    run(main())
+
+
 def test_the_strong_noise_filter_sends_only_speech_with_a_lead_in():
     async def main():
         h = make(live_noise_filter="strong")
@@ -824,8 +992,8 @@ def test_the_strong_noise_filter_sends_only_speech_with_a_lead_in():
             h.deps.detector.speaking = True
             speech = b"\x10\x27" * 640
             h.mic.feed(speech)
-            await until(lambda: any(a == speech for a in h.backend.audio))
-            assert noise in h.backend.audio, "the lead-in before speech is kept"
+            await until(lambda: len(h.backend.audio) == 2)
+            assert h.backend.audio[-1] == noise + speech, "the onset and lead-in are kept together"
         finally:
             await h.session.stop()
 
@@ -846,6 +1014,9 @@ def test_a_model_quiet_after_a_tool_result_is_reminded_once_to_carry_on():
         await until(lambda: NUDGE_TEXT in h.backend.texts, timeout=2.0)
         await asyncio.sleep(0.2)
         assert h.backend.texts.count(NUDGE_TEXT) == 1, "one reminder per result"
+        h.clock.advance(13)
+        await h.session.tick()
+        assert h.ev.notices[-1][0] == "warn" and h.session.running
         await h.session.stop()
 
     run(main())
@@ -880,6 +1051,85 @@ class _AnnouncedDecider:
 
 def _reminders(h) -> list[str]:
     return [t for t in h.backend.texts if t.startswith("(Vayke: the user's request is not finished yet")]
+
+
+def test_slow_tools_get_one_reminder_even_after_the_stall_deadline():
+    from vayke.brain.live.session import NUDGE_TEXT
+
+    async def main():
+        h = make()
+        judge = _AnnouncedDecider(0.9)
+        h.deps.decider = lambda: judge
+        h.session.nudge_s = 0.04
+
+        async def slow_call(name, args):
+            h.clock.advance(10)
+            return {"ok": True}
+
+        h.session.tools.call = slow_call
+        await h.session.start()
+        await say_line(h, "Find the presentation")
+        await call_tool(h, "look")
+        await h.session.tick()
+        await until(lambda: NUDGE_TEXT in h.backend.texts)
+        h.clock.advance(10)
+        await h.session.tick()
+        await asyncio.sleep(0.05)
+        assert h.backend.texts == [NUDGE_TEXT] and not judge.asked
+        await h.session.stop()
+
+    run(main())
+
+
+@pytest.mark.parametrize("change", ["typed", "spoken", "interrupted", "stop"])
+def test_an_old_tool_result_never_prompts_after_the_user_takes_over(change):
+    from vayke.brain.live.session import NUDGE_TEXT
+
+    async def main():
+        h = make()
+        h.session.nudge_s = 0.08
+        h.deps.decider = lambda: _AnnouncedDecider(0.9)
+        await h.session.start()
+        await say_line(h, "Find the presentation")
+        await call_tool(h, "look")
+        if change == "typed":
+            h.session.send_text("Stop looking")
+        elif change == "spoken":
+            await say_line(h, "Stop looking")
+        elif change == "interrupted":
+            h.backend.push(LiveEvent("interrupted"))
+            h.backend.push(LiveEvent("turn_complete"))
+        else:
+            h.session.stop_actions()
+        await asyncio.sleep(0.15)
+        assert NUDGE_TEXT not in h.backend.texts and not _reminders(h)
+        await h.session.stop()
+
+    run(main())
+
+
+def test_turn_end_judge_waits_for_playback_and_does_not_recheck_after_quiet():
+    async def main():
+        h = make()
+        judge = _AnnouncedDecider(0.9)
+        h.deps.decider = lambda: judge
+        await h.session.start()
+        await say_line(h, "Read the slides and write an email")
+        h.speaker.is_playing = True
+        h.backend.push(LiveEvent("transcript_out", text="Writing the email."))
+        h.backend.push(LiveEvent("turn_complete"))
+        await until(lambda: judge.asked)
+        await asyncio.sleep(0.06)
+        assert not _reminders(h)
+        h.speaker.is_playing = False
+        await until(lambda: _reminders(h))
+        h.clock.advance(10)
+        await h.session.tick()
+        await asyncio.sleep(0.06)
+        assert len(judge.asked) == len(_reminders(h)) == 1
+        await h.session.stop()
+
+    run(main())
 
 
 def test_a_turn_that_only_announces_a_step_gets_a_reminder_to_do_it():

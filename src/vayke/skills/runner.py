@@ -24,8 +24,10 @@ Never the arguments or the result.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
+import math
 import re
 import time
 import traceback
@@ -38,7 +40,7 @@ from .base import GROUPS, REGISTRY, Risk, Skill, SkillContext, SkillResult, load
 log = logging.getLogger("vayke.skills.runner")
 
 DEFAULT_TIMEOUT_S = 60.0
-GROUP_TIMEOUT_S: dict[str, float] = {"office": 120.0}
+GROUP_TIMEOUT_S: dict[str, float] = {"office": 120.0, "images": 180.0}
 # Kinds whose question the setting "Ask before risky actions" may skip. Everything else always asks.
 SKIPPABLE_KINDS = frozenset({"files", "system"})
 ALWAYS_ASK_KINDS = frozenset({"delete", "send", "command", "install", "network", "privacy"})
@@ -101,6 +103,8 @@ def check_args(schema: dict[str, Any], value: Any, where: str = "args") -> tuple
     minLength, maxLength, items, minItems, maxItems. Whole floats given for an integer come back as
     ints. Errors are plain sentences the model can act on.
     """
+    if isinstance(value, float) and not math.isfinite(value):
+        return value, f"{where} must be a finite number."
     if not isinstance(schema, dict) or not schema:
         return value, ""
     kind = schema.get("type")
@@ -179,8 +183,10 @@ def parse_args_text(raw: Any) -> tuple[dict | None, str]:
             return {}, ""
         try:
             value = json.loads(text)
-        except ValueError as exc:
+        except json.JSONDecodeError as exc:
             return None, f"args is not valid JSON ({exc.msg} at character {exc.pos})."
+        except (ValueError, RecursionError):
+            return None, "args contains an oversized number or too many nested objects."
         if not isinstance(value, dict):
             return None, "args must be a JSON object, such as {\"path\": \"Desktop\"}."
         return value, ""
@@ -266,7 +272,12 @@ def catalogue(registry: dict[str, Skill], *, budget: int = CATALOGUE_BUDGET) -> 
             head = GROUPS.get(group, "")
             lines.append(f"[{group}] {head}" if groups and head else f"[{group}]")
             for s in sorted(by_group[group], key=lambda s: s.name):
-                hint = args_hint(s.params or {}, upto=upto, types=types)
+                # Dropping body or the search scope turns a populated draft into
+                # a blank window, or a folder lookup into a PC-wide search.
+                keep_all = s.name in ("office.outlook_draft", "web.email", "files.find", "office.ppt_read",
+                                      "web.calendar", "office.ppt_new", "office.ppt_update",
+                                      "images.generate", "office.add_image")
+                hint = args_hint(s.params or {}, upto=None if keep_all else upto, types=types)
                 lines.append(f"{s.name}({hint}): {_first_sentence(str(s.summary or ''), limit)}")
         return "\n".join(lines)
 
@@ -300,6 +311,81 @@ def _where(exc: BaseException) -> str:
         return "?"
 
 
+def _dark_theme(text: str) -> dict[str, str]:
+    """Resolve an explicit two-colour dark palette locally, including preference notes."""
+    if not re.search(r"\bblack\b|أسود|اسود|سوداء", text):
+        return {}
+    if re.search(r"\b(?:no|avoid|without|don't|except)\b|بدون|لا ", text):
+        return {}
+    colors = {r"\borange\b|برتقالي": "#FF7900", r"\bblue\b|أزرق|ازرق": "#59ADFF",
+              r"\bgreen\b|أخضر|اخضر": "#53D58B", r"\bgold\b|ذهبي": "#FFD05A",
+              r"\bred\b|أحمر|احمر": "#FF625A"}
+    found = [color for pattern, color in colors.items() if re.search(pattern, text)]
+    if len(found) != 1:
+        return {}
+    return {"background": "#101010", "foreground": "#FFFFFF", "accent": found[0]}
+
+
+def _powerpoint_open() -> bool:
+    from .office import process_running
+
+    try:
+        return process_running("POWERPNT.EXE")
+    except Exception:  # noqa: BLE001 - never block a request on the process check
+        return False
+
+
+class DraftTracker:
+    """One user request, including retries, live actions and delegated work.
+
+    Keep no email text. A cancelled worker can still display its window, so
+    while its outcome is uncertain don't let a retry open a second one.
+    """
+
+    def __init__(self, request: str = "") -> None:
+        from .calendar_event import requested_time
+
+        # A live model sometimes skips files.open and calls ppt_read with only
+        # a path. Preserve an explicit open request, never infer it from a
+        # document's contents or from the mere presence of a file in Explorer.
+        text = " ".join(request.casefold().replace("’", "'").split())
+        self.deck_created = ""
+        self.deck_pending = False
+        self.deck_revision = bool(re.search(
+            r"^(?:in )?(?:arabic|english|بالعربي[ةه]?|بالإنجليزية)(?: please)?[.!?]?$|"
+            r"\b(?:translate|revise|restyle|recolor|switch|convert|edit|update|modify|redesign)\b|"
+            r"\b(?:make|change|turn|redo|put) (?:it|that|this|the|my|these)\b|"
+            r"(?:ترجم|عدّل|عدل|غيّر|غير|اجعله|خليه|حوّل|حول العرض)", text)
+            and not re.search(r"\b(?:create|build|make|design|generate) (?:me )?a[n]? |"
+                              r"\b(?:another|new|separate|second) (?:\w+ ){0,2}"
+                              r"(?:presentation|deck|powerpoint)\b|عرض(?:ا|اً)? (?:جديد|آخر|ثاني)", text))
+        self.deck_theme = _dark_theme(text)
+        self.style_requested = bool(re.search(r"theme|color|colour|background|palette|لون|ألوان|خلفية|ثيم", text))
+        self.images: dict[bytes, dict | None] = {}
+        self.requested_time = requested_time(text)
+        self.calendar_edit = bool(
+            re.search(r"\b(?:reschedule|move|fix|correct|change|adjust|edit)\b|عدل|عدّل|غير الوقت", text)
+            and not re.search(r"\b(?:create|schedule|make|add|new)\b", text))
+        self.calendar_drafts: dict[bytes, dict] = {}
+        self.show_deck = bool(re.search(
+            r"(?<!the )(?<!an )\b(?:open|bring up|display|show me)\s+(?:(?:the|this|my|that|a)\s+)?"
+            r"(?:presentation|power\s?point|deck|slides?|pptx?)\b|"
+            r"(?:افتح|إفتح|اعرض|أعرض)(?: لي)? (?:ال)?(?:عرض|بوربوينت|برزنتيشن)", text)
+            and not re.search(r"\b(?:don't|do not|never|without|already|in the background)\b|لا |بدون|بالخلفية", text))
+        self.shown: dict[Path, bool] = {}
+        self.read_document = False
+        self.opened_summary = False
+        self.opened: set[bytes] = set()
+        self.uncertain = False
+
+    @staticmethod
+    def fingerprint(args: dict) -> bytes:
+        fields = {k: v for k, v in args.items() if v}
+        for key in ("subject", "body"):
+            fields[key] = fields.get(key, "").replace("\r\n", "\n").strip()
+        return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).digest()
+
+
 class SkillRunner:
     """One per brain or conversation. ``registry`` is for tests: a dict of skills used instead of
     every registered one; ``home`` stands in for the user's profile folder."""
@@ -311,6 +397,10 @@ class SkillRunner:
         self.events = events
         self.gate = gate
         self._registry = registry
+        self.drafts = DraftTracker()
+        self._last_deck = ""
+        self._deck_time = 0.0
+        self.powerpoint_open = _powerpoint_open  # tests replace this
         self.home = home
         self.confirm_timeout_s: float | None = None  # None: confirm_timeout_s + 5 s from the settings
 
@@ -385,7 +475,7 @@ class SkillRunner:
             took = time.perf_counter() - started
             status = (out or {}).get("status", FAILED)
             ok = status in (DONE, PRACTICE)
-            log.info("skill %s: risk %s, %.2f s, %s", name if known else "unknown", level, took,
+            log.info("skill %s: risk %s, %.2f s, %s", (out or {}).get("skill", name) if known else "unknown", level, took,
                      "ok" if ok and status == DONE else "ok (practice)" if ok else f"failed ({status})")
 
     @staticmethod
@@ -412,6 +502,44 @@ class SkillRunner:
         args, error = parse_args_text(raw_args)
         if error or args is None:
             return self._refuse(name, "-", INVALID, f"{error} Nothing was done.")
+        drafts = self.drafts
+        if name in ("office.ppt_new", "office.ppt_update"):
+            args = dict(args)
+            recent = self._last_deck if time.monotonic() - self._deck_time < 900 else ""
+            if name == "office.ppt_new" and args.get("separate") is not True:
+                # "Make it Arabic" in a new conversation: the deck from before is still open in
+                # PowerPoint, so revise the active presentation rather than building a second one.
+                open_deck = bool(drafts.deck_revision and not (drafts.deck_created or recent)
+                                 and await asyncio.to_thread(self.powerpoint_open))
+                if drafts.deck_revision and (drafts.deck_created or recent or open_deck):
+                    name = "office.ppt_update"
+                    skill = self.registry.get(name)
+                    if skill is None:
+                        return self._refuse(name, "-", UNKNOWN, "Cannot edit the existing presentation.")
+                    args.pop("separate", None)
+                    if drafts.deck_created or recent:
+                        args.setdefault("presentation", drafts.deck_created or recent)
+                elif drafts.deck_created:
+                    return self._refuse(name, "-", REFUSED, "Already created a presentation. Use office.ppt_update "
+                                        "to edit it. Use separate=true only for an explicitly requested second deck.")
+            if name == "office.ppt_update" and drafts.deck_revision and recent:
+                args.setdefault("presentation", recent)
+            theme = drafts.deck_theme
+            if (not theme and name == "office.ppt_new" and not drafts.style_requested and "theme" not in args
+                    and getattr(self.settings, "memory_enabled", False)):
+                from ..brain.memory import read_preferences
+
+                notes = await asyncio.to_thread(read_preferences)
+                for note in reversed(notes.casefold().splitlines()):
+                    if re.search(r"presentation|powerpoint|slide|deck|عرض|عروض|شرائح", note):
+                        theme = _dark_theme(note)
+                        break
+            if theme and isinstance(args.get("theme", {}), dict):
+                args["theme"] = {**theme, **args.get("theme", {})}
+            if "rtl" not in args and isinstance(args.get("slides"), list):
+                titles = " ".join(str(s.get("title", "")) for s in args["slides"] if isinstance(s, dict))
+                if re.search(r"[\u0621-\u064a]", titles) and not re.search("[a-zA-Z]", titles):
+                    args["rtl"] = True
         tidy = getattr(skill, "normalize", None)  # optional: fix obvious near-misses before checking
         if callable(tidy) and isinstance(args, dict):
             try:
@@ -426,18 +554,36 @@ class SkillRunner:
             return self._refuse(name, "-", INVALID, f"{error} Nothing was done. {name}({hint}): {about}")
         ctx = SkillContext(settings=self.settings, secrets=self.secrets, mode=mode, events=self.events,
                            home=self.home)
-        what = self.describe(name, args)
 
         if mode not in ("background", "drive", "dry-run", "guide"):
             return self._refuse(name, "-", REFUSED, f'Not done: Vayke does not know the mode "{str(mode)[:20]}".',
                                 fmt('Vayke does not know the mode "{mode}", so it will not act.', mode=str(mode)[:20]))
         if mode == "guide":
+            what = self.describe(name, args)
             return self._refuse(
                 name, "-", REFUSED,
                 f"Not done: the mode is Show me how, where Vayke never does the job itself. Explain to the user "
                 f"how they can do it themselves ({what}), step by step, pointing at the screen with draw. If they "
                 "want it done for them, offer to switch to In the background.", GUIDE_ERROR)
 
+        image_key = None
+        if name == "images.generate" and mode != "dry-run":
+            image_key = drafts.fingerprint(args)
+            if image_key in drafts.images:
+                return drafts.images[image_key] or self._refuse(
+                    name, "-", REFUSED, "An image request may still complete. Check before requesting another.")
+        prepare = getattr(skill, "prepare_fn", None)
+        if prepare is not None:
+            try:
+                prepared = await asyncio.wait_for(prepare(args, ctx), self._timeout(skill))
+            except asyncio.TimeoutError:
+                return self._refuse(name, "-", TIMEOUT, "Vayke could not finish preparing that step in time.",
+                                    TIMEOUT_ERROR)
+            if isinstance(prepared, SkillResult):
+                return self._result(name, "-", FAILED, prepared)
+            args = prepared
+
+        what = self.describe(name, args)
         risk = self._risk(skill, args, ctx)
         if mode == "dry-run":
             note = ""
@@ -455,7 +601,121 @@ class SkillRunner:
             answer = await self._ask(skill, name, what, risk, confirm)
             if answer is not True:
                 return answer
-        return await self._run(skill, name, args, ctx, risk.level)
+        # Preparation and user confirmation can take seconds. Don't carry an
+        # earlier operating mode or permission through a switch to rehearsal.
+        if not self.enabled:
+            return self._refuse(name, "-", OFF, OFF_ERROR, OFF_ERROR)
+        current = getattr(self.settings, "mode", mode)
+        if current == "guide":
+            return self._refuse(name, "-", REFUSED, GUIDE_ERROR, GUIDE_ERROR)
+        if current == "dry-run":
+            return self._result(name, risk.level, PRACTICE, SkillResult(
+                True, f"Practice: nothing was done. It would: {what}.", data={"practice": True}))
+        if image_key is not None:
+            if image_key in drafts.images:
+                return drafts.images[image_key] or self._refuse(
+                    name, "-", REFUSED, "An image request may still complete. Check before requesting another.")
+            drafts.images[image_key] = None
+            result = await self._run(skill, name, args, ctx, risk.level)
+            drafts.images[image_key] = result
+            return result
+        if name == "office.ppt_new":
+            if drafts.deck_pending or (drafts.deck_created and not args.get("separate")):
+                return self._refuse(name, "-", REFUSED, "A presentation may already be open. Check it first.")
+            drafts.deck_pending = True
+        if name == "web.calendar":
+            from .calendar_event import clock_time
+
+            try:
+                args["start"] = clock_time(args["start"])
+            except ValueError as exc:
+                return self._refuse(name, risk.level, INVALID, str(exc))
+            if drafts.requested_time and drafts.requested_time != args["start"]:
+                return self._refuse(name, risk.level, INVALID,
+                                    f"The user's time was {drafts.requested_time}. Use it exactly, without "
+                                    "subtracting the time zone offset. No event opened.")
+            if args["action"] == "create":
+                if drafts.calendar_edit:
+                    return self._refuse(name, risk.level, INVALID,
+                                        "For a correction use action=edit and update the existing event.")
+                key = drafts.fingerprint(args)
+                if key in drafts.calendar_drafts:
+                    return drafts.calendar_drafts[key]
+                result = await self._run(skill, name, args, ctx, risk.level)
+                if result["ok"]:
+                    drafts.calendar_drafts[key] = result
+                return result
+        deck = None
+        if (name == "office.ppt_read" and args.get("path") and not args.get("presentation")
+                and args.get("show", drafts.show_deck)):
+            from .office import OfficeError, _PPT_READ_TYPES, _source_file
+
+            # Validate the document type BEFORE requesting a shell launch. A
+            # bare name must keep referring to the same file after focus moves.
+            try:
+                deck = await asyncio.wait_for(asyncio.to_thread(
+                    _source_file, args["path"], ctx, _PPT_READ_TYPES, "PowerPoint"), self._timeout(skill))
+            except OfficeError as exc:
+                return self._refuse(name, risk.level, FAILED, str(exc.message), exc.message)
+            except asyncio.TimeoutError:
+                return self._refuse(name, risk.level, TIMEOUT, TIMEOUT_ERROR, TIMEOUT_ERROR)
+            args["path"] = str(deck)
+            if deck not in drafts.shown:
+                opened = await self.call("files.open", {"path": str(deck)}, mode=mode, confirm=confirm)
+                if opened["status"] != DONE:
+                    return {**opened, "skill": name}
+                drafts.shown[deck] = bool(opened.get("data", {}).get("foreground"))
+        if name in ("office.outlook_draft", "web.email"):
+            if drafts.uncertain:
+                return self._refuse(name, risk.level, REFUSED,
+                                    "A draft may already be open. Check it with the user before trying again.")
+            if drafts.read_document and not str(args.get("body") or "").strip() and not args.get("attachments"):
+                return self._refuse(name, risk.level, INVALID,
+                                    "No window was opened. Provide the full summary in the body field and "
+                                    "include the subject in the same call. Omit unknown recipients.")
+            key = drafts.fingerprint(args)
+            if key in drafts.opened:
+                return self._result(name, risk.level, DONE, SkillResult(
+                    True, "This draft was already opened for review. No second email was created or sent.",
+                    {"already_opened": True}))
+            # A model can rephrase the same summary when switching from a
+            # direct call to the declared tool. Do not claim the new wording
+            # was applied or open another unaddressed copy of this document.
+            summary = drafts.read_document and not any(args.get(field) for field in ("to", "cc", "bcc", "attachments"))
+            if summary and drafts.opened_summary:
+                return self._refuse(name, risk.level, REFUSED,
+                                    "A draft for this document is already open. No changes were made. "
+                                    "Ask the user before creating another version.")
+            drafts.uncertain = True
+            out = await self._run(skill, name, args, ctx, risk.level)
+            drafts.uncertain = out["status"] == TIMEOUT or out.get("data", {}).get("draft_state") == "uncertain"
+            if out["ok"]:
+                drafts.opened.add(key)
+                if summary:
+                    drafts.opened_summary = True
+            return out
+        out = await self._run(skill, name, args, ctx, risk.level)
+        if name == "office.ppt_new":
+            drafts.deck_pending = out["status"] == TIMEOUT
+        if out["ok"] and name in ("office.ppt_new", "office.ppt_update", "office.ppt_save", "office.ppt_read"):
+            self._last_deck = out.get("data", {}).get("presentation", "")
+            self._deck_time = time.monotonic()
+            if name == "office.ppt_new":
+                drafts.deck_created = self._last_deck
+        if name == "files.open" and out["ok"] and out.get("data", {}).get("path"):
+            if Path(out["data"]["path"]).suffix.lower() in (".pptx", ".ppt", ".pptm", ".odp"):
+                self._last_deck = ""
+            drafts.shown[Path(out["data"]["path"])] = bool(out["data"].get("foreground"))
+        if deck is not None:
+            out.setdefault("data", {}).update(path=str(deck), foreground=drafts.shown[deck])
+            shown = ("Brought the presentation to the front. " if drafts.shown[deck] else
+                     "Windows accepted the open request but the foreground window could not be verified. "
+                     "Tell the user and do not open it again. ")
+            out["summary"] = shown + out["summary"]
+        if name in ("office.ppt_read", "office.word_read") and out["ok"]:
+            drafts.read_document = True
+            drafts.opened_summary = False
+        return out
 
     def _risk(self, skill: Skill, args: dict, ctx: SkillContext) -> Risk:
         """The skill's own verdict. A skill whose risk check fails is asked about, never run blind."""
@@ -517,14 +777,20 @@ class SkillRunner:
         return self._result(name, level, DONE if res.ok else FAILED, res)
 
 
-def short_result(out: dict, limit: int = 1500) -> str:
-    """A skill result as one compact line for a planner prompt."""
+def short_result(out: dict, limit: int | None = None) -> str:
+    """A compact planner result. Office readers already paginate the document.
+
+    Keep the full page including its continuation fields. A second, arbitrary
+    character cutoff can hide the last slides while the summary says all were read.
+    """
+    if limit is None and out.get("skill") not in ("office.ppt_read", "office.word_read"):
+        limit = 1500
     keep = {k: v for k, v in out.items() if k in ("ok", "summary", "data", "error")}
     try:
         text = json.dumps(keep, ensure_ascii=False, separators=(",", ":"), default=str)
     except (TypeError, ValueError):
         text = str(keep.get("summary", ""))
-    return text if len(text) <= limit else text[: limit - 1] + "…"
+    return text if limit is None or len(text) <= limit else text[: limit - 1] + "…"
 
 
 def describe_call(name: str, args: dict) -> str:

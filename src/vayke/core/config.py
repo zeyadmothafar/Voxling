@@ -130,6 +130,8 @@ class Settings:
 
     # history
     history_enabled: bool = True
+    memory_enabled: bool = True
+    memory_cloud: bool = True  # the model in use may read the preferences and history index
     keep_screenshots: bool = False  # run logs never store frames unless this is on
 
     def vendor(self) -> str:

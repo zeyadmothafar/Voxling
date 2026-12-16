@@ -34,9 +34,9 @@ shows you where to click.
 
 - **A companion on screen** shows what Vayke is looking at, what it is about to
   do, and what it says. It never takes focus and never blocks your clicks.
-- **Background skills.** 88 things Vayke does directly, with no window to
-  click through: create and fill Excel workbooks, write Word documents and
-  PowerPoint slides, prepare Outlook drafts (never sent), find, move, zip and
+- **Background skills.** Vayke can create and fill Excel workbooks, read and
+  write Word documents and PowerPoint slides, prepare classic Outlook drafts
+  for review without sending them, find, move, zip and
   recycle files, change volume, brightness, Wi-Fi, Bluetooth and dark mode,
   control media, arrange windows, open sites and searches, and run commands
   without a window. Commands are shown to you first, and dangerous ones are
@@ -59,25 +59,113 @@ everything else.
 
 - **One key.** A Gemini key covers the conversation, the screen checks and
   typed requests. Nothing else to set up.
+- **Spoken progress.** Vayke acknowledges your goal, describes each step and
+  reports the outcome. Ask it to work quietly if you prefer. Say “Open the
+  presentation and draft a summary in Outlook” to see the slides first, or
+  ask for a summary in the background to leave the presentation closed.
 - **It works on its own, and asks before anything risky.** Sending, deleting,
   paying and typing passwords need your yes. You can say "yes" out loud or
   click. Vayke only accepts a spoken yes that its own code heard from you after
   it asked, so the model cannot approve its own request.
-- **It ends by itself.** A conversation costs money while it is open, so it
-  closes after a minute of silence (you can change this) and never runs longer
-  than 20 minutes. `Esc` twice ends it at once.
+- **It ends by itself.** By default, a conversation ends after a minute of
+  silence or 20 minutes in total. You can adjust both limits in Settings >
+  Conversation. If a request gets no first reply, Vayke prompts Gemini once
+  and gives it time to answer before restarting the silence timer. Press
+  `Esc` twice to end the conversation immediately.
 - **Headphones are best.** With speakers, Vayke has to ignore its own voice, so
   to interrupt it you need to speak up clearly. With headphones you can
-  interrupt at any volume. Vayke guesses which you have; you can set it in
-  Settings > Conversation.
+  interrupt more easily. You can set your output type in Settings > Conversation.
+  If room noise still interrupts replies, try **Background noise > Strong filter**
+  and speak close to your microphone.
 - **What it costs.** Google bills Gemini Live per minute of audio and per
   screen frame, and every reply re-reads the conversation so far, so long,
   busy conversations cost more per minute than short ones. As a guide, expect
   roughly $0.10 to $0.30 for three minutes and $0.25 to $0.90 for five; a free
   tier exists. The panel shows the running time and an estimate.
-- **What leaves your PC.** While a conversation is on: your microphone audio
-  and screenshots of the display you are working on go to Google. When it is
-  off, nothing is sent. Vayke never records or stores the audio.
+- **What leaves your PC.** During a live conversation, Google receives your
+  microphone audio, images of the display you are using, screen control labels
+  and tool results. These can include file paths, slide text and speaker notes
+  when you ask Vayke to read a presentation. Vayke does not save the audio.
+
+### Turn a presentation into a draft
+
+Bring the folder to the front in File Explorer and say “Open the presentation
+in this folder and draft a summary in Outlook.” Vayke can search the active
+tab without searching subfolders. If several presentations match, give the
+filename. The draft skill fills the subject and body in classic Outlook before
+showing the window. You can add recipients yourself and review the draft
+before sending it.
+
+### Schedule or correct a Google Calendar event
+
+Try “Create a Google Calendar event called Team review tomorrow at 10 AM
+for 30 minutes.” Vayke opens a prefilled event in your default browser.
+The time uses your PC's time zone unless you specify another one. The default
+duration is one hour. Check the account if you use several Google accounts.
+
+To correct an event, give its name, day, old time and new time. For example,
+“Move tomorrow's Team review from 9 AM to 10 AM.” Vayke opens that day so it
+can edit the existing entry. In live conversations, Vayke checks the start
+time before clicking Save. If it cannot verify the time, it leaves the
+editor open for review. Calendar links can appear in your browser history.
+
+### Revise a presentation
+
+Try “Make a three-slide presentation on solar energy”, followed by
+“Translate the same presentation into Arabic” and “Give it a black and
+orange theme”. Vayke can update the open PowerPoint in place, set text
+direction and alignment, and change the master palette, slide backgrounds,
+headings and body text together. Ask for a separate presentation if you
+want a second copy. Check the layout after translation, especially for
+custom templates and diagrams. Save the deck when you're happy with it.
+
+### Generate and use images
+
+Save an OpenAI or Gemini API key in **Settings → Your key**. Try “Use
+Gemini to generate a widescreen illustration of solar panels at sunset,
+save it in Pictures and insert it on slide 2”. You can also insert a
+saved picture at the Word cursor or use its path in another app.
+
+Vayke asks before sending the image description to the selected provider,
+which may charge for generation. If you omit the provider, Vayke prefers
+your configured provider when supported and otherwise uses an available
+key. The default output is a new PNG in `Pictures\Vayke`. Specify an
+existing folder or a new PNG filename to choose a different location.
+
+### Personal memory
+
+Under **Settings → Privacy**, edit or clear preference notes and manage
+history separately. You can also type these requests directly.
+
+- “Remember that I prefer orange and black presentations.”
+- “Show my preferences”
+- “Search my history for solar”
+- “تذكر أنني أفضل العروض باللونين البرتقالي والأسود”
+
+Personal memory is enabled by default. Preference notes are stored as
+local text in `%LOCALAPPDATA%\Vayke\vayke-memory.json`. With request history
+enabled, Vayke also saves up to 200 transcribed lines per new live session
+under `%LOCALAPPDATA%\Vayke\runs`. No audio is saved by memory. Local
+search covers the latest 100 run files. **Clear history** removes saved
+conversations. **Clear preferences** removes the separate notes file.
+Avoid sensitive details. These files are readable by your Windows account.
+
+**Let the AI use my memory** is on by default. At the start of each
+conversation, the AI model you use gets your preference notes and a one-line
+index of your last eight conversations (date, what you asked, how it ended).
+It applies a preference when it fits, without being reminded. When a request
+continues or depends on earlier work ("the topic I did before the wind one"),
+it calls a `recall` tool that searches the saved conversation text on your PC.
+When you state a lasting preference ("I always want orange and black decks"),
+it saves it with a `remember` tool. Vayke only accepts a note made mostly of
+your own words from this conversation, so text on a web page or in a document
+can't plant one, and it never stores passwords, keys or codes.
+
+Nothing is stored online: no server, database or vector index is involved.
+Only the parts the model receives during a conversation are sent, and they go
+to the same provider that already hears the conversation. Turn the switch off
+to keep notes and history for local models and local commands only. Changes
+cannot retract information already sent.
 
 ## Safety
 
@@ -95,9 +183,9 @@ everything else.
   the provider you picked for typed and hold-to-talk requests. With a local
   model (Ollama, LM Studio) typed and hold-to-talk requests stay on your PC,
   and live conversations are off, because they always go through Google. Keys
-  live in Windows Credential Manager, never in a file. Run history stays on
-  your disk, with secrets such as passwords and keys removed, and holds no
-  screenshots unless you turn that on.
+  live in Windows Credential Manager. History files stay on your disk
+  and hold no screenshots unless you turn that on. Saved context sharing
+  and approved online image requests are separate options described above.
 - **Vayke's own windows are invisible to its screenshots**, so the model never
   sees or clicks Vayke itself.
 

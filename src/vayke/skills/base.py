@@ -43,6 +43,7 @@ log = logging.getLogger("vayke.skills")
 GROUPS: dict[str, str] = {  # group -> what it covers (for the model)
     "files": "Files and folders: create, read, write, copy, move, rename, delete to the Recycle Bin, search, zip.",
     "office": "Excel, Word, PowerPoint and Outlook through the apps themselves: workbooks, documents, slides, draft emails.",
+    "images": "Generate an image with a configured provider and save it on this PC.",
     "system": "Windows settings and status: volume, brightness, dark mode, Wi-Fi, Bluetooth, power, notifications, "
               "battery, storage, network, opening Settings pages.",
     "apps": "Apps and windows: open, close, switch to, arrange, minimise, list running apps.",
@@ -83,6 +84,10 @@ class SkillResult:
         return out
 
 
+class AmbiguousFileName(ValueError):
+    """More than one file in the active Explorer folder matches a bare name."""
+
+
 @dataclass
 class SkillContext:
     settings: Any
@@ -91,6 +96,7 @@ class SkillContext:
     events: Any = None  # BrainEvents-like (notice, say); optional
     home: Path | None = None  # tests: a temporary folder standing in for the user's profile
     extra_folders: list[Path] = field(default_factory=list)  # tests: stand-ins for folders open in Explorer
+    active_folder: Path | None = None  # tests: the active Explorer tab's folder
 
     def known_folder(self, name: str) -> Path:
         """Desktop, Documents, ...: where Windows really keeps it (OneDrive can move them)."""
@@ -102,13 +108,26 @@ class SkillContext:
         return Path(os.environ.get("USERPROFILE") or Path.home()) / name
 
     def find_existing(self, raw: str) -> Path:
-        """``resolve_path``, and when that file does not exist and only a bare name was given
-        ("report.pptx", or "report" without its extension), the one file of that name directly in
-        Desktop, Documents, Downloads or a folder open in File Explorer. Returns the resolved path
-        either way (callers check ``exists()``)."""
-        path = self.resolve_path(raw)
+        """Resolve a path or look up a bare name, with or without its extension.
+
+        Prefer a unique match in the foreground Explorer folder. The usual Documents path,
+        other known folders and other open folders provide the fallback.
+        """
         text = (raw or "").strip().strip("\"'")
-        if path.exists() or not text or any(sep in text for sep in ("\\", "/", ":")) or text.startswith("~"):
+        path = self.resolve_path(raw)
+        if any(sep in text for sep in ("\\", "/", ":")) or text.startswith("~"):
+            return path
+        known = text.lower() in ("desktop", "documents", "downloads", "pictures", "music", "videos")
+        active = None if known else self.current_folder()
+        if active is not None:
+            exact, by_stem = self._match_file_name([active], text)
+            if len(exact) == 1:
+                return exact[0]
+            if not exact and len(by_stem) == 1:
+                return by_stem[0]
+            if exact or by_stem:
+                raise AmbiguousFileName(text)
+        if path.exists():
             return path
         folders: list[Path] = []
         for name in ("Desktop", "Documents", "Downloads"):
@@ -119,7 +138,16 @@ class SkillContext:
         try:
             folders.extend(self.open_folders())
         except Exception:  # noqa: BLE001 - Explorer not answering must not break a skill
-            log.debug("reading File Explorer's folders failed", exc_info=True)
+            log.debug("reading File Explorer's folders failed")
+        exact, by_stem = self._match_file_name(folders, text)
+        if len(exact) == 1:
+            return exact[0]
+        if not exact and len(by_stem) == 1:
+            return by_stem[0]
+        return path
+
+    @staticmethod
+    def _match_file_name(folders: list[Path], text: str) -> tuple[list[Path], list[Path]]:
         want = text.lower()
         exact: list[Path] = []
         by_stem: list[Path] = []
@@ -133,15 +161,19 @@ class SkillContext:
                 for entry in base.iterdir():
                     if entry.name.lower() == want:
                         exact.append(entry.resolve())
-                    elif entry.is_file() and entry.stem.lower() == want:
+                    elif entry.stem.lower() == want and entry.is_file():
                         by_stem.append(entry.resolve())
             except OSError:
                 continue
-        if len(exact) == 1:
-            return exact[0]
-        if not exact and len(by_stem) == 1:
-            return by_stem[0]
-        return path
+        return exact, by_stem
+
+    def current_folder(self) -> Path | None:
+        """The filesystem folder active in foreground Explorer, if there is one."""
+        if self.home is not None:
+            return self.active_folder
+        from ..win.desktop_view import active_explorer_folder
+
+        return active_explorer_folder()
 
     def open_folders(self) -> list[Path]:
         """Folders open in File Explorer (none in tests, where ``home`` stands in for the profile)."""
@@ -196,6 +228,7 @@ class FunctionSkill:
     do: Callable[[dict[str, Any], SkillContext], Awaitable[SkillResult]]
     describe_fn: Callable[[dict[str, Any]], str] | None = None
     risk_fn: Callable[[dict[str, Any], SkillContext], Risk] | None = None
+    prepare_fn: Callable[[dict[str, Any], SkillContext], Awaitable[dict[str, Any] | SkillResult]] | None = None
 
     @property
     def group(self) -> str:
