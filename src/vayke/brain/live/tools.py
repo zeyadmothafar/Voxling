@@ -373,6 +373,12 @@ _ING_FOLDED = {k.casefold(): v for k, v in _ING.items()}
 _CLICK_KINDS = frozenset({"right", "double", "middle", "triple"})
 
 
+def _safe_name(name: Any) -> str:
+    """A tool name the model made up, safe for the log: letters, digits and . _ : - only, short."""
+    text = "".join(ch for ch in str(name)[:40] if ch.isalnum() or ch in "._:-")
+    return text or "?"
+
+
 def _skill_step(name: str, raw_args: Any) -> str:
     """The skill's own sentence for this call, for the line above the orb ("" when unknown)."""
     try:
@@ -674,7 +680,18 @@ class LiveTools:
             SKILL_TOOL: self.skill,
         }.get(name)
         if handler is None:
-            return {"error": f'There is no tool called "{str(name)[:40]}".'}
+            # Gemini sometimes calls a background skill by its own name ("files.open",
+            # "default_api:office_ppt_read") instead of through the skill tool: run it anyway.
+            skill_name = self._skill_named(name)
+            if skill_name and isinstance(args, dict):
+                log.info("live: the model called skill %s directly; running it through the skill tool", skill_name)
+                inner = args.get("args") if set(args) <= {"args"} and "args" in args else args
+                return await self.skill({"name": skill_name, "args": inner})
+            log.info("live: the model called a tool that does not exist (%s)", _safe_name(name))
+            return {"error": (f'There is no tool called "{str(name)[:40]}". Background skills are called through '
+                              f'the "{SKILL_TOOL}" tool, for example {SKILL_TOOL}(name="files.open", '
+                              'args={"path": "..."}). The other tools are: act, look, find, check, say, draw, '
+                              'confirm, task, mode.')}
         if not isinstance(args, dict):
             return {"error": "The arguments must be an object."}
         out: dict | None = None
@@ -1210,6 +1227,25 @@ class LiveTools:
         except Exception as exc:
             log.warning("the skill catalogue could not be built: %s", type(exc).__name__)
             return ""
+
+    def _skill_named(self, name: Any) -> str:
+        """The skill a stray tool name means ("files.open", "files_open", "default_api:files.open"), or ""."""
+        if not isinstance(name, str):
+            return ""
+        raw = name.strip().split(":")[-1].split("/")[-1]
+        if raw.startswith("default_api."):
+            raw = raw[len("default_api."):]
+        try:
+            names = set(self.skills.names())
+        except Exception:
+            return ""
+        if raw in names:
+            return raw
+        if "." not in raw and "_" in raw:
+            head, _, tail = raw.partition("_")
+            if f"{head}.{tail}" in names:
+                return f"{head}.{tail}"
+        return ""
 
     async def skill(self, args: dict) -> dict:
         """One background skill call. A call whose skill wants the user's yes is parked like a risky

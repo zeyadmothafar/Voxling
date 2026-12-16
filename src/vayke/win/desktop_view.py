@@ -23,6 +23,7 @@ from __future__ import annotations
 import ctypes
 import logging
 import sys
+from pathlib import Path
 import threading
 import time
 from dataclasses import dataclass
@@ -340,6 +341,43 @@ def _on_sta_thread(job: Callable[[], Any], timeout_s: float) -> Any:
     if "error" in box:
         raise box.pop("error")
     return box.get("result")
+
+
+def explorer_folders(timeout_s: float = 3.0) -> list[Path]:
+    """The folders open in File Explorer windows right now (real folders on disk only), so a file
+    the user can see in one ("the presentation in this folder") can be found by its name.
+    Empty when Explorer does not answer in time. Reads only; changes nothing."""
+    if sys.platform != "win32":
+        return []
+
+    def job() -> list[str]:
+        import comtypes.client
+
+        shell = comtypes.client.CreateObject("Shell.Application", dynamic=True)
+        windows = shell.Windows()
+        found: list[str] = []
+        for i in range(int(windows.Count)):
+            try:
+                path = str(windows.Item(i).Document.Folder.Self.Path or "")
+            except Exception:  # noqa: BLE001 - an Internet Explorer window, a closing window
+                continue
+            if path and path not in found:
+                found.append(path)
+        return found
+
+    try:
+        paths = _on_sta_thread(job, timeout_s) or []
+    except DesktopViewError:
+        return []
+    out: list[Path] = []
+    for raw in paths:
+        try:
+            folder = Path(raw)
+            if folder.is_dir():
+                out.append(folder)
+        except (OSError, ValueError):
+            continue
+    return out
 
 
 def _folder_view() -> tuple[Any, Any]:

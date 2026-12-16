@@ -1107,6 +1107,27 @@ def test_a_safe_skill_runs_at_once_with_args_as_text_or_object():
     run(main())
 
 
+def test_a_skill_called_by_its_own_name_still_runs_and_a_made_up_tool_is_explained():
+    """Gemini sometimes calls "files.echo" (or "files_echo") as if it were a tool of its own."""
+    async def main():
+        calls, h = skilled()
+        h = await h
+        for call_id, name, args in (("d1", "files.echo", {"text": "hi"}),
+                                    ("d2", "default_api:files_echo", {"args": '{"text": "abc"}'})):
+            h.backend.push(LiveEvent("tool_call", call_id=call_id, name=name, args=args))
+            await until(lambda: h.backend.result(call_id) is not None)
+            out = h.backend.result(call_id)
+            assert out["ok"] is True and out["skill"] == "files.echo"
+        assert calls.ran == [{"text": "hi"}, {"text": "abc"}]
+        h.backend.push(LiveEvent("tool_call", call_id="d3", name="open_presentation", args={}))
+        await until(lambda: h.backend.result("d3") is not None)
+        err = h.backend.result("d3")["error"]
+        assert 'There is no tool called "open_presentation"' in err and 'name="files.open"' in err
+        await h.session.stop()
+
+    run(main())
+
+
 async def raise_remove(h, call_id="s1"):
     out = await call_skill(h, call_id, name="files.remove", args='{"path": "Desktop\\\\old.txt"}')
     nc = out["needs_confirmation"]

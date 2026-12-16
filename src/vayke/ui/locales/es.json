@@ -206,6 +206,7 @@
   "Conversations go through Google, so Vayke does not start one while an AI on this PC is selected.": "Las conversaciones pasan por Google, así que Vayke no inicia una mientras uses un servicio que funciona en tu PC.",
   "Could not check for a microphone.": "No se pudo comprobar si hay micrófono.",
   "Could not find \"{path}\".": "No se encontró “{path}”.",
+  "Could not find \"{path}\". Search for it with files.find.": "No se encontró \"{path}\". Búscalo con files.find.",
   "Could not find a free name next to \"{path}\".": "No se encontró un nombre libre junto a “{path}”.",
   "Could not find an app called \"{name}\".": "No se encontró ninguna aplicación llamada “{name}”.",
   "Could not find anything called \"{name}\" to open.": "No se encontró nada llamado “{name}” para abrir.",
