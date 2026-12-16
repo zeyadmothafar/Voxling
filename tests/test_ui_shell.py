@@ -2433,3 +2433,21 @@ def test_the_glass_tooltip_never_takes_the_mouse(app):
     assert tip.windowFlags() & Qt.WindowType.WindowTransparentForInput
     assert tip.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
     tip.deleteLater()
+
+
+def test_quitting_is_never_cancelled_by_an_open_window(app, ctx, keep):
+    """Qt cancels a quit when a window refuses to close; glass windows refuse at first to play their
+    leaving motion. While quitting they must close at once (the orb stayed after Quit)."""
+    ctx.settings.motion = "on"
+    win = SettingsWindow(ctx)
+    keep(win)
+    win.present()
+    assert win.isVisible()
+    assert not win.close() or not win.isVisible() or win._leaving, "normally it plays the leaving motion"
+    win._leaving = False
+    win.present()
+    try:
+        SG.set_quitting()
+        assert win.close() is True and not win.isVisible(), "while quitting it closes at once"
+    finally:
+        SG._quitting = False

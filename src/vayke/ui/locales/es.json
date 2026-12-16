@@ -203,6 +203,7 @@
   "Google closed the conversation before it started.": "Google cerró la conversación antes de que empezara.",
   "Google closed the conversation unexpectedly.": "Google cerró la conversación de forma inesperada.",
   "Google could not continue the conversation because it is already open elsewhere.": "Google no pudo continuar la conversación porque ya está abierta en otro lugar.",
+  "Google could not continue the conversation.": "Google no pudo continuar la conversación.",
   "Google did not accept the Gemini key.": "Google no aceptó la clave de Gemini.",
   "Google did not accept the conversation settings.": "Google no aceptó los ajustes de la conversación.",
   "Google did not accept the voice or language setting.": "Google no aceptó la voz o el idioma elegidos.",
