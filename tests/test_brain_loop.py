@@ -865,3 +865,255 @@ def test_an_instant_do_line_runs_without_a_model():
     calls, (brain, *_, ev, planner, _) = skilled([["done"]])
     out = run(brain.run("echo", "background", lines=['do files.echo {"text": "now"}']))
     assert out.state == "done" and calls.ran == [{"text": "now"}] and planner.calls == 0
+
+
+# --------------------------------------------------------------------------- second audit: the task loop
+
+
+class CutProvider(ScriptProvider):
+    """Plays its lines with no newline after the last one, then reports ``reason`` as the stop reason."""
+
+    def __init__(self, turns, reason):
+        super().__init__(turns)
+        self.reason = reason
+        self.last_stop_reason = ""
+
+    async def stream(self, messages, *, max_tokens=1200, effort="low"):
+        self.last_stop_reason = ""
+        i = min(self.calls, len(self.turns) - 1)
+        self.calls += 1
+        self.messages.append(messages)
+        yield "\n".join(self.turns[i])
+        self.last_stop_reason = self.reason
+
+
+@pytest.mark.parametrize("reason,runs", [("end", True), ("", False), ("filter", False), ("length", False),
+                                         ("error", False)])
+def test_the_last_unfinished_line_runs_only_when_the_reply_really_ended(reason, runs):
+    brain, cap, shell, els, inp, ev, planner, _ = make([['done "x"']])
+    cut = CutProvider([['type #2 "Jev"', "click #1"], ['done "ok"']], reason)
+    brain.d.make_provider = lambda spec: cut
+    run(brain.run("search for Jev", "background"))
+    assert ((1, "invoke", "") in els.acts) is runs, els.acts
+    assert els.acts[0] == (2, "set_value", "Jev")  # a finished line always runs
+
+
+def test_a_switch_to_practice_mid_task_is_not_checked_against_the_screen():
+    brain, cap, shell, els, inp, ev, planner, checker = make(
+        [["click 100 100"], ["click 100 100", 'done "Planned"']], verify="no: nothing changed",
+        mode_settings={"drive_allowed": True, "mode": "drive"})
+
+    def switch(n):
+        if n == 2:
+            brain.d.settings.mode = "dry-run"  # the user picks Practice while the second reply arrives
+
+    planner.on_turn = switch
+    out = run(brain.run("click it", "drive"))
+    assert out.state == "done" and out.summary == "Planned"
+    assert checker.calls == 0, "a rehearsal was checked against the screen with the old mode"
+    assert sum(1 for e in inp.events if e.kind == "mouse_down") == 1  # the second click was only rehearsed
+    assert ev.tasks[-1]["mode"] == "dry-run"
+
+
+def test_a_switch_from_the_mouse_to_the_background_applies_from_the_next_turn():
+    brain, cap, shell, els, inp, ev, planner, _ = make(
+        [["click 100 100"], ["press ctrl+t"], ['done "ok"']], approve=False,
+        mode_settings={"drive_allowed": True, "mode": "drive"})
+
+    def switch(n):
+        if n == 1:
+            brain.d.settings.mode = "background"
+
+    planner.on_turn = switch
+    run(brain.run("open a tab", "drive"))
+    assert not any(e.kind == "key_down" for e in inp.events), "the key was pressed after the switch"
+    assert [c["kind"] for c in ev.confirms] == ["drive"]  # it asked for the keyboard, as Background does
+    assert "Mode: Background" in planner.messages[1][0].text
+
+
+def test_a_switch_to_more_waits_for_the_next_task():
+    brain, cap, shell, els, inp, ev, planner, _ = make(
+        [['click #1', 'done "x"'], ['done "x"']], mode_settings={"drive_allowed": True, "mode": "dry-run"})
+    planner.on_turn = lambda n: setattr(brain.d.settings, "mode", "drive")
+    run(brain.run("search", "dry-run"))
+    assert inp.events == [] and els.acts == []
+
+
+class Endless(ScriptProvider):
+    """A reply that never finishes: an empty piece now and then, until the task is stopped."""
+
+    def __init__(self):
+        super().__init__([[]])
+        self.started = asyncio.Event()
+
+    async def stream(self, messages, *, max_tokens=1200, effort="low"):
+        self.calls += 1
+        self.started.set()
+        while True:
+            await asyncio.sleep(0.01)
+            yield ""
+
+
+def test_stop_reaches_every_run_even_when_two_overlap():
+    async def main():
+        brain, *_rest = make([['done "x"']])
+        a, b = Endless(), Endless()
+        providers = iter([a, b])
+        brain.d.make_provider = lambda spec: next(providers)
+        first = asyncio.ensure_future(brain.run("first", "background"))
+        await asyncio.wait_for(a.started.wait(), 2)
+        second = asyncio.ensure_future(brain.run("second", "background"))  # e.g. a conversation's job
+        await asyncio.wait_for(b.started.wait(), 2)
+        brain.stop()  # Esc twice
+        outs = await asyncio.wait_for(asyncio.gather(first, second), 2)
+        assert [o.state for o in outs] == ["stopped", "stopped"]
+        assert brain._runs == []
+
+    run(main())
+
+
+def test_practice_stops_on_a_key_or_click_but_not_on_a_pointer_move(monkeypatch):
+    import vayke.brain.loop as loop_mod
+
+    async def main():
+        brain, *_rest = make([['done "x"']])
+        endless = Endless()
+        brain.d.make_provider = lambda spec: endless
+        task = asyncio.ensure_future(brain.run("practice", "dry-run"))
+        await asyncio.wait_for(endless.started.wait(), 2)
+        assert brain.user_took_over("key") is False  # the key that sent the request may still arrive
+        monkeypatch.setattr(loop_mod, "DRY_RUN_ARM_S", 0.0)
+        assert brain.user_took_over("mouse_move") is False and brain.user_took_over("wheel") is False
+        assert brain.user_took_over("") is False  # the conversation's call: only real input counts
+        assert brain.user_took_over("key") is True
+        out = await asyncio.wait_for(task, 2)
+        assert out.state == "stopped"
+
+    run(main())
+
+
+class ClickThenEndless(Endless):
+    """Clicks in its first reply; the second reply never finishes."""
+
+    async def stream(self, messages, *, max_tokens=1200, effort="low"):
+        if self.calls == 0:
+            self.calls += 1
+            yield "click 100 100\n"
+            return
+        async for piece in super().stream(messages, max_tokens=max_tokens, effort=effort):
+            yield piece
+
+
+def test_a_driving_task_stops_on_any_input_once_it_posted():
+    async def main():
+        brain, cap, shell, els, inp, ev, planner, _ = make([['done "x"']], mode_settings={"drive_allowed": True})
+        provider = ClickThenEndless()
+        brain.d.make_provider = lambda spec: provider
+        task = asyncio.ensure_future(brain.run("click", "drive"))
+        await asyncio.wait_for(provider.started.wait(), 3)
+        assert inp.events  # the click was posted
+        assert brain.user_took_over("mouse_move") is True
+        out = await asyncio.wait_for(task, 2)
+        assert out.state == "stopped"
+
+    run(main())
+
+
+def test_a_cancelled_settle_leaves_no_screen_read_running():
+    import time
+
+    async def main():
+        brain, cap, *_rest = make([['done "x"']])
+        started, cancelled = asyncio.Event(), asyncio.Event()
+
+        async def slow_observe():
+            started.set()
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+
+        def slow_sample(like):
+            if started.is_set():
+                time.sleep(0.3)  # the settle is still sampling the screen when it is cancelled
+            return cap.grab(max_edge=320)
+
+        brain._observe = slow_observe
+        brain._grab_small = slow_sample
+        brain.d.settings.settle_timeout_ms = 5000  # the settle is still sampling, not out of time
+        frame = cap.grab()
+        settle = asyncio.ensure_future(brain._settle(frame, prefetch=True))
+        await asyncio.wait_for(started.wait(), 2)
+        settle.cancel()  # Esc twice while the next screenshot is being read
+        with pytest.raises(asyncio.CancelledError):
+            await settle
+        await asyncio.wait_for(cancelled.wait(), 1)
+
+    run(main())
+
+
+def _password_field():
+    return Element(n=0, role="field", name="Password", secure=True, focused=True,
+                   actions=frozenset({"set_value", "focus"}))
+
+
+def test_a_password_in_the_request_is_scrubbed_from_the_run_file_once_it_is_typed():
+    from vayke.brain.history import read_run
+    from vayke.core.config import runs_dir
+    from vayke.core.redact import forget_secrets
+
+    try:
+        brain, cap, shell, els, inp, ev, planner, _ = make(
+            [['type "hunter2secret"'], ['done "Signed in"']],
+            mode_settings={"history_enabled": True, "drive_allowed": True})
+        els.focused = _password_field()
+        out = run(brain.run("sign in with hunter2secret", "drive"))
+        assert out.state == "done"
+        files = list(runs_dir().glob("*.jsonl"))
+        assert len(files) == 1
+        rows = read_run(files[0])
+        assert rows[0]["kind"] == "start" and "[redacted]" in rows[0]["title"]
+        assert "hunter2secret" not in files[0].read_text(encoding="utf-8")
+        assert rows[-1]["kind"] == "end"
+    finally:
+        forget_secrets()
+
+
+def test_an_instant_line_typed_into_a_password_field_is_hidden_from_the_steps():
+    brain, cap, shell, els, inp, ev, planner, _ = make([['done "unused"']], mode_settings={"drive_allowed": True})
+    els.focused = _password_field()
+    run(brain.run('type "abc12"', "drive", lines=['type "abc12"']))
+    step = ev.tasks[-1]["steps"][0]
+    assert step["text"] == "Type into the password field"
+    assert "abc12" not in str(ev.tasks[-1]["steps"])
+
+
+def test_a_paste_into_a_password_field_is_typed_and_never_goes_through_the_clipboard():
+    from vayke.core.redact import forget_secrets
+
+    try:
+        # an instant line, into the focused password field
+        brain, cap, shell, els, inp, ev, planner, _ = make([['done "unused"']], mode_settings={"drive_allowed": True})
+        els.focused = _password_field()
+        out = run(brain.run('paste "hunter2secret"', "drive", lines=['paste "hunter2secret"']))
+        assert out.state == "done"
+        assert not any(e.kind == "paste" for e in inp.events) and any(e.kind == "text" for e in inp.events)
+        # a planned line, into a password field the element list shows as focused
+        brain, cap, shell, els, inp, ev, planner, _ = make(
+            [['paste "hunter2secret"'], ['done "Signed in"']], mode_settings={"drive_allowed": True})
+        secure = _password_field()
+        els.snapshot = lambda frame, hwnd=None, *, limit=160: ElementTable(
+            elements=_elements() + [Element(n=5, role="field", name="Password", secure=True, focused=True,
+                                            rect=(50, 150, 140, 30), screen_rect=(50, 150, 140, 30),
+                                            actions=frozenset({"set_value", "focus"}))],
+            window=None, frame_seq=frame.seq)
+        els.focused = secure
+        run(brain.run("sign in", "drive"))
+        assert not any(e.kind == "paste" for e in inp.events) and any(e.kind == "text" for e in inp.events)
+        # a paste anywhere else still goes through the clipboard
+        brain, cap, shell, els, inp, ev, planner, _ = make([['done "unused"']], mode_settings={"drive_allowed": True})
+        run(brain.run('paste "hello"', "drive", lines=['paste "hello"']))
+        assert any(e.kind == "paste" for e in inp.events)
+    finally:
+        forget_secrets()

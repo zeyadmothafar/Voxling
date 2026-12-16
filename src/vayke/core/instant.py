@@ -35,6 +35,9 @@ MAX_OPEN_QUOTED_CHARS = 260
 # is instant; the bare phrase goes to the model, which can see the screen.
 BUTTON_LIKE_KEYS = frozenset({"mute", "pause", "home", "end", "insert", "apps", "mediastop", "playpause",
                               "nexttrack", "prevtrack"})
+# Commands a pointing word must not reach: "lock it" or "lock this" is about something on the
+# screen (a cell, a file), never a request to lock the PC. The model, which sees the screen, decides.
+NAMED_ONLY = frozenset({"press win+l"})
 
 
 @dataclass
@@ -89,6 +92,8 @@ class Language:
     open_suffixes: tuple[str, ...]  # "... folder", "... app"
     open_stop_words: frozenset[str]  # a name holding one of these is a task or points at the screen
     open_generic: frozenset[str]  # "open the file": which file is on screen, not a name
+    # Fillers that point at something on the screen ("it", "this"): a NAMED_ONLY command never drops them.
+    pointing_words: frozenset[str] = frozenset()
 
 
 ENGLISH = Language(
@@ -178,6 +183,7 @@ ENGLISH = Language(
     }),
     open_generic=frozenset({"file", "folder", "window", "page", "app", "application", "program", "document",
                             "pdf", "image", "photo", "picture", "video", "spreadsheet", "presentation"}),
+    pointing_words=frozenset({"it", "this", "that", "here", "there"}),
 )
 
 LANGUAGES: dict[str, Language] = {"en": ENGLISH}
@@ -372,8 +378,11 @@ def match_instant(text: str, state: InstantState | None = None, *, language: str
     low = " ".join(body.lower().split())
     if not low:
         return None
-    key = " ".join(w for w in low.replace("-", " ").split() if w not in lang.fillers)
+    words = low.replace("-", " ").split()
+    key = " ".join(w for w in words if w not in lang.fillers)
     line = _phrase_index(language).get(key)
+    if line is not None and line in NAMED_ONLY and lang.pointing_words & set(words):
+        return None
     if line is not None:
         return [line]
     return (

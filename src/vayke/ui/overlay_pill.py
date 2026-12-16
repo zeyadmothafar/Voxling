@@ -52,6 +52,11 @@ BUTTON_MIN_W = 78.0
 BUTTON_TEXT_MAX_W = 200.0  # past this a button's words are cut with an ellipsis
 BUTTON_GAP = 8.0
 MIN_H = 60.0
+# The detail is often what is being approved (a command, a path, a file name):
+# it may take this many lines before it is cut (and one more where cutting
+# would happen anyway, see _layout_question). The question itself stays short.
+TITLE_LINES = 2
+DETAIL_LINES = 5
 RADIUS = float(theme.R_PANE)
 COUNTDOWN_TICK_MS = 100.0  # the ring moves slowly: ten repaints a second is smooth
 STALE_GRACE_MS = 1500.0  # hide a pill nobody resolved this long after its deadline
@@ -234,8 +239,8 @@ class ConfirmPill(QWidget):
 
         room = self._room - frame - cancel_w - primary_w  # the widest the question may be
         for _ in range(5):  # narrower can mean more lines, a taller pill and a wider far end: settle
-            self._title_block = _layout_question(title, theme.font(10.5, 600), 2, room)
-            self._detail_block = _layout_question(detail, theme.font(9.5, 400), 2, room) if detail else None
+            self._title_block = _layout_question(title, theme.font(10.5, 600), TITLE_LINES, room)
+            self._detail_block = _layout_question(detail, theme.font(9.5, 400), DETAIL_LINES, room) if detail else None
             text_w = max(TEXT_MIN_W, self._title_block.width, self._detail_block.width if self._detail_block else 0.0)
             text_h = self._title_block.height + (self._detail_block.height + 2.0 if self._detail_block else 0.0)
             h = max(MIN_H, math.ceil(text_h + 2 * PAD_Y))
@@ -440,7 +445,14 @@ class ConfirmPill(QWidget):
         event.accept()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
-        """Tab and the arrows move between the buttons, Enter or Space answers, Esc says not now."""
+        """Tab and the arrows move between the buttons, Enter or Space answers, Esc says not now.
+
+        The pill never takes the keyboard focus, on purpose: it appears while
+        the user may be typing in their own app, and a keystroke meant for that
+        app (an Enter, a space) must never answer "Allow". So these keys reach
+        it only when something delivers them to it directly (tests, a future
+        accessibility bridge); people answer with the mouse or by voice, and
+        Esc twice stops the task."""
         key = event.key()
         if key in (Qt.Key.Key_Tab, Qt.Key.Key_Backtab, Qt.Key.Key_Left, Qt.Key.Key_Right):
             order = list(BUTTONS)

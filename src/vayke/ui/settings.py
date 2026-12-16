@@ -93,6 +93,16 @@ COMMAND_POLICY_HELP = {
 # Other names a hint may use for a page ("Settings > Your key").
 PAGE_ALIASES: dict[str, str] = {"your key": "models", "key": "models", "your": "models", "models": "models"}
 
+ARABIC_DIALECT_CHOICES = (  # settings.arabic_dialect; brain/live/prompt.ARABIC_DIALECTS says how each speaks
+    ("match", N_("Match how I speak")),  # tr: Arabic dialect: use the same dialect as the user
+    ("egyptian", N_("Egyptian")),
+    ("gulf", N_("Gulf")),  # tr: Arabic dialect of Saudi Arabia, the Emirates, Kuwait, Qatar, Bahrain, Oman
+    ("levantine", N_("Levantine")),  # tr: Arabic dialect of Syria, Lebanon, Jordan, Palestine
+    ("iraqi", N_("Iraqi")),
+    ("maghrebi", N_("Maghrebi")),  # tr: Arabic dialect of Morocco, Algeria, Tunisia, Libya
+    ("sudanese", N_("Sudanese")),
+    ("msa", N_("Modern Standard Arabic")),  # tr: formal written Arabic (Fusha)
+)
 INTERACTION_HELP = {
     "live": N_("Start a conversation and talk the way you would to a person. Vayke hears when you start "
                "and stop, answers out loud, and you can interrupt it."),
@@ -118,7 +128,7 @@ MOTION_HELP = {
 
 # The decision model: quick yes-or-no and "which one" questions about the screen.
 DECIDER_CHOICES: tuple[tuple[str, str], ...] = (
-    ("auto", N_("Automatic (Google, with your Gemini key)")),
+    ("auto", N_("Automatic (Google when Gemini is your model)")),
     ("google", N_("Google Decisions API")),
     ("openai", N_("OpenAI Decisions API (your OpenAI key)")),
     ("cloudflare", N_("Cloudflare Workers AI: Clef")),
@@ -127,7 +137,7 @@ DECIDER_CHOICES: tuple[tuple[str, str], ...] = (
     ("generative", N_("The chat model (slower)")),  # tr: the decision model choice that asks the ordinary AI model instead
 )
 DECIDER_HELP = {
-    "auto": N_("Google's decision model when a Gemini key is saved, otherwise the chat model. Nothing to set up."),
+    "auto": N_("Google's decision model when Gemini is your model, otherwise the chat model. Nothing to set up."),
     "google": N_("About a second for each check, and very cheap. Uses the Gemini key from Your key."),
     "openai": N_("OpenAI's decision model. Pick OpenAI on the Your key page and save an OpenAI key there first."),
     "cloudflare": N_("Fast and cheap. Needs your Cloudflare account ID and a Cloudflare key that can use Workers AI."),
@@ -426,6 +436,13 @@ class SettingsWindow(W.Window):
                                               ("strong", tr("Strong filter"))])  # tr: background noise: filters out more sound
         self.noise_row = self._fitted_row(tr("Background noise"), tr(NOISE_HELP["standard"]),  # tr: a setting: how much background sound Vayke ignores
                                           self.live_noise_filter, 280)
+        self.arabic_dialect = W.Combo()
+        self.arabic_dialect.setFixedWidth(280)
+        self.arabic_dialect.setAccessibleName(tr("Arabic dialect"))
+        self.arabic_dialect_row = W.setting_row(
+            tr("Arabic dialect"),  # tr: a setting: which kind of spoken Arabic Vayke uses in a conversation
+            tr("How Vayke speaks Arabic in a conversation. Matching follows the dialect you speak."),
+            self.arabic_dialect)
         self.live_captions = W.Toggle(name=tr("Captions on screen"))
         self.live_mute_button = W.Toggle(name=tr("Mute button beside the orb"))  # tr: a setting; the small button that mutes the microphone in a conversation
         self.mute_button_row = W.setting_row(
@@ -436,6 +453,7 @@ class SettingsWindow(W.Window):
             how,
             self.interaction_row,
             W.setting_row(tr("Voice"), tr("The Google voice Vayke talks with in a conversation."), self.live_voice),
+            self.arabic_dialect_row,
             self.speaker_row,
             self.noise_row,
             W.setting_row(tr("Captions on screen"), tr("Shows what you and Vayke say, next to the orb."),
@@ -459,6 +477,8 @@ class SettingsWindow(W.Window):
 
         self.interaction.changed.connect(self._on_interaction)
         self.live_voice.currentIndexChanged.connect(lambda _i: self._set("live_voice", self.live_voice.data()))
+        self.arabic_dialect.currentIndexChanged.connect(
+            lambda _i: self._set("arabic_dialect", self.arabic_dialect.data() or "match"))
         self.live_speaker.changed.connect(self._on_speaker)
         self.live_captions.toggled.connect(lambda on: self._set("live_captions", bool(on)))
         self.live_noise_filter.changed.connect(self._on_noise_filter)
@@ -476,6 +496,12 @@ class SettingsWindow(W.Window):
         if s.live_voice and s.live_voice not in dict(voices):
             voices.append((s.live_voice, s.live_voice))  # a name typed in an older version
         self.live_voice.set_items(voices, s.live_voice or "")
+        dialect = getattr(s, "arabic_dialect", "match")
+        dialect = dialect if dialect in dict(ARABIC_DIALECT_CHOICES) else "match"
+        self.arabic_dialect.set_items([(k, tr(v)) for k, v in ARABIC_DIALECT_CHOICES], dialect)
+        # Only when the conversation speaks Arabic: Vayke's language is Arabic, or the speech language is.
+        speaks_arabic = (s.language or "").lower().startswith("ar") or i18n.resolve(s.ui_language) == "ar"
+        self.arabic_dialect_row.setVisible(speaks_arabic)
         speaker = s.live_speaker if s.live_speaker in SPEAKER_HELP else "auto"
         self.live_speaker.set_value(speaker)
         self.speaker_row.description_label.setText(tr(SPEAKER_HELP[speaker]))
@@ -618,6 +644,8 @@ class SettingsWindow(W.Window):
             return
         info = W.provider_info(vendor)
         model = (info.default_model or (info.models[0] if info.models else "")) if info else ""
+        if vendor != self.ctx.settings.vendor():
+            self.ctx.settings.fast_provider = ""  # a quick model of the old provider would keep sending there
         self.ctx.settings.provider = f"{vendor}:{model}"
         self._loading = True
         self._show_vendor(vendor, model)
@@ -854,12 +882,25 @@ class SettingsWindow(W.Window):
         self._rate_timer.stop()
         self._set("tts_rate", round(self.tts_rate.value() / 100, 2))
 
+    def _close_test_voice(self) -> None:
+        tts, self._tts = getattr(self, "_tts", None), None
+        if tts is not None:
+            try:
+                tts.close()
+            except Exception:  # noqa: BLE001 - a voice that won't close must not break Settings
+                log.debug("closing the test voice failed", exc_info=True)
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self._close_test_voice()
+        super().closeEvent(event)
+
     def _test_voice(self) -> None:
         """Speak one sentence with the current voice settings."""
         note = self.voice_rows[-1].description_label
         try:
             from ..voice import make_tts  # type: ignore[attr-defined]
 
+            self._close_test_voice()  # each test used to leave two speech threads running
             self._tts = make_tts(self.ctx.settings, self.ctx.secrets)
             self._tts.speak(tr("Hello. This is how Vayke sounds."))  # tr: spoken aloud by the chosen voice to test it
             note.setText(tr("Says one short sentence."))

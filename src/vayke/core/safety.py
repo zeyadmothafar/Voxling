@@ -18,8 +18,12 @@ so the UI can still say what would have been asked. ``deny`` always stays.
 """
 from __future__ import annotations
 
+import ntpath
+import os
 import re
 import unicodedata
+from dataclasses import dataclass
+from typing import Iterable
 
 from .commands import MOUSE
 from .keys import base_modifier
@@ -45,6 +49,8 @@ RISK_WORDS: dict[str, dict[str, tuple[str, ...]]] = {
         "es": ("pagar", "comprar", "realizar pedido", "finalizar compra", "transferir", "donar",
                "suscribir", "suscribirse"),
         "de": ("bezahlen", "jetzt zahlen", "kaufen", "bestellen", "überweisen", "spenden", "abonnieren", "zur kasse"),
+        "nl": ("betalen", "betaal", "nu betalen", "kopen", "koop", "nu kopen", "bestellen", "bestelling plaatsen",
+               "afrekenen", "overmaken", "doneren", "abonneren"),
     },
     "delete": {
         "en": ("delete", "remove", "erase", "discard", "uninstall", "empty recycle bin", "empty trash",
@@ -54,6 +60,7 @@ RISK_WORDS: dict[str, dict[str, tuple[str, ...]]] = {
         "es": ("eliminar", "borrar", "quitar", "suprimir", "descartar", "desinstalar", "vaciar papelera",
                "vaciar la papelera"),
         "de": ("löschen", "entfernen", "verwerfen", "deinstallieren", "papierkorb leeren"),
+        "nl": ("verwijderen", "verwijder", "weggooien", "de-installeren", "prullenbak legen"),
     },
     "send": {
         "en": ("send", "resend", "post", "publish", "submit"),
@@ -61,6 +68,7 @@ RISK_WORDS: dict[str, dict[str, tuple[str, ...]]] = {
         "fr": ("envoyer", "renvoyer", "publier", "poster", "soumettre"),
         "es": ("enviar", "reenviar", "publicar"),
         "de": ("senden", "absenden", "abschicken", "veröffentlichen", "posten", "einreichen"),
+        "nl": ("verzenden", "verzend", "versturen", "verstuur", "opnieuw verzenden", "publiceren", "indienen"),
     },
     # Asked only when Vayke has just typed something (a user name, a password).
     "credentials": {
@@ -69,6 +77,7 @@ RISK_WORDS: dict[str, dict[str, tuple[str, ...]]] = {
         "fr": ("se connecter", "connexion", "s'identifier"),
         "es": ("iniciar sesión", "acceder", "entrar", "ingresar"),
         "de": ("anmelden", "einloggen"),
+        "nl": ("inloggen", "aanmelden"),
     },
 }
 
@@ -103,6 +112,7 @@ _DENY_REASONS: dict[str, str] = {
     "account": N_("it looks like a command that adds a user account"),  # tr: the end of "Vayke will not type this because {reason}."
     "download": N_("it looks like a command that downloads and runs a program"),  # tr: the end of "Vayke will not type this because {reason}."
     "security": N_("it looks like a command that turns off Windows security"),  # tr: the end of "Vayke will not type this because {reason}."
+    "link": N_("it is a kind of link that has been used to run harmful programs"),  # tr: the end of "Vayke will not open this because {reason}."
 }
 # The whole refusal, by what Vayke was about to do with the text.
 _REFUSALS: dict[str, str] = {
@@ -139,8 +149,10 @@ _DENY_RULES: tuple[_DenyRule, ...] = (
     _rule("power", "text", r"\bshutdown(?:\.exe)?\s+[/-][a-z]\b|\b(?:stop|restart)-computer\b"),
     _rule("account", "command", r"\bnet1?(?:\.exe)?\s+(?:user|localgroup)\b", r"\s/add\b"),
     _rule("account", "text", r"\bnew-localuser\b|\badd-localgroupmember\b"),
-    # powershell -enc <base64>: PowerShell accepts any prefix of -EncodedCommand
-    _rule("download", "command", r"\b(?:powershell|pwsh)(?:\.exe)?\b", r"\s-(?:e|ec|en|enc\w*)\s"),
+    # powershell -enc <base64>: PowerShell accepts any prefix of -EncodedCommand, "/" or a dash for
+    # the "-", and a colon instead of the space ("-enc:AAAA").
+    _rule("download", "command", r"\b(?:powershell|pwsh)(?:\.exe)?\b",
+          r"\s[-/–—―](?:e|ec|en|enc\w*)[\s:]"),
     # curl ... | sh, iwr ... | iex (piping JSON into a pretty-printer runs nothing)
     _rule("download", "line", _NET_TOOLS,
           r"\|\s*(?:sudo\s+)?(?:iex|invoke-expression|(?:ba|z|da|k)?sh|cmd|powershell|pwsh|python\d*|node)\b"
@@ -182,6 +194,12 @@ _PRECIOUS_TARGET = re.compile(
 _RECENT_TAIL = 300  # characters of recent_text read as "the line being typed"
 _INVISIBLE = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u200e\u200f\u2060\ufeff\u00ad"))
 _SHELL_ESCAPES = dict.fromkeys(map(ord, "^`\"'"))
+# cmd.exe reads "rd/s/q", "shutdown/s" and "cipher/w:c:" as the command and its switches; the
+# rules expect a space before each switch.
+_GLUED_SWITCH = re.compile(
+    r"\b((?:rd|rmdir|del|erase|format|shutdown|cipher|net1?|sc|reg|bcdedit|vssadmin|wbadmin|certutil|bitsadmin"
+    r"|regsvr32|msiexec|netsh|mshta)(?:\.exe|\.com)?)(?=/[a-z?])")
+_CHAINED_SWITCH = re.compile(r"(?<![^\s])(/[a-z?]{1,2}(?::[^\s/]*)?)(?=/[a-z?])")  # "/s/q" -> "/s /q"
 
 _ALLOW = Verdict("allow")
 
@@ -228,6 +246,10 @@ def _shell_text(text: str) -> str:
     quotes, carets, backticks and look-alike characters no longer hide a command."""
     s = unicodedata.normalize("NFKC", text).translate(_INVISIBLE).lower().translate(_SHELL_ESCAPES)
     s = re.sub(r"[\r\n]+", "\n", s)
+    s = _GLUED_SWITCH.sub(r"\1 ", s)
+    previous = None
+    while previous != s:
+        previous, s = s, _CHAINED_SWITCH.sub(r"\1 ", s)
     return re.sub(r"[^\S\n]+", " ", s).strip()
 
 
@@ -311,7 +333,12 @@ def _text_verdict(text: str, action: str) -> Verdict | None:
 
 def _current_line(recent_text: str) -> str:
     """The end of what was typed so far: the line a new ``type`` would continue."""
-    return recent_text[-_RECENT_TAIL:].rsplit("\n", 1)[-1]
+    return re.split(r"[\r\n]", recent_text[-_RECENT_TAIL:])[-1]
+
+
+def _submitted_lines(recent_text: str, text: str) -> list[str]:
+    """The lines that typing ``text`` ends with a line break, each with what was typed before it."""
+    return re.split(r"[\r\n]", _current_line(recent_text) + text)[:-1]
 
 
 def _split_command(recent_text: str, text: str) -> Verdict | None:
@@ -341,24 +368,75 @@ def _opens_program_file(target: str) -> bool:
 # Command shells and system tools: Vayke may open them only with the user's yes, whether by
 # name (open "cmd"), through the Run dialog, or by typing the name and pressing Enter.
 SHELLS_AND_SYSTEM_TOOLS = frozenset({
+    # programs that run whatever code they are given (skills/apps.CODE_RUNNERS has the full list)
+    "python", "pythonw", "py", "pyw", "node", "msiexec", "regsvr32", "installutil", "msbuild", "cmstp",
+    "certutil", "bitsadmin", "schtasks", "wmic", "forfiles", "pcalua",
     "cmd", "powershell", "powershell_ise", "pwsh", "wt", "windowsterminal", "wsl", "bash", "conhost",
     "regedit", "regedt32", "gpedit", "secpol", "mmc", "taskschd", "services", "compmgmt", "diskmgmt",
     "devmgmt", "eventvwr", "lusrmgr", "msconfig", "control", "rundll32", "mshta", "wscript", "cscript",
 })
 
 
+# What people call the shells and system tools: Windows' own names for them, and the names the
+# shell's open resolves ("Command Prompt" -> cmd.exe), so the gate asks for these too.
+SYSTEM_TOOL_PHRASES = frozenset({
+    "command prompt", "command line", "windows command processor", "powershell", "windows powershell",
+    "powershell ise", "windows powershell ise", "terminal", "windows terminal", "registry editor", "registry",
+    "group policy", "group policy editor", "local group policy editor", "local security policy",
+    "task scheduler", "computer management", "disk management", "device manager", "event viewer",
+    "local users and groups", "system configuration", "services", "control panel",
+    "windows subsystem for linux", "git bash", "developer command prompt", "developer powershell",
+    "microsoft management console", "windows script host",
+})
+_LAUNCH_WORDS = frozenset({"open", "launch", "start", "run", "the", "my"})  # "launch powershell"
+_APP_WORDS = (" app", " application", " program", " window")
+
+
+def _launch_words_removed(text: str) -> str:
+    """The command line or name without leading "open / launch / start / run / the / my"."""
+    words = text.split()
+    while len(words) > 1 and words[0].lower() in _LAUNCH_WORDS:
+        words = words[1:]
+    return " ".join(words)
+
+
+def _program_names(text: str) -> set[str]:
+    """The programs a command line or Run entry may start: "C:\\x\\PowerShell.exe -c ..." -> {"powershell"}.
+
+    Environment variables are expanded as Windows would ("%COMSPEC%" is cmd.exe), and a
+    switch glued to the name ("cmd/c") still leaves the name."""
+    t = _launch_words_removed(os.path.expandvars((text or "").strip()).strip()).lower()
+    if t[:1] in "\"'" and t[:1] and t[:1] in t[1:]:
+        first = t[1:].split(t[0], 1)[0]  # "C:\Program Files\x\app.exe" --flag
+    else:
+        first = t.strip("\"'").split(maxsplit=1)[0] if t.strip("\"'") else ""
+    names = {first.replace("/", "\\").rsplit("\\", 1)[-1], first.split("/", 1)[0].rsplit("\\", 1)[-1]}
+    out = set()
+    for name in names:
+        for ext in (".exe", ".msc", ".cpl", ".com"):
+            name = name.removesuffix(ext)
+        if name:
+            out.add(name)
+    return out
+
+
 def _program_name(text: str) -> str:
     """The program a command line or Run entry starts: "C:\\x\\PowerShell.exe -c ..." -> "powershell"."""
-    t = (text or "").strip().strip("\"'").lower()
-    first = t.split(" ", 1)[0] if t else ""
-    name = first.replace("/", "\\").rsplit("\\", 1)[-1]
-    for ext in (".exe", ".msc", ".cpl", ".com"):
-        name = name.removesuffix(ext)
-    return name
+    names = sorted(_program_names(text), key=lambda n: n not in SHELLS_AND_SYSTEM_TOOLS)
+    return names[0] if names else ""
+
+
+def _tool_phrase(text: str) -> bool:
+    """Does this name say a shell or system tool in words ("Command Prompt", "launch Terminal")?"""
+    key = " ".join(re.sub(r"[^\w+]+", " ", _launch_words_removed(text.strip().strip("\"'")).casefold()).split())
+    for tail in _APP_WORDS:
+        key = key.removesuffix(tail)
+    key = key.removeprefix("microsoft ")
+    return key in SYSTEM_TOOL_PHRASES or key.removeprefix("windows ") in SYSTEM_TOOL_PHRASES
 
 
 def _starts_shell_or_tool(text: str) -> bool:
-    return _program_name(text) in SHELLS_AND_SYSTEM_TOOLS
+    return bool(_program_names(text) & SHELLS_AND_SYSTEM_TOOLS) or _tool_phrase(text)
 
 
 def _app(window: WindowInfo | None) -> str:
@@ -386,6 +464,100 @@ def _short(text: str, limit: int = 40) -> str:
     return flat if len(flat) <= limit else flat[:limit].rstrip() + "\u2026"
 
 
+# --------------------------------------------------------------------------- what open would start
+
+# Link types opened without asking: web pages, a new email, Windows Settings, the Store and the
+# screen snip (what "open settings" or "open snipping tool" resolves to). Any other link type is
+# handled by some other app, so Vayke asks first.
+SAFE_SCHEMES = frozenset({"http", "https", "mailto", "ms-settings", "ms-windows-store", "ms-screenclip"})
+# Link types that have been used to run or fetch code (Follina's ms-msdt, search-ms, ...): refused.
+DANGEROUS_SCHEMES = frozenset({
+    "ms-msdt", "search-ms", "search", "ms-officecmd", "ms-appinstaller", "javascript", "vbscript", "jscript",
+    "hcp", "its", "ms-its", "mk", "mhtml", "ms-cxh", "ms-cxh-full", "ms-search", "res",
+})
+_SCHEME_TARGET = re.compile(r"([a-z][a-z0-9+.\-]{1,31}):(.*)", re.S)
+# Store apps whose id shows they are a shell: Windows Terminal, PowerShell, the Linux distributions.
+_SHELL_APP_IDS = ("windowsterminal", "powershell", "canonicalgrouplimited", "ubuntu", "debian", "kalilinux",
+                  "opensuse", "wsl")
+
+
+def _bare(target: str) -> str:
+    return (target or "").strip().strip("\"'").strip()
+
+
+def _scheme(target: str) -> str:
+    """The link type of an open target ("ms-msdt"), or "" for a name, a path or host:port."""
+    t = _bare(target)
+    m = _SCHEME_TARGET.fullmatch(t.lower())
+    if not m:
+        return ""
+    scheme, rest = m.group(1), m.group(2)
+    if re.fullmatch(r"\d+(?:/\S*)?", rest):
+        return ""  # localhost:3000
+    if re.search(r"\s", t) and scheme not in ("http", "https", "mailto"):
+        return ""  # "Word: report" is a name, as the shell reads it
+    return scheme
+
+
+def opens_remote(target: str) -> bool:
+    """True for a target on another computer (\\\\server\\share, file://server/...): only touching it
+    sends the user's Windows sign-in to that computer, so nothing looks it up before the user's yes."""
+    t = os.path.expandvars(_bare(target)).replace("\\", "/")
+    if t.lower().startswith("file:"):
+        rest = t[5:]
+        if not rest.startswith("//"):
+            return False  # file:C:/x
+        rest = rest[2:]
+        if rest.startswith("/"):
+            return rest.startswith("//")  # file:///C:/x is local; file:////server/x is not
+        host = rest.split("/", 1)[0].lower()
+        return host not in ("", "localhost", "127.0.0.1")
+    return t.startswith("//")
+
+
+def _open_verdict(target: str) -> Verdict | None:
+    """What opening the target as written means: a shell, a program file, another computer or a link type."""
+    name = _short(target)
+    if _starts_shell_or_tool(target):
+        return Verdict("confirm", fmt('"{name}" opens a command shell or a system tool, so Vayke asks first.',
+                                      name=name), "system")
+    if _opens_program_file(target) or _opens_program_file(os.path.expandvars(_bare(target))):
+        return Verdict("confirm", fmt('"{name}" is a program or script file, and opening it runs it.', name=name),
+                       "system")
+    if opens_remote(target):
+        return Verdict("confirm", fmt('"{name}" is on another computer or a network share, so Vayke asks first.',
+                                      name=name), "system")
+    scheme = _scheme(target)
+    if scheme in DANGEROUS_SCHEMES:
+        return Verdict("deny", fmt(_REFUSALS["open"], reason=marked(_DENY_REASONS["link"])), "system")
+    if scheme and scheme not in SAFE_SCHEMES and scheme != "file":
+        return Verdict("confirm", fmt('"{name}" is a link that another app opens, so Vayke asks first.', name=name),
+                       "system")
+    return None
+
+
+def _resolved_verdict(resolved: tuple[str, ...], link: str) -> Verdict | None:
+    """What the shell found for an open target, read like the target itself: "Command Prompt" that
+    resolves to cmd.exe, a Start Menu shortcut whose target is powershell.exe, ms-msdt: from a name."""
+    kind, value, display = (tuple(str(part or "") for part in resolved) + ("", "", ""))[:3]
+    if kind in ("url", "uri"):
+        return _open_verdict(value)
+    stems = {ntpath.splitext(ntpath.basename(p))[0].lower() for p in (value, link) if p and kind != "aumid"}
+    tool = bool(stems & SHELLS_AND_SYSTEM_TOOLS) or any(_tool_phrase(s) for s in stems | {display})
+    if kind == "aumid":
+        tool = tool or any(tag in value.lower() for tag in _SHELL_APP_IDS)
+    if tool:
+        return Verdict("confirm", fmt('"{name}" opens a command shell or a system tool, so Vayke asks first.',
+                                      name=_short(display or value)), "system")
+    # A shortcut to a script (not to a program) runs that script.
+    script_link = bool(link) and _RUNNABLE.search(link.lower()) is not None \
+        and not link.lower().endswith((".exe", ".com"))
+    if script_link or (kind == "path" and _opens_program_file(value)):
+        return Verdict("confirm", fmt('"{name}" is a program or script file, and opening it runs it.',
+                                      name=_short(display or value)), "system")
+    return None
+
+
 # Why Vayke asks before pressing a control, by the risk its caption names ({label} is the caption).
 _LABEL_REASONS: dict[str, str] = {
     "pay": N_('"{label}" looks like it pays for or orders something.'),  # tr: why Vayke asks first; {label} is the caption of a button
@@ -396,6 +568,18 @@ _LABEL_REASONS: dict[str, str] = {
 
 
 # --------------------------------------------------------------------------- the gate
+
+
+@dataclass(frozen=True)
+class _Seen:
+    """What the gate knows about the moment one command runs in."""
+
+    element: Element | None = None
+    window: WindowInfo | None = None
+    recent_text: str = ""
+    held: frozenset[str] = frozenset()  # keys Vayke is holding down from an earlier "hold"
+    resolved: tuple[str, ...] | None = None  # what an open target resolved to: (kind, value, display)
+    link: str = ""  # the program a resolved Start Menu shortcut starts
 
 
 class SafetyGate:
@@ -412,22 +596,32 @@ class SafetyGate:
         element: Element | None = None,
         window: WindowInfo | None = None,
         recent_text: str = "",
+        held: Iterable[str] = (),
+        resolved: tuple[str, ...] | None = None,
+        link: str = "",
     ) -> Verdict:
         """The verdict for ``cmd``.
 
         ``element`` is the element the command targets (``#N``, the one under
-        its coordinates, or the focused field for a plain ``type``) when
-        known; ``window`` is the window it would act in; ``recent_text`` is
-        the text Vayke has typed so far in this task, newest last, so that
-        Enter after typing a message can be asked about.
+        its coordinates or under the pointer, or the focused element for a plain
+        ``type`` or an Enter) when known; ``window`` is the window it would act
+        in; ``recent_text`` is the text Vayke has typed so far in this task,
+        newest last, so that Enter after typing a message can be asked about.
+        ``held`` are the keys Vayke is still holding from an earlier ``hold``:
+        ``hold win`` then ``press r`` is Win+R. For ``open``, ``resolved`` is
+        what the shell found for the target (``(kind, value, display)``) and
+        ``link`` the program a shortcut it found starts: the gate judges what
+        would really start, not only the words.
         """
-        verdict = self._assess(cmd, mode, element, window, recent_text or "")
+        seen = _Seen(element, window, recent_text or "",
+                     frozenset(base_modifier(k) or k for k in (held or ()) if k != MOUSE),
+                     tuple(resolved) if resolved else None, link or "")
+        verdict = self._assess(cmd, mode, seen)
         if verdict.decision == "confirm" and (mode == "dry-run" or not self.confirmations):
             return Verdict("allow", verdict.reason, verdict.risk)
         return verdict
 
-    def _assess(self, cmd: Command, mode: str, element: Element | None, window: WindowInfo | None,
-                recent_text: str) -> Verdict:
+    def _assess(self, cmd: Command, mode: str, seen: _Seen) -> Verdict:
         if not cmd.acts:
             return _ALLOW
         if cmd.verb == "do":
@@ -439,14 +633,17 @@ class SafetyGate:
                            "system")
         if mode == "guide":
             return Verdict("deny", N_("In \"Show me how\", Vayke only shows you where things are; it never clicks or types."))
+        window = seen.window
         if window is not None and window.own:
             return Verdict("deny", N_("Vayke does not act on its own windows."))
         if window is not None and window.elevated:
             return Verdict("deny", N_("This window runs as administrator, so Vayke cannot and will not control it."),
                            "system")
-        check = {"type": self._type, "open": self._open, "press": self._press, "hold": self._press,
-                 "click": self._click, "double": self._click}.get(cmd.verb)
-        return check(cmd, element, window, recent_text) if check else _ALLOW
+        # move, scroll and focus change nothing by themselves; what follows them (a click, a held
+        # button let go, Enter on the focused control) is judged by the element it lands on.
+        check = {"type": self._type, "open": self._open, "press": self._press, "hold": self._hold,
+                 "release": self._hold, "click": self._click, "double": self._click, "drag": self._click}.get(cmd.verb)
+        return check(cmd, seen) if check else _ALLOW
 
     def _label(self, cmd: Command, element: Element | None, recent_text: str) -> Verdict | None:
         """Confirm acting on a control whose caption names a risk."""
@@ -463,15 +660,30 @@ class SafetyGate:
                 return Verdict("confirm", fmt(_LABEL_REASONS[risk], label=_short(label)), risk)
         return None
 
-    def _click(self, cmd: Command, element: Element | None, window: WindowInfo | None, recent_text: str) -> Verdict:
-        return self._label(cmd, element, recent_text) or _ALLOW
+    def _click(self, cmd: Command, seen: _Seen) -> Verdict:
+        # A drag starts with the button going down on its first point: a tiny drag on "Send" is a click.
+        return self._label(cmd, seen.element, seen.recent_text) or _ALLOW
 
-    def _type(self, cmd: Command, element: Element | None, window: WindowInfo | None, recent_text: str) -> Verdict:
+    def _hold(self, cmd: Command, seen: _Seen) -> Verdict:
+        if cmd.keys == (MOUSE,):
+            # hold mouse / release mouse under the pointer is a click in two halves.
+            return self._label(cmd, seen.element, seen.recent_text) or _ALLOW
+        if cmd.verb == "release":
+            return _ALLOW
+        return self._press(cmd, seen)
+
+    def _type(self, cmd: Command, seen: _Seen) -> Verdict:
+        element, recent_text = seen.element, seen.recent_text
         refused = _text_verdict(cmd.text, "type")
         joined = _split_command(recent_text, cmd.text)
         for verdict in (refused, joined):
             if verdict is not None and verdict.decision == "deny":
                 return verdict
+        for line in _submitted_lines(recent_text, cmd.text):
+            # A line break in the text is an Enter: the same rules as pressing it.
+            ran = _text_verdict(line, "run")
+            if ran is not None and ran.decision == "deny":
+                return ran
         if element is not None and element.secure:
             return Verdict("confirm", N_("This is a password field, so Vayke asks before typing into it."), "credentials")
         labelled = self._label(cmd, element, recent_text)
@@ -480,51 +692,76 @@ class SafetyGate:
         for verdict in (refused, joined):
             if verdict is not None:
                 return verdict
-        if ("\n" in cmd.text or "\r" in cmd.text) and _is_chat(window):
+        if any(_starts_shell_or_tool(line) for line in _submitted_lines(recent_text, cmd.text)):
+            return _ENTER_STARTS_TOOL
+        if seen.held - {"shift"}:
+            # Typed with Ctrl, Alt or Win held down, each character is a shortcut.
+            for ch in dict.fromkeys(cmd.text.lower()):
+                if ch.strip():
+                    verdict = self._keys(seen.held | {ch}, seen)
+                    if verdict.decision != "allow":
+                        return verdict
+        if ("\n" in cmd.text or "\r" in cmd.text) and _is_chat(seen.window):
             return Verdict("confirm", N_("This text ends with a new line, which sends the message in a chat app."), "send")
         return _ALLOW
 
-    def _open(self, cmd: Command, element: Element | None, window: WindowInfo | None, recent_text: str) -> Verdict:
+    def _open(self, cmd: Command, seen: _Seen) -> Verdict:
         target = cmd.text
-        norm = _shell_text(target)
-        program = re.split(r"[\\/]", norm.split(" ", 1)[0])[-1].removesuffix(".exe") if norm else ""
-        if program == "shutdown":
+        if "shutdown" in _program_names(target):
             return Verdict("deny", fmt(_REFUSALS["open"], reason=marked(_DENY_REASONS["power"])), "system")
-        refused = _text_verdict(target, "open")
+        refused = _text_verdict(target, "open") or _text_verdict(os.path.expandvars(target), "open")
         if refused is not None:
             return refused
-        if _starts_shell_or_tool(target):
-            return Verdict("confirm", fmt('"{name}" opens a command shell or a system tool, so Vayke asks first.',
-                                          name=_short(target)), "system")
-        if _opens_program_file(target):
-            return Verdict("confirm", fmt('"{name}" is a program or script file, and opening it runs it.', name=_short(target)),
-                           "system")
-        return _ALLOW
+        written = _open_verdict(target)
+        found = _resolved_verdict(seen.resolved, seen.link) if seen.resolved else None
+        for verdict in (written, found):
+            if verdict is not None and verdict.decision == "deny":
+                return verdict
+        return written or found or _ALLOW
 
-    def _press(self, cmd: Command, element: Element | None, window: WindowInfo | None, recent_text: str) -> Verdict:
+    def _press(self, cmd: Command, seen: _Seen) -> Verdict:
         if cmd.keys == (MOUSE,):
             return _ALLOW
-        keys = frozenset(base_modifier(k) or k for k in cmd.keys)
+        keys = frozenset(base_modifier(k) or k for k in cmd.keys) | seen.held
+        return self._keys(keys, seen)
+
+    def _keys(self, keys: frozenset[str], seen: _Seen) -> Verdict:
+        """The verdict for this set of keys going down together. Extra modifiers do not hide a
+        chord: Ctrl+Shift+Enter in the Run dialog still starts the program (as administrator)."""
+        window, recent_text = seen.window, seen.recent_text
         app = _app(window)
-        if keys == {"win", "r"}:
+        mods = keys & {"ctrl", "alt", "win"}
+        if {"win", "r"} <= keys:
             return Verdict("confirm", N_("Win+R opens the Run dialog, which can start any program, so Vayke asks first."),
                            "system")
-        if keys == {"enter"} and _starts_shell_or_tool(_current_line(recent_text)):
-            return Verdict("confirm", N_("Pressing Enter would start a command shell or a system tool, so Vayke asks first."),
-                           "system")
+        if {"win", "x"} <= keys:
+            return Verdict("confirm", N_("Win+X opens a menu that can start a command shell or a system tool, "
+                                         "so Vayke asks first."), "system")
+        if "enter" in keys and _starts_shell_or_tool(_current_line(recent_text)):
+            return _ENTER_STARTS_TOOL
         if "enter" in keys:
             refused = _text_verdict(_current_line(recent_text), "run")
             if refused is not None and refused.decision == "deny":
                 return refused  # Enter would run the dangerous line typed so far
-        if keys == {"shift", "delete"}:
+        if {"shift", "delete"} <= keys and not keys & {"ctrl", "alt"}:
             return Verdict("confirm", N_("Shift+Delete deletes for good, without the Recycle Bin."), "delete")
-        if app in FILE_MANAGERS and keys in ({"delete"}, {"ctrl", "d"}):
+        if app in FILE_MANAGERS and ("delete" in keys or {"ctrl", "d"} <= keys):
             return Verdict("confirm", N_("This deletes the selected files or folders."), "delete")
-        if keys in ({"enter"}, {"ctrl", "enter"}) and recent_text.strip():
+        if "enter" in keys and "shift" not in keys and recent_text.strip():
             native = app in MAIL_APPS or app in CHAT_APPS
-            web = _is_chat(window) or (keys == {"ctrl", "enter"} and _is_mail(window))
+            web = _is_chat(window) or ("ctrl" in keys and _is_mail(window))
             if native or web:
                 return Verdict("confirm", N_("Pressing Enter here may send the message Vayke just typed."), "send")
-        if keys == {"alt", "s"} and app in MAIL_APPS:
+        if {"alt", "s"} <= keys and app in MAIL_APPS:
             return Verdict("confirm", N_("Alt+S sends the email in this app."), "send")
+        element = seen.element
+        if keys & {"enter", "space"} and not mods and element is not None and element.role in _CONTROL_ROLES:
+            # Enter or Space on the focused button presses it: "focus #N" then "press space" is a click.
+            labelled = self._label(Command("click"), element, recent_text)
+            if labelled is not None:
+                return labelled
         return _ALLOW
+
+
+_ENTER_STARTS_TOOL = Verdict(
+    "confirm", N_("Pressing Enter would start a command shell or a system tool, so Vayke asks first."), "system")

@@ -147,9 +147,16 @@ def windows_tray_on_left() -> bool:
         import ctypes
         from ctypes import wintypes
 
-        user32 = ctypes.windll.user32
+        # Its own prototypes: HWNDs are 64-bit, and ctypes' default int would cut them.
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+        user32.FindWindowW.restype = wintypes.HWND
+        user32.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
+        user32.FindWindowExW.restype = wintypes.HWND
+        user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        user32.GetWindowRect.restype = wintypes.BOOL
         bar = user32.FindWindowW("Shell_TrayWnd", None)
-        notify = user32.FindWindowExW(bar, None, "TrayNotifyWnd", None) if bar else 0
+        notify = user32.FindWindowExW(bar, None, "TrayNotifyWnd", None) if bar else None
         if not bar or not notify:
             return False
         a, b = wintypes.RECT(), wintypes.RECT()
@@ -1324,7 +1331,9 @@ class Panel(SG.GlassWindow):
         self.notice_box.addWidget(notice)
         self._notice_holder.setVisible(True)
         if notice.level == "info":
-            QTimer.singleShot(9000, lambda n=notice: self._drop_notice(n))
+            # Tied to the notice: a language change rebuilds the panel, and a timer
+            # left behind must not reach a notice (or a panel) that is gone.
+            QTimer.singleShot(9000, notice, lambda n=notice: self._drop_notice(n))
         self.schedule_fit()
         return notice
 
@@ -1437,7 +1446,7 @@ class Panel(SG.GlassWindow):
         self.edit.setFocus(Qt.FocusReason.ActiveWindowFocusReason)
         if screen is not None:
             # Once the window is really on that display, make sure the size and place held.
-            QTimer.singleShot(0, lambda s=screen: self._settle_on(s))
+            QTimer.singleShot(0, self, lambda s=screen: self._settle_on(s))
 
     def _settle_on(self, screen) -> None:
         if not self.isVisible() or self._moved_by_user:

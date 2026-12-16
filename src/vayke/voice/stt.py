@@ -527,7 +527,14 @@ class LocalWhisper:
     async def transcribe(self, pcm: bytes, rate: int, language: str | None = None) -> str:
         if _too_short(pcm, rate):
             return ""
-        return await asyncio.to_thread(self._run, pcm, rate, _language(language))
+        stop = threading.Event()
+        try:
+            return await asyncio.to_thread(self._run, pcm, rate, _language(language), stop)
+        except asyncio.CancelledError:
+            # The thread cannot be killed, but it stops at the next piece of speech instead of keeping
+            # the CPU (and the model, which the next request waits for) busy to the end.
+            stop.set()
+            raise
 
     def _load(self, force_cpu: bool = False) -> Any:
         with self._lock:
@@ -554,7 +561,7 @@ class LocalWhisper:
             self.device = "cpu"
             return self._model
 
-    def _run(self, pcm: bytes, rate: int, language: str) -> str:
+    def _run(self, pcm: bytes, rate: int, language: str, stop: threading.Event | None = None) -> str:
         import numpy as np
 
         if rate != 16000:
@@ -565,7 +572,7 @@ class LocalWhisper:
         t0 = time.perf_counter()
         model = self._load()
         try:
-            text = self._decode(model, audio, language)
+            text = self._decode(model, audio, language, stop)
         except ProviderError:
             raise
         except Exception as exc:
@@ -575,15 +582,17 @@ class LocalWhisper:
                 ) from exc
             # CUDA libraries that load but do not work (a missing cuDNN is typical).
             log.info("local voice: the GPU failed during transcription, switching to the CPU")
-            text = self._decode(self._load(force_cpu=True), audio, language)
+            text = self._decode(self._load(force_cpu=True), audio, language, stop)
         self.last_ms = (time.perf_counter() - t0) * 1000.0
         log.debug(
             "%s (%s) transcribed %.1f s of audio in %.0f ms", self.name, self.device, len(audio) / 16000, self.last_ms
         )
         return _tidy(text)
 
-    def _decode(self, model: Any, audio: Any, language: str) -> str:
+    def _decode(self, model: Any, audio: Any, language: str, stop: threading.Event | None = None) -> str:
         with self._lock:
+            if stop is not None and stop.is_set():
+                return ""
             segments, _info = model.transcribe(
                 audio,
                 language=language or None,
@@ -592,7 +601,12 @@ class LocalWhisper:
                 condition_on_previous_text=False,
                 without_timestamps=True,
             )
-            return " ".join(seg.text.strip() for seg in segments).strip()
+            parts: list[str] = []
+            for seg in segments:  # decoded lazily, one piece at a time
+                if stop is not None and stop.is_set():
+                    break
+                parts.append(seg.text.strip())
+            return " ".join(parts).strip()
 
 
 def _cuda_usable() -> bool:
@@ -624,6 +638,23 @@ def _base_url(settings: Settings, vendor: str) -> str:
     return (settings.base_urls.get(vendor) or DEFAULT_BASE_URLS.get(vendor) or "").strip().rstrip("/")
 
 
+def _base_url_problem(settings: Settings, vendor: str, base: str) -> str:
+    """"" when ``base`` is safe to send recordings and a key to; else why not, for the user.
+
+    The same rule as for the planner: plain http only to this PC (the recording and the key would
+    otherwise cross the network unencrypted), unless the user set the address and allowed it.
+    """
+    from ..brain.providers.base import check_base_url
+
+    try:
+        check_base_url(LABELS.get(vendor, vendor), base, explicit=bool((settings.base_urls.get(vendor) or "").strip()))
+    except ProviderError as exc:
+        return join(str(exc), getattr(exc, "hint", "") or "")
+    except Exception:  # noqa: BLE001 - cannot tell: refuse rather than send audio somewhere unknown
+        return fmt("The address for {service} is not a web address.", service=marked(LABELS.get(vendor, vendor)))
+    return ""
+
+
 def _plan(spec: str, settings: Settings, secrets: SecretStore | None) -> tuple[str, str, str, str, str]:
     """Resolve a spec to (vendor, model, key, base_url, problem). ``problem`` is "" when usable."""
     wanted = (spec or "auto").strip()
@@ -648,11 +679,11 @@ def _plan(spec: str, settings: Settings, secrets: SecretStore | None) -> tuple[s
     if vendor == "openai-compatible":
         if not base:
             return vendor, model, key, base, N_("Voice is set to your own speech server, but its address is not set.")  # tr: a status line in Settings > Voice
-        return vendor, model, key, base, ""  # these servers often run without a key
+        return vendor, model, key, base, _base_url_problem(settings, vendor, base)  # often run without a key
     if not key:
         return vendor, model, key, base, fmt("Voice is set to {service}, but no {service} key is saved.",  # tr: a status line in Settings > Voice
                                              service=marked(LABELS[vendor]))
-    return vendor, model, key, base, ""
+    return vendor, model, key, base, _base_url_problem(settings, vendor, base)
 
 
 def make_stt(

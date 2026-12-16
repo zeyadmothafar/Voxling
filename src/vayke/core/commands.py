@@ -675,6 +675,8 @@ def is_noise(line: str) -> bool:
         found = _verb_of(_clean(s))
         if found is not None and found[0] == "do":
             return SKILL_NAME.match(found[3]) is None  # "Do the following:" is prose
+        if found is not None and not found[3].rstrip(":").strip():
+            return True  # "Click:", "Done:": a label over the lines that follow, never a bare command
         return found is None or found[0] not in VERBS  # "Plan:", "Here is what I will do:"
     return False
 

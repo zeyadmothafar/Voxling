@@ -37,6 +37,7 @@ from ...core.config import Settings
 from ...core.text import N_, fmt, fmt_n
 from ...core.types import Frame, Provider, ProviderError, frame_diff
 from ..memory import LiveHistory, local_command, model_context
+from ...win.capture import CaptureError
 from ..stall import run_blocking, within
 from .base import LiveBackend, LiveEvent, LiveUsage, Microphone, Speaker
 from .prompt import system_instruction
@@ -63,10 +64,25 @@ REPLY_GRACE_S = 12.0  # one bounded wait after asking for the missing reply
 REPLY_TEXT = ("(Vayke: no reply reached the user. Acknowledge their latest request aloud and continue "
               "only unfinished work. If anything is unclear, ask them to repeat it. "
               "Never repeat an action or treat this reminder as approval.)")
+def conversation_language(settings) -> str:
+    """The language a conversation speaks: the speech language if one is set, else Vayke's own language."""
+    spoken = (getattr(settings, "language", "") or "").strip()
+    if spoken and spoken.lower() != "auto":
+        return spoken
+    try:
+        from ...ui.i18n import resolve
+
+        app = resolve(getattr(settings, "ui_language", "system"))
+    except Exception:  # noqa: BLE001 - no Qt here: let the user's speech decide
+        return ""
+    return app if app and not app.startswith("xx") else ""
+
+
 NUDGE_TEXT = ("(Vayke: use the last tool result. Do only the remaining steps, or report the outcome. "
               "Never repeat a completed action.)")
 UNFINISHED_TEXT = ("(Vayke: the user's request is not finished yet: \"{request}\". {missing}"
                    "Continue only the missing steps. Never repeat completed actions or open another draft.)")
+ACTIVITY_STUCK_S = 30.0  # the user 'speaking' this long with no words heard: a lost end-of-speech signal
 STALL_S = 8.0  # mid-request, the model silent this long (no words, no tool, no turn end): check the job
 JOB_REMINDERS = 4  # reminders for one request at most: a model that keeps stopping is left to the user
 STOP_STEP_S = 2.0  # each step of stop(): the tools, the running tasks, releasing keys, closing the connection
@@ -184,6 +200,7 @@ class LiveSession:
         self._preroll: collections.deque[bytes] = collections.deque(maxlen=8)  # about 320 ms of lead-in
         self.deps = deps
         self.d = deps
+        self._language = ""  # the conversation's language code, set at start
         self.clock = deps.clock
         self.sleep = deps.sleep
         self.halted = False  # Esc twice: running actions stop (reset by the next tool call)
@@ -224,6 +241,7 @@ class LiveSession:
         self._last_out_at = 0.0  # when the model last said or did anything
         self._stall_checked = -1  # this quiet spell already has a reminder or a check
         self._activity = False  # the service says the user is speaking
+        self._activity_at = 0.0  # when the service last said so, or a word of the user's arrived
         self._awaiting = False  # the user stopped; nothing has come back yet
         self._reply_since: float | None = None  # waiting for first output or a reply to a reminder
         self._reply_prompted = False
@@ -269,7 +287,9 @@ class LiveSession:
         try:
             names = await asyncio.to_thread(self.tools.skill_names)  # the first call imports the skill modules
             catalogue = self.tools.skill_catalogue() if names else ""
-            instruction = system_instruction(d.settings.mode, d.settings.language, catalogue)
+            self._language = conversation_language(d.settings)
+            instruction = system_instruction(d.settings.mode, self._language, catalogue,
+                                             getattr(d.settings, "arabic_dialect", "match"))
             shared = d.settings.memory_enabled and d.settings.memory_cloud
             recall = shared and d.settings.history_enabled
             if shared:
@@ -754,6 +774,7 @@ class LiveSession:
         elif k == "transcript_in":
             self._in_line += ev.text
             self._last_activity = now
+            self._activity_at = now
             if ev.text.strip():
                 self._unheard_since = None
                 self._reply_since = now
@@ -785,6 +806,7 @@ class LiveSession:
                     d.events.caption("vayke", done, False)
         elif k == "activity":
             self._activity = bool(ev.active)
+            self._activity_at = now
             self._heard_speech |= self._activity
             if ev.active and self._reply_since is None:
                 self._unheard_since = now
@@ -838,6 +860,15 @@ class LiveSession:
             self._unheard_since = None
             self._got_output = True
         self._update_state()
+
+    def _language_reminder(self) -> str:
+        """Appended to Vayke's own notes: they're English, and a model reading them drifts into English."""
+        from .prompt import LANGUAGE_NAMES
+
+        name = LANGUAGE_NAMES.get((getattr(self, "_language", "") or "").split("-")[0].lower(), "")
+        if not name or name == "English":  # the notes are English already: nothing to drift from
+            return ""
+        return f" (Keep speaking {name}, or the language the user switched to.)"
 
     def _finish_in(self) -> None:
         line = " ".join(self._in_line.split())
@@ -1060,10 +1091,13 @@ class LiveSession:
                   "of the request, with a next step it could do now without asking the user anything?"),
             yes_means=("a part of the request is not done yet (reading a file does not display it unless "
                        "the result says it was brought to the front, so check explicit open requests), or "
+                       "it made fewer items than asked (5 images asked, 1 made; a deck without the requested "
+                       "pictures), or "
                        "it read a file but wrote no requested email, or "
                        "opened a file but did nothing with it, or it said what it would do next and stopped"),
-            no_means=("every part of the request is done, or it asked the user a question, needs the user's "
-                      "answer, said it cannot do it, or the request was only a question or a chat"),
+            no_means=("every part of the request is done (an offer of a further, optional step counts as done), "
+                      "or it asked the user a question, needs the user's answer, said it cannot do it, or the "
+                      "request was only a question or a chat"),
         )
         done = "\n".join(f"- {line}" for line in steps[-12:]) or "- (no tool calls)"
         context = (f"User's request: {request[:600]}\nSteps done so far:\n{done}\n"
@@ -1091,7 +1125,8 @@ class LiveSession:
         self._awaiting = True
         self._update_state()
         missing = "You said what you would do next but did not call the tool. " if said and not tools else ""
-        await self._send_text_safe(UNFINISHED_TEXT.format(request=request[:300].replace('"', "'"), missing=missing))
+        await self._send_text_safe(UNFINISHED_TEXT.format(request=request[:300].replace('"', "'"), missing=missing)
+                                   + self._language_reminder())
 
     async def _nudge_if_silent(self, progress: int) -> None:
         """Gemini Live sometimes takes a tool result and never answers: the orb then waits for
@@ -1107,7 +1142,7 @@ class LiveSession:
         self._reply_prompted = True
         self._awaiting = True
         self._update_state()
-        await self._send_text_safe(NUDGE_TEXT)
+        await self._send_text_safe(NUDGE_TEXT + self._language_reminder())
 
     def _stop_actions_now(self) -> None:
         if not self._running:
@@ -1186,6 +1221,11 @@ class LiveSession:
         except Exception:
             spk = 0.0
         d.events.voice_level(self._mic_level, spk)
+        if self._activity and now - self._activity_at > ACTIVITY_STUCK_S:
+            # The service said "speaking" and never said it stopped, and no words came: without this
+            # the conversation would never count as quiet and would bill until its time limit.
+            log.info("live: no end of speech for %.0f s; treating the user as quiet", now - self._activity_at)
+            self._activity = False
         if self._user_speaking() or self._speaker_has_audio() or self._busy or self.tools.job_running:
             self._last_activity = now
         self._watch_reply(now)
@@ -1211,6 +1251,8 @@ class LiveSession:
         # listening. Keep the hard maximum even during recovery.
         waiting = (self._reply_since is not None or self.tools.pending is not None or self._reconnecting
                    or (self._model_turn_open and now - self._last_out_at < STALL_S + REPLY_GRACE_S))
+        if waiting:
+            self._last_activity = now  # the quiet spell starts when the wait ends, not before it
         quiet = 0.0 if waiting else now - self._last_activity
         left = float(s.live_silence_end_s) - quiet
         silence_left = max(0, int(math.ceil(left))) if not waiting and left <= SILENCE_WARN_S else None
@@ -1277,6 +1319,11 @@ class LiveSession:
             frame = await asyncio.to_thread(self.tools.grab, window, d.settings.max_edge)
         except asyncio.CancelledError:
             raise
+        except CaptureError as exc:
+            # A locked screen or a Windows security prompt: one line per spell, never a traceback per frame.
+            if not getattr(exc, "repeated", False):
+                log.info("live frame skipped: %s", exc)
+            return
         except Exception:
             log.warning("capturing a live frame failed", exc_info=True)
             return

@@ -419,10 +419,16 @@ def _token_integrity(L: _Libs, process_handle) -> int | None:
         sid = ctypes.cast(buf, ctypes.POINTER(ctypes.c_void_p))[0]  # TOKEN_MANDATORY_LABEL.Label.Sid
         if not sid:
             return None
-        count = L.advapi32.GetSidSubAuthorityCount(sid)[0]
+        count_ptr = L.advapi32.GetSidSubAuthorityCount(sid)
+        if not count_ptr:
+            return None  # a NULL pointer: reading it would crash, and "unreadable" means "do not drive"
+        count = count_ptr[0]
         if not count:
             return None
-        return int(L.advapi32.GetSidSubAuthority(sid, count - 1)[0])
+        rid_ptr = L.advapi32.GetSidSubAuthority(sid, count - 1)
+        if not rid_ptr:
+            return None
+        return int(rid_ptr[0])
     finally:
         L.kernel32.CloseHandle(token)
 
@@ -714,8 +720,12 @@ class WindowsShell:
                 return self._info(L, candidate)
         return None
 
-    def window_at(self, sx: int, sy: int) -> WindowInfo | None:
-        """The top-level window under a screen point, ignoring Vayke's own windows."""
+    def window_at(self, sx: int, sy: int, *, include_own: bool = False) -> WindowInfo | None:
+        """The top-level window under a screen point, ignoring Vayke's own windows.
+
+        ``include_own``: report one of Vayke's own windows (``own=True``) when it is what a click
+        there would hit, so the executor never clicks its own confirmation pill. Click-through
+        overlays are never what a click hits."""
         L = _api()
         ensure_dpi_aware()
         sx, sy = int(sx), int(sy)
@@ -723,14 +733,15 @@ class WindowsShell:
         root = L.user32.GetAncestor(hwnd, _GA_ROOT) if hwnd else None
         if root and not self._is_own(L, root):
             return self._info(L, root)
+        if root and include_own and not self._click_through(L, root):
+            return self._info(L, root)
         for candidate in self._top_windows(L):
             if not L.user32.IsWindowVisible(candidate) or L.user32.IsIconic(candidate):
                 continue
             if self._is_own(L, candidate) or self._cloaked(L, candidate):
                 continue
-            ex = L.GetWindowLongPtr(candidate, _GWL_EXSTYLE)
-            if ex & _WS_EX_TRANSPARENT and ex & _WS_EX_LAYERED:
-                continue  # click-through overlay
+            if self._click_through(L, candidate):
+                continue
             x, y, w, h = self._rect(L, candidate)
             if w > 0 and h > 0 and x <= sx < x + w and y <= sy < y + h:
                 return self._info(L, candidate)
@@ -857,6 +868,12 @@ class WindowsShell:
         except Exception as exc:
             log.exception("resolving an open target failed")
             return ActionResult(ok=False, via="shell", error="failed", detail=f"Could not look that up: {exc}")
+        return self.open_resolved(text, hit, activate=activate)
+
+    def open_resolved(self, target: str, hit: tuple[str, str, str] | None, *, activate: bool = True) -> ActionResult:
+        """Launch exactly what ``resolve(target)`` returned (``hit``), so what the safety gate
+        judged is what starts; ``None`` reports that nothing was found."""
+        text = clean_target(target)
         if hit is None:
             if not text:
                 detail = "Nothing to open: the name is empty."
@@ -881,6 +898,20 @@ class WindowsShell:
             reason = (exc.strerror or str(exc)).strip().rstrip(".")
             return ActionResult(ok=False, via="shell", error="failed", detail=f"Windows could not open {display}: {reason}")
         return ActionResult(ok=True, via="shell", detail=f"Opened {display}")
+
+    def shortcut_target(self, lnk: str) -> str:
+        """The program a .lnk shortcut starts ("" when there is none, such as a Store app's)."""
+        if sys.platform != "win32" or not str(lnk).lower().endswith(".lnk"):
+            return ""
+        try:
+            import comtypes.client
+
+            with _Com():
+                link = comtypes.client.CreateObject("WScript.Shell", dynamic=True).CreateShortcut(str(lnk))
+                return str(link.TargetPath or "")
+        except Exception:
+            log.debug("could not read a shortcut's target", exc_info=True)
+            return ""
 
     def warm_index(self) -> None:
         """Start scanning installed apps in the background (also done by the constructor)."""
@@ -924,9 +955,14 @@ class WindowsShell:
     def _launch(self, kind: str, value: str, activate: bool) -> None:
         """Start the resolved target. Raises OSError (with ``winerror``) on failure."""
         L = _api()
-        file, params = value, None
+        file, params, verb = value, None, "open"
         if kind == "aumid":
-            file, params = "explorer.exe", "shell:AppsFolder\\" + value
+            # Explorer from the Windows folder, never one found on the search path; the id quoted.
+            file, params = _explorer_exe(), '"shell:AppsFolder\\' + value.replace('"', "") + '"'
+        elif kind in ("url", "uri"):
+            file = launch_link(value)
+        elif kind == "path":
+            verb = None  # a document opens with its own default action (Play, Open, ...)
         if activate:
             # Let the new app take the foreground even though Vayke is in the background.
             self._claim_last_input()
@@ -934,10 +970,12 @@ class WindowsShell:
         info = _SHELLEXECUTEINFOW()
         info.cbSize = ctypes.sizeof(info)
         info.fMask = _SEE_MASK_NOASYNC | _SEE_MASK_FLAG_NO_UI
+        info.lpVerb = verb
         info.lpFile = file
         info.lpParameters = params
-        if kind in ("exe", "shortcut", "path") and os.path.isabs(value):
-            info.lpDirectory = os.path.expanduser("~") if kind != "path" else os.path.dirname(value)
+        # The app starts in the user's folder, never in the folder of the file it opens: a program
+        # started in Downloads could load a planted DLL from there.
+        info.lpDirectory = os.path.expanduser("~")
         info.nShow = _SW_SHOWNORMAL if activate else _SW_SHOWNOACTIVATE
         with _Com():
             ok = L.shell32.ShellExecuteExW(ctypes.byref(info))
@@ -980,6 +1018,10 @@ class WindowsShell:
         pid = wintypes.DWORD(0)
         L.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
         return pid.value == L.kernel32.GetCurrentProcessId()
+
+    def _click_through(self, L: _Libs, hwnd: int) -> bool:
+        ex = L.GetWindowLongPtr(hwnd, _GWL_EXSTYLE)
+        return bool(ex & _WS_EX_TRANSPARENT and ex & _WS_EX_LAYERED)
 
     def _cloaked(self, L: _Libs, hwnd: int) -> bool:
         if L.dwmapi is None:
@@ -1027,8 +1069,11 @@ class WindowsShell:
         app, elevated = "", False
         handle = L.kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid) if pid else None
         if not handle:
-            # Access denied means a protected or higher-privilege process; a dead pid is just gone.
-            elevated = bool(pid) and ctypes.get_last_error() == _ERROR_ACCESS_DENIED
+            # A process Vayke cannot even look at (access denied, a protected process, an unknown
+            # owner) is treated as one it must not drive: failing open would let it act there.
+            elevated = True
+            if not pid:
+                return app, elevated  # no owner to remember
         else:
             try:
                 size = wintypes.DWORD(1024)
@@ -1063,8 +1108,11 @@ class WindowsShell:
                 u.GetWindowThreadProcessId(core, ctypes.byref(core_pid))
                 if core_pid.value and core_pid.value != pid:
                     real_app, real_elevated = self._process_facts(L, int(core_pid.value))
+                    # An elevated Store app's process cannot be opened, so it has no name; its
+                    # elevation still counts.
+                    elevated = elevated or real_elevated
                     if real_app:
-                        pid, app, elevated = int(core_pid.value), real_app, real_elevated
+                        pid, app = int(core_pid.value), real_app
         length = u.GetWindowTextLengthW(hwnd)
         buf = ctypes.create_unicode_buffer(max(1, length) + 1)
         u.GetWindowTextW(hwnd, buf, len(buf))
@@ -1077,6 +1125,17 @@ class WindowsShell:
             elevated=elevated,
             own=self._is_own(L, hwnd),
         )
+
+
+def _explorer_exe() -> str:
+    windir = os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows"
+    return os.path.join(windir, "explorer.exe")
+
+
+def launch_link(value: str) -> str:
+    """A URL or URI as handed to Windows: spaces and quotes percent-encoded, so the browser
+    receives one address and never an extra command-line argument."""
+    return re.sub(r"[\s\"<>]", lambda m: "%{:02X}".format(ord(m.group(0))), value.strip())
 
 
 def _display_for(text: str) -> str:

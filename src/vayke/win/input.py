@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import secrets
 import sys
 import threading
 import time
@@ -26,8 +27,9 @@ from vayke.win.dpi import ensure_dpi_aware
 
 log = logging.getLogger("vayke.input")
 
-# "AMRK": marks events Vayke injected. The hooks ignore events that carry it.
-OUR_TAG: int = 0x414D524B
+# Marks events Vayke injected; the hooks ignore events that carry it. Drawn fresh for each run so
+# another program cannot pass its own input off as Vayke's by copying a well-known number.
+OUR_TAG: int = secrets.randbits(32) | 1
 
 INPUT_MOUSE = 0
 INPUT_KEYBOARD = 1
@@ -61,6 +63,7 @@ GMEM_MOVEABLE = 0x0002
 HWND_MESSAGE = -3
 PASTE_RESTORE_S = 2.5  # the app has this long to read the pasted text before the old text comes back
 CLIPBOARD_TRIES = 25  # another app may hold the clipboard for a moment: try this many times, 10 ms apart
+RELEASE_WAIT_S = 0.25  # release_all() waits at most this long for a post() stuck in SendInput
 # Registered formats that keep pasted text out of Win+V history and the cloud clipboard.
 _PRIVATE_FORMATS = ("ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory",
                     "CanUploadToCloudClipboard")
@@ -274,6 +277,8 @@ def _clipboard_set_text(text: str | None) -> int | None:
     # A clipboard opened without a window loses its owner on EmptyClipboard, and SetClipboardData
     # then fails: own it with a message-only window that is never shown, destroyed right after.
     owner = u.CreateWindowExW(0, "STATIC", None, 0, 0, 0, 0, 0, HWND_MESSAGE, None, None, None)
+    if not owner:
+        return None  # without an owner EmptyClipboard would wipe the user's clipboard and the set would fail
     try:
         if not _open_clipboard(owner):
             return None
@@ -307,6 +312,52 @@ def _send_input(inputs: Sequence[INPUT]) -> int:
     user32 = _api()
     array = (INPUT * len(inputs))(*inputs)
     return int(user32.SendInput(len(inputs), array, ctypes.sizeof(INPUT)))
+
+
+class _GUITHREADINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD), ("hwndActive", wintypes.HWND),
+        ("hwndFocus", wintypes.HWND), ("hwndCapture", wintypes.HWND), ("hwndMenuOwner", wintypes.HWND),
+        ("hwndMoveSize", wintypes.HWND), ("hwndCaret", wintypes.HWND), ("rcCaret", wintypes.RECT),
+    ]
+
+
+_ES_PASSWORD = 0x0020
+_GWL_STYLE = -16
+_focus_api = None
+
+
+def _focused_password_box() -> bool:
+    """True when the keyboard focus is in a classic Windows edit box that hides what is typed.
+
+    Catches the password boxes of ordinary Windows dialogs (and WinForms) without UI Automation.
+    Browser and modern-app password fields are not seen here; the caller knows about those.
+    """
+    global _focus_api
+    if sys.platform != "win32":
+        return False
+    try:
+        if _focus_api is None:
+            u = ctypes.WinDLL("user32", use_last_error=True)
+            u.GetGUIThreadInfo.argtypes = [wintypes.DWORD, ctypes.POINTER(_GUITHREADINFO)]
+            u.GetGUIThreadInfo.restype = wintypes.BOOL
+            u.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+            u.GetClassNameW.restype = ctypes.c_int
+            u.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
+            u.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+            _focus_api = u
+        u = _focus_api
+        info = _GUITHREADINFO()
+        info.cbSize = ctypes.sizeof(_GUITHREADINFO)
+        if not u.GetGUIThreadInfo(0, ctypes.byref(info)) or not info.hwndFocus:
+            return False
+        name = ctypes.create_unicode_buffer(128)
+        u.GetClassNameW(info.hwndFocus, name, 128)
+        if "edit" not in name.value.lower():  # the bit means something else for other classes
+            return False
+        return bool(u.GetWindowLongPtrW(info.hwndFocus, _GWL_STYLE) & _ES_PASSWORD)
+    except Exception:  # noqa: BLE001 - cannot tell: the caller's own checks still apply
+        return False
 
 
 def _virtual_screen() -> tuple[int, int, int, int]:
@@ -473,6 +524,7 @@ class SendInputBackend:
         self._clip_timer: threading.Timer | None = None  # puts the user's clipboard back
         self._clip_saved: tuple[str, str] | None = None  # what was on the clipboard before Vayke pasted
         self._clip_seq = 0  # the clipboard's sequence number right after Vayke set it
+        self._clip_inflight = 0  # pastes between setting the clipboard and their Ctrl+V going in
         #: Screen px of the last pointer position Vayke set, or None.
         self.last_injected_pos: tuple[int, int] | None = None
         self._lock = threading.RLock()
@@ -495,32 +547,49 @@ class SendInputBackend:
             elif ev.kind == "paste":
                 self._paste(ev.text, gen)
             else:
-                inputs = self.translate(ev)
-                with self._lock:
-                    if self._generation != gen:
-                        return
-                    self._remember(ev)
-                    self._dispatch(inputs)
+                self._send_one(ev, gen)
 
     def release_all(self) -> None:
-        """Release every key and mouse button this backend is holding. Never raises."""
-        with self._lock:
-            self._generation += 1
+        """Release every key and mouse button this backend is holding. Never raises.
+
+        Safe on the Esc-twice thread: it never waits more than ``RELEASE_WAIT_S`` for a ``post`` that
+        is stuck inside SendInput. Whatever could not be released stays listed, so the next call
+        tries again.
+        """
+        # First, without the lock: a running post() stops before its next event.
+        self._generation += 1
+        got = self._lock.acquire(timeout=RELEASE_WAIT_S)
+        try:
+            if not got:
+                log.warning("input is busy; releasing held keys and buttons without waiting for it")
+            try:
+                buttons = list(self._buttons_down)
+                keys = list(self._keys_down.items())
+            except RuntimeError:  # changed under us (no lock): a moment later it is settled
+                buttons, keys = list(self._buttons_down), list(self._keys_down.items())
             inputs: list[INPUT] = []
-            for button in reversed(list(self._buttons_down)):
+            for button in reversed(buttons):
                 _down, up, data = _BUTTONS[button]
                 inputs.append(mouse_input(up, data=data))
-            for _name, (vk, scan, extended) in reversed(list(self._keys_down.items())):
+            for _name, (vk, scan, extended) in reversed(keys):
                 flags = KEYEVENTF_KEYUP | (KEYEVENTF_EXTENDEDKEY if extended else 0)
                 inputs.append(key_input(vk=vk, scan=scan, flags=flags))
-            self._buttons_down.clear()
-            self._keys_down.clear()
             if not inputs:
                 return
             try:
                 self._dispatch(inputs)
             except Exception as exc:
                 log.warning("could not release held keys or buttons: %s", exc)
+                return  # still listed: they may still be down
+            for button in buttons:
+                self._buttons_down.pop(button, None)
+            for name, _ in keys:
+                self._keys_down.pop(name, None)
+        except Exception:  # noqa: BLE001 - the kill switch calls this: it must never raise
+            log.warning("releasing held keys failed", exc_info=True)
+        finally:
+            if got:
+                self._lock.release()
 
     # ---- additions
 
@@ -563,17 +632,48 @@ class SendInputBackend:
 
     # ---- internals
 
+    def _send_one(self, ev: InputEvent, gen: int) -> bool:
+        """Send one mouse or key event unless release_all() came first. False when it did."""
+        inputs = self.translate(ev)
+        with self._lock:
+            if self._generation != gen:
+                return False
+            self._remember(ev)
+            self._dispatch(inputs)
+            self._forget(ev)
+            if self._generation != gen and ev.kind in ("key_down", "mouse_down"):
+                # release_all() ran while this press was stuck in SendInput and could not wait for it:
+                # its release may have gone in first, so let go of this one again.
+                self._let_go(ev)
+        return True
+
+    def _let_go(self, ev: InputEvent) -> None:
+        """Release one press at once (lock held). Never raises."""
+        try:
+            up = InputEvent("key_up" if ev.kind == "key_down" else "mouse_up", key=ev.key, button=ev.button)
+            self._dispatch(self.translate(up))
+            self._forget(up)
+        except Exception as exc:  # noqa: BLE001 - still listed: the next release_all() tries again
+            log.warning("could not release a key or button: %s", exc)
+
     def _remember(self, ev: InputEvent) -> None:
-        """Track what is held and where the pointer was put (call with the lock held)."""
+        """Before sending (lock held): note what goes down and where the pointer goes.
+
+        A press is listed before SendInput is called: if it fails half-way, releasing a key that never
+        went down is harmless, while forgetting one that did would leave it stuck.
+        """
         if ev.x is not None and ev.y is not None and ev.kind in ("mouse_move", "mouse_down", "mouse_up", "scroll"):
             self.last_injected_pos = (int(ev.x), int(ev.y))
         if ev.kind == "mouse_down":
             self._buttons_down[ev.button] = None
-        elif ev.kind == "mouse_up":
-            self._buttons_down.pop(ev.button, None)
         elif ev.kind == "key_down":
             vk, extended = key_to_vk(ev.key)
             self._keys_down[ev.key] = (vk, _scan_code(vk), extended)
+
+    def _forget(self, ev: InputEvent) -> None:
+        """After SendInput took a release (lock held): it is no longer held. A refused one stays listed."""
+        if ev.kind == "mouse_up":
+            self._buttons_down.pop(ev.button, None)
         elif ev.kind == "key_up":
             self._keys_down.pop(ev.key, None)
 
@@ -636,13 +736,20 @@ class SendInputBackend:
         """Clipboard + Ctrl+V; the previous clipboard text comes back after ``paste_restore_s``."""
         if not text or self._generation != gen:
             return
+        if _focused_password_box():
+            # Anything on the clipboard can be read by every program: a password is typed instead.
+            self._type_text(text, gen)
+            return
         body = text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n")  # what Windows text uses
         try:
             with self._clip_lock:
                 pending, self._clip_timer = self._clip_timer, None
-                if pending is not None:
-                    pending.cancel()
-                    saved = self._clip_saved  # an earlier paste's restore had not run: that is still the user's
+                if pending is not None or self._clip_inflight:
+                    if pending is not None:
+                        pending.cancel()
+                    # An earlier paste's restore has not run, or another thread's paste is under way:
+                    # the clipboard holds Vayke's text, and what was saved before it is the user's.
+                    saved = self._clip_saved
                 else:
                     saved = _clipboard_get_text()
                 seq = _clipboard_set_text(body) if saved is not None else None
@@ -651,21 +758,18 @@ class SendInputBackend:
                         self._arm_restore(saved, self._clip_seq)
                     raise OSError("clipboard busy")
                 self._clip_saved, self._clip_seq = saved, seq
+                self._clip_inflight += 1  # no restore until this Ctrl+V is in
         except (OSError, InputBlocked, AttributeError, ValueError):
             log.info("the clipboard could not be used; typing the text instead")
             self._type_text(text, gen)
             return
         try:
             for kind, key in (("key_down", "ctrl"), ("key_down", "v"), ("key_up", "v"), ("key_up", "ctrl")):
-                ev = InputEvent(kind, key=key)
-                inputs = self.translate(ev)
-                with self._lock:
-                    if self._generation != gen:
-                        return
-                    self._remember(ev)
-                    self._dispatch(inputs)
+                if not self._send_one(InputEvent(kind, key=key), gen):
+                    return
         finally:
             with self._clip_lock:
+                self._clip_inflight -= 1
                 self._arm_restore(self._clip_saved, self._clip_seq)
 
     def _arm_restore(self, saved: tuple[str, str] | None, seq: int) -> None:
@@ -675,11 +779,13 @@ class SendInputBackend:
         self._clip_timer, self._clip_saved, self._clip_seq = timer, saved, seq
         timer.start()
 
-    def _restore_clipboard(self, timer: threading.Timer | None = None) -> None:
+    def _restore_clipboard(self, timer: threading.Timer | None = None, *, now: bool = False) -> None:
         """Put back what was on the clipboard before Vayke pasted, unless something was copied since."""
         with self._clip_lock:
             if timer is not None and self._clip_timer is not timer:
                 return  # a newer paste took over
+            if self._clip_inflight and not now:
+                return  # another paste's Ctrl+V is still on its way; it arms the restore when it is in
             self._clip_timer = None
             saved, self._clip_saved = self._clip_saved, None
             try:
@@ -698,7 +804,7 @@ class SendInputBackend:
             if timer is None:
                 return
             timer.cancel()
-        self._restore_clipboard(timer)
+        self._restore_clipboard(timer, now=True)
 
 
 # --------------------------------------------------------------------------- manual smoke test

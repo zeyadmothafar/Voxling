@@ -117,3 +117,5 @@ class AppContext:
     # Registers a top-level window handle as Vayke's own, so it is never
     # treated as the user's target and is hidden from screen capture.
     register_window: Callable[[int], None] = lambda hwnd: None
+    # Forgets one when it is destroyed: Windows reuses handles, and a reused one belongs to someone else.
+    unregister_window: Callable[[int], None] = lambda hwnd: None

@@ -171,7 +171,7 @@ def test_base_url_override_for_openai():
 
 def test_plain_text_answers_are_accepted():
     rec = Recorder(httpx.Response(200, text="  just words \n"))
-    text, _ = transcribe("openai-compatible:x", rec, settings=Settings(base_urls={"openai-compatible": "http://h/v1"}))
+    text, _ = transcribe("openai-compatible:x", rec, settings=Settings(base_urls={"openai-compatible": "http://127.0.0.1/v1"}))
     assert text == "just words"
 
 

@@ -13,21 +13,28 @@ import time
 from typing import Callable
 
 
+def _safe(text: str) -> str:
+    """``text`` without keys or tokens: doctor output gets pasted into bug reports."""
+    from .core.redact import scrub
+
+    return scrub(text)
+
+
 class _Report:
     def __init__(self) -> None:
         self.failed = 0
         self.warned = 0
 
     def ok(self, what: str, detail: str = "") -> None:
-        print(f"  [ ok ] {what}" + (f": {detail}" if detail else ""))
+        print(_safe(f"  [ ok ] {what}" + (f": {detail}" if detail else "")))
 
     def warn(self, what: str, detail: str, fix: str = "") -> None:
         self.warned += 1
-        print(f"  [warn] {what}: {detail}" + (f"\n         -> {fix}" if fix else ""))
+        print(_safe(f"  [warn] {what}: {detail}" + (f"\n         -> {fix}" if fix else "")))
 
     def fail(self, what: str, detail: str, fix: str = "") -> None:
         self.failed += 1
-        print(f"  [FAIL] {what}: {detail}" + (f"\n         -> {fix}" if fix else ""))
+        print(_safe(f"  [FAIL] {what}: {detail}" + (f"\n         -> {fix}" if fix else "")))
 
 
 def _check(r: _Report, what: str, fn: Callable[[], str], fix: str = "") -> bool:
@@ -35,7 +42,7 @@ def _check(r: _Report, what: str, fn: Callable[[], str], fix: str = "") -> bool:
         r.ok(what, fn())
         return True
     except Exception as exc:
-        r.fail(what, f"{type(exc).__name__}: {str(exc)[:160]}", fix)
+        r.fail(what, f"{type(exc).__name__}: {_safe(str(exc))[:160]}", fix)  # scrub before cutting: a cut key escapes the patterns
         return False
 
 

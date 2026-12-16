@@ -18,10 +18,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable, Protocol
 
+from ..core.commands import MOUSE, is_paste
 from ..core.config import Settings
+from ..core.keys import base_modifier
+from ..core.safety import opens_remote
 from ..core.types import (
     INK_VERBS,
     ActionResult,
@@ -32,6 +35,7 @@ from ..core.types import (
     Frame,
     InputBlocked,
     InputEvent,
+    Verdict,
     WindowInfo,
 )
 
@@ -133,6 +137,13 @@ NOT_IN_FRONT = N_("Vayke could not bring that window to the front, so it did not
                    "Click the window once, then ask again.")  # tr: why a step did not work, shown under the step
 FRONT_CHANGED = N_("Another window came to the front, so Vayke stopped before clicking or typing in the wrong "
                    "place.")  # tr: why a step did not work, shown under the step
+OWN_WINDOW_IN_THE_WAY = N_("One of Vayke's own windows covers that spot, so Vayke did not click there.")  # tr: why a step did not work, shown under the step
+ADMIN_WINDOW_IN_THE_WAY = N_("A window that runs as administrator covers that spot, so Vayke did not click "
+                             "there.")  # tr: why a step did not work, shown under the step
+NEVER_DRIVE = N_("This step needs your mouse or keyboard, and Vayke is set never to use them. "
+                 "You can change this in Settings > Safety.")  # tr: why a step did not work, shown under the step
+
+
 class _Session:
     """Approvals that last until Vayke closes (shared by the typed path and conversations)."""
 
@@ -218,6 +229,13 @@ class Executor:
         except CommandError as exc:
             return _fail("bad_command", str(exc))
         except InputBlocked as exc:
+            # Windows refused part of the input: never leave a key or button it did take held down.
+            release = getattr(self.input, "release_all", None)
+            if release is not None:
+                try:
+                    await asyncio.to_thread(release)
+                except Exception:
+                    log.warning("release_all after blocked input failed", exc_info=True)
             return _fail("elevated_window", str(exc) or N_("Windows blocked the input. The app may be running as administrator."))
         except asyncio.CancelledError:
             raise
@@ -252,14 +270,24 @@ class Executor:
 
         # ---- an acting verb: gate first, in the mode the user has chosen by now
         self._follow_mode(ctx)
+        acting = ctx.mode in ("background", "drive")
+        # What the command really lands on when it names no element: the element under the pointer for
+        # a bare click or a held button, the focused control for Enter or Space.
+        seen = element if element is not None or not acting else await self._implicit_element(cmd, ctx)
+        # An open target is judged by what it resolves to ("Command Prompt" is cmd.exe), and exactly
+        # that is launched. A share on another computer is looked up only after the user's yes.
+        resolved, link, looked_up = None, "", False
+        if verb == "open" and acting and not opens_remote(cmd.text):
+            resolved, link, looked_up = await self._look_up(cmd.text)
         verdict = self.gate.check(
-            cmd, mode=ctx.mode, element=element, window=ctx.window, recent_text=ctx.recent_text
+            cmd, mode=ctx.mode, element=seen, window=ctx.window, recent_text=ctx.recent_text,
+            held=self._held(), resolved=resolved, link=link,
         )
         if verdict.decision == "deny":
             return _fail("denied", verdict.reason or N_("Vayke does not do that."))
         if verb == "do":
             return await self._skill(cmd, ctx)
-        label = describe(cmd, element)
+        label = describe(cmd, seen)
         point = None
         try:
             point = target_point(cmd, ctx.frame, ctx.table)
@@ -296,12 +324,11 @@ class Executor:
             return _fail("failed", N_("Windows did not lock the PC."))
 
         if verb == "open":
-            result = await asyncio.to_thread(self.shell.open, cmd.text, activate=True)
-            if result.ok:
-                ctx.acted = True
-            return result
+            return await self._open(cmd, ctx, resolved, link, looked_up)
 
-        if ctx.mode == "background" and not ctx.user_directed:
+        # An instant command is the input the user asked for, so it needs no "may I use the mouse"
+        # question; but "never use them" still means never.
+        if ctx.mode == "background" and (not ctx.user_directed or self.settings.drive_fallback == "never"):
             result = await self._background(cmd, ctx, element)
             if result.ok:
                 ctx.acted = True
@@ -312,7 +339,45 @@ class Executor:
             allowed = await self._allow_drive(cmd, ctx, label, point, result.detail)
             if allowed is not True:
                 return allowed
-        return await self._drive(cmd, ctx, element)
+        return await self._drive(cmd, ctx, element, seen=seen, verdict=verdict)
+
+    async def _open(self, cmd: Command, ctx: TurnContext, resolved: tuple | None, link: str,
+                    looked_up: bool) -> ActionResult:
+        if not looked_up and opens_remote(cmd.text):
+            # The user said yes to the share; what it holds is judged before it starts.
+            resolved, link, looked_up = await self._look_up(cmd.text)
+            if resolved is not None:
+                again = self.gate.check(cmd, mode=ctx.mode, window=ctx.window, resolved=resolved, link=link)
+                if again.decision == "deny":
+                    return _fail("denied", again.reason or N_("Vayke does not do that."))
+        launch = getattr(self.shell, "open_resolved", None)
+        if looked_up and launch is not None:
+            result = await asyncio.to_thread(launch, cmd.text, resolved, activate=True)
+        else:
+            result = await asyncio.to_thread(self.shell.open, cmd.text, activate=True)
+        if result.ok:
+            ctx.acted = True
+        return result
+
+    async def _look_up(self, target: str) -> tuple[tuple | None, str, bool]:
+        """(what the shell resolves ``target`` to, the program a shortcut starts, whether it was looked up)."""
+        resolve = getattr(self.shell, "resolve", None)
+        if resolve is None:
+            return None, "", False
+        try:
+            hit = await asyncio.to_thread(resolve, target)
+        except Exception:
+            log.warning("looking up an open target failed", exc_info=True)
+            return None, "", True  # nothing unjudged is launched: the open reports "not found"
+        link = ""
+        if hit is not None and hit[0] == "shortcut":
+            target_of = getattr(self.shell, "shortcut_target", None)
+            if target_of is not None:
+                try:
+                    link = str(await asyncio.to_thread(target_of, hit[1]) or "")
+                except Exception:
+                    link = ""
+        return hit, link, True
 
     # ------------------------------------------------------------------ background skills
 
@@ -350,14 +415,63 @@ class Executor:
             return ctx.table.get(cmd.n) if ctx.table is not None else None
         if cmd.has_point and ctx.table is not None and cmd.verb in POINTER_VERBS | INK_VERBS:
             return ctx.table.at(int(cmd.x), int(cmd.y))  # type: ignore[arg-type]
-        if cmd.verb == "type" and ctx.frame is not None and ctx.window is not None:
-            fn = getattr(self.elements, "focused_element", None)
-            if fn is not None:
-                try:
-                    return await asyncio.to_thread(fn, ctx.frame, ctx.window.hwnd)
-                except Exception:
-                    return None
+        if cmd.verb == "type":
+            return await self._focused(ctx)
         return None
+
+    async def _focused(self, ctx: TurnContext) -> Element | None:
+        """The focused element, when it is inside the target window."""
+        if ctx.frame is None or ctx.window is None:
+            return None
+        fn = getattr(self.elements, "focused_element", None)
+        if fn is None:
+            return None
+        try:
+            return await asyncio.to_thread(fn, ctx.frame, ctx.window.hwnd)
+        except Exception:
+            return None
+
+    @staticmethod
+    def _presses_focused(cmd: Command) -> bool:
+        """Enter or Space on its own presses the focused control (a button, a link)."""
+        return cmd.verb in ("press", "hold") and bool(set(cmd.keys or ()) & {"enter", "space"})
+
+    async def _implicit_element(self, cmd: Command, ctx: TurnContext) -> Element | None:
+        """For the gate: the element a command with no target of its own acts on."""
+        at_pointer = (cmd.verb in ("click", "double") and cmd.n is None and not cmd.has_point) or (
+            cmd.verb in ("hold", "release") and tuple(cmd.keys) == (MOUSE,))
+        if at_pointer:
+            return await self._element_at_pointer(ctx)
+        if self._presses_focused(cmd):
+            return await self._focused(ctx)
+        return None
+
+    async def _element_at_pointer(self, ctx: TurnContext) -> Element | None:
+        if ctx.frame is None or ctx.table is None or self.capture is None:
+            return None
+        try:
+            pos = await asyncio.to_thread(self.capture.cursor_pos)
+        except Exception:
+            return None
+        if not pos:
+            return None
+        fx, fy = ctx.frame.from_screen(pos[0], pos[1])
+        if not ctx.frame.contains_frame_point(fx, fy):
+            return None
+        return ctx.table.at(fx, fy)
+
+    def _held(self) -> tuple[str, ...]:
+        """The keys the input backend is holding down from an earlier ``hold``."""
+        held = getattr(self.input, "held", None)
+        if held is None:
+            return ()
+        try:
+            keys = held()
+        except Exception:
+            return ()
+        if isinstance(keys, tuple) and len(keys) == 2 and all(isinstance(part, tuple) for part in keys):
+            keys = keys[0]  # SendInputBackend.held(): (keys, mouse buttons)
+        return tuple(str(k) for k in keys or ())
 
     async def _is_current(self, element: Element) -> bool:
         if self.elements is None:
@@ -387,9 +501,7 @@ class Executor:
             return True
         policy = self.settings.drive_fallback
         if policy == "never":
-            never = N_("This step needs your mouse or keyboard, and Vayke is set never to use them. "
-                       "You can change this in Settings > Safety.")  # tr: why a step did not work, shown under the step
-            return _fail("needs_drive", join(why, never) if why else never)
+            return _fail("needs_drive", join(why, NEVER_DRIVE) if why else NEVER_DRIVE)
         if policy == "always" and self.settings.drive_allowed:
             return True
         if policy == "session" and SESSION.mouse_ok:
@@ -489,7 +601,8 @@ class Executor:
 
     # ------------------------------------------------------------------ drive (SendInput)
 
-    async def _drive(self, cmd: Command, ctx: TurnContext, element: Element | None) -> ActionResult:
+    async def _drive(self, cmd: Command, ctx: TurnContext, element: Element | None, *,
+                     seen: Element | None = None, verdict: Verdict | None = None) -> ActionResult:
         from ..core.plan import plan_events
 
         self._follow_mode(ctx)  # the mouse/keyboard question may have waited on the user
@@ -527,10 +640,20 @@ class Executor:
                 await asyncio.sleep(0.12)
                 if not brought or not await asyncio.to_thread(self._is_front, hwnd):
                     return _fail("not_in_front", NOT_IN_FRONT)
+                if seen is None and cmd.n is None and not cmd.has_point and (
+                        cmd.verb == "type" or self._presses_focused(cmd)):
+                    stopped = await self._check_focus_again(cmd, ctx, verdict)
+                    if stopped is not None:
+                        return stopped
             ctx.activated = True
 
+        if is_paste(cmd) and (ctx.secure_target or any(e is not None and e.secure for e in (element, seen))):
+            cmd = replace(cmd, keys=())  # a password is typed, never put on the clipboard
         cursor = await asyncio.to_thread(self.capture.cursor_pos)
         events: list[InputEvent] = plan_events(cmd, ctx.frame, ctx.table, cursor=cursor)
+        covered = await asyncio.to_thread(self._covered, events)
+        if covered is not None:
+            return covered
         ctx.posted_input = True
         # Post in small pieces so Esc twice can cut a long drag or a long text short.
         for i in range(0, len(events), 4):
@@ -542,20 +665,99 @@ class Executor:
         self._note_text(cmd, ctx)
         return _ok("sendinput")
 
+    async def _check_focus_again(self, cmd: Command, ctx: TurnContext, before: Verdict | None) -> ActionResult | None:
+        """The target window was only now brought forward, so what has focus in it can be read only
+        now (with Vayke's panel in front it was outside the window). A password field or a "Send"
+        button that has focus gets the question it would have had. None = go ahead."""
+        from ..core.commands import describe
+
+        focused = await self._focused(ctx)
+        if focused is None:
+            return None
+        if cmd.verb == "type" and focused.secure:
+            from ..core.redact import remember_secret
+
+            remember_secret(cmd.text)  # a password: scrubbed from history, logs and errors from now on
+            ctx.secure_target = True
+        verdict = self.gate.check(cmd, mode=ctx.mode, element=focused, window=ctx.window,
+                                  recent_text=ctx.recent_text, held=self._held())
+        if verdict.decision == "deny":
+            return _fail("denied", verdict.reason or N_("Vayke does not do that."))
+        if verdict.decision != "confirm":
+            return None
+        if before is not None and (before.decision, str(before.reason)) == ("confirm", str(verdict.reason)):
+            return None  # the user was asked exactly this already
+        approved = await self.events.confirm(
+            {"kind": "risk", "title": describe(cmd, focused), "detail": verdict.reason, "x": None, "y": None})
+        if not approved:
+            return _fail("cancelled", N_("You did not allow this step."))
+        self._follow_mode(ctx)
+        if ctx.mode == "guide":
+            return _fail("refused", GUIDE_REFUSAL)
+        if ctx.mode == "dry-run":
+            return await self._dry_run(cmd, ctx)
+        hwnd = ctx.window.hwnd if ctx.window is not None else 0
+        if hwnd and not await asyncio.to_thread(self._is_front, hwnd):
+            # The question may have taken the foreground: bring the window back once.
+            brought = await asyncio.to_thread(self.shell.activate, hwnd)
+            await asyncio.sleep(0.12)
+            if not brought or not await asyncio.to_thread(self._is_front, hwnd):
+                return _fail("not_in_front", NOT_IN_FRONT)
+        return None
+
+    def _covered(self, events: list[InputEvent]) -> ActionResult | None:
+        """The gate judged the target window, but a click lands on whatever is on top at that spot:
+        never one of Vayke's own windows (its confirmation pill) or one running as administrator."""
+        window_at = getattr(self.shell, "window_at", None)
+        if window_at is None:
+            return None
+        points = {(e.x, e.y) for e in events
+                  if e.kind in ("mouse_down", "mouse_up", "scroll") and e.x is not None and e.y is not None}
+        for x, y in points:
+            try:
+                try:
+                    hit = window_at(x, y, include_own=True)
+                except TypeError:
+                    hit = window_at(x, y)
+            except Exception:
+                continue
+            if hit is None:
+                continue
+            if getattr(hit, "own", False):
+                return _fail("denied", OWN_WINDOW_IN_THE_WAY)
+            if getattr(hit, "elevated", False):
+                return _fail("elevated_window", ADMIN_WINDOW_IN_THE_WAY)
+        return None
+
     @staticmethod
     def _note_text(cmd: Command, ctx: TurnContext) -> None:
         """Keep ``recent_text`` equal to what is typed but not yet submitted.
 
         The gate asks before an Enter that would send typed text. Once Enter has
         gone through, that text is submitted, so it must not make every later
-        Enter in the task ask again.
+        Enter in the task ask again. A character pressed as a key is typed text
+        too: "rd /s /q c:" with its last letter pressed is still that line.
         """
         if cmd.verb == "type":
             ctx.recent_text += cmd.text
-            if cmd.text.endswith("\n"):
+            if cmd.text.endswith(("\n", "\r")):
                 ctx.recent_text = ""
-        elif cmd.verb == "press" and "enter" in (cmd.keys or ()):
-            ctx.recent_text = ""
+        elif cmd.verb == "press":
+            keys = tuple(cmd.keys or ())
+            if "enter" in keys:
+                ctx.recent_text = ""
+                return
+            if any(base_modifier(k) not in (None, "shift") for k in keys):
+                return  # a shortcut, not a character
+            plain = [k for k in keys if base_modifier(k) is None]
+            if len(plain) != 1:
+                return
+            key = plain[0]
+            if key == "backspace":
+                ctx.recent_text = ctx.recent_text[:-1]
+            else:
+                ch = key if len(key) == 1 else " " if key == "space" else ""  # Tab moves the focus: not text
+                ctx.recent_text += ch
 
     def _is_front(self, hwnd: int) -> bool:
         """Is the target window (or its own dialog) the real foreground window right now?"""

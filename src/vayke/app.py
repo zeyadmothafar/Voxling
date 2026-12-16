@@ -6,6 +6,7 @@ import logging
 import logging.handlers
 import signal
 import sys
+import threading
 
 from . import __version__
 
@@ -17,10 +18,12 @@ _mutex_handle = None  # keep the handle alive for the life of the process
 
 def _setup_logging(verbose: bool) -> None:
     from .core.config import log_path
+    from .core.redact import ScrubbingFormatter
 
     root = logging.getLogger("vayke")
     root.setLevel(logging.DEBUG if verbose else logging.INFO)
-    fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+    # Every line, traceback included, is scrubbed of keys and tokens before it is written.
+    fmt = ScrubbingFormatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
     try:
         fh = logging.handlers.RotatingFileHandler(log_path(), maxBytes=1_000_000, backupCount=2, encoding="utf-8")
         fh.setFormatter(fmt)
@@ -89,8 +92,45 @@ def _follow_orb(overlay, tray) -> None:
     update()
 
 
+class _CtrlC:
+    """Ctrl+C in a console stops Vayke.
+
+    The signal handler only sets a flag: it runs between any two Python bytecodes,
+    possibly inside a Qt callback, so it must not touch windows itself. A light
+    timer (which also lets Python see the signal while Qt waits) turns the flag
+    into a normal quit request on the next turn of the event loop."""
+
+    def __init__(self, request_quit) -> None:
+        self._request_quit = request_quit
+        self._pending = threading.Event()
+        self.timer = None
+
+    def on_signal(self, *_args) -> None:
+        self._pending.set()
+
+    def poll(self) -> None:
+        if self._pending.is_set():
+            self._pending.clear()
+            self._request_quit()
+
+    @classmethod
+    def install(cls, request_quit) -> "_CtrlC | None":
+        # vaykew.exe has no console, so nothing can send Ctrl+C: skip the 4 Hz wake-ups.
+        if sys.stderr is None or sys.stdin is None:
+            return None
+        from PySide6.QtCore import QTimer
+
+        handler = cls(request_quit)
+        signal.signal(signal.SIGINT, handler.on_signal)
+        handler.timer = QTimer()
+        handler.timer.timeout.connect(handler.poll)
+        handler.timer.start(250)
+        return handler
+
+
 def create_shortcut() -> str:
     """A desktop shortcut that starts Vayke without a console window, with the Vayke icon."""
+    import os
     import subprocess
     from pathlib import Path
 
@@ -100,14 +140,18 @@ def create_shortcut() -> str:
     if not exe.is_file():
         raise FileNotFoundError("vaykew.exe was not found next to this Python. Reinstall Vayke with pip.")
     icon = Path(__file__).with_name("ui") / "assets" / "vayke-app.ico"
+    # The paths reach PowerShell as environment variables, never inside the script text: a
+    # user folder such as C:\Users\O'Connor would otherwise end the quoted string early.
     script = (
         "$d=[Environment]::GetFolderPath('Desktop');$l=Join-Path $d 'Vayke.lnk';"
         "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($l);"
-        f"$s.TargetPath='{exe}';$s.WorkingDirectory='{exe.parent}';"
-        f"$s.IconLocation='{icon},0';$s.Description='Vayke';$s.Save();$l"
+        "$s.TargetPath=$env:VAYKE_SHORTCUT_TARGET;$s.WorkingDirectory=$env:VAYKE_SHORTCUT_DIR;"
+        "$s.IconLocation=$env:VAYKE_SHORTCUT_ICON+',0';$s.Description='Vayke';$s.Save();$l"
     )
+    env = dict(os.environ, VAYKE_SHORTCUT_TARGET=str(exe), VAYKE_SHORTCUT_DIR=str(exe.parent),
+               VAYKE_SHORTCUT_ICON=str(icon))
     out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
-                         capture_output=True, text=True, timeout=30)
+                         capture_output=True, text=True, timeout=30, env=env)
     if out.returncode != 0:
         raise OSError(out.stderr.strip()[:300] or "PowerShell could not create the shortcut.")
     return out.stdout.strip()
@@ -190,6 +234,7 @@ def main(argv: list[str] | None = None) -> int:
     ctx = AppContext(
         settings=settings, secrets=secrets, bridge=bridge, version=__version__,
         register_window=controller.register_window,
+        unregister_window=controller.unregister_window,
     )
 
     def apply_theme() -> None:
@@ -270,11 +315,8 @@ def main(argv: list[str] | None = None) -> int:
     bridge.quitRequested.connect(quit_now)
     app.aboutToQuit.connect(shutdown)
 
-    # Let Ctrl+C in a console stop the app: Python only sees signals while it runs bytecode.
-    signal.signal(signal.SIGINT, lambda *_: quit_now())
-    heartbeat = QTimer()
-    heartbeat.timeout.connect(lambda: None)
-    heartbeat.start(250)
+    # Ctrl+C in a console quits like the tray's Quit (so the tray icon is taken away too).
+    ctrl_c = _CtrlC.install(bridge.quitRequested.emit)  # noqa: F841  (keeps its timer alive)
 
     if args.ask:
         QTimer.singleShot(1500, lambda: bridge.submitRequested.emit(args.ask))
@@ -287,7 +329,7 @@ def main(argv: list[str] | None = None) -> int:
             if busy:
                 seen_busy["v"] = True
             elif seen_busy["v"]:
-                QTimer.singleShot(3500, quit_now)
+                QTimer.singleShot(3500, bridge.quitRequested.emit)
 
         bridge.busyChanged.connect(on_busy)
 

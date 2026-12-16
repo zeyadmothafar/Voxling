@@ -36,6 +36,7 @@ from .base import (
     loads,
     make_error,
     mentions,
+    model_path,
     nearest_effort,
     norm_stop,
     parse_model_list,
@@ -209,7 +210,7 @@ class OpenAIProvider(HttpProvider):
     # -- probes
 
     async def _probe(self) -> None:
-        await self._get_json(f"{self.base_url}/models/{self.model}")
+        await self._get_json(f"{self.base_url}/models/{model_path(LABEL, self.model)}")
 
     async def list_models(self) -> list[str]:
         rows = parse_model_list(await self._get_json(self._models_url()))

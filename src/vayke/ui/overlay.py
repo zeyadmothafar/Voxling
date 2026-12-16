@@ -305,10 +305,7 @@ class Overlay(QObject):
             hwnd = int(hit.winId())
             if self._native():
                 win32.ensure_ex_style(hwnd, win32.PILL_EX_STYLE)
-            try:
-                self._ctx.register_window(hwnd)
-            except Exception:
-                log.exception("register_window failed")
+            self._register(hit, hwnd)
             if self._native():
                 glass.hidden_from_capture(hit)
             self._hit = hit
@@ -369,10 +366,7 @@ class Overlay(QObject):
             hwnd = int(spot.winId())
             if self._native():
                 win32.ensure_ex_style(hwnd, win32.PILL_EX_STYLE)
-            try:
-                self._ctx.register_window(hwnd)
-            except Exception:
-                log.exception("register_window failed")
+            self._register(spot, hwnd)
             if self._native():
                 glass.hidden_from_capture(spot)
             self._mute = spot
@@ -672,10 +666,26 @@ class Overlay(QObject):
                 # Qt's mixed-DPI layout put it somewhere else: place it natively.
                 win32.set_window_rect(hwnd, m.x, m.y, m.w, m.h)
         if created:
-            try:
-                self._ctx.register_window(hwnd)
-            except Exception:
-                log.exception("register_window failed")
+            self._register(w, hwnd)
+
+    def _register(self, window: QWidget, hwnd: int) -> None:
+        """Tell the app a window is ours; and to forget it once it is destroyed
+        (where the app can): Windows reuses handles, and a stale one would make
+        Vayke ignore a later window of the user's."""
+        try:
+            self._ctx.register_window(hwnd)
+        except Exception:
+            log.exception("register_window failed")
+            return
+        forget = getattr(self._ctx, "unregister_window", None)
+        if callable(forget):
+            def _forget(*_args, h=hwnd, f=forget) -> None:
+                try:
+                    f(h)
+                except Exception:  # noqa: BLE001 - a window going must not raise
+                    log.debug("unregister_window failed", exc_info=True)
+
+            window.destroyed.connect(_forget)
 
     @staticmethod
     def _native() -> bool:
@@ -788,7 +798,10 @@ class Overlay(QObject):
         if not self._native() or self._headless or not self._windows:
             self.capture.set_enabled(False)
             return
-        self._windows_hidden = all(glass.hidden_from_capture(w) for w in self._windows.values())
+        # Every window, not up to the first that fails: all() would stop there and
+        # leave the windows after it in screenshots.
+        hidden = [glass.hidden_from_capture(w) for w in self._windows.values()]
+        self._windows_hidden = all(hidden)
         if want and not self._windows_hidden:
             log.info("the overlay cannot be hidden from capture: its glass is frosted")
         self.capture.set_enabled(want and self._windows_hidden)
@@ -953,10 +966,7 @@ class Overlay(QObject):
                 hwnd = int(self._pill.winId())
                 if self._native():
                     win32.ensure_ex_style(hwnd, win32.PILL_EX_STYLE)
-                try:
-                    self._ctx.register_window(hwnd)
-                except Exception:
-                    log.exception("register_window failed")
+                self._register(self._pill, hwnd)
                 self._pill_hidden = self._native() and glass.hidden_from_capture(self._pill)
         self._pill.animate = self._animate
         self._pill_request = dict(request)

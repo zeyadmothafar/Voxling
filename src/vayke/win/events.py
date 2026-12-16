@@ -146,10 +146,14 @@ class ChangeWatcher:
             if sys.platform != "win32":
                 self.error = "Window events need Windows."
                 return False
-            self.error = ""
-            self._ready.clear()
-            self._thread = threading.Thread(target=self._run, name="vayke-winevents", daemon=True)
-            self._thread.start()
+            t = self._thread
+            # A thread that is alive but has no id yet is still starting: wait for it. A second one
+            # would hook the same events and replace the callback the first one's hooks still call.
+            if t is None or not t.is_alive():
+                self.error = ""
+                self._ready.clear()
+                self._thread = threading.Thread(target=self._run, name="vayke-winevents", daemon=True)
+                self._thread.start()
         if not self._ready.wait(2.0):
             self.error = self.error or "The window event hooks did not start in time."
         return self.running
@@ -209,61 +213,77 @@ class ChangeWatcher:
         except Exception:  # noqa: BLE001 - never let an exception cross into Windows
             pass
 
-    def _rehook(self, user32, pid: int) -> None:
-        for h in self._hooks:
+    def _rehook(self, user32, pid: int, proc, hooks: list) -> None:
+        """Move this thread's per-process hooks (``hooks``, changed in place) to ``pid``."""
+        for h in hooks:
             try:
                 user32.UnhookWinEvent(h)
             except Exception:  # noqa: BLE001
                 pass
-        self._hooks = []
+        hooks.clear()
         self._pid = 0
         if not pid:
             return
         for lo, hi in _PROCESS_RANGES:
-            h = user32.SetWinEventHook(lo, hi, None, self._proc, pid, 0, WINEVENT_OUTOFCONTEXT)
+            h = user32.SetWinEventHook(lo, hi, None, proc, pid, 0, WINEVENT_OUTOFCONTEXT)
             if h:
-                self._hooks.append(h)
-        if self._hooks:
+                hooks.append(h)
+        if hooks:
             self._pid = pid
         else:
             log.debug("could not hook window events of a process (error %s)", ctypes.get_last_error())
 
     def _run(self) -> None:
         user32 = None
+        me = threading.current_thread()
+        # This thread's own callback and hooks: if stop() gave up waiting and a new thread started,
+        # each one still removes exactly its own hooks before its callback can be freed.
+        proc = None
+        hooks: list = []
+        fg_hook = None
         try:
             user32, kernel32 = _api()
             msg = wintypes.MSG()
             user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 0)  # create this thread's message queue
-            self._proc = _WINEVENTPROC(self._callback)
-            self._fg_hook = user32.SetWinEventHook(
-                EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, self._proc, 0, 0,
+            proc = self._proc = _WINEVENTPROC(self._callback)
+            self._hooks = hooks
+            fg_hook = self._fg_hook = user32.SetWinEventHook(
+                EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, proc, 0, 0,
                 WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
             )
             self._thread_id = int(kernel32.GetCurrentThreadId())
             if self._want_pid:
-                self._rehook(user32, self._want_pid)
+                self._rehook(user32, self._want_pid, proc, hooks)
             self._ready.set()
             while True:
                 ret = user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
                 if ret == 0 or ret == -1:
                     break
                 if msg.message == WM_WATCH:
-                    self._rehook(user32, int(msg.wParam))
+                    self._rehook(user32, int(msg.wParam), proc, hooks)
         except Exception as exc:  # pragma: no cover - defensive
             self.error = f"The window event hooks stopped: {type(exc).__name__}"
             log.warning("window event thread failed", exc_info=True)
         finally:
+            current = self._thread in (None, me)  # False when a newer thread has taken over
             if user32 is not None:
-                self._rehook(user32, 0)
-                if self._fg_hook:
+                for h in hooks:
                     try:
-                        user32.UnhookWinEvent(self._fg_hook)
+                        user32.UnhookWinEvent(h)
                     except Exception:  # noqa: BLE001
                         pass
+                hooks.clear()
+                if fg_hook:
+                    try:
+                        user32.UnhookWinEvent(fg_hook)
+                    except Exception:  # noqa: BLE001
+                        pass
+            if current:
                 self._fg_hook = None
-            self._thread_id = 0
-            self._pid = 0
-            self._ready.set()
+                self._thread_id = 0
+                self._pid = 0
+                self._ready.set()
+            del proc  # only now, with every hook that calls it gone
 
 
 _shared: ChangeWatcher | None = None

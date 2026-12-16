@@ -47,8 +47,30 @@ def current_command(key_path: str | None = None) -> str | None:
     return str(value) if value else None
 
 
+def launcher_of(command_line: str) -> str:
+    """The program a Run command starts: its first (possibly quoted) word."""
+    text = command_line.strip()
+    if text.startswith('"'):
+        end = text.find('"', 1)
+        return text[1:end] if end > 0 else text[1:]
+    return text.split(" ", 1)[0]
+
+
 def is_enabled(key_path: str | None = None) -> bool:
-    return current_command(key_path) is not None
+    """True when Vayke will start with Windows.
+
+    A Run value left by an installation that was moved or removed starts
+    nothing: that reads as off, so the switch in Settings shows the truth and
+    turning it on writes this installation's command."""
+    registered = current_command(key_path)
+    if registered is None:
+        return False
+    if is_current(key_path):
+        return True
+    launcher = os.path.expandvars(launcher_of(registered))
+    if not launcher or not any(sep in launcher for sep in ("\\", "/")):
+        return True  # a bare program name is found on PATH at sign-in: not ours to judge
+    return Path(launcher).exists()
 
 
 def is_current(key_path: str | None = None) -> bool:

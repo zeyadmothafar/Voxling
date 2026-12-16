@@ -53,7 +53,7 @@ from vayke.core.safety import (
 )
 from vayke.core.text import N_, fmt, join, marked
 
-from .base import SAFE, FunctionSkill, Risk, SkillContext, SkillResult, register
+from .base import SAFE, FunctionSkill, Risk, SkillContext, SkillResult, UnsafePath, register
 
 log = logging.getLogger("vayke.skills.command")
 
@@ -206,52 +206,51 @@ def _extra_denied(norm: str) -> str:
 
 
 # --------------------------------------------------------------------------- read-only commands
+#
+# Quiet mode runs these without asking, so the grammar is small on purpose: simple pipelines of
+# allow-listed commands whose arguments are plain words, numbers, paths and literal strings. No
+# variables, script blocks, sub-expressions, method or type calls, assignments or redirection to
+# files; anything else asks. Whole command names, never "every Get-*": some Get- commands read
+# secrets (Get-Content, Get-Clipboard, Get-BitLockerVolume) or reach other computers.
 
-# PowerShell: verbs whose commands only read, and single commands and aliases that only read.
-_PS_READ_VERBS = ("get-", "test-", "measure-", "select-", "format-")
-_PS_READ_COMMANDS = frozenset({
-    "where-object", "sort-object", "out-string", "convertto-json", "convertfrom-json", "convertto-csv",
-    "resolve-path", "split-path", "join-path", "group-object", "compare-object", "write-output",
-    "foreach-object",
-    # aliases of the commands above
-    "gci", "ls", "dir", "gc", "cat", "type", "gi", "gp", "gps", "ps", "gsv", "gl", "pwd", "gcm", "gm", "gal",
-    "gdr", "gv", "gwmi", "gcim", "gjb", "select", "where", "?", "sort", "ft", "fl", "fw", "measure", "group",
-    "diff", "echo", "write", "rvpa", "foreach", "%",
+_PS_QUIET = frozenset({
+    # what is on this PC
+    "get-date", "get-location", "gl", "pwd", "get-childitem", "gci", "ls", "dir", "get-item", "gi",
+    "get-itemproperty", "gp", "get-process", "gps", "ps", "get-service", "gsv", "get-computerinfo", "get-volume",
+    "get-disk", "get-partition", "get-physicaldisk", "get-psdrive", "gdr", "get-uptime", "get-timezone",
+    "get-culture", "get-uiculture", "get-host", "get-hotfix", "get-netadapter", "get-netipaddress",
+    "get-netipconfiguration", "get-netconnectionprofile", "get-printer", "get-ciminstance", "gcim",
+    "get-wmiobject", "gwmi", "get-command", "gcm", "get-member", "gm", "get-alias", "gal",
+    "test-path", "test-connection", "resolve-path", "rvpa", "split-path", "join-path",
+    # shaping what an earlier command gave
+    "where-object", "where", "?", "select-object", "select", "sort-object", "sort", "group-object", "group",
+    "measure-object", "measure", "compare-object", "diff", "format-table", "ft", "format-list", "fl",
+    "format-wide", "fw", "out-string", "convertto-json", "convertto-csv", "write-output", "echo", "write",
 })
-# Matched by a verb above, but not read-only (or not private).
-_PS_NOT_READ = frozenset({
-    "format-volume", "get-credential", "get-windowsupdatelog", "test-computersecurechannel", "get-clipboard",
-})
-_PS_FOREACH = frozenset({"foreach-object", "foreach", "%"})
-_PS_FOREACH_PARAMS = frozenset({"-process", "-begin", "-end"})
-# Parameters that make a read-only command do something else.
-_PS_BANNED_PARAMS = ("-online", "-outfile", "-repair", "-membername", "-asjob")
-# Methods that only compute a value.
-_SAFE_METHODS = frozenset({
-    "tostring", "trim", "trimstart", "trimend", "split", "replace", "toupper", "tolower", "substring", "contains",
-    "startswith", "endswith", "indexof", "lastindexof", "padleft", "padright", "gettype", "equals", "compareto",
-    "toshortdatestring", "tolongdatestring", "toshorttimestring", "tolongtimestring", "adddays", "addhours",
-    "addminutes", "addseconds", "addmonths", "addyears", "tolocaltime", "touniversaltime", "toarray",
-})
-# Command Prompt and native programs that only read (with the argument rules below).
+# Parameters that make a read-only command do something else or reach another computer. PowerShell
+# accepts any unambiguous start of a name ("-Onl" is -Online), so a start of one of these counts too.
+_PS_BANNED_PARAMS = ("-online", "-outfile", "-outvariable", "-repair", "-membername", "-asjob", "-computername",
+                     "-cn", "-cimsession", "-session", "-pssession", "-credential")
+# Command Prompt and native programs that only read (with the argument rules below). findstr only
+# searches text piped in; Select-String is in no list: files piped from Get-ChildItem make it read them.
 _NATIVE_READ = frozenset({
-    "where", "ver", "whoami", "hostname", "ipconfig", "systeminfo", "tasklist", "ping", "tracert", "nslookup",
-    "netstat", "findstr",
+    "where", "whoami", "hostname", "ipconfig", "systeminfo", "tasklist", "ping", "tracert", "nslookup", "netstat",
+    "findstr",
 })
-_CMD_READ = _NATIVE_READ | {"dir", "echo", "type"}
+_CMD_READ = _NATIVE_READ | {"dir", "echo", "ver"}
 _CMD_SAFE_VARIABLES = ("userprofile", "username", "userdomain", "computername", "systemroot", "windir",
                        "systemdrive", "homedrive", "homepath", "temp", "tmp", "appdata", "localappdata",
                        "programdata", "programfiles", "public", "onedrive", "cd", "date", "time", "errorlevel")
 _IPCONFIG_READ_ARGS = frozenset({"/all", "-all", "/displaydns", "-displaydns", "/?", "-?", "/allcompartments"})
+_REMOTE_SWITCHES = frozenset({"/s", "/u", "/p", "-s", "-u", "-p"})  # tasklist and systeminfo asking another computer
 
 _DASHES = dict.fromkeys(map(ord, "\u2010\u2011\u2012\u2013\u2014\u2015\u2212"), "-")
 _QUOTES = {**dict.fromkeys(map(ord, "\u2018\u2019\u201a\u201b"), "'"), **dict.fromkeys(map(ord, "\u201c\u201d\u201e"), '"')}
-_PS_SAFE_REDIRECT = re.compile(r"[1-6*]?>\s*&\s*[12]|[1-6*]?>\s*\$null\b", re.I)
-_PS_SPLIT = re.compile(r"\$\(|@\(|&&|\|\||[;|(){}\n=]")
-_METHOD_CALL = re.compile(r"\.\s*([a-z_]\w*)\s*\(")
-_STATIC_CALL = re.compile(r"(\[[\w.]+\])?\s*::\s*\w+\s*\(")
-_EXPRESSION_START = re.compile(r"^(?:\$|\d|'|\[|-|!|\.[a-z_])")
-_OPERATOR = re.compile(r"^[-+*/%!,.]+$")
+# Characters that start code PowerShell runs or a redirection: variables, sub-expressions, script
+# blocks, types, splatting, calls, assignments, comments and files.
+_PS_CODE_CHARS = frozenset("$@&()[]{}=<>#`")
+# A network share (Windows signs in to the server just by looking) or a drive of secrets.
+_UNSAFE_WORD = re.compile(r"\\\\|//|(?<![\w-])(?:env|variable|function|alias|wsman)\s*:", re.I)
 
 
 def _normalise(text: str) -> str:
@@ -259,141 +258,120 @@ def _normalise(text: str) -> str:
     return unicodedata.normalize("NFKC", text).translate(_DASHES).translate(_QUOTES).replace("\r\n", "\n").replace("\r", "\n")
 
 
-def _strip_ps_strings(text: str) -> str | None:
-    """Quoted strings replaced by ``''``; None for anything the check cannot read with certainty."""
+def _split_ps_strings(text: str) -> tuple[str, list[str]] | None:
+    """(code with each quoted string as ``''``, the strings' contents); None when unsure (an
+    unterminated string, or a double-quoted one that expands variables or escapes)."""
     out: list[str] = []
+    literals: list[str] = []
     i, n = 0, len(text)
     while i < n:
         c = text[i]
-        if c == "'":
+        if c in "'\"":
             j = i + 1
             while True:
-                j = text.find("'", j)
+                j = text.find(c, j)
                 if j < 0:
                     return None  # unterminated
-                if j + 1 < n and text[j + 1] == "'":
-                    j += 2  # '' is a quote inside the string
-                    continue
-                break
-            out.append(" '' ")
-            i = j + 1
-        elif c == '"':
-            j = i + 1
-            while True:
-                j = text.find('"', j)
-                if j < 0:
-                    return None
-                if j + 1 < n and text[j + 1] == '"':
-                    j += 2
+                if j + 1 < n and text[j + 1] == c:
+                    j += 2  # a doubled quote is a quote inside the string
                     continue
                 break
             body = text[i + 1:j]
-            if "$(" in body or "@(" in body or "${" in body:
-                return None  # a subexpression inside a string runs commands
+            if c == '"' and ("$" in body or "`" in body):
+                return None  # "...$x..." and "...$(...)..." run code inside the string
+            literals.append(body)
             out.append(" '' ")
             i = j + 1
         else:
             out.append(c)
             i += 1
-    return "".join(out)
+    return "".join(out), literals
 
 
-def _ps_command_ok(name: str, args: list[str]) -> bool:
+def _bans_param(token: str, banned: tuple[str, ...]) -> bool:
+    name = token.split(":", 1)[0]
+    return len(name) >= 2 and any(b.startswith(name) for b in banned)
+
+
+def _ps_command_ok(name: str, args: list[str], piped: bool) -> bool:
     if any(ch in name for ch in "\\/:") or name in (".", "&"):
         return False  # a path, a drive, a scoped name, dot-sourcing or a call
-    if name.endswith(".exe"):
-        name = name[:-4]
-        if name not in _NATIVE_READ:
-            return False
-        return _native_args_ok(name, args)
-    if name in _PS_NOT_READ:
+    native = name.removesuffix(".exe")
+    if native in _NATIVE_READ and (name.endswith(".exe") or name not in _PS_QUIET):
+        return _native_args_ok(native, args, piped)
+    if name not in _PS_QUIET:
         return False
-    if any(a.split(":", 1)[0] in _PS_BANNED_PARAMS for a in args):
-        return False
-    if name in _PS_FOREACH:
-        return all(a in _PS_FOREACH_PARAMS for a in args)  # "% Kill" calls a method on every object
-    if name in _PS_READ_COMMANDS or name.startswith(_PS_READ_VERBS):
-        return True
-    if name in _NATIVE_READ:
-        return _native_args_ok(name, args)
-    return False
+    return not any(a == "--%" or (a.startswith("-") and _bans_param(a, _PS_BANNED_PARAMS)) for a in args)
 
 
-def _native_args_ok(name: str, args: list[str]) -> bool:
+def _native_args_ok(name: str, args: list[str], piped: bool = False) -> bool:
     if name == "ipconfig":
         return all(a in _IPCONFIG_READ_ARGS for a in args)
     if name == "hostname":
         return not args  # with an argument it tries to rename the PC
-    return True
-
-
-def _ps_expression_ok(tokens: list[str]) -> bool:
-    """An expression (``$_.CPU -gt 10``): values and operators only, no bare words."""
-    for token in tokens:
-        if _EXPRESSION_START.match(token) or _OPERATOR.match(token):
-            continue
-        return False
+    if name in ("tasklist", "systeminfo"):
+        return not any(a.split(":", 1)[0] in _REMOTE_SWITCHES for a in args)
+    if name == "findstr":
+        if not piped:
+            return False  # given a file name, it reads the file
+        switches = [a for a in args if a.startswith("/")]
+        if any(a[:2] in ("/f", "/g", "/d") for a in switches):
+            return False  # /f: /g: /d: read file lists and folders
+        return len(args) - len(switches) <= 1
     return True
 
 
 def ps_read_only(text: str) -> bool:
-    """Is this whole PowerShell text read-only? Conservative: unsure means no."""
+    """Is this whole PowerShell text simple and read-only? Conservative: unsure means no."""
     norm = _normalise(text)
-    if "`" in norm or "@'" in norm or '@"' in norm:
-        return False  # escapes, line continuations and here-strings
-    code = _strip_ps_strings(norm)
-    if code is None:
+    split = _split_ps_strings(norm)
+    if split is None:
         return False
-    code = _PS_SAFE_REDIRECT.sub(" ", code).lower()
-    if any(ch in code for ch in "#<>") or "${" in code:
-        return False  # comments, redirection to files
+    code, literals = split
+    code = code.lower()
+    if any(ch in _PS_CODE_CHARS for ch in code) or "::" in code:
+        return False
     if any(ord(ch) > 126 or (ord(ch) < 32 and ch not in "\n\t") for ch in code):
         return False
-    for m in _METHOD_CALL.finditer(code):
-        if m.group(1) not in _SAFE_METHODS:
-            return False
-    for m in _STATIC_CALL.finditer(code):
-        if (m.group(1) or "") not in ("[math]", "[system.math]"):
-            return False
-    if "@" in code.replace("@(", ""):
-        return False  # splatting, hash tables
-    if "&" in code.replace("&&", ""):
-        return False  # the call operator
-    for segment in _PS_SPLIT.split(code):
-        tokens = segment.split()
-        if not tokens:
+    if any(_UNSAFE_WORD.search(s) for s in literals) or _UNSAFE_WORD.search(code):
+        return False
+    for statement in re.split(r"[;\n]", code):
+        if not statement.strip():
             continue
-        first = tokens[0]
-        if _EXPRESSION_START.match(first) and first != "." and not first.startswith((".\\", "./", "..")):
-            if not _ps_expression_ok(tokens[1:]):
+        for index, segment in enumerate(statement.split("|")):
+            tokens = segment.split()
+            if not tokens or not _ps_command_ok(tokens[0], tokens[1:], index > 0):
                 return False
-            continue
-        if not _ps_command_ok(first, tokens[1:]):
-            return False
     return True
 
 
 def cmd_read_only(text: str) -> bool:
-    """Is this whole Command Prompt line read-only? Conservative: unsure means no."""
+    """Is this whole Command Prompt line simple and read-only? Conservative: unsure means no."""
     norm = _normalise(text).strip()
     if not norm or "\n" in norm:
         return False
-    # Quoted text is literal to cmd (separators inside it do nothing).
-    parts = norm.split('"')
+    low = norm.lower()
+    # cmd expands %VARIABLES% everywhere, inside quotes too, and re-reads the result: a "&" in one
+    # would start a command. Only well-known variables whose values are folders and names.
+    if "%" in re.sub(r"%(?:" + "|".join(_CMD_SAFE_VARIABLES) + r")%", "", low):
+        return False
+    # "2>nul" is the only redirection, matched on the line as typed: a quote right after it
+    # (>nul"x.bat") makes cmd write a file, so it is not stripped and the ">" refuses the line.
+    low = re.sub(r"(?<![^\s])[12]?>\s*nul(?=\s|$)", " ", low)
+    parts = low.split('"')
     if len(parts) % 2 == 0:
         return False  # unbalanced quotes
-    code = " ".join(p if i % 2 == 0 else " x " for i, p in enumerate(parts)).lower()
-    code = re.sub(r"(?<![^\s])[12]?>\s*(?:&\s*[12]|nul)(?=\s|$)", " ", code)
-    if any(ch in code for ch in "^()<>!`"):
+    if any(_UNSAFE_WORD.search(p) for p in parts):
         return False
-    # cmd re-reads the text after expanding %VARIABLES%, so a "&" inside one would start a command:
-    # only well-known variables whose values are folders and names.
-    if "%" in re.sub(r"%(?:" + "|".join(_CMD_SAFE_VARIABLES) + r")%", "", code):
+    # Quoted text is literal to cmd (separators inside it do nothing).
+    code = " ".join(p if i % 2 == 0 else " x " for i, p in enumerate(parts))
+    if any(ch in code for ch in "^()<>!`"):
         return False
     if any(ord(ch) > 126 or ord(ch) < 32 for ch in code):
         return False
-    for segment in re.split(r"&&|\|\||[&|]", code):
-        segment = segment.strip().lstrip("@").strip()
+    pieces = re.split(r"(&&|\|\||[&|])", code)
+    for index in range(0, len(pieces), 2):
+        segment = pieces[index].strip().lstrip("@").strip()
         if not segment:
             return False  # "a & & b", a trailing separator
         m = re.match(r"([^\s/]+)(.*)$", segment)
@@ -405,7 +383,7 @@ def cmd_read_only(text: str) -> bool:
             name = name[:-4]
         if any(ch in name for ch in "\\:.") or name not in _CMD_READ:
             return False
-        if not _native_args_ok(name, args):
+        if not _native_args_ok(name, args, piped=index > 0 and pieces[index - 1] == "|"):
             return False
     return True
 
@@ -428,6 +406,15 @@ def _policy(ctx: SkillContext | None) -> str:
     return policy if policy in ("ask", "quiet") else "ask"  # an unknown value never loosens anything
 
 
+# PowerShell carries a line on with a backtick or a pipe at its end: the deny rules read one line
+# at a time, so they also see the lines joined.
+_CONTINUATION = re.compile(r"`[^\S\n]*\n|(\|)[^\S\n]*\n")
+
+
+def _joined(text: str) -> str:
+    return _CONTINUATION.sub(lambda m: "| " if m.group(1) else " ", _normalise(text))
+
+
 def command_risk(command: str, shell: str = "powershell", policy: str = "ask") -> Risk:
     """The risk of running ``command`` in ``shell`` under the user's command policy."""
     text = command or ""
@@ -436,28 +423,74 @@ def command_risk(command: str, shell: str = "powershell", policy: str = "ask") -
     if len(text) > MAX_COMMAND_CHARS:
         return Risk("deny", fmt("This command is longer than {limit} characters, so Vayke will not run it.",
                                 limit=MAX_COMMAND_CHARS), "command")
-    verdict = _text_verdict(text, "run")
-    if verdict is not None and verdict.decision == "deny":
-        return Risk("deny", verdict.reason, verdict.risk or "system")
-    kind = _extra_denied(_shell_text(text))
-    if kind:
-        reason = _EXTRA_REASONS.get(kind) or _DENY_REASONS[kind]
-        return Risk("deny", fmt(_REFUSALS["run"], reason=marked(reason)), "system")
+    verdict = None
+    for candidate in dict.fromkeys((text, _joined(text))):
+        found = _text_verdict(candidate, "run")
+        if found is not None and found.decision == "deny":
+            return Risk("deny", found.reason, found.risk or "system")
+        verdict = verdict or found
+        kind = _extra_denied(_shell_text(candidate))
+        if kind:
+            reason = _EXTRA_REASONS.get(kind) or _DENY_REASONS[kind]
+            return Risk("deny", fmt(_REFUSALS["run"], reason=marked(reason)), "system")
     if policy == "quiet" and verdict is None:
         read_only = cmd_read_only(text) if shell == "cmd" else ps_read_only(text)
         if read_only:
             return SAFE
-    if shell == "cmd":
-        ask = fmt("Vayke will run this Command Prompt command: {command}", command=_shown(text))  # tr: {command} is the exact command
-    else:
-        ask = fmt("Vayke will run this PowerShell command: {command}", command=_shown(text))  # tr: {command} is the exact command
+    ask = _ask(text, shell)
     if verdict is not None:  # a recursive delete: say so first
         ask = join(verdict.reason, ask)
     return Risk("confirm", ask, "command")
 
 
+def _ask(text: str, shell: str) -> str:
+    """The question for the user: the exact command (its start, when it is long)."""
+    if shell == "cmd":
+        ask = fmt("Vayke will run this Command Prompt command: {command}", command=_shown(text))  # tr: {command} is the exact command
+    else:
+        ask = fmt("Vayke will run this PowerShell command: {command}", command=_shown(text))  # tr: {command} is the exact command
+    if len(text.strip()) > SHOWN_CHARS:  # said first, where a short confirmation still shows it
+        ask = join(fmt("This command is long ({count} characters), so only its start is shown.",
+                       count=len(text.strip())), ask)
+    return ask
+
+
+def _cwd_risk(args: dict[str, Any], ctx: SkillContext) -> tuple[Risk | None, Path | None]:
+    """``(refusal or None, the folder)`` for the ``cwd`` asked for; ``(None, None)`` when none was."""
+    raw = str(args.get("cwd") or "").strip()
+    if not raw:
+        return None, None
+    try:
+        cwd = ctx.resolve_path(raw)
+    except UnsafePath as exc:
+        return Risk("deny", exc.message, "command"), None
+    except (ValueError, OSError):
+        return Risk("deny", N_("The folder to run the command in does not exist."), "command"), None
+    from .files import in_secret_folder
+
+    if in_secret_folder(cwd):
+        return Risk("deny", N_("Vayke will not run commands in a folder of passwords, keys or its own data."),
+                    "command"), cwd
+    if _AUTOSTART.search(str(cwd).lower() + "\\"):
+        # a file a command writes here starts with Windows (the deny rules only see the command's text)
+        return Risk("deny", fmt(_REFUSALS["run"], reason=marked(_EXTRA_REASONS["persist"])), "command"), cwd
+    return None, cwd
+
+
 def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
-    return command_risk(str(args.get("command") or ""), _shell_of(args), _policy(ctx))
+    refused, cwd = _cwd_risk(args, ctx)
+    if refused is not None:
+        return refused
+    risk = command_risk(str(args.get("command") or ""), _shell_of(args), _policy(ctx))
+    if cwd is None or risk.level == "deny":
+        return risk
+    from .files import area
+
+    if risk.level == "safe" and not area(cwd, ctx):
+        return risk  # quiet mode: a read-only command in an ordinary folder
+    if risk.level == "safe":  # in a system or another app's folder even a quiet command asks
+        risk = Risk("confirm", _ask(str(args.get("command") or ""), _shell_of(args)), "command")
+    return Risk(risk.level, join(risk.reason, fmt("It runs in the folder {folder}.", folder=str(cwd))), risk.kind)
 
 
 def _describe(args: dict[str, Any]) -> str:
@@ -572,8 +605,19 @@ def _kill_tree(proc: subprocess.Popen) -> None:
         pass
 
 
-def run_command(command: str, shell: str, cwd: str, timeout_s: float) -> dict[str, Any]:
-    """Run one command hidden. Blocking. Returns exit code, decoded output and flags."""
+def _child_environment() -> dict[str, str]:
+    env = dict(os.environ)
+    # Command Prompt otherwise looks for "whoami" or "ping" in the working folder first, so a
+    # whoami.bat sitting in Downloads would run instead of Windows' own program.
+    env["NoDefaultCurrentDirectoryInExePath"] = "1"
+    return env
+
+
+def run_command(command: str, shell: str, cwd: str, timeout_s: float,
+                stop: threading.Event | None = None) -> dict[str, Any]:
+    """Run one command hidden. Blocking. Returns exit code, decoded output and flags.
+
+    ``stop`` set (Esc twice, the call given up) ends the command and everything it started."""
     target, stdin_bytes = build_invocation(command, shell)
     startupinfo = None
     if sys.platform == "win32":
@@ -587,6 +631,7 @@ def run_command(command: str, shell: str, cwd: str, timeout_s: float) -> dict[st
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         cwd=cwd,
+        env=_child_environment(),
         creationflags=CREATE_NO_WINDOW,
         startupinfo=startupinfo,
         close_fds=True,
@@ -607,16 +652,22 @@ def run_command(command: str, shell: str, cwd: str, timeout_s: float) -> dict[st
                     pass
 
         threading.Thread(target=feed, name="vayke-command-stdin", daemon=True).start()
-    timed_out = False
-    try:
-        proc.wait(timeout=timeout_s)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-        _kill_tree(proc)
+    timed_out = stopped = False
+    deadline = t0 + timeout_s
+    while True:
         try:
-            proc.wait(timeout=5)
+            proc.wait(timeout=max(0.0, min(0.1, deadline - time.monotonic())))
+            break
         except subprocess.TimeoutExpired:
-            pass
+            stopped = stop is not None and stop.is_set()
+            timed_out = not stopped and time.monotonic() >= deadline
+            if stopped or timed_out:
+                _kill_tree(proc)  # the whole tree: a program the command started must not live on
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
+                break
     # A program the command started may keep the pipes open: wait a moment, not for ever.
     for reader in (out, err):
         reader.join(timeout=1.5)
@@ -628,6 +679,7 @@ def run_command(command: str, shell: str, cwd: str, timeout_s: float) -> dict[st
         "stdout_truncated": out.total > len(out.kept),
         "stderr_truncated": err.total > len(err.kept),
         "timed_out": timed_out,
+        "stopped": stopped,
         "seconds": round(seconds, 2),
     }
 
@@ -663,6 +715,9 @@ async def _run(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     except (TypeError, ValueError):
         timeout = DEFAULT_TIMEOUT_S
     timeout = max(1.0, min(float(MAX_TIMEOUT_S), timeout))
+    refused, _folder = _cwd_risk(args, ctx)
+    if refused is not None and refused.level == "deny":  # again here: the risk check may have been skipped
+        return SkillResult(False, "Vayke will not run a command in that folder.", error=refused.reason)
     try:
         cwd = _working_folder(args, ctx)
     except ValueError:
@@ -672,8 +727,12 @@ async def _run(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                            error=N_("The folder to run the command in does not exist."))
     if sys.platform != "win32":
         return SkillResult(False, "Commands can only run on Windows.", error=N_("Commands can only run on Windows."))
+    stop = threading.Event()
     try:
-        res = await asyncio.to_thread(run_command, command, shell, str(cwd), timeout)
+        res = await asyncio.to_thread(run_command, command, shell, str(cwd), timeout, stop)
+    except asyncio.CancelledError:
+        stop.set()  # the thread lives on after a cancel: tell it to end the process tree now
+        raise
     except OSError as exc:
         log.warning("the %s process could not start (error %s)", shell, getattr(exc, "winerror", None) or exc.errno)
         return SkillResult(False, f"{name} could not be started.",
@@ -694,7 +753,7 @@ async def _run(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                        error=fmt("The command ended with exit code {code}.", code=code))
 
 
-register(FunctionSkill(
+_SKILL = FunctionSkill(
     name="command.run",
     summary=("Run one PowerShell (default) or Command Prompt command hidden, with a timeout, and get its exit code "
              "and output. Use only when no other skill does the job; the user sees the exact command and usually "
@@ -714,4 +773,8 @@ register(FunctionSkill(
     do=_run,
     describe_fn=_describe,
     risk_fn=_risk,
-))
+)
+# The runner's own limit (60 s by default) must outlast the command's: the command stops itself
+# (and its children) at timeout_s; the runner giving up first would leave it running unseen.
+_SKILL.timeout_s = MAX_TIMEOUT_S + 15
+register(_SKILL)

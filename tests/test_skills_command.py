@@ -168,25 +168,33 @@ CONFIRM = [  # never safe, not even in quiet mode
     ("Get-Date | Set-Clipboard", PS),
 ]
 
-SAFE_IN_QUIET = [
-    ("Get-Date", PS),
-    ("Get-Date -Format 'yyyy-MM-dd'", PS),
-    ("Get-ChildItem C:\\Users -Force", PS),
-    ("Get-Process | Sort-Object CPU -Descending | Select-Object -First 5", PS),
+# Quiet mode is only for simple pipelines of allow-listed commands with plain arguments: anything
+# with variables, script blocks, method or type calls, redirection or file contents asks.
+NOT_QUIET_ANY_MORE = [
     ("Get-Process | Where-Object { $_.CPU -gt 10 } | Format-Table Name, CPU", PS),
-    ("Get-Service | Where-Object Status -eq 'Running' | Measure-Object", PS),
-    ("Test-Path C:\\Windows", PS),
-    ("Test-Connection 8.8.8.8 -Count 1", PS),
-    ("Get-ChildItem | ConvertTo-Json -Depth 2", PS),
     ("Get-Content .\\notes.txt | Select-String 'todo'", PS),
-    ("Resolve-Path ~; Split-Path C:\\a\\b.txt -Leaf; Join-Path C:\\a b", PS),
-    ("Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion' | Select-Object ProductName", PS),
     ("Get-ChildItem 2>&1 | Out-String", PS),
     ("Get-Process | ForEach-Object { $_.Name.ToUpper() }", PS),
     ("$p = Get-Process\n$p | Measure-Object", PS),
     ("(Get-Date).AddDays(1)", PS),
     ("[math]::Round(2.5)", PS),
     ("\"Hello $env:USERNAME\"", PS),
+]
+CONFIRM += NOT_QUIET_ANY_MORE
+
+SAFE_IN_QUIET = [
+    ("Get-Date", PS),
+    ("Get-Date -Format 'yyyy-MM-dd'", PS),
+    ("Get-ChildItem C:\\Users -Force", PS),
+    ("Get-Process | Sort-Object CPU -Descending | Select-Object -First 5", PS),
+    ("Get-Process | Where-Object CPU -gt 10 | Format-Table Name, CPU", PS),
+    ("Get-Service | Where-Object Status -eq 'Running' | Measure-Object", PS),
+    ("Test-Path C:\\Windows", PS),
+    ("Test-Connection 8.8.8.8 -Count 1", PS),
+    ("Get-ChildItem | ConvertTo-Json -Depth 2", PS),
+    ("Resolve-Path ~; Split-Path C:\\a\\b.txt -Leaf; Join-Path C:\\a b", PS),
+    ("Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion' | Select-Object ProductName", PS),
+    ("Get-Process | Select-Object Name, Id\nGet-Date", PS),
     ("ipconfig", PS),
     ("ping -n 1 127.0.0.1", PS),
     ("ipconfig /all", CMD),
@@ -254,7 +262,10 @@ def test_reason_and_description_show_the_exact_command_trimmed():
     long = "Get-ChildItem " + "x" * 600
     risk = cm.command_risk(long, PS, "ask")
     assert "Get-ChildItem xxx" in risk.reason
-    assert len(risk.reason) < len("Vayke will run this PowerShell command: ") + cm.SHOWN_CHARS + 5
+    # a cut command says so first, with its full length, so nobody approves it thinking they saw it all
+    assert risk.reason.startswith("This command is long (614 characters)")
+    shown = risk.reason.split("Vayke will run this PowerShell command: ", 1)[1]
+    assert len(shown) <= cm.SHOWN_CHARS + 1
     assert risk.reason.endswith("\u2026")
     skill = REGISTRY["command.run"]
     assert "Stop-Process -Name x" in skill.describe({"command": "Stop-Process -Name x"})

@@ -181,13 +181,17 @@ def fast_spec_for(spec: str, settings: Any) -> str:
     """The model to use for quick checks.
 
     ``settings.fast_provider`` when the user set one, else the vendor's fast
-    model, else ``spec`` itself.
+    model, else ``spec`` itself. With a model on this PC, a fast model of a
+    cloud service is ignored (it may be left over from an earlier provider):
+    the screen then stays on this PC, as Settings says.
     """
-    chosen = (getattr(settings, "fast_provider", "") or "").strip()
-    if chosen:
-        return chosen
     vendor, _model = split_spec(spec)
     row = info(vendor)
+    chosen = (getattr(settings, "fast_provider", "") or "").strip()
+    if chosen:
+        chosen_row = info(split_spec(chosen)[0])
+        if row is None or not row.local or (chosen_row is not None and chosen_row.local):
+            return chosen
     if row is not None and row.fast_model:
         return f"{row.id}:{row.fast_model}"
     return spec

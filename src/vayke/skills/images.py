@@ -9,6 +9,7 @@ import json
 import ntpath
 import os
 import tempfile
+import threading
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PureWindowsPath
@@ -44,11 +45,20 @@ _NO_IMAGE = N_("The image service returned no usable PNG.")
 _PRIVATE_PROMPT = N_("Remove private keys or numbers from the image prompt before sending it.")
 
 
+_FOLDER_LOCK = threading.Lock()
+MAX_IMAGES = 5  # one approval covers up to this many images, made at the same time
+
+
 @dataclass(frozen=True)
 class _Generation:
     provider: str
-    destination: Path
+    destinations: tuple[Path, ...]
     create_folder: bool
+    prompts: tuple[str, ...]
+
+    @property
+    def destination(self) -> Path:
+        return self.destinations[0]
 
 
 def _no_key(provider: str) -> str:
@@ -73,9 +83,23 @@ def _provider(args: dict[str, Any], ctx: SkillContext) -> str:
     raise Refused(_no_key(requested))
 
 
-def _image_name() -> str:
+def _image_name(number: int = 0) -> str:
     stamp = datetime.now().strftime("%Y-%m-%d %H%M%S")
-    return f"Image {stamp}-{uuid4().hex[:12]}.png"
+    return f"Image {stamp}{f' {number}' if number else ''}-{uuid4().hex[:12]}.png"
+
+
+def _prompts(args: dict[str, Any]) -> list[str]:
+    """Every image asked for: ``prompts`` (one per image), or ``prompt`` made ``count`` times."""
+    many = args.get("prompts")
+    if isinstance(many, list) and many:
+        prompts = [str(p).strip() for p in many]
+    else:
+        prompts = [str(args.get("prompt") or "").strip()] * max(1, int(args.get("count") or 1))
+    if not prompts or any(not p for p in prompts):
+        raise Refused(N_("Describe the image you want to generate."))
+    if len(prompts) > MAX_IMAGES:
+        raise Refused(fmt("At most {n} images can be made at once.", n=MAX_IMAGES))
+    return prompts
 
 
 def _check_destination(path: Path, ctx: SkillContext) -> None:
@@ -89,33 +113,39 @@ def _check_destination(path: Path, ctx: SkillContext) -> None:
         raise Refused(_SAVE_ERROR)
 
 
-def _destination(raw: str, ctx: SkillContext) -> tuple[Path, bool]:
+def _destinations(raw: str, count: int, ctx: SkillContext) -> tuple[tuple[Path, ...], bool]:
+    """Where each image goes: a folder (default Pictures\\Vayke), or a .png name, numbered for several."""
+    def numbered(folder: Path) -> tuple[Path, ...]:
+        return tuple(folder / _image_name(i + 1 if count > 1 else 0) for i in range(count))
+
     if not raw:
-        folder = (ctx.known_folder("Pictures") / "Vayke").resolve()
-        return folder / _image_name(), True
+        return numbered((ctx.known_folder("Pictures") / "Vayke").resolve()), True
     raw = raw.strip().strip("\"'")
     if not raw or PureWindowsPath(raw).drive.startswith(("\\\\.\\", "\\\\?\\")):
         raise Refused(_BAD_PATH)
     path = _resolve(ctx, raw)
     if path.is_dir():
-        return path / _image_name(), False
+        return numbered(path), False
     raw_parent, name = ntpath.split(raw)
     folder = _resolve(ctx, raw_parent) if raw_parent else ctx.known_folder("Documents").resolve()
     if Path(name).suffix.lower() != ".png" or not folder.is_dir():
         raise Refused(_BAD_PATH)
     _check_name(name)
-    return folder / name, False
+    if count == 1:
+        return (folder / name,), False
+    stem = Path(name).stem
+    return tuple(folder / f"{stem} {i + 1}.png" for i in range(count)), False
 
 
 def _plan(args: dict[str, Any], ctx: SkillContext) -> _Generation:
-    if not args["prompt"].strip():
-        raise Refused(N_("Describe the image you want to generate."))
-    destination, create_folder = _destination(args.get("path", ""), ctx)
-    _check_destination(destination, ctx)
+    prompts = _prompts(args)
+    destinations, create_folder = _destinations(args.get("path", ""), len(prompts), ctx)
+    for destination in destinations:
+        _check_destination(destination, ctx)
     provider = _provider(args, ctx)
-    if scrub(args["prompt"]) != args["prompt"]:
+    if any(scrub(p) != p for p in prompts):
         raise Refused(_PRIVATE_PROMPT)
-    return _Generation(provider, destination, create_folder)
+    return _Generation(provider, destinations, create_folder, tuple(prompts))
 
 
 async def _prepare(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any] | SkillResult:
@@ -133,15 +163,23 @@ def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
         plan = args.get("_generation") or _plan(args, ctx)
     except Refused as exc:
         return Risk("deny", exc.message, "network")
-    return Risk("confirm", fmt("Send this image prompt to {provider}? Image generation may use paid API credit.",
-                               provider=_LABELS[plan.provider]), "network")
+    first = " ".join(plan.prompts[0].split())
+    shown = first if len(first) <= 160 else first[:157] + "..."
+    if len(plan.prompts) > 1:
+        return Risk("confirm", fmt("Make {n} images with {provider}? Image generation may use paid API credit. "
+                                   "The first: \"{prompt}\"", n=len(plan.prompts), provider=_LABELS[plan.provider],
+                                   prompt=shown), "network")
+    return Risk("confirm", fmt("Send this image prompt to {provider}? Image generation may use paid API credit. "
+                               "\"{prompt}\"", provider=_LABELS[plan.provider], prompt=shown), "network")
 
 
 def _describe(args: dict[str, Any]) -> str:
     plan = args.get("_generation")
+    if plan and len(plan.prompts) > 1:
+        return f"Generate {len(plan.prompts)} images with {_LABELS[plan.provider]} and save them in {plan.destination.parent}."
     if plan:
         return f"Generate one image with {_LABELS[plan.provider]} and save it as {plan.destination}."
-    return "Generate one image and save it as a PNG."
+    return "Generate images and save them as PNG files."
 
 
 def _error(status: int, content: bytes, provider: str) -> Refused:
@@ -219,7 +257,7 @@ async def _request(prompt: str, ratio: str, provider: str, key: str) -> str:
     return _output(payload, provider)
 
 
-def _save(encoded: str, plan: _Generation, ctx: SkillContext) -> tuple[int, int]:
+def _save(encoded: str, plan: _Generation, ctx: SkillContext, path: Path | None = None) -> tuple[int, int]:
     try:
         png = base64.b64decode(encoded, validate=True)
         with Image.open(io.BytesIO(png), formats=("PNG",)) as image:
@@ -230,10 +268,11 @@ def _save(encoded: str, plan: _Generation, ctx: SkillContext) -> tuple[int, int]
     except (binascii.Error, ValueError, OSError, SyntaxError, Image.DecompressionBombError):
         raise Refused(_NO_IMAGE) from None
 
-    path = plan.destination
+    path = path or plan.destination
     _check_destination(path, ctx)
     if plan.create_folder:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        with _FOLDER_LOCK:  # several images finishing together all create Pictures\Vayke at once
+            path.parent.mkdir(parents=True, exist_ok=True)
     temp = None
     try:
         with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".vayke-image-", suffix=".tmp", delete=False) as out:
@@ -255,35 +294,104 @@ def _save(encoded: str, plan: _Generation, ctx: SkillContext) -> tuple[int, int]
 async def generate(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     try:
         plan = args.get("_generation") or await asyncio.to_thread(_plan, args, ctx)
-        await asyncio.to_thread(_check_destination, plan.destination, ctx)
+        for destination in plan.destinations:
+            await asyncio.to_thread(_check_destination, destination, ctx)
         key = await asyncio.to_thread(read_key, ctx.secrets, plan.provider)
         if not key:
             raise Refused(_no_key(plan.provider))
-        prompt = args["prompt"].strip()
-        if scrub(prompt) != prompt:
+        if any(scrub(p) != p for p in plan.prompts):
             raise Refused(_PRIVATE_PROMPT)
-        encoded = await _request(prompt, args.get("aspect_ratio") or "1:1", plan.provider, key)
-        width, height = await asyncio.to_thread(_save, encoded, plan, ctx)
     except Refused as exc:
         return _fail(exc.message)
     except OSError:
         return _fail(_SAVE_ERROR)
-    return SkillResult(True, f'Generated one image with {_LABELS[plan.provider]} and saved it as "{plan.destination}".',
-                       {"path": str(plan.destination), "provider": plan.provider, "model": _MODELS[plan.provider],
-                        "width": width, "height": height})
+    ratio = args.get("aspect_ratio") or "1:1"
+    async def one(prompt: str, path: Path) -> tuple[int, int]:
+        encoded = await _request(prompt, ratio, plan.provider, key)
+        return await asyncio.to_thread(_save, encoded, plan, ctx, path)
+
+    # All at once: five images take about as long as one.
+    results = await asyncio.gather(*(one(p, d) for p, d in zip(plan.prompts, plan.destinations)),
+                                   return_exceptions=True)
+    saved: list[str] = []
+    sizes: list[tuple[int, int]] = []
+    problems: list[str] = []
+    for destination, result in zip(plan.destinations, results):
+        if isinstance(result, Refused):
+            problems.append(result.message)
+        elif isinstance(result, OSError):
+            problems.append(_SAVE_ERROR)
+        elif isinstance(result, BaseException):
+            if isinstance(result, asyncio.CancelledError):
+                raise result
+            problems.append(_NO_IMAGE)
+        else:
+            saved.append(str(destination))
+            sizes.append(result)
+    if not saved:
+        return _fail(problems[0] if problems else _NO_IMAGE)
+    label = _LABELS[plan.provider]
+    data = {"path": saved[0], "paths": saved, "provider": plan.provider, "model": _MODELS[plan.provider],
+            "width": sizes[0][0], "height": sizes[0][1]}
+    if len(plan.prompts) == 1:
+        return SkillResult(True, f'Generated one image with {label} and saved it as "{saved[0]}".', data)
+    summary = f"Generated {len(saved)} of {len(plan.prompts)} images with {label}. Their paths are in data.paths, in order."
+    if problems:
+        data["failed"] = len(problems)
+        summary += f" {len(problems)} failed: {problems[0]}"
+    return SkillResult(True, summary, data)
 
 
-register(FunctionSkill(
+_RATIOS = {"1:1": 1.0, "3:2": 1.5, "2:3": 2 / 3, "16:9": 16 / 9, "9:16": 9 / 16}
+
+
+def _normalize(args: dict[str, Any]) -> dict[str, Any]:
+    """Near-misses the live model makes: a lone prompt list, n/number for count, other ratio names."""
+    for alias in ("n", "number", "num_images", "number_of_images", "images"):
+        if alias in args and "count" not in args and isinstance(args[alias], (int, float, str)):
+            try:
+                args["count"] = int(args.pop(alias))
+            except ValueError:
+                args.pop(alias)
+    if isinstance(args.get("prompt"), list):
+        args["prompts"] = args.pop("prompt")
+    if isinstance(args.get("prompts"), str):
+        args["prompt"] = args.pop("prompts")
+    for alias in ("ratio", "size", "aspect"):
+        if alias in args and "aspect_ratio" not in args:
+            args["aspect_ratio"] = args.pop(alias)
+    ratio = str(args.get("aspect_ratio") or "")
+    if ratio and ratio not in _RATIOS:
+        try:
+            w, h = (float(x) for x in ratio.replace("x", ":").split(":"))
+            args["aspect_ratio"] = min(_RATIOS, key=lambda r: abs(_RATIOS[r] - w / h))
+        except (ValueError, ZeroDivisionError):
+            args.pop("aspect_ratio")
+    if isinstance(args.get("prompts"), list) and "prompt" in args and not args["prompt"]:
+        args.pop("prompt")
+    return args
+
+
+_SKILL = FunctionSkill(
     "images.generate",
-    "Generate one image from a text description with a saved Gemini or OpenAI API key and save it as a PNG.",
+    "Generate images from text descriptions with a saved Gemini or OpenAI API key and save them as PNG files. "
+    "For several images (a deck with a picture per slide) pass prompts, one description each, in ONE call: "
+    "they are made at the same time with one approval. data.paths lists the saved files in order.",
     {"type": "object", "properties": {
         "prompt": {"type": "string", "minLength": 1, "maxLength": 6000,
-                   "description": "Describe the image to generate."},
+                   "description": "Describe one image. Use prompts for several different images."},
+        "prompts": {"type": "array", "minItems": 1, "maxItems": MAX_IMAGES,
+                    "items": {"type": "string", "minLength": 1, "maxLength": 6000},
+                    "description": f"One description per image, up to {MAX_IMAGES}."},
+        "count": {"type": "integer", "minimum": 1, "maximum": MAX_IMAGES,
+                  "description": "Variations of prompt to make. Default 1."},
         "provider": {"type": "string", "enum": list(_MODELS),
                      "description": "Use only when the user asks for a provider. Otherwise use an available saved key."},
         "path": {"type": "string", "minLength": 1, "maxLength": 1024,
-                 "description": "Existing folder or new .png path. Default is a unique PNG in Pictures\\Vayke."},
-        "aspect_ratio": {"type": "string", "enum": list(_SIZES), "description": "Default: 1:1 (square)."},
-    }, "required": ["prompt"], "additionalProperties": False},
+                 "description": "Existing folder or new .png path. Default: unique PNGs in Pictures\\Vayke."},
+        "aspect_ratio": {"type": "string", "enum": list(_SIZES), "description": "Default: 1:1 (square). 16:9 suits slides."},
+    }, "additionalProperties": False},
     generate, describe_fn=_describe, risk_fn=_risk, prepare_fn=_prepare,
-))
+)
+_SKILL.normalize = _normalize  # type: ignore[attr-defined]
+register(_SKILL)

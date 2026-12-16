@@ -48,6 +48,39 @@ _MONTHS = (N_("Jan"), N_("Feb"), N_("Mar"), N_("Apr"), N_("May"), N_("Jun"),  # 
            N_("Jul"), N_("Aug"), N_("Sep"), N_("Oct"), N_("Nov"), N_("Dec"))  # tr: short month name in a date
 
 ROW_HEIGHT = 62
+RUNS_SHOWN = 300
+
+# path -> ((mtime_ns, size), summary or None). A finished run's file never
+# changes, so a reload after each request reads only what is new instead of
+# every run file again on the UI thread.
+_summaries: dict[str, tuple[tuple[int, int], object]] = {}
+
+
+def list_runs_cached(limit: int = RUNS_SHOWN) -> list:
+    """``brain.history.list_runs``, reading only run files that are new or changed since the last call."""
+    from ..brain import history as H
+
+    summarise = getattr(H, "_summarise", None)
+    if summarise is None:  # not ours to rely on: fall back to reading everything
+        return list(H.list_runs(limit))
+    out: list = []
+    seen: dict[str, tuple[tuple[int, int], object]] = {}
+    for path in sorted(H.runs_dir().glob("*.jsonl"), reverse=True):
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        key, name = (st.st_mtime_ns, st.st_size), str(path)
+        hit = _summaries.get(name)
+        summary = hit[1] if hit is not None and hit[0] == key else summarise(path)
+        seen[name] = (key, summary)
+        if summary is not None:
+            out.append(summary)
+        if len(out) >= limit:
+            break
+    _summaries.clear()
+    _summaries.update(seen)  # runs deleted or past the limit are forgotten
+    return out
 _TITLE_ROLE = Qt.ItemDataRole.UserRole + 1
 _META_ROLE = Qt.ItemDataRole.UserRole + 2
 _STATE_ROLE = Qt.ItemDataRole.UserRole + 3
@@ -444,9 +477,7 @@ class HistoryWindow(W.Window):
         """Read the run logs again, keeping the selection."""
         self._dirty = False
         try:
-            from ..brain.history import list_runs
-
-            self._runs = list(list_runs(300))
+            self._runs = list_runs_cached(RUNS_SHOWN)
         except Exception:
             self._runs = []
         self._apply_filter()

@@ -367,7 +367,7 @@ def test_5_history_never_stores_secrets():
 
 def test_6_earlier_requests_are_not_sent_to_a_different_provider():
     async def main():
-        c, rec = make_controller(provider="ollama:qwen3-vl:8b")
+        c, rec = make_controller(provider="ollama:qwen3-vl:8b", history_enabled=True)  # the memory needs history on
         await c._run_task("open my private diary", "background", None, None)
         assert c.brain.runs[-1].earlier == []
         await c._run_task("and the next page", "background", None, None)

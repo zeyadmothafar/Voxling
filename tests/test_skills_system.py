@@ -308,10 +308,12 @@ def test_every_skill_is_registered_with_a_valid_shape():
         assert isinstance(s.describe({}), str)
 
 
-@pytest.mark.parametrize("name", ["system.shutdown", "system.restart", "system.sign_out", "system.sleep"])
-def test_power_actions_always_ask(name):
+@pytest.mark.parametrize("name, kind", [("system.shutdown", "power"), ("system.restart", "power"),
+                                        ("system.sign_out", "power"), ("system.sleep", "system")])
+def test_power_actions_always_ask(name, kind):
     r = risk(name)
-    assert r.level == "confirm" and r.kind == "system" and r.reason
+    # "power" is never skipped by turning off "Ask before risky actions": unsaved work is at stake
+    assert r.level == "confirm" and r.kind == kind and r.reason
 
 
 def test_radio_off_asks_but_on_does_not():

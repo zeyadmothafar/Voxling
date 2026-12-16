@@ -317,11 +317,27 @@ def open_folder(path: Path) -> bool:
 
 
 def register_window(ctx: Any, window: QWidget) -> None:
-    """Tell the app this top-level window is Vayke's own (never a target)."""
+    """Tell the app this top-level window is Vayke's own (never a target).
+
+    When the window is destroyed the app is told to forget it (where the app
+    can): Windows reuses window handles, and a stale one would make Vayke
+    ignore some later window of the user's."""
     try:
-        ctx.register_window(int(window.winId()))
+        hwnd = int(window.winId())
+        ctx.register_window(hwnd)
     except Exception:  # a broken callback must not stop a window from opening
         log.debug("register_window failed", exc_info=True)
+        return
+    forget = getattr(ctx, "unregister_window", None)
+    if callable(forget):
+        window.destroyed.connect(lambda *_a, h=hwnd, f=forget: _forget_window(f, h))
+
+
+def _forget_window(forget: Callable[[int], Any], hwnd: int) -> None:
+    try:
+        forget(hwnd)
+    except Exception:  # noqa: BLE001 - a window closing must not raise
+        log.debug("unregister_window failed", exc_info=True)
 
 
 def center_on_pointer_screen(window: QWidget) -> None:
@@ -414,7 +430,7 @@ def _tr_catalog(text: str) -> str:
 
 # Vendors whose server address the user may need to set.
 BASE_URL_VENDORS: dict[str, str] = {
-    "ollama": "http://localhost:11434",
+    "ollama": "http://localhost:11434/v1",  # where its OpenAI-compatible API is (the bare address also works)
     "lmstudio": "http://localhost:1234/v1",
     "openai-compatible": "https://example.com/v1",
 }
@@ -1372,6 +1388,9 @@ class Spinner(QWidget):
         self._timer.timeout.connect(self._tick)
 
     def _tick(self) -> None:
+        if not motion.enabled():  # animation was switched off while it turned
+            self._timer.stop()
+            return
         self._angle = (self._angle + 24) % 360
         self.update()
 
@@ -1447,17 +1466,30 @@ class GlassButton(QPushButton):
             self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
 
     def _tick(self) -> None:
+        if not motion.enabled():  # animation was switched off while it turned
+            self._spin.stop()
+            self.update()
+            return
         self._angle = (self._angle + 24) % 360
         self.update()
 
     def set_busy(self, on: bool) -> None:
         self.busy = bool(on)
         self.setEnabled(not on)
-        if on and motion.enabled():
+        if on and motion.enabled() and self.isVisible():
             self._spin.start()
         else:
             self._spin.stop()
         self.updateGeometry()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        if self.busy and motion.enabled():
+            self._spin.start()
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        self._spin.stop()  # nothing to turn while nobody sees it
+        super().hideEvent(event)
         self.update()
 
     def set_error(self, on: bool) -> None:
@@ -2377,12 +2409,17 @@ class Combo(QComboBox):
             act.triggered.connect(lambda _=False, i=i: self._pick(i))
         self.menu = menu
         menu.aboutToHide.connect(lambda: setattr(self, "menu", None))
+        # A new menu per opening: let it go once closed (a chosen row has
+        # already been handled by then; deletion waits for the event loop).
+        menu.aboutToHide.connect(menu.deleteLater)
         pad = int(SG.FOCUS_PAD)
-        x = pad
-        if self.isRightToLeft():
-            # A list wider than the control lines up with its right edge, the leading side.
-            pane_w = menu.sizeHint().width() - 2 * menu.M
-            x = self.width() - pad - pane_w
+        pane_w = menu.sizeHint().width() - 2 * menu.M
+        # The list lines up with the control's leading edge: its left, or its right while right to left.
+        x = self.width() - pad - pane_w if self.isRightToLeft() else pad
+        if menu.isRightToLeft():
+            # popup_at mirrors by min_pane_width itself: undo that here, or a list
+            # wider than the control is mirrored twice and hangs off to the left.
+            x -= int(menu.min_pane_width) - pane_w
         top_left = self.mapToGlobal(QPoint(x, self.height() - pad + 4))
         menu.popup_at(top_left)
 
@@ -3213,6 +3250,7 @@ class ModelPicker(QWidget):
 # --------------------------------------------------------------------------- keys (secrets)
 
 KEY_TEST_TIMEOUT_MS = 45000
+KEY_REVEAL_MS = 30000  # a key shown with the eye hides itself again after this long
 
 
 class KeyField(QWidget):
@@ -3331,7 +3369,17 @@ class KeyField(QWidget):
         self._timeout.setSingleShot(True)
         self._timeout.setInterval(KEY_TEST_TIMEOUT_MS)
         self._timeout.timeout.connect(self._timed_out)
+        # A key left showing is one glance (or one screen share) from leaking.
+        self._rehide = QTimer(self)
+        self._rehide.setSingleShot(True)
+        self._rehide.setInterval(KEY_REVEAL_MS)
+        self._rehide.timeout.connect(lambda: self.eye.setChecked(False))
         self._refresh()
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        # Leaving the page or closing the window hides the key again.
+        self.eye.setChecked(False)
+        super().hideEvent(event)
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
         if obj is self.edit and SG.etype(event) in (QEvent.Type.Resize, QEvent.Type.LayoutDirectionChange):
@@ -3410,6 +3458,10 @@ class KeyField(QWidget):
         self.edited.emit()
 
     def _on_eye(self, on: bool) -> None:
+        if on:
+            self._rehide.start()
+        else:
+            self._rehide.stop()
         self.edit.setEchoMode(QLineEdit.EchoMode.Normal if on else QLineEdit.EchoMode.Password)
         self.eye.set_glyph("eye-off" if on else "eye")
         words = tr("Hide the key") if on else tr("Show the key")
@@ -3921,6 +3973,9 @@ class _StepMark(QWidget):
         return self._timer.isActive()
 
     def _tick(self) -> None:
+        if not motion.enabled():  # animation was switched off while it turned
+            self._sync()
+            return
         self._angle = (self._angle + 24) % 360
         self.update()
 

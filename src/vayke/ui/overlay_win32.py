@@ -69,6 +69,14 @@ def is_windows() -> bool:
     return sys.platform == "win32"
 
 
+_WINEVENTPROC = ctypes.WINFUNCTYPE(
+    None, wintypes.HANDLE, wintypes.DWORD, wintypes.HWND, wintypes.LONG, wintypes.LONG, wintypes.DWORD, wintypes.DWORD,
+)
+
+
+# Every prototype is set once, here, under the cache: the glass workers call
+# into user32 and gdi32 from their own threads, and an argtypes list changed
+# on one thread while another calls through it is a race.
 @functools.lru_cache(maxsize=1)
 def _user32():
     """user32 with argtypes and restype set on everything we call."""
@@ -94,6 +102,18 @@ def _user32():
     u.GetForegroundWindow.restype = wintypes.HWND
     u.IsWindow.argtypes = [wintypes.HWND]
     u.IsWindow.restype = wintypes.BOOL
+    u.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+    u.MonitorFromWindow.restype = wintypes.HANDLE
+    u.GetDC.argtypes = [wintypes.HWND]
+    u.GetDC.restype = wintypes.HDC
+    u.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+    u.ReleaseDC.restype = ctypes.c_int
+    u.SetWinEventHook.argtypes = [
+        wintypes.DWORD, wintypes.DWORD, wintypes.HMODULE, _WINEVENTPROC, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD,
+    ]
+    u.SetWinEventHook.restype = wintypes.HANDLE
+    u.UnhookWinEvent.argtypes = [wintypes.HANDLE]
+    u.UnhookWinEvent.restype = wintypes.BOOL
 
     # The pointer-sized variants only exist in 64-bit user32.
     if ctypes.sizeof(ctypes.c_void_p) == 8:
@@ -232,8 +252,6 @@ def monitor_rect_of_window(hwnd: int) -> tuple[int, int, int, int] | None:
         return None
     u = _user32()
     try:
-        u.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
-        u.MonitorFromWindow.restype = wintypes.HANDLE
         hmon = u.MonitorFromWindow(wintypes.HWND(hwnd), _MONITOR_DEFAULTTONEAREST)
         if not hmon:
             return None
@@ -251,9 +269,6 @@ _EVENT_SYSTEM_FOREGROUND = 0x0003
 _EVENT_SYSTEM_MOVESIZEEND = 0x000B
 _WINEVENT_OUTOFCONTEXT = 0x0000
 _WINEVENT_SKIPOWNPROCESS = 0x0002
-_WINEVENTPROC = ctypes.WINFUNCTYPE(
-    None, wintypes.HANDLE, wintypes.DWORD, wintypes.HWND, wintypes.LONG, wintypes.LONG, wintypes.DWORD, wintypes.DWORD,
-)
 
 
 class ForegroundWatcher:
@@ -264,20 +279,14 @@ class ForegroundWatcher:
 
     def __init__(self, on_change) -> None:
         self._on_change = on_change
-        self._hook = None
+        self._hooks: list = []
         self._proc = None
 
     def start(self) -> bool:
-        if not is_windows() or self._hook:
-            return bool(self._hook)
+        if not is_windows() or self._hooks:
+            return bool(self._hooks)
         try:
             u = _user32()
-            u.SetWinEventHook.argtypes = [
-                wintypes.DWORD, wintypes.DWORD, wintypes.HMODULE, _WINEVENTPROC, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD,
-            ]
-            u.SetWinEventHook.restype = wintypes.HANDLE
-            u.UnhookWinEvent.argtypes = [wintypes.HANDLE]
-            u.UnhookWinEvent.restype = wintypes.BOOL
 
             def _proc(_hook, event, hwnd, id_object, _id_child, _thread, _time):
                 try:
@@ -287,22 +296,26 @@ class ForegroundWatcher:
                     log.debug("foreground callback failed", exc_info=True)
 
             self._proc = _WINEVENTPROC(_proc)
-            self._hook = u.SetWinEventHook(
-                _EVENT_SYSTEM_FOREGROUND, _EVENT_SYSTEM_MOVESIZEEND, None, self._proc, 0, 0,
-                _WINEVENT_OUTOFCONTEXT | _WINEVENT_SKIPOWNPROCESS,
-            )
+            # One hook per event, not one for the range between them: that range
+            # also holds every menu, popup and mouse-capture event of every app,
+            # each of which would wake Vayke's UI thread for nothing.
+            for event in (_EVENT_SYSTEM_FOREGROUND, _EVENT_SYSTEM_MOVESIZEEND):
+                hook = u.SetWinEventHook(
+                    event, event, None, self._proc, 0, 0, _WINEVENT_OUTOFCONTEXT | _WINEVENT_SKIPOWNPROCESS,
+                )
+                if hook:
+                    self._hooks.append(hook)
         except Exception:  # noqa: BLE001
             log.debug("SetWinEventHook failed", exc_info=True)
-            self._hook = None
-        return bool(self._hook)
+        return bool(self._hooks)
 
     def stop(self) -> None:
-        if self._hook:
+        for hook in self._hooks:
             try:
-                _user32().UnhookWinEvent(self._hook)
+                _user32().UnhookWinEvent(hook)
             except Exception:  # noqa: BLE001
                 pass
-        self._hook = None
+        self._hooks = []
         self._proc = None
 
 
@@ -319,6 +332,33 @@ class _BITMAPINFOHEADER(ctypes.Structure):
         ("biSizeImage", wintypes.DWORD), ("biXPelsPerMeter", wintypes.LONG), ("biYPelsPerMeter", wintypes.LONG),
         ("biClrUsed", wintypes.DWORD), ("biClrImportant", wintypes.DWORD),
     ]
+
+
+@functools.lru_cache(maxsize=1)
+def _gdi32():
+    """gdi32 with the prototypes the screen grabber uses."""
+    g = ctypes.WinDLL("gdi32", use_last_error=True)
+    g.CreateCompatibleDC.argtypes = [wintypes.HDC]
+    g.CreateCompatibleDC.restype = wintypes.HDC
+    g.CreateDIBSection.argtypes = [
+        wintypes.HDC, ctypes.POINTER(_BITMAPINFOHEADER), wintypes.UINT, ctypes.POINTER(ctypes.c_void_p),
+        wintypes.HANDLE, wintypes.DWORD,
+    ]
+    g.CreateDIBSection.restype = wintypes.HBITMAP
+    g.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
+    g.SelectObject.restype = wintypes.HGDIOBJ
+    g.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+    g.DeleteObject.restype = wintypes.BOOL
+    g.DeleteDC.argtypes = [wintypes.HDC]
+    g.DeleteDC.restype = wintypes.BOOL
+    g.BitBlt.argtypes = [
+        wintypes.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.HDC, ctypes.c_int, ctypes.c_int,
+        wintypes.DWORD,
+    ]
+    g.BitBlt.restype = wintypes.BOOL
+    g.GdiFlush.argtypes = []
+    g.GdiFlush.restype = wintypes.BOOL
+    return g
 
 
 class ScreenGrabber:
@@ -343,35 +383,12 @@ class ScreenGrabber:
         self._gdi = None
 
     def _setup(self) -> None:
-        g = ctypes.WinDLL("gdi32", use_last_error=True)
-        u = _user32()
-        u.GetDC.argtypes = [wintypes.HWND]
-        u.GetDC.restype = wintypes.HDC
-        u.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
-        u.ReleaseDC.restype = ctypes.c_int
-        g.CreateCompatibleDC.argtypes = [wintypes.HDC]
-        g.CreateCompatibleDC.restype = wintypes.HDC
-        g.CreateDIBSection.argtypes = [
-            wintypes.HDC, ctypes.POINTER(_BITMAPINFOHEADER), wintypes.UINT, ctypes.POINTER(ctypes.c_void_p),
-            wintypes.HANDLE, wintypes.DWORD,
-        ]
-        g.CreateDIBSection.restype = wintypes.HBITMAP
-        g.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
-        g.SelectObject.restype = wintypes.HGDIOBJ
-        g.DeleteObject.argtypes = [wintypes.HGDIOBJ]
-        g.DeleteObject.restype = wintypes.BOOL
-        g.DeleteDC.argtypes = [wintypes.HDC]
-        g.DeleteDC.restype = wintypes.BOOL
-        g.BitBlt.argtypes = [
-            wintypes.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.HDC, ctypes.c_int, ctypes.c_int,
-            wintypes.DWORD,
-        ]
-        g.BitBlt.restype = wintypes.BOOL
-        g.GdiFlush.argtypes = []
-        g.GdiFlush.restype = wintypes.BOOL
-        self._gdi = g
-        self._screen_dc = u.GetDC(None)
-        self._mem_dc = g.CreateCompatibleDC(self._screen_dc)
+        self._gdi = _gdi32()
+        self._screen_dc = _user32().GetDC(None)
+        self._mem_dc = self._gdi.CreateCompatibleDC(self._screen_dc) if self._screen_dc else None
+        if not self._screen_dc or not self._mem_dc:
+            self.close()  # give back whichever one was made
+            raise OSError("no device context for the screen")
 
     def _ensure(self, w: int, h: int) -> None:
         if self._gdi is None:

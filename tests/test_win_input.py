@@ -325,6 +325,11 @@ def test_release_all_never_raises(backend, rec):
     backend.post([InputEvent("key_down", key="a")])
     rec.accept = 0
     backend.release_all()
+    assert backend.held() == (("a",), ())  # refused: still listed, so the next call tries again
+    rec.accept = None
+    rec.calls.clear()
+    backend.release_all()
+    assert [(e["vk"], e["flags"]) for e in rec.events] == [(_VK["a"], KEYEVENTF_KEYUP)]
     assert backend.held() == ((), ())
 
 
@@ -408,6 +413,7 @@ def clip(monkeypatch) -> FakeClipboard:
     monkeypatch.setattr(inp, "_clipboard_get_text", c.get)
     monkeypatch.setattr(inp, "_clipboard_set_text", c.set)
     monkeypatch.setattr(inp, "_clipboard_seq", lambda: c.seq)
+    monkeypatch.setattr(inp, "_focused_password_box", lambda: False)  # not the real focus of this PC
     return c
 
 

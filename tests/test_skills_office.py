@@ -480,12 +480,18 @@ class FakeWord:
 # ------------------------------------------------------------------ PowerPoint and Outlook
 
 
+# Where a 960 x 540 slide's placeholders sit: left, top, width, height (title, centred title, body, subtitle).
+_PLACES = {1: (48, 30, 864, 100), 3: (72, 170, 816, 120), 2: (48, 140, 864, 360), 4: (120, 300, 720, 80)}
+
+
 class FakePptText:
-    def __init__(self, kind=None):
+    def __init__(self, kind=None, place=(0, 0, 100, 40)):
         self.Name = "Text placeholder" if kind else "Text box"
         self.Type = office._MSO_PLACEHOLDER if kind else 17
         self.PlaceholderFormat = SimpleNamespace(Type=kind)
         self.HasTextFrame, self.HasTable = office._MSO_TRUE, office._MSO_FALSE
+        self.Left, self.Top, self.Width, self.Height = _PLACES.get(kind, place)
+        self.TextFrame2 = SimpleNamespace(AutoSize=0)
         font = SimpleNamespace(Color=SimpleNamespace(RGB=None))
         paragraph = SimpleNamespace(TextDirection=None, Alignment=None, Bullet=SimpleNamespace(Visible=0))
         text = SimpleNamespace(Text="", Font=font, ParagraphFormat=paragraph)
@@ -495,9 +501,10 @@ class FakePptText:
 class FakePptPicture:
     Type, HasTextFrame, HasTable = 13, office._MSO_FALSE, office._MSO_FALSE
 
-    def __init__(self):
-        self._width, self.Height = 1200, 600
+    def __init__(self, width=1200, height=600):
+        self._width, self.Height = width, height
         self.LockAspectRatio = office._MSO_FALSE
+        self.Name, self.Left, self.Top = "Picture", 0, 0
 
     @property
     def Width(self):
@@ -511,6 +518,8 @@ class FakePptPicture:
 
 
 class FakePptShapes(Collection):
+    picture_size = (1200, 600)  # what PowerPoint makes of the next picture, before any scaling
+
     def __init__(self, layout):
         kinds = {office._PP_LAYOUT_TITLE: (3, 4), office._PP_LAYOUT_TEXT: (1, 2),
                  office._PP_LAYOUT_TITLE_ONLY: (1,), office._PP_LAYOUT_BLANK: ()}[layout]
@@ -520,12 +529,13 @@ class FakePptShapes(Collection):
 
     def AddTextbox(self, orientation, left, top, width, height):
         assert orientation == office._MSO_HORIZONTAL_TEXT
-        shape = FakePptText()
+        shape = FakePptText(place=(left, top, width, height))
         self.items.append(shape)
         return shape
 
     def AddPicture(self, path, link, save, left, top, width, height):
-        picture = FakePptPicture()
+        picture = FakePptPicture(*self.picture_size)
+        picture.Delete = lambda: self.items.remove(picture)
         self.items.append(picture)
         self.pictures.append((path, link, save, left, top, width, height, picture))
         return picture
@@ -821,7 +831,7 @@ def test_save_risks(ctx, tmp_path):
     assert _risk("office.excel_save", ctx, path="old", format="pdf").level == "confirm"
     windir = Path(office.os.environ.get("SystemRoot", r"C:\Windows"))
     r = _risk("office.excel_save", ctx, path=str(windir / "x.xlsx"))
-    assert (r.level, r.kind) == ("confirm", "system")
+    assert (r.level, r.kind) == ("confirm", "privacy")  # asked even when system changes are not
 
 
 def test_save_targets(ctx, tmp_path):
@@ -1242,6 +1252,146 @@ def test_office_image_validates_file_content_before_automation(com, ctx, tmp_pat
     assert not result.ok and "not a readable image" in result.summary and com.calls == 0
 
 
+# ------------------------------------------------------------------ pictures on slides
+
+
+def _pictures(tmp_path: Path, *names: str) -> list[str]:
+    for name in names:
+        Image.new("RGB", (200, 100), "orange").save(tmp_path / "Documents" / name)
+    return list(names)
+
+
+def _overlap(a: Any, b: Any) -> bool:
+    return (a.Left < b.Left + b.Width and b.Left < a.Left + a.Width
+            and a.Top < b.Top + b.Height and b.Top < a.Top + a.Height)
+
+
+def _vayke_pictures(slide: Any) -> list:
+    return [s for s in slide.Shapes.items if s.Name == office._PP_IMAGE_NAME]
+
+
+def _check_slide(slide: Any, alt: str) -> Any:
+    """One Vayke picture, its shape kept (the fake makes 2:1 pictures), on the slide, clear of every text."""
+    picture, = _vayke_pictures(slide)
+    assert picture.AlternativeText == alt and picture.LockAspectRatio == office._MSO_TRUE
+    assert picture.Width / picture.Height == pytest.approx(2)
+    assert 0 <= picture.Left and picture.Left + picture.Width <= 960
+    assert 0 <= picture.Top and picture.Top + picture.Height <= 540
+    for shape in slide.Shapes.items:
+        if shape.HasTextFrame == office._MSO_TRUE:
+            assert not _overlap(shape, picture), shape.Name
+    return picture
+
+
+def test_ppt_new_lays_out_a_picture_on_every_slide_in_one_call(com, ctx, tmp_path):
+    a, b, c = _pictures(tmp_path, "a.png", "b.png", "c.png")
+    r = run("office.ppt_new", ctx, slides=[
+        {"title": "Mars", "subtitle": "The red planet", "image": a},
+        {"title": "Facts", "bullets": ["Cold", "Dusty"], "image": b},
+        {"title": "حقائق", "bullets": ["بارد"], "image": c, "rtl": True}])
+    assert r.ok, r.summary
+    assert r.summary == "Created Presentation1 in PowerPoint with 3 slides and 3 pictures."
+    assert r.data["images"] == 3 and com.calls == 1
+    deck, = com.running[office.POWERPOINT].decks
+    cover, facts, arabic = deck.slides
+    assert [s.layout for s in deck.slides] == [office._PP_LAYOUT_TITLE_ONLY, office._PP_LAYOUT_TEXT,
+                                               office._PP_LAYOUT_TEXT]
+    assert [p[0] for s in deck.slides for p in s.Shapes.pictures] == \
+        [str(tmp_path / "Documents" / n) for n in (a, b, c)]
+    # No bullets: the picture is large, under the title and the subtitle.
+    picture = _check_slide(cover, "Mars")
+    title, subtitle = cover.Shapes.items[:2]
+    assert subtitle.Top == pytest.approx(title.Top + title.Height + 14.4)  # straight under the title
+    assert picture.Top >= subtitle.Top + subtitle.Height and picture.Width > 500
+    # Bullets: the text on one side, the picture on the other, mirrored for right-to-left text.
+    picture = _check_slide(facts, "Facts")
+    body = facts.Shapes.items[1]
+    assert body.Left + body.Width <= picture.Left and body.TextFrame2.AutoSize == 2
+    assert body.TextFrame.TextRange.ParagraphFormat.TextDirection is None  # only slide 3 is right-to-left
+    picture = _check_slide(arabic, "حقائق")
+    body = arabic.Shapes.items[1]
+    assert picture.Left + picture.Width <= body.Left
+    assert body.TextFrame.TextRange.ParagraphFormat.TextDirection == office._PP_DIRECTION_RTL
+    assert body.TextFrame.TextRange.ParagraphFormat.Alignment == office._PP_ALIGN_RIGHT
+
+
+def test_tall_pictures_keep_their_shape_and_a_deck_wide_rtl_mirrors_every_slide(com, ctx, tmp_path, monkeypatch):
+    monkeypatch.setattr(FakePptShapes, "picture_size", (300, 900))
+    a, = _pictures(tmp_path, "tall.png")
+    assert run("office.ppt_new", ctx, slides=[{"title": "T", "bullets": ["x"], "image": a}], rtl=True).ok
+    slide, = com.running[office.POWERPOINT].decks[0].slides
+    picture, = _vayke_pictures(slide)
+    body = slide.Shapes.items[1]
+    assert picture.Height / picture.Width == pytest.approx(3) and picture.Left + picture.Width <= body.Left
+    assert not any(_overlap(s, picture) for s in slide.Shapes.items if s.HasTextFrame == office._MSO_TRUE)
+
+
+def test_ppt_update_replaces_vayke_pictures_instead_of_stacking(com, ctx, tmp_path):
+    a, b, c = _pictures(tmp_path, "a.png", "b.png", "c.png")
+    assert run("office.ppt_new", ctx, slides=[{"title": "One"}, {"title": "Two", "bullets": ["x"], "image": a}]).ok
+    deck, = com.running[office.POWERPOINT].decks
+    second = deck.slides[1]
+    users = FakePptPicture()  # the user's own picture stays
+    second.Shapes.items.append(users)
+    r = run("office.ppt_update", ctx, slides=[{"number": 2, "image": b}, {"number": 3, "title": "Three", "image": c}])
+    assert r.ok and r.data["images"] == 2 and r.summary.endswith("Placed 2 pictures."), r.summary
+    picture = _check_slide(second, "Two")
+    assert second.Shapes.pictures[-1][0] == str(tmp_path / "Documents" / b) and users in second.Shapes.items
+    assert second.Shapes.items[1].TextFrame.TextRange.Text == "x"  # the text was left as it was
+    _check_slide(deck.slides[2], "Three")
+    assert picture.Left > second.Shapes.items[1].Left  # left-to-right deck: the picture on the right
+    deck.LayoutDirection = office._PP_DIRECTION_RTL  # no rtl given: the deck's own direction decides
+    assert run("office.ppt_update", ctx, slides=[{"number": 2, "image": a}]).ok
+    picture = _check_slide(second, "Two")
+    assert picture.Left + picture.Width <= second.Shapes.items[1].Left
+
+
+def test_slide_pictures_are_checked_before_powerpoint_is_touched(com, ctx, tmp_path):
+    (tmp_path / "Documents" / "fake.png").write_text("not a picture")
+    r = run("office.ppt_new", ctx, slides=[{"title": "A", "image": "fake.png"}])
+    assert not r.ok and "not a readable image" in r.summary
+    r = run("office.ppt_new", ctx, slides=[{"title": "A", "image": "missing.png"}])
+    assert not r.ok and "no file" in r.summary
+    (tmp_path / "Documents" / "notes.txt").write_text("x")
+    assert not run("office.ppt_update", ctx, slides=[{"number": 1, "image": "notes.txt"}]).ok
+    assert com.calls == 0
+
+
+def test_picture_descriptions_and_summaries_tell_the_model_to_pass_every_picture_at_once():
+    assert REGISTRY["office.ppt_new"].describe({"slides": [{"title": "a", "image": "x.png"}, {"title": "b"}]}) == \
+        "Create a PowerPoint presentation with 2 slides and 1 picture."
+    for name in ("office.ppt_new", "office.ppt_update"):
+        skill = REGISTRY[name]
+        assert "image" in skill.summary and "one call" in skill.summary
+        item = skill.params["properties"]["slides"]["items"]
+        assert item["properties"]["image"]["type"] == "string" and item["additionalProperties"] is False
+    assert "office.ppt_new" in REGISTRY["office.add_image"].summary
+
+
+def _normalized(name: str, **args: Any) -> dict:
+    """What the runner hands the skill: its normalize hook, then the schema check."""
+    skill = REGISTRY[name]
+    checked, error = check_args(skill.params, skill.normalize(dict(args)))
+    assert not error, error
+    return checked
+
+
+def test_add_image_takes_the_near_misses_the_live_model_sends(com, ctx, tmp_path):
+    a, = _pictures(tmp_path, "a.png")
+    assert _normalized("office.add_image", slide_number=2, image=a) == {"app": "powerpoint", "slide": 2, "path": a}
+    assert _normalized("office.add_image", slide_index="3", file=a)["slide"] == 3
+    assert _normalized("office.add_image", app="Microsoft PowerPoint", image_path=a)["app"] == "powerpoint"
+    assert _normalized("office.add_image", app="Word", path=a)["app"] == "word"
+    assert _normalized("office.add_image", document="Report", path=a)["app"] == "word"
+    assert run("office.ppt_new", ctx, slides=[{"title": "One"}, {"title": "Two"}]).ok
+    args = _normalized("office.add_image", slide_number=2, image=a, alt_text="Mars")
+    result = asyncio.run(REGISTRY["office.add_image"].run(args, ctx))
+    assert result.ok and result.data["slide"] == 2, result.summary
+    slides = _normalized("office.ppt_new", slides=[{"title": "A", "image_path": a}, {"title": "B", "picture": a}])
+    assert [s["image"] for s in slides["slides"]] == [a, a]
+
+
+
 def test_outlook_draft_is_displayed_never_sent(com, ctx, tmp_path):
     f = tmp_path / "Documents" / "report.pdf"
     f.write_text("x")
@@ -1502,6 +1652,96 @@ def test_real_powerpoint_update_theme_and_image(private_com, ctx, tmp_path):
         master = package.read("ppt/slideMasters/slideMaster1.xml").decode("utf-8")
         assert 'rtl="1"' in slide + master and 'val="F57C00"' in slide + master and 'val="171717"' in slide
         assert b"Orange rectangle" in package.read("ppt/slides/slide3.xml")
+
+
+def _saved_slide_boxes(path: Path) -> list[tuple[list, list, list]]:
+    """Per slide of a saved deck: (picture boxes, picture alt texts, boxes of the shapes that hold text), in
+    points. A placeholder Vayke did not move keeps the position its layout (or master) gives it."""
+    import posixpath
+    import re
+    from xml.etree import ElementTree as ET
+
+    ns = {"a": "http://schemas.openxmlformats.org/drawingml/2006/main",
+          "p": "http://schemas.openxmlformats.org/presentationml/2006/main"}
+    q = lambda tag: "{%s}%s" % (ns[tag.split(":")[0]], tag.split(":")[1])  # noqa: E731
+
+    with zipfile.ZipFile(path) as package:
+        def related(part: str, kind: str) -> str:
+            folder, base = posixpath.split(part)
+            for rel in ET.fromstring(package.read(f"{folder}/_rels/{base}.rels")):
+                if rel.get("Type", "").endswith("/" + kind):
+                    return posixpath.normpath(posixpath.join(folder, rel.get("Target")))
+            raise AssertionError(f"{part} has no {kind}")
+
+        def box(shape) -> tuple | None:
+            off, ext = shape.find("p:spPr/a:xfrm/a:off", ns), shape.find("p:spPr/a:xfrm/a:ext", ns)
+            if off is None or ext is None:
+                return None
+            return tuple(int(v) / 12700 for v in (off.get("x"), off.get("y"), ext.get("cx"), ext.get("cy")))
+
+        def placeholder(shape) -> tuple | None:
+            ph = shape.find("p:nvSpPr/p:nvPr/p:ph", ns)
+            return None if ph is None else (ph.get("type", "body"), ph.get("idx", "0"))
+
+        def inherited(part: str, key: tuple) -> tuple:
+            for kind in ("slideLayout", "slideMaster"):
+                part = related(part, kind)
+                for shape in ET.fromstring(package.read(part)).iter(q("p:sp")):
+                    other = placeholder(shape)
+                    if other and (key[1] != "0" and other[1] == key[1] or other[0] == key[0]) and box(shape):
+                        return box(shape)
+            raise AssertionError(f"no position for placeholder {key}")
+
+        names = sorted((n for n in package.namelist() if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)),
+                       key=lambda n: int(re.findall(r"\d+", n)[0]))
+        out = []
+        for name in names:
+            tree = ET.fromstring(package.read(name))
+            pictures = list(tree.iter(q("p:pic")))
+            texts = [box(sp) or inherited(name, placeholder(sp)) for sp in tree.iter(q("p:sp"))
+                     if "".join(t.text or "" for t in sp.iter(q("a:t"))).strip()]
+            out.append(([box(p) for p in pictures], [p.find("p:nvPicPr/p:cNvPr", ns).get("descr") for p in pictures],
+                         texts))
+        return out
+
+
+def _boxes_overlap(a: tuple, b: tuple) -> bool:
+    return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
+
+
+@pytest.mark.skipif(not _installed("PowerPoint.Application"), reason="real Office: PowerPoint is not installed")
+def test_real_powerpoint_deck_with_a_picture_on_every_slide(private_com, ctx, tmp_path):
+    if office.process_running("POWERPNT.EXE"):
+        pytest.skip("PowerPoint is open; Windows would hand back the user's own PowerPoint")
+    pictures = []
+    for name, size, color in (("wide.png", (1600, 900), "orange"), ("tall.png", (600, 900), "teal"),
+                              ("square.png", (800, 800), "purple")):
+        Image.new("RGB", size, color).save(tmp_path / name)
+        pictures.append(str(tmp_path / name))
+    created = run("office.ppt_new", ctx, slides=[
+        {"title": "Mars", "subtitle": "The red planet", "image": pictures[0]},
+        {"title": "Facts", "bullets": ["Cold", "Dusty", "Two small moons"], "image": pictures[1]},
+        {"title": "حقائق عن المريخ", "bullets": ["بارد", "مغبر"], "image": pictures[2], "rtl": True}])
+    assert created.ok and created.data["images"] == 3, created.summary
+    target = tmp_path / "pictures.pptx"
+    assert run("office.ppt_save", ctx, path=str(target)).ok
+    slides = _saved_slide_boxes(target)
+    assert len(slides) == 3 and [len(p) for p, _, _ in slides] == [1, 1, 1]
+    with zipfile.ZipFile(target) as package:
+        assert len([n for n in package.namelist() if n.startswith("ppt/media/")]) == 3
+    assert [alt for _, alts, _ in slides for alt in alts] == ["Mars", "Facts", "حقائق عن المريخ"]
+    for (picture,), _, texts in slides:
+        assert texts and not any(_boxes_overlap(picture, text) for text in texts), (picture, texts)
+    ratios = [p[0][2] / p[0][3] for p, _, _ in slides]  # the shape of every picture is kept
+    assert ratios == pytest.approx([16 / 9, 600 / 900, 1], rel=0.01)
+    (wide,), _, cover_texts = slides[0]
+    assert wide[1] >= max(t[1] + t[3] for t in cover_texts) and wide[2] > 400  # large, under title and subtitle
+    (tall,), _, facts_texts = slides[1]
+    (square,), _, arabic_texts = slides[2]
+    body = max(facts_texts, key=lambda t: t[3])
+    assert body[0] + body[2] <= tall[0]  # left-to-right: text left, picture right
+    body = max(arabic_texts, key=lambda t: t[3])
+    assert square[0] + square[2] <= body[0]  # right-to-left: picture left, text right
 
 
 def test_private_mode_never_uses_outlook(private_com, ctx):

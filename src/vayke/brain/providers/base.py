@@ -24,11 +24,13 @@ import ipaddress
 import json
 import logging
 import os
+import re
+import threading
 import weakref
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from typing import Any, AsyncIterator, Iterable, Mapping, Sequence
-from urllib.parse import urlsplit
+from typing import Any, AsyncIterator, Callable, Iterable, Mapping, Sequence
+from urllib.parse import quote, urlsplit
 
 import httpx
 
@@ -41,14 +43,26 @@ USER_AGENT = "vayke/0.1"
 
 # --------------------------------------------------------------------------- secrets
 
+# Keys are remembered from worker threads (key checks, voice) while others scrub:
+# a lock, and scrub works on a snapshot, so a set never changes under an iteration.
+_SECRETS_LOCK = threading.Lock()
 _SECRETS: set[str] = set()
+_SECRETS_ORDERED: tuple[str, ...] = ()  # longest first
+MIN_SECRET_LEN = 8  # as core.redact: a shorter value is no key and would scrub ordinary words
 
 
 def remember_secret(value: str | None) -> None:
     """Register a key so it is removed from any later error text."""
-    if not value or len(value) < 4:
+    global _SECRETS_ORDERED
+    if not isinstance(value, str):
         return
-    _SECRETS.add(value)
+    value = value.strip()
+    if len(value) < MIN_SECRET_LEN:
+        return
+    with _SECRETS_LOCK:
+        if value not in _SECRETS:
+            _SECRETS.add(value)
+            _SECRETS_ORDERED = tuple(sorted(_SECRETS, key=len, reverse=True))
     try:  # owned by another module; may not exist yet
         from ...core import redact
 
@@ -61,7 +75,9 @@ def scrub(text: object) -> str:
     """Remove every known key from ``text`` (text without one comes back as it was,
     so a marked message stays translatable)."""
     out = str(text)
-    for secret in sorted(_SECRETS, key=len, reverse=True):
+    with _SECRETS_LOCK:
+        secrets = _SECRETS_ORDERED
+    for secret in secrets:
         if secret in out:
             out = out.replace(secret, "[key]")
     try:
@@ -311,6 +327,23 @@ def check_base_url(label: str, url: str, *, explicit: bool) -> str:
     return url.rstrip("/")
 
 
+# A model id goes into a URL path (Gemini, OpenAI's model probe, Cloudflare):
+# letters, digits and . _ - : @ + only, so a typed name cannot reach another
+# path ("../") or add a query ("?", "#").
+_MODEL_ID = re.compile(r"[A-Za-z0-9._:@+\-]+")
+
+
+def model_path(label: str, model: str, *, slashes: bool = False) -> str:
+    """``model`` made safe as part of a URL path. ``slashes``: "/" may separate
+    parts (Cloudflare's ``@cf/vendor/model``), but no part may be "." or "..".
+    Raises ProviderError for anything else."""
+    parts = model.split("/") if slashes else [model]
+    if not model or not all(p and p not in (".", "..") and _MODEL_ID.fullmatch(p) for p in parts):
+        raise make_error(fmt('{service} does not have the model "{model}".', service=label, model=scrub(model)[:80]),
+                         hint=hint_model(scrub(model)[:80]))
+    return "/".join(quote(p, safe=":@+") for p in parts)
+
+
 def base_url_for(vendor: str, label: str, settings: Any, default: str) -> str:
     """The base URL for a vendor: the user's override if set, else the default."""
     overrides = getattr(settings, "base_urls", None) or {}
@@ -403,16 +436,21 @@ class SSEDecoder:
         return ev if ev.data or ev.event != "message" else None
 
 
-async def iter_sse(chunks: AsyncIterator[bytes]) -> AsyncIterator[SSEEvent]:
-    """Events from a byte stream. Stops at ``[DONE]``."""
+async def iter_sse(chunks: AsyncIterator[bytes], on_done: Callable[[], None] | None = None) -> AsyncIterator[SSEEvent]:
+    """Events from a byte stream. Stops at ``[DONE]`` (and calls ``on_done``, so a
+    caller can tell a finished stream from one whose connection dropped)."""
     decoder = SSEDecoder()
     async for chunk in chunks:
         for ev in decoder.feed(chunk):
             if ev.data.strip() == "[DONE]":
+                if on_done is not None:
+                    on_done()
                 return
             yield ev
     for ev in decoder.flush():
         if ev.data.strip() == "[DONE]":
+            if on_done is not None:
+                on_done()
             return
         yield ev
 

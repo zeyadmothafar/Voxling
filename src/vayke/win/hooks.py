@@ -42,6 +42,7 @@ _BUTTON_DOWN_MSGS = frozenset({0x0201, 0x0204, 0x0207, 0x020B})  # left, right, 
 LLKHF_UP = 0x80
 
 VK_ESCAPE = 0x1B
+SWALLOWED_QUIET_S = 1.5  # longer than any key-repeat delay: a swallowed key this quiet is not held
 VK_MASK = 0xE8  # unassigned key: pressing it stops Win/Alt from opening the Start menu or a menu bar
 
 # Low-level hooks report left/right keys; the generic codes are here for completeness.
@@ -213,6 +214,7 @@ class ChordTracker:
         self.talk_active = False
         self._held: set[int] = set()  # keys the user holds (not the swallowed ones)
         self._swallowed: dict[int, str] = {}  # trigger keys being kept from the app -> "talk" | "panel"
+        self._swallowed_at: dict[int, float] = {}  # when each was last seen going down (auto-repeat included)
 
     def configure(self, talk: Hotkey | None, panel: Hotkey | None) -> tuple[str, ...]:
         """Swap the hotkeys. Ends an active talk hold."""
@@ -225,6 +227,7 @@ class ChordTracker:
         actions = self._end_talk()
         self._held.clear()
         self._swallowed.clear()
+        self._swallowed_at.clear()
         return actions
 
     def held_modifiers(self) -> frozenset[str]:
@@ -233,8 +236,26 @@ class ChordTracker:
     def held_keys(self) -> frozenset[int]:
         return frozenset(self._held)
 
+    def swallowed_keys(self) -> frozenset[int]:
+        """Hotkey trigger keys held down and kept from the app."""
+        return frozenset(self._swallowed)
+
+    def quiet_swallowed(self, now: float, quiet_s: float = SWALLOWED_QUIET_S) -> frozenset[int]:
+        """Swallowed trigger keys not seen going down for ``quiet_s``.
+
+        A key really held keeps auto-repeating, so a quiet one may have lost its key-up. (Windows'
+        own key state is no proof here: a key the hook swallows may never show as down there.)
+        """
+        return frozenset(vk for vk in self._swallowed if now - self._swallowed_at.get(vk, now) >= quiet_s)
+
     def drop(self, vk: int) -> tuple[str, ...]:
         """A held key turned out to be up (its key-up never arrived)."""
+        role = self._swallowed.pop(vk, None)
+        self._swallowed_at.pop(vk, None)
+        if role is not None:
+            # Otherwise its next press would be taken for auto-repeat and kept from the app, and a
+            # talk hold started by it would never end.
+            return self._end_talk() if role == "talk" else ()
         if vk not in self._held:
             return ()
         self._held.discard(vk)
@@ -242,9 +263,12 @@ class ChordTracker:
             return self._end_talk()
         return ()
 
-    def key(self, vk: int, down: bool) -> KeyOutcome:
+    def key(self, vk: int, down: bool, t: float | None = None) -> KeyOutcome:
         if down:
-            return self._down(vk)
+            out = self._down(vk)
+            if vk in self._swallowed:
+                self._swallowed_at[vk] = time.monotonic() if t is None else t
+            return out
         return self._up(vk)
 
     # ---- internals
@@ -298,6 +322,7 @@ class ChordTracker:
 
     def _up(self, vk: int) -> KeyOutcome:
         role = self._swallowed.pop(vk, None)
+        self._swallowed_at.pop(vk, None)
         if role is not None:
             return KeyOutcome(True, self._end_talk() if role == "talk" else ())
         self._held.discard(vk)
@@ -336,7 +361,7 @@ class HookCore:
                     actions.append("escape_twice")
             else:
                 self.escape.key_up()
-        out = self.chords.key(vk, down)
+        out = self.chords.key(vk, down, t)
         actions.extend(out.actions)
         if out.counts and vk != VK_ESCAPE and self.throttle.allow("key", t):
             actions.append("user:key")
@@ -492,6 +517,7 @@ class InputMonitor:
         self._mouse_proc = None
         self._events: _Dispatcher | None = None
         self._urgent: _Dispatcher | None = None  # Esc-twice gets its own thread: it must never queue behind anything
+        self._masker: _Dispatcher | None = None  # presses the mask key: SendInput never runs inside the hook
         self._want_running = False
         self._suspect: set[int] = set()  # held keys Windows reported as up on the last timer tick
 
@@ -510,6 +536,7 @@ class InputMonitor:
             if self._events is None:
                 self._events = _Dispatcher("vayke-hooks-dispatch")
                 self._urgent = _Dispatcher("vayke-hooks-escape")
+                self._masker = _Dispatcher("vayke-hooks-mask")
             self._ready.clear()
             self._thread = threading.Thread(target=self._run, name="vayke-hooks", daemon=True)
             self._thread.start()
@@ -532,9 +559,9 @@ class InputMonitor:
                 actions = self._core.chords.reset()
                 self._suspect.clear()
             self._run_actions(actions)  # a talk hold in progress ends with on_talk_up
-            events, urgent = self._events, self._urgent
-            self._events = self._urgent = None
-            for d in (events, urgent):
+            events, urgent, masker = self._events, self._urgent, self._masker
+            self._events = self._urgent = self._masker = None
+            for d in (events, urgent, masker):
                 if d is not None:
                     d.stop()
 
@@ -694,7 +721,11 @@ class InputMonitor:
         """
         actions: tuple[str, ...] = ()
         with self._lock:
-            up_now = {vk for vk in self._core.chords.held_keys() if not (user32.GetAsyncKeyState(vk) & 0x8000)}
+            chords = self._core.chords
+            up_now = {vk for vk in chords.held_keys() if not (user32.GetAsyncKeyState(vk) & 0x8000)}
+            # A swallowed trigger's key-up can be lost too; it is judged by its auto-repeat instead.
+            up_now |= {vk for vk in chords.quiet_swallowed(time.monotonic())
+                       if not (user32.GetAsyncKeyState(vk) & 0x8000)}
             for vk in up_now & self._suspect:
                 actions += self._core.chords.drop(vk)
             self._suspect = up_now - self._suspect
@@ -745,14 +776,22 @@ class InputMonitor:
     # ---- turning actions into callbacks
 
     def _run_actions(self, actions: tuple[str, ...]) -> None:
-        """Never blocks: callbacks are queued, the mask key is one SendInput call."""
+        """Never blocks: callbacks and the mask key are queued for other threads.
+
+        The hook thread must not call SendInput itself: Windows removes a low-level hook that takes
+        too long, and Esc-twice depends on this one.
+        """
         for action in actions:
             if action == "probe":
                 self._probe_seen.set()
             elif action == "probe_key":
                 self._probe_key_seen.set()
             elif action == "mask":
-                self._send_mask()
+                masker = self._masker
+                if masker is not None:
+                    masker.submit(self._send_mask)
+                else:  # not started (tests, or stopped): nothing to protect
+                    self._send_mask()
             elif action == "escape_twice":
                 self._submit(self._on_escape_twice, urgent=True)
             elif action == "talk_down":

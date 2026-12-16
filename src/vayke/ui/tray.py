@@ -83,6 +83,8 @@ class Tray(QObject):
         self._mode_actions: dict[str, QAction] = {}
         self._theme_name = ""
         self._retranslate_pending = False
+        self._wired: list = []  # (signal, connection) made by _wire, undone by stop
+        self._language_wired = False
 
         self._spin = QTimer(self)
         self._spin.setInterval(140)
@@ -119,6 +121,7 @@ class Tray(QObject):
             log.info("no system tray here; the panel opens with the shortcut only")
         self._wire()
         i18n.languageChanged.connect(self._on_language)
+        self._language_wired = True
         self._refresh_state()
         if not self.ctx.settings.onboarded:
             self.show_onboarding()
@@ -126,10 +129,20 @@ class Tray(QObject):
     def stop(self) -> None:
         """Take the icon away and close every window (called on quit)."""
         self._spin.stop()
-        try:
-            i18n.languageChanged.disconnect(self._on_language)
-        except (RuntimeError, TypeError):
-            pass
+        self._done_timer.stop()
+        # Nothing from the brain reaches the tray once it is going away.
+        for signal, conn in self._wired:
+            try:
+                signal.disconnect(conn)
+            except (RuntimeError, TypeError):
+                pass
+        self._wired.clear()
+        if self._language_wired:  # connected in start(); disconnecting what never was only warns
+            self._language_wired = False
+            try:
+                i18n.languageChanged.disconnect(self._on_language)
+            except (RuntimeError, TypeError):
+                pass
         if self.icon is not None:
             self.icon.hide()
         for w in (self.panel, self.onboarding, self.settings_window, self.history_window):
@@ -138,23 +151,26 @@ class Tray(QObject):
 
     def _wire(self) -> None:
         b = self.bridge
-        b.showPanelRequested.connect(lambda: self.show_panel("orb"))
-        b.showSettingsRequested.connect(self.show_settings)
-        b.showHistoryRequested.connect(self.show_history)
-        b.showOnboardingRequested.connect(self.show_onboarding)
-        b.quitRequested.connect(self.stop)
-        b.busyChanged.connect(self._on_busy)
-        b.companionState.connect(self._on_companion)
-        b.liveState.connect(self._on_live)
-        b.liveMuted.connect(self._on_muted)
-        b.taskChanged.connect(self._on_task)
-        b.confirmRequested.connect(self._on_confirm)
-        b.confirmResolved.connect(self._on_confirm_resolved)
-        b.notice.connect(self._on_notice)
-        b.modeChanged.connect(self._on_mode)
-        b.modeSelected.connect(self._on_mode)
-        b.settingsChanged.connect(self._on_settings)
-        b.settingsSaved.connect(self._on_settings)
+        for signal, slot in (
+            (b.showPanelRequested, lambda: self.show_panel("orb")),
+            (b.showSettingsRequested, self.show_settings),
+            (b.showHistoryRequested, self.show_history),
+            (b.showOnboardingRequested, self.show_onboarding),
+            (b.quitRequested, self.stop),
+            (b.busyChanged, self._on_busy),
+            (b.companionState, self._on_companion),
+            (b.liveState, self._on_live),
+            (b.liveMuted, self._on_muted),
+            (b.taskChanged, self._on_task),
+            (b.confirmRequested, self._on_confirm),
+            (b.confirmResolved, self._on_confirm_resolved),
+            (b.notice, self._on_notice),
+            (b.modeChanged, self._on_mode),
+            (b.modeSelected, self._on_mode),
+            (b.settingsChanged, self._on_settings),
+            (b.settingsSaved, self._on_settings),
+        ):
+            self._wired.append((signal, signal.connect(slot)))
         hints = QGuiApplication.styleHints()
         if hasattr(hints, "colorSchemeChanged"):
             hints.colorSchemeChanged.connect(lambda *_: self._on_system_theme())
