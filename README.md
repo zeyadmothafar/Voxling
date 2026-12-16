@@ -131,6 +131,13 @@ py -3.11 -m venv .venv
 .venv\Scripts\pip install -e .
 ```
 
+To start Vayke with a double-click, put a shortcut with the Vayke icon on your
+desktop:
+
+```powershell
+.venv\Scripts\vayke --shortcut
+```
+
 There is no installer yet; that is planned.
 
 ### First start
