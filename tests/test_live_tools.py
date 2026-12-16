@@ -10,7 +10,7 @@ from vayke.brain.live.base import LiveEvent
 from vayke.brain.live.prompt import parse_check, parse_point, system_instruction
 from vayke.brain.live.resolve import Observation, match_element, parse_query
 from vayke.brain.live.tools import TOOL_SPECS, element_line, spoken_answer
-from vayke.core.types import ActionResult, Element, ElementTable, Frame
+from vayke.core.types import ActionResult, Element, ElementTable, Frame, WindowInfo
 from tests.test_brain_loop import FakeElements
 from tests.test_live_session import call_tool, make, run, say_line, until
 
@@ -256,20 +256,53 @@ def test_element_line_matches_to_prompt_without_the_rectangle():
     assert e.to_prompt().replace(" [1,2 3x4]", "").replace("#9", "e9") == element_line(e)
 
 
-def test_refs_work_until_the_screen_changes():
+def test_refs_follow_the_same_control_after_the_screen_changes():
+    """Typing changes the screen; the Search button the model just looked at is still the Search button."""
     async def main():
         h = await started()
         await call_tool(h, "look", call_id="l1")
         out = await call_tool(h, "act", call_id="a1", lines=["focus @e2"])
         assert out["ok"] is True and h.els.acts[-1] == (2, "focus", "")
-        h.cap.level = 200  # the screen changed
+        h.cap.level = 200  # the screen changed, same window, same controls
         out = await call_tool(h, "act", call_id="a2", lines=["click @e1"])
+        assert out["ok"] is True and h.els.acts[-1] == (1, "invoke", ""), "no extra look needed"
+        await h.session.stop()
+
+    run(main())
+
+
+def test_refs_are_refused_when_the_window_changed():
+    async def main():
+        h = await started()
+        await call_tool(h, "look", call_id="l1")
+        h.cap.level = 200
+        h.shell.window = WindowInfo(hwnd=999, pid=2, app="other", title="Other", rect=(0, 0, 800, 600))
+        out = await call_tool(h, "act", call_id="a1", lines=["click @e1"])
         assert out["ok"] is False and "out of date" in out["results"][0]
-        out = await call_tool(h, "act", call_id="a3", lines=["click @e1"])
+        out = await call_tool(h, "act", call_id="a2", lines=["click @e1"])
         assert out["ok"] is False and "look or find" in out["results"][0]
-        await call_tool(h, "look", call_id="l2")
-        out = await call_tool(h, "act", call_id="a4", lines=["click @e1"])
-        assert out["ok"] is True and h.els.acts[-1] == (1, "invoke", "")
+        await h.session.stop()
+
+    run(main())
+
+
+def test_refs_are_refused_when_the_control_is_no_longer_unique():
+    from tests.test_brain_loop import _elements
+
+    class Doubled(FakeElements):
+        def snapshot(self, frame, hwnd=None, *, limit=160):
+            els = _elements()
+            if frame.thumb and frame.thumb[0] == 200:  # after the change there are two Search buttons
+                els.append(Element(n=9, role="button", name="Search", rect=(400, 100, 80, 30),
+                                   screen_rect=(400, 100, 80, 30), actions=frozenset({"invoke"})))
+            return ElementTable(elements=els, window=None, frame_seq=frame.seq)
+
+    async def main():
+        h = await started(elements=Doubled())
+        await call_tool(h, "look", call_id="l1")
+        h.cap.level = 200
+        out = await call_tool(h, "act", call_id="a1", lines=["click @e1"])
+        assert out["ok"] is False and "out of date" in out["results"][0] and h.els.acts == []
         await h.session.stop()
 
     run(main())

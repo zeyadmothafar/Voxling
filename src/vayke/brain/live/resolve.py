@@ -318,14 +318,32 @@ class Refs:
         if old is None:
             raise NotFound(f"I do not know {ref}. Call look or find again.")
         if self._changed(obs):
-            self.clear()
-            raise NotFound(f"The screen changed since then, so {ref} is out of date. Call look or find again.")
+            # The screen moved on (typing changed a field, a list refreshed). In the same window, a
+            # control with the same kind, name and id that appears exactly once is still the one the
+            # model meant: use it rather than send the model back to look again. Points never carry over.
+            same_window = obs.window is not None and obs.window.hwnd == self._book.hwnd
+            el = _unique_same(old.element, obs.table) if (same_window and old.element is not None) else None
+            if el is None:
+                self.clear()
+                raise NotFound(f"The screen changed since then, so {ref} is out of date. Call look or find again.")
+            self._book.frame = obs.frame  # later refs of this book are mapped onto the new screen too
+            return Target(description=old.description, element=el, via="ref")
         if old.element is None:
             return Target(description=old.description, point=old.point, via="ref")
         el = _same_element(old.element, obs.table)
         if el is None:
             raise NotFound(f"{ref} is no longer on the screen. Call look or find again.")
         return Target(description=old.description, element=el, via="ref")
+
+
+def _unique_same(old: Element, table: ElementTable | None) -> Element | None:
+    """The one element in ``table`` with the same role, name and automation id as ``old``, or None
+    (none, several, or nothing to tell them apart by)."""
+    if table is None or not (old.name or old.automation_id):
+        return None
+    found = [e for e in table.elements
+             if e.role == old.role and e.name == old.name and e.automation_id == old.automation_id]
+    return found[0] if len(found) == 1 else None
 
 
 def _same_element(old: Element, table: ElementTable | None) -> Element | None:
