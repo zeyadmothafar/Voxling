@@ -15,9 +15,9 @@ How the apps are reached
 * Dynamic dispatch (``comtypes.client`` with ``dynamic=True``), so no type
   library wrappers are generated.
 * An app the user already has open is used as it is (``GetActiveObject``, then
-  the front-most Excel window), and its active workbook or document is the
-  target unless one is named. An app the skill starts is made visible and left
-  to the user. These skills never quit an app and never close the user's files.
+  the front-most Excel or PowerPoint window). Its active workbook or document
+  is the target unless one is named. An app the skill starts is made visible
+  and left to the user. These skills never quit an app and never close the user's files.
 * Excel values go in with ONE ``Range.Value2`` assignment of a 2-D array.
 * Busy apps (a dialog box open, a cell being edited) are retried for a few
   seconds, then reported in a plain sentence. Macros never run: files are
@@ -54,7 +54,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ..core.text import N_, fmt
-from .base import SAFE, FunctionSkill, Risk, SkillContext, SkillResult, register
+from .base import SAFE, AmbiguousFileName, FunctionSkill, Risk, SkillContext, SkillResult, register
 
 log = logging.getLogger("vayke.skills.office")
 
@@ -118,6 +118,7 @@ _WD_FORMAT_DOCX = 16
 _WD_EXPORT_PDF = 17
 _WD_ALERTS_NONE = 0
 _WD_DO_NOT_SAVE = 0
+_WD_COLLAPSE_END = 0
 _WORD_STYLES = {  # WdBuiltinStyle: works whatever language Word is in
     "normal": -1, "body": -1, "text": -1, "paragraph": -1,
     "title": -63, "subtitle": -75,
@@ -134,11 +135,23 @@ _WORD_STYLES = {  # WdBuiltinStyle: works whatever language Word is in
 _PP_LAYOUT_TITLE = 1
 _PP_LAYOUT_TEXT = 2
 _PP_LAYOUT_TITLE_ONLY = 11
+_PP_LAYOUT_BLANK = 12
 _PP_SAVE_PPTX = 24
 _PP_SAVE_PDF = 32
 _PP_ALERTS_NONE = 1
+_PP_TITLE_PLACEHOLDERS = {1, 3, 5}  # title, centered title, vertical title
+_PP_BODY_PLACEHOLDERS = {2, 6, 7}  # body, vertical body, content
+_PP_SUBTITLE_PLACEHOLDER = 4
+_PP_SLIDE_TEXT_NAMES = {"title": "Vayke slide title", "subtitle": "Vayke slide subtitle", "bullets": "Vayke slide body"}
+_PP_ALIGN_LEFT, _PP_ALIGN_RIGHT = 1, 3
+_PP_DIRECTION_LTR, _PP_DIRECTION_RTL = 1, 2
+_PP_TEXT_STYLES = {"default": 1, "title": 2, "body": 3}
 _MSO_TRUE = -1
 _MSO_FALSE = 0
+_MSO_GROUP = 6
+_MSO_PLACEHOLDER = 14
+_MSO_HORIZONTAL_TEXT = 1
+_THEME_COLORS = {"foreground": 1, "background": 2, "accent": 5}  # Dark 1, Light 1, Accent 1
 
 _CELL_ERRORS = {2000: "#NULL!", 2007: "#DIV/0!", 2015: "#VALUE!", 2023: "#REF!", 2029: "#NAME?",
                 2036: "#NUM!", 2042: "#N/A", 2043: "#GETTING_DATA", 2045: "#SPILL!", 2047: "#BLOCKED!",
@@ -587,6 +600,10 @@ def _w32() -> Any:
         u.DispatchMessageW.restype = ctypes.c_ssize_t
         u.FindWindowExW.argtypes = [W.HWND, W.HWND, W.LPCWSTR, W.LPCWSTR]
         u.FindWindowExW.restype = W.HWND
+        u.GetClassNameW.argtypes = [W.HWND, W.LPWSTR, ctypes.c_int]
+        u.GetClassNameW.restype = ctypes.c_int
+        u.EnumChildWindows.argtypes = [W.HWND, ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM), W.LPARAM]
+        u.EnumChildWindows.restype = W.BOOL
         u.IsWindowVisible.argtypes = [W.HWND]
         u.IsWindowVisible.restype = W.BOOL
         u.GetWindowThreadProcessId.argtypes = [W.HWND, ctypes.POINTER(W.DWORD)]
@@ -830,6 +847,8 @@ class RealCom(ComLayer):
                 raise
         if progid == EXCEL:
             return _excel_from_windows()
+        if progid == POWERPOINT:
+            return _ppt_from_windows()
         return None
 
     def create(self, progid: str) -> Any:
@@ -982,29 +1001,62 @@ def _end_private_process(pid: int, wait_s: float = 15.0) -> None:
         k.CloseHandle(handle)
 
 
-def _excel_from_windows() -> Any | None:
-    """The Excel behind the front-most visible Excel window (one not in the running-object table)."""
+def _native_window_app(hwnd: int) -> Any | None:
+    """Get the application from an Office document window's native object model."""
     import comtypes.client
     from comtypes import GUID
     from comtypes.automation import IDispatch
 
-    u, _k, W = _w32()
+    _u, _k, W = _w32()
     oleacc = ctypes.WinDLL("oleacc")
     fn = oleacc.AccessibleObjectFromWindow
     fn.argtypes = [W.HWND, W.DWORD, ctypes.POINTER(GUID), ctypes.POINTER(ctypes.POINTER(IDispatch))]
     fn.restype = ctypes.c_long
+    ptr = ctypes.POINTER(IDispatch)()
+    iid = IDispatch._iid_
+    if fn(hwnd, 0xFFFFFFF0, ctypes.byref(iid), ctypes.byref(ptr)) == 0 and ptr:  # OBJID_NATIVEOM
+        return comtypes.client.dynamic.Dispatch(ptr).Application
+    return None
+
+
+def _excel_from_windows() -> Any | None:
+    """The Excel behind the front-most visible Excel window (one not in the running-object table)."""
+    u, _k, _W = _w32()
     hwnd = u.FindWindowExW(None, None, "XLMAIN", None)
     while hwnd:
         if u.IsWindowVisible(hwnd):
             desk = u.FindWindowExW(hwnd, None, "XLDESK", None)
             child = u.FindWindowExW(desk, None, "EXCEL7", None) if desk else None
             if child:
-                ptr = ctypes.POINTER(IDispatch)()
-                iid = IDispatch._iid_
-                if fn(child, 0xFFFFFFF0, ctypes.byref(iid), ctypes.byref(ptr)) == 0 and ptr:  # OBJID_NATIVEOM
-                    window = comtypes.client.dynamic.Dispatch(ptr)
-                    return window.Application
+                app = _native_window_app(child)
+                if app is not None:
+                    return app
         hwnd = u.FindWindowExW(None, hwnd, "XLMAIN", None)
+    return None
+
+
+def _ppt_from_windows() -> Any | None:
+    """Find the running PowerPoint before its first window loses focus and registers for COM."""
+    u, _k, W = _w32()
+    pane_handles: list[int] = []
+    class_name = ctypes.create_unicode_buffer(32)
+
+    @ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+    def visit(child, _param):
+        if u.GetClassNameW(child, class_name, len(class_name)) and class_name.value == "paneClassDC":
+            pane_handles.append(child)
+        return True
+
+    hwnd = u.FindWindowExW(None, None, "PPTFrameClass", None)
+    while hwnd:
+        if u.IsWindowVisible(hwnd):
+            u.EnumChildWindows(hwnd, visit, 0)
+            for child in pane_handles:
+                app = _native_window_app(child)
+                if app is not None:
+                    return app
+            pane_handles.clear()
+        hwnd = u.FindWindowExW(None, hwnd, "PPTFrameClass", None)
     return None
 
 
@@ -1295,7 +1347,9 @@ def _ready_to_write(p: Path) -> None:
 
 def _source_file(raw: str, ctx: SkillContext, allowed: tuple[str, ...], label: str) -> Path:
     try:
-        p = ctx.find_existing(raw)  # a bare name is also looked for on the Desktop and in Downloads
+        p = ctx.find_existing(raw)
+    except AmbiguousFileName:
+        raise OfficeError(N_("More than one file in the current File Explorer folder matches that name. Give a full path.")) from None
     except ValueError:
         raise OfficeError(N_("A file path is needed.")) from None
     if not p.is_file():
@@ -1410,7 +1464,7 @@ _EXCEL_OPEN_TYPES = ("xlsx", "xlsm", "xls", "xlsb", "csv", "txt", "ods", "xltx")
 
 
 async def _excel_open(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
-    path = _source_file(args.get("path", ""), ctx, _EXCEL_OPEN_TYPES, "Excel")
+    path = await asyncio.to_thread(_source_file, args.get("path", ""), ctx, _EXCEL_OPEN_TYPES, "Excel")
 
     def work(com: ComLayer) -> dict[str, Any]:
         app, _ = _get_app(com, EXCEL, start=True)
@@ -2023,7 +2077,7 @@ _WORD_OPEN_TYPES = ("docx", "doc", "docm", "rtf", "txt", "odt", "dotx")
 
 
 async def _word_open(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
-    path = _source_file(args.get("path", ""), ctx, _WORD_OPEN_TYPES, "Word")
+    path = await asyncio.to_thread(_source_file, args.get("path", ""), ctx, _WORD_OPEN_TYPES, "Word")
 
     def work(com: ComLayer) -> dict[str, Any]:
         app, _ = _get_app(com, WORD, start=True)
@@ -2188,25 +2242,36 @@ def _safe_paras(args: dict[str, Any]) -> list:
 # =========================================================================== PowerPoint
 
 
-def _slides(args: dict[str, Any]) -> list[dict[str, Any]]:
-    items = args.get("slides")
-    if not isinstance(items, list) or not items:
-        raise OfficeError(N_("Give the slides as a list of {title, bullets}."))
+def _slides(args: dict[str, Any], *, updating: bool = False) -> dict[int, dict[str, str]]:
+    items = args.get("slides") or []
+    if not isinstance(items, list) or (not items and not updating):
+        raise OfficeError(N_("Give the slides as a list of slide descriptions."))
     if len(items) > MAX_SLIDES:
-        raise OfficeError(fmt("At most {n} slides can be made at once.", n=MAX_SLIDES))
-    out = []
-    for item in items:
-        if not isinstance(item, dict):
-            raise OfficeError(N_("Give the slides as a list of {title, bullets}."))
+        raise OfficeError(fmt("At most {n} slides can be written at once.", n=MAX_SLIDES))
+    out: dict[int, dict[str, str]] = {}
+    for index, item in enumerate(items, 1):
+        number = item.get("number", index)
+        if number in out:
+            raise OfficeError(fmt("Slide {number} is listed more than once.", number=number))
+        slide = {role: " ".join(item[role].split()) for role in ("title", "subtitle") if role in item}
         bullets = item.get("bullets") or []
-        if isinstance(bullets, str):
-            bullets = _lines(bullets)
-        if not isinstance(bullets, list):
-            raise OfficeError(N_("A slide's bullets are a list of text."))
-        out.append({"title": " ".join(str(item.get("title") or "").split()),
-                    "bullets": [" ".join(str(b).split()) for b in bullets if str(b).strip()],
-                    "subtitle": " ".join(str(item.get("subtitle") or "").split())})
+        if "bullets" in item:
+            slide["bullets"] = "\r".join(" ".join(b.split()) for b in bullets if b.strip())
+        if not slide:
+            raise OfficeError(fmt("Give the text to update on slide {number}.", number=number))
+        out[number] = slide
     return out
+
+
+def _ppt_theme(args: dict[str, Any]) -> dict[str, int]:
+    colors = {}
+    for role, raw in args.get("theme", {}).items():
+        code = raw.strip().removeprefix("#")
+        if not re.fullmatch(r"[0-9a-fA-F]{6}", code):
+            raise OfficeError(fmt("Use a six-digit hex color for {role}, such as #F57C00.", role=role))
+        red, green, blue = bytes.fromhex(code)
+        colors[role] = red | (green << 8) | (blue << 16)
+    return colors
 
 
 def _presentation(app: Any, name: str | None) -> Any:
@@ -2224,28 +2289,130 @@ def _presentation(app: Any, name: str | None) -> Any:
         return pres.Item(pres.Count)
 
 
+def _ppt_text_role(shape: Any) -> str | None:
+    if shape.Type == _MSO_PLACEHOLDER:
+        kind = shape.PlaceholderFormat.Type
+        if kind in _PP_TITLE_PLACEHOLDERS:
+            return "title"
+        if kind == _PP_SUBTITLE_PLACEHOLDER:
+            return "subtitle"
+        if kind in _PP_BODY_PLACEHOLDERS:
+            return "bullets"
+    return next((role for role, name in _PP_SLIDE_TEXT_NAMES.items() if shape.Name == name), None)
+
+
+def _write_ppt_slide(pres: Any, slide: Any, content: dict[str, str]) -> None:
+    shapes = slide.Shapes
+    slots = {}
+    for shape in shapes:
+        if shape.HasTextFrame == _MSO_TRUE and (role := _ppt_text_role(shape)) in content:
+            slots.setdefault(role, shape)
+    for role, text in content.items():
+        shape = slots.get(role)
+        if shape is None:
+            if not text:
+                continue
+            # Layouts without a matching placeholder keep their layout and get an editable text box.
+            width, height = pres.PageSetup.SlideWidth, pres.PageSetup.SlideHeight
+            top, span, points = {"title": (.05, .13, 32), "subtitle": (.18, .10, 23),
+                                 "bullets": (.30, .62, 22)}[role]
+            shape = shapes.AddTextbox(_MSO_HORIZONTAL_TEXT, .07 * width, top * height, .86 * width, span * height)
+            shape.Name = _PP_SLIDE_TEXT_NAMES[role]
+            shape.TextFrame.TextRange.Font.Size = points
+            if role == "bullets":
+                shape.TextFrame.TextRange.ParagraphFormat.Bullet.Visible = _MSO_TRUE
+        shape.TextFrame.TextRange.Text = text
+
+
+def _add_ppt_slide(pres: Any, number: int, content: dict[str, str]) -> Any:
+    if content.get("bullets"):
+        layout = _PP_LAYOUT_TEXT
+    elif content and (number == 1 or content.get("subtitle")):
+        layout = _PP_LAYOUT_TITLE
+    else:
+        layout = _PP_LAYOUT_TITLE_ONLY if content else _PP_LAYOUT_BLANK
+    slide = pres.Slides.Add(number, layout)
+    if content:
+        _write_ppt_slide(pres, slide, content)
+    return slide
+
+
+def _ppt_text_ranges(shapes: Any):
+    for shape in shapes:
+        if shape.Type == _MSO_GROUP:
+            yield from _ppt_text_ranges(shape.GroupItems)
+        elif shape.HasTable == _MSO_TRUE:
+            table = shape.Table
+            for row in range(1, table.Rows.Count + 1):
+                for column in range(1, table.Columns.Count + 1):
+                    yield table.Cell(row, column).Shape.TextFrame.TextRange, None
+        elif shape.HasTextFrame == _MSO_TRUE and shape.TextFrame.HasText == _MSO_TRUE:
+            yield shape.TextFrame.TextRange, _ppt_text_role(shape)
+
+
+def _ppt_background(obj: Any, color: int) -> None:
+    fill = obj.Background.Fill
+    fill.Solid()
+    fill.ForeColor.RGB = color
+
+
+def _format_ppt_text(text: Any, color: int | None, rtl: bool | None) -> None:
+    if color is not None:
+        text.Font.Color.RGB = color
+    if rtl is not None:
+        paragraph = text.ParagraphFormat
+        paragraph.TextDirection = _PP_DIRECTION_RTL if rtl else _PP_DIRECTION_LTR
+        paragraph.Alignment = _PP_ALIGN_RIGHT if rtl else _PP_ALIGN_LEFT
+
+
+def _apply_ppt_style(pres: Any, theme: dict[str, int], rtl: bool | None, count: int) -> None:
+    if not theme and rtl is None:
+        return
+    if rtl is not None:
+        pres.LayoutDirection = _PP_DIRECTION_RTL if rtl else _PP_DIRECTION_LTR
+    background, foreground = theme.get("background"), theme.get("foreground")
+    title_color = theme.get("accent", foreground)
+    for design in pres.Designs:
+        master = design.SlideMaster
+        scheme = master.Theme.ThemeColorScheme
+        for role, color in theme.items():
+            scheme.Colors(_THEME_COLORS[role]).RGB = color
+        if background is not None:
+            _ppt_background(master, background)
+        for role, index in _PP_TEXT_STYLES.items():
+            color = title_color if role == "title" else foreground
+            if color is not None or rtl is not None:
+                levels = master.TextStyles.Item(index).Levels
+                for number in range(1, levels.Count + 1):
+                    _format_ppt_text(levels.Item(number), color, rtl)
+    for number in range(1, count + 1):
+        slide = pres.Slides.Item(number)
+        if background is not None:
+            slide.FollowMasterBackground = _MSO_FALSE
+            _ppt_background(slide, background)
+        for text, role in _ppt_text_ranges(slide.Shapes):
+            _format_ppt_text(text, title_color if role == "title" else foreground, rtl)
+
+
+def _ppt_undo_entry(app: Any) -> None:
+    try:
+        app.StartNewUndoEntry()
+    except Exception:  # noqa: BLE001 - some windows (for example hidden presentations) have no undo stack
+        log.debug("PowerPoint could not start an undo entry")
+
+
 async def _ppt_new(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     slides = _slides(args)
+    theme, rtl = _ppt_theme(args), args.get("rtl")
 
     def work(com: ComLayer) -> dict[str, Any]:
         app, _ = _get_app(com, POWERPOINT, start=True)
         if not com.private:
             app.Visible = _MSO_TRUE
         pres = app.Presentations.Add(_MSO_FALSE if com.private else _MSO_TRUE)  # WithWindow
-        for i, s in enumerate(slides, 1):
-            if s["bullets"]:
-                layout = _PP_LAYOUT_TEXT
-            elif i == 1 or s["subtitle"]:
-                layout = _PP_LAYOUT_TITLE
-            else:
-                layout = _PP_LAYOUT_TITLE_ONLY
-            slide = pres.Slides.Add(i, layout)
-            holders = slide.Shapes.Placeholders
-            holders.Item(1).TextFrame.TextRange.Text = s["title"]
-            if s["bullets"]:
-                holders.Item(2).TextFrame.TextRange.Text = "\r".join(s["bullets"])
-            elif layout == _PP_LAYOUT_TITLE and s["subtitle"]:
-                holders.Item(2).TextFrame.TextRange.Text = s["subtitle"]
+        for number, content in slides.items():
+            _add_ppt_slide(pres, number, content)
+        _apply_ppt_style(pres, theme, rtl, len(slides))
         if not com.private:
             try:
                 com.front(int(app.HWND))
@@ -2255,6 +2422,49 @@ async def _ppt_new(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
 
     data = await _job("PowerPoint", work)
     return SkillResult(True, f"Created {data['presentation']} in PowerPoint with {data['slides']} slides.", data)
+
+
+async def _ppt_update(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    edits = _slides(args, updating=True)
+    name, count = _str(args, "presentation"), args.get("slide_count")
+    theme, rtl = _ppt_theme(args), args.get("rtl")
+    last_edit = max(edits, default=0)
+    if count is not None and last_edit > count:
+        raise OfficeError(N_("A slide to update is beyond the requested slide count."))
+    if not edits and count is None and not theme and rtl is None:
+        raise OfficeError(N_("Give the slide text, slide count, colors, or text direction to update."))
+
+    def work(com: ComLayer) -> dict[str, Any]:
+        app, _ = _get_app(com, POWERPOINT, start=False)
+        pres = _presentation(app, name)
+        original = pres.Slides.Count
+        target = count if count is not None else max(original, last_edit)
+        if target - original > MAX_SLIDES:
+            raise OfficeError(fmt("At most {n} slides can be added at once.", n=MAX_SLIDES))
+        if target < original and not args.get("remove_extra"):
+            raise OfficeError(fmt("Reducing this presentation to {count} slides requires approval to remove slides.",
+                                  count=target))
+        _ppt_undo_entry(app)
+        for number, content in edits.items():
+            if number <= original:
+                _write_ppt_slide(pres, pres.Slides.Item(number), content)
+        for number in range(original + 1, target + 1):
+            _add_ppt_slide(pres, number, edits.get(number, {}))
+        _apply_ppt_style(pres, theme, rtl, target)
+        for number in range(original, target, -1):
+            pres.Slides.Item(number).Delete()
+        return {"presentation": pres.Name, "slides": target, "slides_updated": sorted(edits),
+                "added": max(0, target - original), "removed": max(0, original - target)}
+
+    data = await _job("PowerPoint", work)
+    return SkillResult(True, f"Updated {data['presentation']} in PowerPoint. It now has {data['slides']} slides.", data)
+
+
+def _ppt_update_risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
+    if args.get("remove_extra") and args.get("slide_count") is not None:
+        return Risk("confirm", fmt("This can remove slides after slide {count} from the open presentation.",
+                                   count=args["slide_count"]), "delete")
+    return SAFE
 
 
 _PPT_SAVE_TYPES = ("pptx", "pdf")
@@ -2290,14 +2500,38 @@ async def _ppt_save(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     return SkillResult(True, f"Saved the presentation as {data['format'].upper()} to {data['path']}.", data)
 
 
+_PPT_SLIDE_NUMBER = {"type": "integer", "minimum": 1}
+_PPT_PRESENTATION_PARAM = {"type": "string", "description": "Name of an open presentation. Default: active."}
+_PPT_SLIDE_TEXT = {"title": {"type": "string"}, "bullets": {"type": "array", "items": {"type": "string"}},
+                   "subtitle": {"type": "string"}}
+_PPT_THEME_PARAM = {"type": "object", "properties": {
+    role: {"type": "string", "description": "Six-digit hex color, e.g. #F57C00."} for role in _THEME_COLORS
+}}
+_PPT_RTL_PARAM = {"type": "boolean", "description": "Use right-to-left paragraph direction and alignment."}
+
 _add("office.ppt_new",
-     "Create a new PowerPoint presentation from slides [{title, bullets}] (a slide without bullets is a title "
-     "slide; subtitle optional), visible and in front.",
-     {"type": "object", "properties": {"slides": {"type": "array", "items": {"type": "object", "properties": {
-         "title": {"type": "string"}, "bullets": {"type": "array", "items": {"type": "string"}},
-         "subtitle": {"type": "string"}}, "required": ["title"]}}},
+     "Create a new PowerPoint presentation from slides with titles, bullets and optional subtitles. "
+     "Supports right-to-left text and a whole-deck color theme.",
+     {"type": "object", "properties": {
+         "slides": {"type": "array", "maxItems": MAX_SLIDES, "items": {
+             "type": "object", "properties": _PPT_SLIDE_TEXT, "required": ["title"]}},
+         "separate": {"type": "boolean", "description": "Only when explicitly asked to create a separate deck."},
+         "rtl": _PPT_RTL_PARAM, "theme": _PPT_THEME_PARAM},
       "required": ["slides"]},
      _ppt_new, lambda a: f"Create a PowerPoint presentation with {len(a.get('slides') or [])} slides.")
+
+_add("office.ppt_update",
+     "Revise the same open PowerPoint presentation. Set slide text, slide count, right-to-left text, or whole-deck "
+     "theme colors. Use remove_extra when the user asks to remove trailing slides.",
+     {"type": "object", "properties": {
+         "presentation": _PPT_PRESENTATION_PARAM,
+         "slides": {"type": "array", "maxItems": MAX_SLIDES, "items": {"type": "object", "properties": {
+             "number": {**_PPT_SLIDE_NUMBER, "description": "Slide to edit. Defaults to the entry's array position."},
+             **_PPT_SLIDE_TEXT}}},
+         "slide_count": {**_PPT_SLIDE_NUMBER, "description": "Target slide count. Can add blank slides."},
+         "theme": _PPT_THEME_PARAM, "rtl": _PPT_RTL_PARAM,
+         "remove_extra": {"type": "boolean", "description": "Request approval to remove slides after slide_count."}}},
+     _ppt_update, lambda a: f"Update {a.get('presentation') or 'the open PowerPoint presentation'}.", _ppt_update_risk)
 
 _add("office.ppt_save",
      "Save a PowerPoint presentation: no path saves it in place; a path saves as pptx or pdf.",
@@ -2306,6 +2540,99 @@ _add("office.ppt_save",
      _ppt_save,
      lambda a: f"Save {a.get('presentation') or 'the active presentation'}" + (f" to {a['path']}." if a.get("path") else "."),
      _save_risk("PowerPoint", _PPT_SAVE_TYPES))
+
+
+# =========================================================================== Inserting images
+
+
+_IMAGE_TYPES = ("png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff")
+
+
+def _check_image(path: Path) -> None:
+    from PIL import Image
+
+    try:
+        with Image.open(path, formats=["PNG", "JPEG", "GIF", "BMP", "TIFF"]) as image:
+            image.verify()
+    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
+        raise OfficeError(fmt("{name} is not a readable image file.", name=path.name)) from None
+
+
+def _ppt_image_slide(app: Any, pres: Any, number: int | None) -> Any:
+    if number is not None:
+        if number > pres.Slides.Count:
+            raise OfficeError(fmt("The presentation has no slide {number}.", number=number))
+        return pres.Slides.Item(number)
+    try:
+        window = app.ActiveWindow
+        if window.Presentation.FullName.casefold() == pres.FullName.casefold():
+            try:
+                selected = window.Selection.SlideRange
+            except Exception:  # noqa: BLE001 - the selection might be text or a shape on the current slide
+                return pres.Slides.Item(window.View.Slide.SlideIndex)
+            if selected.Count == 1:
+                return pres.Slides.Item(selected.Item(1).SlideIndex)
+    except Exception:  # noqa: BLE001 - a presentation may be open without a normal view
+        pass
+    raise OfficeError(N_("Select one slide in PowerPoint or give its slide number."))
+
+
+def _insert_ppt_image(com: ComLayer, path: Path, args: dict[str, Any]) -> dict[str, Any]:
+    app, _ = _get_app(com, POWERPOINT, start=False)
+    pres = _presentation(app, _str(args, "presentation"))
+    slide = _ppt_image_slide(app, pres, args.get("slide"))
+    _ppt_undo_entry(app)
+    width, height = pres.PageSetup.SlideWidth, pres.PageSetup.SlideHeight
+    picture = slide.Shapes.AddPicture(str(path), _MSO_FALSE, _MSO_TRUE, 0, 0, -1, -1)
+    picture.LockAspectRatio = _MSO_TRUE
+    ratio = min(1, width * .60 / picture.Width, height * .60 / picture.Height)
+    if ratio < 1:
+        picture.Width *= ratio
+    picture.Left = (width - picture.Width) / 2
+    picture.Top = (height - picture.Height) / 2
+    if "alt_text" in args:
+        picture.AlternativeText = args["alt_text"]
+    return {"presentation": pres.Name, "slide": slide.SlideIndex, "path": str(path)}
+
+
+def _insert_word_image(com: ComLayer, path: Path, args: dict[str, Any]) -> dict[str, Any]:
+    app, _ = _get_app(com, WORD, start=False)
+    doc = _document(app, _str(args, "document"))
+    try:
+        insertion = doc.ActiveWindow.Selection.Range.Duplicate
+        insertion.Collapse(_WD_COLLAPSE_END)
+    except Exception:  # noqa: BLE001 - a document may be open without an editable window
+        raise OfficeError(N_("Place the cursor where the picture should go in Word.")) from None
+    picture = doc.InlineShapes.AddPicture(str(path), False, True, insertion)
+    if "alt_text" in args:
+        picture.AlternativeText = args["alt_text"]
+    return {"document": doc.Name, "path": str(path)}
+
+
+async def _add_image(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    if args["app"] == "word" and ("slide" in args or "presentation" in args):
+        raise OfficeError(N_("Slide and presentation apply to PowerPoint pictures."))
+    if args["app"] == "powerpoint" and "document" in args:
+        raise OfficeError(N_("Document applies to Word pictures."))
+    path = _source_file(args["path"], ctx, _IMAGE_TYPES, "Office")
+    await asyncio.to_thread(_check_image, path)
+    if args["app"] == "powerpoint":
+        data = await _job("PowerPoint", lambda com: _insert_ppt_image(com, path, args))
+        return SkillResult(True, f"Added {path.name} to slide {data['slide']} of {data['presentation']}.", data)
+    data = await _job("Word", lambda com: _insert_word_image(com, path, args))
+    return SkillResult(True, f"Added {path.name} to {data['document']}.", data)
+
+
+_add("office.add_image",
+     "Embed a local image file in the selected PowerPoint slide or at the Word cursor. Use the path returned by "
+     "image generation. PowerPoint also takes an explicit slide number.",
+     {"type": "object", "properties": {
+         "app": {"type": "string", "enum": ["powerpoint", "word"]},
+         "path": {"type": "string", "description": "Local PNG, JPG, GIF, BMP or TIFF file."},
+         "slide": _PPT_SLIDE_NUMBER, "presentation": _PPT_PRESENTATION_PARAM, "document": _DOC_PARAM,
+         "alt_text": {"type": "string", "maxLength": 1000}},
+      "required": ["app", "path"]},
+     _add_image, lambda a: f"Insert {a.get('path')} into {a.get('app')}.")
 
 
 # =========================================================================== Outlook
@@ -2330,37 +2657,58 @@ async def _outlook_draft(args: dict[str, Any], ctx: SkillContext) -> SkillResult
     files = []
     for raw in args.get("attachments") or []:
         try:
-            p = ctx.find_existing(str(raw))
+            p = await asyncio.to_thread(ctx.find_existing, str(raw))
+        except AmbiguousFileName:
+            raise OfficeError(N_("More than one file in the current File Explorer folder matches that name. Give a full path.")) from None
         except ValueError:
             raise OfficeError(N_("An attachment path is empty.")) from None
-        if not p.is_file():
+        if not await asyncio.to_thread(p.is_file):
             raise OfficeError(fmt("There is no file to attach at {path}.", path=str(p)))
         files.append(p)
 
-    def work(com: ComLayer) -> dict[str, Any]:
-        app, _ = _get_app(com, OUTLOOK, start=True)
-        mail = app.CreateItem(0)  # olMailItem
-        if to:
-            mail.To = "; ".join(to)
-        if cc:
-            mail.CC = "; ".join(cc)
-        if bcc:
-            mail.BCC = "; ".join(bcc)
-        mail.Subject = subject
-        if body:
-            mail.Body = body.replace("\r\n", "\n").replace("\n", "\r\n")
-        for p in files:
-            mail.Attachments.Add(str(p))
-        mail.Display(False)  # shown for the user to read and send; never sent here
-        try:
-            mail.GetInspector.Activate()
-        except Exception:  # noqa: BLE001 - it is on screen either way
-            pass
-        return {"to": len(to), "cc": len(cc), "bcc": len(bcc), "attachments": len(files)}
+    display_error = N_("Outlook may have opened the draft. Check the compose window before opening another.")
+    unverified = SkillResult(False, display_error, {"draft_state": "uncertain"}, error=display_error)
 
-    data = await _job("Outlook", work)
-    return SkillResult(True, "The draft email is shown in Outlook for the user to check and send. It has NOT been "
-                             "sent, and this skill cannot send it.", data)
+    def work(com: ComLayer) -> SkillResult:
+        try:
+            app, _ = _get_app(com, OUTLOOK, start=True)
+        except Exception as exc:  # noqa: BLE001
+            if com.hresult(exc) in _NOT_INSTALLED:
+                message = N_("Classic Outlook is unavailable. No compose window was opened.")
+                return SkillResult(False, message, {"draft_state": "unavailable"}, error=message)
+            message = exc.message if isinstance(exc, OfficeError) else _explain(com, exc, "Outlook")
+            return SkillResult(False, message, {"draft_state": "not_displayed"}, error=message)
+
+        try:
+            mail = app.CreateItem(0)  # olMailItem
+            if to:
+                mail.To = "; ".join(to)
+            if cc:
+                mail.CC = "; ".join(cc)
+            if bcc:
+                mail.BCC = "; ".join(bcc)
+            mail.Subject = subject
+            if body:
+                mail.Body = body.replace("\r\n", "\n").replace("\n", "\r\n")
+            for p in files:
+                mail.Attachments.Add(str(p))
+        except Exception as exc:  # noqa: BLE001
+            message = _explain(com, exc, "Outlook")
+            return SkillResult(False, message, {"draft_state": "not_displayed"}, error=message)
+
+        try:
+            mail.Display(False)  # create one compose window once all fields are ready
+        except Exception as exc:  # noqa: BLE001 - Outlook may have displayed it before returning an error
+            log.warning("Outlook draft display failed: %s", type(exc).__name__)
+            return unverified
+        data = {"to": len(to), "cc": len(cc), "bcc": len(bcc), "attachments": len(files)}
+        return SkillResult(True, "The draft email is open in Outlook for the user to review. It has not been sent.",
+                           data)
+
+    try:
+        return await _job("Outlook", work)
+    except OfficeError:
+        return unverified  # the COM worker can still finish and display the draft after a timeout
 
 
 def _describe_draft(args: dict[str, Any]) -> str:
@@ -2380,9 +2728,8 @@ def _safe_addresses(value: Any) -> list[str]:
 
 
 _add("office.outlook_draft",
-     "Show a new email draft in Outlook for the user to review and send themselves; it is never sent here. Every "
-     "field is optional (the user can add recipients), so a summary from office.ppt_read or office.word_read can "
-     "go straight into the body.",
+     "Open one filled email draft in Classic Outlook. Pass the finished message as body in this call. "
+     "Recipients are optional. The draft is never sent here.",
      {"type": "object", "properties": {
          "to": {"type": "array", "items": {"type": "string"}}, "cc": {"type": "array", "items": {"type": "string"}},
          "bcc": {"type": "array", "items": {"type": "string"}}, "subject": {"type": "string"},
@@ -2772,7 +3119,10 @@ def cap_slides(slides: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int,
     """At most ``READ_MAX_SLIDES`` slides and ``READ_MAX_CHARS`` characters: ``(slides, characters, cut)``."""
     out, used, cut = [], 0, len(slides) > READ_MAX_SLIDES
     for slide in slides[:READ_MAX_SLIDES]:
-        if used >= READ_MAX_CHARS:
+        # Resume at the first unread slide. Clipping the end of a page
+        # and advancing past that slide used to lose its remaining notes.
+        size = sum(len(slide.get(k) or "") for k in ("title", "text", "notes"))
+        if out and used + size > READ_MAX_CHARS:
             cut = True
             break
         item = dict(slide)
@@ -2945,7 +3295,7 @@ async def _ppt_read(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     if raw and name:
         raise OfficeError(N_("Give a file path or the name of an open presentation, not both."))
     first = max(1, int(args.get("from_slide") or 1))
-    path = _source_file(raw, ctx, _PPT_READ_TYPES, "PowerPoint") if raw else None
+    path = await asyncio.to_thread(_source_file, raw, ctx, _PPT_READ_TYPES, "PowerPoint") if raw else None
     folder = Path(tempfile.mkdtemp(prefix="vayke-read-"))
     copy = folder / "copy.pptx"
     try:
@@ -2982,8 +3332,10 @@ async def _ppt_read(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         summary += f": slides {slides[0]['number']}-{slides[-1]['number']} of {total}"
     summary += "."
     if cut:
-        nxt = slides[-1]["number"] + 1 if slides[-1]["number"] < total else slides[-1]["number"]
-        summary += f" The text was cut to fit (truncated); read on with from_slide {nxt}."
+        summary += " The text was cut to fit (truncated)."
+        if slides[-1]["number"] < total:
+            data["next_slide"] = slides[-1]["number"] + 1
+            summary += f" Read on with from_slide {data['next_slide']}."
     return SkillResult(True, summary, data)
 
 
@@ -2992,7 +3344,7 @@ async def _word_read(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     if raw and name:
         raise OfficeError(N_("Give a file path or the name of an open document, not both."))
     first = max(1, int(args.get("from_block") or 1))
-    path = _source_file(raw, ctx, _WORD_READ_TYPES, "Word") if raw else None
+    path = await asyncio.to_thread(_source_file, raw, ctx, _WORD_READ_TYPES, "Word") if raw else None
     label, where, xml = path.name if path else "", "file", None
     if path is None:
         info = await _job("Word", lambda com: _word_xml_of_open(com, name, None), FILE_TIMEOUT_S)
@@ -3034,15 +3386,17 @@ async def _word_read(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
 
 
 _add("office.ppt_read",
-     "Read the text of a PowerPoint presentation: every slide's title, body text (tables and grouped shapes "
-     "included) and speaker notes. This is the way to get a presentation's content to summarise it, answer "
-     "questions or copy it into an email; there is no need to open it on screen first. Give a file path, or "
+     "Read PowerPoint slides and notes. When asked to open the file, use show=true with a path to bring it "
+     "to the front. For a read-only question there is no need to open it on screen. Give a file path, or "
      "nothing for the presentation open in PowerPoint. .pptx files are read without PowerPoint.",
      {"type": "object", "properties": {
          "path": {"type": "string", "description": "The file, e.g. Desktop\\Plan.pptx."},
+         "show": {"type": "boolean", "description": "Open this file in front before reading it."},
          "presentation": {"type": "string", "description": "Name of an open presentation (instead of a path)."},
-         "from_slide": {"type": "integer", "minimum": 1, "description": "First slide to read (for long decks)."}}},
-     _ppt_read, lambda a: f"Read the text of {a.get('path') or a.get('presentation') or 'the open presentation'}.")
+         "from_slide": {"type": "integer", "minimum": 1,
+                        "description": "Use next_slide from the previous result to continue a long deck."}}},
+     _ppt_read, lambda a: (f"Open and read {a['path']}." if a.get("show") and a.get("path") else
+                           f"Read the text of {a.get('path') or a.get('presentation') or 'the open presentation'}."))
 
 _add("office.word_read",
      "Read the text of a Word document: paragraphs with their heading levels (heading 0 is the title), list "

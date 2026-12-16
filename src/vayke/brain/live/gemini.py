@@ -337,12 +337,13 @@ def _lost() -> ProviderError:
 class _Out:
     """One queued client message."""
 
-    __slots__ = ("kind", "text", "size")
+    __slots__ = ("kind", "text", "size", "sent")
 
-    def __init__(self, kind: str, text: str, size: int = 0) -> None:
+    def __init__(self, kind: str, text: str, size: int = 0, *, sent: asyncio.Future[bool] | None = None) -> None:
         self.kind = kind  # audio | audio_end | frame | text | context | tool
         self.text = text
         self.size = size
+        self.sent = sent
 
 
 class GeminiLiveBackend:
@@ -406,6 +407,8 @@ class GeminiLiveBackend:
         self._writer: asyncio.Task[None] | None = None
         self._out: collections.deque[_Out] = collections.deque()
         self._audio_pending = 0
+        self._context_blocked = False  # a user or model turn is in progress
+        self._voice_active = False
         self._wake: asyncio.Event | None = None
         self._last_sent = self._clock()
         self._last_frame: float | None = None
@@ -496,24 +499,36 @@ class GeminiLiveBackend:
         Google's session guide: "To append background context without modifying the preamble or
         triggering a turn, call send_client_content with turn_complete=False". A ``clientContent``
         message interrupts a generation in progress, so callers send it only while the model is
-        not answering. Only the newest waiting context goes out; it waits through a reconnect.
+        not answering. Only the newest waiting context goes out. The writer also holds it if
+        a turn starts while it is queued.
         """
+        self._queue_context(text)
+
+    async def write_context(self, text: str) -> bool:
+        """Wait for a screen summary to be sent before the session binds its element refs."""
+        sent = asyncio.get_running_loop().create_future()
+        if not self._queue_context(text, sent):
+            return False
+        return await sent
+
+    def _queue_context(self, text: str, sent: asyncio.Future[bool] | None = None) -> bool:
         if not text or self._state == "closed" or self._closing:
-            return
-        for old in [m for m in self._out if m.kind == "context"]:
-            self._out.remove(old)  # a newer summary replaces one still waiting
+            return False
+        self._discard_context()  # a newer summary replaces one still waiting
         message = {"clientContent": {"turns": [{"role": "user", "parts": [{"text": text}]}], "turnComplete": False}}
-        self._out.append(_Out("context", _dumps(message)))
+        self._out.append(_Out("context", _dumps(message), sent=sent))
         self._kick()
+        return True
 
     async def send_tool_result(self, call_id: str, name: str, result: dict[str, Any], *, quiet: bool = False) -> None:
         if self._state == "closed" or self._closing:
             return
         response = dict(result) if isinstance(result, Mapping) else {"result": result}
-        if self._behaviour.get(name) == "NON_BLOCKING":
-            response["scheduling"] = "SILENT" if quiet else "INTERRUPT"
+        if self._behaviour.get(name) == "NON_BLOCKING" and self.thinking_level in ("", "MINIMAL"):
+            # Background results should not cut off a sentence in progress.
+            response["scheduling"] = "SILENT" if quiet else "WHEN_IDLE"
         else:
-            response.pop("scheduling", None)  # never for a blocking tool
+            response.pop("scheduling", None)  # unsupported with blocking tools or extended thinking
         message = {"toolResponse": {"functionResponses": [{"id": call_id, "name": name, "response": response}]}}
         self._out.append(_Out("tool", _dumps(message)))
         self._kick()
@@ -547,6 +562,7 @@ class GeminiLiveBackend:
                     pass
         ws, self._ws = self._ws, None
         await self._drop(ws)
+        self._discard_context()
         self._out.clear()
         self._audio_pending = 0
         self._emit(LiveEvent("closed"))
@@ -700,6 +716,12 @@ class GeminiLiveBackend:
         if self._wake is not None:
             self._wake.set()
 
+    def _discard_context(self) -> None:
+        for item in [queued for queued in self._out if queued.kind == "context"]:
+            self._out.remove(item)
+            if item.sent is not None and not item.sent.done():
+                item.sent.set_result(False)
+
     async def _write_loop(self) -> None:
         assert self._wake is not None
         while not self._closing:
@@ -707,12 +729,24 @@ class GeminiLiveBackend:
             self._wake.clear()
             while self._out and self._state == "open" and not self._closing:
                 ws = self._ws
-                item = self._out.popleft()
+                if (self._context_blocked or self._voice_active) and self._out[0].kind == "context":
+                    item = next((queued for queued in self._out if queued.kind != "context"), None)
+                    if item is None:
+                        break  # resume when turnComplete arrives or another message is queued
+                    self._out.remove(item)
+                else:
+                    item = self._out.popleft()
+                if item.sent is not None and item.sent.cancelled():
+                    continue  # its screen watch timed out while the writer held it
                 if item.kind == "audio":
                     self._audio_pending -= item.size
+                if item.kind in ("text", "tool"):
+                    self._context_blocked = True  # the reply may start before its first event reaches us
                 try:
                     await ws.send(item.text)
                 except asyncio.CancelledError:
+                    if item.sent is not None and not item.sent.done():
+                        item.sent.set_result(False)
                     raise
                 except Exception as exc:
                     if item.kind in ("text", "tool", "context"):
@@ -720,6 +754,8 @@ class GeminiLiveBackend:
                     log.info("gemini live send failed (%s)", type(exc).__name__)
                     break  # the reader sees the close and reconnects
                 self._last_sent = self._clock()
+                if item.sent is not None and not item.sent.done():
+                    item.sent.set_result(True)
 
     def _drop_media(self) -> None:
         """Audio and frames are stale after a disconnect; typed text, context and tool results wait."""
@@ -805,6 +841,8 @@ class GeminiLiveBackend:
             self._on_content(content)
         calls = _get(msg, "toolCall")
         if isinstance(calls, Mapping):
+            self._context_blocked = True
+            self._discard_context()  # a tool may report newer screen refs in its result
             self._end_in()
             for call in _get(calls, "functionCalls") or []:
                 if not isinstance(call, Mapping):
@@ -827,7 +865,9 @@ class GeminiLiveBackend:
         if isinstance(activity, Mapping):
             kind = str(_get(activity, "type") or _get(activity, "voiceActivityType") or "").upper()
             if kind in ("ACTIVITY_START", "ACTIVITY_END"):
-                self._emit(LiveEvent("activity", active=kind == "ACTIVITY_START"))
+                self._voice_active = kind == "ACTIVITY_START"
+                self._context_blocked = True
+                self._emit(LiveEvent("activity", active=self._voice_active))
         update = _get(msg, "sessionResumptionUpdate")
         if isinstance(update, Mapping):
             self._on_handle(update)
@@ -853,10 +893,14 @@ class GeminiLiveBackend:
     def _on_content(self, content: Mapping[str, Any]) -> None:
         heard = _get(content, "inputTranscription")
         if isinstance(heard, Mapping) and _get(heard, "text"):
+            self._context_blocked = True
             self._in_open = True
             self._emit(LiveEvent("transcript_in", text=str(_get(heard, "text"))))
+        if isinstance(heard, Mapping) and _get(heard, "finished"):
+            self._end_in()
         turn = _get(content, "modelTurn")
         if isinstance(turn, Mapping):
+            self._context_blocked = True
             for part in _get(turn, "parts") or []:
                 if not isinstance(part, Mapping) or _get(part, "thought"):
                     continue  # thoughts are not speech
@@ -880,6 +924,7 @@ class GeminiLiveBackend:
                     self._emit(LiveEvent("transcript_out", text=text))
         said = _get(content, "outputTranscription")
         if isinstance(said, Mapping) and _get(said, "text"):
+            self._context_blocked = True
             self._spoken_text = True
             self._end_in()
             self._out_open = True
@@ -891,8 +936,10 @@ class GeminiLiveBackend:
             self._end_in()
             self._end_out()
             status = str(_get(content, "interactionStatus") or "").upper()
-            if status != "IN_PROGRESS":
+            self._context_blocked = status == "IN_PROGRESS"
+            if not self._context_blocked:
                 self._emit(LiveEvent("turn_complete"))
+                self._kick()  # a quiet screen update can now be written
 
     def _end_in(self) -> None:
         if self._in_open:
@@ -910,6 +957,7 @@ class GeminiLiveBackend:
         """Restore the connection with the stored handle. False: gave up (``error`` and ``closed`` sent)."""
         self._state = "reconnecting"
         self._go_away_at = None
+        self._voice_active = False
         self._drop_media()
         self._end_in()
         self._end_out()
@@ -947,6 +995,8 @@ class GeminiLiveBackend:
                 return False
             self._ws = ws
             self._resumable = False
+            if not self._handle:
+                self._context_blocked = False
             self._state = "open"
             self._emit(LiveEvent("ready"))
             self._kick()  # flush typed text and tool results that waited
@@ -964,6 +1014,7 @@ class GeminiLiveBackend:
             self._writer.cancel()
         ws, self._ws = self._ws, None
         await self._drop(ws)
+        self._discard_context()
         self._out.clear()
         self._emit(LiveEvent("closed"))
 

@@ -498,7 +498,15 @@ class Controller(QObject):
         self.loop.call_soon_threadsafe(self._emergency_stop, True)
 
     async def _handle_request(self, text: str) -> None:
+        from .brain.memory import local_command
+
         s = self.settings
+        local = await asyncio.to_thread(local_command, text, s)
+        if local is not None:
+            # No cloud planner, online TTS, run log or follow-up buffer for
+            # commands that display or change personal information.
+            self.bridge.bubble.emit(local, 14000)
+            return
         if self.brain is None or self.capture is None or self.shell is None:
             self.bridge.notice.emit(
                 "error", N_("Vayke could not start its screen and window access."),

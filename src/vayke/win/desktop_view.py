@@ -27,7 +27,7 @@ from pathlib import Path
 import threading
 import time
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from vayke.core.text import N_, fmt
 
@@ -351,14 +351,10 @@ def explorer_folders(timeout_s: float = 3.0) -> list[Path]:
         return []
 
     def job() -> list[str]:
-        import comtypes.client
-
-        shell = comtypes.client.CreateObject("Shell.Application", dynamic=True)
-        windows = shell.Windows()
         found: list[str] = []
-        for i in range(int(windows.Count)):
+        for window in _explorer_windows():
             try:
-                path = str(windows.Item(i).Document.Folder.Self.Path or "")
+                path = str(window.Document.Folder.Self.Path or "")
             except Exception:  # noqa: BLE001 - an Internet Explorer window, a closing window
                 continue
             if path and path not in found:
@@ -380,6 +376,80 @@ def explorer_folders(timeout_s: float = 3.0) -> list[Path]:
     return out
 
 
+def _explorer_windows() -> Iterable[Any]:
+    import comtypes.client
+
+    shell = comtypes.client.CreateObject("Shell.Application", dynamic=True)
+    windows = shell.Windows()
+    for i in range(int(windows.Count)):
+        try:
+            window = windows.Item(i)
+        except comtypes.COMError:
+            continue  # the window can close while we enumerate
+        if window is not None:
+            yield window
+
+
+def _shell_browser(window: Any) -> Any:
+    from comtypes import GUID
+
+    t = interfaces()
+    provider = window.QueryInterface(t["IServiceProvider"])
+    unknown = provider.QueryService(ctypes.byref(GUID(SID_STOP_LEVEL_BROWSER)),
+                                    ctypes.byref(t["IShellBrowser"]._iid_))
+    if not unknown:
+        raise DesktopViewError(UNREACHABLE)
+    return unknown.QueryInterface(t["IShellBrowser"])
+
+
+def _active_explorer_location() -> tuple[int, int]:
+    from .shell import WindowsShell, _api
+
+    window = WindowsShell(warm_index=False).foreground()
+    if window is None or window.app != "explorer":
+        return 0, 0
+    # On tabbed Explorer, the active tab is first in child-window Z order.
+    tab = _api().user32.FindWindowExW(window.hwnd, None, "ShellTabWindowClass", None)
+    return window.hwnd, int(tab or 0)
+
+
+def _explorer_folder_at(windows: Iterable[Any], hwnd: int, tab: int) -> Path | None:
+    paths: set[Path] = set()
+    for window in windows:
+        try:
+            if int(window.HWND or 0) != hwnd:
+                continue
+            if tab and _shell_browser(window).GetWindow() != tab:
+                continue
+            folder = Path(str(window.Document.Folder.Self.Path or ""))
+            if not folder.is_absolute() or not folder.is_dir():
+                return None  # a virtual location such as Home, This PC or Search Results
+            if tab:
+                return folder
+            paths.add(folder)
+        except Exception:  # noqa: BLE001 - transient or non-Explorer shell window
+            continue
+    return paths.pop() if len(paths) == 1 else None
+
+
+def active_explorer_folder(timeout_s: float = 3.0) -> Path | None:
+    """Return the filesystem path of the foreground Explorer window's active tab."""
+    if sys.platform != "win32":
+        return None
+
+    def job() -> Path | None:
+        hwnd, tab = _active_explorer_location()
+        if not hwnd:
+            return None
+        folder = _explorer_folder_at(_explorer_windows(), hwnd, tab)
+        return folder if _active_explorer_location() == (hwnd, tab) else None
+
+    try:
+        return _on_sta_thread(job, timeout_s)
+    except DesktopViewError:
+        return None
+
+
 def _folder_view() -> tuple[Any, Any]:
     """(IFolderView2, IShellView) of the desktop. Call on an STA thread."""
     import comtypes
@@ -395,12 +465,7 @@ def _folder_view() -> tuple[Any, Any]:
     hwnd, disp = windows.FindWindowSW(ctypes.byref(loc), ctypes.byref(root), SWC_DESKTOP, SWFO_NEEDDISPATCH)
     if not disp:
         raise DesktopViewError(UNREACHABLE)
-    provider = disp.QueryInterface(t["IServiceProvider"])
-    unknown = provider.QueryService(ctypes.byref(GUID(SID_STOP_LEVEL_BROWSER)),
-                                    ctypes.byref(t["IShellBrowser"]._iid_))
-    if not unknown:
-        raise DesktopViewError(UNREACHABLE)
-    browser = unknown.QueryInterface(t["IShellBrowser"])
+    browser = _shell_browser(disp)
     view = browser.QueryActiveShellView()
     if not view:
         raise DesktopViewError(UNREACHABLE)

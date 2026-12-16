@@ -525,6 +525,25 @@ def test_speaker_playing_and_level_follow_what_comes_out():
     assert not sp.playing
 
 
+def test_speaker_echo_reference_keeps_recent_loud_playback_after_the_meter_falls():
+    sp, stream = make_speaker(FakeSD())
+    now = [100.0]
+    sp._clock = lambda: now[0]
+    sp.play(tone(0.020, rate=24000, amp=0.9) + bytes(960))
+    stream.pull()
+    playing, loud = sp.echo_reference()
+    assert playing and loud > 1.0  # the visual meter clips at 1.0
+    now[0] += 0.020
+    stream.pull()
+    assert sp.level() < loud
+    now[0] += stream.latency
+    assert not sp.playing
+    assert sp.echo_reference() == (True, loud)
+    now[0] += sp.ECHO_REFERENCE_S
+    assert sp.echo_reference() == (False, 0.0)
+    sp.stop()
+
+
 def test_speaker_queue_is_capped():
     sd = FakeSD()
     sp, s = make_speaker(sd, max_seconds=1.0)
@@ -673,6 +692,17 @@ def test_echo_alone_never_opens_the_gate():
     assert all(o == bytes(len(o)) for o in outs)
     assert not guard.open
     assert -24.0 < guard.coupling_db < -8.0  # it learned how loud the echo is
+
+
+def test_quiet_mic_during_playback_does_not_make_the_next_echo_sound_like_speech():
+    guard = EchoGuard("speakers")
+    speaker = tone(0.040, amp=0.3)
+    level = level_from_db(rms_dbfs(speaker))
+    echo = tone(0.040, amp=0.05)
+    silence = bytes(len(echo))
+    for pcm in [echo] * 25 + [silence] * 20 + [echo] * 5:
+        assert guard.process(pcm, True, level) == silence
+    assert -18.0 < guard.coupling_db < -12.0
 
 
 @pytest.mark.parametrize("coupling", [-25.0, -12.0])

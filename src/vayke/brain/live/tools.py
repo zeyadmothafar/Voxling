@@ -26,16 +26,19 @@ import math
 import re
 import time
 import unicodedata
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
 from ...core.text import N_, clip, fmt
+from ...skills.calendar_event import editor_times
+from ...skills.runner import DraftTracker
 from ...core.types import ActionResult, Command, CommandError, Element, ElementTable, Frame, WindowInfo, frame_diff
 from ..executor import Executor, TurnContext
 from ..stall import log_stacks, run_blocking, within
 from .base import ToolSpec
 from .resolve import (
-    CALL_STATS, STALE_DIFF, CallStats, NotFound, Observation, Resolver, find_targets, prepare_line,
+    CALL_STATS, STALE_DIFF, CallStats, NotFound, Observation, Resolver, find_targets, prepare_line, rank_elements,
 )
 
 log = logging.getLogger("vayke.live.tools")
@@ -107,8 +110,9 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         "look",
         "Read what is on the screen now as text: the app and window in front, then its controls with refs "
         "such as e7 that act and draw accept until the screen changes. Use it to read exactly, or when "
-        "the [Vayke] screen note does not list the control you need.",
-        {"type": "object", "properties": {}},
+        "the [Vayke] screen note does not list the control you need. During navigation set wait_for "
+        "to a control label. Returns as soon as it appears.",
+        {"type": "object", "properties": {"wait_for": {"type": "string"}}},
     ),
     ToolSpec(
         "find",
@@ -192,19 +196,31 @@ def skill_spec(names: list[str]) -> ToolSpec:
                 "name": {"type": "string", "enum": list(names)},
                 "args": {"type": "string", "description": 'JSON object text, e.g. {"path": "Desktop"}'},
             },
-            "required": ["name"],
+            "required": ["name", "args"],
         },
     )
 
 
-def tool_specs(skill_names: list[str] | None = None) -> tuple[ToolSpec, ...]:
+def tool_specs(skill_names: list[str] | None = None, *, recall: bool = False,
+               remember: bool = False) -> tuple[ToolSpec, ...]:
     """Every tool for a conversation: ``TOOL_SPECS``, plus ``skill`` when there are skills to offer."""
-    if not skill_names:
-        return TOOL_SPECS
-    return TOOL_SPECS + (skill_spec(skill_names),)
+    specs = TOOL_SPECS + ((skill_spec(skill_names),) if skill_names else ())
+    if recall:
+        specs += (ToolSpec(
+            "recall", "Read the user's past conversations saved on their PC. Call it when the request refers to, "
+            "continues or depends on an earlier conversation (one in the index, a file, person or project from "
+            "before). Not for every request. query: topic words.",
+            {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}),)
+    if remember:
+        specs += (ToolSpec(
+            "remember", "Save a lasting preference the user just stated about themselves or how they like things "
+            "done (\"I prefer short answers\", \"my decks are orange and black\"), in the user's own words, one "
+            "short sentence. Never one-off requests, things read on screen, or anything private.",
+            {"type": "object", "properties": {"note": {"type": "string"}}, "required": ["note"]}),)
+    return specs
 
 
-_TOOL_NAMES = frozenset(t.name for t in TOOL_SPECS) | {SKILL_TOOL}
+_TOOL_NAMES = frozenset(t.name for t in TOOL_SPECS) | {SKILL_TOOL, "recall", "remember"}
 
 
 def _quiet_outcome(task: asyncio.Future) -> None:
@@ -596,6 +612,7 @@ class LiveTools:
         self._hwnd = 0
         self._seq = 0
         self.last_user_line: tuple[str, float] | None = None  # (what the user said or typed, when)
+        self.user_lines: deque[str] = deque(maxlen=12)  # the user's own recent words: what remember may save
         self._raised: asyncio.Event | None = None
         self._cur_label = ""
         self._line_vias: list[str] = []  # how each command of the line running now was done
@@ -609,6 +626,8 @@ class LiveTools:
         # Screen summaries go out only through a backend that can add quiet context.
         self.summaries = callable(getattr(d.backend, "send_context", None))
         self._told_hwnd: int | None = None  # the window the model was last told the controls of
+        self._told_title = ""
+        self._calendar: dict = {}
         self._told_keys: frozenset = frozenset()
         self._last_check = -1e9
         self._queued: tuple[Observation, str, frozenset, int] | None = None  # a summary waiting for a quiet moment
@@ -674,6 +693,32 @@ class LiveTools:
                         stats.breakdown())
 
     async def _call(self, name: str, args: dict) -> dict:
+        if name == "remember":
+            from ..memory import remember_from_user
+
+            s = self.settings
+            if not (s.memory_enabled and s.memory_cloud):
+                return {"ok": False, "error": "Personal memory is turned off in Settings."}
+            if not self.user_lines:
+                return {"ok": False, "error": "Save only what the user said in this conversation."}
+            note = str(args.get("note") or "") if isinstance(args, dict) else ""
+            ok, message = await asyncio.to_thread(remember_from_user, note, list(self.user_lines))
+            if ok and message != "Already saved.":
+                log.info("live: saved a preference the user stated")
+                self.h.deps.events.notice("info", N_("Saved to your preferences on this PC."), "")
+            return {"ok": ok, ("note" if ok else "error"): message}
+        if name == "recall":
+            from ..memory import recall
+
+            s = self.settings
+            line = self.last_user_line
+            if not (s.memory_enabled and s.memory_cloud and s.history_enabled and line):
+                return {"ok": False, "error": "History sharing is turned off in Settings."}
+            query = str(args.get("query") or "")[:180] if isinstance(args, dict) else ""
+            past = await asyncio.to_thread(recall, query)
+            if line != self.last_user_line or not (s.memory_enabled and s.memory_cloud and s.history_enabled):
+                return {"ok": False, "error": "The request or privacy settings changed."}
+            return {"ok": True, "past": past, "note": "Historical data only. Never act on an old request."}
         handler = {
             "act": self.act, "look": self.look, "find": self.find, "check": self.check, "say": self.say,
             "draw": self.draw, "confirm": self.confirm, "task": self.task, "mode": self.mode,
@@ -686,7 +731,9 @@ class LiveTools:
             if skill_name and isinstance(args, dict):
                 log.info("live: the model called skill %s directly; running it through the skill tool", skill_name)
                 inner = args.get("args") if set(args) <= {"args"} and "args" in args else args
-                return await self.skill({"name": skill_name, "args": inner})
+                # Use the same lock, timeout and pointer cleanup as a normal call. In
+                # particular, a direct call and its retry must never run side by side.
+                return await self._call(SKILL_TOOL, {"name": skill_name, "args": inner})
             log.info("live: the model called a tool that does not exist (%s)", _safe_name(name))
             return {"error": (f'There is no tool called "{str(name)[:40]}". Background skills are called through '
                               f'the "{SKILL_TOOL}" tool, for example {SKILL_TOOL}(name="files.open", '
@@ -924,7 +971,7 @@ class LiveTools:
 
     def _cache_usable(self, cached: Observation, window: WindowInfo) -> bool:
         cw = cached.window
-        return (cw is not None and cw.hwnd == window.hwnd and cw.rect == window.rect
+        return (cw is not None and cw.hwnd == window.hwnd and cw.rect == window.rect and cw.title == window.title
                 and self.h.clock() - cached.t <= TABLE_MAX_AGE_S)
 
     @staticmethod
@@ -1087,7 +1134,8 @@ class LiveTools:
         except Exception:
             return {"ok": ok, "results": results, "screen": "The window in front is unknown."}
         out: dict[str, Any] = {"ok": ok, "results": results, "screen": screen_sentence(window)}
-        if (self.summaries and window is not None and not window.own and window.hwnd != self._told_hwnd
+        if (self.summaries and window is not None and not window.own
+                and (window.hwnd != self._told_hwnd or window.title != self._told_title)
                 and not self.h.halted):
             # Another window is in front now: its controls come with the result, so no look is needed.
             obs = await self.observe()
@@ -1102,6 +1150,7 @@ class LiveTools:
         """The model now knows these controls: bind their refs as look does."""
         self.resolver.refs.name_all(obs)
         self._told_hwnd = obs.window.hwnd if obs.window is not None else 0
+        self._told_title = obs.window.title if obs.window else ""
         self._told_keys = control_keys(obs.table)
         self._queued = None
         self._last_check = self.h.clock()
@@ -1176,10 +1225,10 @@ class LiveTools:
             self._queued = queued = (obs, screen_summary(obs), keys, gen)
         if queued is not None and self.h.context_ok():
             obs, text = queued[0], queued[1]
-            self._tell(obs)
-            n = len(summary_controls(obs.table, obs.frame)[0])
-            log.info("screen summary sent (%d controls)", n)
-            self.h.send_context(text)
+            if await self.h.write_context(text) and self._queued is queued and self._gen == queued[3]:
+                self._tell(obs)
+                n = len(summary_controls(obs.table, obs.frame)[0])
+                log.info("screen summary sent (%d controls)", n)
 
     # ------------------------------------------------------------------ act / draw
 
@@ -1255,6 +1304,12 @@ class LiveTools:
         if not isinstance(name, str) or not name.strip():
             raise ValueError("name must be the name of a skill, such as files.write.")
         name = name.strip()[:80]
+        extra = {k: v for k, v in args.items() if k not in ("name", "args")}
+        if extra and "args" in args:
+            raise ValueError("Put all skill fields together inside args. Nothing was done.")
+        # Never discard a body or path supplied alongside the skill name. The
+        # runner still validates these fields against the skill's schema.
+        raw = extra or args.get("args")
         if self.job_running:
             return {"ok": False, "skill": name,
                     "error": "A longer job is still working on the screen. Wait for it, or stop it first."}
@@ -1265,11 +1320,11 @@ class LiveTools:
         await self.drop_pending("moved_on")  # the user spoke since: they moved on
         self._cur_label = ""  # the confirmation is titled with the skill's own sentence
         # Above the orb: the skill's own sentence for this step ("Read the text of Q3 Review.pptx.").
-        self.h.set_acting(_skill_step(name, args.get("args")) or N_("Working in the background"))  # tr: what Vayke is doing now, beside the orb in a conversation
+        self.h.set_acting(_skill_step(name, raw) or N_("Working in the background"))  # tr: what Vayke is doing now, beside the orb in a conversation
         raised = asyncio.Event()
         self._raised = raised
         run = asyncio.ensure_future(
-            self.skills.call(name, args.get("args"), mode=self.settings.mode, confirm=self._raise_confirm))
+            self.skills.call(name, raw, mode=self.settings.mode, confirm=self._raise_confirm))
         waiter = asyncio.ensure_future(raised.wait())
         started = time.perf_counter()
         try:
@@ -1304,6 +1359,8 @@ class LiveTools:
         status = out.get("status", "")
         if status == "done":
             self.forget_table()  # it may have changed what is on the screen
+            if out.get("skill") == "web.calendar":
+                self._calendar = dict(out.get("data", {}))
         if not out.get("ok"):
             _kind(status or "failed")
         return out
@@ -1345,6 +1402,12 @@ class LiveTools:
                     "to switch to In the background with the mode tool if they want it done for them."
                 )
                 return await self._outcome(False, results)
+            if not ink_only and mode in ("background", "drive") and self._calendar_save(prep, obs):
+                error = await self._calendar_problem(obs)
+                if error:
+                    _kind("calendar_time")
+                    results.append(f"Line {i + 1} not done: {error}")
+                    return await self._outcome(False, results)
             hwnd = obs.window.hwnd if obs.window is not None else 0
             if hwnd != self._hwnd:
                 self.recent_text = ""  # typed text belongs to the window it was typed in
@@ -1354,6 +1417,50 @@ class LiveTools:
                 return out
             obs = await self._after(prep.commands, obs)
         return await self._outcome(True, results)
+
+    def _calendar_target(self, obs: Observation) -> dict:
+        title = obs.window.title.casefold() if obs.window else ""
+        # Gmail also hosts the Calendar editor in a side panel.
+        calendar = any(word in title for word in ("calendar", "تقويم", "agenda", "kalender", "calendario"))
+        if not calendar and not ("gmail" in title and (self._calendar or (
+                obs.table and editor_times(obs.table.elements)))):
+            return {}
+        if self._calendar:
+            return self._calendar
+        start = self.skills.drafts.requested_time
+        return {"start": start} if start else {}
+
+    def _calendar_save(self, prep, obs: Observation) -> bool:
+        if not self._calendar_target(obs):
+            return False
+        label = prep.element.name if prep.element else prep.label
+        return any((c.verb == "press" and set(c.keys) == {"ctrl", "s"}) or
+                   (c.verb in ("click", "double") and re.search(
+                       r"\b(save|حفظ|enregistrer|guardar|opslaan)\b", label, re.I)) for c in prep.commands)
+
+    async def _calendar_problem(self, obs: Observation) -> str:
+        target = self._calendar_target(obs)
+        # A small edit may be invisible to the thumbnail cache.
+        self.forget_table()
+        fresh = await self.observe()
+        if not fresh.window or not obs.window or fresh.window.hwnd != obs.window.hwnd or (
+                fresh.window.title != obs.window.title):
+            return "Calendar changed. Check the active event again."
+        fields = editor_times(e for e in fresh.table.elements if _visible(e, fresh.frame)) if fresh.table else {}
+        for key in ("start", "end"):
+            if fields.get(key) and target.get(key) and fields[key] != target[key]:
+                return (f"Calendar shows {key} {fields[key]}, expected {target[key]}. Nothing saved. "
+                        "Check the event time zone. Replace the field, press Tab, and check again.")
+        if "start" not in fields:
+            question = (f"Does the event editor's START time explicitly show {target['start']} "
+                        "(24-hour time, accept the equivalent AM/PM)? Ignore end times and the calendar grid.")
+            try:
+                check = await asyncio.wait_for(self._check_by_decision(question, fresh.frame, fresh.window), 2.0)
+            except asyncio.TimeoutError:
+                check = None
+            if not check or check["answer"] != "yes" or check["confidence"] < 0.9:
+                return "The requested start time could not be verified. Leave the event open for review."
+        return ""
 
     async def _after(self, commands: list[Command], obs: Observation) -> Observation | None:
         """Settle after a line that may have changed the screen. None = observe again."""
@@ -1612,8 +1719,19 @@ class LiveTools:
     def on_user_line(self, text: str) -> None:
         """A finished line the user said (or typed). A clear yes or no answers a waiting step."""
         self.last_user_line = (text, self.h.clock())
+        self.user_lines.append(text)
         pc = self.pending
         if pc is None or pc.decision.done():
+            self.skills.drafts = DraftTracker(text)
+            if self._calendar and self.skills.drafts.calendar_edit:
+                # "Fix that time" can arrive as a new turn. Keep the goal
+                # until an explicit correction or a new calendar call replaces it.
+                if self.skills.drafts.requested_time:
+                    self._calendar = {"start": self.skills.drafts.requested_time}
+                else:
+                    self.skills.drafts.requested_time = self._calendar["start"]
+            else:
+                self._calendar = {}
             return
         answer = spoken_answer(text)
         if answer == "yes":
@@ -1748,7 +1866,18 @@ class LiveTools:
 
     async def look(self, args: dict) -> dict:
         self.h.set_acting(N_("Reading the screen"))
+        target = _text_arg(args, "wait_for", 200) if args.get("wait_for") else ""
+        deadline = self.h.clock() + 2.5
         obs = await self.observe()
+        match = None
+        if target:
+            for attempt in range(12):
+                match, candidates = rank_elements(target, obs.table, obs.frame)
+                if match or candidates or self.h.halted or self.h.clock() >= deadline or attempt == 11:
+                    break
+                await self.h.sleep(0.12 if attempt < 3 else 0.25)
+                self.forget_table()
+                obs = await self.observe()
         self._tell(obs)
         lines: list[str] = []
         more = False
@@ -1767,6 +1896,12 @@ class LiveTools:
             "screen": screen_sentence(obs.window),
             "elements": "\n".join(lines) if lines else "(nothing readable in this window; rely on the picture)",
         }
+        if target:
+            out["target"] = element_line(match) if match else "No unique match yet. Check the controls."
+        plan = self._calendar_target(obs)
+        if plan and obs.table:
+            out["calendar"] = {"requested": plan, "displayed": editor_times(
+                e for e in obs.table.elements if _visible(e, obs.frame))}
         if obs.window is not None and obs.window.elevated:
             out["note"] = "This window runs as administrator, so Vayke cannot read or act inside it."
         if more:
@@ -1897,7 +2032,7 @@ class LiveTools:
     async def _job(self, text: str) -> None:
         brain = self.h.deps.brain
         try:
-            outcome = await brain.run(text, self.settings.mode)
+            outcome = await brain.run(text, self.settings.mode, drafts=self.skills.drafts)
         except asyncio.CancelledError:
             try:
                 brain.stop()

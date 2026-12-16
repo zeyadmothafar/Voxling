@@ -55,6 +55,7 @@ from ..core.types import (
     frame_diff,
 )
 from ..core.text import N_, fmt
+from ..skills.runner import DraftTracker
 from .executor import BrainEvents, Executor, TurnContext
 from .history import RunLog
 from .prompt import Step, Turn, parse_verdict, system_prompt, user_message, verify_messages
@@ -221,6 +222,7 @@ class Brain:
         earlier: list[tuple[str, str]] | None = None,
         provider_spec: str | None = None,
         speed: str | None = None,
+        drafts: DraftTracker | None = None,
     ) -> Outcome:
         """Run one task to the end. ``lines`` are instant commands (no model).
 
@@ -247,6 +249,7 @@ class Brain:
         )
         self.skills.gate = self.d.gate  # the controller rebuilds the gate when settings change
         self.skills.settings = s
+        self.skills.drafts = drafts or DraftTracker(request)
         ctx = TurnContext(mode=mode, should_stop=self._stop.is_set)
         self._ctx = ctx
 
@@ -433,6 +436,9 @@ class Brain:
         t0 = time.monotonic()
         max_turns = min(s.max_turns, 4) if mode == "dry-run" else s.max_turns
         skills = self._skill_catalogue()
+        from .memory import allowed, model_context
+
+        personal: str | None = None
         turn_i = 0
         empty_turns = 0
         repeats = 0
@@ -484,12 +490,18 @@ class Brain:
                 streamed = time.perf_counter()
                 while True:
                     provider = planner.provider
+                    context = []
+                    if allowed(s, planner.spec):
+                        if personal is None:
+                            personal = await asyncio.to_thread(model_context, s, planner.spec, request)
+                        if personal and allowed(s, planner.spec):
+                            context = [personal]
                     system = ChatMessage(role="system",
                                          text=system_prompt(mode, provider.coordinate_space, GRAMMAR_HELP,
                                                             skills=skills))
                     turn = Turn(
                         request=request, frame=frame, table=table, window=window, steps=steps,
-                        notes=turn_notes, earlier=earlier, coordinate_space=provider.coordinate_space,
+                        notes=turn_notes + context, earlier=earlier, coordinate_space=provider.coordinate_space,
                     )
                     try:
                         result = await self._run_turn(provider, [system, user_message(turn)], ctx, steps,

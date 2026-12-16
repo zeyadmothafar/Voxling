@@ -23,6 +23,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from PIL import Image
 
 from vayke.skills import office
 from vayke.skills.base import REGISTRY, SkillContext
@@ -479,11 +480,70 @@ class FakeWord:
 # ------------------------------------------------------------------ PowerPoint and Outlook
 
 
+class FakePptText:
+    def __init__(self, kind=None):
+        self.Name = "Text placeholder" if kind else "Text box"
+        self.Type = office._MSO_PLACEHOLDER if kind else 17
+        self.PlaceholderFormat = SimpleNamespace(Type=kind)
+        self.HasTextFrame, self.HasTable = office._MSO_TRUE, office._MSO_FALSE
+        font = SimpleNamespace(Color=SimpleNamespace(RGB=None))
+        paragraph = SimpleNamespace(TextDirection=None, Alignment=None, Bullet=SimpleNamespace(Visible=0))
+        text = SimpleNamespace(Text="", Font=font, ParagraphFormat=paragraph)
+        self.TextFrame = SimpleNamespace(HasText=office._MSO_TRUE, TextRange=text)
+
+
+class FakePptPicture:
+    Type, HasTextFrame, HasTable = 13, office._MSO_FALSE, office._MSO_FALSE
+
+    def __init__(self):
+        self._width, self.Height = 1200, 600
+        self.LockAspectRatio = office._MSO_FALSE
+
+    @property
+    def Width(self):
+        return self._width
+
+    @Width.setter
+    def Width(self, width):
+        if self.LockAspectRatio == office._MSO_TRUE:
+            self.Height *= width / self._width
+        self._width = width
+
+
+class FakePptShapes(Collection):
+    def __init__(self, layout):
+        kinds = {office._PP_LAYOUT_TITLE: (3, 4), office._PP_LAYOUT_TEXT: (1, 2),
+                 office._PP_LAYOUT_TITLE_ONLY: (1,), office._PP_LAYOUT_BLANK: ()}[layout]
+        super().__init__([FakePptText(kind) for kind in kinds])
+        self.Placeholders = Collection(list(self.items))
+        self.pictures = []
+
+    def AddTextbox(self, orientation, left, top, width, height):
+        assert orientation == office._MSO_HORIZONTAL_TEXT
+        shape = FakePptText()
+        self.items.append(shape)
+        return shape
+
+    def AddPicture(self, path, link, save, left, top, width, height):
+        picture = FakePptPicture()
+        self.items.append(picture)
+        self.pictures.append((path, link, save, left, top, width, height, picture))
+        return picture
+
+
+def _fake_background():
+    return SimpleNamespace(Fill=SimpleNamespace(Solid=lambda: None, ForeColor=SimpleNamespace(RGB=None)))
+
+
 class FakePowerPoint:
     def __init__(self) -> None:
         self.Name, self.Visible, self.DisplayAlerts, self.HWND = "Microsoft PowerPoint", 0, 2, 999
         self.decks: list = []
         self.ActivePresentation = None
+        self.undo_entries = 0
+
+    def StartNewUndoEntry(self):
+        self.undo_entries += 1
 
     @property
     def Presentations(self):
@@ -493,15 +553,27 @@ class FakePowerPoint:
             def Add(self, with_window):
                 slides: list = []
 
-                def add_slide(index, layout):
-                    holders = [SimpleNamespace(TextFrame=SimpleNamespace(TextRange=SimpleNamespace(Text="")))
-                               for _ in range(2)]
-                    slide = SimpleNamespace(layout=layout, Shapes=SimpleNamespace(Placeholders=Collection(holders)))
-                    slides.insert(index - 1, slide)
-                    return slide
+                class Slides(Collection):
+                    def Add(self, index, layout):
+                        slide = SimpleNamespace(layout=layout, Shapes=FakePptShapes(layout), SlideIndex=index,
+                                                Background=_fake_background(), FollowMasterBackground=office._MSO_TRUE)
+                        slide.Delete = lambda: slides.remove(slide)
+                        slides.insert(index - 1, slide)
+                        return slide
 
-                deck = SimpleNamespace(Name=f"Presentation{len(app.decks) + 1}", Path="", with_window=with_window,
-                                       slides=slides, Slides=SimpleNamespace(Add=add_slide))
+                name = f"Presentation{len(app.decks) + 1}"
+                theme_colors = {index: SimpleNamespace(RGB=None) for index in office._THEME_COLORS.values()}
+                color_scheme = SimpleNamespace(Colors=theme_colors.__getitem__)
+                text_styles = Collection([
+                    SimpleNamespace(Levels=Collection([FakePptText().TextFrame.TextRange for _ in range(5)]))
+                    for _ in office._PP_TEXT_STYLES
+                ])
+                master = SimpleNamespace(Theme=SimpleNamespace(ThemeColorScheme=color_scheme),
+                                         Background=_fake_background(), TextStyles=text_styles)
+                deck = SimpleNamespace(Name=name, FullName=name, Path="", with_window=with_window,
+                                       slides=slides, Slides=Slides(slides),
+                                       Designs=Collection([SimpleNamespace(SlideMaster=master)]),
+                                       PageSetup=SimpleNamespace(SlideWidth=960, SlideHeight=540))
                 app.decks.append(deck)
                 app.ActivePresentation = deck
                 return deck
@@ -514,11 +586,10 @@ class FakeMail:
         self.To = self.CC = self.BCC = self.Subject = self.Body = ""
         self.files: list[str] = []
         self.Attachments = SimpleNamespace(Add=self.files.append)
-        self.displayed = None
-        self.GetInspector = SimpleNamespace(Activate=lambda: None)
+        self.displays = []
 
     def Display(self, modal):
-        self.displayed = modal
+        self.displays.append((modal, self.To, self.CC, self.Subject, self.Body, list(self.files)))
 
     def Send(self):  # pragma: no cover - the skill must never get here
         raise AssertionError("a draft was sent")
@@ -1073,8 +1144,102 @@ def test_powerpoint_slides(com, ctx):
     layouts = [s.layout for s in deck.slides]
     assert layouts == [office._PP_LAYOUT_TITLE, office._PP_LAYOUT_TEXT, office._PP_LAYOUT_TITLE_ONLY]
     texts = [[h.TextFrame.TextRange.Text for h in s.Shapes.Placeholders.items] for s in deck.slides]
-    assert texts == [["Plan", "2025"], ["Goals", "Grow\rHire"], ["Questions?", ""]]
+    assert texts == [["Plan", "2025"], ["Goals", "Grow\rHire"], ["Questions?"]]
     assert not run("office.ppt_new", ctx, slides=[]).ok
+
+
+def test_powerpoint_update_revises_the_open_deck_and_preserves_unedited_content(com, ctx):
+    assert run("office.ppt_new", ctx, slides=[{"title": "Cover", "subtitle": "Keep"},
+                                             {"title": "Goals", "bullets": ["Keep this body"]}]).ok
+    app = com.running[office.POWERPOINT]
+    deck, = app.decks
+    cover, goals = deck.slides
+    original_picture = FakePptPicture()
+    goals.Shapes.items.append(original_picture)
+    theme = {"background": "#171717", "foreground": "#FFFFFF", "accent": "#F57C00"}
+    result = run("office.ppt_update", ctx, presentation=deck.Name, slide_count=4, rtl=True, theme=theme,
+                 slides=[{"number": 2, "title": "الأهداف"}, {"number": 3, "title": "النتائج", "bullets": ["النمو"]}])
+    assert result.ok, result.summary
+    assert app.decks == [deck] and deck.slides[:2] == [cover, goals]
+    assert result.data == {"presentation": deck.Name, "slides": 4, "slides_updated": [2, 3], "added": 2, "removed": 0}
+    assert app.undo_entries == 1 and deck.LayoutDirection == office._PP_DIRECTION_RTL
+    assert deck.slides[3].layout == office._PP_LAYOUT_BLANK
+    title, body = [shape.TextFrame.TextRange for shape in goals.Shapes.Placeholders]
+    assert (title.Text, body.Text) == ("الأهداف", "Keep this body")
+    assert title.Font.Color.RGB == 0x007CF5 and body.Font.Color.RGB == 0xFFFFFF
+    for slide in deck.slides:
+        assert slide.FollowMasterBackground == office._MSO_FALSE
+        assert slide.Background.Fill.ForeColor.RGB == 0x171717
+        for shape in slide.Shapes.Placeholders:
+            para = shape.TextFrame.TextRange.ParagraphFormat
+            assert para.TextDirection == office._PP_DIRECTION_RTL and para.Alignment == office._PP_ALIGN_RIGHT
+    assert original_picture in goals.Shapes.items and not hasattr(original_picture, "AlternativeText")
+    master = deck.Designs.Item(1).SlideMaster
+    assert master.Theme.ThemeColorScheme.Colors(5).RGB == 0x007CF5
+    assert cover.Shapes.Placeholders.Item(2).TextFrame.TextRange.Text == "Keep"
+
+
+def test_powerpoint_update_validates_removal_and_duplicate_numbers_before_editing(com, ctx):
+    assert run("office.ppt_new", ctx, slides=[{"title": "First"}, {"title": "Second"}]).ok
+    app = com.running[office.POWERPOINT]
+    deck, = app.decks
+    assert not run("office.ppt_update", ctx, slides=[{"title": "Changed"}], slide_count=1).ok
+    assert not run("office.ppt_update", ctx, slides=[{"title": "Changed"}, {"number": 1, "title": "Repeated"}]).ok
+    assert deck.Slides.Count == 2 and deck.slides[0].Shapes.Placeholders.Item(1).TextFrame.TextRange.Text == "First"
+    assert app.undo_entries == 0
+    risk = _risk("office.ppt_update", ctx, slide_count=1, remove_extra=True)
+    assert (risk.level, risk.kind) == ("confirm", "delete")
+    assert _risk("office.ppt_update", ctx, slide_count=3).level == "safe"
+    result = run("office.ppt_update", ctx, slide_count=1, remove_extra=True)
+    assert result.ok and result.data["removed"] == 1 and deck.Slides.Count == 1
+
+
+def test_powerpoint_image_targets_one_selected_slide_and_embeds_the_file(com, ctx, tmp_path):
+    path = tmp_path / "Documents" / "visual.png"
+    Image.new("RGB", (200, 100)).save(path)
+    assert run("office.ppt_new", ctx, slides=[{"title": "One"}, {"title": "Two"}]).ok
+    app = com.running[office.POWERPOINT]
+    deck, = app.decks
+    first, second = deck.slides
+    selection = SimpleNamespace(SlideRange=Collection([first, second]))
+    app.ActiveWindow = SimpleNamespace(Selection=selection, Presentation=deck)
+    assert not run("office.add_image", ctx, app="powerpoint", path=path.name).ok  # selection must be unambiguous
+    assert not run("office.add_image", ctx, app="powerpoint", path=path.name, slide=3).ok
+    selection.SlideRange = Collection([second])
+    result = run("office.add_image", ctx, app="powerpoint", path=path.name, alt_text="Generated graphic")
+    assert result.ok and result.data["slide"] == 2 and not first.Shapes.pictures
+    original, link, save, _, _, _, _, picture = second.Shapes.pictures[0]
+    assert (original, link, save) == (str(path), office._MSO_FALSE, office._MSO_TRUE)
+    assert picture.AlternativeText == "Generated graphic"
+    assert (picture.Width, picture.Height, picture.Left, picture.Top) == (576, 288, 192, 126)
+
+
+def test_word_image_collapses_a_copy_of_the_selection(com, ctx, tmp_path):
+    path = tmp_path / "Documents" / "visual.png"
+    Image.new("RGB", (20, 10)).save(path)
+    assert run("office.word_new", ctx, text="Selected text").ok
+    doc = com.running[office.WORD].ActiveDocument
+    marker = SimpleNamespace(collapsed=False)
+    marker.Collapse = lambda direction: setattr(marker, "collapsed", direction == office._WD_COLLAPSE_END)
+    doc.ActiveWindow = SimpleNamespace(Selection=SimpleNamespace(Range=SimpleNamespace(Duplicate=marker)))
+    picture = SimpleNamespace()
+    calls = []
+
+    def add_picture(path, link, save, insertion):
+        calls.append((path, link, save, insertion is marker and marker.collapsed))
+        return picture
+
+    doc.InlineShapes = SimpleNamespace(AddPicture=add_picture)
+    assert run("office.add_image", ctx, app="word", path=path.name, alt_text="Screenshot").ok
+    assert calls == [(str(path), False, True, True)] and picture.AlternativeText == "Screenshot"
+    assert doc.Content.Text == "Selected text\r"
+
+
+def test_office_image_validates_file_content_before_automation(com, ctx, tmp_path):
+    path = tmp_path / "Documents" / "not-an-image.png"
+    path.write_text("test text")
+    result = run("office.add_image", ctx, app="powerpoint", path=path.name)
+    assert not result.ok and "not a readable image" in result.summary and com.calls == 0
 
 
 def test_outlook_draft_is_displayed_never_sent(com, ctx, tmp_path):
@@ -1082,14 +1247,73 @@ def test_outlook_draft_is_displayed_never_sent(com, ctx, tmp_path):
     f.write_text("x")
     r = run("office.outlook_draft", ctx, to=["a@example.com", "b@example.com"], cc=["c@example.com"],
             subject="Report", body="Hi,\nattached.", attachments=["report.pdf"])
-    assert r.ok and "NOT been sent" in r.summary
-    mail = com.running[office.OUTLOOK].mails[0]
-    assert (mail.To, mail.CC, mail.Subject, mail.Body) == ("a@example.com; b@example.com", "c@example.com", "Report",
-                                                           "Hi,\r\nattached.")
-    assert mail.files == [str(f)] and mail.displayed is False
+    assert r.ok and "has not been sent" in r.summary
+    mail, = com.running[office.OUTLOOK].mails
+    assert mail.displays == [
+        (False, "a@example.com; b@example.com", "c@example.com", "Report", "Hi,\r\nattached.", [str(f)]),
+    ]
     assert r.data == {"to": 2, "cc": 1, "bcc": 0, "attachments": 1}
     r = run("office.outlook_draft", ctx, to=["a@example.com"], attachments=["missing.pdf"])
     assert not r.ok and "no file to attach" in r.summary and len(com.running[office.OUTLOOK].mails) == 1
+
+
+def test_outlook_draft_has_no_recipient_when_only_drafting_a_summary(com, ctx):
+    result = run("office.outlook_draft", ctx, subject="Slide summary", body="The goals are growth and hiring.")
+    assert result.ok
+    mail, = com.running[office.OUTLOOK].mails
+    assert mail.displays == [(False, "", "", "Slide summary", "The goals are growth and hiring.", [])]
+
+
+def test_outlook_unavailable_before_a_draft_is_created(com, ctx):
+    com.not_installed.add(office.OUTLOOK)
+    result = run("office.outlook_draft", ctx, subject="Slide summary", body="Summary")
+    assert not result.ok and "Classic Outlook is unavailable" in result.summary
+    assert result.data == {"draft_state": "unavailable"}
+    assert com.running == {} and com.created == []
+
+
+def test_outlook_does_not_display_a_draft_if_filling_it_fails(com, ctx, tmp_path, monkeypatch):
+    attachment = tmp_path / "Documents" / "summary.pdf"
+    attachment.write_text("test file")
+    original_create = FakeOutlook.CreateItem
+
+    def fail_attachment(_path):
+        raise FakeComError(0x80004005)
+
+    def create_mail(app, kind):
+        mail = original_create(app, kind)
+        mail.Attachments.Add = fail_attachment
+        return mail
+
+    monkeypatch.setattr(FakeOutlook, "CreateItem", create_mail)
+    result = run("office.outlook_draft", ctx, body="Summary", attachments=[attachment.name])
+    assert not result.ok and result.data == {"draft_state": "not_displayed"}
+    mail, = com.running[office.OUTLOOK].mails
+    assert mail.displays == []
+
+
+def test_outlook_draft_display_failure_may_have_opened_the_window(com, ctx, monkeypatch):
+    display = FakeMail.Display
+
+    def fail_after_display(mail, modal):
+        display(mail, modal)
+        raise FakeComError(0x800706BE)
+
+    monkeypatch.setattr(FakeMail, "Display", fail_after_display)
+    result = run("office.outlook_draft", ctx, subject="Slide summary", body="Summary")
+    assert not result.ok and result.data == {"draft_state": "uncertain"}
+    assert "before opening another" in result.summary
+    mail, = com.running[office.OUTLOOK].mails
+    assert mail.displays == [(False, "", "", "Slide summary", "Summary", [])]
+
+
+def test_outlook_worker_timeout_could_still_display_the_draft(com, ctx, monkeypatch):
+    def timeout(_fn, _seconds):
+        raise office.OfficeError("Timed out.")
+
+    monkeypatch.setattr(com, "call", timeout)
+    result = run("office.outlook_draft", ctx, subject="Slide summary", body="Summary")
+    assert not result.ok and result.data == {"draft_state": "uncertain"}
 
 
 # =========================================================================== the COM thread
@@ -1205,6 +1429,30 @@ def test_real_word_new_append_replace_save(private_com, ctx, tmp_path):
     print(f"\n[real Word] new, append, replace, save docx and pdf: {(time.perf_counter() - t0) * 1000:.0f} ms")
 
 
+@pytest.mark.skipif(not _installed("Word.Application"), reason="real Office: Word is not installed")
+def test_real_word_embeds_image_without_replacing_selected_text(private_com, ctx, tmp_path):
+    if office.process_running("WINWORD.EXE"):
+        pytest.skip("Word is open; Windows would hand back the user's own Word")
+    assert run("office.word_new", ctx, text="Select me").ok
+
+    def select_text():
+        doc = private_com._owned[office.WORD].ActiveDocument
+        doc.ActiveWindow.Selection.SetRange(0, 6)
+
+    private_com.call(select_text, 10)
+    image = tmp_path / "image.png"
+    Image.new("RGB", (200, 100), "orange").save(image)
+    result = run("office.add_image", ctx, app="word", path=str(image), alt_text="An orange graphic")
+    assert result.ok, result.summary
+    target = tmp_path / "with-image.docx"
+    saved = run("office.word_save", ctx, path=str(target))
+    assert saved.ok, saved.summary
+    with zipfile.ZipFile(target) as package:
+        assert any(name.startswith("word/media/") for name in package.namelist())
+        xml = package.read("word/document.xml")
+        assert xml.index(b"Select") < xml.index(b"An orange graphic") < xml.index(b" me")
+
+
 @pytest.mark.skipif(not _installed("PowerPoint.Application"), reason="real Office: PowerPoint is not installed")
 def test_real_powerpoint_new_save(private_com, ctx, tmp_path):
     if office.process_running("POWERPNT.EXE"):
@@ -1214,6 +1462,46 @@ def test_real_powerpoint_new_save(private_com, ctx, tmp_path):
     assert r.ok, r.summary
     r = run("office.ppt_save", ctx, path=str(tmp_path / "real.pptx"))
     assert r.ok and (tmp_path / "real.pptx").stat().st_size > 1000
+
+
+@pytest.mark.skipif(not _installed("PowerPoint.Application"), reason="real Office: PowerPoint is not installed")
+def test_real_powerpoint_update_theme_and_image(private_com, ctx, tmp_path):
+    if office.process_running("POWERPNT.EXE"):
+        pytest.skip("PowerPoint is open; Windows would hand back the user's own PowerPoint")
+    theme = {"background": "#171717", "foreground": "#FFFFFF", "accent": "#F57C00"}
+    created = run("office.ppt_new", ctx, slides=[{"title": "Plan"}, {"title": "Goals", "bullets": ["One"]}], theme=theme)
+    assert created.ok, created.summary
+    updated = run("office.ppt_update", ctx, slides=[{"number": 2, "title": "الأهداف", "bullets": ["النمو"]},
+                                                    {"number": 3, "title": "النتائج"}], slide_count=3,
+                  rtl=True, theme=theme)
+    assert updated.ok, updated.summary
+    assert updated.data["presentation"] == created.data["presentation"] and updated.data["slides"] == 3
+    added = run("office.ppt_update", ctx, slides=[{"number": 4, "title": "تفاصيل أخرى"}])
+    assert added.ok and added.data["slides"] == 4, added.summary
+
+    def inherited_style():
+        pres = private_com._owned[office.POWERPOINT].Presentations.Item(1)
+        slide = pres.Slides.Item(4)
+        text = slide.Shapes.Title.TextFrame.TextRange
+        return text.Font.Color.RGB, text.ParagraphFormat.TextDirection, slide.Background.Fill.ForeColor.RGB
+
+    assert private_com.call(inherited_style, 10) == (0x007CF5, office._PP_DIRECTION_RTL, 0x171717)
+    image_path = tmp_path / "image.png"
+    Image.new("RGB", (600, 300), "orange").save(image_path)
+    image = run("office.add_image", ctx, app="powerpoint", path=str(image_path), slide=3, alt_text="Orange rectangle")
+    assert image.ok, image.summary
+    target = tmp_path / "updated.pptx"
+    saved = run("office.ppt_save", ctx, path=str(target))
+    assert saved.ok, saved.summary
+    slides, count = office.pptx_slides(target)
+    assert count == 4 and [slide["title"] for slide in slides] == ["Plan", "الأهداف", "النتائج", "تفاصيل أخرى"]
+    with zipfile.ZipFile(target) as package:
+        assert any(name.startswith("ppt/media/") for name in package.namelist())
+        slide = package.read("ppt/slides/slide2.xml").decode("utf-8")
+        # PowerPoint saves direction and text colour once on the master when every slide inherits them.
+        master = package.read("ppt/slideMasters/slideMaster1.xml").decode("utf-8")
+        assert 'rtl="1"' in slide + master and 'val="F57C00"' in slide + master and 'val="171717"' in slide
+        assert b"Orange rectangle" in package.read("ppt/slides/slide3.xml")
 
 
 def test_private_mode_never_uses_outlook(private_com, ctx):
@@ -1378,14 +1666,24 @@ def test_reading_caps_and_says_truncated(com, ctx, tmp_path, monkeypatch):
     _deck(tmp_path)
     r = run("office.ppt_read", ctx, path="Plan.pptx")
     assert r.ok and r.data["truncated"] and r.data["characters"] <= 40
-    assert "truncated" in r.summary and "from_slide 3" in r.summary
-    assert r.data["slides"][-1]["text"].endswith("[...]")
+    assert "truncated" in r.summary and "from_slide 2" in r.summary and r.data["next_slide"] == 2
+    assert [slide["number"] for slide in r.data["slides"]] == [1]
+    r = run("office.ppt_read", ctx, path="Plan.pptx", from_slide=r.data["next_slide"])
+    assert r.data["slides"][0]["text"].endswith("[...]") and r.data["next_slide"] == 3
+    monkeypatch.setattr(office, "READ_MAX_CHARS", 75)
+    r = run("office.ppt_read", ctx, path="Plan.pptx")
+    assert r.data["next_slide"] == 2
+    r = run("office.ppt_read", ctx, path="Plan.pptx", from_slide=2)
+    assert r.data["slides"][0]["notes"] == "Say the numbers slowly."
     monkeypatch.setattr(office, "READ_MAX_SLIDES", 1)
     monkeypatch.setattr(office, "READ_MAX_CHARS", 60_000)
     r = run("office.ppt_read", ctx, path="Plan.pptx")
     assert len(r.data["slides"]) == 1 and r.data["truncated"] and "slides 1-1 of 3" in r.summary
     r = run("office.ppt_read", ctx, path="Plan.pptx", from_slide=2)
     assert r.data["slides"][0]["number"] == 2
+    monkeypatch.setattr(office, "READ_MAX_CHARS", 2)
+    r = run("office.ppt_read", ctx, path="Plan.pptx", from_slide=3)
+    assert r.data["truncated"] and "next_slide" not in r.data and "from_slide" not in r.summary
 
 
 def test_reading_refuses_bad_files(com, ctx, tmp_path, monkeypatch):
@@ -1444,6 +1742,57 @@ def test_ppt_read_uses_the_open_copy(com, ctx, tmp_path, monkeypatch):
     other = make_pptx(tmp_path / "Documents" / "Other.pptx", [{"title": "From disk"}])
     r = run("office.ppt_read", ctx, path=str(other))  # PowerPoint is running but has not got this one
     assert r.ok and r.data["source"] == "file" and r.data["slides"][0]["title"] == "From disk"
+
+
+def test_ppt_read_attaches_to_visible_deck_before_com_registration(ctx, tmp_path, monkeypatch):
+    deck_path = make_pptx(tmp_path / "Works in Explorer.pptx", [{"title": "Slide text from PowerPoint"}])
+    deck = FakeOpenDeck(str(deck_path), deck_path)
+    app = FakePowerPoint()
+    app.decks.append(deck)
+    app.ActivePresentation = deck
+
+    def get_active(progid, *, dynamic):
+        assert progid == office.POWERPOINT and dynamic
+        raise FakeComError(0x800401E3)  # not in the running object table
+
+    client = SimpleNamespace(GetActiveObject=get_active)
+    monkeypatch.setitem(sys.modules, "comtypes", SimpleNamespace(client=client))
+    monkeypatch.setitem(sys.modules, "comtypes.client", client)
+    layer = office.RealCom()
+    monkeypatch.setattr(office, "com_layer", lambda: layer)
+    monkeypatch.setattr(layer, "call", lambda fn, timeout: fn())
+    monkeypatch.setattr(ctypes, "WINFUNCTYPE", lambda *types: lambda fn: fn, raising=False)
+
+    def find_window(parent, after, klass, title):
+        assert parent is None and klass == "PPTFrameClass" and title is None
+        return {None: 10, 10: 20, 20: None}[after]
+
+    def children(hwnd, visit, param):
+        assert hwnd == 20
+        for child in (21, 22, 23):
+            assert visit(child, param)
+        return True
+
+    def class_name(child, buffer, size):
+        assert size == len(buffer)
+        buffer.value = "paneClassDC" if child != 21 else "MsoCommandBar"
+        return len(buffer.value)
+
+    user32 = SimpleNamespace(FindWindowExW=find_window, IsWindowVisible=lambda hwnd: hwnd == 20,
+                             EnumChildWindows=children, GetClassNameW=class_name)
+    wintypes = SimpleNamespace(BOOL=object(), HWND=object(), LPARAM=object())
+    monkeypatch.setattr(office, "_w32", lambda: (user32, None, wintypes))
+    checked_panes = []
+
+    def native_app(hwnd):
+        checked_panes.append(hwnd)
+        return app if hwnd == 23 else None
+
+    monkeypatch.setattr(office, "_native_window_app", native_app)
+    result = run("office.ppt_read", ctx)
+    assert result.ok and result.data["source"] == "open"
+    assert result.data["slides"][0]["title"] == "Slide text from PowerPoint"
+    assert checked_panes == [22, 23]
 
 
 def test_ppt_read_with_nothing_open(com, ctx):

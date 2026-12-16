@@ -50,11 +50,11 @@ src/vayke/
   voice/
     __init__.py mic.py stt.py tts.py                       voice
   brain/
-    history.py prompt.py loop.py executor.py               lead
+    history.py memory.py prompt.py loop.py executor.py     lead
     providers/   model adapters and the catalogue          providers
   skills/
     base.py runner.py   the skill contract and the runner  lead
-    files.py office.py system.py apps.py media.py clipboard.py web.py command.py   one module per group
+    files.py office.py images.py system.py apps.py media.py clipboard.py web.py command.py   one module per group
   ui/
     bridge.py theme.py                                     lead (the UI contract: read both)
     overlay.py (+ helpers it needs)                        overlay
@@ -98,10 +98,12 @@ Rules that keep it safe and cheap:
 - A conversation is billed while it is open, so the session ends itself after
   `live_silence_end_s` of silence and after `live_max_minutes` at most. Frames
   are sent only when the screen changed.
-- Voice detection is the service's (automatic activity detection). The local
-  `SpeechDetector` only drives the interface, and the `EchoGuard` keeps
-  Vayke's own voice from reaching the microphone stream when the user is on
-  speakers.
+- Gemini detects speech and interruptions. The local `SpeechDetector` drives
+  the interface and gates microphone audio when Strong filter is on. In speaker
+  mode, `EchoGuard` uses recent output levels to reject delayed playback.
+- A tool result arms one silence reminder. Model output, a new request, an
+  interruption or Stop invalidates it. Mid-sentence stall checks and turn-end
+  checks do not also issue reminders for the same silence.
 - Esc twice ends the conversation and anything it was doing.
 - Nothing stuck in Windows hangs a conversation (`brain/stall.py`). Each tool
   call has a time limit (`tools.TIME_LIMITS`: act 25 s plus its waits and
@@ -114,11 +116,19 @@ Rules that keep it safe and cheap:
 
 ## Speed
 
+- **First reply.** Six seconds after a typed or transcribed request with no
+  output, the live session asks for an answer once. After another 12 seconds
+  it warns the user and resumes idle listening. Speech without a transcript
+  or response gets a local notice. The session duration limit still applies.
+  Stop logs include the reason, elapsed and idle times and activity flags.
+
 - **Screen summary.** At the start of a conversation and whenever another
   window comes to the front, the live session sends the model a short list of
   the window's controls with refs (`e7`) as quiet context (`clientContent` with
   `turnComplete: false`, only while the model is not answering), so it can act
-  without calling `look` first. Password fields show as "(password)".
+  without calling `look` first. Dynamic summaries wait for the model turn and
+  local playback to finish. Their refs are bound after the socket write.
+  Password fields show as "(password)".
 - **Settle on Windows' signals.** `win/events.py` (`ChangeWatcher`, its own
   daemon thread with out-of-context WinEvent hooks) ends a settle wait about
   120 ms after the target app stops raising show/hide/name/value/focus events;
@@ -149,9 +159,13 @@ a chat model. `brain/decide.py` has the backends, chosen by `settings.decider`:
 | `ollama` | Clef on this PC through Ollama | `ollama pull clef-flash` |
 | `generative` | the fast chat model, asked for one line | |
 
-Used by the live `check` tool, the planner's done-check and the resolver (a
-choice between close candidate controls). Any failure falls back to the chat
-model for that call, so a misconfigured decision model never breaks a task.
+The live `check` tool, request completion checks and control selection use
+the configured decision model. The resolver prefers exact accessible labels,
+then considers up to six similar controls. A choice among weak matches must
+reach 0.85 confidence. Target decisions get two seconds and the fallback
+visual lookup gets 4.5 seconds. A timeout requests fresh controls. Live
+`look(wait_for=...)` checks for a named control as the page loads, up to
+2.5 seconds between the initial observation and the last retry.
 
 ## Threads
 
@@ -276,7 +290,8 @@ for both paths:
    within the confirmation timeout is a no. **Ask before risky actions** off
    skips the question only for the kinds `files` and `system`; delete, send,
    command, install, network and privacy always ask.
-4. `run` with a timeout (60 s; Office 120 s; a skill may set `timeout_s`).
+4. `run` with a timeout (60 s by default, 120 s for Office and 180 s for
+   image generation). A skill may set `timeout_s`.
    Every exception becomes a plain failed result; nothing is raised into the
    event loop except cancellation (Esc twice, the conversation ending).
 5. It returns `SkillResult.for_model()` plus `skill`, `risk` and `status`
@@ -285,6 +300,28 @@ for both paths:
    why not. Never the arguments or the result.
 
 **How each path reaches skills.**
+
+- File skills can prepare their arguments off the event loop before the risk
+  check. A bare filename resolves against the foreground Explorer folder
+  first. `files.find` with `scope=current_folder` uses only the active tab and
+  accepts a list of `extensions`. The risk check and action use the same path.
+  For `office.ppt_read` with `show=true`, the runner validates the deck,
+  calls `files.open` once and checks the presentation window before reading.
+  The request tracker also recognizes common spoken requests to open a deck
+  if the model leaves out the flag. Later pages reuse the same open result.
+- A `DraftTracker` belongs to one user request and is shared with delegated
+  work. It stores hashes of drafts already opened. A retry with the same
+  content returns the previous outcome without another compose window.
+  After a document read, a draft needs a body or an attachment. Only one
+  summary without recipients or attachments can open per read, even if the
+  model rephrases it. A new request resets this limit. An uncertain display
+  outcome blocks automatic retries until the user gives new input.
+- `web.calendar` uses Qt's time-zone database to convert the requested local
+  date and time to UTC. It rejects skipped and ambiguous times. Creation
+  opens a Google Calendar template with explicit start and end zones. Edits
+  open the requested day. Both require further interaction to save. The live
+  tool checks labelled time fields before Save and can ask the decision model
+  about an unreadable start field. A mismatched time blocks that action.
 
 - *Live conversation:* one tool `skill {name, args}`, `name` an enum of the
   registered skills and `args` the arguments as JSON text (the Gemini schema
@@ -362,9 +399,14 @@ delegated job.
    hold-to-talk requests. With a local model selected, a live conversation does
    not start (it would send audio and the screen to Google). The short memory
    of earlier requests belongs to one provider and is cleared when the provider
-   or its address changes. Run history stays on disk, every string scrubbed of
-   secrets (`core/redact.py`, plus anything typed into a password field), and
-   holds no screenshots unless the user turns that on.
+   or its address changes. The separate persistent profile in `brain/memory.py`
+   is stored in Local AppData, excluded from Git and retrieved locally.
+   With `memory_cloud` (on by default) the model in use gets the notes and a
+   recent-conversation index (`recent_index`), and the live model gets `recall`
+   (keyword search over finished runs) and `remember` (saves a note only when
+   most of its words come from the user's own lines in this conversation).
+   With it off, only loopback planners receive saved notes. Clear history invalidates buffered live transcripts.
+   Image generation uses a separate network confirmation per request.
 8. **Vayke's own windows are never targets** and are excluded from capture
    (`SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`).
    Windows refuses that call (error 8) for a see-through window drawn through

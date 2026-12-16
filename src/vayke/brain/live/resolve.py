@@ -19,6 +19,7 @@ pixels) and handed to the executor. Refs are valid until the screen changes.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
@@ -36,6 +37,8 @@ CLEAR_MARGIN = 0.12  # the best match must beat the runner-up by this much
 MIN_SCORE = 0.6
 CHOICE_MAX = 6  # at most this many candidates go to the decision model
 CHOICE_SURE = 0.6  # the decision model's pick is taken from this confidence up
+CHOICE_TIMEOUT_S = 2.0
+LOCATE_TIMEOUT_S = 4.5  # a point on a screen from 15 s ago is often already stale
 
 # A target: @"words", @“words”, @'words', or a ref @e7 / @p2.
 TARGET_RE = re.compile(
@@ -166,8 +169,7 @@ def _fold(text: str) -> str:
 
 
 def _tokens(text: str) -> list[str]:
-    folded = _fold(text)
-    folded = re.sub(r"([a-z])([A-Z])", r"\1 \2", folded)
+    folded = _fold(re.sub(r"([a-z])([A-Z])", r"\1 \2", text or ""))
     return [t for t in re.split(r"[^\w']+", folded) if t]
 
 
@@ -275,10 +277,21 @@ def rank_elements(description: str, table: ElementTable | None,
     (empty when there is one, or when nothing matches at all)."""
     if table is None or not table.elements:
         return None, []
+    visible = [e for e in table.elements if e.enabled and _on_screen(e, frame)]
+    # "To", "First name", "Last name" and "New tab" are real labels.
+    # Preserve literal names before interpreting ordinals and role words.
+    label = _fold(description).strip()
+    exact = [e for e in visible if _fold(e.name).strip() == label and label]
+    if not exact:
+        stem, _, role = label.rpartition(" ")
+        if role in _ROLE_WORDS and stem:
+            exact = [e for e in visible if e.role in _ROLE_WORDS[role] and _fold(e.name).strip() == stem]
+    if exact:
+        return (exact[0], []) if len(exact) == 1 else (None, exact[:CHOICE_MAX])
     q = parse_query(description)
     if not q.words and q.roles is None:
         return None, []
-    scored = [(score(e, q, frame), e) for e in table.elements]
+    scored = [(score(e, q, frame), e) for e in visible]
     scored = [(s, e) for s, e in scored if s >= MIN_SCORE]
     if not scored:
         return None, []
@@ -395,7 +408,8 @@ class Refs:
             if el is None:
                 self.clear()
                 raise NotFound(f"The screen changed since then, so {ref} is out of date. Call look or find again.")
-            self._book.frame = obs.frame  # later refs of this book are mapped onto the new screen too
+            # Other refs (especially pixel points) still belong to the old
+            # frame. Revalidating one control must not refresh all of them.
             return Target(description=old.description, element=el, via="ref")
         if old.element is None:
             return Target(description=old.description, point=old.point, via="ref")
@@ -419,12 +433,10 @@ def _same_element(old: Element, table: ElementTable | None) -> Element | None:
     if table is None:
         return None
     cur = table.get(old.n)
-    if cur is not None and cur.role == old.role and cur.name == old.name:
+    if (cur is not None and cur.role == old.role and cur.name == old.name
+            and cur.automation_id == old.automation_id):
         return cur
-    for e in table.elements:
-        if e.role == old.role and e.name == old.name and e.automation_id == old.automation_id:
-            return e
-    return None
+    return _unique_same(old, table)
 
 
 # --------------------------------------------------------------------------- the resolver
@@ -457,16 +469,37 @@ class Resolver:
         el, candidates = rank_elements(text, obs.table, obs.frame)
         if el is not None:
             return Target(description=text, element=el, via="table")
-        if len(candidates) >= 2:
-            el = await self.choose(text, candidates, obs)
+        # A verbose or translated label can miss the lexical threshold
+        # completely. Ask the fast choice backend about a small set of
+        # plausible controls before paying for a full coordinate prediction.
+        weak = not candidates
+        if weak and self.decider is not None and obs.table is not None:
+            q = parse_query(text)
+            possible = [(score(e, q, obs.frame), e) for e in obs.table.elements
+                        if e.enabled and _on_screen(e, obs.frame) and (e.name or e.automation_id)
+                        and e.role not in ("text", "window", "group")
+                        and (not q.roles or e.role in q.roles)]
+            possible.sort(key=lambda pair: pair[0], reverse=True)
+            candidates = [e for s, e in possible if s > 0 or (q.roles and len(possible) <= CHOICE_MAX)][:CHOICE_MAX]
+        if candidates:
+            try:
+                el = await asyncio.wait_for(self.choose(text, candidates, obs, weak=weak), CHOICE_TIMEOUT_S)
+            except asyncio.TimeoutError:
+                el = None
+                log.info("target decision timed out, using visual lookup")
             if el is not None:
                 return Target(description=text, element=el, via="decision")
-        point = await self.locate(text, obs)
+        try:
+            point = await asyncio.wait_for(self.locate(text, obs), LOCATE_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            log.info("visual lookup timed out, discarding the old frame")
+            raise NotFound("The page may have changed. Read its current controls with look and use a fresh ref.") from None
         if point is None:
             raise NotFound(f'I could not find "{_clip(text)}" on the screen.')
         return Target(description=text, point=point, via="model")
 
-    async def choose(self, description: str, candidates: list[Element], obs: Observation) -> Element | None:
+    async def choose(self, description: str, candidates: list[Element], obs: Observation,
+                     *, weak: bool = False) -> Element | None:
         """Ask the decision model which candidate ``description`` means. None when there is no decision
         model, it is not sure, it says none of them, or it failed."""
         from ..decide import Question, ask_or_none
@@ -494,7 +527,7 @@ class Resolver:
                 stats.model_s += time.perf_counter() - started
                 stats.models += 1
         a = (answers or {}).get("target")
-        if a is None or a.refused or a.choice not in by_key or a.confidence < CHOICE_SURE:
+        if a is None or a.refused or a.choice not in by_key or a.confidence < (0.85 if weak else CHOICE_SURE):
             log.info("decision model left the target open (%d candidates)", len(candidates))
             return None
         return by_key[a.choice]
@@ -510,11 +543,13 @@ class Resolver:
         provider = None
         started = time.perf_counter()
         try:
-            provider = self.make_provider(self.fast_spec(self.settings.provider))
+            spec = self.fast_spec(self.settings.provider)
+            provider = self.make_provider(spec)
             space = getattr(provider, "coordinate_space", "pixels")
             reply = ""
             async for delta in provider.stream(
-                locate_messages(description, frame, space), max_tokens=60, effort="low"
+                locate_messages(description, frame, space), max_tokens=60,
+                effort="minimal" if spec.startswith("gemini:gemini-3.5-flash-lite") else "low"
             ):
                 reply += delta
                 if len(reply) > 300:

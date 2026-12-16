@@ -1,8 +1,8 @@
 """The settings window: one pane of thick glass, a rail of pages on the left,
-changes apply at once.
+settings changes apply at once.
 
-There is no Save button. Every control edits ``ctx.settings`` and emits
-``bridge.settingsSaved``; keys go to ``ctx.secrets`` and never to settings.
+Setting controls edit ``ctx.settings`` and emit ``bridge.settingsSaved``.
+Keys go to ``ctx.secrets``. Preference notes have their own save action.
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import threading
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QFontMetricsF
-from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QPlainTextEdit, QVBoxLayout, QWidget
 
 from ..core.config import Settings, data_dir, log_path
 from ..core.types import ProviderInfo
@@ -367,9 +367,14 @@ class SettingsWindow(W.Window):
         titles.update({tr(title).lower(): k for k, title in PAGES})
         key = PAGE_ALIASES.get(key, titles.get(key, key))
         if key in keys:
-            self.nav.setCurrentRow(keys.index(key))
+            row = keys.index(key)
+            if key == "privacy" and row == self.nav.currentRow():
+                self._load_preference_notes()
+            self.nav.setCurrentRow(row)
         elif self.nav.currentRow() < 0:
             self.nav.setCurrentRow(0)
+        elif self.page() == "privacy":
+            self._load_preference_notes()
 
     def _on_nav(self, row: int) -> None:
         if row < 0:
@@ -379,6 +384,8 @@ class SettingsWindow(W.Window):
         W.save_ui_state(settings_page=PAGES[row][0])
         if PAGES[row][0] == "voice":
             self._refresh_voice_status()
+        elif PAGES[row][0] == "privacy":
+            self._load_preference_notes()
 
     # ------------------------------------------------------------------ Conversation
     def _build_conversation(self) -> None:
@@ -1146,6 +1153,42 @@ class SettingsWindow(W.Window):
         self.accepted = W.label("", "caption", wrap=True)
         leaves.addWidget(self.accepted)
 
+        memory = self._card(page, tr("Personal memory"))
+        memory_name = tr("Use personal memory")
+        cloud_name = tr("Let the AI use my memory")
+        self.memory_enabled = W.Toggle(name=memory_name)
+        self.memory_cloud = W.Toggle(name=cloud_name)
+        self._rows(
+            memory,
+            W.setting_row(memory_name, tr("Save preferences on this PC and recall them offline. With history on, "
+                                          "Vayke also saves live conversation text. Memory stores text only."),
+                          self.memory_enabled),
+            W.setting_row(cloud_name, tr("The AI model you use reads your preferences and a short list of recent conversations, and "
+                                         "looks up older ones only when a request needs them. Everything stays saved on this PC."), self.memory_cloud),
+        )
+        memory.addWidget(W.separator())
+        notes_name = tr("Preference notes")
+        memory.addWidget(W.label(notes_name, "section", wrap=True))
+        memory.addWidget(W.label(tr("Write up to 2,000 characters about how you want Vayke to work. Leave out "
+                                    "passwords and access keys."), "muted", wrap=True))
+        self.preference_notes = QPlainTextEdit()
+        self.preference_notes.setAccessibleName(notes_name)
+        self.preference_notes.setTabChangesFocus(True)
+        self.preference_notes.setFixedHeight(112)
+        SG.glass_scrollbars(self.preference_notes)
+        self._saved_preferences = ""
+        memory.addWidget(self.preference_notes)
+        preference_actions = QVBoxLayout()
+        preference_actions.setSpacing(6)
+        self.save_preferences = W.button(tr("Save preferences"), "primary")
+        self.save_preferences.setMinimumWidth(1)
+        self.clear_preferences = W.InlineConfirm(tr("Clear preferences"), tr("Delete saved preference notes?"))
+        preference_actions.addWidget(self.save_preferences, 0, Qt.AlignmentFlag.AlignLeading)
+        self._add_privacy_confirmation(preference_actions, self.clear_preferences)
+        memory.addLayout(preference_actions)
+        self.preferences_result = W.StatusLine()
+        memory.addWidget(self.preferences_result)
+
         hist = self._card(page, tr("History"))
         self.history_enabled = W.Toggle(name=tr("Keep a history of requests"))
         self.keep_screenshots = W.Toggle(name=tr("Keep screenshots in history"))
@@ -1154,30 +1197,48 @@ class SettingsWindow(W.Window):
             tr("They stay on this PC in the data folder until you clear history."), closable=False)
         self._rows(
             hist,
-            W.setting_row(tr("Keep a history of requests"), tr("What you asked and what Vayke did. Stored only on "
-                                                               "this PC."), self.history_enabled),
+            W.setting_row(tr("Keep a history of requests"), tr("Save what you asked and what Vayke did on this PC. "
+                                                               "Clear history also deletes saved conversations."),
+                          self.history_enabled),
             W.setting_row(tr("Keep screenshots in history"), tr("Off unless you turn it on. Useful when something goes "
                                                                 "wrong and you want to see why."), self.keep_screenshots),
         )
         hist.addWidget(self.screenshot_warning)
         hist.addWidget(W.separator())
-        actions = QHBoxLayout()
+        actions = QVBoxLayout()
         actions.setContentsMargins(0, 0, 0, 0)
         actions.setSpacing(6)
         self.open_data = W.button(tr("Open the data folder"))
+        self.open_data.setMinimumWidth(1)
         self.clear_history = W.InlineConfirm(tr("Clear history"), tr("Delete every saved run?"), tr("Delete all"),
                                              tr("Keep"))  # tr: Keep = do not delete
         self.clear_result = W.label("", "muted", wrap=True)
-        actions.addWidget(self.open_data)
-        actions.addWidget(self.clear_history)
-        actions.addWidget(self.clear_result, 1)
+        self.clear_result.hide()
+        actions.addWidget(self.open_data, 0, Qt.AlignmentFlag.AlignLeading)
+        self._add_privacy_confirmation(actions, self.clear_history)
+        actions.addWidget(self.clear_result)
         hist.addLayout(actions)
         page.addStretch(1)
 
+        self.memory_enabled.toggled.connect(self._on_memory_enabled)
+        self.memory_cloud.toggled.connect(lambda on: self._set("memory_cloud", bool(on)))
+        self.preference_notes.textChanged.connect(self._on_preference_edit)
+        self.save_preferences.clicked.connect(self._save_preferences)
+        self.clear_preferences.confirmed.connect(self._clear_preferences)
         self.history_enabled.toggled.connect(lambda on: self._set("history_enabled", bool(on)))
         self.keep_screenshots.toggled.connect(self._on_keep_screenshots)
         self.open_data.clicked.connect(lambda: W.open_folder(data_dir()))
         self.clear_history.confirmed.connect(self._clear_history)
+
+    @staticmethod
+    def _add_privacy_confirmation(actions: QVBoxLayout, confirm: W.InlineConfirm) -> None:
+        # The question can wrap on its own line at narrow widths or with longer translations.
+        confirm.layout().removeWidget(confirm.question)
+        confirm.question.setWordWrap(True)
+        for button in (confirm.trigger, confirm.confirm, confirm.cancel):
+            button.setMinimumWidth(1)  # GlassButton elides its text and supplies the full tooltip
+        actions.addWidget(confirm.question)
+        actions.addWidget(confirm, 0, Qt.AlignmentFlag.AlignLeading)
 
     def _load_privacy(self) -> None:
         s = self.ctx.settings
@@ -1185,9 +1246,66 @@ class SettingsWindow(W.Window):
                                         sentence=W.privacy_sentence(s, self.ctx.secrets)))
         self.accepted.setText(tr("You accepted this during setup.") if s.disclosure_accepted
                               else tr("Not accepted yet. Setup asks before Vayke starts working."))
+        self.memory_enabled.set_checked(s.memory_enabled)
+        self.memory_cloud.set_checked(s.memory_cloud)
+        self._load_preference_notes()
         self.history_enabled.set_checked(s.history_enabled)
         self.keep_screenshots.set_checked(s.keep_screenshots)
         self.screenshot_warning.setVisible(s.keep_screenshots)
+
+    def _load_preference_notes(self) -> None:
+        from ..brain.memory import read_preferences
+
+        old_preferences = self._saved_preferences
+        self._saved_preferences = read_preferences()
+        if self.preference_notes.toPlainText() == old_preferences and self._saved_preferences != old_preferences:
+            self.preference_notes.setPlainText(self._saved_preferences)
+        self._update_preference_actions()
+
+    def _on_memory_enabled(self, on: bool) -> None:
+        self._set("memory_enabled", bool(on))
+        self._update_preference_actions()
+
+    def _on_preference_edit(self) -> None:
+        self.preferences_result.set("", "")
+        self._update_preference_actions()
+
+    def _update_preference_actions(self) -> None:
+        enabled = self.memory_enabled.isChecked()
+        self.memory_cloud.setEnabled(enabled)
+        self.preference_notes.setReadOnly(not enabled)
+        draft = self.preference_notes.toPlainText().strip()
+        self.save_preferences.setEnabled(enabled and bool(draft) and draft != self._saved_preferences)
+        has_preferences = bool(self._saved_preferences)
+        if not has_preferences:
+            self.clear_preferences.reset()
+        self.clear_preferences.setEnabled(has_preferences)
+
+    def _save_preferences(self) -> None:
+        from ..brain.memory import read_preferences, save_preferences
+
+        draft = self.preference_notes.toPlainText().strip()
+        if not draft or not self.ctx.settings.memory_enabled:
+            return
+        if not save_preferences(draft):
+            self.preferences_result.set("error", tr("Preferences could not be saved."))
+            return
+        self._saved_preferences = read_preferences()
+        self.preference_notes.setPlainText(self._saved_preferences)
+        self.clear_preferences.reset()
+        self._update_preference_actions()
+        self.preferences_result.set("ok", tr("Preferences saved on this PC."))
+
+    def _clear_preferences(self) -> None:
+        from ..brain.memory import save_preferences
+
+        if not save_preferences(""):
+            self.preferences_result.set("error", tr("Preferences could not be cleared."))
+            return
+        self._saved_preferences = ""
+        self.preference_notes.clear()
+        self._update_preference_actions()
+        self.preferences_result.set("ok", tr("Saved preferences cleared."))
 
     def _on_keep_screenshots(self, on: bool) -> None:
         self.screenshot_warning.setVisible(bool(on))
@@ -1204,6 +1322,7 @@ class SettingsWindow(W.Window):
             self.clear_result.setText(tr("Nothing to clear."))
         else:
             self.clear_result.setText(tr_n("Deleted {n} run.", "Deleted {n} runs.", n))  # tr: a run is one request Vayke worked on
+        self.clear_result.show()
         self.bridge.historyChanged.emit()
 
     # ------------------------------------------------------------------ General
@@ -1516,6 +1635,15 @@ class SettingsWindow(W.Window):
         self.open_logs.clicked.connect(lambda: W.open_folder(log_path().parent))
 
     # ------------------------------------------------------------------ refresh
+    def apply_theme(self) -> None:
+        super().apply_theme()
+        p = theme.palette(self.ctx.settings.theme)
+        self.preference_notes.setStyleSheet(
+            f"QPlainTextEdit {{ background: {p.surface}; border: 2px solid {p.border}; "
+            f"border-radius: {theme.R_CONTROL}px; padding: 8px; }}"
+            f"QPlainTextEdit:focus {{ border-color: {p.accent}; }}"
+        )
+
     def refresh(self) -> None:
         """Re-read every control from ``ctx.settings`` without saving anything."""
         self._loading = True

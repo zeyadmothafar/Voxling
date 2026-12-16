@@ -1216,6 +1216,81 @@ def test_clear_history_from_settings_asks_first(app, ctx, keep):
     assert "3 runs" in win.clear_result.text()
 
 
+def test_memory_settings_save_toggles_and_keep_an_unsaved_preference_draft(app, ctx, keep):
+    from vayke.brain.memory import read_preferences
+
+    win = SettingsWindow(ctx)
+    keep(win)
+    win.open_page("privacy")
+    saved = Spy(ctx.bridge.settingsSaved)
+    assert win.memory_enabled.isChecked() and win.memory_cloud.isChecked()
+    assert not win.save_preferences.isEnabled()
+    draft = "Use British English.\nKeep summaries to one page."
+    win.preference_notes.setPlainText(draft)
+    assert win.save_preferences.isEnabled() and read_preferences() == ""
+
+    win.memory_cloud.click()
+    assert not ctx.settings.memory_cloud and len(saved) == 1
+    ctx.bridge.settingsChanged.emit()
+    assert win.preference_notes.toPlainText() == draft and read_preferences() == ""
+
+    win.save_preferences.click()
+    assert read_preferences() == draft
+    assert win.preferences_result.state == "ok" and not win.save_preferences.isEnabled()
+
+    win.memory_enabled.click()
+    assert not ctx.settings.memory_enabled and len(saved) == 2
+    assert not win.memory_cloud.isEnabled() and win.preference_notes.isReadOnly()
+    assert win.preference_notes.toPlainText() == draft
+
+
+def test_privacy_can_clear_saved_preferences_after_confirmation(app, ctx, keep):
+    from vayke.brain.memory import read_preferences, save_preferences
+
+    draft = "Use British English."
+    assert save_preferences(draft)
+    win = SettingsWindow(ctx)
+    keep(win)
+    win.open_page("privacy")
+    assert win.preference_notes.toPlainText() == draft
+
+    win.preference_notes.setPlainText("x" * 2001)
+    win.save_preferences.click()
+    assert win.preferences_result.state == "error" and read_preferences() == draft
+    win.preference_notes.clear()
+    assert not win.save_preferences.isEnabled() and read_preferences() == draft
+
+    win.memory_enabled.click()
+    win.clear_preferences.trigger.click()
+    win.clear_preferences.cancel.click()
+    assert read_preferences() == draft
+    win.clear_preferences.trigger.click()
+    win.clear_preferences.confirm.click()
+    assert read_preferences() == "" and win.preference_notes.toPlainText() == ""
+    assert win.preferences_result.state == "ok" and not win.clear_preferences.isEnabled()
+
+
+def test_privacy_actions_fit_a_narrow_window_with_long_translations(app, ctx, keep):
+    from vayke.brain.memory import save_preferences
+    from vayke.ui import i18n
+
+    assert save_preferences("Use British English.")
+    i18n.set_language("xx")
+    win = SettingsWindow(ctx)
+    keep(win)
+    win.set_pane_size(820, 560)
+    win.open_page("privacy")
+    win.present()
+    pump(app)
+    page = win.stack.currentWidget()
+    assert page.widget().width() <= page.viewport().width()
+
+    win.clear_preferences.trigger.click()
+    pump(app)
+    assert win.clear_preferences.question.isVisible()
+    assert page.widget().width() <= page.viewport().width()
+
+
 def test_models_list_can_be_refreshed(app, ctx, keep):
     win = SettingsWindow(ctx)
     keep(win)

@@ -365,9 +365,21 @@ def test_client_messages_exact_json():
         {"toolResponse": {"functionResponses": [
             {"id": "c2", "name": "look", "response": {"ok": True, "scheduling": "SILENT"}}]}},
         {"toolResponse": {"functionResponses": [
-            {"id": "c3", "name": "look", "response": {"seen": "a window", "scheduling": "INTERRUPT"}}]}},
+            {"id": "c3", "name": "look", "response": {"seen": "a window", "scheduling": "WHEN_IDLE"}}]}},
     ]
     assert not any("mediaChunks" in json.dumps(m) for m in got)
+
+
+def test_extended_thinking_omits_unsupported_tool_response_scheduling():
+    async def main():
+        be = GeminiLiveBackend(api_key=KEY, thinking_level="HIGH")
+        be._state = "open"
+        be._behaviour = {t.name: be._tool_behaviour(t) for t in TOOLS}
+        await be.send_tool_result("c1", "look", {"ok": True, "scheduling": "INTERRUPT"})
+        sent = json.loads(be._out[0].text)["toolResponse"]["functionResponses"][0]
+        assert sent["response"] == {"ok": True}
+
+    run(main())
 
 
 def test_frames_are_capped_at_one_per_second():
@@ -1091,3 +1103,59 @@ def test_only_the_newest_waiting_context_is_kept_and_it_survives_a_reconnect():
     be._state = "closed"
     asyncio.run(be.send_context("after the end"))
     assert [m.kind for m in be._out] == ["context"]
+
+
+def test_transcript_can_finish_before_gemini_replies():
+    be = GeminiLiveBackend(api_key=KEY)
+    be._on_content({"inputTranscription": {"text": "Open the presentation"}})
+    be._on_content({"inputTranscription": {"finished": True}})
+    assert be._events.get_nowait().text == "Open the presentation"
+    assert be._events.get_nowait().final
+    be._on_content({"turnComplete": True})
+    assert be._events.get_nowait().kind == "turn_complete"
+    assert be._events.empty()
+
+
+def test_queued_context_does_not_interrupt_a_turn_that_started_during_a_slow_write():
+    async def main() -> None:
+        sock = StuckSocket()
+
+        async def fake_connect(url: str, **kw: Any) -> StuckSocket:
+            return sock
+
+        be = GeminiLiveBackend(api_key=KEY, connect=fake_connect)
+        await be.connect("", [])
+        try:
+            await be.send_audio(PCM)
+            await asyncio.sleep(0)  # the first audio write stalls, so context waits in the queue
+            writing = asyncio.create_task(be.write_context("new screen"))
+            await asyncio.sleep(0)
+            be._on_content({"outputTranscription": {"text": "The first word"}})
+            await be.send_audio(PCM)
+            sock.release.set()
+            await asyncio.sleep(0)
+            assert len(sock.sent) == 3  # setup and both audio chunks, no clientContent
+            assert all("realtimeInput" in msg for msg in sock.sent[1:])
+            assert not writing.done()
+
+            be._on_content({"turnComplete": True, "interactionStatus": "IN_PROGRESS"})
+            await asyncio.sleep(0)
+            assert len(sock.sent) == 3
+
+            be._handle_message({"voiceActivity": {"type": "ACTIVITY_START"}})
+            be._on_content({"interrupted": True})
+            be._on_content({"turnComplete": True, "interactionStatus": "IDLE"})
+            await asyncio.sleep(0)
+            assert not writing.done()  # the old turn completed mid-sentence for the user
+            be._handle_message({"voiceActivity": {"type": "ACTIVITY_END"}})
+            be._on_content({"outputTranscription": {"text": "The next reply"}})
+            await asyncio.sleep(0)
+            assert not writing.done()
+
+            be._on_content({"turnComplete": True, "interactionStatus": "IDLE"})
+            assert await asyncio.wait_for(writing, 0.5)
+            assert sock.sent[-1]["clientContent"]["turns"][0]["parts"] == [{"text": "new screen"}]
+        finally:
+            await be.close()
+
+    run(main())

@@ -11,6 +11,7 @@ from __future__ import annotations
 import io
 import json
 import shutil
+import threading
 import time
 import uuid
 from dataclasses import dataclass
@@ -22,6 +23,8 @@ from ..core.redact import scrub
 
 SHOT_EDGE = 640  # longest side of a kept screenshot
 SHOT_QUALITY = 60
+history_lock = threading.RLock()
+history_generation = 0  # invalidate buffered live conversations on Clear history
 
 
 def _clean(value: Any) -> Any:
@@ -74,14 +77,15 @@ class RunSummary:
 class RunLog:
     """Append-only writer for one task."""
 
-    def __init__(self, title: str, mode: str, provider: str, enabled: bool = True):
+    def __init__(self, title: str, mode: str, provider: str, enabled: bool = True, *, started: float | None = None):
         self.id = uuid.uuid4().hex[:8]
         self.enabled = enabled
-        self.started = time.time()
-        self.path = runs_dir() / f"{time.strftime('%Y%m%d-%H%M%S')}-{self.id}.jsonl"
+        self.started = time.time() if started is None else started
+        stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(self.started))
+        self.path = runs_dir() / f"{stamp}-{self.id}.jsonl"
         self._closed = False
         self._shots = 0
-        self.event("start", title=title, mode=mode, provider=provider)
+        self.event("start", title=title, mode=mode, provider=provider, t=round(self.started, 3))
 
     def event(self, kind: str, **data: Any) -> None:
         if not self.enabled or self._closed:
@@ -188,6 +192,13 @@ def delete_run(path: Path) -> None:
 
 
 def clear_runs() -> int:
+    global history_generation
+    with history_lock:
+        history_generation += 1
+        return _clear_runs()
+
+
+def _clear_runs() -> int:
     n = 0
     for p in runs_dir().glob("*.jsonl"):
         try:

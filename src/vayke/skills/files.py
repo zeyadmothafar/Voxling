@@ -38,7 +38,7 @@ from typing import Any, Callable, Iterable
 from vayke.core.safety import RUNNABLE_EXTENSIONS
 from vayke.core.text import N_, fmt, fmt_n, marked
 
-from .base import FunctionSkill, Risk, SkillContext, SkillResult, register
+from .base import AmbiguousFileName, FunctionSkill, Risk, SkillContext, SkillResult, register
 
 log = logging.getLogger("vayke.skills.files")
 
@@ -211,6 +211,11 @@ def _parts(path: Path) -> list[str]:
 
 def in_secret_folder(path: Path) -> bool:
     parts = _parts(path)
+    if "runs" in parts:
+        from ..core.config import data_dir
+
+        if path.is_relative_to(data_dir() / "runs"):
+            return True  # only the memory subsystem should retrieve previous conversations
     for run in SECRET_FOLDERS:
         n = len(run)
         for i in range(len(parts) - n + 1):
@@ -220,8 +225,10 @@ def in_secret_folder(path: Path) -> bool:
 
 
 def is_secret_file(path: Path) -> bool:
-    """A key or password store by its name, or anything in a credential or browser-profile folder."""
+    """Protect credentials, browser profiles and personal memory from general file skills."""
     name = path.name.lower()
+    if name.startswith("vayke-memory.json"):
+        return True
     if not _PUBLIC_KEY_RE.search(name):
         ext = name.rsplit(".", 1)[-1] if "." in name.lstrip(".") else ""
         if ext in SECRET_EXTENSIONS or name in SECRET_NAMES or _SECRET_NAME_RE.search(name):
@@ -262,15 +269,21 @@ def _resolve(ctx: SkillContext, raw: Any) -> Path:
 
 
 def _existing(ctx: SkillContext, raw: Any) -> Path:
-    """Like ``_resolve``, but a bare file name that is not in Documents is also looked for in
-    Desktop and Downloads (the model often says just "report.pptx")."""
+    """Also find bare names in Explorer and known folders."""
     try:
         return ctx.find_existing(str(raw or ""))
+    except AmbiguousFileName:
+        message = N_("More than one file in the current File Explorer folder matches that name. Give a full path.")
+        raise Refused(message) from None
     except ValueError:
         raise Refused(N_("A path is needed.")) from None
     except OSError as exc:
         raise Refused(fmt('"{path}" is not a valid path.', path=str(raw))) from exc
 
+
+def _prepare_existing(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any]:
+    # The risk check and the operation must use the same resolved file.
+    return {**args, "path": str(_existing(ctx, args.get("path")))}
 
 
 def _paths(ctx: SkillContext, raws: Any) -> list[Path]:
@@ -438,6 +451,34 @@ def _open_windows(path: Path) -> tuple[bool, str]:
     return result.ok, result.detail
 
 
+def _deck_in_front(path: Path, timeout: float = 8.0) -> bool:
+    """ShellExecute can return several seconds before PowerPoint creates a window."""
+    from .apps import backend
+
+    def matches(window) -> bool:
+        if not window or window.app.casefold() not in {"powerpnt", "soffice", "soffice.bin"}:
+            return False
+        title = window.title.casefold().strip()
+        return any(title == name or title.startswith((name + " - ", name + " – ", name + " ["))
+                   for name in (path.name.casefold(), path.stem.casefold()))
+
+    try:
+        windows = backend()
+        until = time.monotonic() + timeout
+        while True:
+            if matches(windows.foreground()):
+                return True
+            hits = [w for w in windows.windows() if matches(w)]
+            if len(hits) == 1:
+                return windows.activate(hits[0].hwnd) and matches(windows.foreground())
+            if time.monotonic() >= until:
+                return False
+            time.sleep(0.2)
+    except Exception as exc:
+        log.info("presentation window check failed (%s)", type(exc).__name__)
+        return False  # a display check must never trigger a second launch
+
+
 def _reveal_windows(path: Path) -> None:
     """Open the containing folder in Explorer with ``path`` selected (SHOpenFolderAndSelectItems)."""
     if sys.platform != "win32":
@@ -556,25 +597,33 @@ def _encoding_of(path: Path) -> str:
 
 
 def _skill(name: str, summary: str, params: dict[str, Any], *, risk: Callable | None = None,
-           describe: Callable[[dict[str, Any]], str] | None = None):
+           describe: Callable[[dict[str, Any]], str] | None = None,
+           prepare: Callable[[dict[str, Any], SkillContext], dict[str, Any]] | None = None):
     """Register a blocking ``fn(args, ctx) -> SkillResult`` as a skill run off the event loop."""
 
     def wrap(fn: Callable[[dict[str, Any], SkillContext], SkillResult]):
-        async def do(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
-            started = time.perf_counter()
+        async def work(job: Callable, args: dict[str, Any], ctx: SkillContext):
             try:
-                result = await asyncio.to_thread(fn, args, ctx)
+                return await asyncio.to_thread(job, args, ctx)
             except Refused as exc:
-                result = _fail(exc.message)
+                return _fail(exc.message)
             except OSError as exc:
-                result = _fail(_os_error(exc))
+                return _fail(_os_error(exc))
             except Exception:  # never let a bug escape as a crash; the log has the details
                 log.exception("skill %s failed", name)
-                result = _fail(N_("Something went wrong while working with the files."))
+                return _fail(N_("Something went wrong while working with the files."))
+
+        async def prepare_args(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any] | SkillResult:
+            return await work(prepare, args, ctx)
+
+        async def do(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+            started = time.perf_counter()
+            result = await work(fn, args, ctx)
             log.info("%s: ok=%s in %.2f s", name, result.ok, time.perf_counter() - started)
             return result
 
-        register(FunctionSkill(name, summary, params, do, describe, _guarded(risk) if risk else None))
+        register(FunctionSkill(name, summary, params, do, describe, _guarded(risk) if risk else None,
+                               prepare_fn=prepare_args if prepare is not None else None))
         return fn
 
     return wrap
@@ -673,8 +722,28 @@ def list_folder(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
 # =========================================================================== files.find
 
 
+def _find_root(args: dict[str, Any], ctx: SkillContext) -> Path:
+    folder = args.get("folder")
+    if not folder and args.get("scope") == "current_folder":
+        folder = ctx.current_folder()
+        if folder is None:
+            raise Refused(N_("Open the folder you want to search in File Explorer and bring it to the front."))
+    return _resolve(ctx, folder or "~")
+
+
+def _prepare_find(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any]:
+    if args.get("scope") != "current_folder":
+        return args
+    if args.get("folder"):
+        raise Refused(N_("Choose the current File Explorer folder or give a folder path."))
+    return {**args, "folder": str(_find_root(args, ctx))}
+
+
 def _find_risk(args, ctx):
-    return _confirm_list(_resolve(ctx, args.get("folder") or "~"), ctx) or Risk.safe()
+    root = _find_root(args, ctx)
+    if in_secret_folder(root):
+        return Risk("deny", N_("Vayke cannot search a folder used to store passwords or credentials."), "privacy")
+    return _confirm_list(root, ctx) or Risk.safe()
 
 
 def _name_matcher(pattern: str) -> Callable[[str], bool]:
@@ -698,14 +767,32 @@ def _file_contains(path: Path, needle: str, size: int) -> bool:
     return decoded is not None and needle in decoded[0].casefold()
 
 
+def _describe_find(args: dict[str, Any]) -> str:
+    scope = "the current File Explorer folder" if args.get("scope") else "your user folder"
+    folder = args.get("folder") or scope
+    conditions = []
+    if args.get("name"):
+        conditions.append(f'names like "{args["name"]}"')
+    if args.get("extensions"):
+        conditions.append("file types " + ", ".join(args["extensions"]))
+    if args.get("text"):
+        conditions.append(f'files containing "{args["text"]}"')
+    return f"Search {folder} for {' and '.join(conditions) or 'matches'}."
+
+
 @_skill(
     "files.find",
-    "Search a folder and its subfolders for files or folders by name (\"*.pdf\", \"invoice\") and/or by text inside "
-    "text files. Stops at the result limit or the time limit.",
+    "Find files or folders by name, extension or file text. Search a folder and its subfolders or only the current "
+    "folder in File Explorer.",
     _obj({
         "folder": {**_PATH, "description": "Where to search (default: the user's folder ~). " + _PATH_HELP},
+        "scope": {"type": "string", "enum": ["current_folder"],
+                  "description": "Search only the active File Explorer folder. Omit folder when using this."},
         "name": {"type": "string", "maxLength": 200,
                  "description": 'A wildcard pattern ("*.xlsx", "report*") or a part of the name (case ignored).'},
+        "extensions": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 16},
+                       "minItems": 1, "maxItems": 20,
+                       "description": 'Match files with any of these extensions, for example ["pptx", "ppt"].'},
         "text": {"type": "string", "minLength": 2, "maxLength": 200,
                  "description": "Text the file must contain (case ignored; text files up to 2 MB only)."},
         "kind": {"type": "string", "enum": ["any", "file", "folder"], "default": "any"},
@@ -714,23 +801,25 @@ def _file_contains(path: Path, needle: str, size: int) -> bool:
         "time_limit_s": {"type": "number", "minimum": 1, "maximum": FIND_TIME_MAX_S, "default": 10},
         "include_hidden": {"type": "boolean", "default": False},
     }, []),
-    risk=_find_risk,
-    describe=lambda a: (f"Search {a.get('folder') or 'your user folder'} for "
-                        + " and ".join(x for x in (f'names like "{a["name"]}"' if a.get("name") else "",
-                                                   f'files containing "{a["text"]}"' if a.get("text") else "") if x)
-                        + "."),
+    risk=_find_risk, describe=_describe_find, prepare=_prepare_find,
 )
 def find(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
-    root = _resolve(ctx, args.get("folder") or "~")
+    root = _find_root(args, ctx)
+    current_only = args.get("scope") == "current_folder"
     name_pattern = str(args.get("name") or "").strip()
     text = str(args.get("text") or "").strip()
-    if not name_pattern and not text:
-        raise Refused(N_("Give a name pattern, a text to look for, or both."))
+    extensions = {ext.strip().lower().lstrip(".") for ext in args.get("extensions") or []} - {""}
+    if not name_pattern and not text and not extensions:
+        raise Refused(N_("Give a name pattern, file extensions or text to look for."))
+    if in_secret_folder(root):
+        raise Refused(N_("Vayke cannot search a folder used to store passwords or credentials."))
     if not root.is_dir():
         raise Refused(fmt('Could not find the folder "{path}".', path=str(root)))
     kind = args.get("kind") or "any"
     if text and kind == "folder":
         raise Refused(N_("Folders do not contain text; search for files instead."))
+    if extensions and kind == "folder":
+        raise Refused(N_("Search for files when filtering by extension."))
     limit = max(1, min(int(args.get("limit") or 50), FIND_LIMIT_MAX))
     time_limit = max(1.0, min(float(args.get("time_limit_s") or 10), FIND_TIME_MAX_S))
     include_hidden = bool(args.get("include_hidden"))
@@ -748,6 +837,8 @@ def find(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         try:
             it = os.scandir(folder)
         except OSError:
+            if current_only:
+                raise
             continue
         with it:
             subfolders = []
@@ -772,10 +863,14 @@ def find(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                         continue
                     if not root_area and area(path, ctx):
                         continue  # do not wander from the user's files into AppData or system folders
-                    subfolders.append(path)
-                    if kind == "file" or text:
+                    if not current_only:
+                        subfolders.append(path)
+                    if kind == "file" or text or extensions:
                         continue
                 elif kind == "folder":
+                    continue
+                elif extensions and (not stat.S_ISREG(st.st_mode) or _ext(path) not in extensions
+                                     or entry.name.startswith("~$")):
                     continue
                 if not matches_name(entry.name):
                     continue
@@ -797,12 +892,15 @@ def find(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     what = f'"{name_pattern}"' if name_pattern else ""
     if text:
         what = (what + " containing " if what else "files containing ") + f'"{text}"'
+    if extensions:
+        what += (" with " if what else "") + "extensions " + ", ".join(sorted(extensions))
     summary = f"Found {len(results)} match{'es' if len(results) != 1 else ''} for {what} in \"{root}\""
     summary += {"limit": f"; stopped at the limit of {limit}.",
                 "time": f"; stopped after {time_limit:g} seconds, so there may be more.",
                 "scan": f"; stopped after looking at {FIND_SCAN_MAX} items, so there may be more."}.get(stopped, ".")
+    complete = not stopped or (stopped == "limit" and not current_only)
     return SkillResult(True, summary, {"folder": str(root), "matches": results, "count": len(results),
-                                       "scanned": scanned, "complete": not stopped or stopped == "limit",
+                                       "scanned": scanned, "complete": complete,
                                        "stopped": stopped})
 
 
@@ -828,7 +926,7 @@ def _read_risk(args, ctx):
     _obj({"path": _PATH,
           "max_chars": {"type": "integer", "minimum": 100, "maximum": READ_MAX_BYTES, "default": READ_MAX_BYTES}},
          ["path"]),
-    risk=_read_risk,
+    risk=_read_risk, prepare=_prepare_existing,
     describe=lambda a: f"Read the text file {_describe_path(a)}.",
 )
 def read_file(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -1455,8 +1553,10 @@ def _open_risk(args, ctx):
 @_skill(
     "files.open",
     "Open a file in its default app, or a folder in File Explorer.",
-    _obj({"path": _PATH}, ["path"]),
-    risk=_open_risk,
+    _obj({"path": {**_PATH, "description": "A full path or a bare name, with or without its extension. "
+                                          "Bare names are checked in the current File Explorer folder first. "
+                                          + _PATH_HELP}}, ["path"]),
+    risk=_open_risk, prepare=_prepare_existing,
     describe=lambda a: f"Open {_describe_path(a)}.",
 )
 def open_path(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -1467,9 +1567,14 @@ def open_path(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     if not ok:
         raise Refused(fmt('Could not open "{name}": {detail}', name=path.name, detail=detail or "unknown error"))
     kind = "folder" if path.is_dir() else "file"
-    return SkillResult(True, f'Opened the {kind} "{path.name or path}".',
-                       {"path": str(path), "kind": kind,
-                        "next": "Use this full path for the next step of the request."})
+    data = {"path": str(path), "kind": kind, "next": "Use this full path for the next step of the request."}
+    if kind == "file" and path.suffix.lower() in {".pptx", ".pptm", ".ppt", ".pps", ".ppsx", ".ppsm", ".odp"}:
+        data["foreground"] = _deck_in_front(path)
+        log.info("presentation opened: foreground verified=%s", data["foreground"])
+        if not data["foreground"]:
+            return SkillResult(True, "Windows accepted the open request. The presentation window could not be "
+                               "verified in front. Tell the user and do not open it again.", data)
+    return SkillResult(True, f'Opened the {kind} "{path.name or path}".', data)
 
 
 @_skill(

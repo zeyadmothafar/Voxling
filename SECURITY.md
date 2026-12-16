@@ -27,9 +27,15 @@ Things we especially want to hear about:
   credentials. An unanswered question is a "no".
 - **Password fields are never read.**
 - **Keys live in Windows Credential Manager** and nowhere else.
-- **No telemetry.** Your screen and voice go only to the model provider you
-  chose. Run history stays on your PC and holds no screenshots unless you turn
-  that on.
+- **No telemetry.** Local preferences and history live under Windows Local
+  AppData. The model in use gets the preference notes and a short index of recent
+  conversations, and can look up more on request; turn this off in Settings > Privacy.
+  Enabling it permits preference notes and relevant conversation excerpts
+  to be sent to those models. Live audio and screen sharing still use Google.
+  History screenshots are optional. Text filters cannot catch every secret,
+  so keep sensitive information out of preference notes and transcripts.
+- **Image generation** requires approval to send a prompt to Google or OpenAI
+  and may use paid credit. Generation saves a new local PNG.
 - **Administrator windows are refused**, not half-driven.
 
 ## What Vayke cannot promise
