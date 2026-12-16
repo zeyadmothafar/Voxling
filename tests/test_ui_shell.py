@@ -2767,3 +2767,21 @@ def test_mute_button_mirrors_right_to_left(app, keep):
     rtl = W.render(b, 1.0).toImage()
     assert ltr != rtl, "right to left the microphone leads on the right"
     assert i18n.mirror_rect(QRect(0, 0, 10, 10), 100, True).x() == 90
+
+
+def test_a_mode_change_after_settings_was_closed_reaches_no_deleted_widgets(app, ctx, monkeypatch):
+    import sys
+
+    import shiboken6
+
+    errors = []
+    monkeypatch.setattr(sys, "excepthook", lambda *exc: errors.append(exc[1]))
+    win = SettingsWindow(ctx)
+    ctx.settings.mode = "background"
+    ctx.bridge.modeChanged.emit("background")  # open: the page follows the new mode
+    assert win.conv_mode.currentData() == "background" and not errors
+    win.close()
+    shiboken6.delete(win)  # delete this window now, as Qt does once a closed window's deletion comes due
+    ctx.settings.mode = "guide"
+    ctx.bridge.modeChanged.emit("guide")  # closed and deleted: nothing may touch its widgets
+    assert not errors, errors
