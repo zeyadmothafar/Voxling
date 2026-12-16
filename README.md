@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/vayke-banner.png" alt="Vayke. Say it. Watch it happen. Open-source voice control for Windows." width="100%">
+</p>
+
 # Vayke
 
 **Tell your PC what to do. Vayke sees the screen and does it.**
