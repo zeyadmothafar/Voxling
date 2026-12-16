@@ -2,14 +2,18 @@
 name: Vayke
 description: A drop of living glass resting on the Windows desktop; a voice-and-screen agent you talk to.
 colors:
-  lapis-light: "#2F6BFF"
-  lapis-hover-light: "#2459DB"
-  lapis-dark: "#5B8CFF"
-  lapis-hover-dark: "#7AA2FF"
-  lapis-fill-top-light: "#2A60EB"
-  lapis-fill-bottom-light: "#1D4BCC"
-  lapis-fill-top-dark: "#6A97FF"
-  lapis-fill-bottom-dark: "#4F80F5"
+  brand-orange: "#FE5014"
+  orange-light: "#C23F0C"
+  orange-hover-light: "#A3340A"
+  orange-dark: "#FE5014"
+  orange-hover-dark: "#FF7038"
+  orange-fill-top-light: "#C23F0C"
+  orange-fill-bottom-light: "#A3340A"
+  orange-fill-top-dark: "#FF7038"
+  orange-fill-bottom-dark: "#FE5014"
+  orange-allow-fill: "#A3340A"
+  ink-stroke: "#FE5014"
+  ink-stroke-core: "#FFE1D2"
   aurora-lapis: "#3D7BFF"
   aurora-cyan: "#38D6FF"
   aurora-violet: "#8B6BFF"
@@ -26,13 +30,13 @@ colors:
   frosted-base-dark: "#767C8A"
   ink-text-light: "#15171A"
   ink-muted-light: "#4B5059"
-  ink-accent-light: "#1A44BE"
+  ink-accent-light: "#963210"
   ink-ok-light: "#0B5E30"
   ink-warn-light: "#7A4800"
   ink-danger-light: "#A61B1B"
   ink-text-dark: "#ECEEF2"
   ink-muted-dark: "#C9CED6"
-  ink-accent-dark: "#7AA2FF"
+  ink-accent-dark: "#FF8A5C"
   ink-ok-dark: "#3DD68A"
   ink-warn-dark: "#F5B341"
   ink-danger-dark: "#FF8A8A"
@@ -111,14 +115,14 @@ spacing:
   "8": "40px"
 components:
   button-primary:
-    backgroundColor: "{colors.lapis-fill-bottom-light}"
+    backgroundColor: "{colors.orange-fill-bottom-light}"
     textColor: "{colors.ink-on-accent-light}"
     typography: "{typography.body-strong}"
     rounded: "{rounded.capsule}"
     padding: "0 18px"
     height: "34px"
   button-primary-dark:
-    backgroundColor: "{colors.lapis-fill-bottom-dark}"
+    backgroundColor: "{colors.orange-fill-bottom-dark}"
     textColor: "{colors.ink-on-accent-dark}"
     typography: "{typography.body-strong}"
     rounded: "{rounded.capsule}"
@@ -149,7 +153,7 @@ components:
     rounded: "{rounded.control}"
     height: "34px"
   toggle:
-    backgroundColor: "{colors.lapis-fill-bottom-light}"
+    backgroundColor: "{colors.orange-fill-bottom-light}"
     rounded: "{rounded.capsule}"
     width: "54px"
     height: "28px"
@@ -169,7 +173,7 @@ components:
     rounded: "{rounded.tooltip}"
     padding: "6px 13px"
   live-button:
-    backgroundColor: "{colors.lapis-fill-bottom-light}"
+    backgroundColor: "{colors.orange-fill-bottom-light}"
     rounded: "{rounded.capsule}"
     height: "72px"
   overlay-caption:
@@ -197,31 +201,34 @@ All values below come from the shipped code: `src/vayke/ui/theme.py`, `glass.py`
 
 Vayke is not a window. Its face is a 56 px glass orb that rests at the bottom centre of the work area, 28 px above the taskbar on whichever display the user is on. Each surface around it (captions, the Ask panel, menus, tooltips, settings, history, setup) is made from one material: the desktop behind it is captured, blurred, made more vivid and bent at a thick lens rim. Light falls on it from the top left, with a soft caustic at the bottom. The opaque chat box and the settings dialog are deliberately not the face of the product. The user's work owns the screen, and Vayke sits on top of it.
 
-Colour stays quiet everywhere except one place. The panes are neutral: milk-white glass in light mode, ink glass in dark, following the Windows setting. Lapis blue is the only accent and marks the one main action, the focus ring, the caret, the current row and checked states. The aurora (lapis, cyan, violet, plus mint and orchid in some states) lives only inside the orb. The orb is also the only thing that moves without being asked. All other motion answers something the user did or something that changed.
+Colour stays quiet everywhere except one place. The panes are neutral: milk-white glass in light mode, ink glass in dark, following the Windows setting. Vayke orange, the orange of the logo, is the only accent and marks the one main action, the focus ring, the caret, the current row and checked states. The aurora (lapis, cyan, violet, plus mint and orchid in some states) lives only inside the orb. The orb is also the only thing that moves without being asked. All other motion answers something the user did or something that changed.
 
 Text sits directly on the glass. The glass adds its own tint until body text holds 4.5:1 over whatever is behind it, so readability is a property of the material and not of the backdrop.
 
 **Key Characteristics:**
 - One material, three thicknesses (thin, regular, thick). It is live when the screen can be captured and frosted when it cannot. Both versions have the same shape and the same light.
 - Continuous-curvature squircles and capsules. There are no plain-arc corners and no square corners.
-- One accent (lapis). The aurora belongs to the orb alone.
+- One accent (the logo's orange). The aurora belongs to the orb alone.
 - Glass-safe "ink" colours for all text and line icons. Opaque-surface palette colours are never used as text on glass.
 - One easing curve (exponential ease-out), four meaningful durations, and the Windows "Show animations" setting is respected.
 - The orb's states differ by size, shape and motion, not by colour alone. Paused, error and done also carry a painted sign.
 
 ## Colors
 
-The palette is neutral glass with a single lapis accent. Status colours are reserved for status, and the aurora exists only inside the orb.
+The palette is neutral glass with a single orange accent: the orange of the logo (`docs/assets/vayke-logo.png`, sampled `#FE4F14` to `#FE5014`). Status colours are reserved for status, and the aurora exists only inside the orb.
 
 ### Primary
-- **Lapis** (`lapis-light` / `lapis-dark`): the accent from `theme.LIGHT`/`DARK`. It appears as the focus ring (drawn from the palette accent), the selection wash (accent at 0.28 alpha in light, 0.42 in dark) and the mark.
-- **Lapis fill** (`lapis-fill-top-*` to `lapis-fill-bottom-*`): a vertical gradient that fills the primary button, the on-state of a toggle, the live button while a conversation is on, and the 4 x 16 px current-page tick in the nav rail. White on the light fill measures 4.27:1 at the top stop, 5.3:1 at the middle and 6.61:1 at the bottom. Near-black `#0B0F1A` on the dark fill measures 5.23 to 6.82:1.
-- **Lapis ink** (`ink-accent-light` `#1A44BE` / `ink-accent-dark` `#7AA2FF`): lapis for text and line icons sitting on glass, such as links, the caret and the checked dot in a menu. The palette accent `#2F6BFF` falls under 4.5:1 on light glass and is never used for text there.
+- **Brand orange** (`brand-orange` `#FE5014`, `theme.BRAND`): the logo's own orange. It is a light colour (white on it is only 3.3:1), so it is used as it is only where it is a mark or a stroke, or under near-black words: the window mark (the orange V of the logo), the dark theme's accent and fill, and the ink Vayke draws on the screen.
+- **Orange** (`orange-light` `#C23F0C` / `orange-dark` `#FE5014`): the accent from `theme.LIGHT`/`DARK`. It appears as the focus ring (drawn from the palette accent; 3.26:1 against the darkest light glass and 4.28:1 against the lightest dark glass), the selection wash (accent at 0.28 alpha in light, 0.42 in dark) and the countdown ring of the confirmation pill. The light accent is the brand orange deepened to burnt orange so it can carry white (5.24:1).
+- **Orange fill** (`orange-fill-top-*` to `orange-fill-bottom-*`): a vertical gradient that fills the primary button, the on-state of a toggle, the drop of the live button before a conversation, and the 4 x 16 px current-page tick in the nav rail. White on the light fill measures 5.24:1 at the top stop, 6.0:1 at the middle and 6.88:1 at the bottom, and 4.70:1 or more where the resting sheen lies over the words. Near-black `#0B0F1A` on the dark fill measures 5.81 to 6.95:1 (6.07:1 or more under the sheen).
+- **Allow fill** (`orange-allow-fill` `#A3340A`, `overlay_pill.ALLOW_FILL`): the confirmation pill's primary button in both themes; it deepens to `#952F08` hovered and `#882A07` pressed. Its white words hold 4.66:1 on light glass and 5.52:1 on dark at rest, under its sheen.
+- **Orange ink** (`ink-accent-light` `#963210` / `ink-accent-dark` `#FF8A5C`): orange for text and line icons sitting on glass, such as links, the caret and the checked dot in a menu. They measure 4.74:1 against the darkest light glass and 6.07:1 against the lightest dark glass. The palette accent falls under 4.5:1 on light glass and is never used for text there.
 
 ### Tertiary: the aurora (orb only)
 - **Aurora lapis / cyan / violet** (`#3D7BFF`, `#38D6FF`, `#8B6BFF`): the resting orb's colours (`theme.AURORA`).
 - **Aurora mint** (`#5CF2C8`) and **aurora orchid** (`#C06BFF`) appear in hearing, acting and done (mint) and in thinking (orchid).
-- The ink strokes that the orb draws on screen (circles, arrows, highlights) use aurora lapis `#3D7BFF` with a `#BBD0FF` core. These hints belong to the orb, so they use its colour.
+- The orb keeps the aurora while the accent is orange. Its colour says what the conversation is doing, and the warm colours inside it stay reserved for amber (reconnecting, paused), red (error) and green (done): an orange resting orb would read as amber at a glance. The listening ring stays aurora lapis; while the microphone is muted it turns a quiet grey round a struck-through microphone, and the aurora dims.
+- The ink strokes Vayke draws on the screen (circles, arrows, highlights) are the brand orange (`ink-stroke` `#FE5014`) with a pale `#FFE1D2` core over a soft dark under-stroke, so they hold on a white page (3.30:1), on a dark app and over something orange.
 
 ### Status
 - **Amber** (`state-amber` `#F5A524`, `state-amber-light` `#FFD27A`): reconnecting and paused.
@@ -240,9 +247,9 @@ The palette is neutral glass with a single lapis accent. Status colours are rese
 Measured contrast (`scratch/overlay2/contrast.txt`, live glass, worst case of white, dark, wallpaper and busy backdrops): light glass gives body 11.48:1 and muted 5.18:1. Dark glass gives body 6.73:1 and muted 4.95:1. Frosted glass gives light 16.74 / 7.56 and dark 8.53 / 6.27. Every ink against the worst-case glass luma reaches 4.68:1 or better.
 
 ### Named Rules
-**The One Lapis Rule.** Lapis is the only accent. Per surface it marks the single main action, plus focus, selection and the current choice. A second accent hue does not exist.
+**The One Orange Rule.** The logo's orange is the only accent. Per surface it marks the single main action, plus focus, selection and the current choice. A second accent hue does not exist.
 
-**The Aurora Stays Home Rule.** Blue, cyan, violet, mint and orchid move only inside the orb and in the ink the orb draws on screen. No pane, button, background or gradient borrows them.
+**The Aurora Stays Home Rule.** Blue, cyan, violet, mint and orchid move only inside the orb. No pane, button, background, gradient or drawn ink borrows them.
 
 **The Ink Rule.** Text and line icons on glass use `ink()` tones, never the palette's `text_muted`, `accent` or status hexes. Those palette colours were tuned for opaque surfaces and drop to about 3.3:1 on thin glass.
 
@@ -319,11 +326,11 @@ Depth comes from the material and not from layered opaque cards. Each surface is
 
 ## Components
 
-Controls are glass on glass. Hover, press and focus are eased values from 0 to 1 (`Fx`), not instant switches. Press scales the body to 0.97 over 110 ms. Focus is a lapis ring that follows the squircle: a 4 px glow at 0.20 alpha and a 1.6 px line at 0.95. It appears only when focus arrived from the keyboard, except on text fields, which show it on any focus. An error rings the control in danger ink instead.
+Controls are glass on glass. Hover, press and focus are eased values from 0 to 1 (`Fx`), not instant switches. Press scales the body to 0.97 over 110 ms. Focus is an orange ring that follows the squircle: a 4 px glow at 0.20 alpha and a 1.6 px line at 0.95. It appears only when focus arrived from the keyboard, except on text fields, which show it on any focus. An error rings the control in danger ink instead.
 
 ### Buttons
 - **Shape:** capsule, 34 px body inside a 40 px widget, 18 px horizontal padding, 10.5pt.
-- **Primary:** the lapis fill with a top sheen and a specular edge, 600 weight. White ink in light, `#0B0F1A` in dark. Hover lifts it 6% lighter and press lifts it 9%. Disabled is 0.45 opacity. There is one per surface.
+- **Primary:** the orange fill with a top sheen and a specular edge, 600 weight. White ink in light, `#0B0F1A` in dark. Hover lifts it 6% lighter and press lifts it 9%. Disabled is 0.45 opacity. There is one per surface.
 - **Secondary:** glass on glass at strength 0.75, rising by 0.45 on hover and 0.5 on press, with an extra sheen on press. Body ink, 400 weight.
 - **Stop:** red glass (danger fill), white 600 text. Used only to stop Vayke.
 - **Ghost:** nothing until hovered, then glass on glass. Muted ink turns to body ink on hover. Caption buttons are ghost discs, and the close glyph turns danger red on hover.
@@ -331,18 +338,18 @@ Controls are glass on glass. Hover, press and focus are eased values from 0 to 1
 - **Busy:** a 14 px spinner beside the label, and clicks are held.
 
 ### The live button (signature, Ask panel)
-A 72 px capsule that sums up the conversation in one line. When off, it is glass with a microphone and the words "Start talking". When on, the capsule fills with lapis over 200 ms, the drop on its left shows a stop mark, a 7-bar meter on the right follows the voice, and the elapsed time sits beside it. Its words are listed under Copy below.
+A 72 px capsule that sums up the conversation in one line. When off, it is glass with a microphone and the words "Start talking". When on, the capsule fills with orange over 200 ms, the drop on its left shows a stop mark, a 7-bar meter on the right follows the voice, and the elapsed time sits beside it. Its words are listed under Copy below.
 
 ### Inputs / Fields
-- **Style:** a glass well (`kind="field"`, strength 0.85, +0.25 on hover), 14 px radius, 34 px body. The text caret is a 1.8 px lapis bar drawn by Vayke.
-- **Focus:** a lapis ring on any focus. **Error:** a danger ring. **Disabled:** strength x0.6 and text at 0.45 alpha.
+- **Style:** a glass well (`kind="field"`, strength 0.85, +0.25 on hover), 14 px radius, 34 px body. The text caret is a 1.8 px orange bar drawn by Vayke.
+- **Focus:** an orange ring on any focus. **Error:** a danger ring. **Disabled:** strength x0.6 and text at 0.45 alpha.
 - **Choice (combo):** the same well with a chevron. Its popup is a regular-glass `GlassMenu`.
 
 ### Toggles, segments, ticks, sliders
-- **Toggle:** a 54 x 36 widget with a 28 px capsule track of glass that fills with lapis as it turns on. The thumb is a white glass bead (22 px) that slides over 200 ms and stretches 6 px while pressed.
+- **Toggle:** a 54 x 36 widget with a 28 px capsule track of glass that fills with orange as it turns on. The thumb is a white glass bead (22 px) that slides over 200 ms and stretches 6 px while pressed.
 - **Segmented:** a glass capsule track in which the current option is a raised glass capsule with 600 text.
-- **Tick (checkbox):** a glass square that fills with lapis and shows a white check.
-- **Slider:** a lapis-filled track and a white glass bead.
+- **Tick (checkbox):** a glass square that fills with orange and shows a white check.
+- **Slider:** an orange-filled track and a white glass bead.
 
 ### Cards / Containers
 - **Corner Style:** 20 px squircle (`R_CARD`).
@@ -350,8 +357,8 @@ A 72 px capsule that sums up the conversation in one line. When off, it is glass
 - **Internal Padding:** 18 px with 12 px spacing (`card()`). Setting rows are separated by light hairlines.
 
 ### Navigation
-- **Nav rail:** a glass well of 42 px rows. The current row is a raised glass capsule (strength 1.6) that slides to the new row over 200 ms, with a 4 x 16 lapis tick and 600 text. Hovered rows show a faint capsule and switch to body ink. Arrow keys, Home and End move the selection.
-- **Menus** (`GlassMenu`, tray and combo popups): regular glass at 20 px radius with 6 px padding. Rows are 12 px capsules. The active row is glass on glass at strength 1.25, and a checked row carries a 3.6 px lapis dot. Separators are hairlines inset 16 px. The menu fades in over 200 ms.
+- **Nav rail:** a glass well of 42 px rows. The current row is a raised glass capsule (strength 1.6) that slides to the new row over 200 ms, with a 4 x 16 orange tick and 600 text. Hovered rows show a faint capsule and switch to body ink. Arrow keys, Home and End move the selection.
+- **Menus** (`GlassMenu`, tray and combo popups): regular glass at 20 px radius with 6 px padding. Rows are 12 px capsules. The active row is glass on glass at strength 1.25, and a checked row carries a 3.6 px orange dot. Separators are hairlines inset 16 px. The menu fades in over 200 ms.
 - **Tooltips** (`GlassTip`): thin glass, 14 px radius, 9.5pt, at most 300 px wide. They appear 20 px below the pointer and stay on screen for at least 3.5 s, or 60 ms per character if longer.
 - **Scroll bars:** a 4 px ink capsule (0.30 alpha) that widens to 6.5 px (0.52) when hovered. It appears on hover or scroll and fades 1.1 s after the last movement.
 - **Page changes** (`FadeStack`): the new page cross-fades in over 380 ms while sliding up 12 px. When going back, the slide runs the other way.
@@ -385,7 +392,7 @@ Signs are pressed into the glass so that state never relies on colour alone. In 
 - **Captions:** thin glass capsules, padding 18/9 (Vayke) and 14/6 (the user), growing word by word. A finished line lingers for 2.5 s and fades over 260 ms.
 - **Say card:** regular glass at a 22 px radius, with the text in an inset glass well (12 px + 12 px), for things the user must read, such as a code or an address.
 - **Confirm pill:** regular glass at R_PANE, padding 16/12, 34 px buttons ("Not now", and "Allow" or "Use my mouse"), and a 26 px countdown ring. It never takes keyboard focus away from the user's app.
-- **Ink:** strokes 3 px lapis over an 11 px and a 7 px soft dark under-stroke, with a 1.1 px `#BBD0FF` core. They draw on over 260 ms and fade over 260 ms. Highlights are a lapis squircle (radius ≤ 10) filled at 0.14.
+- **Ink:** strokes 3 px brand orange over an 11 px and a 7 px soft dark under-stroke, with a 1.1 px `#FFE1D2` core. They draw on over 260 ms and fade over 260 ms. Highlights are an orange squircle (radius ≤ 10) filled at 0.14.
 
 ### Motion
 - **Curve:** `EASE_OUT` cubic-bezier(0.16, 1, 0.3, 1). Frame-by-frame code uses the matching exponential `1 − 2^(−10t)`. There is one curve and no bounce.
@@ -415,7 +422,7 @@ Signs are pressed into the glass so that state never relies on colour alone. In 
 ### Don't:
 - **Don't** put the aurora colours, or any gradient of them, outside the orb and its on-screen ink.
 - **Don't** use `theme.LIGHT/DARK.text_muted`, `accent` or status hexes as text on glass. They fall to about 3.3:1.
-- **Don't** add a second accent hue, or use lapis for anything other than the main action, focus, selection and current state.
+- **Don't** add a second accent hue, or use the orange for anything other than the main action, focus, selection and current state.
 - **Don't** draw opaque cards or windows. The opaque `theme.stylesheet()` with its 6/10/14 px radii is a leftover from before the glass, not a pattern.
 - **Don't** make anything other than the orb move on its own, and don't add decorative loops.
 - **Don't** use plain-arc rounded rectangles for surfaces whose rim highlight follows the outline.

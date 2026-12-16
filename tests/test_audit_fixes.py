@@ -779,3 +779,25 @@ def test_the_orb_returns_to_rest_after_a_job_stops_and_after_a_question_is_answe
         assert states[-1] == ("idle", ""), "answered: no longer waiting"
 
     run(main())
+
+
+def test_the_mute_button_mutes_the_conversation_and_ending_it_unmutes():
+    async def main():
+        c, rec = make_controller()
+        muted: list[bool] = []
+        c.bridge.liveMuted.connect(muted.append)
+        mic = FakeMic()
+        c._live_parts = lambda: (FakeLiveBackend(), mic, FakeSpeaker(), None, None)
+        await c._start_live()
+        c.on_mute_toggle()
+        await asyncio.sleep(0.02)
+        assert c.live.muted and muted[-1] is True
+        c.on_mute_toggle()
+        await asyncio.sleep(0.02)
+        assert not c.live.muted and muted[-1] is False
+        c.on_mute_toggle()
+        await asyncio.sleep(0.02)
+        await c._stop_live()
+        assert muted[-1] is False, "a new conversation starts listening"
+
+    run(main())

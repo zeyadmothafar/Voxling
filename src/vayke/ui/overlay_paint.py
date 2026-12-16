@@ -14,7 +14,8 @@ the rim, a ring or a wave inside it, points of light, a hot core; acting's
 hole is cut in the outline), a specular glint at the top left, and the edges.
 
 ``paint_orb_still`` paints any state at rest at any size, for windows that
-show the orb as an icon.
+show the orb as an icon. ``paint_mute_button`` paints the small glass button
+beside the resting orb that mutes the microphone in a conversation.
 """
 from __future__ import annotations
 
@@ -65,8 +66,17 @@ GLASS_PAD = SHADOW_PAD  # room a text glass element needs around it
 INK_WIDTH = 3.0
 INK_PAD = 22.0  # strokes, under-stroke and arrow head beyond the shape's box
 ARROW_HEAD = 13.0
+INK = QColor(theme.INK_STROKE)  # the accent orange
+INK_CORE = QColor(theme.INK_CORE)  # a pale core, so a stroke still reads over something orange
+# The listening ring inside the orb keeps the aurora's lapis: it is part of the orb's state colour.
 LAPIS = QColor(theme.AURORA[0])
-LAPIS_CORE = QColor("#BBD0FF")
+# While the microphone is muted the ring turns a quiet grey (deep on light glass, pale on dark).
+MUTED_RING = {"light": (88.0, 95.0, 106.0), "dark": (110.0, 116.0, 128.0)}
+
+# ----- the mute button beside the resting orb (DIPs) ----------------------------
+MUTE_D = 32.0  # the button
+MUTE_GAP = 12.0  # from the orb's widest live rim (hearing at full voice) to the button
+MUTE_GLYPH = 18.0
 
 
 def label_font() -> QFont:
@@ -430,6 +440,8 @@ def paint_orb(p: QPainter, f: OrbFrame, mon: Monitor, *, dark: bool, placed: Pla
     path, rect = orb_path(f, cx, cy)
     rad = max(rect.width(), rect.height()) / 2.0
     e = clamp(f.energy, 0.0, 1.2)
+    if f.muted > 0.0 and f.band > 0.0:  # muted while listening: the aurora quietens
+        e *= 1.0 - 0.45 * clamp(f.muted, 0.0, 1.0) * clamp(f.band, 0.0, 1.0)
     p.save()
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     p.setOpacity(p.opacity() * f.opacity)
@@ -644,17 +656,31 @@ def _paint_cues(p: QPainter, f: OrbFrame, cx: float, cy: float, dark: bool) -> N
             p.drawEllipse(QPointF(mx, my), dot, dot)
     if f.band > 0.004:  # listening: a thin lapis ring inside the rim; hearing: that ring as a wave
         a = f.band * k
+        mu = clamp(f.muted, 0.0, 1.0)
         w = max(1.6, r * 0.085)
         rb = r * 0.74
-        amp = rb * (0.075 * f.band_wave + 0.9 * f.ripple)
+        amp = rb * (0.075 * f.band_wave + 0.9 * f.ripple) * (1.0 - mu)  # muted: the ring stops answering the voice
         path = _band_path(cx, cy, rb, amp, f.wave)
         lapis = (float(LAPIS.red()), float(LAPIS.green()), float(LAPIS.blue()))
+        if mu > 0.0:  # muted: the ring turns a quiet grey
+            grey = MUTED_RING["dark" if dark else "light"]
+            lapis = tuple(lerp(c, g, mu) for c, g in zip(lapis, grey))  # type: ignore[assignment]
         if dark:
             _groove(p, path, w, _mix(_lighter(lapis, 0.45), 0.95 * a), QColor(0, 6, 30, int(70 * a)),
                     QColor(255, 255, 255, int(200 * a)))
         else:
             _groove(p, path, w, _mix(_deep(lapis, 0.72), 0.92 * a), QColor(255, 255, 255, int(120 * a)),
                     QColor(255, 255, 255, int(150 * a)))
+        if mu > 0.004:  # and a struck-through microphone sits inside it
+            g = r * 0.80
+            box = QRectF(cx - g / 2.0, cy - g / 2.0, g, g)
+            sa = a * mu
+            if dark:
+                ink, under = QColor(255, 255, 255, int(235 * sa)), QColor(0, 6, 30, int(90 * sa))
+            else:
+                ink, under = QColor(46, 50, 58, int(235 * sa)), QColor(255, 255, 255, int(170 * sa))
+            paint_mic(p, box.translated(0, 0.8), under, max(1.2, g / 20.0 * 2.2), struck=1.0)
+            paint_mic(p, box, ink, max(1.0, g / 20.0 * 1.7), struck=1.0)
     if f.arc > 0.004:  # connecting: light running round a third of the rim
         a = f.arc * k
         w = max(2.4, r * 0.16)
@@ -738,6 +764,101 @@ def _paint_sign(p: QPainter, f: OrbFrame, cx: float, cy: float, rad: float, dark
     p.restore()
 
 
+# --------------------------------------------------------------------------- the microphone glyph, and the mute button
+
+
+def _mic_path() -> QPainterPath:
+    """A microphone on a 20-unit grid (the same drawing as the windows' "mic" glyph)."""
+    s = QPainterPath()
+    s.addRoundedRect(QRectF(7.25, 2.5, 5.5, 9.5), 2.75, 2.75)
+    s.moveTo(4.75, 9.5)
+    s.arcTo(QRectF(4.75, 4.25, 10.5, 10.5), 180, 180)
+    s.moveTo(10, 14.75)
+    s.lineTo(10, 17.5)
+    s.moveTo(7.5, 17.5)
+    s.lineTo(12.5, 17.5)
+    return s
+
+
+_STRIKE = ((3.6, 2.8), (16.4, 17.2))  # the stroke through a muted microphone, top left to bottom right
+
+
+def paint_mic(p: QPainter, rect: QRectF, color: QColor, width: float, struck: float = 0.0) -> None:
+    """A line microphone in ``rect`` (any size), stroked ``width`` device-independent px.
+    ``struck`` (0..1) draws the stroke through it, cut cleanly out of the microphone."""
+    if color.alpha() <= 0:
+        return
+    k = rect.width() / 20.0
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.translate(rect.topLeft())
+    p.scale(k, rect.height() / 20.0)
+    w = width / max(0.01, k)
+    pen = QPen(color, w)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    struck = clamp(struck, 0.0, 1.0)
+    (x0, y0), (x1, y1) = _STRIKE
+    x1, y1 = lerp(x0, x1, struck), lerp(y0, y1, struck)
+    if struck > 0.01:
+        slash = QPainterPath(QPointF(x0, y0))
+        slash.lineTo(QPointF(x1, y1))
+        from PySide6.QtGui import QPainterPathStroker
+
+        stroker = QPainterPathStroker()
+        stroker.setWidth(w * 2.6)
+        stroker.setCapStyle(Qt.PenCapStyle.RoundCap)
+        room = QPainterPath()
+        room.addRect(QRectF(-2.0, -2.0, 24.0, 24.0))
+        p.setClipPath(room.subtracted(stroker.createStroke(slash)))
+    p.setPen(pen)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawPath(_mic_path())
+    if struck > 0.01:
+        p.setClipping(False)
+        p.drawLine(QPointF(x0, y0), QPointF(x1, y1))
+    p.restore()
+
+
+def paint_mute_button(
+    p: QPainter, box: Box, *, pal: theme.Palette, muted: float, hover: float = 0.0, press: float = 0.0,
+    placed: Placed | None = None, clarity: float = 0.0, opacity: float = 1.0,
+) -> None:
+    """The small glass button beside the resting orb: a microphone, struck
+    through while muted (``muted`` 0..1 eases the stroke in). Hovered it
+    brightens, pressed it gives a little. Painted like every other glass
+    element; the click itself is caught by a separate window (``overlay_hit``)."""
+    if opacity <= 0.004:
+        return
+    dark = pal.name == "dark"
+    x, y, w, h = box
+    rect = QRectF(x, y, w, h)
+    c = rect.center()
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.setOpacity(p.opacity() * opacity)
+    s = 1.0 - 0.06 * clamp(press, 0.0, 1.0)
+    if s < 0.999:
+        p.translate(c)
+        p.scale(s, s)
+        p.translate(-c)
+    r = h / 2.0
+    shape = QPainterPath()
+    shape.addEllipse(rect)  # round, like the orb beside it
+    paint_shadow(p, rect, r, dark=dark, blur=8.0, drop=3.0)
+    paint_glass(p, shape, rect, level="thin", dark=dark, placed=placed, clarity=clarity, text=True, rim=3.0)
+    lift = clamp(0.55 * hover + 0.6 * press + 0.35 * muted, 0.0, 1.4)  # muted: it stays a little pressed in
+    if lift > 0.01:
+        p.save()
+        p.setClipPath(shape)
+        glass.paint_inner(p, rect.adjusted(2.0, 2.0, -2.0, -2.0), r - 2.0, dark=dark, strength=0.55 + 0.7 * lift)
+        p.restore()
+    g = MUTE_GLYPH
+    glyph = QRectF(c.x() - g / 2.0, c.y() - g / 2.0, g, g)
+    paint_mic(p, glyph, theme.color(pal.text), 1.6, struck=muted)
+    p.restore()
+
+
 # --------------------------------------------------------------------------- ink
 
 
@@ -747,13 +868,14 @@ def ink_bounds(item: InkItem, mon: Monitor) -> Box:
 
 
 def _stroke(p: QPainter, path: QPainterPath, drawn: float = 1.0) -> None:
-    """Luminous lapis over a soft dark under-stroke, drawn on up to ``drawn``."""
+    """Luminous orange over a soft dark under-stroke (it holds on a white page, a
+    dark app and something orange alike), drawn on up to ``drawn``."""
     length = path.length()
     layers = (
         (INK_WIDTH + 8.0, QColor(4, 8, 30, 26)),
         (INK_WIDTH + 4.0, QColor(4, 8, 30, 60)),
-        (INK_WIDTH, LAPIS),
-        (1.1, LAPIS_CORE),
+        (INK_WIDTH, INK),
+        (1.1, INK_CORE),
     )
     for width, color in layers:
         pen = QPen(color, width)
@@ -808,7 +930,7 @@ def paint_ink(p: QPainter, item: InkItem, mon: Monitor, pal: theme.Palette, now:
         rect = QRectF(x, y, w, h)
         radius = min(10.0, w / 2.0, h / 2.0)
         shape = glass.squircle(rect, radius)
-        fill = QColor(LAPIS)
+        fill = QColor(INK)
         fill.setAlphaF(0.14 * t)
         p.fillPath(shape, fill)
         _stroke(p, shape, t)
@@ -817,5 +939,5 @@ def paint_ink(p: QPainter, item: InkItem, mon: Monitor, pal: theme.Palette, now:
 
 __all__ = [
     "TextBlock", "layout_text", "layout_tail", "paint_orb", "paint_orb_still", "orb_bounds", "orb_glass_box", "orb_path", "orb_outer_radius",
-    "paint_text_glass", "paint_say", "paint_ink", "ink_bounds",
+    "paint_text_glass", "paint_say", "paint_ink", "ink_bounds", "paint_mic", "paint_mute_button",
 ]

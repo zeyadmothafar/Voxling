@@ -14,6 +14,11 @@ Representation notes for callers:
 * ``hold mouse [button]`` / ``release mouse [button]`` are ``hold`` /
   ``release`` with ``keys == (MOUSE,)`` and ``button`` set.
 * ``press #N`` parses to ``click #N``.
+* ``paste "text"`` is a ``type`` command with ``keys == PASTE_KEYS``: the
+  text goes in through the clipboard and Ctrl+V instead of key by key, and
+  every rule that applies to typing (the safety gate, confirmations, the
+  modes, the kill switch, the foreground check) applies to it unchanged.
+  ``is_paste(cmd)`` tells the two apart.
 * Backslashes: ``\\"  \\\\  \\n  \\t  \\r`` are escapes. A string holding a
   backslash that starts none of these was written raw (a Windows path such as
   ``"C:\\Users\\me"``), so every backslash in it is kept as typed. A raw path
@@ -32,6 +37,7 @@ from .keys import display_combo, parse_combo
 from .types import VERBS, Command, CommandError, Element
 
 MOUSE = "mouse"  # the pseudo-key of "hold mouse" / "release mouse"
+PASTE_KEYS: tuple[str, ...] = ("ctrl", "v")  # the keys of a type command that goes in through the clipboard
 BUTTONS: tuple[str, ...] = ("left", "right", "middle")
 
 MAX_TEXT = 5000  # characters in one type / say / ask / done
@@ -54,6 +60,7 @@ move X Y                                move #N
 drag X1 Y1 X2 Y2
 scroll X Y DX DY                        scroll #N DX DY          scroll DX DY   (at the pointer)
 type "text"                             type #N "text"
+paste "text"                            paste #N "text"
 press KEY[+KEY...]
 hold KEY          release KEY           hold mouse [button]      release mouse [button]
 focus #N
@@ -71,7 +78,10 @@ highlight X Y W H       highlight #N        clear
   pageup pagedown up down left right, f1..f24, letters, digits, punctuation,
   printscreen, volumeup, volumedown, mute.
 - Strings use double quotes. Inside one write \\" for a quote, \\\\ for a backslash,
-  \\n for a new line and \\t for a tab.
+  \\n for a new line and \\t for a tab. In type and paste, \\t presses Tab and \\n presses Enter.
+- paste puts the text in at once through the clipboard: use it for a block of text or for
+  filling a table. In a spreadsheet, go to the first cell, then paste the rows in one line,
+  columns separated by \\t and rows by \\n, e.g. paste "Name\\tAge\\nAda\\t36\\nAlan\\t41".
 
 Examples:
 click #12
@@ -396,7 +406,7 @@ def _parse_scroll(verb: str, rest: str) -> Command:
 
 
 def _parse_type(verb: str, rest: str) -> Command:
-    usage = 'type needs quoted text: type "text" or type #N "text"'
+    usage = f'{verb} needs quoted text: {verb} "text" or {verb} #N "text"'
     i = _find_quote(rest)
     if i < 0:
         raise CommandError(usage)
@@ -409,12 +419,19 @@ def _parse_type(verb: str, rest: str) -> Command:
         n = int(m.group(1))
     text = _read_string(rest[i:])
     if not text:
-        raise CommandError("type needs some text")
+        raise CommandError(f"{verb} needs some text")
     if len(text) > MAX_TEXT:
-        raise CommandError(f"type text is longer than {MAX_TEXT} characters; split it into several lines")
+        raise CommandError(f"{verb} text is longer than {MAX_TEXT} characters; split it into several lines")
     if _has_control(text, allowed="\n\t\r"):
-        raise CommandError("type text holds control characters")
+        raise CommandError(f"{verb} text holds control characters")
+    if verb == "paste":
+        return Command("type", n=n, text=text, keys=PASTE_KEYS)
     return Command(verb, n=n, text=text)
+
+
+def is_paste(cmd: Command) -> bool:
+    """A ``paste`` line: a ``type`` command whose text goes in through the clipboard."""
+    return cmd.verb == "type" and tuple(cmd.keys) == PASTE_KEYS
 
 
 def _parse_press(verb: str, rest: str) -> Command:
@@ -538,7 +555,7 @@ def _parse_clear(verb: str, rest: str) -> Command:
 
 _PARSERS: dict[str, Callable[[str, str], Command]] = {
     "click": _parse_click, "double": _parse_click, "move": _parse_move, "drag": _parse_drag,
-    "scroll": _parse_scroll, "type": _parse_type, "press": _parse_press,
+    "scroll": _parse_scroll, "type": _parse_type, "paste": _parse_type, "press": _parse_press,
     "hold": _parse_hold, "release": _parse_hold, "focus": _parse_focus, "wait": _parse_wait,
     "open": _parse_open, "say": _parse_talk, "ask": _parse_talk, "done": _parse_talk,
     "point": _parse_point, "circle": _parse_circle, "arrow": _parse_arrow,
@@ -620,7 +637,7 @@ def format_command(cmd: Command) -> str:
     elif v == "scroll":
         parts = [v, target, f"{cmd.dx} {cmd.dy}"]
     elif v == "type":
-        parts = [v, target, quote(cmd.text)]
+        parts = ["paste" if is_paste(cmd) else v, target, quote(cmd.text)]
     elif v == "press":
         parts = [v, "+".join("plus" if k == "+" else k for k in cmd.keys)]
     elif v in ("hold", "release"):
@@ -691,9 +708,10 @@ def describe(cmd: Command, element: Element | None = None) -> str:
                             "right" if cmd.dx > 0 else "left" if cmd.dx < 0 else "") if w]
         return "Scroll " + (" and ".join(ways) or "here") + (f" in {where}" if named else "")
     if v == "type":
+        word = "Paste" if is_paste(cmd) else "Type"
         if element is not None and element.secure:
-            return "Type into the password field"
-        return f'Type "{_clip(cmd.text)}"' + (f" into {where}" if named else "")
+            return f"{word} into the password field"
+        return f'{word} "{_clip(cmd.text)}"' + (f" into {where}" if named else "")
     if v == "press":
         return f"Press {display_combo(cmd.keys)}"
     if v in ("hold", "release"):

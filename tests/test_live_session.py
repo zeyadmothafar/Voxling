@@ -744,3 +744,54 @@ def test_unknown_tools_and_bad_arguments_return_plain_errors():
 def test_usage_property_is_a_live_usage():
     h = make()
     assert isinstance(h.session.usage, LiveUsage) and not h.session.running
+
+
+# --------------------------------------------------------------------------- muting and the noise filter
+
+
+def test_muting_sends_silence_and_ends_the_users_turn():
+    async def main():
+        h = make()
+        await h.session.start()
+        try:
+            loud = (b"\x10\x27" * 640)
+            h.mic.feed(loud)
+            await until(lambda: h.backend.audio and h.backend.audio[-1] != bytes(len(loud)))
+            h.session.set_muted(True)
+            assert h.session.muted
+            await until(lambda: h.backend.audio_ends >= 1)
+            n = len(h.backend.audio)
+            h.mic.feed(loud)
+            await until(lambda: len(h.backend.audio) > n)
+            assert h.backend.audio[-1] == bytes(len(loud)), "muted: nothing the microphone hears goes out"
+            h.session.set_muted(False)
+            n = len(h.backend.audio)
+            h.mic.feed(loud)
+            await until(lambda: len(h.backend.audio) > n)
+            assert h.backend.audio[-1] != bytes(len(loud))
+        finally:
+            await h.session.stop()
+
+    run(main())
+
+
+def test_the_strong_noise_filter_sends_only_speech_with_a_lead_in():
+    async def main():
+        h = make(live_noise_filter="strong")
+        await h.session.start()
+        try:
+            noise = b"\x40\x01" * 640
+            h.detector_speaking = False
+            h.deps.detector.speaking = False
+            h.mic.feed(noise)
+            await until(lambda: h.backend.audio)
+            assert h.backend.audio[-1] == bytes(len(noise)), "not speech: silence goes out"
+            h.deps.detector.speaking = True
+            speech = b"\x10\x27" * 640
+            h.mic.feed(speech)
+            await until(lambda: any(a == speech for a in h.backend.audio))
+            assert noise in h.backend.audio, "the lead-in before speech is kept"
+        finally:
+            await h.session.stop()
+
+    run(main())

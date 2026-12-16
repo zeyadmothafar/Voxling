@@ -360,3 +360,137 @@ def test_usage_entry_point_does_nothing_without_the_flag(rec, capsys):
     assert inp._main(["--help"]) == 64
     assert rec.calls == []
     assert "--selftest" in capsys.readouterr().out
+
+
+# --------------------------------------------------------------------------- batching and paste
+
+
+def test_tabs_and_newlines_travel_in_the_same_batch_as_the_text(rec, monkeypatch):
+    monkeypatch.setattr(inp.time, "sleep", lambda s: None)
+    backend = SendInputBackend(text_chunk=32)
+    block = "\n".join("\t".join(f"r{r}c{c}" for c in range(5)) for r in range(10))  # a 10x5 table
+    backend.post([InputEvent("text", text=block)])
+    keys = len(block)
+    assert len(rec.calls) == -(-keys // 32)  # one SendInput call per 32 keys, separators included
+    downs = [("vk", e["vk"]) if e["vk"] else ("u", chr(e["scan"])) for e in rec.events if not e["flags"] & KEYEVENTF_KEYUP]
+    typed = "".join("\t" if d == ("vk", 0x09) else "\n" if d == ("vk", 0x0D) else d[1] for d in downs)
+    assert typed == block
+
+
+class FakeClipboard:
+    """Stands in for the Windows clipboard."""
+
+    def __init__(self, content=("text", "the user's text")):
+        self.content = content
+        self.seq = 7
+        self.sets: list[str | None] = []
+        self.busy = False
+
+    def get(self):
+        return None if self.busy else self.content
+
+    def set(self, text):
+        if self.busy:
+            return None
+        self.sets.append(text)
+        self.content = ("text", text) if text is not None else ("empty", "")
+        self.seq += 1
+        return self.seq
+
+    def user_copies(self, text):
+        self.content = ("text", text)
+        self.seq += 1
+
+
+@pytest.fixture
+def clip(monkeypatch) -> FakeClipboard:
+    c = FakeClipboard()
+    monkeypatch.setattr(inp, "_clipboard_get_text", c.get)
+    monkeypatch.setattr(inp, "_clipboard_set_text", c.set)
+    monkeypatch.setattr(inp, "_clipboard_seq", lambda: c.seq)
+    return c
+
+
+def _keys(rec):
+    return [(e["vk"], bool(e["flags"] & KEYEVENTF_KEYUP)) for e in rec.events]
+
+
+def _wait(pred, timeout=2.0):
+    deadline = time.monotonic() + timeout
+    while not pred():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.005)
+
+
+def test_paste_uses_the_clipboard_and_ctrl_v_then_puts_the_old_text_back(rec, clip):
+    backend = SendInputBackend(text_pause_s=0.0, paste_restore_s=0.05)
+    backend.post([InputEvent("paste", text="Name\tAge\nAda\t36")])
+    assert clip.sets[0] == "Name\tAge\r\nAda\t36"  # Windows text uses CRLF
+    ctrl, v = _VK["ctrl"], _VK["v"]
+    assert _keys(rec) == [(ctrl, False), (v, False), (v, True), (ctrl, True)]
+    assert all(e["tag"] == OUR_TAG for e in rec.events)
+    assert backend.held() == ((), ())
+    _wait(lambda: len(clip.sets) == 2)
+    assert clip.content == ("text", "the user's text")
+
+
+def test_paste_leaves_the_clipboard_alone_when_the_user_copied_something_meanwhile(rec, clip):
+    backend = SendInputBackend(text_pause_s=0.0, paste_restore_s=0.05)
+    backend.post([InputEvent("paste", text="dummy")])
+    clip.user_copies("something new")
+    time.sleep(0.15)
+    assert clip.content == ("text", "something new") and clip.sets == ["dummy"]
+
+
+def test_two_pastes_in_a_row_restore_the_users_text_not_the_first_paste(rec, clip):
+    backend = SendInputBackend(text_pause_s=0.0, paste_restore_s=0.1)
+    backend.post([InputEvent("paste", text="first")])
+    backend.post([InputEvent("paste", text="second")])
+    _wait(lambda: clip.content == ("text", "the user's text"))
+    assert clip.sets == ["first", "second", "the user's text"]
+
+
+def test_paste_over_a_picture_does_not_leave_the_pasted_text_behind(rec, clip):
+    clip.content = ("other", "")
+    backend = SendInputBackend(text_pause_s=0.0, paste_restore_s=0.02)
+    backend.post([InputEvent("paste", text="dummy")])
+    _wait(lambda: len(clip.sets) == 2)
+    assert clip.sets[-1] is None and clip.content == ("empty", "")
+
+
+def test_flush_clipboard_restores_at_once(rec, clip):
+    backend = SendInputBackend(text_pause_s=0.0, paste_restore_s=30.0)
+    backend.post([InputEvent("paste", text="dummy")])
+    backend.flush_clipboard()
+    assert clip.content == ("text", "the user's text")
+    backend.flush_clipboard()  # nothing pending: nothing happens
+    assert len(clip.sets) == 2
+
+
+def test_a_busy_clipboard_falls_back_to_typing(rec, clip):
+    clip.busy = True
+    backend = SendInputBackend(text_pause_s=0.0)
+    backend.post([InputEvent("paste", text="a\tb")])
+    downs = [("vk", e["vk"]) if e["vk"] else ("u", chr(e["scan"])) for e in rec.events if not e["flags"] & KEYEVENTF_KEYUP]
+    assert downs == [("u", "a"), ("vk", 0x09), ("u", "b")]
+    assert clip.sets == []
+
+
+def test_release_all_during_a_paste_releases_ctrl(rec, clip, monkeypatch):
+    backend = SendInputBackend(text_pause_s=0.0, paste_restore_s=0.02)
+    real = backend._dispatch
+    calls = {"n": 0}
+
+    def dispatch(inputs):
+        real(inputs)
+        calls["n"] += 1
+        if calls["n"] == 1:  # right after Ctrl went down
+            threading.Thread(target=backend.release_all).start()
+            time.sleep(0.05)
+
+    monkeypatch.setattr(backend, "_dispatch", dispatch)
+    backend.post([InputEvent("paste", text="dummy")])
+    assert backend.held() == ((), ())
+    ctrl = _VK["ctrl"]
+    assert _keys(rec)[0] == (ctrl, False) and (ctrl, True) in _keys(rec)
+    _wait(lambda: clip.content == ("text", "the user's text"))

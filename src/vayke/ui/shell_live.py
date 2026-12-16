@@ -2,8 +2,9 @@
 the words for each state.
 
 The controller drives all of it through the bridge (``liveState``,
-``voiceLevel``, ``caption``, ``liveUsage``); clicking the live button asks for
-``liveToggleRequested``. Nothing here moves on its own: the orb follows the
+``voiceLevel``, ``caption``, ``liveUsage``, ``liveMuted``); clicking the live
+button asks for ``liveToggleRequested``, the mute button below it for
+``muteToggleRequested``. Nothing here moves on its own: the orb follows the
 voice (it animates only while a conversation is on), the captions follow what
 was said, and with animation off every change lands in one step.
 """
@@ -102,7 +103,7 @@ class LiveButton(QAbstractButton):
     what the conversation is doing. Click to start a conversation, click again
     to end it.
 
-    Off, a lapis drop with a microphone invites you to start. While a
+    Off, an orange drop with a microphone invites you to start. While a
     conversation is on the drop is the orb itself, the same glass drop the
     desktop shows, driven by the same live state and voice level: it swells and
     ripples while you speak, swirls while it thinks and glows while it speaks.
@@ -159,7 +160,7 @@ class LiveButton(QAbstractButton):
         if not on:
             self.mic = self.speaker = 0.0
             self.elapsed = ""
-        self.orb.set_live(orb_live_state(self.state) if on else "off", "", self._now())
+        self.orb.set_live(orb_live_state(self.state) if on else "off", "", self._now())  # "off" also unmutes it
         self._sync_names()
         self.update()
 
@@ -179,6 +180,11 @@ class LiveButton(QAbstractButton):
     def set_keys(self, keys: Sequence[str]) -> None:
         self.keys = list(keys)
         self.update()
+
+    def set_muted(self, muted: bool) -> None:
+        """The microphone is muted in the conversation: the orb in the button shows it too."""
+        if self.orb.set_muted(bool(muted) and self.is_on(), self._now()):
+            self.update()
 
     def set_level(self, mic: float, speaker: float) -> None:
         if not self.is_on():
@@ -283,7 +289,7 @@ class LiveButton(QAbstractButton):
             SG.paint_control(p, body, r, self.fx, kind="secondary", enabled=self.isEnabled(),
                              rest=0.95 + 0.25 * on)
 
-            # the drop at the leading end: lapis with a microphone; the orb itself while a conversation is on
+            # the drop at the leading end: orange with a microphone; the orb itself while a conversation is on
             d = body.height() - 14
             disc = m(QRectF(body.left() + 7, body.top() + 7, d, d))
             if on < 0.99:
@@ -375,6 +381,91 @@ class LiveButton(QAbstractButton):
         if elided != self._elided:
             self._elided = elided
             self._sync_names()
+
+
+# --------------------------------------------------------------------------- the mute button
+
+
+def mute_words(muted: bool) -> str:
+    """What the mute control says: what a click does now."""
+    if muted:
+        return tr("Unmute microphone")  # tr: the small button beside the orb (and a menu item) while the microphone is muted in a conversation
+    return tr("Mute microphone")  # tr: the small button beside the orb (and a menu item) during a conversation; Vayke stops hearing you until you unmute
+
+
+class MuteButton(QAbstractButton):
+    """A glass capsule under the live button while a conversation is on: a
+    microphone and "Mute microphone", or the microphone struck through and
+    "Unmute microphone" while it is muted. Clicking asks the controller
+    (``muteToggleRequested``); the look follows ``liveMuted``."""
+
+    PAD_X = 16.0
+    GLYPH = 18.0
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.muted = False
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        self.setFixedHeight(SG.CONTROL_H)
+        self.fx = SG.Fx(self)
+        self._sync()
+
+    def set_muted(self, muted: bool) -> None:
+        if bool(muted) != self.muted:
+            self.muted = bool(muted)
+            self._sync()
+            self.updateGeometry()
+            self.update()
+
+    def _sync(self) -> None:
+        words = mute_words(self.muted)
+        self.setText(words)
+        self.setAccessibleName(words)
+        self.setToolTip(tr("Vayke does not hear you while the microphone is muted."))  # tr: Read by screen readers for the mute button beside the orb
+
+    def _font(self):
+        return theme.font(10.5, 600)
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        w = QFontMetricsF(self._font()).horizontalAdvance(self.text())
+        return QSize(int(w + self.GLYPH + 8 + 2 * self.PAD_X + 2 * SG.FOCUS_PAD + 1), SG.CONTROL_H)
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        return self.sizeHint()
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.click()
+            return
+        super().keyPressEvent(event)
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        from .widgets import paint_glyph
+
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        body = SG.body_rect(self.rect())
+        r = body.height() / 2
+        enabled = self.isEnabled()
+        with SG.press_scale(p, body, self.fx.press):
+            # Muted, it stays a little pressed in (checked glass); the words say what a click does.
+            SG.paint_control(p, body, r, self.fx, kind="secondary", enabled=enabled, checked=self.muted)
+            color = SG.text_color(enabled)
+            # The microphone leads: on the left, or on the right while right to left (it is never mirrored).
+            g = self.GLYPH
+            lx = body.left() + self.PAD_X
+            glyph = i18n.mirror_rect(QRectF(lx, body.center().y() - g / 2, g, g), float(self.width()), self.isRightToLeft())
+            paint_glyph(p, "mic-off" if self.muted else "mic", glyph, color, 1.6)
+            p.setFont(self._font())
+            p.setPen(color)
+            text = i18n.mirror_rect(QRectF(lx + g + 8, body.top(), body.right() - self.PAD_X - (lx + g + 8), body.height()),
+                                    float(self.width()), self.isRightToLeft())
+            p.drawText(text, int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft), self.text())
+        SG.paint_focus_ring(p, body, r, self.fx.focus)
+        p.end()
 
 
 # --------------------------------------------------------------------------- captions

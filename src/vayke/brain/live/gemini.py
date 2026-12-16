@@ -365,6 +365,7 @@ class GeminiLiveBackend:
         language: str = "",
         silence_ms: int = 650,
         thinking_level: str = "",
+        start_sensitivity: str = "LOW",
         media_resolution: str = "MEDIA_RESOLUTION_LOW",
         connect: ConnectFn | None = None,
     ) -> None:
@@ -376,6 +377,10 @@ class GeminiLiveBackend:
         self.voice = (voice or "").strip()
         self.language = language_code(language)
         self.silence_ms = max(0, int(silence_ms))
+        # How readily the service decides the user started speaking. HIGH treats background
+        # sound (a fan, a TV, typing) as speech and lets it interrupt Vayke; LOW needs real speech.
+        sens = (start_sensitivity or "").strip().upper()
+        self.start_sensitivity = sens if sens in ("LOW", "HIGH") else "LOW"
         level = (thinking_level or "").strip().upper()
         self.thinking_level = level if level in _THINKING_LEVELS else ""
         self.media_resolution = media_resolution or ""
@@ -567,9 +572,9 @@ class GeminiLiveBackend:
         setup["realtimeInputConfig"] = {
             "automaticActivityDetection": {
                 "disabled": False,
-                "startOfSpeechSensitivity": "START_SENSITIVITY_HIGH",
+                "startOfSpeechSensitivity": f"START_SENSITIVITY_{self.start_sensitivity}",
                 "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH",
-                "prefixPaddingMs": 200,
+                "prefixPaddingMs": 300 if self.start_sensitivity == "LOW" else 200,
                 "silenceDurationMs": self.silence_ms,
             },
             "activityHandling": "START_OF_ACTIVITY_INTERRUPTS",
@@ -986,4 +991,6 @@ def make_live_backend(settings: Any, secrets: Any) -> GeminiLiveBackend:
         base_url=(overrides.get("gemini") or "").strip(),
         voice=getattr(settings, "live_voice", "") or "",
         language=getattr(settings, "language", "") or "",
+        start_sensitivity="LOW",  # background sound is not speech (both noise settings)
+        silence_ms=800 if getattr(settings, "live_noise_filter", "standard") == "strong" else 650,
     )

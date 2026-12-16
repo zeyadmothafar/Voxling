@@ -4,8 +4,9 @@
   "title": "Design System: Vayke",
   "extensions": {
     "colorMeta": {
-      "lapis-light": { "role": "primary", "displayName": "Lapis", "canonical": "#2F6BFF", "tonalRamp": ["#0B1D52", "#122C7A", "#1A3FAE", "#1D4BCC", "#2F6BFF", "#6E9BFF", "#A9C2FF", "#DCE6FF"] },
-      "lapis-dark": { "role": "primary", "displayName": "Lapis (dark theme)", "canonical": "#5B8CFF" },
+      "brand-orange": { "role": "primary", "displayName": "Vayke orange (the logo)", "canonical": "#FE5014" },
+      "orange-light": { "role": "primary", "displayName": "Orange", "canonical": "#C23F0C", "tonalRamp": ["#4A1503", "#7A2407", "#963210", "#A3340A", "#C23F0C", "#FE5014", "#FF9A70", "#FFE1D2"] },
+      "orange-dark": { "role": "primary", "displayName": "Orange (dark theme)", "canonical": "#FE5014" },
       "aurora-lapis": { "role": "tertiary", "displayName": "Aurora Lapis (orb only)", "canonical": "#3D7BFF" },
       "aurora-cyan": { "role": "tertiary", "displayName": "Aurora Cyan (orb only)", "canonical": "#38D6FF" },
       "aurora-violet": { "role": "tertiary", "displayName": "Aurora Violet (orb only)", "canonical": "#8B6BFF" },
@@ -34,7 +35,7 @@
       { "name": "pane", "value": "0 12px 30px rgba(6,10,22,0.26)", "purpose": "Under every floating pane and window (dark theme strength 0.46). Squircle-shaped, 44px margin reserved." },
       { "name": "say-card", "value": "0 7px 18px rgba(6,10,22,0.26)", "purpose": "Under the overlay say card." },
       { "name": "toggle-bead", "value": "0 1.2px 0 rgba(0,10,40,0.24)", "purpose": "Contact shadow under the toggle's glass bead." },
-      { "name": "focus-ring", "value": "0 0 0 1.6px rgba(47,107,255,0.95), 0 0 0 4px rgba(47,107,255,0.20)", "purpose": "Lapis ring following the control's squircle; keyboard focus only, except text fields." }
+      { "name": "focus-ring", "value": "0 0 0 1.6px rgba(194,63,12,0.95), 0 0 0 4px rgba(194,63,12,0.20)", "purpose": "Orange ring following the control's squircle; keyboard focus only, except text fields." }
     ],
     "motion": [
       { "name": "ease-out", "value": "cubic-bezier(0.16, 1, 0.3, 1)", "purpose": "The one curve. Frame code uses 1 - 2^(-10t)." },
@@ -53,9 +54,9 @@
       "name": "Primary Button",
       "kind": "button",
       "refersTo": "button-primary",
-      "description": "Lapis glass capsule; the one main action on a surface.",
+      "description": "Orange glass capsule; the one main action on a surface.",
       "html": "<button class=\"ds-btn-primary\">Allow</button>",
-      "css": ".ds-btn-primary { height: 34px; padding: 0 18px; border: none; border-radius: 17px; background: linear-gradient(#2A60EB, #1D4BCC); color: #FFFFFF; font: 600 10.5pt 'Segoe UI Variable Text', 'Segoe UI', sans-serif; box-shadow: inset 1px 1px 0 rgba(255,255,255,0.67), inset 0 12px 10px -8px rgba(255,255,255,0.25); transition: filter 200ms cubic-bezier(0.16,1,0.3,1), transform 110ms cubic-bezier(0.16,1,0.3,1); } .ds-btn-primary:hover { filter: brightness(1.06); } .ds-btn-primary:active { filter: brightness(1.09); transform: scale(0.97); } .ds-btn-primary:focus-visible { outline: none; box-shadow: 0 0 0 1.6px rgba(47,107,255,0.95), 0 0 0 4px rgba(47,107,255,0.20); }"
+      "css": ".ds-btn-primary { height: 34px; padding: 0 18px; border: none; border-radius: 17px; background: linear-gradient(#C23F0C, #A3340A); color: #FFFFFF; font: 600 10.5pt 'Segoe UI Variable Text', 'Segoe UI', sans-serif; box-shadow: inset 1px 1px 0 rgba(255,255,255,0.67), inset 0 12px 10px -8px rgba(255,255,255,0.25); transition: filter 200ms cubic-bezier(0.16,1,0.3,1), transform 110ms cubic-bezier(0.16,1,0.3,1); } .ds-btn-primary:hover { filter: brightness(1.06); } .ds-btn-primary:active { filter: brightness(1.09); transform: scale(0.97); } .ds-btn-primary:focus-visible { outline: none; box-shadow: 0 0 0 1.6px rgba(194,63,12,0.95), 0 0 0 4px rgba(194,63,12,0.20); }"
     },
     {
       "name": "Secondary Button",
@@ -63,7 +64,7 @@
       "refersTo": "button-secondary",
       "description": "Glass on glass capsule; brightens on hover and press.",
       "html": "<button class=\"ds-btn-secondary\">Replace</button>",
-      "css": ".ds-btn-secondary { height: 34px; padding: 0 18px; border: 1px solid rgba(20,30,60,0.09); border-radius: 17px; background: rgba(255,255,255,0.28); color: #15171A; font: 400 10.5pt 'Segoe UI Variable Text', 'Segoe UI', sans-serif; box-shadow: inset 1px 1px 0 rgba(255,255,255,0.86); backdrop-filter: blur(26px) saturate(1.45); transition: background 200ms cubic-bezier(0.16,1,0.3,1), transform 110ms cubic-bezier(0.16,1,0.3,1); } .ds-btn-secondary:hover { background: rgba(255,255,255,0.45); } .ds-btn-secondary:active { background: rgba(255,255,255,0.55); transform: scale(0.97); } .ds-btn-secondary:focus-visible { outline: none; box-shadow: 0 0 0 1.6px rgba(47,107,255,0.95), 0 0 0 4px rgba(47,107,255,0.20); }"
+      "css": ".ds-btn-secondary { height: 34px; padding: 0 18px; border: 1px solid rgba(20,30,60,0.09); border-radius: 17px; background: rgba(255,255,255,0.28); color: #15171A; font: 400 10.5pt 'Segoe UI Variable Text', 'Segoe UI', sans-serif; box-shadow: inset 1px 1px 0 rgba(255,255,255,0.86); backdrop-filter: blur(26px) saturate(1.45); transition: background 200ms cubic-bezier(0.16,1,0.3,1), transform 110ms cubic-bezier(0.16,1,0.3,1); } .ds-btn-secondary:hover { background: rgba(255,255,255,0.45); } .ds-btn-secondary:active { background: rgba(255,255,255,0.55); transform: scale(0.97); } .ds-btn-secondary:focus-visible { outline: none; box-shadow: 0 0 0 1.6px rgba(194,63,12,0.95), 0 0 0 4px rgba(194,63,12,0.20); }"
     },
     {
       "name": "Stop Button",
@@ -71,31 +72,31 @@
       "refersTo": "button-stop",
       "description": "Red glass capsule; only for stopping Vayke.",
       "html": "<button class=\"ds-btn-stop\">Stop</button>",
-      "css": ".ds-btn-stop { height: 34px; padding: 0 18px; border: none; border-radius: 17px; background: linear-gradient(#C43030, #A52020); color: #FFFFFF; font: 600 10.5pt 'Segoe UI Variable Text', 'Segoe UI', sans-serif; box-shadow: inset 1px 1px 0 rgba(255,255,255,0.67); transition: filter 200ms cubic-bezier(0.16,1,0.3,1), transform 110ms cubic-bezier(0.16,1,0.3,1); } .ds-btn-stop:hover { filter: brightness(1.06); } .ds-btn-stop:active { transform: scale(0.97); } .ds-btn-stop:focus-visible { outline: none; box-shadow: 0 0 0 1.6px rgba(47,107,255,0.95), 0 0 0 4px rgba(47,107,255,0.20); }"
+      "css": ".ds-btn-stop { height: 34px; padding: 0 18px; border: none; border-radius: 17px; background: linear-gradient(#C43030, #A52020); color: #FFFFFF; font: 600 10.5pt 'Segoe UI Variable Text', 'Segoe UI', sans-serif; box-shadow: inset 1px 1px 0 rgba(255,255,255,0.67); transition: filter 200ms cubic-bezier(0.16,1,0.3,1), transform 110ms cubic-bezier(0.16,1,0.3,1); } .ds-btn-stop:hover { filter: brightness(1.06); } .ds-btn-stop:active { transform: scale(0.97); } .ds-btn-stop:focus-visible { outline: none; box-shadow: 0 0 0 1.6px rgba(194,63,12,0.95), 0 0 0 4px rgba(194,63,12,0.20); }"
     },
     {
       "name": "Text Field",
       "kind": "input",
       "refersTo": "field",
-      "description": "A glass well, 14px squircle, lapis ring on any focus.",
+      "description": "A glass well, 14px squircle, orange ring on any focus.",
       "html": "<input class=\"ds-field\" value=\"Kore\" />",
-      "css": ".ds-field { height: 34px; padding: 0 12px; border: 1px solid rgba(20,30,60,0.09); border-radius: 14px; background: rgba(255,255,255,0.32); color: #15171A; caret-color: #1A44BE; font: 400 10.5pt 'Segoe UI Variable Text', 'Segoe UI', sans-serif; box-shadow: inset 1px 1px 0 rgba(255,255,255,0.86); transition: background 200ms cubic-bezier(0.16,1,0.3,1), box-shadow 200ms cubic-bezier(0.16,1,0.3,1); } .ds-field:hover { background: rgba(255,255,255,0.42); } .ds-field:focus-visible, .ds-field:focus { outline: none; box-shadow: 0 0 0 1.6px rgba(47,107,255,0.95), 0 0 0 4px rgba(47,107,255,0.20); }"
+      "css": ".ds-field { height: 34px; padding: 0 12px; border: 1px solid rgba(20,30,60,0.09); border-radius: 14px; background: rgba(255,255,255,0.32); color: #15171A; caret-color: #963210; font: 400 10.5pt 'Segoe UI Variable Text', 'Segoe UI', sans-serif; box-shadow: inset 1px 1px 0 rgba(255,255,255,0.86); transition: background 200ms cubic-bezier(0.16,1,0.3,1), box-shadow 200ms cubic-bezier(0.16,1,0.3,1); } .ds-field:hover { background: rgba(255,255,255,0.42); } .ds-field:focus-visible, .ds-field:focus { outline: none; box-shadow: 0 0 0 1.6px rgba(194,63,12,0.95), 0 0 0 4px rgba(194,63,12,0.20); }"
     },
     {
       "name": "Toggle",
       "kind": "custom",
       "refersTo": "toggle",
-      "description": "Glass capsule track that fills with lapis; a white glass bead slides in 200ms.",
+      "description": "Glass capsule track that fills with orange; a white glass bead slides in 200ms.",
       "html": "<label class=\"ds-toggle\"><input type=\"checkbox\" checked /><span></span></label>",
-      "css": ".ds-toggle { position: relative; display: inline-block; width: 48px; height: 28px; } .ds-toggle input { opacity: 0; width: 0; height: 0; } .ds-toggle span { position: absolute; inset: 0; border-radius: 14px; background: rgba(255,255,255,0.35); border: 1px solid rgba(20,30,60,0.09); transition: background 200ms cubic-bezier(0.16,1,0.3,1); } .ds-toggle span::after { content: ''; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 11px; background: linear-gradient(#FFFFFF, #ECF0F8); box-shadow: 0 1.2px 0 rgba(0,10,40,0.24); transition: transform 200ms cubic-bezier(0.16,1,0.3,1); } .ds-toggle input:checked + span { background: linear-gradient(#2A60EB, #1D4BCC); } .ds-toggle input:checked + span::after { transform: translateX(20px); } .ds-toggle input:focus-visible + span { box-shadow: 0 0 0 1.6px rgba(47,107,255,0.95), 0 0 0 4px rgba(47,107,255,0.20); }"
+      "css": ".ds-toggle { position: relative; display: inline-block; width: 48px; height: 28px; } .ds-toggle input { opacity: 0; width: 0; height: 0; } .ds-toggle span { position: absolute; inset: 0; border-radius: 14px; background: rgba(255,255,255,0.35); border: 1px solid rgba(20,30,60,0.09); transition: background 200ms cubic-bezier(0.16,1,0.3,1); } .ds-toggle span::after { content: ''; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 11px; background: linear-gradient(#FFFFFF, #ECF0F8); box-shadow: 0 1.2px 0 rgba(0,10,40,0.24); transition: transform 200ms cubic-bezier(0.16,1,0.3,1); } .ds-toggle input:checked + span { background: linear-gradient(#C23F0C, #A3340A); } .ds-toggle input:checked + span::after { transform: translateX(20px); } .ds-toggle input:focus-visible + span { box-shadow: 0 0 0 1.6px rgba(194,63,12,0.95), 0 0 0 4px rgba(194,63,12,0.20); }"
     },
     {
       "name": "Nav Rail",
       "kind": "nav",
       "refersTo": "nav-row",
-      "description": "A glass well of 42px rows; the current row is a raised glass capsule with a lapis tick.",
+      "description": "A glass well of 42px rows; the current row is a raised glass capsule with an orange tick.",
       "html": "<nav class=\"ds-nav\"><a>Conversation</a><a>Models</a><a class=\"ds-on\">General</a><a>About</a></nav>",
-      "css": ".ds-nav { display: flex; flex-direction: column; padding: 4px; width: 200px; border-radius: 20px; background: rgba(255,255,255,0.20); border: 1px solid rgba(20,30,60,0.09); } .ds-nav a { position: relative; height: 42px; line-height: 42px; padding-left: 26px; border-radius: 21px; color: #4B5059; font: 400 10.5pt 'Segoe UI Variable Text', 'Segoe UI', sans-serif; transition: background 200ms cubic-bezier(0.16,1,0.3,1), color 200ms; } .ds-nav a:hover { color: #15171A; background: rgba(255,255,255,0.25); } .ds-nav a.ds-on { color: #15171A; font-weight: 600; background: rgba(255,255,255,0.6); box-shadow: inset 1px 1px 0 rgba(255,255,255,0.9); } .ds-nav a.ds-on::before { content: ''; position: absolute; left: 10px; top: 13px; width: 4px; height: 16px; border-radius: 2px; background: linear-gradient(#2A60EB, #1D4BCC); }"
+      "css": ".ds-nav { display: flex; flex-direction: column; padding: 4px; width: 200px; border-radius: 20px; background: rgba(255,255,255,0.20); border: 1px solid rgba(20,30,60,0.09); } .ds-nav a { position: relative; height: 42px; line-height: 42px; padding-left: 26px; border-radius: 21px; color: #4B5059; font: 400 10.5pt 'Segoe UI Variable Text', 'Segoe UI', sans-serif; transition: background 200ms cubic-bezier(0.16,1,0.3,1), color 200ms; } .ds-nav a:hover { color: #15171A; background: rgba(255,255,255,0.25); } .ds-nav a.ds-on { color: #15171A; font-weight: 600; background: rgba(255,255,255,0.6); box-shadow: inset 1px 1px 0 rgba(255,255,255,0.9); } .ds-nav a.ds-on::before { content: ''; position: absolute; left: 10px; top: 13px; width: 4px; height: 16px; border-radius: 2px; background: linear-gradient(#C23F0C, #A3340A); }"
     },
     {
       "name": "Glass Card",
@@ -116,17 +117,17 @@
   ],
   "narrative": {
     "northStar": "A drop of living glass resting on your desktop",
-    "overview": "Vayke is not a window. Its face is a 56 px glass orb that rests at the bottom centre of the work area, 28 px above the taskbar on whichever display the user is on. Each surface around it (captions, the Ask panel, menus, tooltips, settings, history, setup) is made from one material: the desktop behind it is captured, blurred, made more vivid and bent at a thick lens rim. Light falls on it from the top left, with a soft caustic at the bottom. The opaque chat box and the settings dialog are deliberately not the face of the product. The user's work owns the screen, and Vayke sits on top of it.\n\nColour stays quiet everywhere except one place. The panes are neutral: milk-white glass in light mode, ink glass in dark, following the Windows setting. Lapis blue is the only accent and marks the one main action, the focus ring, the caret, the current row and checked states. The aurora (lapis, cyan, violet, plus mint and orchid in some states) lives only inside the orb. The orb is also the only thing that moves without being asked. All other motion answers something the user did or something that changed.\n\nText sits directly on the glass. The glass adds its own tint until body text holds 4.5:1 over whatever is behind it, so readability is a property of the material and not of the backdrop.",
+    "overview": "Vayke is not a window. Its face is a 56 px glass orb that rests at the bottom centre of the work area, 28 px above the taskbar on whichever display the user is on. Each surface around it (captions, the Ask panel, menus, tooltips, settings, history, setup) is made from one material: the desktop behind it is captured, blurred, made more vivid and bent at a thick lens rim. Light falls on it from the top left, with a soft caustic at the bottom. The opaque chat box and the settings dialog are deliberately not the face of the product. The user's work owns the screen, and Vayke sits on top of it.\n\nColour stays quiet everywhere except one place. The panes are neutral: milk-white glass in light mode, ink glass in dark, following the Windows setting. Vayke orange, the orange of the logo, is the only accent and marks the one main action, the focus ring, the caret, the current row and checked states. The aurora (lapis, cyan, violet, plus mint and orchid in some states) lives only inside the orb. The orb is also the only thing that moves without being asked. All other motion answers something the user did or something that changed.\n\nText sits directly on the glass. The glass adds its own tint until body text holds 4.5:1 over whatever is behind it, so readability is a property of the material and not of the backdrop.",
     "keyCharacteristics": [
       "One material, three thicknesses (thin, regular, thick). It is live when the screen can be captured and frosted when it cannot. Both versions have the same shape and the same light.",
       "Continuous-curvature squircles and capsules. There are no plain-arc corners and no square corners.",
-      "One accent (lapis). The aurora belongs to the orb alone.",
+      "One accent (the logo's orange). The aurora belongs to the orb alone.",
       "Glass-safe \"ink\" colours for all text and line icons. Opaque-surface palette colours are never used as text on glass.",
       "One easing curve (exponential ease-out), four meaningful durations, and the Windows \"Show animations\" setting is respected.",
       "The orb's states differ by size, shape and motion, not by colour alone. Paused, error and done also carry a painted sign."
     ],
     "rules": [
-      { "name": "The One Lapis Rule", "body": "Lapis is the only accent. Per surface it marks the single main action, plus focus, selection and the current choice. A second accent hue does not exist.", "section": "colors" },
+      { "name": "The One Orange Rule", "body": "The logo's orange is the only accent. Per surface it marks the single main action, plus focus, selection and the current choice. A second accent hue does not exist.", "section": "colors" },
       { "name": "The Aurora Stays Home Rule", "body": "Blue, cyan, violet, mint and orchid move only inside the orb and in the ink the orb draws on screen. No pane, button, background or gradient borrows them.", "section": "colors" },
       { "name": "The Ink Rule", "body": "Text and line icons on glass use ink() tones, never the palette's text_muted, accent or status hexes. Those palette colours were tuned for opaque surfaces and drop to about 3.3:1 on thin glass.", "section": "colors" },
       { "name": "The One Step Rule", "body": "Only two weights are used, 400 and 600, with 500 reserved for text floating over the desktop (overlay captions and labels). Emphasis comes from weight or size and never from colour, case or tracking.", "section": "typography" },
@@ -146,7 +147,7 @@
     "donts": [
       "Don't put the aurora colours, or any gradient of them, outside the orb and its on-screen ink.",
       "Don't use theme.LIGHT/DARK.text_muted, accent or status hexes as text on glass. They fall to about 3.3:1.",
-      "Don't add a second accent hue, or use lapis for anything other than the main action, focus, selection and current state.",
+      "Don't add a second accent hue, or use the orange for anything other than the main action, focus, selection and current state.",
       "Don't draw opaque cards or windows. The opaque theme.stylesheet() with its 6/10/14 px radii is a leftover from before the glass, not a pattern.",
       "Don't make anything other than the orb move on its own, and don't add decorative loops.",
       "Don't use plain-arc rounded rectangles for surfaces whose rim highlight follows the outline."

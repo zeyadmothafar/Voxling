@@ -1078,6 +1078,59 @@ def test_every_setting_is_reachable_from_the_window():
         assert f'"{f.name}"' in source or f".{f.name}" in source, f"{f.name} has no control in Settings"
 
 
+def test_the_decision_model_group_on_the_advanced_page(app, ctx, keep, monkeypatch):
+    import vayke.brain.decide as decide
+
+    win = SettingsWindow(ctx)
+    keep(win)
+    s = ctx.settings
+    saved = Spy(ctx.bridge.settingsSaved)
+    labels = [win.decider.itemText(i) for i in range(win.decider.count())]
+    assert labels == ["Automatic (Google, with your Gemini key)", "Google Decisions API",
+                      "OpenAI Decisions API (your OpenAI key)", "Cloudflare Workers AI: Clef", "OpenRouter",
+                      "Clef on this PC (Ollama)", "The chat model (slower)"]
+    assert win.decider.data() == "auto" and win.decider_model.placeholderText() == "gemini-decision-2"
+    assert win.cloudflare_account_row.isHidden() and win.cloudflare_token_row.isHidden()
+
+    win.decider.setCurrentIndex(win.decider.findData("cloudflare"))
+    assert s.decider == "cloudflare" and len(saved) == 1
+    assert is_shown(win.cloudflare_account_row) and is_shown(win.cloudflare_token_row)
+    assert win.decider_model.placeholderText() == "clef-flash"
+    assert "account ID" in win.decider_row.description_label.text()
+    win.cloudflare_account_id.setText("0123456789abcdef0123456789abcdef")
+    win.cloudflare_account_id.editingFinished.emit()
+    assert s.cloudflare_account_id == "0123456789abcdef0123456789abcdef"
+    win.decider_model.setText("clef")
+    win.decider_model.editingFinished.emit()
+    assert s.decider_model == "clef"
+    win.cloudflare_token.edit.setText("cf-token-typed")
+    assert win.cloudflare_token.save_typed() and ctx.secrets.get("cloudflare") == "cf-token-typed"
+    assert win.cloudflare_token.test.isHidden(), "one Test button for the whole decision model"
+
+    win.decider.setCurrentIndex(win.decider.findData("generative"))
+    assert s.decider == "generative" and s.decider_model == "", "a model name belongs to one service"
+    assert win.decider_model_row.isHidden() and win.cloudflare_account_row.isHidden()
+
+    asked = []
+
+    async def fake_test(settings, secrets):
+        asked.append(settings.decider)
+        return (True, 812.4, "fake:model") if len(asked) == 1 else (False, 0.0, "Cloudflare needs your account ID.")
+
+    monkeypatch.setattr(decide, "run_test", fake_test)
+    for want, words in (("ok", "812 ms"), ("error", "account ID")):
+        win.decider_test.click()
+        deadline = time.monotonic() + 5
+        while win.decider_result.state not in ("ok", "error") and time.monotonic() < deadline:
+            app.processEvents()
+            time.sleep(0.01)
+        assert win.decider_result.state == want and words in win.decider_result.text.text()
+        assert win.decider_test.isEnabled()
+        win.decider_result.set("busy", "")
+    assert asked == ["generative", "generative"]
+    assert "cf-token-typed" not in json.dumps(asdict(s))
+
+
 def test_settings_opens_the_named_page(app, ctx, keep):
     win = SettingsWindow(ctx)
     keep(win)
@@ -1483,10 +1536,11 @@ def test_tray_menu_state_and_windows(app, ctx, keep):
     tray.start()
     assert tray.onboarding is None, "an onboarded user is not interrupted"
     titles = [a.text() for a in tray.menu.actions() if not a.isSeparator()]
-    assert titles == ["Start talking", "Ask Vayke…", "Finish setting up…", "How Vayke works: In the background",
-                      "Stop", "History", "Settings", "Quit Vayke"]
+    assert titles == ["Start talking", "Mute microphone", "Ask Vayke…", "Finish setting up…",
+                      "How Vayke works: In the background", "Stop", "History", "Settings", "Quit Vayke"]
     assert isinstance(tray.menu, SG.GlassMenu) and isinstance(tray.mode_menu, SG.GlassMenu)
     assert not tray.setup_action.isVisible()
+    assert not tray.mute_action.isVisible(), "muting is offered only during a conversation"
     assert [a.text() for a in tray.mode_menu.actions()] == ["Practice", "In the background", "Use my mouse",
                                                             "Show me how"]
     assert [a.isChecked() for a in tray.mode_menu.actions()] == [False, True, False, False]
@@ -2273,7 +2327,7 @@ def test_modes_have_plain_names_everywhere_a_user_reads(app, ctx, keep):
     assert W.MODE_LABELS == {"dry-run": "Practice", "background": "In the background", "drive": "Use my mouse",
                              "guide": "Show me how"}
     assert W.MODE_ORDER == ("dry-run", "background", "drive", "guide"), "the stored values do not change"
-    jargon = re.compile(r"\bDrive\b|\bDry[- ]?run\b|\bdry run\b|\bBackground\b|Answered by|Models\b")
+    jargon = re.compile(r"\bDrive\b|\bDry[- ]?run\b|\bdry run\b|\bBackground\b(?! noise)|Answered by|Models\b")  # "Background noise" is sound, not the mode
     for name in OWNED_UI:
         for text in _user_strings(name):
             assert not jargon.search(text), f"{name}: {text!r}"
@@ -2452,3 +2506,155 @@ def test_quitting_is_never_cancelled_by_an_open_window(app, ctx, keep):
         assert win.close() is True and not win.isVisible(), "while quitting it closes at once"
     finally:
         SG._quitting = False
+
+
+# --------------------------------------------------------------------------- the accent: the logo's orange
+
+
+def test_the_accent_is_the_logo_orange_and_holds_its_contrast():
+    def hue(c: QColor) -> float:
+        return c.hsvHueF() * 360.0
+
+    brand = QColor(theme.BRAND)
+    assert 10.0 <= hue(brand) <= 22.0 and brand.red() == 254, "the orange of docs/assets/vayke-logo.png"
+    white, black = QColor("#FFFFFF"), QColor(theme.DARK.accent_text)
+    worst_light = QColor.fromRgbF(glass.TARGET_LUMA_LIGHT, glass.TARGET_LUMA_LIGHT, glass.TARGET_LUMA_LIGHT)
+    worst_dark = QColor.fromRgbF(glass.TARGET_LUMA_DARK, glass.TARGET_LUMA_DARK, glass.TARGET_LUMA_DARK)
+    for p in (theme.LIGHT, theme.DARK):
+        for c in (QColor(p.accent), QColor(p.accent_hover), *SG.accent_fill(p), SG.ink("accent", p)):
+            assert 8.0 <= hue(c) <= 24.0 and c.red() > c.green() > c.blue(), (p.name, c.name(), "orange, not lapis")
+    # white words on the light fill, at every point of the gradient and under the resting sheen
+    top, bottom = SG.accent_fill(theme.LIGHT)
+    for t in [i / 10 for i in range(11)]:
+        mixed = QColor.fromRgbF(top.redF() * (1 - t) + bottom.redF() * t, top.greenF() * (1 - t) + bottom.greenF() * t,
+                                top.blueF() * (1 - t) + bottom.blueF() * t)
+        assert _contrast(mixed, white) >= 4.5, t
+        if t >= 0.28:  # where the words start, the sheen (64 white at the top, gone half way) still lies over it
+            a = 64 / 255 * max(0.0, 1 - t / 0.5)
+            lit = QColor.fromRgbF(mixed.redF() * (1 - a) + a, mixed.greenF() * (1 - a) + a, mixed.blueF() * (1 - a) + a)
+            assert _contrast(lit, white) >= 4.5, ("sheen", t)
+    assert _contrast(QColor(theme.LIGHT.accent), white) >= 4.5, "stylesheet primary"
+    top, bottom = SG.accent_fill(theme.DARK)
+    assert _contrast(top, black) >= 4.5 and _contrast(bottom, black) >= 4.5
+    assert _contrast(QColor(theme.DARK.accent), black) >= 4.5
+    # accent words on glass, and the focus ring (a 3:1 boundary) on the worst glass of each theme
+    assert _contrast(SG.ink("accent", theme.LIGHT), worst_light) >= 4.5
+    assert _contrast(SG.ink("accent", theme.DARK), worst_dark) >= 4.5
+    assert _contrast(QColor(theme.LIGHT.accent), worst_light) >= 3.0
+    assert _contrast(QColor(theme.DARK.accent), worst_dark) >= 3.0
+
+
+def test_the_pill_and_the_ink_use_the_orange():
+    from vayke.ui import overlay_paint as OP
+    from vayke.ui import overlay_pill as PILL
+
+    white = QColor("#FFFFFF")
+    for state, hex_color in PILL.ALLOW_FILL.items():
+        base = QColor(hex_color)
+        top = base.lighter(112)  # glass.paint_inner's fill runs from this to the base
+        assert _contrast(base, white) >= 4.5 and _contrast(top, white) >= 4.5, state
+    assert OP.INK.name().upper() == theme.BRAND
+    # a stroke reads on a white page and on a dark app; its pale core and dark under-stroke hold it over orange
+    assert _contrast(OP.INK, white) >= 3.0 and _contrast(OP.INK, QColor("#1F1F1F")) >= 3.0
+    assert _contrast(OP.INK_CORE, OP.INK) >= 2.0
+    # the orb keeps its aurora: the resting and listening orb are not orange, so amber still means "wait"
+    for state in ("off", "listening", "hearing", "thinking", "speaking", "acting"):
+        c0 = QColor(theme.ORB_COLORS[state][0])
+        assert c0.blue() > c0.red(), state
+
+
+def test_window_mark_is_the_orange_v(app, keep):
+    mark = W.Mark(24)
+    keep(mark)
+    img = W.render(mark, 1.0).toImage()
+    assert img.pixelColor(0, 0).alpha() == 0
+    oranges = [img.pixelColor(x, y) for x in range(24) for y in range(24) if img.pixelColor(x, y).alpha() > 200]
+    assert oranges and all(c.red() > c.blue() + 100 for c in oranges), "the mark is the logo's orange"
+    assert W.mark_pixmap(24, 1.25).width() == 30
+
+
+# --------------------------------------------------------------------------- muting the microphone
+
+
+def test_conversation_settings_bind_the_mute_button_and_noise_filter(app, ctx, keep):
+    win = SettingsWindow(ctx)
+    keep(win)
+    s = ctx.settings
+    saved = Spy(ctx.bridge.settingsSaved)
+    assert win.live_mute_button.isChecked() and s.live_mute_button
+    assert win.mute_button_row.title_label.text() == "Mute button beside the orb"
+    assert win.live_noise_filter.value() == "standard"
+    assert win.noise_row.title_label.text() == "Background noise"
+    win.live_mute_button.click()
+    assert s.live_mute_button is False and len(saved) == 1
+    win.live_noise_filter.set_value("strong", emit=True)
+    assert s.live_noise_filter == "strong" and len(saved) == 2
+    assert "speak a little louder or closer to the microphone" in win.noise_row.description_label.text()
+    win.live_noise_filter.set_value("standard", emit=True)
+    assert s.live_noise_filter == "standard" and win.noise_row.description_label.text().endswith(".")
+    s.live_mute_button, s.live_noise_filter = True, "strong"
+    before = len(saved)
+    ctx.bridge.settingsChanged.emit()
+    assert len(saved) == before, "re-reading does not save"
+    assert win.live_mute_button.isChecked() and win.live_noise_filter.value() == "strong"
+    assert win.live_noise_filter._options == [("standard", "Standard"), ("strong", "Strong filter")]
+
+
+def test_tray_offers_mute_only_during_a_conversation(app, ctx, keep):
+    tray = Tray(ctx)
+    tray.start()
+    keep(tray.panel)
+    asked = Spy(ctx.bridge.muteToggleRequested)
+    assert not tray.mute_action.isVisible()
+    ctx.bridge.liveState.emit("listening", "")
+    assert tray.mute_action.isVisible() and tray.mute_action.text() == "Mute microphone"
+    tray.mute_action.trigger()
+    assert len(asked) == 1 and tray.mute_action.text() == "Mute microphone", "the words wait for liveMuted"
+    ctx.bridge.liveMuted.emit(True)
+    assert tray.muted() and tray.mute_action.text() == "Unmute microphone"
+    ctx.bridge.liveMuted.emit(False)
+    assert tray.mute_action.text() == "Mute microphone"
+    ctx.bridge.liveMuted.emit(True)
+    ctx.bridge.liveState.emit("off", "")
+    assert not tray.mute_action.isVisible() and not tray.muted(), "the end of the conversation clears it"
+    assert tray.mute_action.text() == "Mute microphone"
+
+
+def test_panel_mute_button_during_a_conversation(app, ctx, keep):
+    motion.set_preference("off")
+    panel = Panel(ctx)
+    keep(panel)
+    asked = Spy(ctx.bridge.muteToggleRequested)
+    assert panel.mute_row.isHidden(), "no conversation, nothing to mute"
+    ctx.bridge.liveState.emit("listening", "")
+    assert is_shown(panel.mute_row) and panel.mute_button.text() == "Mute microphone"
+    off = W.render(panel.mute_button, 1.0).toImage()
+    panel.mute_button.click()
+    assert len(asked) == 1
+    ctx.bridge.liveMuted.emit(True)
+    assert panel.is_muted() and panel.mute_button.text() == "Unmute microphone"
+    assert panel.mute_button.accessibleName() == "Unmute microphone"
+    assert panel.live.orb.muted, "the orb in the live button shows it too"
+    assert W.render(panel.mute_button, 1.0).toImage() != off
+    for name in ("light", "dark"):
+        ctx.settings.theme = name
+        ctx.bridge.settingsChanged.emit()
+        assert not W.render(panel.mute_button, 1.25).toImage().isNull()
+    ctx.bridge.liveState.emit("off", "")
+    assert panel.mute_row.isHidden() and not panel.is_muted() and not panel.live.orb.muted
+    assert panel.mute_button.text() == "Mute microphone"
+    ctx.bridge.liveMuted.emit(True)
+    assert not panel.is_muted(), "no conversation: nothing is muted"
+
+
+def test_mute_button_mirrors_right_to_left(app, keep):
+    from vayke.ui import i18n
+
+    b = L.MuteButton()
+    keep(b)
+    b.resize(b.sizeHint())
+    ltr = W.render(b, 1.0).toImage()
+    b.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+    rtl = W.render(b, 1.0).toImage()
+    assert ltr != rtl, "right to left the microphone leads on the right"
+    assert i18n.mirror_rect(QRect(0, 0, 10, 10), 100, True).x() == 90

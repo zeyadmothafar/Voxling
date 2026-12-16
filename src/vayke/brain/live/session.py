@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import array
 import asyncio
+import collections
 import logging
 import math
 import threading
@@ -59,6 +60,7 @@ class LiveDeps:
     brain: Any  # vayke.brain.loop.Brain, for delegated jobs
     make_provider: Callable[[str], Provider]  # for check/find, same factory BrainDeps uses
     fast_spec: Callable[[str], str]
+    decider: Callable[[], Any] | None = None  # the decision model for check and the resolver, or None
     echo: Any = None  # EchoGuard-like or None
     detector: Any = None  # SpeechDetector-like or None
     # For tests: the clock the pacing and the cost guard read, the sleep used while settling,
@@ -94,6 +96,8 @@ class LiveSession:
     """The live conversation. Create one per conversation; ``start`` then ``stop``."""
 
     def __init__(self, deps: LiveDeps) -> None:
+        self._muted = False
+        self._preroll: collections.deque[bytes] = collections.deque(maxlen=8)  # about 320 ms of lead-in
         self.deps = deps
         self.d = deps
         self.clock = deps.clock
@@ -341,6 +345,40 @@ class LiveSession:
         self._mic_level_cb = True
         self._mic_level = max(0.0, min(1.0, float(level)))
 
+    # ------------------------------------------------------------------ muting
+
+    @property
+    def muted(self) -> bool:
+        return getattr(self, "_muted", False)
+
+    def set_muted(self, muted: bool) -> None:
+        """Mute or unmute the microphone (brain loop). Muted, silence goes out so the
+        conversation stays open; nothing the microphone hears reaches the service."""
+        muted = bool(muted)
+        if muted == self.muted:
+            return
+        self._muted = muted
+        self._preroll.clear()
+        if muted:
+            self._mic_level = 0.0
+            if self.d.detector is not None:
+                try:
+                    reset = getattr(self.d.detector, "reset", None)
+                    if reset is not None:
+                        reset()
+                except Exception:
+                    log.debug("detector reset failed", exc_info=True)
+            if self._running:
+                self._spawn(self._send_audio_end())
+            self._awaiting = True
+            self._update_state()
+
+    async def _send_audio_end(self) -> None:
+        try:
+            await self.d.backend.send_audio_end()
+        except Exception:
+            log.debug("audio end failed", exc_info=True)
+
     def _queue_audio(self, pcm: bytes) -> None:
         q = self._audio_q
         if q is None or not self._running:
@@ -359,6 +397,15 @@ class LiveSession:
         while True:
             pcm = await q.get()
             if not self._running:
+                continue
+            if self.muted:
+                self._mic_level = 0.0
+                try:
+                    await d.backend.send_audio(bytes(len(pcm)))  # silence keeps the conversation open
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    log.warning("sending audio failed", exc_info=True)
                 continue
             out = pcm
             if d.echo is not None:
@@ -383,6 +430,22 @@ class LiveSession:
                     self._last_activity = self.clock()
                 if change:
                     self._update_state()
+            if getattr(d.settings, "live_noise_filter", "standard") == "strong" and d.detector is not None:
+                # Strong filter: only what the local detector takes for speech goes out, with a
+                # short lead-in so the first syllable is kept; the rest goes out as silence.
+                speaking = bool(getattr(d.detector, "speaking", False))
+                if not speaking:
+                    self._preroll.append(out)
+                    out = bytes(len(out))
+                elif self._preroll:
+                    lead = b"".join(self._preroll)
+                    self._preroll.clear()
+                    try:
+                        await d.backend.send_audio(lead)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:
+                        log.warning("sending audio failed", exc_info=True)
             try:
                 await d.backend.send_audio(out)
             except asyncio.CancelledError:

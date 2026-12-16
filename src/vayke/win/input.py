@@ -3,6 +3,11 @@
 Every injected event carries ``OUR_TAG`` in ``dwExtraInfo`` so the low-level
 hooks (``vayke.win.hooks``) can tell Vayke's input from the user's.
 
+A ``paste`` event puts its text on the clipboard (kept out of the clipboard
+history), presses Ctrl+V, and a little later puts the previous clipboard text
+back, unless something else was copied meanwhile. When the clipboard cannot be
+opened, the text is typed instead.
+
 Manual smoke test (moves the pointer and taps Shift; never run by pytest):
 ``python -m vayke.win.input --selftest``
 """
@@ -50,6 +55,15 @@ MAX_NOTCHES = 100  # per scroll event; more than this is a mistake, not a scroll
 
 VK_RETURN = 0x0D
 VK_TAB = 0x09
+
+CF_UNICODETEXT = 13
+GMEM_MOVEABLE = 0x0002
+HWND_MESSAGE = -3
+PASTE_RESTORE_S = 2.5  # the app has this long to read the pasted text before the old text comes back
+CLIPBOARD_TRIES = 25  # another app may hold the clipboard for a moment: try this many times, 10 ms apart
+# Registered formats that keep pasted text out of Win+V history and the cloud clipboard.
+_PRIVATE_FORMATS = ("ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory",
+                    "CanUploadToCloudClipboard")
 
 _SM_XVIRTUALSCREEN, _SM_YVIRTUALSCREEN, _SM_CXVIRTUALSCREEN, _SM_CYVIRTUALSCREEN = 76, 77, 78, 79
 
@@ -157,6 +171,133 @@ def _api():
         u.GetCursorPos.restype = wintypes.BOOL
         _user32 = u
     return _user32
+
+
+_clip_api = None
+
+
+def _clip():
+    """(user32, kernel32) with the clipboard prototypes set. Windows only."""
+    global _clip_api
+    if sys.platform != "win32":
+        raise InputBlocked("The clipboard needs Windows.")
+    if _clip_api is None:
+        u = ctypes.WinDLL("user32", use_last_error=True)
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        for name, res, args in (
+            ("OpenClipboard", wintypes.BOOL, [wintypes.HWND]),
+            ("CloseClipboard", wintypes.BOOL, []),
+            ("EmptyClipboard", wintypes.BOOL, []),
+            ("GetClipboardData", ctypes.c_void_p, [wintypes.UINT]),
+            ("SetClipboardData", ctypes.c_void_p, [wintypes.UINT, ctypes.c_void_p]),
+            ("IsClipboardFormatAvailable", wintypes.BOOL, [wintypes.UINT]),
+            ("CountClipboardFormats", ctypes.c_int, []),
+            ("GetClipboardSequenceNumber", wintypes.DWORD, []),
+            ("RegisterClipboardFormatW", wintypes.UINT, [wintypes.LPCWSTR]),
+            ("CreateWindowExW", wintypes.HWND, [wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+                                                 ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                                 wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID]),
+            ("DestroyWindow", wintypes.BOOL, [wintypes.HWND]),
+        ):
+            f = getattr(u, name)
+            f.restype, f.argtypes = res, args
+        for name, res, args in (
+            ("GlobalAlloc", ctypes.c_void_p, [wintypes.UINT, ctypes.c_size_t]),
+            ("GlobalLock", ctypes.c_void_p, [ctypes.c_void_p]),
+            ("GlobalUnlock", wintypes.BOOL, [ctypes.c_void_p]),
+            ("GlobalFree", ctypes.c_void_p, [ctypes.c_void_p]),
+            ("GlobalSize", ctypes.c_size_t, [ctypes.c_void_p]),
+        ):
+            f = getattr(k, name)
+            f.restype, f.argtypes = res, args
+        _clip_api = (u, k)
+    return _clip_api
+
+
+def _open_clipboard(hwnd: int | None) -> bool:
+    u, _k = _clip()
+    for i in range(CLIPBOARD_TRIES):
+        if u.OpenClipboard(hwnd):
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def _clipboard_seq() -> int:
+    """Windows bumps this number whenever the clipboard changes."""
+    return int(_clip()[0].GetClipboardSequenceNumber())
+
+
+def _clipboard_get_text() -> tuple[str, str] | None:
+    """What is on the clipboard: ("text", text), ("empty", "") or ("other", ""). None when it is busy."""
+    u, k = _clip()
+    if not _open_clipboard(None):
+        return None
+    try:
+        if not u.IsClipboardFormatAvailable(CF_UNICODETEXT):
+            return ("empty", "") if u.CountClipboardFormats() == 0 else ("other", "")
+        handle = u.GetClipboardData(CF_UNICODETEXT)
+        if not handle:
+            return ("other", "")
+        ptr = k.GlobalLock(handle)
+        if not ptr:
+            return ("other", "")
+        try:
+            size = int(k.GlobalSize(handle)) // 2
+            return ("text", ctypes.wstring_at(ptr, size).split("\0", 1)[0])
+        finally:
+            k.GlobalUnlock(handle)
+    finally:
+        u.CloseClipboard()
+
+
+def _global_bytes(data: bytes) -> int | None:
+    _u, k = _clip()
+    handle = k.GlobalAlloc(GMEM_MOVEABLE, max(1, len(data)))
+    if not handle:
+        return None
+    ptr = k.GlobalLock(handle)
+    if not ptr:
+        k.GlobalFree(handle)
+        return None
+    ctypes.memmove(ptr, data, len(data))
+    k.GlobalUnlock(handle)
+    return handle
+
+
+def _clipboard_set_text(text: str | None) -> int | None:
+    """Put ``text`` on the clipboard (None: leave it empty), out of the clipboard history.
+
+    Returns the new sequence number, or None when the clipboard could not be had.
+    """
+    u, k = _clip()
+    # A clipboard opened without a window loses its owner on EmptyClipboard, and SetClipboardData
+    # then fails: own it with a message-only window that is never shown, destroyed right after.
+    owner = u.CreateWindowExW(0, "STATIC", None, 0, 0, 0, 0, 0, HWND_MESSAGE, None, None, None)
+    try:
+        if not _open_clipboard(owner):
+            return None
+        try:
+            if not u.EmptyClipboard():
+                return None
+            if text is not None:
+                handle = _global_bytes(text.encode("utf-16-le") + b"\0\0")
+                if handle is None:
+                    return None
+                if not u.SetClipboardData(CF_UNICODETEXT, handle):
+                    k.GlobalFree(handle)
+                    return None
+                for name in _PRIVATE_FORMATS:
+                    fmt_id = u.RegisterClipboardFormatW(name)
+                    flag = _global_bytes(b"\0\0\0\0")
+                    if fmt_id and flag is not None and not u.SetClipboardData(fmt_id, flag):
+                        k.GlobalFree(flag)
+        finally:
+            u.CloseClipboard()
+        return _clipboard_seq()
+    finally:
+        if owner:
+            u.DestroyWindow(owner)
 
 
 def _send_input(inputs: Sequence[INPUT]) -> int:
@@ -321,9 +462,17 @@ class SendInputBackend:
 
     name = "sendinput"
 
-    def __init__(self, *, text_chunk: int = 16, text_pause_s: float = 0.006) -> None:
-        self.text_chunk = max(1, int(text_chunk))  # characters per SendInput call
+    def __init__(self, *, text_chunk: int = 32, text_pause_s: float = 0.006,
+                 paste_restore_s: float = PASTE_RESTORE_S) -> None:
+        # Keys per SendInput call (a character, a Tab or an Enter each count once). A pause after each
+        # call lets the app drain its queue: a window's message queue holds at most 10000 messages.
+        self.text_chunk = max(1, int(text_chunk))
         self.text_pause_s = max(0.0, float(text_pause_s))  # pause after each chunk
+        self.paste_restore_s = max(0.0, float(paste_restore_s))
+        self._clip_lock = threading.Lock()
+        self._clip_timer: threading.Timer | None = None  # puts the user's clipboard back
+        self._clip_saved: tuple[str, str] | None = None  # what was on the clipboard before Vayke pasted
+        self._clip_seq = 0  # the clipboard's sequence number right after Vayke set it
         #: Screen px of the last pointer position Vayke set, or None.
         self.last_injected_pos: tuple[int, int] | None = None
         self._lock = threading.RLock()
@@ -343,6 +492,8 @@ class SendInputBackend:
                 self._sleep(ev.ms / 1000.0, gen)
             elif ev.kind == "text":
                 self._type_text(ev.text, gen)
+            elif ev.kind == "paste":
+                self._paste(ev.text, gen)
             else:
                 inputs = self.translate(ev)
                 with self._lock:
@@ -443,39 +594,111 @@ class SendInputBackend:
             time.sleep(min(left, 0.02))
 
     def _type_text(self, text: str, gen: int) -> None:
-        """Type text as Unicode packets; newlines become Enter and tabs become Tab."""
+        """Type text as Unicode packets; newlines become Enter and tabs become Tab.
+
+        Enter and Tab travel in the same SendInput call as the characters around them (order is kept
+        within one call), so a tab-separated block goes in a few calls instead of two per cell.
+        """
         text = text.replace("\r\n", "\n").replace("\r", "\n")
-        chunk: list[str] = []
+        inputs: list[INPUT] = []
+        keys = 0
+        real: dict[str, int] = {}
 
         def flush() -> bool:
-            if chunk:
-                inputs = unicode_inputs("".join(chunk))
-                chunk.clear()
+            nonlocal keys
+            if inputs:
+                batch = list(inputs)
+                inputs.clear()
+                keys = 0
                 with self._lock:
                     if self._generation != gen:
                         return False
-                    self._dispatch(inputs)
+                    self._dispatch(batch)
                 if self.text_pause_s:
                     time.sleep(self.text_pause_s)
             return self._generation == gen
 
         for ch in text:
             if ch in "\n\t":
-                if not flush():
-                    return
                 vk = VK_RETURN if ch == "\n" else VK_TAB
-                scan = _scan_code(vk)
+                if ch not in real:
+                    real[ch] = _scan_code(vk)
+                scan = real[ch]
+                inputs += [key_input(vk=vk, scan=scan), key_input(vk=vk, scan=scan, flags=KEYEVENTF_KEYUP)]
+            else:
+                inputs += unicode_inputs(ch)
+            keys += 1
+            if keys >= self.text_chunk and not flush():
+                return
+        flush()
+
+    def _paste(self, text: str, gen: int) -> None:
+        """Clipboard + Ctrl+V; the previous clipboard text comes back after ``paste_restore_s``."""
+        if not text or self._generation != gen:
+            return
+        body = text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n")  # what Windows text uses
+        try:
+            with self._clip_lock:
+                pending, self._clip_timer = self._clip_timer, None
+                if pending is not None:
+                    pending.cancel()
+                    saved = self._clip_saved  # an earlier paste's restore had not run: that is still the user's
+                else:
+                    saved = _clipboard_get_text()
+                seq = _clipboard_set_text(body) if saved is not None else None
+                if seq is None:
+                    if pending is not None:
+                        self._arm_restore(saved, self._clip_seq)
+                    raise OSError("clipboard busy")
+                self._clip_saved, self._clip_seq = saved, seq
+        except (OSError, InputBlocked, AttributeError, ValueError):
+            log.info("the clipboard could not be used; typing the text instead")
+            self._type_text(text, gen)
+            return
+        try:
+            for kind, key in (("key_down", "ctrl"), ("key_down", "v"), ("key_up", "v"), ("key_up", "ctrl")):
+                ev = InputEvent(kind, key=key)
+                inputs = self.translate(ev)
                 with self._lock:
                     if self._generation != gen:
                         return
-                    self._dispatch([key_input(vk=vk, scan=scan), key_input(vk=vk, scan=scan, flags=KEYEVENTF_KEYUP)])
-                if self.text_pause_s:
-                    time.sleep(self.text_pause_s)
-                continue
-            chunk.append(ch)
-            if len(chunk) >= self.text_chunk and not flush():
+                    self._remember(ev)
+                    self._dispatch(inputs)
+        finally:
+            with self._clip_lock:
+                self._arm_restore(self._clip_saved, self._clip_seq)
+
+    def _arm_restore(self, saved: tuple[str, str] | None, seq: int) -> None:
+        """Call with ``_clip_lock`` held."""
+        timer = threading.Timer(self.paste_restore_s, lambda: self._restore_clipboard(timer))
+        timer.daemon = True
+        self._clip_timer, self._clip_saved, self._clip_seq = timer, saved, seq
+        timer.start()
+
+    def _restore_clipboard(self, timer: threading.Timer | None = None) -> None:
+        """Put back what was on the clipboard before Vayke pasted, unless something was copied since."""
+        with self._clip_lock:
+            if timer is not None and self._clip_timer is not timer:
+                return  # a newer paste took over
+            self._clip_timer = None
+            saved, self._clip_saved = self._clip_saved, None
+            try:
+                if saved is None or _clipboard_seq() != self._clip_seq:
+                    return
+                # Text comes back as it was. Anything else (a picture, files) cannot be rebuilt here, and
+                # the pasted text is not left behind for whoever pastes next.
+                _clipboard_set_text(saved[1] if saved[0] == "text" else None)
+            except Exception as exc:  # noqa: BLE001 - a timer thread must not raise
+                log.warning("could not put the clipboard back: %s", type(exc).__name__)
+
+    def flush_clipboard(self) -> None:
+        """Put the user's clipboard back now instead of waiting (Vayke is closing)."""
+        with self._clip_lock:
+            timer = self._clip_timer
+            if timer is None:
                 return
-        flush()
+            timer.cancel()
+        self._restore_clipboard(timer)
 
 
 # --------------------------------------------------------------------------- manual smoke test

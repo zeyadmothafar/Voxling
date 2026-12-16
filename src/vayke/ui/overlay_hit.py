@@ -1,11 +1,19 @@
-"""The one spot of the overlay that takes clicks: the resting orb.
+"""The spots of the overlay that take clicks: the resting orb, and the mute
+button beside it during a conversation.
 
 The overlay windows are click-through, so a click on the orb would land on
-whatever is under it. This small window sits exactly over the orb while it
-rests at home and turns a click into "start or end a conversation" (a right
-click opens the Ask panel). It never takes focus and is hidden from screen
-capture like every other Vayke window. It paints nothing you can see: the
-orb is drawn by the overlay underneath; this only catches the click.
+whatever is under it. Small windows sit exactly over what can be clicked
+while the orb rests at home:
+
+* ``OrbHitSpot`` over the orb turns a click into "start or end a
+  conversation" (a right click opens the Ask panel).
+* ``MuteSpot`` over the mute button turns a click into "mute or unmute the
+  microphone", and says when the pointer is over it or pressing it, so the
+  overlay can paint the button's hover and press.
+
+They never take focus and are hidden from screen capture like every other
+Vayke window. They paint nothing you can see: the overlay underneath draws
+the orb and the button; these only catch the click.
 """
 from __future__ import annotations
 
@@ -16,13 +24,13 @@ from PySide6.QtWidgets import QWidget
 from .i18n import tr
 
 HIT_DIAMETER = 60  # DIPs: a little larger than the 56 px orb, so it is easy to hit
+MUTE_HIT_DIAMETER = 36  # DIPs: the 32 px mute button and a little room around it
 
 
-class OrbHitSpot(QWidget):
-    clicked = Signal()  # left button: start or end a conversation
-    menu = Signal()  # right button: the Ask panel
+class _ClickSpot(QWidget):
+    """A round, invisible, never-focused window that catches clicks on its disc."""
 
-    def __init__(self) -> None:
+    def __init__(self, diameter: int) -> None:
         super().__init__(None)
         self.setWindowFlags(
             Qt.WindowType.Tool
@@ -36,14 +44,8 @@ class OrbHitSpot(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedSize(HIT_DIAMETER, HIT_DIAMETER)
-        self.setAccessibleName("Vayke")  # the brand on its own: not translated
-        self.retranslate()
+        self.setFixedSize(diameter, diameter)
         self._pressed: Qt.MouseButton | None = None
-
-    def retranslate(self) -> None:
-        """Re-read the words screen readers hear (the Overlay calls this when the language changes)."""
-        self.setAccessibleDescription(tr("Click to start or end a conversation. Right-click to type instead."))  # tr: Read by screen readers for Vayke's resting orb on the desktop.
 
     def paintEvent(self, _event) -> None:  # noqa: N802 - Qt name
         # Windows only delivers clicks to pixels that are not fully transparent,
@@ -62,14 +64,86 @@ class OrbHitSpot(QWidget):
 
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         self._pressed = event.button() if self._inside(event) else None
+        self._press_changed(self._pressed == Qt.MouseButton.LeftButton)
         event.accept()
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         pressed, self._pressed = self._pressed, None
+        self._press_changed(False)
         if pressed is None or pressed != event.button() or not self._inside(event):
-            return  # a press that slid off the orb does nothing
-        if pressed == Qt.MouseButton.LeftButton:
-            self.clicked.emit()
-        elif pressed == Qt.MouseButton.RightButton:
-            self.menu.emit()
+            return  # a press that slid off the spot does nothing
+        self._released(pressed)
         event.accept()
+
+    def _press_changed(self, down: bool) -> None:
+        pass
+
+    def _released(self, button: Qt.MouseButton) -> None:
+        pass
+
+
+class OrbHitSpot(_ClickSpot):
+    clicked = Signal()  # left button: start or end a conversation
+    menu = Signal()  # right button: the Ask panel
+
+    def __init__(self) -> None:
+        super().__init__(HIT_DIAMETER)
+        self.setAccessibleName("Vayke")  # the brand on its own: not translated
+        self.retranslate()
+
+    def retranslate(self) -> None:
+        """Re-read the words screen readers hear (the Overlay calls this when the language changes)."""
+        self.setAccessibleDescription(tr("Click to start or end a conversation. Right-click to type instead."))  # tr: Read by screen readers for Vayke's resting orb on the desktop.
+
+    def _released(self, button: Qt.MouseButton) -> None:
+        if button == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+        elif button == Qt.MouseButton.RightButton:
+            self.menu.emit()
+
+
+class MuteSpot(_ClickSpot):
+    """Over the mute button beside the resting orb, during a conversation."""
+
+    clicked = Signal()  # left button: mute or unmute the microphone
+    hovered = Signal(bool)  # the pointer came onto the button (True) or left it
+    pressed = Signal(bool)  # the left button went down on it (True) or came up
+
+    def __init__(self) -> None:
+        super().__init__(MUTE_HIT_DIAMETER)
+        self.setMouseTracking(True)
+        self.muted = False
+        self.retranslate()
+
+    def set_muted(self, muted: bool) -> None:
+        if bool(muted) != self.muted:
+            self.muted = bool(muted)
+            self.retranslate()
+
+    def retranslate(self) -> None:
+        """The name screen readers hear says what a click does now."""
+        if self.muted:
+            self.setAccessibleName(tr("Unmute microphone"))  # tr: the small button beside the orb (and a menu item) while the microphone is muted in a conversation
+        else:
+            self.setAccessibleName(tr("Mute microphone"))  # tr: the small button beside the orb (and a menu item) during a conversation; Vayke stops hearing you until you unmute
+        self.setAccessibleDescription(tr("Vayke does not hear you while the microphone is muted."))  # tr: Read by screen readers for the mute button beside the orb
+
+    def enterEvent(self, event) -> None:  # noqa: N802
+        self.hovered.emit(True)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self.hovered.emit(False)
+        super().leaveEvent(event)
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        self.hovered.emit(False)
+        self.pressed.emit(False)
+        super().hideEvent(event)
+
+    def _press_changed(self, down: bool) -> None:
+        self.pressed.emit(down)
+
+    def _released(self, button: Qt.MouseButton) -> None:
+        if button == Qt.MouseButton.LeftButton:
+            self.clicked.emit()

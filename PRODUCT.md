@@ -58,7 +58,7 @@ the real desktop while you keep talking. Open source, with the user's own key.
 
 ## Brand Commitments
 
-- Name: Vayke. Accent: lapis blue.
+- Name: Vayke. Accent: the logo orange (#FE5014; deeper #C23F0C behind white text). The orb keeps its blue, cyan and violet aurora, which shows state.
 - Visual direction set by the owner: liquid glass, with animation.
 - Plain words. No jargon in anything a user reads.
 

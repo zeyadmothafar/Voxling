@@ -65,9 +65,9 @@ ACT_SCHEMA = {
 REALTIME = {
     "automaticActivityDetection": {
         "disabled": False,
-        "startOfSpeechSensitivity": "START_SENSITIVITY_HIGH",
+        "startOfSpeechSensitivity": "START_SENSITIVITY_LOW",
         "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH",
-        "prefixPaddingMs": 200,
+        "prefixPaddingMs": 300,
         "silenceDurationMs": 650,
     },
     "activityHandling": "START_OF_ACTIVITY_INTERRUPTS",

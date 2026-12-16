@@ -3,7 +3,8 @@
 ``Tray`` owns the ask panel and creates setup, settings and history on demand
 (one instance each). It listens to the ``Bridge`` for requests to show them and
 keeps the icon, tooltip and menu in step with what Vayke is doing. The menu's
-first item starts or ends a live conversation.
+first item starts or ends a live conversation; while one is on, the next
+mutes or unmutes the microphone.
 
 When the interface language changes, ``retranslate()`` rebuilds the menu and
 every window that is open, in the new language, where it was.
@@ -70,6 +71,7 @@ class Tray(QObject):
         self._busy = False
         self._companion = "idle"
         self._live = "off"
+        self._muted = False  # the microphone is muted in the conversation (bridge.liveMuted)
         self._task: dict = {}
         self._confirms: set[str] = set()
         self._error = False
@@ -144,6 +146,7 @@ class Tray(QObject):
         b.busyChanged.connect(self._on_busy)
         b.companionState.connect(self._on_companion)
         b.liveState.connect(self._on_live)
+        b.liveMuted.connect(self._on_muted)
         b.taskChanged.connect(self._on_task)
         b.confirmRequested.connect(self._on_confirm)
         b.confirmResolved.connect(self._on_confirm_resolved)
@@ -166,6 +169,8 @@ class Tray(QObject):
         f.setBold(True)
         self.live_action.setFont(f)
         self.live_action.triggered.connect(self.bridge.liveToggleRequested)
+        self.mute_action = menu.addAction(L.mute_words(False))
+        self.mute_action.triggered.connect(self.bridge.muteToggleRequested)
         self.ask_action = menu.addAction(tr("Ask Vayke…"))  # tr: opens the panel to type a request
         self.ask_action.triggered.connect(lambda: self.show_panel("orb"))
         self.setup_action = menu.addAction(tr("Finish setting up…"))
@@ -225,6 +230,8 @@ class Tray(QObject):
             self.live_action.setText(tr("End conversation"))  # tr: menu item; ends the live conversation
         else:
             self.live_action.setText(tr("Start talking"))  # tr: starts a live conversation
+        self.mute_action.setVisible(L.is_on(self._live))
+        self.mute_action.setText(L.mute_words(self._muted))
 
     def _pick_mode(self, mode: str) -> None:
         if self.panel is None:
@@ -377,9 +384,18 @@ class Tray(QObject):
 
     def _on_live(self, state: str, _label: str) -> None:
         self._live = state if state in L.ON_STATES or state in ("off", "error") else "off"
+        if not L.is_on(self._live):
+            self._muted = False  # the conversation ended: nothing is muted any more
         if state == "error":
             self._error = not self._panel_open()
         self._refresh_state()
+
+    def _on_muted(self, muted: bool) -> None:
+        self._muted = bool(muted) and L.is_on(self._live)
+        self._sync_menu()
+
+    def muted(self) -> bool:
+        return self._muted
 
     def _on_task(self, task: dict) -> None:
         if not isinstance(task, dict):
@@ -574,6 +590,8 @@ class Tray(QObject):
             new._on_task(dict(self._task))
         if L.is_on(self._live) and not L.is_on(new.live_state()):
             new._on_live_state(self._live, "")
+        if L.is_on(self._live) and self._muted != new.is_muted():
+            new._on_muted(self._muted)
         _drop(old)
         self.panel = new
         if shown:

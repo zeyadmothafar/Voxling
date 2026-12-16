@@ -213,7 +213,7 @@ def action_label(action: str, key: str = "") -> str:
 
 class AskEdit(QPlainTextEdit):
     """One line that grows to a few. Enter submits, Shift+Enter adds a line,
-    Up and Down walk through recent requests. The caret is lapis."""
+    Up and Down walk through recent requests. The caret is orange."""
 
     submitted = Signal(str)
     recall = Signal(int)  # -1 = older, +1 = newer
@@ -370,7 +370,7 @@ class AskEdit(QPlainTextEdit):
 
 
 class _AskBox(QFrame):
-    """The field's well: glass on glass, ringed in lapis while you type."""
+    """The field's well: glass on glass, ringed in orange while you type."""
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -691,6 +691,7 @@ class Panel(SG.GlassWindow):
         self._companion = "idle"
         self._live = "off"
         self._live_label = ""
+        self._muted = False  # the microphone is muted in the conversation (bridge.liveMuted)
         self._notices: list[W.InlineNotice] = []
         self._setup_notice: W.InlineNotice | None = None
         self._setup_kind = ""
@@ -733,6 +734,16 @@ class Panel(SG.GlassWindow):
         self.live = L.LiveButton()
         self.mic = W.MicButton(L.LiveButton.HEIGHT, wide=True)
         root.addWidget(self.live)
+        # While a conversation is on: mute or unmute the microphone (at the leading edge, under the drop).
+        self.mute_button = L.MuteButton()
+        self.mute_row = QWidget()
+        mute_lay = QHBoxLayout(self.mute_row)
+        mute_lay.setContentsMargins(0, 0, 0, 0)
+        mute_lay.setSpacing(0)
+        mute_lay.addWidget(self.mute_button)
+        mute_lay.addStretch(1)
+        self.mute_row.setVisible(False)
+        root.addWidget(self.mute_row)
         root.addWidget(self.mic)
         self.usage_line = W.label("", "caption", wrap=True)
         self.usage_line.setContentsMargins(6, 0, 6, 0)
@@ -861,7 +872,8 @@ class Panel(SG.GlassWindow):
         foot.addWidget(self.settings_button)
         root.addLayout(foot)
 
-        self.setTabOrder(self.live, self.mic)
+        self.setTabOrder(self.live, self.mute_button)
+        self.setTabOrder(self.mute_button, self.mic)
         self.setTabOrder(self.mic, self.edit)
         self.setTabOrder(self.edit, self.send)
         self.setTabOrder(self.send, self.mode_toggle)
@@ -875,6 +887,7 @@ class Panel(SG.GlassWindow):
         self.edit.installEventFilter(self)
         self.send.clicked.connect(lambda: self.submit(self.edit.text()))
         self.live.clicked.connect(b.liveToggleRequested)
+        self.mute_button.clicked.connect(b.muteToggleRequested)
         self.mic.holdStarted.connect(self._talk_pressed)
         self.mic.holdEnded.connect(self._talk_released)
         self.mode.changed.connect(self._mode_clicked)
@@ -896,6 +909,7 @@ class Panel(SG.GlassWindow):
         b.transcript.connect(self._on_transcript)
         b.companionState.connect(self._on_companion)
         b.liveState.connect(self._on_live_state)
+        b.liveMuted.connect(self._on_muted)
         b.voiceLevel.connect(self._on_voice_level)
         b.caption.connect(self._on_caption)
         b.liveUsage.connect(self._on_usage)
@@ -929,6 +943,7 @@ class Panel(SG.GlassWindow):
         push = self.push_to_talk()
         self.live.setVisible(not push)
         self.mic.setVisible(push)
+        self._sync_mute()
         self.live.set_keys(W.combo_keys(s.hotkey_talk) if s.hotkey_talk else [])
         if push:
             self.edit.setPlaceholderText(tr("Ask Vayke to do something"))
@@ -1078,10 +1093,29 @@ class Panel(SG.GlassWindow):
         self.live.set_state(self._live, self._live_label)
         if not L.is_on(self._live):
             self.usage_line.setVisible(False)
+            self._muted = False  # a conversation that ends takes its mute with it
+        self._sync_mute()
         self._update_state_label()
         self._update_examples()
         self.captions.setVisible(bool(self.captions.entries))
         self.schedule_fit()
+
+    def is_muted(self) -> bool:
+        return self._muted
+
+    def _on_muted(self, muted: bool) -> None:
+        self._muted = bool(muted) and L.is_on(self._live)
+        self._sync_mute()
+
+    def _sync_mute(self) -> None:
+        """The mute button shows while a conversation is on, and says what a click does."""
+        on = L.is_on(self._live)
+        self.mute_button.set_muted(self._muted)
+        self.live.set_muted(self._muted)
+        shown = on and not self.push_to_talk()
+        if shown != (not self.mute_row.isHidden()):
+            self.mute_row.setVisible(shown)
+            self.schedule_fit()
 
     def _on_voice_level(self, mic: float, speaker: float) -> None:
         self.live.set_level(mic, speaker)
@@ -1472,6 +1506,7 @@ class Panel(SG.GlassWindow):
             self.consent.setVisible(True)
         # the conversation: its state, what was said (the user's words, as they were) and its clock
         self._on_live_state(old._live, old._live_label)
+        self._on_muted(old._muted)
         for line in getattr(old.captions, "entries", []):
             self.captions.add(line.who, line.text, line.final)
         self.captions.setVisible(bool(self.captions.entries))

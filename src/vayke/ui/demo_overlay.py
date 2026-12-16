@@ -311,6 +311,7 @@ ORB_STATES: tuple[tuple[str, str, str, str], ...] = (
     ("error", "error", "idle", ""),
     ("paused", "listening", "paused", ""),
     ("done", "listening", "done", ""),
+    ("muted", "listening", "idle", "muted"),
 )
 CELL = 132.0  # DIPs
 
@@ -326,6 +327,8 @@ def drive_state(s: Stage, name: str, level: float = 0.6, settle_ms: float = 900.
     s.run(600)
     s.bridge.liveState.emit(live, "")
     s.bridge.companionState.emit(task, "")
+    if how == "muted":
+        s.bridge.liveMuted.emit(True)
     if how == "target":
         s.run(100)
         s.bridge.pointerTarget.emit(*s.px(CELL / 2.0, CELL / 2.0), "")
@@ -545,8 +548,50 @@ SCENES: tuple[Scene, ...] = (
 )
 
 
+def _mute(live: str, muted: bool, hover: bool = False, captions: bool = False) -> Callable[[Stage], None]:
+    """The mute button beside the resting orb during a conversation (and the muted orb)."""
+    def script(s: Stage) -> None:
+        s.bridge.liveState.emit(live, "")
+        s.run(300)
+        if captions:
+            s.bridge.caption.emit("you", "open my mail", True)
+            s.bridge.caption.emit("vayke", "Opening your mail now.", True)
+        if muted:
+            s.bridge.liveMuted.emit(True)
+        if hover:
+            s.overlay._mute_hovered(True)
+        s.run(700, spk=0.3 if live == "speaking" else None)
+
+    return script
+
+
+def _mute_then_unmuted(s: Stage) -> None:
+    s.bridge.liveState.emit("listening", "")
+    s.run(300)
+    s.bridge.liveMuted.emit(True)
+    s.run(500)
+    s.bridge.liveMuted.emit(False)
+    s.run(500)
+
+
+def _mute_reconnecting(s: Stage) -> None:
+    s.bridge.liveState.emit("reconnecting", "Reconnecting")
+    s.bridge.liveMuted.emit(True)
+    s.run(900)
+
+
+MUTE_SCENES: tuple[Scene, ...] = (
+    ("mute-listening", _mute("listening", False)),
+    ("mute-hover", _mute("listening", False, hover=True)),
+    ("muted-listening", _mute("listening", True)),
+    ("muted-speaking", _mute("speaking", True, captions=True)),
+    ("muted-then-unmuted", _mute_then_unmuted),
+    ("muted-reconnecting-label", _mute_reconnecting),
+)
+
+
 def render_scene(name: str, dpr: float, theme_name: str, glass_on: bool = True, dark_wall: bool = False) -> QImage:
-    fn = next(f for n, f in SCENES if n == name)
+    fn = next(f for n, f in SCENES + MUTE_SCENES if n == name)
     s = Stage(dpr, theme_name, SCENE_W, SCENE_H, "busy", glass_on=glass_on, dark_wall=dark_wall)
     try:
         fn(s)
@@ -901,6 +946,7 @@ def run_snap(directory: str, only: str = "", lang: str = "") -> int:
             save(f"orbs-{th}-{tag}.png", lambda: render_orbs(dpr, th))
             save(f"sheet-a-{th}-{tag}.png", lambda: render_sheet(dpr, th, names[:9]))
             save(f"sheet-b-{th}-{tag}.png", lambda: render_sheet(dpr, th, names[9:]))
+            save(f"sheet-mute-{th}-{tag}.png", lambda: render_sheet(dpr, th, [n for n, _ in MUTE_SCENES]))
     for th in ("light", "dark"):
         save(f"levels-{th}-125.png", lambda: render_levels(1.25, th))
         save(f"strip-wake-{th}-125.png", lambda: strip_wake(1.25, th))

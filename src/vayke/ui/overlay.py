@@ -8,7 +8,10 @@ light while it thinks, pulses while it speaks, and stretches and flies to
 whatever it is about to act on.
 
 One transparent, click-through window per display paints everything except
-the pill, which takes clicks and is therefore its own small window. All state
+the pill, which takes clicks and is therefore its own small window. During a
+conversation a small glass button beside the resting orb mutes the
+microphone; the overlay paints it and a small invisible window over it
+(``overlay_hit``) takes its clicks, as one does for the resting orb. All state
 lives in physical screen px (what the Bridge speaks); each window converts to
 its own display's device-independent pixels when it paints, and asks to
 repaint only the rectangles around what changed.
@@ -82,6 +85,8 @@ from .overlay_paint import (
     LABEL_MAX_W,
     LABEL_PAD_X,
     LABEL_PAD_Y,
+    MUTE_D,
+    MUTE_GAP,
     SAY_MAX_LINES,
     SAY_MAX_W,
     SAY_PAD,
@@ -101,6 +106,7 @@ from .overlay_paint import (
     orb_glass_box,
     orb_outer_radius,
     paint_ink,
+    paint_mute_button,
     paint_orb,
     paint_say,
     paint_text_glass,
@@ -123,6 +129,10 @@ CLARITY_MS = 180.0  # frosted <-> clear when the material arrives or no longer c
 WIDTH_MS = float(theme.DUR_STATE)  # a caption growing with its words
 CAPTION_RISE = 8.0  # how far a caption rises as it flows out of the orb (DIPs)
 PILL_ABOVE_HOME = HOME_GAP + ORB_D + 16.0  # a pill with no target sits above the resting orb
+# The mute button's centre, from the resting orb's centre: clear of the orb at its widest
+# (hearing at full voice: swell and ripple) by MUTE_GAP.
+MUTE_OFFSET = ORB_D / 2.0 * 1.21 + MUTE_GAP + MUTE_D / 2.0
+MUTE_SHADOW_PAD = 14.0  # room around the button for its small shadow
 
 # How often each element's backdrop may be captured (ms).
 CAPTURE_IDLE_MS = 400.0  # the resting orb: 2.5 a second, and only repainted when it changed
@@ -218,6 +228,12 @@ class Overlay(QObject):
         self._pill: ConfirmPill | None = None
         self._hit = None  # the orb's click spot (OrbHitSpot), real windows only
         self._hit_rect: tuple[int, int, int, int] | None = None
+        self._mute = None  # the mute button's click spot (MuteSpot): made when it first shows, real windows only
+        self._mute_rect: tuple[int, int, int, int] | None = None
+        self._mute_place: tuple[int, Box] | None = None  # (display key, local DIPs) while it shows or fades
+        self._mute_fade = Tween(0.0)
+        self._mute_hover = Tween(0.0)
+        self._mute_press = False
         self._pill_hidden = False
         self._pill_request: dict | None = None
         self._pill_place: tuple[Monitor, Box] | None = None
@@ -300,6 +316,14 @@ class Overlay(QObject):
             log.exception("the orb's click spot could not be created")
             self._hit = None
 
+    def _at_home(self, f) -> bool:
+        """The orb is shown, resting at home (not flying, not ringing a target)."""
+        home = self.orb.home
+        return (
+            f is not None and home is not None and self.home_monitor() is not None and self.orb.enabled
+            and abs(f.x - home[0]) < 3 and abs(f.y - home[1]) < 3 and f.ring < 0.05
+        )
+
     def _sync_hit_spot(self, f) -> None:
         """Keep the click spot over the orb while it rests at home; hide it otherwise."""
         hit = self._hit
@@ -307,10 +331,7 @@ class Overlay(QObject):
             return
         home = self.orb.home
         mon = self.home_monitor()
-        at_home = (
-            f is not None and home is not None and mon is not None and self.orb.enabled
-            and abs(f.x - home[0]) < 3 and abs(f.y - home[1]) < 3 and f.ring < 0.05
-        )
+        at_home = self._at_home(f)
         if not at_home:
             if hit.isVisible():
                 hit.hide()
@@ -335,11 +356,73 @@ class Overlay(QObject):
             win32.set_window_rect(hwnd, *want)
             win32.raise_topmost(hwnd)
 
+    def _make_mute_spot(self) -> None:
+        """The click spot over the mute button, made the first time the button shows."""
+        try:
+            from .overlay_hit import MuteSpot
+
+            spot = MuteSpot()
+            spot.clicked.connect(self._mute_clicked)
+            spot.hovered.connect(self._mute_hovered)
+            spot.pressed.connect(self._mute_pressed)
+            spot.set_muted(self.orb.muted)
+            hwnd = int(spot.winId())
+            if self._native():
+                win32.ensure_ex_style(hwnd, win32.PILL_EX_STYLE)
+            try:
+                self._ctx.register_window(hwnd)
+            except Exception:
+                log.exception("register_window failed")
+            if self._native():
+                glass.hidden_from_capture(spot)
+            self._mute = spot
+        except Exception:
+            log.exception("the mute button's click spot could not be created")
+            self._mute = None
+
+    def _sync_mute_spot(self, want: bool) -> None:
+        """Keep the mute button's click spot over it while it shows; hide it otherwise."""
+        if self._headless:
+            return
+        place = self._mute_place
+        mon = self._monitor(place[0]) if place is not None else None
+        if not want or mon is None:
+            if self._mute is not None and self._mute.isVisible():
+                self._mute.hide()
+                self._mute_rect = None
+            return
+        if self._mute is None:
+            self._make_mute_spot()
+        spot = self._mute
+        if spot is None:
+            return
+        x, y, w, h = place[1]  # type: ignore[index]
+        px, py = mon.to_physical(x + w / 2.0, y + h / 2.0)
+        size = round(spot.width() * mon.dpr)
+        want_rect = (int(round(px - size / 2)), int(round(py - size / 2)), size, size)
+        if want_rect == self._mute_rect and spot.isVisible():
+            return
+        self._mute_rect = want_rect
+        qscreen = self._qscreens.get(mon.key)
+        handle = spot.windowHandle()
+        if qscreen is not None and handle is not None and handle.screen() is not qscreen:
+            handle.setScreen(qscreen)
+        lx, ly = mon.to_local(want_rect[0], want_rect[1])
+        spot.move(int(mon.qt_x + lx), int(mon.qt_y + ly))
+        if not spot.isVisible():
+            spot.show()
+        if self._native():
+            hwnd = int(spot.winId())
+            win32.ensure_ex_style(hwnd, win32.PILL_EX_STYLE)
+            win32.set_window_rect(hwnd, *want_rect)
+            win32.raise_topmost(hwnd)
+
     def _connections(self):
         b = self._ctx.bridge
         return (
             (b.companionState, self._on_state),
             (b.liveState, self._on_live),
+            (b.liveMuted, self._on_muted),
             (b.voiceLevel, self._on_voice),
             (b.caption, self._on_caption),
             (b.pointerTarget, self._on_target),
@@ -390,6 +473,13 @@ class Overlay(QObject):
             self._hit.deleteLater()
             self._hit = None
             self._hit_rect = None
+        if self._mute is not None:
+            self._mute.hide()
+            self._mute.close()
+            self._mute.deleteLater()
+            self._mute = None
+            self._mute_rect = None
+        self._mute_place = None
         self._pill_request = None
         self._pill_place = None
 
@@ -459,6 +549,23 @@ class Overlay(QObject):
 
     def orb_frame(self) -> OrbFrame | None:
         return self._frame
+
+    def mute_shown(self) -> bool:
+        """True while the mute button beside the orb is shown (or arriving)."""
+        return self._mute_place is not None and self._mute_fade.target > 0.0
+
+    def mute_placement(self) -> tuple[int, Box] | None:
+        """Where the mute button is while it shows: (display key, box in its local DIPs)."""
+        return self._mute_place if self.mute_shown() else None
+
+    @property
+    def mute_spot(self):
+        """The mute button's click window (MuteSpot), once made; None in headless use."""
+        return self._mute
+
+    @property
+    def muted(self) -> bool:
+        return self.orb.muted
 
     def home_monitor(self) -> Monitor | None:
         home = self.orb.home
@@ -707,8 +814,31 @@ class Overlay(QObject):
         self._refresh_environment()
         if not self.orb.set_live(str(state), str(label or ""), self._clock()):
             return
+        if self._mute is not None:
+            self._mute.set_muted(self.orb.muted)  # the conversation ended: unmuted again
         self._update_home()
         self._wake()
+
+    def _on_muted(self, muted: bool) -> None:
+        """The controller says the microphone is muted (True) or listening again."""
+        self.orb.set_muted(bool(muted), self._clock())
+        if self._mute is not None:
+            self._mute.set_muted(self.orb.muted)
+        self._wake()
+
+    def _mute_clicked(self) -> None:
+        """The mute button was clicked: ask the controller; the look follows ``liveMuted``."""
+        if self.mute_shown():
+            self._ctx.bridge.muteToggleRequested.emit()
+
+    def _mute_hovered(self, on: bool) -> None:
+        self._mute_hover.to(1.0 if on else 0.0, self._clock(), theme.DUR_STATE if self._animate else 0.0)
+        self._wake()
+
+    def _mute_pressed(self, down: bool) -> None:
+        if bool(down) != self._mute_press:
+            self._mute_press = bool(down)
+            self._wake()
 
     def _on_voice(self, mic: float, speaker: float) -> None:
         if self.orb.set_levels(mic, speaker) and (self.orb.state in ("hearing", "speaking") or not self._animate):
@@ -792,6 +922,8 @@ class Overlay(QObject):
             w.retranslate()
         if self._hit is not None:
             self._hit.retranslate()
+        if self._mute is not None:
+            self._mute.retranslate()
         if self._pill is not None:
             self._pill.retranslate()
             if self._pill.active:
@@ -970,6 +1102,12 @@ class Overlay(QObject):
         def avoid(key: int, box: Box) -> None:
             avoid_on.setdefault(key, []).append(grow(box, 4.0))
 
+        wake = soonest(wake, self._layout_mute(f, now))
+        mute_avoid: list[Box] = []
+        if self._mute_place is not None:
+            avoid(*self._mute_place)
+            mute_avoid = [grow(self._mute_place[1], 4.0)]
+
         if f is not None and self._orb_mon is not None:
             m = self._orb_mon
             cx, cy = m.to_local(f.x, f.y)
@@ -991,7 +1129,9 @@ class Overlay(QObject):
             block = self._block("label", text, m.work_bounds()[2] - 16.0)
             anchor = m.to_local(f.x, f.y)
             order = ("w", "e", "s", "n") if block.rtl else ("e", "w", "s", "n")
-            box, _ = place_box(anchor, label_size(block), m.work_bounds(), gap=orb_outer_radius(f) + LABEL_GAP, order=order)
+            near = mute_avoid if self._mute_place is not None and self._mute_place[0] == m.key else []
+            box, _ = place_box(anchor, label_size(block), m.work_bounds(), gap=orb_outer_radius(f) + LABEL_GAP, order=order,
+                               avoid=near)
             box = snap_box(box, m.dpr)
             opacity = f.opacity * o.attach.value(now)
             if opacity > 0.0:
@@ -1051,6 +1191,38 @@ class Overlay(QObject):
         wake = soonest(wake, self._keep_regions(now))
         return wake
 
+    def _mute_wanted(self, f) -> bool:
+        """The mute button shows while a conversation is on, the setting is on and the orb rests at home."""
+        return (
+            self.orb.live not in ("off", "error")
+            and bool(getattr(self._ctx.settings, "live_mute_button", True))
+            and self._at_home(f)
+        )
+
+    def _layout_mute(self, f, now: float) -> Wake:
+        """Place the mute button beside the resting orb, on the leading side (the
+        left, or the right while the interface reads right to left), centred on
+        the orb's height; fade it in and out."""
+        want = self._mute_wanted(f)
+        target = 1.0 if want else 0.0
+        if self._mute_fade.target != target:
+            dur = (theme.DUR_STATE if want else theme.DUR_STATE * 0.66) if self._animate else 0.0
+            self._mute_fade.to(target, now, dur)
+        m = self.home_monitor()
+        if want and m is not None and self.orb.home is not None:
+            ax, ay = m.to_local(*self.orb.home)
+            lead = 1.0 if i18n.is_rtl() else -1.0
+            cx = ax + lead * MUTE_OFFSET
+            box = clamp_box((cx - MUTE_D / 2.0, ay - MUTE_D / 2.0, MUTE_D, MUTE_D), inset(m.work_bounds(), 4.0))
+            self._mute_place = (m.key, snap_box(box, m.dpr))
+        elif self._mute_fade.value(now) <= 0.0:
+            self._mute_place = None
+            self._mute_press = False
+        self._sync_mute_spot(want)
+        if self._mute_fade.active(now) or self._mute_hover.active(now):
+            return 0.0
+        return None
+
     def _keep_regions(self, now: float) -> Wake:
         """Each glass element showing keeps a capture region; the rest give theirs back."""
         want: dict[str, tuple[Monitor, Box, float, str]] = {}
@@ -1063,6 +1235,10 @@ class Overlay(QObject):
             if mon is not None:
                 level = "regular" if name == "say" else "thin"
                 want[name] = (mon, t.box, CAPTURE_SAY_MS if name == "say" else CAPTURE_TEXT_MS, level)
+        if self._mute_place is not None:
+            mon = self._monitor(self._mute_place[0])
+            if mon is not None:
+                want["mute"] = (mon, self._mute_place[1], CAPTURE_IDLE_MS, "thin")
         if self._pill is not None and self._pill.active and self._pill_place is not None and self._pill_hidden:
             want["pill"] = (self._pill_place[0], self._pill_place[1], CAPTURE_TEXT_MS, "regular")
         for name in list(self.capture.regions):
@@ -1129,6 +1305,16 @@ class Overlay(QObject):
                 (t.box, id(t.block), round(t.opacity, 3), round(t.rise, 2), mat.version if mat else 0,
                  round(self._clarity_of(name), 3), self._pal.name),
             )
+        mp = self._mute_place
+        if mp is not None and mp[0] == mon.key:
+            fade = self._mute_fade.value(now)
+            if fade > 0.0:
+                mat = self.capture.material("mute")
+                items["mute"] = (
+                    grow(mp[1], MUTE_SHADOW_PAD),
+                    (mp[1], round(fade, 3), round(self.orb.mute.value(now), 3), round(self._mute_hover.value(now), 3),
+                     self._mute_press, mat.version if mat else 0, round(self._clarity_of("mute"), 3), self._pal.name),
+                )
         for item in self.ink.items:
             box = ink_bounds(item, mon)
             if boxes_overlap(box, area):
@@ -1205,6 +1391,13 @@ class Overlay(QObject):
             paint_orb(
                 p, f, mon, dark=dark, placed=self._placed("orb", mon) if on_own else None,
                 clarity=self._clarity_of("orb") if on_own else 0.0,
+            )
+        mp = self._mute_place
+        if mp is not None and mp[0] == mon.key and wanted(grow(mp[1], MUTE_SHADOW_PAD)):
+            paint_mute_button(
+                p, mp[1], pal=self._pal, muted=self.orb.mute.value(now), hover=self._mute_hover.value(now),
+                press=1.0 if self._mute_press else 0.0, placed=self._placed("mute", mon), clarity=self._clarity_of("mute"),
+                opacity=self._mute_fade.value(now),
             )
         text_color, muted = text_colors(self._pal)
         for name in ("label", "you", "vayke", "say"):

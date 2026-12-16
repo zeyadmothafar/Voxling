@@ -706,3 +706,42 @@ def test_grammar_help_examples_parse():
         cmd = parse_line(line)
         assert format_command(cmd) == line
     assert parse_line(examples[1]).text == r"C:\Users\me\notes.txt"
+
+
+# --------------------------------------------------------------------------- paste
+
+
+def test_paste_is_a_type_command_that_goes_through_the_clipboard():
+    from vayke.core.commands import PASTE_KEYS, is_paste
+
+    cmd = parse_line(r'paste "Name\tAge\nAda\t36"')
+    assert cmd.verb == "type" and cmd.acts and is_paste(cmd)
+    assert cmd.keys == PASTE_KEYS and cmd.text == "Name\tAge\nAda\t36"
+    assert not is_paste(parse_line('type "x"'))
+    target = parse_line('paste #4 "a\tb"')
+    assert target.n == 4 and is_paste(target)
+    # Round trip, and the step text says what it does.
+    assert format_command(cmd) == r'paste "Name\tAge\nAda\t36"'
+    assert parse_line(format_command(cmd)).text == cmd.text and is_paste(parse_line(format_command(cmd)))
+    assert format_command(target) == r'paste #4 "a\tb"'
+    assert describe(cmd) == 'Paste "Name Age Ada 36"'
+    assert describe(target, Element(n=4, role="field", name="Notes")) == 'Paste "a b" into "Notes"'
+    assert describe(cmd, Element(n=1, role="field", secure=True)) == "Paste into the password field"
+    # Real tab and newline characters (a model's JSON escapes) are text too.
+    assert parse_line('paste "x\ty\nz"').text == "x\ty\nz"
+
+
+@pytest.mark.parametrize("line, words", [
+    ("paste", "paste needs quoted text"),
+    ('paste ""', "paste needs some text"),
+    ('paste "a\x07"', "paste text holds control characters"),
+])
+def test_paste_errors_name_paste(line, words):
+    with pytest.raises(CommandError) as err:
+        parse_line(line)
+    assert words in str(err.value)
+
+
+def test_grammar_help_teaches_paste_and_tab_separated_blocks():
+    assert 'paste "text"' in GRAMMAR_HELP and "\\t presses Tab" in GRAMMAR_HELP
+    assert 'paste "Name\\tAge\\nAda\\t36' in GRAMMAR_HELP

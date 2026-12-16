@@ -149,7 +149,7 @@ class Look:
     # off, so a single frame (or a user with animations turned off) can tell
     # them apart without colour and without movement. 0 = absent, 1 = full.
     arc: float = 0.0  # a bright arc on a third of the rim (connecting, reconnecting); turns with ``spin``
-    band: float = 0.0  # a thin lapis ring just inside the rim (listening, hearing)
+    band: float = 0.0  # a thin lapis ring just inside the rim (listening, hearing); grey with a struck microphone while muted
     band_wave: float = 0.0  # that ring drawn as a wave (hearing); its lobes travel with ``wave``
     motes: float = 0.0  # three points of light circling the gathered core (thinking)
     core: float = 0.0  # a hot core of light at the centre, even in silence (speaking)
@@ -180,7 +180,8 @@ def _look(colors: tuple[str, str, str], diameter: float, energy: float, **kw: fl
 # shape that holds in a still frame, not only by colour or motion:
 #   idle          a small, dim, clear bead with no mark
 #   connecting    a bright arc on a third of the rim (it turns while motion is on)
-#   listening     a thin lapis ring just inside the rim (it breathes)
+#   listening     a thin lapis ring just inside the rim (it breathes); muted: a quiet grey ring
+#                 round a struck-through microphone, and the aurora dimmed
 #   hearing       that ring as a wave (and the rim ripples with the voice)
 #   thinking      a gathered violet core with three points of light around it (they circle)
 #   speaking      a hot white core of light (it rises and falls with the voice)
@@ -284,6 +285,7 @@ class OrbFrame(NamedTuple):
     motes: float = 0.0
     core: float = 0.0
     hollow: float = 0.0
+    muted: float = 0.0  # the microphone is muted in the conversation, 0..1 (eases in and out)
 
 
 # --------------------------------------------------------------------------- the orb
@@ -311,6 +313,8 @@ class OrbModel:
         self.presence = Tween(0.0)
         self.attach = Tween(1.0)  # the action label's opacity (0 in flight)
         self.ring = Tween(0.0)
+        self.muted = False  # the user muted the microphone in the conversation (bridge.liveMuted)
+        self.mute = Tween(0.0)  # how much of the muted look shows
         self.state_t0 = 0.0
         self.task_t0 = 0.0
         self.mic = LevelFollower(MIC_ATTACK_MS, MIC_RELEASE_MS)
@@ -366,8 +370,20 @@ class OrbModel:
         if state == "off":
             self.mic.reset()
             self.spk.reset()
+            self.set_muted(False, now)  # a new conversation starts unmuted
         self.dirty = True
         self._resolve(now)
+        return True
+
+    def set_muted(self, muted: bool, now: float) -> bool:
+        """The microphone was muted (True) or unmuted in the conversation. Only
+        shows while a conversation is on."""
+        muted = bool(muted)
+        if muted == self.muted:
+            return False
+        self.muted = muted
+        self.mute.to(1.0 if muted else 0.0, now, theme.DUR_STATE if self.animate else 0.0)
+        self.dirty = True
         return True
 
     def set_task(self, state: str, label: str, now: float) -> bool:
@@ -557,7 +573,8 @@ class OrbModel:
                 wake = soonest(wake, loop)
 
         # One-shot effects.
-        if self.presence.active(now) or self.attach.active(now) or self.ring.active(now) or self.morphing(now):
+        if (self.presence.active(now) or self.attach.active(now) or self.ring.active(now) or self.morphing(now)
+                or self.mute.active(now)):
             self.dirty = True
             wake = 0.0
         if self.shake_t0 is not None:
@@ -601,11 +618,12 @@ class OrbModel:
         sign = SIGNS.get(self.state, "")
         sign_t = 1.0 if not self.animate else ease_out_cubic((now - self.state_t0) / SIGN_MS)
         x, y = self.position(now)
+        muted = self.mute.value(now) if self.live != "off" else 0.0
         return OrbFrame(
             x, y, r, stretch, self.angle, ripple, self.wave, self.ring.value(now),
             look.c0, look.c1, look.c2, clamp(energy, 0.0, 1.2), clamp(light, 0.0, 1.0), self.spin, look.gather, look.bloom,
             self.shake_dx(now), presence, sign, sign_t,
-            look.arc, look.band, look.band_wave, look.motes, look.core, look.hollow,
+            look.arc, look.band, look.band_wave, look.motes, look.core, look.hollow, muted,
         )
 
     def shake_dx(self, now: float) -> float:

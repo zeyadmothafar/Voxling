@@ -499,6 +499,14 @@ def snap(out_dir: Path, lang: str = "", themes: tuple[str, ...] = ("light", "dar
         ctx.bridge.liveUsage.emit({"seconds": 84, "silence_left_s": None})
         panel.fit_now()
         save(panel, "panel_live_conversation", theme)
+        ctx.bridge.liveState.emit("listening", "")
+        ctx.bridge.liveMuted.emit(True)
+        panel.mute_button.fx.force_focus_ring(True)
+        panel.fit_now()
+        save(panel, "panel_live_muted", theme)
+        panel.mute_button.fx.force_focus_ring(False)
+        ctx.bridge.liveMuted.emit(False)
+        ctx.bridge.liveState.emit("hearing", "")
 
         ctx.bridge.liveState.emit("acting", 'Clicking "Date modified"')
         ctx.bridge.caption.emit("you", "and tell me which file is the newest", True)
@@ -633,6 +641,17 @@ def snap(out_dir: Path, lang: str = "", themes: tuple[str, ...] = ("light", "dar
         win.live_speaker.set_value("speakers", emit=True)
         win.interaction.fx.force_focus_ring(True)
         save(win, "settings_conversation_push", theme)
+        win.interaction.fx.force_focus_ring(False)
+        win.interaction.set_value("live", emit=True)
+        win.live_noise_filter.set_value("strong", emit=True)
+        win.live_noise_filter.fx.force_focus_ring(True)
+        if win.live_mute_button.isChecked():
+            win.live_mute_button.click()
+        W.settle_layouts(win)
+        area = win.stack.currentWidget()
+        top = win.noise_row.mapTo(area.widget(), win.noise_row.rect().topLeft()).y()
+        area.verticalScrollBar().setValue(max(0, top - 260))  # the speaker, noise, captions and mute rows
+        save(win, "settings_conversation_noise", theme)
         win.deleteLater()
 
         # ---- history
@@ -658,8 +677,10 @@ def snap(out_dir: Path, lang: str = "", themes: tuple[str, ...] = ("light", "dar
         tray = Tray(ctx)
         W.use_theme(theme)
         tray._build_menu()
-        for name, live in (("tray_menu", "off"), ("tray_menu_live", "hearing")):
+        for name, live, muted in (("tray_menu", "off", False), ("tray_menu_live", "hearing", False),
+                                  ("tray_menu_muted", "listening", True)):
             tray._on_live(live, "")
+            tray._on_muted(muted)
             menu = tray.menu
             menu.ensurePolished()
             menu.resize(menu.sizeHint())
