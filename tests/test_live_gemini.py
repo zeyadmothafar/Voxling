@@ -1048,3 +1048,46 @@ def test_session_not_found_is_not_mistaken_for_a_key_problem():
 
     err = error_for_close(1008, "BidiGenerateContent session not found or expired")
     assert err.kind == "expired" and "key" not in str(err).lower()
+
+
+# --------------------------------------------------------------------------- quiet context (the screen summary)
+
+
+def test_context_goes_out_as_client_content_that_does_not_start_a_turn():
+    got: list[dict[str, Any]] = []
+
+    async def service(s: Session) -> None:
+        await s.accept()
+        for _ in range(2):
+            got.append(await s.recv())
+        await s.conn.close(1000)
+
+    async def main() -> None:
+        async with FakeGemini(service) as srv:
+            be = backend(srv)
+            await be.connect("", TOOLS)
+            await be.send_context("[Vayke] In front: notepad. Controls: e1 field \"Text\".")
+            await be.send_text("hello")
+            await collect(be)
+
+    run(main())
+    assert got == [
+        {"clientContent": {"turns": [{"role": "user", "parts": [
+            {"text": "[Vayke] In front: notepad. Controls: e1 field \"Text\"."}]}], "turnComplete": False}},
+        {"realtimeInput": {"text": "hello"}},
+    ]
+
+
+def test_only_the_newest_waiting_context_is_kept_and_it_survives_a_reconnect():
+    be = GeminiLiveBackend(api_key="k")
+    be._state = "open"
+    asyncio.run(be.send_context("old screen"))
+    asyncio.run(be.send_context("new screen"))
+    asyncio.run(be.send_frame(b"\xff\xd8jpeg"))
+    contexts = [m for m in be._out if m.kind == "context"]
+    assert len(contexts) == 1 and "new screen" in contexts[0].text and "old screen" not in contexts[0].text
+    be._drop_media()
+    assert [m.kind for m in be._out] == ["context"]
+    be._state = "closed"
+    asyncio.run(be.send_context("after the end"))
+    assert [m.kind for m in be._out] == ["context"]

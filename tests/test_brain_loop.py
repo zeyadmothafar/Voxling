@@ -473,7 +473,9 @@ def test_the_planner_settles_after_one_still_sample_when_every_step_was_ui_autom
 
     cap.grab = counting
     run(brain.run("search", "background"))
-    assert len(small) == 4  # two settles of two samples each (it used to take three)
+    # two settles of two samples each (it used to take three), plus one look just before the click on
+    # a button, which may open something the next line must wait for
+    assert len(small) == 5
 
 
 # --------------------------------------------------------------------------- the done check through a decision model
@@ -530,3 +532,258 @@ def test_no_decision_model_keeps_the_chat_model_check():
                                                              verify="yes: the results are shown")
     brain.d.decider = lambda: None
     assert run(brain.run("search", "background")).state == "done" and checker.calls == 1
+
+
+def test_two_disputed_dones_still_end_the_task_as_failed():
+    brain, cap, shell, els, inp, ev, planner, checker = make(
+        [["click #1", 'done "Finished"'], ["click #1", 'done "Really finished"']], verify="unused")
+    brain.d.decider = lambda dec=FakeDecider(0.1): dec
+    out = run(brain.run("search", "background"))
+    assert out.state == "failed" and planner.calls == 2
+
+
+# --------------------------------------------------------------------------- planner speed
+
+
+class SpecProviders:
+    """One scripted provider per model spec, so a test can see which model planned each turn."""
+
+    def __init__(self, scripts, refuse=None):
+        self.scripts = scripts  # spec -> list of turns
+        self.made: list[str] = []
+        self.by_spec: dict[str, ScriptProvider] = {}
+        self.refuse = refuse or {}  # spec -> ProviderError to raise on every stream
+
+    def __call__(self, spec):
+        self.made.append(spec)
+        if spec not in self.by_spec:
+            prov = ScriptProvider(self.scripts.get(spec, [['done "unused"']]))
+            err = self.refuse.get(spec)
+            if err is not None:
+                async def refusing(messages, *, max_tokens=1200, effort="low", _e=err, _p=prov):
+                    _p.calls += 1
+                    raise _e
+                    yield ""  # pragma: no cover
+                prov.stream = refusing
+            self.by_spec[spec] = prov
+        return self.by_spec[spec]
+
+
+def make_speed(scripts, *, speed="balanced", refuse=None, effort="low"):
+    brain, cap, shell, els, inp, ev, _planner, _checker = make([['done "unused"']])
+    brain.d.settings.planner_speed = speed
+    brain.d.settings.effort = effort
+    provs = SpecProviders(scripts, refuse)
+    brain.d.fast_spec = lambda spec: "gemini:quick"
+    seen_efforts: list[tuple[str, str]] = []  # (spec, effort) of every planner call, in order
+
+    def wrap(spec):
+        prov = provs(spec)
+        if not getattr(prov, "_wrapped", False):
+            inner = prov.stream
+
+            async def stream(messages, *, max_tokens=1200, effort="low", _inner=inner, _spec=spec):
+                seen_efforts.append((_spec, effort))
+                async for d in _inner(messages, max_tokens=max_tokens, effort=effort):
+                    yield d
+            prov.stream, prov._wrapped = stream, True
+        return prov
+
+    brain.d.make_provider = wrap
+    return brain, cap, shell, els, inp, ev, provs, seen_efforts
+
+
+MAIN = "gemini:gemini-4-hydrogen"
+
+
+def test_planner_profile_maps_each_speed_to_a_model_and_effort():
+    from vayke.brain.providers import planner_profile
+
+    s = Settings()
+    assert planner_profile(MAIN, s, "fast") == ("gemini:gemini-3.5-flash-lite", "low")
+    assert planner_profile(MAIN, s, "balanced") == (MAIN, "low")
+    assert planner_profile(MAIN, s, "careful") == (MAIN, "medium")
+    assert planner_profile(MAIN, s, "nonsense") == (MAIN, "low")  # the setting, then balanced
+    s.effort = "high"
+    assert planner_profile(MAIN, s, "balanced") == (MAIN, "high")
+    assert planner_profile(MAIN, s, "careful") == (MAIN, "high")
+    s.planner_speed = "fast"
+    assert planner_profile(MAIN, s)[0] == "gemini:gemini-3.5-flash-lite"
+    # a quick-check model of another service is never used to plan: the screen stays with the chosen one
+    s.fast_provider = "openai:gpt-6-luna"
+    assert planner_profile(MAIN, s, "fast") == (MAIN, "low")
+    assert planner_profile("groq:qwen/qwen3.8-27b", Settings(), "fast") == ("groq:qwen/qwen3.8-27b", "low")
+    assert planner_profile("demo:", Settings(), "fast") == ("demo:", "low")
+
+
+def test_simple_requests_are_told_apart_from_long_jobs():
+    from vayke.brain.loop import simple_request
+
+    assert simple_request("Type Sam into the name field and press Search.")
+    assert simple_request("open notepad")
+    assert not simple_request("Open Contacts and add Dana, then open Notepad and write a note.")
+    assert not simple_request("Fill in the form. Then save it.")
+    assert not simple_request("x" * 200)
+    assert not simple_request("")
+
+
+def test_fast_speed_plans_on_the_fast_model_at_low_effort():
+    brain, cap, shell, els, inp, ev, provs, efforts = make_speed(
+        {"gemini:quick": [['type #2 "Jev"', "click #1", 'done "Searched"']]}, speed="fast")
+    out = run(brain.run("Fill in the search form for the Jev account, then press Search and wait.", "background"))
+    assert out.state == "done"
+    assert efforts == [("gemini:quick", "low")]
+    assert MAIN not in provs.made
+
+
+def test_balanced_plans_a_long_job_on_the_main_model_and_a_simple_one_on_the_fast_model():
+    long_job = "Open Contacts and add Dana Reyes, then open Notepad and write that she was added."
+    brain, *_rest, provs, efforts = make_speed({MAIN: [['done "ok"']]})
+    run(brain.run(long_job, "background"))
+    assert efforts == [(MAIN, "low")]
+    brain, *_rest, provs, efforts = make_speed({"gemini:quick": [['done "ok"']]})
+    run(brain.run("press search", "background"))
+    assert efforts == [("gemini:quick", "low")]
+    brain, *_rest, provs, efforts = make_speed({MAIN: [['done "ok"']]}, speed="careful")
+    run(brain.run("press search", "background"))
+    assert efforts == [(MAIN, "medium")]
+
+
+def test_the_main_model_takes_over_when_the_fast_model_gets_a_step_wrong():
+    brain, cap, shell, els, inp, ev, provs, efforts = make_speed(
+        {"gemini:quick": [["click #99"]], MAIN: [["click #1", 'done "Searched"']]}, speed="fast")
+    out = run(brain.run("search", "background"))
+    assert out.state == "done"
+    assert [spec for spec, _ in efforts] == ["gemini:quick", MAIN]
+    assert "no_element" in provs.by_spec[MAIN].messages[0][1].text  # the main model sees what went wrong
+
+
+def test_a_rate_limited_main_model_hands_the_turn_to_the_fast_model():
+    from vayke.core.types import ProviderError
+
+    limited = ProviderError("Gemini is rate limiting requests.", status=429, retryable=True)
+    brain, cap, shell, els, inp, ev, provs, efforts = make_speed(
+        {"gemini:quick": [["click #1", 'done "Searched"']]}, refuse={MAIN: limited})
+    out = run(brain.run("Find the Jev account, then press Search and wait for the results.", "background"))
+    assert out.state == "done", out.summary
+    assert els.acts == [(1, "invoke", "")]
+    assert provs.by_spec[MAIN].calls == 1 and [s for s, _ in efforts] == [MAIN, "gemini:quick"]
+
+
+def test_a_refusal_after_the_switch_still_fails_the_task_with_its_message():
+    from vayke.core.types import ProviderError
+
+    brain, cap, shell, els, inp, ev, provs, efforts = make_speed(
+        {}, refuse={MAIN: ProviderError("Gemini is rate limiting requests.", status=429, retryable=True),
+                    "gemini:quick": ProviderError("Gemini is having trouble right now (503).", status=503)})
+    out = run(brain.run("Find the Jev account, then press Search and wait for the results.", "background"))
+    assert out.state == "failed" and "503" in out.summary
+    assert ev.notices
+
+
+# --------------------------------------------------------------------------- fewer turns, less waiting
+
+
+def test_done_right_after_the_steps_is_checked_without_another_planner_turn():
+    brain, cap, shell, els, inp, ev, planner, checker = make([['type #2 "Jev"', "click #1", 'done "Searched"']],
+                                                             verify="unused")
+    dec = FakeDecider(0.95)
+    brain.d.decider = lambda: dec
+    out = run(brain.run("search for Jev", "background"))
+    assert out.state == "done" and planner.calls == 1 and len(dec.calls) == 1 and checker.calls == 0
+
+
+def test_a_done_with_no_steps_is_checked_without_waiting_for_the_screen_to_settle():
+    brain, cap, shell, els, inp, ev, planner, checker = make([["click #1"], ['done "Searched"']], verify="unused")
+    brain.d.decider = lambda dec=FakeDecider(0.95): dec
+    small = []
+    original = cap.grab
+
+    def counting(display=None, *, max_edge=1280, quality=70):
+        if max_edge == 320:
+            small.append(1)
+        return original(display, max_edge=max_edge, quality=quality)
+
+    cap.grab = counting
+    assert run(brain.run("search", "background")).state == "done"
+    assert len(small) == 3  # the look before the click, one settle of two samples, nothing before the check
+
+
+def test_a_line_after_a_key_that_opened_a_dialog_is_not_run_blind():
+    brain, cap, shell, els, inp, ev, planner, _ = make([["press ctrl+s", 'type "report.txt"'], ['done "ok"']],
+                                                     mode_settings={"drive_fallback": "always", "drive_allowed": True})
+    original_post = inp.post
+
+    def post_and_open(events):
+        original_post(events)
+        if any(e.kind == "key_down" and e.key == "s" for e in events):
+            cap.level = 200  # the Save As dialog appeared
+
+    inp.post = post_and_open
+    out = run(brain.run("save it as report.txt", "drive"))
+    assert out.state == "done"
+    assert [s["state"] for s in ev.tasks[-1]["steps"]] == ["ok", "skipped"]
+    assert not any(e.kind == "text" for e in inp.events)
+    assert "not run" in planner.messages[1][1].text
+
+
+def test_lines_after_an_opener_that_opened_nothing_still_run():
+    brain, cap, shell, els, inp, ev, planner, _ = make([["press ctrl+s", 'type "x"'], ['done "ok"']],
+                                                     mode_settings={"drive_fallback": "always", "drive_allowed": True})
+    out = run(brain.run("save", "drive"))
+    assert out.state == "done"
+    assert [s["state"] for s in ev.tasks[-1]["steps"]] == ["ok", "ok"]
+
+
+def test_after_open_the_settle_waits_for_the_new_window():
+    import threading
+    import time as _time
+
+    brain, cap, shell, els, inp, ev, planner, _ = make([['open "notepad"'], ['done "Opened"']])
+    notepad = WindowInfo(hwnd=200, pid=2, app="notepad", title="Untitled - Notepad", rect=(0, 0, 800, 600))
+    real_open = shell.open
+
+    def slow_open(target, *, activate=True):
+        def appear():
+            _time.sleep(0.6)  # the app takes a moment to start
+            shell.window, shell.front = notepad, 200
+            cap.level = 120
+        threading.Thread(target=appear, daemon=True).start()
+        return real_open(target, activate=activate)
+
+    shell.open = slow_open
+    out = run(brain.run("open notepad", "background"))
+    assert out.state == "done" and planner.calls == 2
+    assert "Notepad" in planner.messages[1][1].text  # the second turn saw the new window, not the old one
+
+
+def test_the_next_observation_is_read_while_the_settle_finishes_and_an_unchanged_screen_is_not_read_again():
+    brain, cap, shell, els, inp, ev, planner, _ = make([["press ctrl+t"], ["click #99"], ['done "ok"']],
+                                                     mode_settings={"drive_fallback": "always", "drive_allowed": True})
+    snaps = []
+    original = els.snapshot
+
+    def counting(frame, hwnd=None, *, limit=160):
+        snaps.append(frame.seq)
+        return original(frame, hwnd, limit=limit)
+
+    els.snapshot = counting
+    out = run(brain.run("new tab", "background"))
+    assert out.state == "done" and planner.calls == 3
+    # turn 1 reads the screen; turn 2's read happens during the settle after ctrl+t; turn 3 follows a
+    # step that failed and changed nothing, so the same screen is used again
+    assert len(snaps) == 2
+
+
+def test_each_turn_logs_where_its_time_went(caplog):
+    import logging
+
+    caplog.set_level(logging.INFO, logger="vayke.brain")
+    brain, cap, shell, els, inp, ev, planner, _ = make([['type #2 "Secret name"', "click #1"], ['done "ok"']])
+    run(brain.run("search", "background"))
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("planner turn")]
+    assert len(lines) == 2, lines  # one line per turn
+    first = lines[0]
+    for part in ("observe ", "first line ", "reply ", "steps ", "settle ", "gemini-4-hydrogen at low effort"):
+        assert part in first, first
+    assert all("Secret" not in m for m in lines)

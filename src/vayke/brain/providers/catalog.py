@@ -6,7 +6,7 @@ Defaults were checked against each provider's own documentation in December
 """
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable
 
 from ...core.text import N_
 from ...core.types import ProviderInfo
@@ -140,6 +140,41 @@ def split_spec(spec: str) -> tuple[str, str]:
     """``"vendor:model"`` -> (canonical vendor, model). The model may itself contain colons."""
     vendor, _, model = (spec or "").strip().partition(":")
     return canonical_vendor(vendor), model.strip()
+
+
+PLANNER_SPEEDS: tuple[str, ...] = ("fast", "balanced", "careful")
+_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+
+
+def planner_profile(spec: str, settings: Any, speed: str | None = None, *,
+                    fast_spec: Callable[[str], str] | None = None) -> tuple[str, str]:
+    """(model spec, effort) the planner uses at a speed ("fast", "balanced", "careful").
+
+    * fast: the vendor's fast model (``fast_spec_for``) at low effort. (Its least thinking,
+      "minimal", was measured to type a full name into a "First name" field; "low" got the same
+      form right.) Only a model of the same vendor is used, so the screen never goes to a service
+      the user did not pick for planning; with no such model, the main model at low effort.
+    * balanced: the main model at ``settings.effort`` (low by default).
+    * careful: the main model one level of thinking above that, at least medium.
+
+    Unknown speeds count as balanced. The adapters clamp the effort to what each model accepts.
+    ``fast_spec`` replaces ``fast_spec_for`` (the controller and tests pass their own).
+    """
+    speed = speed if speed in PLANNER_SPEEDS else (getattr(settings, "planner_speed", "") or "balanced")
+    if speed not in PLANNER_SPEEDS:
+        speed = "balanced"
+    effort = getattr(settings, "effort", "") or "low"
+    if effort not in _EFFORTS:
+        effort = "low"
+    if speed == "careful":
+        i = max(_EFFORTS.index(effort) + 1, _EFFORTS.index("medium"))
+        return spec, _EFFORTS[min(i, _EFFORTS.index("high"))]
+    if speed == "fast":
+        fast = fast_spec(spec) if fast_spec is not None else fast_spec_for(spec, settings)
+        if fast and fast != spec and split_spec(fast)[0] == split_spec(spec)[0]:
+            return fast, "low"
+        return spec, "low"
+    return spec, effort
 
 
 def fast_spec_for(spec: str, settings: Any) -> str:

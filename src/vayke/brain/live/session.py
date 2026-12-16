@@ -42,6 +42,8 @@ RECENT_TOOL_S = 4.0  # frames stay fast this long after a tool ran
 SAME_FRAME = 1.0  # thumbnail difference below which a frame is not worth sending
 SILENCE_WARN_S = 20  # silence_left_s is reported during this final stretch
 AUDIO_QUEUE = 64  # about 2.5 s of 40 ms chunks; the oldest is dropped beyond that
+WATCH_S = 0.4  # how often the window in front is checked for the screen summary
+START_SUMMARY_WAIT_S = 0.4  # how long start() waits after connecting for the first summary
 
 
 @dataclass
@@ -63,6 +65,9 @@ class LiveDeps:
     decider: Callable[[], Any] | None = None  # the decision model for check and the resolver, or None
     echo: Any = None  # EchoGuard-like or None
     detector: Any = None  # SpeechDetector-like or None
+    # Windows' change signals for settling after an action (vayke.win.events.ChangeWatcher). None:
+    # the shared one when the elements backend is the real UI Automation one; False: frames only.
+    changes: Any = None
     # For tests: the clock the pacing and the cost guard read, the sleep used while settling,
     # and whether start() runs the 20 Hz ticker by itself (tests call tick() instead).
     clock: Callable[[], float] = time.monotonic
@@ -135,6 +140,9 @@ class LiveSession:
         self._last_usage_report = -1e9
         self._in_line = ""
         self._out_line = ""
+        self._watch_task: asyncio.Future | None = None
+        self._last_watch = -1e9
+        self._screen_dirty = False  # a changed frame went out since the last screen check
 
     # ------------------------------------------------------------------ public
 
@@ -157,20 +165,29 @@ class LiveSession:
         self._error = ""
         self._reconnecting = False
         self._set_state("connecting")
+        # The window in front is read while the connection opens, so the model knows its controls
+        # before the user's first request and does not have to call look first.
+        summary = asyncio.ensure_future(self.tools.summary_now()) if self.tools.summaries else None
         try:
             await d.backend.connect(system_instruction(d.settings.mode, d.settings.language), TOOL_SPECS)
-        except ProviderError as exc:
+        except BaseException as exc:
+            if summary is not None:
+                summary.cancel()
+            if not isinstance(exc, Exception):
+                raise  # cancelled while connecting: as before, the caller cleans up
+            if summary is not None:
+                await asyncio.gather(summary, return_exceptions=True)
             self._starting = False
-            self._set_state("error", str(exc))
-            self._set_state("off")
-            raise
-        except Exception as exc:
-            self._starting = False
+            if isinstance(exc, ProviderError):
+                self._set_state("error", str(exc))
+                self._set_state("off")
+                raise
             log.warning("live connect failed: %s", type(exc).__name__)
             self._set_state("off")
             raise ProviderError(
                 N_("Vayke could not start the conversation."), hint=N_("Check your internet connection and try again.")
             ) from exc
+        await self._first_summary(summary)
         self._audio_q = asyncio.Queue(maxsize=AUDIO_QUEUE)
         try:
             d.speaker.start()
@@ -197,6 +214,7 @@ class LiveSession:
         self._last_activity = now
         self._last_frame_try = -1e9
         self._last_frame = None
+        self._last_watch = -1e9
         self._running = True
         self._starting = False
         self._pumps = [
@@ -206,6 +224,28 @@ class LiveSession:
         if d.run_ticker:
             self._pumps.append(asyncio.ensure_future(self._ticker()))
         self._update_state()
+
+    async def _first_summary(self, summary: asyncio.Future | None) -> None:
+        """Send the screen summary read while connecting, as quiet context (no turn starts)."""
+        if summary is None:
+            return
+        done, _ = await asyncio.wait({summary}, timeout=START_SUMMARY_WAIT_S)
+        if not done:
+            summary.cancel()  # too slow to hold up the start: the ticker sends one when it is ready
+            await asyncio.gather(summary, return_exceptions=True)
+            self.tools.forget_told()
+            return
+        try:
+            text = summary.result()
+        except Exception:
+            text = None
+        if text:
+            try:
+                await self.d.backend.send_context(text)
+                log.info("screen summary sent at the start")
+            except Exception:
+                log.warning("sending the screen summary failed", exc_info=True)
+                self.tools.forget_told()
 
     async def stop(self, reason: str = "") -> None:
         """End the conversation. Idempotent; safe to call from a tool or an event."""
@@ -224,7 +264,8 @@ class LiveSession:
                     log.warning("stopping audio failed", exc_info=True)
             await self.tools.shutdown()
             me = asyncio.current_task()
-            pending = [t for t in [*self._tool_tasks.values(), *self._pumps, self._frame_task, *self._tasks]
+            pending = [t for t in [*self._tool_tasks.values(), *self._pumps, self._frame_task, self._watch_task,
+                                   *self._tasks]
                        if t is not None and t is not me and not t.done()]
             for t in pending:
                 t.cancel()
@@ -301,6 +342,27 @@ class LiveSession:
         """Tell the model something from Vayke itself (a job ended, a step was answered)."""
         if self._running:
             self._spawn(self._send_text_safe(text))
+
+    def context_ok(self) -> bool:
+        """Quiet context can go out now: the model is not answering, about to answer or acting.
+
+        (Context sent while the model generates interrupts it.) The user may be speaking."""
+        return (
+            self._running and not self._busy and not self._awaiting and not self._out_line
+            and not self._speaker_playing() and not self._reconnecting
+        )
+
+    def send_context(self, text: str) -> None:
+        """Add something to the conversation without starting a turn (the screen summary)."""
+        if self._running:
+            self._spawn(self._send_context_safe(text))
+
+    async def _send_context_safe(self, text: str) -> None:
+        try:
+            await self.d.backend.send_context(text)
+        except Exception:
+            log.warning("sending context to the live model failed", exc_info=True)
+            self.tools.forget_told()
 
     # ------------------------------------------------------------------ threads and tasks
 
@@ -670,6 +732,13 @@ class LiveSession:
             self._last_frame_try = now
             self._frame_task = asyncio.ensure_future(self._send_frame())
 
+        # the screen summary: a new window in front, or a screen whose controls are mostly new
+        if (self.tools.summaries and (self._watch_task is None or self._watch_task.done())
+                and now - self._last_watch >= WATCH_S):
+            self._last_watch = now
+            changed, self._screen_dirty = self._screen_dirty, False
+            self._watch_task = asyncio.ensure_future(self._watch_screen(changed))
+
         # the cost guard
         quiet = now - self._last_activity
         left = float(s.live_silence_end_s) - quiet
@@ -705,6 +774,14 @@ class LiveSession:
             }
         )
 
+    async def _watch_screen(self, changed: bool) -> None:
+        try:
+            await self.tools.watch_screen(changed)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.warning("checking the screen for a summary failed", exc_info=True)
+
     async def _send_frame(self) -> None:
         """Capture the display of the foreground window and send it if it changed."""
         d = self.d
@@ -727,6 +804,7 @@ class LiveSession:
         try:
             await d.backend.send_frame(frame.jpeg)
             self._last_frame = frame
+            self._screen_dirty = True
         except asyncio.CancelledError:
             raise
         except Exception:

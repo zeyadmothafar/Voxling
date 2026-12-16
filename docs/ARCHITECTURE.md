@@ -101,6 +101,26 @@ Rules that keep it safe and cheap:
   speakers.
 - Esc twice ends the conversation and anything it was doing.
 
+## Speed
+
+- **Screen summary.** At the start of a conversation and whenever another
+  window comes to the front, the live session sends the model a short list of
+  the window's controls with refs (`e7`) as quiet context (`clientContent` with
+  `turnComplete: false`, only while the model is not answering), so it can act
+  without calling `look` first. Password fields show as "(password)".
+- **Settle on Windows' signals.** `win/events.py` (`ChangeWatcher`, its own
+  daemon thread with out-of-context WinEvent hooks) ends a settle wait about
+  120 ms after the target app stops raising show/hide/name/value/focus events;
+  small-frame comparison is the fallback, and opening an app is judged by
+  frames only.
+- **Reuse.** The element table is reused while the window and the screen are
+  unchanged; any line that acts clears it. Screenshot and table are read in
+  parallel.
+- **Planner speed.** `settings.planner_speed` (fast | balanced | careful) picks
+  the planner's model and effort (`providers.planner_profile`). On the fast
+  model, the main model takes over at the first sign of trouble; a 429 or 5xx
+  before any text retries once on the other model of the same service.
+
 ## Decision models
 
 Quick questions with a fixed set of answers ("is this step done?", "which of
