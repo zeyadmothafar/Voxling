@@ -98,6 +98,14 @@ class _Events:
     def live_usage(self, info: dict) -> None:
         self.c.bridge.liveUsage.emit(dict(info))
 
+    def set_mode(self, mode: str) -> None:
+        """The user asked, in the conversation, to change how Vayke acts."""
+        self.c.on_mode_selected(mode)
+        name = {"dry-run": N_("Practice"), "guide": N_("Show me how"), "background": N_("In the background"),
+                "drive": N_("Use my mouse")}.get(mode)
+        if name and self.c.settings.mode == mode:
+            self.c.bridge.notice.emit("info", fmt("Vayke now works this way: {mode}.", mode=marked(name)), "")
+
 
 class Controller(QObject):
     def __init__(self, settings: Settings, secrets: SecretStore, bridge: Bridge):

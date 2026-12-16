@@ -64,7 +64,10 @@ _COORDS = {
 
 def system_prompt(mode: str, coordinate_space: str, grammar: str) -> str:
     text = _CORE.format(coords=_COORDS.get(coordinate_space, _COORDS["pixels"]), grammar=grammar.strip())
-    return text + "\n" + _MODE.get(mode, _MODE["background"]) + "\n"
+    return (text + "\n" + _MODE.get(mode, _MODE["background"]) + "\n"
+            + "When you talk to the user about modes, use the names they see: Practice (dry run), Show me how "
+            "(guide), In the background, Use my mouse (drive). If the mode stops you doing what they asked, "
+            "tell them which mode they are in and that they can switch in the panel under How Vayke works.\n")
 
 
 @dataclass

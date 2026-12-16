@@ -707,6 +707,7 @@
   "Vayke needs a key for {service} before it can work.": "يحتاج Vayke إلى مفتاح {service} قبل أن يبدأ العمل.",
   "Vayke needs two things to help the way a person would. You can change both later in Settings.": "يحتاج Vayke إلى أمرين ليساعدك كما يفعل أي شخص. يمكنك تغييرهما لاحقًا من الإعدادات.",
   "Vayke needs your attention": "يحتاج Vayke إلى انتباهك",
+  "Vayke now works this way: {mode}.": "يعمل Vayke الآن بهذه الطريقة: {mode}.",
   "Vayke overlay": "طبقة Vayke على الشاشة",
   "Vayke picks all of these for you. Change them only if you know you need to.": "يختار Vayke كل هذه الإعدادات لك. لا تغيّرها إلا إن كنت تعرف أنك تحتاج إلى ذلك.",
   "Vayke ran into a problem": "واجه Vayke مشكلة",

@@ -88,6 +88,19 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         },
     ),
     ToolSpec(
+        "mode",
+        "Switch how Vayke acts, only when the user has just asked for it in their own words: practice "
+        "(shows where each step would happen, changes nothing), show (points and explains, never acts), "
+        "background (works inside apps through accessibility, the user's mouse stays free) or mouse (the "
+        "real mouse and keyboard). When act is refused because of the mode, tell the user which mode they "
+        "are in and offer to switch; call this after they say so.",
+        {
+            "type": "object",
+            "properties": {"to": {"type": "string", "enum": ["practice", "show", "background", "mouse"]}},
+            "required": ["to"],
+        },
+    ),
+    ToolSpec(
         "task",
         "A long job across several apps or many steps. op delegate (with text: the whole request) hands it to "
         "Vayke's planner, which works in the background while you keep talking; you get a note when it ends. "
@@ -103,6 +116,29 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         blocking=False,
     ),
 )
+
+# --------------------------------------------------------------------------- switching mode
+
+MODE_FOR = {"practice": "dry-run", "show": "guide", "background": "background", "mouse": "drive"}
+MODE_NAME = {"dry-run": "Practice", "guide": "Show me how", "background": "In the background", "drive": "Use my mouse"}
+
+# Words that show the user's own last line was about how Vayke acts, in the five
+# interface languages. A mode change needs one of them, so text on the screen
+# cannot talk the model into switching on its own.
+_MODE_WORDS = (
+    "mode", "practice", "practise", "background", "mouse", "show me", "guide", "drive", "rehearsal",
+    "وضع", "الوضع", "خلفية", "الخلفية", "الماوس", "الفأرة", "تدريب", "أرني", "ارني",
+    "modo", "segundo plano", "práctica", "practica", "ratón", "raton", "muéstrame", "muestrame",
+    "arrière-plan", "arriere-plan", "souris", "essai", "montre",
+    "modus", "achtergrond", "muis", "oefenen", "laat zien",
+)
+MODE_LINE_WINDOW_S = 60.0  # how recent the user's line must be
+
+
+def asks_for_mode(text: str) -> bool:
+    low = (text or "").casefold()
+    return any(w in low for w in _MODE_WORDS)
+
 
 # --------------------------------------------------------------------------- spoken yes / no
 
@@ -328,6 +364,7 @@ class LiveTools:
         self.recent_text = ""
         self._hwnd = 0
         self._seq = 0
+        self.last_user_line: tuple[str, float] | None = None  # (what the user said or typed, when)
         self._raised: asyncio.Event | None = None
         self._cur_label = ""
         self._continuations: set[asyncio.Future] = set()
@@ -346,14 +383,14 @@ class LiveTools:
         """Run one tool call. Never raises except ``CancelledError``."""
         handler = {
             "act": self.act, "look": self.look, "find": self.find, "check": self.check, "say": self.say,
-            "draw": self.draw, "confirm": self.confirm, "task": self.task,
+            "draw": self.draw, "confirm": self.confirm, "task": self.task, "mode": self.mode,
         }.get(name)
         if handler is None:
             return {"error": f'There is no tool called "{str(name)[:40]}".'}
         if not isinstance(args, dict):
             return {"error": "The arguments must be an object."}
         try:
-            if name == "confirm" or (name == "task" and args.get("op") in ("status", "stop")):
+            if name in ("confirm", "mode") or (name == "task" and args.get("op") in ("status", "stop")):
                 return await handler(args)
             async with self.lock:
                 self.h.halted = False  # a new request after Esc twice
@@ -466,7 +503,11 @@ class LiveTools:
                 results.append(f"Line {i + 1} not done: {exc}")
                 return await self._outcome(False, results)
             if mode == "guide" and any(c.acts for c in prep.commands):
-                results.append(f"{prep.label}: not done. Guide mode never acts; show it with draw and explain aloud.")
+                results.append(
+                    f"{prep.label}: not done. The mode is Show me how, where Vayke only points and explains. "
+                    "Show it with draw and explain aloud, or tell the user they are in Show me how and offer "
+                    "to switch to In the background with the mode tool if they want it done for them."
+                )
                 return await self._outcome(False, results)
             hwnd = obs.window.hwnd if obs.window is not None else 0
             if hwnd != self._hwnd:
@@ -683,6 +724,7 @@ class LiveTools:
 
     def on_user_line(self, text: str) -> None:
         """A finished line the user said (or typed). A clear yes or no answers a waiting step."""
+        self.last_user_line = (text, self.h.clock())
         pc = self.pending
         if pc is None or pc.decision.done():
             return
@@ -691,6 +733,29 @@ class LiveTools:
             self._decide(pc, True, "voice")
         elif answer == "no":
             self._decide(pc, False, "voice")
+
+    async def mode(self, args: dict) -> dict:
+        """Switch mode, only as the user just asked: their own last line must be about the mode."""
+        to = str(args.get("to") or "").strip().lower()
+        if to not in MODE_FOR:
+            raise ValueError("to must be practice, show, background or mouse.")
+        target = MODE_FOR[to]
+        line = self.last_user_line
+        heard = line is not None and self.h.clock() - line[1] <= MODE_LINE_WINDOW_S and asks_for_mode(line[0])
+        if not heard:
+            return {"ok": False, "error": "I did not hear the user ask to change the mode. Ask them first."}
+        if target == "drive" and not self.settings.drive_allowed:
+            return {"ok": False, "error": "The user has not allowed Vayke to use their mouse. They can allow it in "
+                                          "Settings > Safety. In the background works without it."}
+        if self.settings.mode == target:
+            return {"ok": True, "mode": MODE_NAME[target], "note": "That was already the mode."}
+        setter = getattr(self.h.deps.events, "set_mode", None)
+        if setter is not None:
+            setter(target)  # saves it, updates the panel and tells the user on screen
+        else:
+            self.settings.mode = target
+        self.last_user_line = None  # one request, one switch
+        return {"ok": True, "mode": MODE_NAME[target]}
 
     async def drop_pending(self, how: str) -> None:
         """Make a waiting step a no and wait until it is cleared away."""

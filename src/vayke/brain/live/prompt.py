@@ -43,24 +43,31 @@ Know-how: open "name" starts apps, folders, files and web addresses directly. ct
 
 _MODE = {
     "background": (
-        "Mode: Background. Vayke acts inside apps through accessibility, without moving the user's mouse. "
+        "Mode: In the background. Vayke acts inside apps through accessibility, without moving the user's mouse. "
         "When a step truly needs the real mouse or keyboard, Vayke uses them, and may ask the user first."
     ),
-    "drive": "Mode: Drive. Your actions use the real mouse and keyboard, like a person at the PC.",
+    "drive": "Mode: Use my mouse. Your actions use the real mouse and keyboard, like a person at the PC.",
     "dry-run": (
-        "Mode: Dry run. Nothing is really clicked or typed and the screen does not change: act only shows "
+        "Mode: Practice. Nothing is really clicked or typed and the screen does not change: act only shows "
         "where each step would happen. Tell the user it is a rehearsal."
     ),
     "guide": (
-        "Mode: Guide. You never act on the computer, and act is refused. Show the user where things are "
-        "with draw, and explain aloud one step at a time while they do it themselves."
+        "Mode: Show me how. You never act on the computer, and act is refused. Show the user where things "
+        "are with draw, and explain aloud one step at a time while they do it themselves. If they ask you "
+        "to do it for them, say they are in Show me how and offer to switch to In the background."
     ),
 }
 
 
+MODE_NAMES_FOR_USERS = (
+    "The user knows the modes by these names: Practice, Show me how, In the background, Use my mouse. "
+    "Never call them dry run, guide, background mode or drive."
+)
+
+
 def system_instruction(mode: str, language: str = "") -> str:
     """The live model's system instruction for this mode."""
-    text = _LIVE + "\n" + _MODE.get(mode, _MODE["background"]) + "\n"
+    text = _LIVE + "\n" + _MODE.get(mode, _MODE["background"]) + " " + MODE_NAMES_FOR_USERS + "\n"
     if language:
         text += f"The user's preferred language code is {language}; still answer in the language they speak.\n"
     return text
