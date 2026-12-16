@@ -346,9 +346,43 @@ def test_audio_events_play_and_an_interruption_flushes_and_finishes_the_caption(
         h.backend.push(LiveEvent("interrupted"))
         await until(lambda: h.speaker.flushes == 1)
         assert h.speaker.played == [b"pcm1"]
-        assert ("vayke", "Opening", False) in h.ev.captions
-        assert ("vayke", "Opening it now", False) in h.ev.captions
-        assert h.ev.captions[-1] == ("vayke", "Opening it now", True)
+        # No word-by-word caption: only the finished line.
+        assert h.ev.captions == [("vayke", "Opening it now", True)]
+        await h.session.stop()
+
+    run(main())
+
+
+def test_captions_show_whole_sentences_and_each_step_on_its_own_line():
+    async def main():
+        h = make()
+        await h.session.start()
+        for piece in ("The ", "draft email", " is open.", " Anything ", "else"):
+            h.backend.push(LiveEvent("transcript_out", text=piece))
+        await until(lambda: any(c[1] == "The draft email is open." for c in h.ev.captions))
+        mine = [c for c in h.ev.captions if c[0] == "vayke"]
+        assert mine == [("vayke", "The draft email is open.", False)]  # never "The" or "The draft email"
+        h.backend.push(LiveEvent("transcript_out", final=True))
+        await until(lambda: h.ev.captions[-1][2])
+        assert h.ev.captions[-1] == ("vayke", "The draft email is open. Anything else", True)
+        await h.session.stop()
+
+    run(main())
+
+
+def test_step_sentences_get_a_space_and_a_tool_call_ends_the_caption_line():
+    from vayke.brain.live.session import _whole_sentences
+
+    assert _whole_sentences("Version 3.5 is") == ""
+    assert _whole_sentences("Done. The draft") == "Done."
+
+    async def main():
+        h = make()
+        await h.session.start()
+        h.backend.push(LiveEvent("transcript_out", text="Reading the presentation."))
+        h.backend.push(LiveEvent("transcript_out", text="Drafting the email."))
+        await until(lambda: any("Drafting" in c[1] for c in h.ev.captions))
+        assert ("vayke", "Reading the presentation. Drafting the email.", False) in h.ev.captions
         await h.session.stop()
 
     run(main())
@@ -844,9 +878,11 @@ class _AnnouncedDecider:
         return {q.key: Answer("yes_no", yes=self.yes, confidence=max(self.yes, 1 - self.yes)) for q in questions}
 
 
-def test_a_turn_that_only_announces_a_step_gets_a_reminder_to_do_it():
-    from vayke.brain.live.session import STEP_NUDGE_TEXT
+def _reminders(h) -> list[str]:
+    return [t for t in h.backend.texts if t.startswith("(Vayke: the user's request is not finished yet")]
 
+
+def test_a_turn_that_only_announces_a_step_gets_a_reminder_to_do_it():
     async def main():
         h = make()
         judge = _AnnouncedDecider(0.9)
@@ -855,31 +891,85 @@ def test_a_turn_that_only_announces_a_step_gets_a_reminder_to_do_it():
         await say_line(h, "Summarise the deck and email it")
         h.backend.push(LiveEvent("transcript_out", text="Creating the email draft.", final=True))
         h.backend.push(LiveEvent("turn_complete"))
-        await until(lambda: STEP_NUDGE_TEXT in h.backend.texts, timeout=2.0)
+        await until(lambda: _reminders(h), timeout=2.0)
         assert "Creating the email draft." in judge.asked[0] and "Summarise the deck" in judge.asked[0]
+        text = _reminders(h)[0]
+        assert "Summarise the deck and email it" in text and "did not call the tool" in text
         await h.session.stop()
 
     run(main())
 
 
-def test_no_step_reminder_after_a_finished_job_or_a_tool_call():
-    from vayke.brain.live.session import STEP_NUDGE_TEXT
+def test_a_job_that_stops_after_a_step_is_reminded_and_the_judge_sees_the_steps():
+    """The user's case: the slides were read, the model said "Drafting the email." in the same turn
+    as the reading, and stopped. A turn with a tool call is judged too."""
+    async def main():
+        h = make()
+        judge = _AnnouncedDecider(0.9)
+        h.session.d.decider = lambda: judge
+        await h.session.start()
+        await say_line(h, "Open the deck, summarise it and email the summary")
+        h.backend.push(LiveEvent("transcript_out", text="Reading it."))
+        h.backend.push(FakeLiveBackend.tool_call("t9", "look"))
+        await until(lambda: h.backend.tool_results)
+        h.backend.push(LiveEvent("transcript_out", text="Drafting the email.", final=True))
+        h.backend.push(LiveEvent("turn_complete"))
+        await until(lambda: _reminders(h), timeout=2.0)
+        assert "Steps done so far" in judge.asked[0] and "- look: ok" in judge.asked[0]
+        assert "did not call the tool" not in _reminders(h)[0]  # it did call one this turn
+        await h.session.stop()
 
+    run(main())
+
+
+def test_no_reminder_when_the_job_is_done_or_nothing_was_asked_and_at_most_two_per_request():
     async def main():
         h = make()
         h.session.d.decider = lambda: _AnnouncedDecider(0.1)  # "the job is done"
         await h.session.start()
+        h.backend.push(LiveEvent("transcript_out", text="Hello there.", final=True))
+        h.backend.push(LiveEvent("turn_complete"))
+        await asyncio.sleep(0.2)
+        assert not _reminders(h), "no request from the user: nothing to finish"
+        await say_line(h, "Email the summary")
         h.backend.push(LiveEvent("transcript_out", text="The draft is open.", final=True))
         h.backend.push(LiveEvent("turn_complete"))
         await asyncio.sleep(0.2)
-        assert STEP_NUDGE_TEXT not in h.backend.texts
+        assert not _reminders(h)
         yes = _AnnouncedDecider(0.9)
         h.session.d.decider = lambda: yes
-        h.backend.push(LiveEvent("transcript_out", text="Reading it.", final=True))
-        h.backend.push(FakeLiveBackend.tool_call("t9", "look"))
-        h.backend.push(LiveEvent("turn_complete"))
-        await asyncio.sleep(0.2)
-        assert not yes.asked, "a turn with a tool call is not judged"
+        for i in range(6):
+            h.backend.push(LiveEvent("transcript_out", text=f"Working on it {i}.", final=True))
+            h.backend.push(LiveEvent("turn_complete"))
+            await asyncio.sleep(0.25)
+        assert len(_reminders(h)) == 4, "four reminders per request at most"
+        await h.session.stop()
+
+    run(main())
+
+
+def test_a_model_that_goes_quiet_mid_sentence_is_checked_and_reminded():
+    """The model said half a sentence ("Finding the") and then nothing: no tool call, no end of turn."""
+    async def main():
+        h = make()
+        judge = _AnnouncedDecider(0.9)
+        h.session.d.decider = lambda: judge
+        await h.session.start()
+        await say_line(h, "Open Q3 Review and email a summary")
+        h.backend.push(LiveEvent("transcript_out", text="Finding the"))
+        await until(lambda: any(True for _ in [h.session._out_line] if "Finding" in h.session._out_line))
+        h.clock.advance(3.0)
+        await h.session.tick()
+        await asyncio.sleep(0.05)
+        assert not judge.asked, "not quiet long enough yet"
+        h.clock.advance(6.0)
+        await h.session.tick()
+        await until(lambda: _reminders(h), timeout=2.0)
+        assert "Finding the" in judge.asked[0] and "did not call the tool" in _reminders(h)[0]
+        h.clock.advance(20.0)
+        await h.session.tick()
+        await asyncio.sleep(0.05)
+        assert len(judge.asked) == 1, "one check per quiet spell"
         await h.session.stop()
 
     run(main())

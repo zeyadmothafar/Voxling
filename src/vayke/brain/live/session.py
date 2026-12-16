@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import array
 import asyncio
+import re
 import collections
 import logging
 import math
@@ -56,11 +57,15 @@ AUDIO_OPEN_S = 10.0
 AUDIO_CLOSE_S = 2.0
 FRAME_LIMIT_S = 6.0
 WATCH_LIMIT_S = 12.0
-NUDGE_S = 10.0  # no reply this long after a tool result: remind the model once to carry on
+NUDGE_S = 6.0  # no reply at all this long after a tool result: remind the model once to carry on
 NUDGE_TEXT = ("(Vayke: the result of your last tool call is above. Carry on with the user's request now, "
               "and tell the user briefly what happened.)")
 STEP_NUDGE_TEXT = ("(Vayke: you said what you would do next but did not call the tool. Call the tool for "
                    "that step now, then carry on until the user's request is finished.)")
+UNFINISHED_TEXT = ("(Vayke: the user's request is not finished yet: \"{request}\". {missing}Do the next step "
+                   "now by calling the tool, without waiting for the user, then carry on until every part is done.)")
+STALL_S = 8.0  # mid-request, the model silent this long (no words, no tool, no turn end): check the job
+JOB_REMINDERS = 4  # reminders for one request at most: a model that keeps stopping is left to the user
 STOP_STEP_S = 2.0  # each step of stop(): the tools, the running tasks, releasing keys, closing the connection
 
 
@@ -126,6 +131,46 @@ def _span(seconds: float) -> str:
     return fmt_n("{n} second", "{n} seconds", seconds)  # tr: a length of time inside a sentence
 
 
+_SENTENCE_ENDS = (".", "!", "?", "\u061f", "\u3002", "\u2026")  # . ! ? Arabic question mark, 。 …
+
+
+def _whole_sentences(text: str) -> str:
+    """The text up to its last finished sentence ("" when the first sentence is still going)."""
+    flat = " ".join(str(text or "").split())
+    for i in range(len(flat) - 1, -1, -1):
+        # a sentence ends at . ! ? followed by a space or the end ("3.5" and "e.g" do not end one)
+        if flat[i] in _SENTENCE_ENDS and (i + 1 == len(flat) or flat[i + 1] == " "):
+            return flat[: i + 1]
+    return ""
+
+
+_LEAKED_CALL = re.compile(r"[,{]\s*\"?name\"?\s*:\s*\"?[\w.]+\"?\s*}?")  # ",name:files.open}"
+_GLUED = re.compile(r"(?<=[a-z0-9\)][.!?])(?=[A-Z])")
+
+
+def _tidy_caption(text: str) -> str:
+    """Gemini's transcript glues sentences ("email.Creating") and the model sometimes says a
+    step line twice in a row: one space between sentences, and a repeated sentence shown once."""
+    flat = _GLUED.sub(" ", " ".join(str(text or "").split()))
+    flat = _LEAKED_CALL.sub("", flat).strip()
+    out: list[str] = []
+    for part in re.split(r"(?<=[.!?\u061f])\s+", flat):
+        if part and (not out or part.casefold() != out[-1].casefold()):
+            out.append(part)
+    return " ".join(out)
+
+
+def _step_line(ev: LiveEvent, result: dict[str, Any]) -> str:
+    """One short line for a finished tool call, for the decision model's "is the job done?" check."""
+    args = ev.args if isinstance(ev.args, dict) else {}
+    name = str(ev.name or "?")
+    if name == "skill" and args.get("name"):
+        name = f"skill {args.get('name')}"
+    ok = "ok" if result.get("ok", True) else "failed"
+    what = str(result.get("summary") or result.get("error") or result.get("status") or "")
+    return f"{name}: {ok}. {' '.join(what.split())[:160]}".strip()
+
+
 class LiveSession:
     """The live conversation. Create one per conversation; ``start`` then ``stop``."""
 
@@ -167,6 +212,13 @@ class LiveSession:
         self._turn_tools = 0  # tool calls in its current turn
         self._result_open = False  # a tool result went back and the model has not finished a turn since
         self._user_since_result = False  # the user spoke after the last tool result
+        self._out_shown = ""  # the whole sentences of the model's current line already captioned
+        self._job_request = ""  # the user's latest request: what the model is working on
+        self._job_steps: list[str] = []  # the tool calls made for it, one short line each
+        self._job_said = ""  # what the model said while working on it
+        self._job_reminders = 0
+        self._last_out_at = 0.0  # when the model last said or did anything
+        self._stall_checked = -1  # the model-output count a quiet-time check already looked at
         self._activity = False  # the service says the user is speaking
         self._awaiting = False  # the user stopped; nothing has come back yet
         self._reconnecting = False
@@ -645,6 +697,7 @@ class LiveSession:
         now = self.clock()
         if k in ("audio", "transcript_out", "tool_call", "turn_complete"):
             self._model_out += 1  # the model answered something (the nudge watches this)
+            self._last_out_at = now
         if k == "audio":
             if ev.audio:
                 d.speaker.play(ev.audio)
@@ -662,15 +715,23 @@ class LiveSession:
                 d.events.caption("you", line, False)
         elif k == "transcript_out":
             self._finish_in()
-            self._out_line += ev.text
-            self._turn_said += ev.text
+            piece = ev.text or ""
+            if piece and self._out_line[-1:] in _SENTENCE_ENDS and piece[:1].isalnum():
+                piece = " " + piece  # "Reading the presentation." + "Drafting the email."
+            self._out_line += piece
+            self._turn_said += piece
+            self._job_said += piece
             self._awaiting = False
             self._last_activity = now
-            line = " ".join(self._out_line.split())
             if ev.final:
                 self._finish_out()
-            elif line:
-                d.events.caption("vayke", line, False)
+            else:
+                # Whole sentences only: a caption growing word by word ("The", "The draft",
+                # "The draft email...") reads like stuttering next to the voice.
+                done = _tidy_caption(_whole_sentences(self._out_line))
+                if done and done != self._out_shown:
+                    self._out_shown = done
+                    d.events.caption("vayke", done, False)
         elif k == "activity":
             self._activity = bool(ev.active)
             self._last_activity = now
@@ -682,6 +743,7 @@ class LiveSession:
         elif k == "tool_call":
             self._turn_tools += 1
             self._finish_in()
+            self._finish_sentences()  # each step line is its own caption; a half-said sentence carries on
             self._awaiting = False
             self._last_activity = now
             self._start_tool(ev)
@@ -717,10 +779,24 @@ class LiveSession:
             self._user_since_result = True
             self.d.events.caption("you", line, True)
             self.tools.on_user_line(line)
+            self._new_job(line)
+
+    def _finish_sentences(self) -> None:
+        """Caption the finished sentences of the model's line as final; keep the unfinished rest."""
+        flat = " ".join(self._out_line.split())
+        done = _whole_sentences(flat)
+        if not done:
+            return
+        self._out_line = flat[len(done):].lstrip()
+        self._out_shown = ""
+        line = _tidy_caption(done)
+        if line:
+            self.d.events.caption("vayke", line, True)
 
     def _finish_out(self) -> None:
-        line = " ".join(self._out_line.split())
+        line = _tidy_caption(" ".join(self._out_line.split()))
         self._out_line = ""
+        self._out_shown = ""
         if line:
             self.d.events.caption("vayke", line, True)
 
@@ -730,6 +806,7 @@ class LiveSession:
         self._finish_in()
         self.d.events.caption("you", text, True)
         self.tools.on_user_line(text)
+        self._new_job(text)
         self._awaiting = True
         self._last_activity = self.clock()
         self._spawn(self._send_text_safe(text))
@@ -764,6 +841,7 @@ class LiveSession:
         finally:
             self.tool_ended()
         if self._running and result is not None:
+            self._job_steps.append(_step_line(ev, result))
             try:
                 await self.d.backend.send_tool_result(ev.call_id, ev.name, result)
             except Exception:
@@ -773,24 +851,51 @@ class LiveSession:
             self._result_open, self._user_since_result = True, False
             self._spawn(self._nudge_if_silent(self._result_seq, self._model_out))
 
+    def _new_job(self, request: str) -> None:
+        self._job_request = " ".join(str(request or "").split())
+        self._job_steps, self._job_said, self._job_reminders = [], "", 0
+        self._last_out_at = self.clock()
+
+    def _watch_stall(self, now: float) -> None:
+        """Gemini Live sometimes stops dead mid-request: half a sentence ("Finding the"), then
+        nothing, no tool call and no end of turn, so no turn-end check runs. After STALL_S of total
+        quiet, check the job as if the turn had ended."""
+        if (not self._job_request or self.d.decider is None or self._job_reminders >= JOB_REMINDERS
+                or self._stall_checked == self._model_out or now - self._last_out_at < STALL_S):
+            return
+        if (self._busy or self._user_speaking() or self._speaker_playing() or self._reconnecting
+                or self.tools.pending is not None or self.tools.job_running or self._tool_tasks_running()):
+            return
+        self._stall_checked = self._model_out
+        log.info("live: the model went quiet mid-request; checking whether the request is finished")
+        said = " ".join(self._out_line.split())
+        self._user_since_result = False
+        self._spawn(self._judge_unfinished(self._job_request, list(self._job_steps),
+                                           " ".join(self._job_said.split()), said, 0, self._model_out))
+
+    def _tool_tasks_running(self) -> bool:
+        return any(not t.done() for t in self._tool_tasks.values())
+
     def _turn_ended(self) -> None:
-        """A model turn ended. If it made no tool call and its words only announced a step
-        ("Reading the presentation.", "Creating the email draft."), the job stalled: Gemini Live
-        sometimes says what it will do and then never calls the tool. Ask the decision model; on a
-        clear yes, remind it once to do that step."""
+        """A model turn ended. Gemini Live sometimes stops in the middle of a job: it reads the
+        slides, says "Drafting the email." and never calls the tool, or opens a file and goes quiet.
+        Ask the decision model whether the user's request is finished; when it clearly is not (and
+        the model is not waiting for the user's answer), remind it to do the next step."""
         said, tools = " ".join(self._turn_said.split()), self._turn_tools
         self._turn_said, self._turn_tools = "", 0
         self._result_open = False
-        if tools or not said or self.d.decider is None:
+        if not self._job_request or self.d.decider is None or self._job_reminders >= JOB_REMINDERS:
+            return
+        if not said and not self._job_steps:
             return
         self._user_since_result = False  # from here on, the user speaking cancels the reminder
-        self._spawn(self._judge_announced_step(said, self._model_out))
+        self._spawn(self._judge_unfinished(self._job_request, list(self._job_steps),
+                                           " ".join(self._job_said.split()), said, tools, self._model_out))
 
-    async def _judge_announced_step(self, said: str, out_before: int) -> None:
+    async def _judge_unfinished(self, request: str, steps: list[str], said_all: str, said: str,
+                                tools: int, out_before: int) -> None:
         from ..decide import Question, ask_or_none, yes_no_verdict
 
-        heard = self.tools.last_user_line
-        request = heard[0] if heard else ""
         try:
             decider = self.d.decider()
         except Exception:
@@ -798,27 +903,37 @@ class LiveSession:
         if decider is None:
             return
         q = Question(
-            key="announced", kind="yes_no",
-            text=("An assistant does jobs on a PC for the user by calling tools. Its turn just ended with the words "
-                  "below and no tool call. Did it only announce a step it is about to do (so the job is unfinished "
-                  "and it is not asking the user anything)?"),
-            yes_means="it said what it will do next, such as 'Creating the email draft.'",
-            no_means="it reported the job done, answered a question, asked the user something, or said it could not",
+            key="unfinished", kind="yes_no",
+            text=("An assistant does jobs on a Windows PC for the user by calling tools. Its turn just ended. "
+                  "Compare the user's request with the steps it has done. Did it stop before doing every part "
+                  "of the request, with a next step it could do now without asking the user anything?"),
+            yes_means=("a part of the request is not done yet (for example it read a file but wrote no email, or "
+                       "opened a file but did nothing with it), or it said what it would do next and stopped"),
+            no_means=("every part of the request is done, or it asked the user a question, needs the user's "
+                      "answer, said it cannot do it, or the request was only a question or a chat"),
         )
-        context = f"User's request: {request[:600]}\nAssistant's last words: {said[:400]}"
+        done = "\n".join(f"- {line}" for line in steps[-12:]) or "- (no tool calls)"
+        context = (f"User's request: {request[:600]}\nSteps done so far:\n{done}\n"
+                   f"Assistant's words while working: {said_all[-600:]}\nAssistant's last words: {said[:400]}")
         try:
             answers = await within(ask_or_none(decider, None, context, [q]), 8.0)
         except Exception:
             return
-        verdict = yes_no_verdict((answers or {}).get("announced"))
+        verdict = yes_no_verdict((answers or {}).get("unfinished"))
+        log.info("live: request check after a turn: %s", "unfinished" if verdict == "yes" else verdict or "no answer")
         if verdict != "yes" or not self._running or self._stopping or self._model_out != out_before:
             return
         if self._busy or self._user_since_result or self.tools.pending is not None or self.tools.job_running:
             return
-        log.info("live: the model announced a step and stopped; reminding it to do the step")
+        if request != self._job_request or self._job_reminders >= JOB_REMINDERS:
+            return
+        self._job_reminders += 1
+        log.info("live: the request is not finished and the model stopped; reminding it (%d of %d)",
+                 self._job_reminders, JOB_REMINDERS)
         self._awaiting = True
         self._update_state()
-        await self._send_text_safe(STEP_NUDGE_TEXT)
+        missing = "You said what you would do next but did not call the tool. " if said and not tools else ""
+        await self._send_text_safe(UNFINISHED_TEXT.format(request=request[:300].replace('"', "'"), missing=missing))
 
     async def _nudge_if_silent(self, seq: int, out_before: int) -> None:
         """Gemini Live sometimes takes a tool result and never answers: the orb then waits for
@@ -904,6 +1019,7 @@ class LiveSession:
         if self._user_speaking() or self._speaker_playing() or self._busy or self.tools.job_running:
             self._last_activity = now
         self._update_state()
+        self._watch_stall(now)
 
         # screen frames, change-gated and paced
         fps = float(getattr(d.backend, "max_fps", 1.0) or 1.0)

@@ -808,6 +808,23 @@ def test_a_bare_file_name_is_found_on_the_desktop_or_in_downloads(tmp_path):
     assert ctx.find_existing("deck.pptx") == (tmp_path / "Documents" / "deck.pptx").resolve()
 
 
+def test_a_file_in_a_folder_open_in_file_explorer_is_found_and_the_extension_may_be_left_out(tmp_path):
+    from vayke.skills.base import SkillContext
+
+    for folder in ("Desktop", "Documents", "Downloads"):
+        (tmp_path / folder).mkdir(exist_ok=True)
+    work = tmp_path / "Projects" / "Q3"
+    work.mkdir(parents=True)
+    (work / "Q3 Review.pptx").write_bytes(b"x")
+    ctx = SkillContext(settings=None, home=tmp_path, extra_folders=[work])
+    assert ctx.find_existing("q3 review.pptx") == (work / "Q3 Review.pptx").resolve()
+    assert ctx.find_existing("Q3 Review") == (work / "Q3 Review.pptx").resolve()  # no extension
+    # two files with that name and different extensions: ambiguous, so not guessed
+    (work / "Q3 Review.docx").write_bytes(b"y")
+    assert ctx.find_existing("Q3 Review") == (tmp_path / "Documents" / "Q3 Review").resolve()
+    assert SkillContext(settings=None, home=tmp_path).open_folders() == []
+
+
 def test_known_folders_come_from_windows_when_there_is_no_test_home():
     from vayke.skills.base import SkillContext
 

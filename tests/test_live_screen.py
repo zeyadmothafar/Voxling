@@ -110,7 +110,7 @@ def test_control_sets_are_compared_for_a_new_screen():
 
 def test_the_live_instruction_asks_for_short_step_lines_and_teaches_the_summary():
     text = system_instruction("background")
-    assert "two to five words what you are doing now" in text and '"Reading the presentation."' in text
+    assert "two to five words what you are doing now" in text and "Say each step once, never twice" in text and '"Reading the presentation."' in text
     assert '"Done."' in text and "Never repeat the request back" in text
     assert "[Vayke] In front:" in text and "without calling look first" in text
 

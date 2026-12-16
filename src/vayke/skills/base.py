@@ -90,6 +90,7 @@ class SkillContext:
     mode: str = "background"
     events: Any = None  # BrainEvents-like (notice, say); optional
     home: Path | None = None  # tests: a temporary folder standing in for the user's profile
+    extra_folders: list[Path] = field(default_factory=list)  # tests: stand-ins for folders open in Explorer
 
     def known_folder(self, name: str) -> Path:
         """Desktop, Documents, ...: where Windows really keeps it (OneDrive can move them)."""
@@ -102,22 +103,53 @@ class SkillContext:
 
     def find_existing(self, raw: str) -> Path:
         """``resolve_path``, and when that file does not exist and only a bare name was given
-        ("report.pptx"), the one file of that name directly in Desktop, Documents or Downloads.
-        Returns the resolved path either way (callers check ``exists()``)."""
+        ("report.pptx", or "report" without its extension), the one file of that name directly in
+        Desktop, Documents, Downloads or a folder open in File Explorer. Returns the resolved path
+        either way (callers check ``exists()``)."""
         path = self.resolve_path(raw)
         text = (raw or "").strip().strip("\"'")
         if path.exists() or not text or any(sep in text for sep in ("\\", "/", ":")) or text.startswith("~"):
             return path
-        hits: list[Path] = []
-        for folder in ("Desktop", "Documents", "Downloads"):
+        folders: list[Path] = []
+        for name in ("Desktop", "Documents", "Downloads"):
             try:
-                base = self.known_folder(folder)
-                for entry in base.iterdir():
-                    if entry.name.lower() == text.lower() and entry.resolve() not in hits:
-                        hits.append(entry.resolve())
+                folders.append(self.known_folder(name))
             except OSError:
                 continue
-        return hits[0] if len(hits) == 1 else path
+        try:
+            folders.extend(self.open_folders())
+        except Exception:  # noqa: BLE001 - Explorer not answering must not break a skill
+            log.debug("reading File Explorer's folders failed", exc_info=True)
+        want = text.lower()
+        exact: list[Path] = []
+        by_stem: list[Path] = []
+        seen: set[str] = set()
+        for base in folders:
+            try:
+                key = str(base.resolve()).lower()
+                if key in seen:
+                    continue
+                seen.add(key)
+                for entry in base.iterdir():
+                    if entry.name.lower() == want:
+                        exact.append(entry.resolve())
+                    elif entry.is_file() and entry.stem.lower() == want:
+                        by_stem.append(entry.resolve())
+            except OSError:
+                continue
+        if len(exact) == 1:
+            return exact[0]
+        if not exact and len(by_stem) == 1:
+            return by_stem[0]
+        return path
+
+    def open_folders(self) -> list[Path]:
+        """Folders open in File Explorer (none in tests, where ``home`` stands in for the profile)."""
+        if self.home is not None:
+            return list(self.extra_folders)
+        from ..win.desktop_view import explorer_folders
+
+        return explorer_folders()
 
     def resolve_path(self, raw: str) -> Path:
         """``~``, known folder names and relative paths, as described in the module docstring."""

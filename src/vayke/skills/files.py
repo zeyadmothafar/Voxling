@@ -1462,12 +1462,14 @@ def _open_risk(args, ctx):
 def open_path(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     path = _existing(ctx, args.get("path"))
     if not path.exists():
-        raise Refused(fmt('Could not find "{path}".', path=str(path)))
+        raise Refused(fmt('Could not find "{path}". Search for it with files.find.', path=str(path)))
     ok, detail = OPENER(path)
     if not ok:
         raise Refused(fmt('Could not open "{name}": {detail}', name=path.name, detail=detail or "unknown error"))
     kind = "folder" if path.is_dir() else "file"
-    return SkillResult(True, f'Opened the {kind} "{path.name or path}".', {"path": str(path), "kind": kind})
+    return SkillResult(True, f'Opened the {kind} "{path.name or path}".',
+                       {"path": str(path), "kind": kind,
+                        "next": "Use this full path for the next step of the request."})
 
 
 @_skill(
