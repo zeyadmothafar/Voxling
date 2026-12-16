@@ -1082,10 +1082,10 @@ def test_outlook_draft_is_displayed_never_sent(com, ctx, tmp_path):
     f.write_text("x")
     r = run("office.outlook_draft", ctx, to=["a@example.com", "b@example.com"], cc=["c@example.com"],
             subject="Report", body="Hi,\nattached.", attachments=["report.pdf"])
-    assert r.ok and "not been sent" in r.summary
+    assert r.ok and "NOT been sent" in r.summary
     mail = com.running[office.OUTLOOK].mails[0]
     assert (mail.To, mail.CC, mail.Subject, mail.Body) == ("a@example.com; b@example.com", "c@example.com", "Report",
-                                                           "Hi,\nattached.")
+                                                           "Hi,\r\nattached.")
     assert mail.files == [str(f)] and mail.displayed is False
     assert r.data == {"to": 2, "cc": 1, "bcc": 0, "attachments": 1}
     r = run("office.outlook_draft", ctx, to=["a@example.com"], attachments=["missing.pdf"])
@@ -1219,3 +1219,335 @@ def test_real_powerpoint_new_save(private_com, ctx, tmp_path):
 def test_private_mode_never_uses_outlook(private_com, ctx):
     r = run("office.outlook_draft", ctx, to=["a@example.com"], subject="x")
     assert not r.ok and "test mode" in r.summary
+
+
+# =========================================================================== reading presentations and documents
+
+import zipfile  # noqa: E402
+
+_RELS_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
+_R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_P_NS = ('xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+         'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+         f'xmlns:r="{_R}"')
+_W_NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+
+
+def _rels(*items: tuple[str, str, str]) -> str:
+    body = "".join(f'<Relationship Id="{i}" Type="{_R}/{t}" Target="{target}"/>' for i, t, target in items)
+    return f'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="{_RELS_NS}">{body}</Relationships>'
+
+
+def _sp(text: str, ph: str | None = None) -> str:
+    nv = f'<p:nvPr><p:ph type="{ph}"/></p:nvPr>' if ph else "<p:nvPr/>"
+    paras = "".join(f"<a:p><a:r><a:t>{line}</a:t></a:r></a:p>" for line in text.split("\n"))
+    return (f'<p:sp><p:nvSpPr><p:cNvPr id="2" name="s"/><p:cNvSpPr/>{nv}</p:nvSpPr><p:spPr/>'
+            f"<p:txBody><a:bodyPr/>{paras}</p:txBody></p:sp>")
+
+
+def _table(rows: list[list[str]]) -> str:
+    trs = "".join("<a:tr>" + "".join(f"<a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:t>{c}</a:t></a:r></a:p></a:txBody></a:tc>"
+                                     for c in row) + "</a:tr>" for row in rows)
+    return ('<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="9" name="t"/><p:cNvGraphicFramePr/><p:nvPr/>'
+            '</p:nvGraphicFramePr><p:xfrm/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/'
+            f'drawingml/2006/table"><a:tbl>{trs}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>')
+
+
+def make_pptx(path: Path, slides: list[dict[str, Any]]) -> Path:
+    """A minimal .pptx: each slide {title, shapes: [xml], notes, hidden}."""
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("_rels/.rels", _rels(("rId1", "officeDocument", "ppt/presentation.xml")))
+        ids = "".join(f'<p:sldId id="{256 + i}" r:id="rId{i + 1}"/>' for i in range(len(slides)))
+        z.writestr("ppt/presentation.xml", f"<p:presentation {_P_NS}><p:sldIdLst>{ids}</p:sldIdLst></p:presentation>")
+        z.writestr("ppt/_rels/presentation.xml.rels",
+                   _rels(*[(f"rId{i + 1}", "slide", f"slides/slide{i + 1}.xml") for i in range(len(slides))]))
+        for i, s in enumerate(slides, 1):
+            shapes = (_sp(s["title"], "title") if s.get("title") else "") + "".join(s.get("shapes", []))
+            show = ' show="0"' if s.get("hidden") else ""
+            z.writestr(f"ppt/slides/slide{i}.xml",
+                       f"<p:sld {_P_NS}{show}><p:cSld><p:spTree>{shapes}</p:spTree></p:cSld></p:sld>")
+            if s.get("notes"):
+                z.writestr(f"ppt/slides/_rels/slide{i}.xml.rels",
+                           _rels(("rId1", "notesSlide", f"../notesSlides/notesSlide{i}.xml")))
+                z.writestr(f"ppt/notesSlides/notesSlide{i}.xml",
+                           f"<p:notes {_P_NS}><p:cSld><p:spTree>{_sp('1', 'sldNum')}{_sp(s['notes'], 'body')}"
+                           "</p:spTree></p:cSld></p:notes>")
+    return path
+
+
+def _wp(text: str, style: str | None = None, extra: str = "") -> str:
+    ppr = f'<w:pPr><w:pStyle w:val="{style}"/>{extra}</w:pPr>' if style else (f"<w:pPr>{extra}</w:pPr>" if extra else "")
+    return f"<w:p>{ppr}<w:r><w:t xml:space=\"preserve\">{text}</w:t></w:r></w:p>"
+
+
+_STYLES = (f'<w:styles {_W_NS}>'
+           '<w:style w:type="paragraph" w:styleId="Titel"><w:name w:val="Title"/></w:style>'
+           '<w:style w:type="paragraph" w:styleId="berschrift1"><w:name w:val="heading 1"/></w:style>'
+           '<w:style w:type="paragraph" w:styleId="berschrift2"><w:name w:val="heading 2"/></w:style>'
+           '<w:style w:type="paragraph" w:styleId="MyHeading"><w:name w:val="My heading"/>'
+           '<w:basedOn w:val="berschrift2"/></w:style>'
+           '<w:style w:type="paragraph" w:styleId="Normal"><w:name w:val="Normal"/></w:style></w:styles>')
+
+
+def _wbody() -> str:
+    table = ("<w:tbl><w:tr><w:tc>" + _wp("Item") + "</w:tc><w:tc>" + _wp("Cost") + "</w:tc></w:tr>"
+             "<w:tr><w:tc>" + _wp("Rent") + "</w:tc><w:tc>" + _wp("900") + "</w:tc></w:tr></w:tbl>")
+    deleted = '<w:p><w:r><w:t>Kept</w:t></w:r><w:del><w:r><w:delText>Gone</w:delText></w:r></w:del></w:p>'
+    return (_wp("Quarterly report", "Titel") + _wp("Intro", "berschrift1") + _wp("Plain text here.")
+            + _wp("A point", None, '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>')
+            + _wp("Custom", "MyHeading") + table + deleted + _wp("") + '<w:sectPr/>')
+
+
+def make_docx(path: Path) -> Path:
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("_rels/.rels", _rels(("rId1", "officeDocument", "word/document.xml")))
+        z.writestr("word/document.xml", f"<w:document {_W_NS}><w:body>{_wbody()}</w:body></w:document>")
+        z.writestr("word/_rels/document.xml.rels", _rels(("rId1", "styles", "styles.xml")))
+        z.writestr("word/styles.xml", _STYLES)
+    return path
+
+
+def flat_opc() -> str:
+    pkg = "http://schemas.microsoft.com/office/2006/xmlPackage"
+    return (f'<?xml version="1.0" standalone="yes"?><pkg:package xmlns:pkg="{pkg}">'
+            f'<pkg:part pkg:name="/word/document.xml"><pkg:xmlData><w:document {_W_NS}><w:body>{_wbody()}'
+            '</w:body></w:document></pkg:xmlData></pkg:part>'
+            f'<pkg:part pkg:name="/word/styles.xml"><pkg:xmlData>{_STYLES}</pkg:xmlData></pkg:part></pkg:package>')
+
+
+_EXPECTED_BLOCKS = [{"heading": 0, "text": "Quarterly report"}, {"heading": 1, "text": "Intro"},
+                    {"text": "Plain text here."}, {"text": "- A point"}, {"heading": 2, "text": "Custom"},
+                    {"table": [["Item", "Cost"], ["Rent", "900"]]}, {"text": "Kept"}]
+
+
+def _deck(tmp_path: Path, name: str = "Plan.pptx") -> Path:
+    group = "<p:grpSp><p:nvGrpSpPr/><p:grpSpPr/>" + _sp("In a group") + "</p:grpSp>"
+    return make_pptx(tmp_path / "Documents" / name, [
+        {"title": "Plan 2025", "shapes": [_sp("Subtitle line", "subTitle")]},
+        {"title": "Goals", "shapes": [_sp("Grow\nHire", "body"), group, _table([["Q1", "10"], ["Q2", "20"]])],
+         "notes": "Say the numbers slowly."},
+        {"title": "Backup", "hidden": True},
+    ])
+
+
+def test_pptx_text_titles_groups_tables_notes(tmp_path, ctx):
+    slides, total = office.pptx_slides(_deck(tmp_path))
+    assert total == 3
+    assert slides == [
+        {"number": 1, "title": "Plan 2025", "text": "Subtitle line", "notes": ""},
+        {"number": 2, "title": "Goals", "text": "Grow\nHire\nIn a group\nQ1 | 10\nQ2 | 20",
+         "notes": "Say the numbers slowly."},
+        {"number": 3, "title": "Backup", "text": "", "notes": "", "hidden": True},
+    ]
+    assert office.pptx_slides(tmp_path / "Documents" / "Plan.pptx", first=3)[0][0]["number"] == 3
+
+
+def test_docx_paragraphs_headings_lists_tables(tmp_path):
+    assert office.docx_blocks(make_docx(tmp_path / "r.docx")) == _EXPECTED_BLOCKS
+    assert office.flat_opc_blocks(flat_opc(), "r.docx") == _EXPECTED_BLOCKS
+
+
+def test_ppt_read_skill_from_a_file_without_office(com, ctx, tmp_path, monkeypatch):
+    monkeypatch.setattr(office, "_app_running", lambda progid: False)
+    _deck(tmp_path)
+    r = run("office.ppt_read", ctx, path="Plan.pptx")
+    assert r.ok, r.summary
+    assert r.summary == "Read 3 slides (92 characters)."
+    assert r.data["source"] == "file" and r.data["slide_count"] == 3 and not r.data["truncated"]
+    assert r.data["slides"][1] == {"number": 2, "title": "Goals", "text": "Grow\nHire\nIn a group\nQ1 | 10\nQ2 | 20",
+                                   "notes": "Say the numbers slowly."}
+    assert r.data["slides"][2] == {"number": 3, "title": "Backup", "hidden": True}  # empty fields left out
+    assert com.calls == 0 and com.created == []  # no Office at all
+
+
+def test_word_read_skill_from_a_file_without_office(com, ctx, tmp_path, monkeypatch):
+    monkeypatch.setattr(office, "_app_running", lambda progid: False)
+    make_docx(tmp_path / "Documents" / "Report.docx")
+    r = run("office.word_read", ctx, path="Documents\\Report.docx")
+    assert r.ok, r.summary
+    assert r.summary.startswith("Read Report.docx: 6 paragraphs and 1 table (")
+    assert [{k: v for k, v in b.items() if k != "n"} for b in r.data["blocks"]] == _EXPECTED_BLOCKS
+    assert [b["n"] for b in r.data["blocks"]] == list(range(1, 8)) and com.calls == 0
+    r = run("office.word_read", ctx, path="Report.docx", from_block=6)
+    assert [b["n"] for b in r.data["blocks"]] == [6, 7]
+
+
+def test_reading_caps_and_says_truncated(com, ctx, tmp_path, monkeypatch):
+    monkeypatch.setattr(office, "_app_running", lambda progid: False)
+    monkeypatch.setattr(office, "READ_MAX_CHARS", 40)
+    _deck(tmp_path)
+    r = run("office.ppt_read", ctx, path="Plan.pptx")
+    assert r.ok and r.data["truncated"] and r.data["characters"] <= 40
+    assert "truncated" in r.summary and "from_slide 3" in r.summary
+    assert r.data["slides"][-1]["text"].endswith("[...]")
+    monkeypatch.setattr(office, "READ_MAX_SLIDES", 1)
+    monkeypatch.setattr(office, "READ_MAX_CHARS", 60_000)
+    r = run("office.ppt_read", ctx, path="Plan.pptx")
+    assert len(r.data["slides"]) == 1 and r.data["truncated"] and "slides 1-1 of 3" in r.summary
+    r = run("office.ppt_read", ctx, path="Plan.pptx", from_slide=2)
+    assert r.data["slides"][0]["number"] == 2
+
+
+def test_reading_refuses_bad_files(com, ctx, tmp_path, monkeypatch):
+    monkeypatch.setattr(office, "_app_running", lambda progid: False)
+    docs = tmp_path / "Documents"
+    (docs / "fake.pptx").write_bytes(b"not a zip")
+    r = run("office.ppt_read", ctx, path="fake.pptx")
+    assert not r.ok and "password" in r.summary
+    with zipfile.ZipFile(docs / "bomb.docx", "w") as z:
+        z.writestr("_rels/.rels", _rels(("rId1", "officeDocument", "word/document.xml")))
+        z.writestr("word/document.xml", '<!DOCTYPE x [<!ENTITY a "aaaa">]><w:document/>')
+    r = run("office.word_read", ctx, path="bomb.docx")
+    assert not r.ok and "does not read" in r.summary
+    make_docx(docs / "wrong.pptx")  # a document dressed as a presentation
+    assert not run("office.ppt_read", ctx, path="wrong.pptx").ok
+    assert not run("office.ppt_read", ctx, path="missing.pptx").ok
+    assert not run("office.word_read", ctx, path="x.pptx").ok  # not a Word format
+    assert not run("office.ppt_read", ctx, path="Plan.pptx", presentation="Plan").ok
+
+
+def test_old_formats_need_office(com, ctx, tmp_path, monkeypatch):
+    monkeypatch.setattr(office, "office_installed", lambda progid: False)
+    (tmp_path / "Documents" / "old.ppt").write_bytes(b"x")
+    (tmp_path / "Documents" / "old.doc").write_bytes(b"x")
+    r = run("office.ppt_read", ctx, path="old.ppt")
+    assert not r.ok and r.summary.startswith("Reading .ppt files needs PowerPoint, which is not installed here.")
+    r = run("office.word_read", ctx, path="old.doc")
+    assert not r.ok and "needs Word" in r.summary and com.calls == 0
+
+
+class FakeOpenDeck:
+    def __init__(self, full_name: str, source: Path) -> None:
+        self.FullName, self.Name, self.source, self.copies = full_name, Path(full_name).name, source, []
+
+    def SaveCopyAs(self, path: str, file_format: int) -> None:
+        assert file_format == 24
+        Path(path).write_bytes(self.source.read_bytes())
+        self.copies.append(path)
+
+
+def test_ppt_read_uses_the_open_copy(com, ctx, tmp_path, monkeypatch):
+    monkeypatch.setattr(office, "_app_running", lambda progid: True)
+    on_disk = _deck(tmp_path)
+    unsaved = make_pptx(tmp_path / "unsaved.pptx", [{"title": "Edited, not saved"}])
+    deck = FakeOpenDeck(str(on_disk), unsaved)
+    app = FakePowerPoint()
+    app.decks.append(deck)
+    app.ActivePresentation = deck
+    com.running[office.POWERPOINT] = app
+    r = run("office.ppt_read", ctx, path="Plan.pptx")
+    assert r.ok and r.data["source"] == "open" and r.data["slides"][0]["title"] == "Edited, not saved"
+    assert deck.copies and not Path(deck.copies[0]).exists()  # the temporary copy is gone
+    assert len(app.decks) == 1  # left open, nothing closed
+    r = run("office.ppt_read", ctx)  # no path: the presentation in front
+    assert r.ok and r.data["presentation"] == "Plan.pptx"
+    other = make_pptx(tmp_path / "Documents" / "Other.pptx", [{"title": "From disk"}])
+    r = run("office.ppt_read", ctx, path=str(other))  # PowerPoint is running but has not got this one
+    assert r.ok and r.data["source"] == "file" and r.data["slides"][0]["title"] == "From disk"
+
+
+def test_ppt_read_with_nothing_open(com, ctx):
+    r = run("office.ppt_read", ctx)
+    assert not r.ok and r.summary.startswith("PowerPoint is not open.") and com.created == []
+
+
+def test_word_read_uses_the_open_copy(com, ctx, tmp_path, monkeypatch):
+    monkeypatch.setattr(office, "_app_running", lambda progid: True)
+    word = FakeWord()
+    doc = word.Documents.Add()
+    doc.Name, doc.Path = "Report.docx", str(tmp_path / "Documents")
+    type(doc).WordOpenXML = property(lambda self: flat_opc())
+    com.running[office.WORD] = word
+    make_docx(tmp_path / "Documents" / "Report.docx")
+    try:
+        r = run("office.word_read", ctx, path="Report.docx")
+        assert r.ok and r.data["source"] == "open" and len(r.data["blocks"]) == 7
+        r = run("office.word_read", ctx, document="report")
+        assert r.ok and r.data["document"] == "Report.docx"
+    finally:
+        del type(doc).WordOpenXML
+
+
+def test_word_read_falls_back_to_the_file_when_word_fails(com, ctx, tmp_path, monkeypatch):
+    monkeypatch.setattr(office, "_app_running", lambda progid: True)
+    com.not_installed.add(office.WORD)  # every COM call fails
+    make_docx(tmp_path / "Documents" / "Report.docx")
+    r = run("office.word_read", ctx, path="Report.docx")
+    assert r.ok and r.data["source"] == "file" and len(r.data["blocks"]) == 7
+
+
+def test_read_skills_are_safe_and_described(ctx):
+    for name in ("office.ppt_read", "office.word_read"):
+        assert REGISTRY[name].risk({"path": "x"}, ctx).level == "safe"
+        assert "no need to open it on screen" in REGISTRY[name].summary
+    assert REGISTRY["office.ppt_read"].describe({"path": "Desktop\\Plan.pptx"}) == \
+        "Read the text of Desktop\\Plan.pptx."
+    draft = REGISTRY["office.outlook_draft"]
+    assert "never sent" in draft.summary and "required" not in draft.params
+    assert check_args(draft.params, {"subject": "Summary", "body": "x" * 20_000})[1] == ""
+
+
+@pytest.mark.skipif(not _installed("PowerPoint.Application"), reason="real Office: PowerPoint is not installed")
+def test_real_powerpoint_read(private_com, ctx, tmp_path, monkeypatch):
+    if office.process_running("POWERPNT.EXE"):
+        pytest.skip("PowerPoint is open; Windows would hand back the user's own PowerPoint")
+    assert run("office.ppt_new", ctx, slides=[{"title": "Plan", "subtitle": "Real test"},
+                                              {"title": "Goals", "bullets": ["Grow", "Hire"]}]).ok
+    saved = tmp_path / "real.pptx"
+    assert run("office.ppt_save", ctx, path=str(saved)).ok
+    r = run("office.ppt_read", ctx, path=str(saved))  # open in (our private) PowerPoint: read via a copy
+    assert r.ok and r.data["source"] == "open", r.summary
+    assert [(s["title"], s.get("text")) for s in r.data["slides"]] == [("Plan", "Real test"), ("Goals", "Grow\nHire")]
+    monkeypatch.setattr(office, "_app_running", lambda progid: False)
+    r = run("office.ppt_read", ctx, path=str(saved))  # the same file read as XML, no PowerPoint
+    assert r.ok and r.data["source"] == "file" and r.data["slides"][1]["text"] == "Grow\nHire"
+    monkeypatch.undo()
+    old = tmp_path / "real.ppt"
+
+    def save_old_and_close():
+        app = private_com._owned[office.POWERPOINT]
+        pres = app.Presentations.Item(1)
+        pres.SaveAs(str(old), 1)  # ppSaveAsPresentation (.ppt)
+        pres.Close()
+
+    private_com.call(save_old_and_close, 60)
+    t0 = time.perf_counter()
+    r = run("office.ppt_read", ctx, path=str(old))  # opened read-only without a window, then closed
+    assert r.ok and r.data["slides"][1]["title"] == "Goals", r.summary
+    assert private_com.call(lambda: private_com._owned[office.POWERPOINT].Presentations.Count, 10) == 0
+    print(f"\n[real PowerPoint] read a closed .ppt through PowerPoint: {(time.perf_counter() - t0) * 1000:.0f} ms")
+
+
+@pytest.mark.skipif(not _installed("Word.Application"), reason="real Office: Word is not installed")
+def test_real_word_read(private_com, ctx, tmp_path, monkeypatch):
+    if office.process_running("WINWORD.EXE"):
+        pytest.skip("Word is open; Windows would hand back the user's own Word")
+    assert run("office.word_new", ctx, paragraphs=[{"style": "Title", "text": "Real report"},
+                                                   {"style": "Heading 1", "text": "Intro"},
+                                                   {"text": "Body text."},
+                                                   {"style": "List Bullet", "text": "A point"}]).ok
+    saved = tmp_path / "real.docx"
+    assert run("office.word_save", ctx, path=str(saved)).ok
+    expected = [{"heading": 0, "text": "Real report"}, {"heading": 1, "text": "Intro"}, {"text": "Body text."},
+                {"text": "- A point"}]
+    r = run("office.word_read", ctx, path=str(saved))  # open in (our private) Word: WordOpenXML
+    assert r.ok and r.data["source"] == "open", r.summary
+    assert [{k: v for k, v in b.items() if k != "n"} for b in r.data["blocks"]] == expected
+    monkeypatch.setattr(office, "_app_running", lambda progid: False)
+    r = run("office.word_read", ctx, path=str(saved))
+    assert r.ok and r.data["source"] == "file"
+    assert [{k: v for k, v in b.items() if k != "n"} for b in r.data["blocks"]] == expected
+    monkeypatch.undo()
+    old = tmp_path / "real.doc"
+
+    def save_old_and_close():
+        app = private_com._owned[office.WORD]
+        doc = app.Documents.Item(1)
+        doc.SaveAs2(str(old), 0)  # wdFormatDocument (.doc)
+        doc.Close(0)
+
+    private_com.call(save_old_and_close, 60)
+    r = run("office.word_read", ctx, path=str(old))  # opened read-only and invisible, then closed
+    assert r.ok, r.summary
+    assert [{k: v for k, v in b.items() if k != "n"} for b in r.data["blocks"]][:3] == expected[:3]
+    assert private_com.call(lambda: private_com._owned[office.WORD].Documents.Count, 10) == 0
