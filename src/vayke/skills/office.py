@@ -41,10 +41,15 @@ import decimal
 import logging
 import math
 import os
+import posixpath
 import random
 import re
+import shutil
+import tempfile
 import threading
 import time
+import zipfile
+from xml.etree import ElementTree as ET
 from pathlib import Path
 from typing import Any, Callable
 
@@ -1290,7 +1295,7 @@ def _ready_to_write(p: Path) -> None:
 
 def _source_file(raw: str, ctx: SkillContext, allowed: tuple[str, ...], label: str) -> Path:
     try:
-        p = ctx.resolve_path(raw)
+        p = ctx.find_existing(raw)  # a bare name is also looked for on the Desktop and in Downloads
     except ValueError:
         raise OfficeError(N_("A file path is needed.")) from None
     if not p.is_file():
@@ -2325,7 +2330,7 @@ async def _outlook_draft(args: dict[str, Any], ctx: SkillContext) -> SkillResult
     files = []
     for raw in args.get("attachments") or []:
         try:
-            p = ctx.resolve_path(str(raw))
+            p = ctx.find_existing(str(raw))
         except ValueError:
             raise OfficeError(N_("An attachment path is empty.")) from None
         if not p.is_file():
@@ -2343,7 +2348,7 @@ async def _outlook_draft(args: dict[str, Any], ctx: SkillContext) -> SkillResult
             mail.BCC = "; ".join(bcc)
         mail.Subject = subject
         if body:
-            mail.Body = body
+            mail.Body = body.replace("\r\n", "\n").replace("\n", "\r\n")
         for p in files:
             mail.Attachments.Add(str(p))
         mail.Display(False)  # shown for the user to read and send; never sent here
@@ -2354,8 +2359,8 @@ async def _outlook_draft(args: dict[str, Any], ctx: SkillContext) -> SkillResult
         return {"to": len(to), "cc": len(cc), "bcc": len(bcc), "attachments": len(files)}
 
     data = await _job("Outlook", work)
-    return SkillResult(True, "Opened a draft email in Outlook for the user to check and send; it has not been sent.",
-                       data)
+    return SkillResult(True, "The draft email is shown in Outlook for the user to check and send. It has NOT been "
+                             "sent, and this skill cannot send it.", data)
 
 
 def _describe_draft(args: dict[str, Any]) -> str:
@@ -2375,11 +2380,678 @@ def _safe_addresses(value: Any) -> list[str]:
 
 
 _add("office.outlook_draft",
-     "Open a new email draft in Outlook (to, cc, subject, body, attachments) for the user to review and send. "
-     "It never sends.",
+     "Show a new email draft in Outlook for the user to review and send themselves; it is never sent here. Every "
+     "field is optional (the user can add recipients), so a summary from office.ppt_read or office.word_read can "
+     "go straight into the body.",
      {"type": "object", "properties": {
          "to": {"type": "array", "items": {"type": "string"}}, "cc": {"type": "array", "items": {"type": "string"}},
          "bcc": {"type": "array", "items": {"type": "string"}}, "subject": {"type": "string"},
-         "body": {"type": "string", "description": "Plain text."},
+         "body": {"type": "string", "description": "Plain text; new lines become line breaks. Long text is fine."},
          "attachments": {"type": "array", "items": {"type": "string"}, "description": "File paths."}}},
      _outlook_draft, _describe_draft)
+
+
+# =========================================================================== reading presentations and documents
+#
+# The text comes out of the file format itself: .pptx and .docx are zip packages of XML, read here with
+# ``zipfile`` and ``ElementTree`` (no Office needed, nothing shown, macros never run). Office is used only for
+# what needs it: a copy the user has open (it may have unsaved changes) and the old .ppt/.doc formats.
+# PowerPoint hands over an open presentation as a temporary .pptx copy (``SaveCopyAs``, deleted right after);
+# Word hands over its document as Flat OPC XML (``WordOpenXML``). Neither touches the user's file.
+
+READ_MAX_SLIDES = 200
+READ_MAX_CHARS = 60_000
+READ_MAX_BLOCKS = 5_000
+_MAX_PACKAGE_BYTES = 300 * 1024 * 1024
+_MAX_PART_BYTES = 60 * 1024 * 1024
+_PP_SAVE_PPTX_COPY = 24
+
+_PPT_READ_TYPES = ("pptx", "pptm", "ppsx", "ppsm", "potx", "potm", "ppt", "pps", "pot", "odp")
+_PPT_XML_TYPES = ("pptx", "pptm", "ppsx", "ppsm", "potx", "potm")
+_WORD_READ_TYPES = ("docx", "docm", "dotx", "dotm", "doc", "dot", "rtf", "odt")
+_WORD_XML_TYPES = ("docx", "docm", "dotx", "dotm")
+
+_NS = {
+    "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
+    "p": "http://schemas.openxmlformats.org/presentationml/2006/main",
+    "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+    "w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+    "rel": "http://schemas.openxmlformats.org/package/2006/relationships",
+    "mc": "http://schemas.openxmlformats.org/markup-compatibility/2006",
+    "pkg": "http://schemas.microsoft.com/office/2006/xmlPackage",
+}
+
+
+def _q(tag: str) -> str:
+    prefix, local = tag.split(":")
+    return f"{{{_NS[prefix]}}}{local}"
+
+
+_DOC_DOCTYPE = re.compile(rb"<!DOCTYPE|<!ENTITY", re.IGNORECASE)
+
+
+def _parse_xml(data: bytes | str, name: str) -> ET.Element:
+    raw = data.encode("utf-8", "replace") if isinstance(data, str) else data
+    if _DOC_DOCTYPE.search(raw[:8192]):  # Office never writes these; entity tricks are refused
+        raise OfficeError(fmt("{name} contains XML that Vayke does not read.", name=name))
+    try:
+        return ET.fromstring(raw)
+    except ET.ParseError:
+        raise OfficeError(fmt("{name} is damaged; its text could not be read.", name=name)) from None
+
+
+class _Package:
+    """An Office Open XML package (.pptx, .docx ...), read with size limits."""
+
+    def __init__(self, path: Path) -> None:
+        self.name = path.name
+        try:
+            too_big = path.stat().st_size > _MAX_PACKAGE_BYTES
+        except OSError:
+            raise OfficeError(fmt("{name} could not be read.", name=path.name)) from None
+        if too_big:
+            raise OfficeError(fmt("{name} is too large to read (over 300 MB).", name=path.name))
+        try:
+            self.zip = zipfile.ZipFile(path)
+        except (zipfile.BadZipFile, OSError):
+            # A password-protected Office file is not a zip package either.
+            raise OfficeError(fmt("{name} could not be read: it is damaged, protected with a password, or not "
+                                  "really this kind of file.", name=path.name)) from None
+
+    def close(self) -> None:
+        self.zip.close()
+
+    def xml(self, part: str | None) -> ET.Element | None:
+        if not part:
+            return None
+        try:
+            info = self.zip.getinfo(part)
+        except KeyError:
+            return None
+        if info.file_size > _MAX_PART_BYTES:
+            raise OfficeError(fmt("{name} is too large to read.", name=self.name))
+        try:
+            data = self.zip.read(info)
+        except (zipfile.BadZipFile, OSError, RuntimeError):
+            raise OfficeError(fmt("{name} is damaged; its text could not be read.", name=self.name)) from None
+        return _parse_xml(data, self.name)
+
+    def rels(self, part: str) -> dict[str, tuple[str, str]]:
+        """``{id: (type, target part)}`` for a part's internal relationships."""
+        folder, base = posixpath.split(part)
+        root = self.xml(posixpath.join(folder, "_rels", base + ".rels"))
+        out: dict[str, tuple[str, str]] = {}
+        if root is None:
+            return out
+        for rel in root.iterfind("rel:Relationship", _NS):
+            if rel.get("TargetMode") == "External":
+                continue
+            target = rel.get("Target") or ""
+            target = target[1:] if target.startswith("/") else posixpath.normpath(posixpath.join(folder, target))
+            out[rel.get("Id") or ""] = (rel.get("Type") or "", target)
+        return out
+
+    def main_part(self) -> str | None:
+        for typ, target in self.rels("").values():
+            if typ.endswith("/officeDocument"):
+                return target
+        return None
+
+
+# ------------------------------------------------------------------ PowerPoint XML
+
+
+def _drawing_text(tx_body: ET.Element | None) -> str:
+    """The paragraphs of a DrawingML text body, one per line."""
+    if tx_body is None:
+        return ""
+    lines = []
+    for para in tx_body.iterfind("a:p", _NS):
+        parts = []
+        for node in para:
+            if node.tag in (_q("a:r"), _q("a:fld")):
+                t = node.find("a:t", _NS)
+                if t is not None and t.text:
+                    parts.append(t.text)
+            elif node.tag == _q("a:br"):
+                parts.append("\n")
+        line = "".join(parts).strip()
+        if line:
+            lines.append(line)
+    return "\n".join(lines)
+
+
+def _table_rows(tbl: ET.Element) -> list[list[str]]:
+    return [[_drawing_text(tc.find("a:txBody", _NS)).replace("\n", " ") for tc in tr.iterfind("a:tc", _NS)]
+            for tr in tbl.iterfind("a:tr", _NS)]
+
+
+def _shape_texts(tree: ET.Element | None, titles: list[str], bodies: list[str], *, notes: bool = False) -> None:
+    """Text of every shape in reading order (the order of the shape tree), groups and tables included."""
+    if tree is None:
+        return
+    for child in tree:
+        tag = child.tag
+        if tag == _q("mc:AlternateContent"):
+            choice = child.find("mc:Choice", _NS)
+            _shape_texts(choice, titles, bodies, notes=notes)
+        elif tag == _q("p:grpSp"):
+            _shape_texts(child, titles, bodies, notes=notes)
+        elif tag == _q("p:sp"):
+            ph = child.find("p:nvSpPr/p:nvPr/p:ph", _NS)
+            kind = ph.get("type", "body") if ph is not None else None
+            if notes and kind != "body":
+                continue  # a notes page also holds the slide image, number, header and footer
+            if kind in ("sldNum", "dt", "ftr", "hdr"):
+                continue
+            text = _drawing_text(child.find("p:txBody", _NS))
+            if text:
+                (titles if kind in ("title", "ctrTitle") else bodies).append(text)
+        elif tag == _q("p:graphicFrame") and not notes:
+            tbl = child.find(".//a:tbl", _NS)
+            if tbl is not None:
+                rows = [" | ".join(cells) for cells in _table_rows(tbl) if any(cells)]
+                if rows:
+                    bodies.append("\n".join(rows))
+
+
+def pptx_slides(path: Path, first: int = 1) -> tuple[list[dict[str, Any]], int]:
+    """``(slides from number `first`, total slides)``; each ``{number, title, text, notes[, hidden]}``.
+
+    Reads at most ``READ_MAX_SLIDES`` + 1 slides (one more tells the caller there is more).
+    """
+    pkg = _Package(path)
+    try:
+        main = pkg.main_part()
+        pres = pkg.xml(main)
+        if pres is None or pres.tag != _q("p:presentation"):
+            raise OfficeError(fmt("{name} is not a presentation Vayke can read.", name=path.name))
+        rels = pkg.rels(main)
+        ids = pres.findall("p:sldIdLst/p:sldId", _NS)
+        out: list[dict[str, Any]] = []
+        for number, sid in enumerate(ids, 1):
+            if number < first:
+                continue
+            if len(out) > READ_MAX_SLIDES:
+                break
+            target = rels.get(sid.get(_q("r:id")) or "", ("", ""))[1]
+            slide = pkg.xml(target)
+            if slide is None:
+                continue
+            titles: list[str] = []
+            bodies: list[str] = []
+            _shape_texts(slide.find("p:cSld/p:spTree", _NS), titles, bodies)
+            notes: list[str] = []
+            for typ, part in pkg.rels(target).values():
+                if typ.endswith("/notesSlide"):
+                    page = pkg.xml(part)
+                    if page is not None:
+                        _shape_texts(page.find("p:cSld/p:spTree", _NS), [], notes, notes=True)
+            item: dict[str, Any] = {"number": number, "title": " / ".join(titles), "text": "\n".join(bodies),
+                                    "notes": "\n".join(notes)}
+            if slide.get("show") == "0":
+                item["hidden"] = True
+            out.append(item)
+        return out, len(ids)
+    finally:
+        pkg.close()
+
+
+# ------------------------------------------------------------------ Word XML
+
+
+def _style_levels(styles: ET.Element | None) -> dict[str, int]:
+    """styleId -> 0 (Title) or a heading level 1-9, following ``basedOn`` for custom heading styles.
+
+    List styles (numbering set in the style, like "List Bullet") map to -1.
+    """
+    if styles is None:
+        return {}
+    own: dict[str, int | None] = {}
+    based: dict[str, str] = {}
+    for style in styles.iterfind("w:style", _NS):
+        if style.get(_q("w:type")) not in (None, "paragraph"):
+            continue
+        sid = style.get(_q("w:styleId")) or ""
+        name_el = style.find("w:name", _NS)
+        name = (name_el.get(_q("w:val")) if name_el is not None else "") or ""
+        name = name.strip().casefold()
+        level: int | None = None
+        m = re.fullmatch(r"heading\s*([1-9])", name)
+        if m:
+            level = int(m.group(1))
+        elif name == "title":
+            level = 0
+        else:
+            outline = style.find("w:pPr/w:outlineLvl", _NS)
+            if outline is not None and (outline.get(_q("w:val")) or "").isdigit() and int(outline.get(_q("w:val"))) < 9:
+                level = int(outline.get(_q("w:val"))) + 1
+            elif style.find("w:pPr/w:numPr", _NS) is not None or name.startswith(("list bullet", "list number")):
+                level = -1
+        own[sid] = level
+        base = style.find("w:basedOn", _NS)
+        if base is not None and base.get(_q("w:val")):
+            based[sid] = base.get(_q("w:val"))
+    out: dict[str, int] = {}
+    for sid in own:
+        cur, seen = sid, set()
+        while cur and cur not in seen:
+            seen.add(cur)
+            if own.get(cur) is not None:
+                out[sid] = own[cur]  # type: ignore[assignment]
+                break
+            cur = based.get(cur, "")
+    return out
+
+
+_W_SKIP = None  # filled lazily: subtrees whose text is not part of the document as shown
+
+
+def _w_text(node: ET.Element) -> str:
+    global _W_SKIP
+    if _W_SKIP is None:
+        _W_SKIP = {_q("mc:Fallback"), _q("w:del"), _q("w:moveFrom"), _q("w:instrText"), _q("w:delText"),
+                   _q("w:rPr"), _q("w:pPr")}
+    parts: list[str] = []
+    t_tag, tab, br, cr, hyphen, para = _q("w:t"), _q("w:tab"), _q("w:br"), _q("w:cr"), _q("w:noBreakHyphen"), _q("w:p")
+
+    def walk(el: ET.Element, depth: int) -> None:
+        for child in el:
+            tag = child.tag
+            if tag in _W_SKIP:
+                continue
+            if tag == t_tag:
+                parts.append(child.text or "")
+            elif tag == tab:
+                parts.append("\t")
+            elif tag in (br, cr):
+                parts.append("\n")
+            elif tag == hyphen:
+                parts.append("-")
+            else:
+                if tag == para and depth < 50:
+                    parts.append("\n")  # a paragraph in a text box inside this one
+                if depth < 50:
+                    walk(child, depth + 1)
+
+    walk(node, 0)
+    return "".join(parts).strip()
+
+
+def _w_blocks(body: ET.Element | None, levels: dict[str, int], out: list[dict[str, Any]]) -> None:
+    if body is None:
+        return
+    for child in body:
+        if len(out) > READ_MAX_BLOCKS:
+            return
+        tag = child.tag
+        if tag == _q("w:p"):
+            text = _w_text(child)
+            if not text:
+                continue
+            ppr = child.find("w:pPr", _NS)
+            level = None
+            if ppr is not None:
+                style = ppr.find("w:pStyle", _NS)
+                if style is not None:
+                    level = levels.get(style.get(_q("w:val")) or "")
+                outline = ppr.find("w:outlineLvl", _NS)
+                if level is None and outline is not None and (outline.get(_q("w:val")) or "").isdigit():
+                    val = int(outline.get(_q("w:val")))
+                    level = val + 1 if val < 9 else None
+                if level == -1 or level is None and ppr.find("w:numPr", _NS) is not None:
+                    text, level = "- " + text, None
+            out.append({"heading": level, "text": text} if level is not None else {"text": text})
+        elif tag == _q("w:tbl"):
+            rows = []
+            for tr in child.iterfind("w:tr", _NS):
+                cells = [" ".join(_w_text(p) for p in tc.iter(_q("w:p")) if _w_text(p))
+                         for tc in tr.iterfind("w:tc", _NS)]
+                if any(cells):
+                    rows.append(cells)
+            if rows:
+                out.append({"table": rows})
+        elif tag == _q("w:sdt"):
+            _w_blocks(child.find("w:sdtContent", _NS), levels, out)
+        elif tag == _q("mc:AlternateContent"):
+            _w_blocks(child.find("mc:Choice", _NS), levels, out)
+
+
+def docx_blocks(path: Path) -> list[dict[str, Any]]:
+    """Paragraphs (with heading levels), list items and tables of a .docx file, in order."""
+    pkg = _Package(path)
+    try:
+        main = pkg.main_part()
+        doc = pkg.xml(main)
+        if doc is None or doc.tag != _q("w:document"):
+            raise OfficeError(fmt("{name} is not a document Vayke can read.", name=path.name))
+        styles = None
+        for typ, part in pkg.rels(main).values():
+            if typ.endswith("/styles"):
+                styles = pkg.xml(part)
+        out: list[dict[str, Any]] = []
+        _w_blocks(doc.find("w:body", _NS), _style_levels(styles), out)
+        return out
+    finally:
+        pkg.close()
+
+
+def flat_opc_blocks(xml: str, name: str) -> list[dict[str, Any]]:
+    """The same from Word's Flat OPC XML (``Document.WordOpenXML``)."""
+    if len(xml) > _MAX_PART_BYTES:
+        raise OfficeError(fmt("{name} is too large to read.", name=name))
+    root = _parse_xml(xml, name)
+    doc = styles = None
+    for part in root.iterfind("pkg:part", _NS):
+        data = part.find("pkg:xmlData", _NS)
+        if data is None or not len(data):
+            continue
+        pname = part.get(_q("pkg:name")) or ""
+        if pname == "/word/document.xml":
+            doc = data[0]
+        elif pname == "/word/styles.xml":
+            styles = data[0]
+    if doc is None:
+        raise OfficeError(fmt("{name} could not be read.", name=name))
+    out: list[dict[str, Any]] = []
+    _w_blocks(doc.find("w:body", _NS), _style_levels(styles), out)
+    return out
+
+
+# ------------------------------------------------------------------ limits
+
+
+def _clip(text: str, budget: int) -> str:
+    """``text`` cut to at most ``budget`` characters, the cut marked " [...]"."""
+    if len(text) <= budget:
+        return text
+    return text[:budget - 6].rstrip() + " [...]" if budget >= 12 else ""
+
+
+def cap_slides(slides: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int, bool]:
+    """At most ``READ_MAX_SLIDES`` slides and ``READ_MAX_CHARS`` characters: ``(slides, characters, cut)``."""
+    out, used, cut = [], 0, len(slides) > READ_MAX_SLIDES
+    for slide in slides[:READ_MAX_SLIDES]:
+        if used >= READ_MAX_CHARS:
+            cut = True
+            break
+        item = dict(slide)
+        for key in ("title", "text", "notes"):
+            text = item.get(key) or ""
+            if used + len(text) > READ_MAX_CHARS:
+                text, cut = _clip(text, READ_MAX_CHARS - used), True
+            used += len(text)
+            if text:
+                item[key] = text
+            else:
+                item.pop(key, None)
+        out.append(item)
+    return out, used, cut
+
+
+def cap_blocks(blocks: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int, bool]:
+    out, used, cut = [], 0, len(blocks) > READ_MAX_BLOCKS
+    for block in blocks[:READ_MAX_BLOCKS]:
+        if used >= READ_MAX_CHARS:
+            cut = True
+            break
+        if "table" in block:
+            rows = []
+            for row in block["table"]:
+                size = sum(len(c) for c in row)
+                if used + size > READ_MAX_CHARS:
+                    cut = True
+                    break
+                rows.append(row)
+                used += size
+            if rows:
+                out.append({**block, "table": rows})
+            continue
+        text = block["text"]
+        if used + len(text) > READ_MAX_CHARS:
+            text, cut = _clip(text, READ_MAX_CHARS - used), True
+            if not text:
+                break
+        used += len(text)
+        out.append({**block, "text": text})
+    return out, used, cut
+
+
+# ------------------------------------------------------------------ where the text comes from
+
+
+_PROGID_INSTALLED: dict[str, bool] = {}
+
+
+def office_installed(progid: str) -> bool:
+    """Is this Office app registered on the PC? (Registry only; nothing is started.)"""
+    if progid not in _PROGID_INSTALLED:
+        try:
+            import winreg
+
+            with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, progid + "\\CLSID"):
+                _PROGID_INSTALLED[progid] = True
+        except (ImportError, OSError):
+            _PROGID_INSTALLED[progid] = False
+    return _PROGID_INSTALLED[progid]
+
+
+def _app_running(progid: str) -> bool:
+    try:
+        return process_running(_IMAGES[progid])
+    except Exception:  # noqa: BLE001 - not on Windows: no Office either
+        return False
+
+
+def _ppt_copy_of_open(com: ComLayer, name: str | None, path: Path | None, copy: Path) -> dict[str, Any] | None:
+    """A presentation the user has open, as a temporary .pptx copy. None when ``path`` is not open."""
+    app = com.active(POWERPOINT)
+    if app is None:
+        if path is not None:
+            return None
+        raise OfficeError(N_("PowerPoint is not open. Give the path of the presentation to read."))
+    _ready(com, app, "PowerPoint")
+    if path is not None:
+        pres = next((p for p in app.Presentations if _same_file(p.FullName, path)), None)
+        if pres is None:
+            return None
+    else:
+        pres = _presentation(app, name)
+    pres.SaveCopyAs(str(copy), _PP_SAVE_PPTX_COPY)  # the open one is not changed
+    return {"name": pres.Name}
+
+
+def _ppt_copy_of_file(com: ComLayer, path: Path, copy: Path) -> dict[str, Any]:
+    """An old-format presentation opened read-only without a window, copied to .pptx, then closed."""
+    app = com.active(POWERPOINT)
+    started = app is None
+    if started:
+        app = com.create(POWERPOINT)
+    _ready(com, app, "PowerPoint")
+    for p in app.Presentations:
+        if _same_file(p.FullName, path):
+            p.SaveCopyAs(str(copy), _PP_SAVE_PPTX_COPY)
+            return {"name": p.Name}
+    previous = app.AutomationSecurity
+    app.AutomationSecurity = _MSO_FORCE_DISABLE
+    try:
+        pres = app.Presentations.Open(str(path), _MSO_TRUE, _MSO_FALSE, _MSO_FALSE)  # ReadOnly, Untitled, WithWindow
+    finally:
+        app.AutomationSecurity = previous
+    try:
+        pres.SaveCopyAs(str(copy), _PP_SAVE_PPTX_COPY)
+        name = pres.Name
+    finally:
+        pres.Close()
+        pres = None
+    if started and not com.private and not app.Presentations.Count:
+        app.Quit()  # it was started only for this
+    return {"name": name}
+
+
+def _word_xml_of_open(com: ComLayer, name: str | None, path: Path | None) -> dict[str, Any] | None:
+    app = com.active(WORD)
+    if app is None:
+        if path is not None:
+            return None
+        raise OfficeError(N_("Word is not open. Give the path of the document to read."))
+    _ready(com, app, "Word")
+    if path is not None:
+        doc = next((d for d in app.Documents if _same_file(d.FullName, path)), None)
+        if doc is None:
+            return None
+    else:
+        doc = _document(app, name)
+    return {"name": doc.Name, "xml": str(doc.WordOpenXML)}
+
+
+def _word_xml_of_file(com: ComLayer, path: Path) -> dict[str, Any]:
+    """An old-format document opened read-only and invisible, read as XML, then closed."""
+    app = com.active(WORD)
+    started = app is None
+    if started:
+        app = com.create(WORD)  # stays invisible: nothing here makes it visible
+    _ready(com, app, "Word")
+    for d in app.Documents:
+        if _same_file(d.FullName, path):
+            return {"name": d.Name, "xml": str(d.WordOpenXML)}
+    previous = app.AutomationSecurity
+    app.AutomationSecurity = _MSO_FORCE_DISABLE
+    try:
+        # FileName, ConfirmConversions, ReadOnly, AddToRecentFiles, PasswordDocument, PasswordTemplate, Revert,
+        # WritePasswordDocument, WritePasswordTemplate, Format (auto), Encoding, Visible. The empty passwords make
+        # a protected file fail instead of asking for one on screen.
+        doc = app.Documents.Open(str(path), False, True, False, "", "", False, "", "", 0, com.missing, False)
+    finally:
+        app.AutomationSecurity = previous
+    try:
+        xml = str(doc.WordOpenXML)
+        name = doc.Name
+    finally:
+        doc.Close(_WD_DO_NOT_SAVE)
+        doc = None
+    if started and not com.private and not app.Documents.Count:
+        app.Quit(_WD_DO_NOT_SAVE)  # it was started only for this
+    return {"name": name, "xml": xml}
+
+
+def _needs_app(suffix: str, label: str, modern: str) -> OfficeError:
+    return OfficeError(fmt("Reading .{suffix} files needs {app}, which is not installed here. Saved as .{modern}, "
+                           "the file can be read without it.", suffix=suffix, app=label, modern=modern))
+
+
+async def _ppt_read(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    raw, name = _str(args, "path"), _str(args, "presentation")
+    if raw and name:
+        raise OfficeError(N_("Give a file path or the name of an open presentation, not both."))
+    first = max(1, int(args.get("from_slide") or 1))
+    path = _source_file(raw, ctx, _PPT_READ_TYPES, "PowerPoint") if raw else None
+    folder = Path(tempfile.mkdtemp(prefix="vayke-read-"))
+    copy = folder / "copy.pptx"
+    try:
+        source, label, where = path, path.name if path else "", "file"
+        if path is None:
+            info = await _job("PowerPoint", lambda com: _ppt_copy_of_open(com, name, None, copy), FILE_TIMEOUT_S)
+            source, label, where = copy, info["name"], "open"
+        elif path.suffix.lower().lstrip(".") in _PPT_XML_TYPES:
+            if _app_running(POWERPOINT):  # the user may have it open, with changes not saved yet
+                try:
+                    info = await _job("PowerPoint", lambda com: _ppt_copy_of_open(com, None, path, copy),
+                                      FILE_TIMEOUT_S)
+                except OfficeError:
+                    info = None  # PowerPoint did not answer: the saved file is read instead
+                if info:
+                    source, where = copy, "open"
+        else:
+            if not office_installed(POWERPOINT):
+                raise _needs_app(path.suffix.lower().lstrip("."), "PowerPoint", "pptx")
+            await _job("PowerPoint", lambda com: _ppt_copy_of_file(com, path, copy), FILE_TIMEOUT_S)
+            source = copy
+        slides, total = await asyncio.to_thread(pptx_slides, source, first)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    slides, chars, cut = cap_slides(slides)
+    data: dict[str, Any] = {"presentation": label, "source": where, "slides": slides, "slide_count": total,
+                            "characters": chars, "truncated": cut}
+    if not slides:
+        what = "has no slides" if total == 0 else f"has {total} slides, none from slide {first}"
+        return SkillResult(True, f"{label} {what}.", data)
+    n = len(slides)
+    summary = f"Read {n} slide{'s' if n != 1 else ''} ({chars:,} characters)"
+    if n < total or first > 1:
+        summary += f": slides {slides[0]['number']}-{slides[-1]['number']} of {total}"
+    summary += "."
+    if cut:
+        nxt = slides[-1]["number"] + 1 if slides[-1]["number"] < total else slides[-1]["number"]
+        summary += f" The text was cut to fit (truncated); read on with from_slide {nxt}."
+    return SkillResult(True, summary, data)
+
+
+async def _word_read(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    raw, name = _str(args, "path"), _str(args, "document")
+    if raw and name:
+        raise OfficeError(N_("Give a file path or the name of an open document, not both."))
+    first = max(1, int(args.get("from_block") or 1))
+    path = _source_file(raw, ctx, _WORD_READ_TYPES, "Word") if raw else None
+    label, where, xml = path.name if path else "", "file", None
+    if path is None:
+        info = await _job("Word", lambda com: _word_xml_of_open(com, name, None), FILE_TIMEOUT_S)
+        label, where, xml = info["name"], "open", info["xml"]
+    elif path.suffix.lower().lstrip(".") in _WORD_XML_TYPES:
+        if _app_running(WORD):
+            try:
+                info = await _job("Word", lambda com: _word_xml_of_open(com, None, path), FILE_TIMEOUT_S)
+            except OfficeError:
+                info = None
+            if info:
+                where, xml = "open", info["xml"]
+    else:
+        if not office_installed(WORD):
+            raise _needs_app(path.suffix.lower().lstrip("."), "Word", "docx")
+        info = await _job("Word", lambda com: _word_xml_of_file(com, path), FILE_TIMEOUT_S)
+        xml = info["xml"]
+    if xml is not None:
+        blocks = await asyncio.to_thread(flat_opc_blocks, xml, label)
+    else:
+        blocks = await asyncio.to_thread(docx_blocks, path)
+    xml = None
+    total = len(blocks)
+    numbered = [{"n": i, **b} for i, b in enumerate(blocks, 1)][first - 1:]
+    kept, chars, cut = cap_blocks(numbered)
+    tables = sum(1 for b in kept if "table" in b)
+    data: dict[str, Any] = {"document": label, "source": where, "blocks": kept, "block_count": total,
+                            "characters": chars, "truncated": cut}
+    if not kept:
+        return SkillResult(True, f"{label} has no text" + (f" from block {first}." if first > 1 else "."), data)
+    paras = len(kept) - tables
+    summary = f"Read {label}: {paras} paragraph{'s' if paras != 1 else ''}"
+    if tables:
+        summary += f" and {tables} table{'s' if tables != 1 else ''}"
+    summary += f" ({chars:,} characters)."
+    if cut:
+        summary += f" The text was cut to fit (truncated); read on with from_block {kept[-1]['n'] + 1}."
+    return SkillResult(True, summary, data)
+
+
+_add("office.ppt_read",
+     "Read the text of a PowerPoint presentation: every slide's title, body text (tables and grouped shapes "
+     "included) and speaker notes. This is the way to get a presentation's content to summarise it, answer "
+     "questions or copy it into an email; there is no need to open it on screen first. Give a file path, or "
+     "nothing for the presentation open in PowerPoint. .pptx files are read without PowerPoint.",
+     {"type": "object", "properties": {
+         "path": {"type": "string", "description": "The file, e.g. Desktop\\Plan.pptx."},
+         "presentation": {"type": "string", "description": "Name of an open presentation (instead of a path)."},
+         "from_slide": {"type": "integer", "minimum": 1, "description": "First slide to read (for long decks)."}}},
+     _ppt_read, lambda a: f"Read the text of {a.get('path') or a.get('presentation') or 'the open presentation'}.")
+
+_add("office.word_read",
+     "Read the text of a Word document: paragraphs with their heading levels (heading 0 is the title), list "
+     "items and tables as rows. This is the way to get a document's content to summarise it, answer questions or "
+     "copy it into an email; there is no need to open it on screen first. Give a file path, or nothing for the "
+     "document open in Word. .docx files are read without Word.",
+     {"type": "object", "properties": {
+         "path": {"type": "string", "description": "The file, e.g. Documents\\Report.docx."},
+         "document": {"type": "string", "description": "Name of an open document (instead of a path)."},
+         "from_block": {"type": "integer", "minimum": 1,
+                        "description": "First paragraph or table to read, counted as in the result's n."}}},
+     _word_read, lambda a: f"Read the text of {a.get('path') or a.get('document') or 'the open document'}.")

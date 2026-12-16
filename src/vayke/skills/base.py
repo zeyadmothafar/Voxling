@@ -92,8 +92,32 @@ class SkillContext:
     home: Path | None = None  # tests: a temporary folder standing in for the user's profile
 
     def known_folder(self, name: str) -> Path:
-        base = self.home or Path(os.environ.get("USERPROFILE") or Path.home())
-        return base / name
+        """Desktop, Documents, ...: where Windows really keeps it (OneDrive can move them)."""
+        if self.home is not None:
+            return self.home / name
+        real = _windows_known_folder(name)
+        if real is not None:
+            return real
+        return Path(os.environ.get("USERPROFILE") or Path.home()) / name
+
+    def find_existing(self, raw: str) -> Path:
+        """``resolve_path``, and when that file does not exist and only a bare name was given
+        ("report.pptx"), the one file of that name directly in Desktop, Documents or Downloads.
+        Returns the resolved path either way (callers check ``exists()``)."""
+        path = self.resolve_path(raw)
+        text = (raw or "").strip().strip("\"'")
+        if path.exists() or not text or any(sep in text for sep in ("\\", "/", ":")) or text.startswith("~"):
+            return path
+        hits: list[Path] = []
+        for folder in ("Desktop", "Documents", "Downloads"):
+            try:
+                base = self.known_folder(folder)
+                for entry in base.iterdir():
+                    if entry.name.lower() == text.lower() and entry.resolve() not in hits:
+                        hits.append(entry.resolve())
+            except OSError:
+                continue
+        return hits[0] if len(hits) == 1 else path
 
     def resolve_path(self, raw: str) -> Path:
         """``~``, known folder names and relative paths, as described in the module docstring."""
@@ -106,10 +130,11 @@ class SkillContext:
         first, _, rest = text.replace("/", "\\").partition("\\")
         for known in ("Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos"):
             if first.lower() == known.lower():
-                return (base / known / rest).resolve() if rest else (base / known).resolve()
+                folder = self.known_folder(known)
+                return (folder / rest).resolve() if rest else folder.resolve()
         p = Path(text)
         if not p.is_absolute():
-            p = base / "Documents" / p
+            p = self.known_folder("Documents") / p
         return p.resolve()
 
 
@@ -198,3 +223,46 @@ def load_all() -> dict[str, Skill]:
                 log.exception("skill module %s could not be loaded", mod.name)
         _loaded = True
     return REGISTRY
+
+
+# Windows' own idea of the user's folders (SHGetKnownFolderPath): OneDrive's folder backup moves
+# Desktop and Documents to OneDrive, and other PCs move them to another drive.
+_FOLDER_IDS = {
+    "Desktop": "{B4BFCC3A-DB2C-424C-B029-7FE99A87C641}",
+    "Documents": "{FDD39AD0-238F-46AF-ADB4-6C85480369C7}",
+    "Downloads": "{374DE290-123F-4565-9164-39C4925E467B}",
+    "Pictures": "{33E28130-4E1E-4676-835A-98395C3BC3BB}",
+    "Music": "{4BD8D571-6D19-48D3-BE97-422220080E43}",
+    "Videos": "{18989B1D-99B5-455B-841C-AB7C74E4DDFC}",
+}
+_folder_cache: dict[str, Path | None] = {}
+
+
+def _windows_known_folder(name: str) -> Path | None:
+    if os.name != "nt" or name not in _FOLDER_IDS:
+        return None
+    if name in _folder_cache:
+        return _folder_cache[name]
+    found: Path | None = None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class _GUID(ctypes.Structure):
+            _fields_ = [("a", ctypes.c_uint32), ("b", ctypes.c_uint16), ("c", ctypes.c_uint16),
+                        ("d", ctypes.c_ubyte * 8)]
+
+        guid = _GUID()
+        ctypes.oledll.ole32.CLSIDFromString(_FOLDER_IDS[name], ctypes.byref(guid))
+        out = ctypes.c_wchar_p()
+        shell32 = ctypes.windll.shell32
+        shell32.SHGetKnownFolderPath.argtypes = [ctypes.POINTER(_GUID), wintypes.DWORD, wintypes.HANDLE,
+                                                 ctypes.POINTER(ctypes.c_wchar_p)]
+        shell32.SHGetKnownFolderPath.restype = ctypes.c_long
+        if shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None, ctypes.byref(out)) == 0 and out.value:
+            found = Path(out.value)
+        ctypes.windll.ole32.CoTaskMemFree(out)
+    except Exception:
+        log.debug("SHGetKnownFolderPath failed for %s", name, exc_info=True)
+    _folder_cache[name] = found
+    return found

@@ -261,6 +261,18 @@ def _resolve(ctx: SkillContext, raw: Any) -> Path:
         raise Refused(fmt('"{path}" is not a valid path.', path=str(raw))) from exc
 
 
+def _existing(ctx: SkillContext, raw: Any) -> Path:
+    """Like ``_resolve``, but a bare file name that is not in Documents is also looked for in
+    Desktop and Downloads (the model often says just "report.pptx")."""
+    try:
+        return ctx.find_existing(str(raw or ""))
+    except ValueError:
+        raise Refused(N_("A path is needed.")) from None
+    except OSError as exc:
+        raise Refused(fmt('"{path}" is not a valid path.', path=str(raw))) from exc
+
+
+
 def _paths(ctx: SkillContext, raws: Any) -> list[Path]:
     if isinstance(raws, str):
         raws = [raws]
@@ -820,7 +832,7 @@ def _read_risk(args, ctx):
     describe=lambda a: f"Read the text file {_describe_path(a)}.",
 )
 def read_file(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
-    path = _resolve(ctx, args.get("path"))
+    path = _existing(ctx, args.get("path"))
     if is_secret_file(path):
         raise Refused(fmt('Vayke will not read "{path}" because it looks like a key or password store.',
                           path=str(path)))
@@ -854,7 +866,7 @@ def read_file(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
 
 
 def _write_risk(args, ctx):
-    path = _resolve(ctx, args.get("path"))
+    path = _existing(ctx, args.get("path"))
     denied = _deny_write(path, ctx)
     if denied:
         return denied
@@ -1448,7 +1460,7 @@ def _open_risk(args, ctx):
     describe=lambda a: f"Open {_describe_path(a)}.",
 )
 def open_path(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
-    path = _resolve(ctx, args.get("path"))
+    path = _existing(ctx, args.get("path"))
     if not path.exists():
         raise Refused(fmt('Could not find "{path}".', path=str(path)))
     ok, detail = OPENER(path)
@@ -1465,7 +1477,7 @@ def open_path(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     describe=lambda a: f"Show {_describe_path(a)} in File Explorer.",
 )
 def reveal(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
-    path = _resolve(ctx, args.get("path"))
+    path = _existing(ctx, args.get("path"))
     if not path.exists():
         raise Refused(fmt('Could not find "{path}".', path=str(path)))
     REVEALER(path)
@@ -1506,7 +1518,7 @@ def _folder_totals(folder: Path, time_s: float = 2.0, cap: int = 200_000) -> tup
     describe=lambda a: f"Look up the details of {_describe_path(a)}.",
 )
 def properties(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
-    path = _resolve(ctx, args.get("path"))
+    path = _existing(ctx, args.get("path"))
     if not os.path.lexists(path):
         raise Refused(fmt('Could not find "{path}".', path=str(path)))
     st = path.stat()

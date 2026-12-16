@@ -788,3 +788,28 @@ def test_sort_desktop_arguments_are_checked_by_the_runner(ctx, fakes):
     done = asyncio.run(runner.call("files.sort_desktop", {"by": "name"}, mode="background"))
     assert done["status"] == "done" and done["risk"] == "safe" and fakes["desktop_sorts"] == [("name", False)]
     assert done["summary"] == "Sorted the 12 desktop icons by name, A to Z; 9 moved."
+
+
+def test_a_bare_file_name_is_found_on_the_desktop_or_in_downloads(tmp_path):
+    from vayke.skills.base import SkillContext
+
+    for folder in ("Desktop", "Documents", "Downloads"):
+        (tmp_path / folder).mkdir(exist_ok=True)
+    (tmp_path / "Desktop" / "Deck.pptx").write_bytes(b"x")
+    ctx = SkillContext(settings=None, home=tmp_path)
+    assert ctx.find_existing("deck.pptx") == (tmp_path / "Desktop" / "Deck.pptx").resolve()
+    # a name in two places stays ambiguous: the usual Documents path, which does not exist
+    (tmp_path / "Downloads" / "deck.pptx").write_bytes(b"y")
+    assert ctx.find_existing("deck.pptx") == (tmp_path / "Documents" / "deck.pptx").resolve()
+    # a path with folders is never searched for elsewhere
+    assert ctx.find_existing("Work\\deck.pptx") == (tmp_path / "Documents" / "Work" / "deck.pptx").resolve()
+    # an existing Documents file wins
+    (tmp_path / "Documents" / "deck.pptx").write_bytes(b"z")
+    assert ctx.find_existing("deck.pptx") == (tmp_path / "Documents" / "deck.pptx").resolve()
+
+
+def test_known_folders_come_from_windows_when_there_is_no_test_home():
+    from vayke.skills.base import SkillContext
+
+    desktop = SkillContext(settings=None).known_folder("Desktop")
+    assert desktop.is_absolute() and desktop.name  # Windows' real Desktop (OneDrive may move it)
