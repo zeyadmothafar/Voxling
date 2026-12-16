@@ -373,6 +373,30 @@ _ING_FOLDED = {k.casefold(): v for k, v in _ING.items()}
 _CLICK_KINDS = frozenset({"right", "double", "middle", "triple"})
 
 
+def _skill_step(name: str, raw_args: Any) -> str:
+    """The skill's own sentence for this call, for the line above the orb ("" when unknown)."""
+    try:
+        import json
+
+        from ...skills import load_all
+
+        skill = load_all().get(name)
+        if skill is None:
+            return ""
+        args = raw_args
+        if isinstance(args, str):
+            args = json.loads(args or "{}")
+        if not isinstance(args, dict):
+            return ""
+        tidy = getattr(skill, "normalize", None)
+        if callable(tidy):
+            args = tidy(dict(args))
+        text = skill.describe(args)
+        return clip(text, 120) if text else ""
+    except Exception:
+        return ""
+
+
 def _ing(label: str) -> str:
     """'Click "Send"' -> 'Clicking "Send"' (at most 80 characters). The first word is matched
     whatever its case, and "Right click" (with a space) reads as "Right-click"."""
@@ -1204,7 +1228,8 @@ class LiveTools:
             return {**waiting, "skill": name}
         await self.drop_pending("moved_on")  # the user spoke since: they moved on
         self._cur_label = ""  # the confirmation is titled with the skill's own sentence
-        self.h.set_acting(N_("Working in the background"))  # tr: what Vayke is doing now, beside the orb in a conversation
+        # Above the orb: the skill's own sentence for this step ("Read the text of Q3 Review.pptx.").
+        self.h.set_acting(_skill_step(name, args.get("args")) or N_("Working in the background"))  # tr: what Vayke is doing now, beside the orb in a conversation
         raised = asyncio.Event()
         self._raised = raised
         run = asyncio.ensure_future(

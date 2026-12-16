@@ -108,10 +108,10 @@ def test_control_sets_are_compared_for_a_new_screen():
     assert similar(a, b) and not similar(a, c) and similar(frozenset(), frozenset())
 
 
-def test_the_live_instruction_asks_for_short_replies_and_teaches_the_summary():
+def test_the_live_instruction_asks_for_short_step_lines_and_teaches_the_summary():
     text = system_instruction("background")
-    assert "one to three words" in text and '"Done."' in text and '"Opened."' in text
-    assert "never repeat the request" in text and "Never narrate steps" in text
+    assert "two to five words what you are doing now" in text and '"Reading the presentation."' in text
+    assert '"Done."' in text and "Never repeat the request back" in text
     assert "[Vayke] In front:" in text and "without calling look first" in text
 
 

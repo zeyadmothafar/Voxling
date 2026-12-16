@@ -56,6 +56,11 @@ AUDIO_OPEN_S = 10.0
 AUDIO_CLOSE_S = 2.0
 FRAME_LIMIT_S = 6.0
 WATCH_LIMIT_S = 12.0
+NUDGE_S = 10.0  # no reply this long after a tool result: remind the model once to carry on
+NUDGE_TEXT = ("(Vayke: the result of your last tool call is above. Carry on with the user's request now, "
+              "and tell the user briefly what happened.)")
+STEP_NUDGE_TEXT = ("(Vayke: you said what you would do next but did not call the tool. Call the tool for "
+                   "that step now, then carry on until the user's request is finished.)")
 STOP_STEP_S = 2.0  # each step of stop(): the tools, the running tasks, releasing keys, closing the connection
 
 
@@ -155,6 +160,13 @@ class LiveSession:
         self._busy = 0
         self._acting_label: str | None = None
         self._last_tool_end = -1e9
+        self._model_out = 0  # how many times the model sent anything (audio, words, a tool call)
+        self._result_seq = 0  # tool results sent; the nudge only watches the latest
+        self.nudge_s = NUDGE_S  # tests shorten it
+        self._turn_said = ""  # what the model said in its current turn
+        self._turn_tools = 0  # tool calls in its current turn
+        self._result_open = False  # a tool result went back and the model has not finished a turn since
+        self._user_since_result = False  # the user spoke after the last tool result
         self._activity = False  # the service says the user is speaking
         self._awaiting = False  # the user stopped; nothing has come back yet
         self._reconnecting = False
@@ -631,6 +643,8 @@ class LiveSession:
         d = self.d
         k = ev.kind
         now = self.clock()
+        if k in ("audio", "transcript_out", "tool_call", "turn_complete"):
+            self._model_out += 1  # the model answered something (the nudge watches this)
         if k == "audio":
             if ev.audio:
                 d.speaker.play(ev.audio)
@@ -649,6 +663,7 @@ class LiveSession:
         elif k == "transcript_out":
             self._finish_in()
             self._out_line += ev.text
+            self._turn_said += ev.text
             self._awaiting = False
             self._last_activity = now
             line = " ".join(self._out_line.split())
@@ -661,14 +676,17 @@ class LiveSession:
             self._last_activity = now
             self._awaiting = not ev.active
         elif k == "interrupted":
+            log.info("live: the model's answer was interrupted (the service heard the user)")
             d.speaker.flush()
             self._finish_out()
         elif k == "tool_call":
+            self._turn_tools += 1
             self._finish_in()
             self._awaiting = False
             self._last_activity = now
             self._start_tool(ev)
         elif k == "tool_cancel":
+            log.info("live: the service withdrew %d tool call(s)", len(ev.ids))
             for call_id in ev.ids:
                 task = self._tool_tasks.get(call_id)
                 if task is not None and not task.done():
@@ -677,6 +695,7 @@ class LiveSession:
         elif k == "turn_complete":
             self._finish_out()
             self._awaiting = False
+            self._turn_ended()
         elif k == "usage":
             if ev.usage is not None:
                 self._usage.add(ev.usage)
@@ -695,6 +714,7 @@ class LiveSession:
         line = " ".join(self._in_line.split())
         self._in_line = ""
         if line:
+            self._user_since_result = True
             self.d.events.caption("you", line, True)
             self.tools.on_user_line(line)
 
@@ -748,6 +768,73 @@ class LiveSession:
                 await self.d.backend.send_tool_result(ev.call_id, ev.name, result)
             except Exception:
                 log.warning("sending a tool result failed", exc_info=True)
+                return
+            self._result_seq += 1
+            self._result_open, self._user_since_result = True, False
+            self._spawn(self._nudge_if_silent(self._result_seq, self._model_out))
+
+    def _turn_ended(self) -> None:
+        """A model turn ended. If it made no tool call and its words only announced a step
+        ("Reading the presentation.", "Creating the email draft."), the job stalled: Gemini Live
+        sometimes says what it will do and then never calls the tool. Ask the decision model; on a
+        clear yes, remind it once to do that step."""
+        said, tools = " ".join(self._turn_said.split()), self._turn_tools
+        self._turn_said, self._turn_tools = "", 0
+        self._result_open = False
+        if tools or not said or self.d.decider is None:
+            return
+        self._user_since_result = False  # from here on, the user speaking cancels the reminder
+        self._spawn(self._judge_announced_step(said, self._model_out))
+
+    async def _judge_announced_step(self, said: str, out_before: int) -> None:
+        from ..decide import Question, ask_or_none, yes_no_verdict
+
+        heard = self.tools.last_user_line
+        request = heard[0] if heard else ""
+        try:
+            decider = self.d.decider()
+        except Exception:
+            return
+        if decider is None:
+            return
+        q = Question(
+            key="announced", kind="yes_no",
+            text=("An assistant does jobs on a PC for the user by calling tools. Its turn just ended with the words "
+                  "below and no tool call. Did it only announce a step it is about to do (so the job is unfinished "
+                  "and it is not asking the user anything)?"),
+            yes_means="it said what it will do next, such as 'Creating the email draft.'",
+            no_means="it reported the job done, answered a question, asked the user something, or said it could not",
+        )
+        context = f"User's request: {request[:600]}\nAssistant's last words: {said[:400]}"
+        try:
+            answers = await within(ask_or_none(decider, None, context, [q]), 8.0)
+        except Exception:
+            return
+        verdict = yes_no_verdict((answers or {}).get("announced"))
+        if verdict != "yes" or not self._running or self._stopping or self._model_out != out_before:
+            return
+        if self._busy or self._user_since_result or self.tools.pending is not None or self.tools.job_running:
+            return
+        log.info("live: the model announced a step and stopped; reminding it to do the step")
+        self._awaiting = True
+        self._update_state()
+        await self._send_text_safe(STEP_NUDGE_TEXT)
+
+    async def _nudge_if_silent(self, seq: int, out_before: int) -> None:
+        """Gemini Live sometimes takes a tool result and never answers: the orb then waits for
+        ever. If nothing at all comes back for NUDGE_S, and the user is not talking and no tool is
+        running, remind it once to carry on."""
+        await asyncio.sleep(self.nudge_s)
+        if not self._running or self._stopping or seq != self._result_seq:
+            return  # gone, or a newer result has its own watch
+        if self._model_out != out_before or self._busy or self._user_speaking() or self._speaker_playing():
+            return
+        if self.tools.pending is not None or self.tools.job_running:
+            return  # waiting for the user's yes, or a longer job is working
+        log.info("live: no reply %.0f s after a tool result; reminding the model to carry on", NUDGE_S)
+        self._awaiting = True
+        self._update_state()
+        await self._send_text_safe(NUDGE_TEXT)
 
     def _stop_actions_now(self) -> None:
         if not self._running:
