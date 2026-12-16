@@ -55,6 +55,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--ask", metavar="TEXT", help="send this request as soon as Vayke has started")
     p.add_argument("--mode", choices=["dry-run", "background", "drive", "guide"], help="mode for this run only")
     p.add_argument("--provider", metavar="VENDOR:MODEL", help="model for this run only, e.g. demo: or gemini:gemini-4-hydrogen")
+    p.add_argument("--shortcut", action="store_true", help="put a Vayke shortcut with its icon on the desktop, then exit")
     p.add_argument("--live", action="store_true", help="start a live conversation as soon as Vayke has started")
     p.add_argument("--exit-when-idle", action="store_true", help="quit after the first task ends (for scripts)")
     p.add_argument("--allow-multiple", action="store_true", help="do not enforce a single running copy")
@@ -88,11 +89,42 @@ def _follow_orb(overlay, tray) -> None:
     update()
 
 
+def create_shortcut() -> str:
+    """A desktop shortcut that starts Vayke without a console window, with the Vayke icon."""
+    import subprocess
+    from pathlib import Path
+
+    exe = Path(sys.executable).with_name("vaykew.exe")
+    if not exe.is_file():
+        exe = Path(sys.executable).parent / "Scripts" / "vaykew.exe"
+    if not exe.is_file():
+        raise FileNotFoundError("vaykew.exe was not found next to this Python. Reinstall Vayke with pip.")
+    icon = Path(__file__).with_name("ui") / "assets" / "vayke-app.ico"
+    script = (
+        "$d=[Environment]::GetFolderPath('Desktop');$l=Join-Path $d 'Vayke.lnk';"
+        "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($l);"
+        f"$s.TargetPath='{exe}';$s.WorkingDirectory='{exe.parent}';"
+        f"$s.IconLocation='{icon},0';$s.Description='Vayke';$s.Save();$l"
+    )
+    out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                         capture_output=True, text=True, timeout=30)
+    if out.returncode != 0:
+        raise OSError(out.stderr.strip()[:300] or "PowerShell could not create the shortcut.")
+    return out.stdout.strip()
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if args.version:
         print(f"Vayke {__version__}")
         return 0
+    if args.shortcut:
+        try:
+            print(f"Created {create_shortcut()}")
+            return 0
+        except Exception as exc:
+            print(f"Could not create the shortcut: {exc}")
+            return 1
     _setup_logging(args.verbose)
     if args.doctor:
         from .doctor import run_doctor
