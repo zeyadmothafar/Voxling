@@ -1,0 +1,746 @@
+"""The live session: lifecycle, pumps, captions, states, pacing and the cost guard. All fakes."""
+from __future__ import annotations
+
+import asyncio
+import threading
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from vayke.brain.live.base import LiveEvent, LiveUsage
+from vayke.brain.live.fake import FakeLiveBackend, FakeMic, FakeSpeaker
+from vayke.brain.live.session import LiveDeps, LiveSession
+from vayke.brain.loop import Outcome
+from vayke.core.config import Settings
+from vayke.core.safety import SafetyGate
+from vayke.core.types import ProviderError
+from tests.test_brain_loop import FakeCapture, FakeElements, FakeInput, FakeMonitor, FakeShell, ScriptProvider
+
+
+# --------------------------------------------------------------------------- the harness (test_live_tools uses it too)
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.t = 1000.0
+
+    def __call__(self) -> float:
+        return self.t
+
+    def advance(self, dt: float) -> None:
+        self.t += dt
+
+
+class LiveEventsRecorder:
+    """LiveEvents + BrainEvents, recording everything. The pill waits for ``click`` unless ``answer`` is set."""
+
+    def __init__(self) -> None:
+        self.states: list[tuple[str, str]] = []
+        self.levels: list[tuple[float, float]] = []
+        self.captions: list[tuple[str, str, bool]] = []
+        self.usages: list[dict] = []
+        self.notices: list[tuple[str, str, str]] = []
+        self.said: list[str] = []
+        self.confirms: list[dict] = []
+        self.targets: list[tuple[int, int, str]] = []
+        self.inks: list[tuple[str, list[int]]] = []
+        self.answer: bool | None = None
+        self.pill: asyncio.Future | None = None
+        self.pill_cancelled = 0
+
+    def live_state(self, state, label=""):
+        self.states.append((state, label))
+
+    def voice_level(self, mic, speaker):
+        self.levels.append((mic, speaker))
+
+    def caption(self, who, text, final):
+        self.captions.append((who, text, final))
+
+    def live_usage(self, info):
+        self.usages.append(info)
+
+    def state(self, state, label=""):
+        pass
+
+    def target(self, x, y, label):
+        self.targets.append((x, y, label))
+
+    def release(self):
+        pass
+
+    def ink(self, shape, params, ttl_ms):
+        self.inks.append((shape, params))
+
+    def ink_clear(self):
+        self.inks.append(("clear", []))
+
+    def say(self, text):
+        self.said.append(text)
+
+    def task(self, view):
+        pass
+
+    def notice(self, level, message, hint=""):
+        self.notices.append((level, message, hint))
+
+    async def confirm(self, request):
+        self.confirms.append(request)
+        if self.answer is not None:
+            return self.answer
+        self.pill = asyncio.get_running_loop().create_future()
+        try:
+            return await self.pill
+        except asyncio.CancelledError:
+            self.pill_cancelled += 1
+            raise
+
+    def click(self, approved: bool) -> None:
+        assert self.pill is not None and not self.pill.done()
+        self.pill.set_result(approved)
+
+    @property
+    def state_names(self) -> list[str]:
+        return [s for s, _ in self.states]
+
+
+class FakeEcho:
+    def __init__(self) -> None:
+        self.calls: list[tuple[bytes, bool, float]] = []
+
+    def process(self, pcm, speaker_playing, speaker_level):
+        self.calls.append((pcm, speaker_playing, speaker_level))
+        return bytes(len(pcm)) if speaker_playing else pcm.upper()
+
+
+class FakeDetector:
+    def __init__(self) -> None:
+        self.fed: list[bytes] = []
+        self.speaking = False
+        self.next: list[str | None] = []
+
+    def feed(self, pcm):
+        self.fed.append(pcm)
+        change = self.next.pop(0) if self.next else None
+        if change == "start":
+            self.speaking = True
+        elif change == "end":
+            self.speaking = False
+        return change
+
+
+class FakeBrain:
+    """Stands in for ``Brain``: a delegated job runs until ``finish`` or ``stop``."""
+
+    def __init__(self) -> None:
+        self.runs: list[tuple[str, str]] = []
+        self.stops = 0
+        self.outcome = Outcome("done", "Sent the report")
+        self.took_over = False
+        self._finish: asyncio.Event | None = None
+        self._stop: asyncio.Event | None = None
+
+    async def run(self, request, mode, **kw):
+        self.runs.append((request, mode))
+        self._finish, self._stop = asyncio.Event(), asyncio.Event()
+        a = asyncio.ensure_future(self._finish.wait())
+        b = asyncio.ensure_future(self._stop.wait())
+        try:
+            await asyncio.wait({a, b}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            a.cancel()
+            b.cancel()
+        return Outcome("stopped", "Stopped.") if self._stop.is_set() else self.outcome
+
+    def finish(self) -> None:
+        assert self._finish is not None
+        self._finish.set()
+
+    def stop(self) -> None:
+        self.stops += 1
+        if self._stop is not None:
+            self._stop.set()
+
+    def user_took_over(self) -> bool:
+        if self.took_over:
+            self.stop()
+        return self.took_over
+
+
+async def _no_sleep(_s: float) -> None:
+    await asyncio.sleep(0)
+
+
+@pytest.fixture(autouse=True)
+def _home(tmp_path, monkeypatch):
+    monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
+
+
+def make(*, mode="background", checker_turns=None, coordinate_space="pixels", echo=True, detector=True,
+         elements=None, **settings):
+    s = Settings()
+    s.history_enabled = False
+    s.mode = mode
+    s.settle_timeout_ms = 300
+    s.confirm_timeout_s = 30
+    s.drive_fallback = "ask"
+    for k, v in settings.items():
+        setattr(s, k, v)
+    clock = Clock()
+    ev = LiveEventsRecorder()
+    backend = FakeLiveBackend()
+    mic, speaker = FakeMic(), FakeSpeaker()
+    cap, shell, inp = FakeCapture(), FakeShell(), FakeInput()
+    els = elements if elements is not None else FakeElements()
+    checker = ScriptProvider(checker_turns or [["none"]])
+    checker.coordinate_space = coordinate_space
+    brain = FakeBrain()
+    deps = LiveDeps(
+        settings=s, backend=backend, mic=mic, speaker=speaker, capture=cap, shell=shell, elements=els,
+        input_backend=inp, monitor=FakeMonitor(), gate=SafetyGate(confirmations=s.confirmations), events=ev,
+        brain=brain, make_provider=lambda spec: checker, fast_spec=lambda spec: "fast",
+        echo=FakeEcho() if echo else None, detector=FakeDetector() if detector else None,
+        clock=clock, sleep=_no_sleep, run_ticker=False,
+    )
+    session = LiveSession(deps)
+    session.tools.confirm_grace_s = 0.05
+    return SimpleNamespace(session=session, s=s, clock=clock, ev=ev, backend=backend, mic=mic, speaker=speaker,
+                           cap=cap, shell=shell, inp=inp, els=els, checker=checker, brain=brain, deps=deps)
+
+
+async def until(cond, timeout: float = 3.0) -> None:
+    deadline = time.monotonic() + timeout
+    while not cond():
+        if time.monotonic() > deadline:
+            raise AssertionError("timed out waiting")
+        await asyncio.sleep(0.005)
+
+
+async def call_tool(h, name, call_id="t1", **args):
+    """Send a tool call through the backend and wait for its result."""
+    h.backend.push(FakeLiveBackend.tool_call(call_id, name, **args))
+    await until(lambda: h.backend.result(call_id) is not None)
+    return h.backend.result(call_id)
+
+
+async def say_line(h, text):
+    """The user says a whole line (a final input transcript)."""
+    h.backend.push(LiveEvent("transcript_in", text=text, final=True))
+    await until(lambda: any(c == ("you", text, True) for c in h.ev.captions))
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+# --------------------------------------------------------------------------- lifecycle
+
+
+def test_start_and_stop_lifecycle_is_idempotent():
+    async def main():
+        h = make()
+        await h.session.start()
+        assert h.session.running and h.backend.connected
+        assert "Vayke" in h.backend.system and "Mode: Background" in h.backend.system
+        assert {t.name for t in h.backend.tools} == {"act", "look", "find", "check", "say", "draw", "confirm", "task"}
+        assert h.mic.running and h.speaker.started
+        assert h.ev.state_names[:2] == ["connecting", "listening"]
+        await h.session.start()  # a second start does nothing
+        assert h.mic.starts == 1
+        await h.session.stop("user")
+        assert not h.session.running and h.backend.closed and h.speaker.stopped and not h.mic.running
+        assert h.ev.state_names[-1] == "off"
+        n = len(h.ev.states)
+        await h.session.stop("user")
+        assert len(h.ev.states) == n and h.mic.stops == 1
+
+    run(main())
+
+
+def test_start_failure_raises_provider_error_and_ends_off():
+    async def main():
+        h = make()
+        h.backend.fail_connect = "Your Gemini key was refused."
+        with pytest.raises(ProviderError):
+            await h.session.start()
+        assert not h.session.running and not h.mic.running
+        assert h.ev.state_names[-1] == "off"
+
+    run(main())
+
+
+def test_microphone_failure_closes_the_connection():
+    async def main():
+        h = make()
+        h.mic.fail = True
+        with pytest.raises(ProviderError) as info:
+            await h.session.start()
+        assert "microphone" in str(info.value)
+        assert h.backend.closed and not h.session.running
+
+    run(main())
+
+
+def test_the_service_closing_ends_the_session():
+    async def main():
+        h = make()
+        await h.session.start()
+        h.backend.push(LiveEvent("closed"))
+        await until(lambda: not h.session.running and h.ev.state_names[-1] == "off")
+
+    run(main())
+
+
+# --------------------------------------------------------------------------- audio
+
+
+def test_mic_chunks_reach_the_backend_through_the_echo_guard_from_the_audio_thread():
+    async def main():
+        h = make()
+        await h.session.start()
+        t = threading.Thread(target=h.mic.feed, args=(b"ab\x01\x02",), kwargs={"level": 0.4})
+        t.start()
+        t.join()
+        await until(lambda: h.backend.audio)
+        assert h.backend.audio == [b"AB\x01\x02"]  # processed by the echo guard
+        assert h.deps.echo.calls[0] == (b"ab\x01\x02", False, 0.0)
+        assert h.deps.detector.fed == [b"AB\x01\x02"]
+        h.speaker.is_playing, h.speaker.loudness = True, 0.7
+        h.mic.feed(b"zz\x00\x00")
+        await until(lambda: len(h.backend.audio) == 2)
+        assert h.backend.audio[1] == bytes(4)  # silenced while Vayke speaks
+        assert h.deps.echo.calls[1][1:] == (True, 0.7)
+        await h.session.tick()
+        assert h.ev.levels[-1] == (0.4, 0.7)
+        await h.session.stop()
+        h.mic.feed(b"late")  # after stop: dropped
+        await asyncio.sleep(0.02)
+        assert len(h.backend.audio) == 2
+
+    run(main())
+
+
+def test_audio_without_an_echo_guard_goes_straight_through():
+    async def main():
+        h = make(echo=False, detector=False)
+        await h.session.start()
+        h.mic.feed(b"\x00\x40" * 10)
+        await until(lambda: h.backend.audio)
+        assert h.backend.audio == [b"\x00\x40" * 10]
+        await h.session.tick()
+        assert h.ev.levels[-1][0] > 0  # level computed from the audio itself
+        await h.session.stop()
+
+    run(main())
+
+
+def test_audio_events_play_and_an_interruption_flushes_and_finishes_the_caption():
+    async def main():
+        h = make()
+        await h.session.start()
+        h.backend.push(LiveEvent("audio", audio=b"pcm1"))
+        h.backend.push(LiveEvent("transcript_out", text="Opening "))
+        h.backend.push(LiveEvent("transcript_out", text="it now"))
+        h.backend.push(LiveEvent("interrupted"))
+        await until(lambda: h.speaker.flushes == 1)
+        assert h.speaker.played == [b"pcm1"]
+        assert ("vayke", "Opening", False) in h.ev.captions
+        assert ("vayke", "Opening it now", False) in h.ev.captions
+        assert h.ev.captions[-1] == ("vayke", "Opening it now", True)
+        await h.session.stop()
+
+    run(main())
+
+
+def test_captions_accumulate_into_whole_lines_with_finals():
+    async def main():
+        h = make()
+        await h.session.start()
+        for piece in ("Open ", "Note", "pad"):
+            h.backend.push(LiveEvent("transcript_in", text=piece))
+        h.backend.push(LiveEvent("transcript_in", text="", final=True))
+        h.backend.push(LiveEvent("transcript_out", text="Sure"))
+        h.backend.push(LiveEvent("turn_complete"))
+        await until(lambda: ("vayke", "Sure", True) in h.ev.captions)
+        you = [c for c in h.ev.captions if c[0] == "you"]
+        assert you == [("you", "Open", False), ("you", "Open Note", False), ("you", "Open Notepad", False),
+                       ("you", "Open Notepad", True)]
+        await h.session.stop()
+
+    run(main())
+
+
+def test_user_line_is_finished_when_vayke_starts_answering():
+    async def main():
+        h = make()
+        await h.session.start()
+        h.backend.push(LiveEvent("transcript_in", text="what time is it"))
+        h.backend.push(LiveEvent("transcript_out", text="Ten"))
+        await until(lambda: ("you", "what time is it", True) in h.ev.captions)
+        await h.session.stop()
+
+    run(main())
+
+
+def test_send_text_from_another_thread_reaches_the_model():
+    async def main():
+        h = make()
+        await h.session.start()
+        t = threading.Thread(target=h.session.send_text, args=("open notepad",))
+        t.start()
+        t.join()
+        await until(lambda: h.backend.texts == ["open notepad"])
+        assert ("you", "open notepad", True) in h.ev.captions
+        h.session.send_text("   ")  # blank: ignored
+        await asyncio.sleep(0.01)
+        assert h.backend.texts == ["open notepad"]
+        await h.session.stop()
+
+    run(main())
+
+
+def test_usage_events_add_up():
+    async def main():
+        h = make()
+        await h.session.start()
+        h.backend.push(FakeLiveBackend.usage(in_audio=1000, out_audio=500))
+        h.backend.push(FakeLiveBackend.usage(in_audio=1000, in_image=258))
+        await until(lambda: h.session.usage.in_audio == 2000)
+        assert h.session.usage.out_audio == 500 and h.session.usage.in_image == 258
+        await h.session.tick()
+        assert h.ev.usages[-1]["cost_usd"] == round(h.session.usage.cost_usd(), 4) > 0
+        await h.session.stop()
+
+    run(main())
+
+
+# --------------------------------------------------------------------------- states
+
+
+def test_live_states_follow_the_conversation_and_are_emitted_only_on_change():
+    async def main():
+        h = make()
+        await h.session.start()
+        det = h.deps.detector
+        det.next = ["start"]
+        h.mic.feed(b"\x00\x10" * 4)
+        await until(lambda: h.ev.state_names[-1] == "hearing")
+        det.next = ["end"]
+        h.mic.feed(b"\x00\x10" * 4)
+        await until(lambda: h.ev.state_names[-1] == "thinking")
+        h.backend.push(LiveEvent("audio", audio=b"x"))
+        h.speaker.is_playing = True
+        await until(lambda: h.speaker.played)
+        await h.session.tick()
+        assert h.ev.state_names[-1] == "speaking"
+        h.speaker.is_playing = False
+        await h.session.tick()
+        assert h.ev.state_names[-1] == "listening"
+        h.backend.push(LiveEvent("activity", active=True))
+        await until(lambda: h.ev.state_names[-1] == "hearing")
+        h.backend.push(LiveEvent("activity", active=False))
+        await until(lambda: h.ev.state_names[-1] == "thinking")
+        h.backend.push(LiveEvent("turn_complete"))
+        await until(lambda: h.ev.state_names[-1] == "listening")
+        await call_tool(h, "act", lines=['click @"Search"'])
+        assert ("acting", 'Clicking "Search"') in h.ev.states
+        assert h.ev.state_names[-1] == "listening"
+        h.backend.push(LiveEvent("reconnecting"))
+        await until(lambda: h.ev.state_names[-1] == "reconnecting")
+        h.backend.push(LiveEvent("ready"))
+        await until(lambda: h.ev.state_names[-1] == "listening")
+        h.backend.push(LiveEvent("error", text="The service stopped answering.", retryable=False))
+        await until(lambda: h.ev.state_names[-1] == "error")
+        assert h.ev.notices[-1][0] == "error"
+        await h.session.stop()
+        assert h.ev.state_names[-1] == "off"
+        for a, b in zip(h.ev.states, h.ev.states[1:]):
+            assert a != b
+
+    run(main())
+
+
+# --------------------------------------------------------------------------- frames
+
+
+def test_frames_are_paced_and_change_gated():
+    async def main():
+        h = make()
+        await h.session.start()
+
+        async def tick():
+            await h.session.tick()
+            if h.session._frame_task is not None:
+                await h.session._frame_task
+
+        await tick()
+        assert len(h.backend.frames) == 1  # the first frame goes at once
+        grabs = h.cap.seq
+        h.clock.advance(1.0)
+        await tick()
+        assert h.cap.seq == grabs  # idle: one frame every 3 s
+        h.clock.advance(2.0)
+        await tick()
+        assert h.cap.seq == grabs + 1 and len(h.backend.frames) == 1  # captured, but nothing changed
+        h.cap.level = 90
+        h.clock.advance(3.0)
+        await tick()
+        assert len(h.backend.frames) == 2
+        h.deps.detector.speaking = True  # the user talks: up to max_fps
+        h.cap.level = 150
+        h.clock.advance(1.0)
+        await tick()
+        assert len(h.backend.frames) == 3
+        h.clock.advance(0.5)
+        h.cap.level = 10
+        await tick()
+        assert len(h.backend.frames) == 3  # not faster than max_fps
+        await h.session.stop()
+        grabs = h.cap.seq
+        h.clock.advance(10)
+        await h.session.tick()
+        assert h.cap.seq == grabs  # nothing is captured once stopped
+
+    run(main())
+
+
+def test_frames_stay_fast_after_a_tool_and_during_a_job():
+    async def main():
+        h = make()
+        await h.session.start()
+        await h.session.tick()
+        await h.session._frame_task
+        await call_tool(h, "say", text="hello")
+        h.cap.level = 80
+        h.clock.advance(1.0)
+        await h.session.tick()
+        await h.session._frame_task
+        assert len(h.backend.frames) == 2  # a tool ran within 4 s
+        h.clock.advance(5.0)
+        await call_tool(h, "task", call_id="j", op="delegate", text="send the report")
+        h.clock.advance(10.0)
+        await h.session.tick()
+        h.cap.level = 20
+        h.clock.advance(1.0)
+        await h.session.tick()
+        await h.session._frame_task
+        assert len(h.backend.frames) >= 3
+        await h.session.stop()
+
+    run(main())
+
+
+# --------------------------------------------------------------------------- the cost guard
+
+
+def test_silence_countdown_reports_then_ends_the_conversation():
+    async def main():
+        h = make(live_silence_end_s=60)
+        await h.session.start()
+        h.clock.advance(30)
+        await h.session.tick()
+        assert h.ev.usages[-1]["silence_left_s"] is None and h.ev.usages[-1]["seconds"] == 30
+        h.clock.advance(11)
+        await h.session.tick()
+        assert h.ev.usages[-1]["silence_left_s"] == 19
+        h.clock.advance(19)
+        await h.session.tick()
+        await until(lambda: h.ev.state_names[-1] == "off")
+        assert not h.session.running
+        assert h.ev.notices[-1][0] == "info" and "quiet" in h.ev.notices[-1][1]
+        assert h.session._stop_reason == "silence"
+        assert h.backend.closed
+
+    run(main())
+
+
+def test_speech_and_tools_reset_the_silence_countdown():
+    async def main():
+        h = make(live_silence_end_s=60)
+        await h.session.start()
+        h.clock.advance(50)
+        h.deps.detector.speaking = True
+        await h.session.tick()
+        h.deps.detector.speaking = False
+        h.clock.advance(50)
+        await h.session.tick()
+        assert h.session.running and h.ev.usages[-1]["silence_left_s"] == 10
+        await call_tool(h, "say", text="hi")
+        h.clock.advance(59)
+        await h.session.tick()
+        assert h.session.running
+        h.speaker.is_playing = True  # Vayke speaking counts as activity too
+        h.clock.advance(100)
+        await h.session.tick()
+        assert h.session.running
+        await h.session.stop()
+
+    run(main())
+
+
+def test_usage_is_reported_about_once_a_second():
+    async def main():
+        h = make()
+        await h.session.start()
+        await h.session.tick()
+        n = len(h.ev.usages)
+        h.clock.advance(0.3)
+        await h.session.tick()
+        assert len(h.ev.usages) == n
+        h.clock.advance(0.8)
+        await h.session.tick()
+        assert len(h.ev.usages) == n + 1
+        await h.session.stop()
+
+    run(main())
+
+
+def test_max_minutes_ends_even_a_busy_conversation():
+    async def main():
+        h = make(live_max_minutes=1, live_silence_end_s=600)
+        await h.session.start()
+        h.speaker.is_playing = True
+        h.clock.advance(59)
+        await h.session.tick()
+        assert h.session.running
+        h.clock.advance(2)
+        await h.session.tick()
+        await until(lambda: not h.session.running)
+        assert h.session._stop_reason == "max_minutes" and "minute" in h.ev.notices[-1][1]
+
+    run(main())
+
+
+# --------------------------------------------------------------------------- stopping actions
+
+
+class BlockingInput(FakeInput):
+    """Real input that takes a while: lets a test act while an action is posting."""
+
+    def __init__(self):
+        super().__init__()
+        self.gate = threading.Event()
+        self.posting = threading.Event()
+
+    def post(self, events):
+        self.posting.set()
+        self.gate.wait(2.0)
+        super().post(events)
+
+
+def test_user_taking_over_cancels_an_action_that_uses_real_input():
+    async def main():
+        h = make(mode="drive")
+        inp = BlockingInput()
+        h.deps.input_backend = inp
+        h.session.tools.executor.input = inp
+        await h.session.start()
+        assert h.session.user_took_over() is False  # nothing running
+        h.backend.push(FakeLiveBackend.tool_call("a", "act", lines=['click @"Search"', 'click @"Name field"']))
+        await until(lambda: inp.posting.is_set())
+        assert h.session.user_took_over() is True
+        inp.gate.set()
+        await until(lambda: h.backend.result("a") is not None)
+        assert h.backend.result("a")["ok"] is False and "stopped" in h.backend.result("a")["error"]
+        assert h.speaker.flushes >= 1
+        await until(lambda: inp.released >= 1)
+        await h.session.stop()
+
+    run(main())
+
+
+def test_user_taking_over_is_forwarded_to_a_delegated_job():
+    async def main():
+        h = make()
+        await h.session.start()
+        await call_tool(h, "task", op="delegate", text="tidy my desktop")
+        await until(lambda: h.brain.runs)
+        h.brain.took_over = True
+        assert h.session.user_took_over() is True
+        await until(lambda: any("stopped" in t for t in h.backend.texts))
+        await h.session.stop()
+
+    run(main())
+
+
+def test_stop_actions_cancels_running_tools_flushes_speech_and_keeps_talking():
+    async def main():
+        h = make()
+        slow = threading.Event()
+        original = h.els.snapshot
+
+        def slow_snapshot(frame, hwnd=None, *, limit=160):
+            slow.wait(2.0)
+            return original(frame, hwnd, limit=limit)
+
+        h.els.snapshot = slow_snapshot
+        await h.session.start()
+        h.backend.push(FakeLiveBackend.tool_call("l", "look"))
+        await until(lambda: h.session._busy > 0)
+        await asyncio.sleep(0.02)
+        h.session.stop_actions()
+        await until(lambda: h.backend.result("l") is not None)
+        assert h.backend.result("l") == {"ok": False, "error": "The user stopped this."}
+        assert h.speaker.flushes == 1 and h.session.running
+        slow.set()
+        # the conversation goes on: the next tool works
+        out = await call_tool(h, "say", call_id="s", text="still here")
+        assert out == {"ok": True}
+        await h.session.stop()
+
+    run(main())
+
+
+def test_tool_cancel_from_the_service_sends_no_result():
+    async def main():
+        h = make()
+        slow = threading.Event()
+        original = h.els.snapshot
+        h.els.snapshot = lambda frame, hwnd=None, *, limit=160: (slow.wait(2.0), original(frame, hwnd, limit=limit))[1]
+        await h.session.start()
+        h.backend.push(FakeLiveBackend.tool_call("l", "look"))
+        await until(lambda: h.session._busy > 0)
+        h.backend.push(LiveEvent("tool_cancel", ids=("l",)))
+        await until(lambda: h.session._busy == 0)
+        slow.set()
+        await asyncio.sleep(0.05)
+        assert h.backend.result("l") is None
+        await h.session.stop()
+
+    run(main())
+
+
+def test_a_tool_that_raises_becomes_an_error_result():
+    async def main():
+        h = make()
+        await h.session.start()
+
+        async def broken(args):
+            raise RuntimeError("bug")
+
+        h.session.tools.look = broken
+        out = await call_tool(h, "look")
+        assert out["ok"] is False and "problem inside Vayke" in out["error"]
+        assert h.session.running
+        await h.session.stop()
+
+    run(main())
+
+
+def test_unknown_tools_and_bad_arguments_return_plain_errors():
+    async def main():
+        h = make()
+        await h.session.start()
+        assert "no tool" in (await call_tool(h, "fly", call_id="u"))["error"]
+        assert "lines" in (await call_tool(h, "act", call_id="b", lines="")).get("error", "")
+        assert "approved" in (await call_tool(h, "confirm", call_id="c", id="c1", approved="yes"))["error"]
+        assert "op" in (await call_tool(h, "task", call_id="t", op="dance"))["error"]
+        await h.session.stop()
+
+    run(main())
+
+
+def test_usage_property_is_a_live_usage():
+    h = make()
+    assert isinstance(h.session.usage, LiveUsage) and not h.session.running

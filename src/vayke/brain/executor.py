@@ -1,0 +1,540 @@
+"""Carries out one command in the current mode.
+
+    dry-run     plan the input, show where it would land, post nothing
+    background  act through UI Automation, never touching the pointer
+    drive       real mouse and keyboard through SendInput
+    guide       overlay only; every acting verb is refused
+
+Every acting command passes the safety gate first. A Background step that
+truly needs the pointer or keyboard falls back to Drive according to
+``settings.drive_fallback`` (ask, always, never).
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import sys
+from dataclasses import dataclass
+from typing import Any, Callable, Protocol
+
+from ..core.config import Settings
+from ..core.types import (
+    INK_VERBS,
+    ActionResult,
+    Command,
+    CommandError,
+    Element,
+    ElementTable,
+    Frame,
+    InputBlocked,
+    InputEvent,
+    WindowInfo,
+)
+
+from ..core.text import N_, fmt, join
+
+log = logging.getLogger("vayke.executor")
+
+KEYBOARD_VERBS = frozenset({"type", "press", "hold", "release"})
+POINTER_VERBS = frozenset({"click", "double", "move", "drag", "scroll", "focus", "type"})
+
+
+class BrainEvents(Protocol):
+    """How the brain reaches the user. Implemented by the controller."""
+
+    def state(self, state: str, label: str = "") -> None: ...
+
+    def target(self, x: int, y: int, label: str) -> None: ...
+
+    def release(self) -> None: ...
+
+    def ink(self, shape: str, params: list[int], ttl_ms: int) -> None: ...
+
+    def ink_clear(self) -> None: ...
+
+    def say(self, text: str) -> None: ...
+
+    def task(self, view: dict) -> None: ...
+
+    def notice(self, level: str, message: str, hint: str = "") -> None: ...
+
+    async def confirm(self, request: dict) -> bool: ...
+
+
+@dataclass
+class TurnContext:
+    """What a command needs to know about the moment it runs in."""
+
+    mode: str
+    frame: Frame | None = None
+    table: ElementTable | None = None
+    window: WindowInfo | None = None
+    recent_text: str = ""  # text typed so far in this task (the gate uses it)
+    # The user already allowed the real mouse/keyboard for the step running now. Set by
+    # whoever ran the confirmation for that one step; it never carries over to the next step.
+    drive_ok: bool = False
+    secure_target: bool = False  # the last command acted on a password field
+    user_directed: bool = False  # an instant command: input the user literally asked for
+    acted: bool = False  # something on the computer was changed
+    posted_input: bool = False  # real input was injected (arms "your input wins")
+    activated: bool = False  # the target window was brought forward this turn
+    should_stop: Callable[[], bool] = lambda: False
+
+
+def _lock_workstation() -> bool:
+    if sys.platform != "win32":
+        return False
+    import ctypes
+
+    return bool(ctypes.windll.user32.LockWorkStation())
+
+
+def _ok(via: str, detail: str = "") -> ActionResult:
+    return ActionResult(ok=True, via=via, detail=detail)
+
+
+def _fail(error: str, detail: str) -> ActionResult:
+    return ActionResult(ok=False, error=error, detail=detail)
+
+
+def _foreground_is(hwnd: int) -> bool:
+    """True when ``hwnd`` (or a window it owns, such as its dialog) is the real foreground window."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.GetForegroundWindow.argtypes = []
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+        user32.GetAncestor.restype = wintypes.HWND
+        fg = int(user32.GetForegroundWindow() or 0)
+        if not fg:
+            return False
+        if fg == hwnd:
+            return True
+        ga_root, ga_rootowner = 2, 3
+        return any(int(user32.GetAncestor(fg, how) or 0) == hwnd for how in (ga_root, ga_rootowner))
+    except Exception:
+        return False
+
+
+NOT_IN_FRONT = N_("Vayke could not bring that window to the front, so it did not click or type anything. "
+                   "Click the window once, then ask again.")  # tr: why a step did not work, shown under the step
+FRONT_CHANGED = N_("Another window came to the front, so Vayke stopped before clicking or typing in the wrong "
+                   "place.")  # tr: why a step did not work, shown under the step
+GUIDE_REFUSAL = "Guide mode never acts. Use point, circle, arrow or highlight to show the user."  # for the model
+NO_KILL_SWITCH = N_("The stop shortcut (Esc twice) is not working, so Vayke will not use your mouse or keyboard. "
+                    "Restart Vayke, or let it work in the background.")  # tr: why a step did not work, shown under the step
+
+
+def choose_click_action(element: Element, double: bool = False) -> str | None:
+    """Which UI Automation action stands in for a left click on this element."""
+    a = element.actions
+    if element.role == "checkbox" and "toggle" in a:
+        return "toggle"
+    if double:
+        # Double-click opens rows and files: only Invoke means that.
+        return "invoke" if "invoke" in a else None
+    if element.role in ("radio", "tab", "row", "cell") and "select" in a:
+        return "select"
+    if "invoke" in a:
+        return "invoke"
+    if "select" in a:
+        return "select"
+    if "toggle" in a:
+        return "toggle"
+    if "expand" in a:
+        return "expand"
+    if element.role in ("field", "combobox", "document") and "focus" in a:
+        return "focus"
+    return None
+
+
+class Executor:
+    def __init__(
+        self,
+        *,
+        settings: Settings,
+        capture: Any,
+        elements: Any,
+        shell: Any,
+        input_backend: Any,
+        monitor: Any,
+        gate: Any,
+        events: BrainEvents,
+    ):
+        self.settings = settings
+        self.capture = capture
+        self.elements = elements
+        self.shell = shell
+        self.input = input_backend
+        self.monitor = monitor
+        self.gate = gate
+        self.events = events
+
+    # ------------------------------------------------------------------ entry
+
+    async def run(self, cmd: Command, ctx: TurnContext) -> ActionResult:
+        try:
+            return await self._run(cmd, ctx)
+        except CommandError as exc:
+            return _fail("bad_command", str(exc))
+        except InputBlocked as exc:
+            return _fail("elevated_window", str(exc) or N_("Windows blocked the input. The app may be running as administrator."))
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # a backend bug must not kill the task loop
+            log.exception("command failed: %s", cmd.verb)
+            return _fail("failed", f"{type(exc).__name__}: {exc}"[:200])
+
+    async def _run(self, cmd: Command, ctx: TurnContext) -> ActionResult:
+        from ..core.commands import describe
+        from ..core.plan import target_point
+
+        verb = cmd.verb
+        element = await self._resolve_element(cmd, ctx)
+        ctx.secure_target = bool(element is not None and element.secure)
+        if verb == "type" and ctx.secure_target:
+            from ..core.redact import remember_secret
+
+            remember_secret(cmd.text)  # a password: scrubbed from history, logs and errors from now on
+        if cmd.n is not None and element is None:
+            return _fail("no_element", f"There is no element #{cmd.n} in the current list.")
+
+        if verb == "say":
+            self.events.say(cmd.text)
+            return _ok("overlay")
+        if verb in ("done", "ask"):
+            return _ok("noop")
+        if verb == "wait":
+            await asyncio.sleep(max(0, min(cmd.ms, 10_000)) / 1000)
+            return _ok("noop")
+        if verb in INK_VERBS:
+            return await self._ink(cmd, ctx, element)
+
+        # ---- an acting verb: gate first, in the mode the user has chosen by now
+        self._follow_mode(ctx)
+        verdict = self.gate.check(
+            cmd, mode=ctx.mode, element=element, window=ctx.window, recent_text=ctx.recent_text
+        )
+        if verdict.decision == "deny":
+            return _fail("denied", verdict.reason or N_("Vayke does not do that."))
+        label = describe(cmd, element)
+        point = None
+        try:
+            point = target_point(cmd, ctx.frame, ctx.table)
+        except CommandError:
+            point = None
+        if verdict.decision == "confirm" and ctx.mode != "dry-run":
+            approved = await self.events.confirm(
+                {
+                    "kind": "risk",
+                    "title": label,
+                    "detail": verdict.reason,
+                    "x": point[0] if point else None,
+                    "y": point[1] if point else None,
+                }
+            )
+            if not approved:
+                return _fail("cancelled", N_("You did not allow this step."))
+        self._follow_mode(ctx)  # the user may have switched to Practice or "Show me how" while we waited
+        if point is not None:
+            self.events.target(point[0], point[1], label)
+
+        if ctx.mode == "guide":
+            return _fail("refused", GUIDE_REFUSAL)
+
+        if ctx.mode == "dry-run":
+            return await self._dry_run(cmd, ctx)
+
+        if verb == "press" and set(cmd.keys or ()) == {"win", "l"}:
+            # Windows ignores an injected Win+L, so lock the PC the documented way.
+            locked = await asyncio.to_thread(_lock_workstation)
+            if locked:
+                ctx.acted = True
+                return _ok("system", N_("Locked the PC."))
+            return _fail("failed", N_("Windows did not lock the PC."))
+
+        if verb == "open":
+            result = await asyncio.to_thread(self.shell.open, cmd.text, activate=True)
+            if result.ok:
+                ctx.acted = True
+            return result
+
+        if ctx.mode == "background" and not ctx.user_directed:
+            result = await self._background(cmd, ctx, element)
+            if result.ok:
+                ctx.acted = True
+                self._note_text(cmd, ctx)
+                return result
+            if result.error != "needs_drive":
+                return result
+            allowed = await self._allow_drive(cmd, ctx, label, point, result.detail)
+            if allowed is not True:
+                return allowed
+        return await self._drive(cmd, ctx, element)
+
+    # ------------------------------------------------------------------ helpers
+
+    async def _resolve_element(self, cmd: Command, ctx: TurnContext) -> Element | None:
+        if cmd.n is not None:
+            return ctx.table.get(cmd.n) if ctx.table is not None else None
+        if cmd.has_point and ctx.table is not None and cmd.verb in POINTER_VERBS | INK_VERBS:
+            return ctx.table.at(int(cmd.x), int(cmd.y))  # type: ignore[arg-type]
+        if cmd.verb == "type" and ctx.frame is not None and ctx.window is not None:
+            fn = getattr(self.elements, "focused_element", None)
+            if fn is not None:
+                try:
+                    return await asyncio.to_thread(fn, ctx.frame, ctx.window.hwnd)
+                except Exception:
+                    return None
+        return None
+
+    async def _is_current(self, element: Element) -> bool:
+        if self.elements is None:
+            return True
+        try:
+            return bool(await asyncio.to_thread(self.elements.is_current, element))
+        except Exception:
+            return False
+
+    def _follow_mode(self, ctx: TurnContext) -> None:
+        """A mode the user picks mid-task applies from the next step on, including a step that
+        was waiting for approval: Practice (dry-run) rehearses, "Show me how" (guide) never acts."""
+        if ctx.mode in ("background", "drive") and self.settings.mode in ("dry-run", "guide"):
+            ctx.mode = self.settings.mode
+
+    async def _allow_drive(
+        self, cmd: Command, ctx: TurnContext, label: str, point: tuple[int, int] | None, why: str
+    ) -> ActionResult | bool:
+        """A Background step needs the real pointer or keyboard. True = go ahead.
+
+        A yes covers this one step only; only the standing "always" setting covers every step.
+        """
+        if self.monitor is None or not self.monitor.healthy():
+            return _fail("no_kill_switch", NO_KILL_SWITCH)  # do not ask for what cannot safely happen
+        if ctx.drive_ok:
+            return True
+        policy = self.settings.drive_fallback
+        if policy == "never":
+            never = N_("This step needs your mouse or keyboard, and Vayke is set never to use them. "
+                       "You can change this in Settings > Safety.")  # tr: why a step did not work, shown under the step
+            return _fail("needs_drive", join(why, never) if why else never)
+        if policy == "always" and self.settings.drive_allowed:
+            return True
+        approved = await self.events.confirm(
+            {
+                "kind": "drive",
+                "title": label,
+                "detail": N_("This step needs your real mouse and keyboard for a moment."),
+                "x": point[0] if point else None,
+                "y": point[1] if point else None,
+            }
+        )
+        if not approved:
+            return _fail("cancelled", N_("You did not allow Vayke to use the mouse and keyboard."))
+        return True
+
+    # ------------------------------------------------------------------ dry run
+
+    async def _dry_run(self, cmd: Command, ctx: TurnContext) -> ActionResult:
+        from ..core.plan import plan_events
+
+        if cmd.verb == "open":
+            resolve = getattr(self.shell, "resolve", None)
+            if resolve is not None:
+                found = await asyncio.to_thread(resolve, cmd.text)
+                if found is None:
+                    return _fail("no_target", fmt('Could not find anything called "{name}" to open.', name=cmd.text))
+            await asyncio.sleep(0.35)
+            return _ok("dry-run", fmt('Would open "{name}".', name=cmd.text))  # tr: a practice run: nothing is opened
+        cursor = None
+        try:
+            cursor = await asyncio.to_thread(self.capture.cursor_pos)
+        except Exception:
+            cursor = None
+        events = plan_events(cmd, ctx.frame, ctx.table, cursor=cursor)  # raises CommandError when impossible
+        await asyncio.sleep(0.4)  # long enough to see where the companion landed
+        return _ok("dry-run", fmt("{n} mouse and keyboard actions planned, none carried out.", n=len(events)))  # tr: a practice run; {n} is a number, almost always more than one
+
+    # ------------------------------------------------------------------ background (UI Automation)
+
+    async def _background(self, cmd: Command, ctx: TurnContext, element: Element | None) -> ActionResult:
+        needs = lambda why: _fail("needs_drive", why)  # noqa: E731
+        if self.elements is None:
+            return needs(N_("Accessibility is not available."))
+        verb = cmd.verb
+
+        if verb in ("click", "double"):
+            if cmd.button != "left":
+                return needs(N_("A right or middle click needs the mouse."))
+            if element is None:
+                return needs(N_("Nothing accessible is at that spot."))
+            if not element.enabled:
+                return _fail("element_disabled", fmt('"{name}" is disabled.', name=element.name or element.role))
+            if not await self._is_current(element):
+                return _fail("stale_element", N_("The screen changed and that element is gone or has moved."))
+            double = verb == "double" or cmd.count >= 2
+            action = choose_click_action(element, double=double)
+            if action is None:
+                return needs(N_("That element cannot be pressed without the mouse."))
+            # On a list row a plain Invoke only selects; "open" asks for the double-click meaning.
+            how = "open" if double and action == "invoke" else ""
+            return await asyncio.to_thread(self.elements.act, element, action, how)
+
+        if verb == "type":
+            if element is None:
+                return needs(N_("No text field has focus."))
+            if "set_value" not in element.actions:
+                return needs(N_("That field only accepts typed keys."))
+            if "\n" in cmd.text or "\t" in cmd.text:
+                return needs(N_("Text with Enter or Tab has to be typed."))
+            if not element.enabled:
+                return _fail("element_disabled", fmt('"{name}" is disabled.', name=element.name or element.role))
+            if not await self._is_current(element):
+                return _fail("stale_element", N_("The screen changed and that field is gone or has moved."))
+            text = cmd.text if cmd.n is not None else (element.value or "") + cmd.text
+            return await asyncio.to_thread(self.elements.act, element, "set_value", text)
+
+        if verb == "focus":
+            if element is None or "focus" not in element.actions:
+                return needs(N_("That element cannot take focus without a click."))
+            return await asyncio.to_thread(self.elements.act, element, "focus", "")
+
+        if verb == "scroll":
+            if element is None or "scroll" not in element.actions:
+                return needs(N_("Scrolling here needs the mouse wheel."))
+            direction = "down" if cmd.dy > 0 else "up" if cmd.dy < 0 else "right" if cmd.dx > 0 else "left"
+            notches = max(1, min(20, abs(cmd.dy) or abs(cmd.dx)))
+            # "down 3" is three wheel notches; a bare direction would be a whole page.
+            return await asyncio.to_thread(self.elements.act, element, "scroll", f"{direction} {notches}")
+
+        return needs(N_("Key presses and pointer moves need the keyboard and mouse."))
+
+    # ------------------------------------------------------------------ drive (SendInput)
+
+    async def _drive(self, cmd: Command, ctx: TurnContext, element: Element | None) -> ActionResult:
+        from ..core.plan import plan_events
+
+        self._follow_mode(ctx)  # the mouse/keyboard question may have waited on the user
+        if ctx.mode == "guide":
+            return _fail("refused", GUIDE_REFUSAL)
+        if ctx.mode == "dry-run":
+            return await self._dry_run(cmd, ctx)
+        if self.input is None:
+            return _fail("failed", N_("Mouse and keyboard control is not available on this system."))
+        if cmd.n is not None and element is not None and not await self._is_current(element):
+            return _fail("stale_element", N_("The screen changed and that element is gone or has moved."))
+
+        # No real input without a working kill switch: Esc twice and "your input wins" live in the hooks.
+        if self.monitor is None:
+            return _fail("no_kill_switch", NO_KILL_SWITCH)
+        probe = getattr(self.monitor, "probe", None)
+        alive = await asyncio.to_thread(self._probe, probe) if probe is not None else self.monitor.healthy()
+        if not alive:
+            return _fail("no_kill_switch", NO_KILL_SWITCH)
+        for _ in range(24):  # the user may still be letting go of the talk shortcut
+            if not self.monitor.held_modifiers():
+                break
+            await asyncio.sleep(0.05)
+        else:
+            return _fail("refused", N_("Let go of the keys you are holding, then try again."))
+
+        # The input must land in the window Vayke looked at, never in whatever happens to be in front.
+        if ctx.window is not None and ctx.window.hwnd:
+            hwnd = ctx.window.hwnd
+            if not await asyncio.to_thread(self._is_front, hwnd):
+                if ctx.activated:
+                    return _fail("not_in_front", FRONT_CHANGED)  # it was in front earlier this turn
+                ctx.activated = True
+                brought = await asyncio.to_thread(self.shell.activate, hwnd)
+                await asyncio.sleep(0.12)
+                if not brought or not await asyncio.to_thread(self._is_front, hwnd):
+                    return _fail("not_in_front", NOT_IN_FRONT)
+            ctx.activated = True
+
+        cursor = await asyncio.to_thread(self.capture.cursor_pos)
+        events: list[InputEvent] = plan_events(cmd, ctx.frame, ctx.table, cursor=cursor)
+        ctx.posted_input = True
+        # Post in small pieces so Esc twice can cut a long drag or a long text short.
+        for i in range(0, len(events), 4):
+            if ctx.should_stop():
+                await asyncio.to_thread(self.input.release_all)
+                return _fail("cancelled", N_("Stopped."))
+            await asyncio.to_thread(self.input.post, events[i : i + 4])
+        ctx.acted = True
+        self._note_text(cmd, ctx)
+        return _ok("sendinput")
+
+    @staticmethod
+    def _note_text(cmd: Command, ctx: TurnContext) -> None:
+        """Keep ``recent_text`` equal to what is typed but not yet submitted.
+
+        The gate asks before an Enter that would send typed text. Once Enter has
+        gone through, that text is submitted, so it must not make every later
+        Enter in the task ask again.
+        """
+        if cmd.verb == "type":
+            ctx.recent_text += cmd.text
+            if cmd.text.endswith("\n"):
+                ctx.recent_text = ""
+        elif cmd.verb == "press" and "enter" in (cmd.keys or ()):
+            ctx.recent_text = ""
+
+    def _is_front(self, hwnd: int) -> bool:
+        """Is the target window (or its own dialog) the real foreground window right now?"""
+        check = getattr(self.shell, "is_foreground", None)
+        if check is not None:
+            return bool(check(hwnd))
+        return _foreground_is(hwnd)
+
+    @staticmethod
+    def _probe(probe) -> bool:
+        """Prove both hooks are alive: the keyboard hook is what Esc twice relies on."""
+        try:
+            return bool(probe(keyboard=True))
+        except TypeError:
+            return bool(probe())
+
+    # ------------------------------------------------------------------ overlay ink
+
+    async def _ink(self, cmd: Command, ctx: TurnContext, element: Element | None) -> ActionResult:
+        from ..core.plan import target_point
+
+        verb = cmd.verb
+        if verb == "clear":
+            self.events.ink_clear()
+            return _ok("overlay")
+        frame = ctx.frame
+        if frame is None:
+            return _fail("no_target", N_("There is no screenshot to point at."))
+        scale = frame.region[2] / max(1, frame.width)
+        if verb == "point":
+            pt = target_point(cmd, frame, ctx.table)
+            if pt is None:
+                return _fail("bad_command", "point needs X Y or #N.")
+            label = cmd.text or (element.name if element is not None else "")
+            self.events.target(pt[0], pt[1], label)
+            await asyncio.sleep(0.7)  # give the user time to follow
+            return _ok("overlay")
+        if verb == "circle":
+            x, y = frame.to_screen(cmd.x or 0, cmd.y or 0)
+            self.events.ink("circle", [x, y, max(6, int(cmd.r * scale))], 0)
+            return _ok("overlay")
+        if verb == "arrow":
+            x1, y1 = frame.to_screen(cmd.x or 0, cmd.y or 0)
+            x2, y2 = frame.to_screen(cmd.x2 or 0, cmd.y2 or 0)
+            self.events.ink("arrow", [x1, y1, x2, y2], 0)
+            return _ok("overlay")
+        if verb == "highlight":
+            if cmd.n is not None and element is not None:
+                x, y, w, h = element.screen_rect
+            else:
+                x, y = frame.to_screen(cmd.x or 0, cmd.y or 0)
+                w, h = int(cmd.w * scale), int(cmd.h * scale)
+            self.events.ink("highlight", [x, y, max(4, w), max(4, h)], 0)
+            return _ok("overlay")
+        return _fail("bad_command", f"Unknown overlay command {verb}.")

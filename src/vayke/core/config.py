@@ -1,0 +1,185 @@
+"""Settings and where Vayke keeps its files.
+
+Settings are a small JSON file in %APPDATA%\\Vayke. Secrets (API keys) are not
+here: they live in Windows Credential Manager (``vayke.win.credentials``).
+Set VAYKE_HOME to redirect everything to one folder (tests, portable use).
+"""
+from __future__ import annotations
+
+import json
+import os
+import threading
+from dataclasses import asdict, dataclass, field, fields
+from pathlib import Path
+
+APP_NAME = "Vayke"
+
+
+def _home_override() -> Path | None:
+    v = os.environ.get("VAYKE_HOME")
+    return Path(v) if v else None
+
+
+def config_dir() -> Path:
+    """Roaming settings: %APPDATA%\\Vayke."""
+    base = _home_override() or Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming") / APP_NAME
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
+def data_dir() -> Path:
+    """Local data (run history, logs): %LOCALAPPDATA%\\Vayke."""
+    override = _home_override()
+    base = (override / "data") if override else Path(
+        os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local"
+    ) / APP_NAME
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
+def runs_dir() -> Path:
+    d = data_dir() / "runs"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def log_path() -> Path:
+    return data_dir() / "vayke.log"
+
+
+@dataclass
+class Settings:
+    # first run
+    onboarded: bool = False
+    disclosure_accepted: bool = False  # the user accepted "what leaves your computer"
+
+    # how Vayke acts
+    mode: str = "background"  # dry-run | background | drive | guide
+    drive_allowed: bool = False  # the user opted into Drive mode (real mouse and keyboard)
+    # What to do when a Background step needs the real pointer or keyboard:
+    # "ask" (confirm each time), "always" (switch silently), "never" (fail the step).
+    drive_fallback: str = "ask"
+    confirmations: bool = True  # ask before send / delete / pay / credentials
+    confirm_timeout_s: int = 30  # an unanswered confirmation is denied after this
+    pointer_tolerance_px: int = 6  # pointer drift below this is not "the user took over"
+
+    # models. Specs are "vendor:model".
+    provider: str = "gemini:gemini-4-hydrogen"  # one key covers the screen and voice
+    fast_provider: str = ""  # "" = the vendor's fast model, chosen automatically
+    effort: str = "low"  # planner reasoning effort where the model supports it
+    base_urls: dict[str, str] = field(default_factory=dict)  # vendor -> base URL override
+    max_turns: int = 15
+    max_seconds: int = 240
+    max_tokens: int = 1500
+    verify_done: bool = True  # check the screen once more before reporting success
+
+    # screen
+    max_edge: int = 1280  # longest side of frames sent to the model
+    jpeg_quality: int = 70
+    settle_timeout_ms: int = 1500  # how long to wait for the screen to react to an action
+    element_limit: int = 160
+
+    # voice
+    stt: str = "auto"  # auto | vendor:model | local:<size> | off
+    language: str = ""  # speech language hint ("" = detect), e.g. "en", "ar"
+    tts_enabled: bool = True
+    tts: str = "windows"  # windows | openai:<voice> | off
+    tts_voice: str = ""  # voice id ("" = system default)
+    tts_rate: float = 1.0
+
+    # live conversation (always listening while it is on)
+    interaction: str = "live"  # live (talk freely) | push (hold the shortcut to talk)
+    live_model: str = "gemini-4-live"
+    live_voice: str = ""  # a Gemini voice name ("" = the service's default)
+    live_silence_end_s: int = 60  # end the conversation after this much silence (it costs money while open)
+    live_max_minutes: int = 20  # and never let one conversation run longer than this
+    live_speaker: str = "auto"  # auto | headphones | speakers: how hard to guard against Vayke hearing itself
+    live_captions: bool = True  # show what was said on screen
+
+    # shortcuts
+    hotkey_talk: str = "ctrl+win"  # live: press to start or end a conversation. push: hold to talk
+    hotkey_panel: str = "ctrl+alt+space"  # open the ask panel
+
+    # look
+    theme: str = "system"  # system | light | dark
+    ui_language: str = "system"  # the language of Vayke's own screens: system | en | ar | es | fr | nl
+    glass: bool = True  # see-through glass surfaces (off = frosted, for slow PCs)
+    motion: str = "system"  # system | on | off: animation, following Windows by default
+    companion_enabled: bool = True
+    start_with_windows: bool = False
+
+    # history
+    history_enabled: bool = True
+    keep_screenshots: bool = False  # run logs never store frames unless this is on
+
+    def vendor(self) -> str:
+        return self.provider.split(":", 1)[0]
+
+    def model(self) -> str:
+        return self.provider.split(":", 1)[1] if ":" in self.provider else ""
+
+
+_lock = threading.Lock()
+
+
+def settings_path() -> Path:
+    return config_dir() / "settings.json"
+
+
+LEGACY_APP_NAMES: tuple[str, ...] = ("Amrak",)  # what the app was called before
+
+
+def _carry_over_old_settings(p: Path) -> None:
+    """First start after the rename: copy the settings file from the old app folder."""
+    if _home_override() is not None or p.exists():
+        return
+    roaming = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+    for old in LEGACY_APP_NAMES:
+        src = roaming / old / p.name
+        try:
+            if src.is_file():
+                p.write_bytes(src.read_bytes())
+                return
+        except OSError:
+            return
+
+
+def load_settings(path: Path | None = None) -> Settings:
+    """Load settings; unknown keys are ignored and bad types fall back to defaults."""
+    p = path or settings_path()
+    if path is None:
+        _carry_over_old_settings(p)
+    s = Settings()
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return s
+    if not isinstance(raw, dict):
+        return s
+    for f in fields(Settings):
+        if f.name not in raw:
+            continue
+        value = raw[f.name]
+        default = getattr(s, f.name)
+        if isinstance(default, bool):
+            ok = isinstance(value, bool)
+        elif isinstance(default, int):
+            ok = isinstance(value, int) and not isinstance(value, bool)
+        elif isinstance(default, float):
+            ok = isinstance(value, (int, float)) and not isinstance(value, bool)
+            value = float(value) if ok else value
+        elif isinstance(default, dict):
+            ok = isinstance(value, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in value.items())
+        else:
+            ok = isinstance(value, str)
+        if ok:
+            setattr(s, f.name, value)
+    return s
+
+
+def save_settings(s: Settings, path: Path | None = None) -> None:
+    p = path or settings_path()
+    with _lock:
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(asdict(s), indent=2, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, p)

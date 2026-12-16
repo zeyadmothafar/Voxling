@@ -1,0 +1,702 @@
+"""One live conversation: connect, pump audio and screen frames, run tools, end.
+
+::
+
+    mic (audio thread) ─call_soon_threadsafe─> bounded queue ─> echo guard ─> backend.send_audio
+                                                                   └─> speech detector (state only)
+    backend.events() ─> audio ─> speaker.play          interrupted ─> speaker.flush
+                     ─> transcripts ─> captions        tool_call ─> LiveTools (one at a time)
+    ticker (20 Hz) ─> voice levels, live state, change-gated frames, usage, the cost guard
+
+Everything here runs on the brain's asyncio loop except the microphone
+callbacks, which only hand their chunk to the loop and return.
+
+The cost guard: a conversation costs money while it is open, so it ends by
+itself after ``settings.live_silence_end_s`` of quiet (nobody spoke, no tool
+ran, no job ran) and after ``settings.live_max_minutes`` in any case.
+"""
+from __future__ import annotations
+
+import array
+import asyncio
+import logging
+import math
+import threading
+import time
+from dataclasses import dataclass
+from typing import Any, Awaitable, Callable
+
+from ...core.config import Settings
+from ...core.text import N_, fmt, fmt_n
+from ...core.types import Frame, Provider, ProviderError, frame_diff
+from .base import LiveBackend, LiveEvent, LiveUsage, Microphone, Speaker
+from .prompt import system_instruction
+from .tools import TOOL_SPECS, LiveTools
+
+log = logging.getLogger("vayke.live")
+
+TICK_S = 0.05  # levels about 20 times a second
+IDLE_FRAME_S = 3.0  # one frame every 3 s when nothing is happening
+RECENT_TOOL_S = 4.0  # frames stay fast this long after a tool ran
+SAME_FRAME = 1.0  # thumbnail difference below which a frame is not worth sending
+SILENCE_WARN_S = 20  # silence_left_s is reported during this final stretch
+AUDIO_QUEUE = 64  # about 2.5 s of 40 ms chunks; the oldest is dropped beyond that
+
+
+@dataclass
+class LiveDeps:
+    settings: Settings
+    backend: LiveBackend
+    mic: Microphone
+    speaker: Speaker
+    capture: Any  # CaptureBackend
+    shell: Any  # ShellBackend
+    elements: Any  # ElementsBackend | None
+    input_backend: Any  # InputBackend | None
+    monitor: Any  # InputMonitor | None
+    gate: Any  # SafetyGate
+    events: Any  # LiveEvents + BrainEvents (one object)
+    brain: Any  # vayke.brain.loop.Brain, for delegated jobs
+    make_provider: Callable[[str], Provider]  # for check/find, same factory BrainDeps uses
+    fast_spec: Callable[[str], str]
+    echo: Any = None  # EchoGuard-like or None
+    detector: Any = None  # SpeechDetector-like or None
+    # For tests: the clock the pacing and the cost guard read, the sleep used while settling,
+    # and whether start() runs the 20 Hz ticker by itself (tests call tick() instead).
+    clock: Callable[[], float] = time.monotonic
+    sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep
+    run_ticker: bool = True
+
+
+def _rms(pcm: bytes) -> float:
+    """Loudness of PCM16 audio, 0..1."""
+    if len(pcm) < 2:
+        return 0.0
+    samples = array.array("h")
+    samples.frombytes(pcm[: len(pcm) - len(pcm) % 2])
+    if not samples:
+        return 0.0
+    mean = sum(s * s for s in samples) / len(samples)
+    return min(1.0, math.sqrt(mean) / 32768 * 4)
+
+
+def _span(seconds: float) -> str:
+    """A length of time inside a sentence: "a minute", "3 minutes", "45 seconds"."""
+    seconds = int(round(seconds))
+    if seconds % 60 == 0 and seconds >= 60:
+        return fmt_n("a minute", "{n} minutes", seconds // 60)  # tr: a length of time inside a sentence
+    if seconds == 1:  # below the setting's minimum (10 s); it has always read this way
+        return fmt("{n} seconds", n=seconds)
+    return fmt_n("{n} second", "{n} seconds", seconds)  # tr: a length of time inside a sentence
+
+
+class LiveSession:
+    """The live conversation. Create one per conversation; ``start`` then ``stop``."""
+
+    def __init__(self, deps: LiveDeps) -> None:
+        self.deps = deps
+        self.d = deps
+        self.clock = deps.clock
+        self.sleep = deps.sleep
+        self.halted = False  # Esc twice: running actions stop (reset by the next tool call)
+        self.tools = LiveTools(self)
+        self._usage = LiveUsage()
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._loop_thread: int | None = None
+        self._running = False
+        self._starting = False
+        self._stopping = False
+        self._stop_reason = ""
+        self._tasks: set[asyncio.Future] = set()
+        self._pumps: list[asyncio.Future] = []
+        self._tool_tasks: dict[str, asyncio.Future] = {}
+        self._service_cancelled: set[str] = set()
+        self._audio_q: asyncio.Queue[bytes] | None = None
+        self._frame_task: asyncio.Future | None = None
+        self._last_frame: Frame | None = None
+        self._last_frame_try = -1e9
+        self._mic_level = 0.0
+        self._mic_level_cb = False
+        # what is happening, for the live state and the cost guard
+        self._state: tuple[str, str] | None = None
+        self._busy = 0
+        self._acting_label: str | None = None
+        self._last_tool_end = -1e9
+        self._activity = False  # the service says the user is speaking
+        self._awaiting = False  # the user stopped; nothing has come back yet
+        self._reconnecting = False
+        self._error = ""
+        self._started_at = 0.0
+        self._last_activity = 0.0
+        self._last_usage_report = -1e9
+        self._in_line = ""
+        self._out_line = ""
+
+    # ------------------------------------------------------------------ public
+
+    @property
+    def running(self) -> bool:
+        return self._running
+
+    @property
+    def usage(self) -> LiveUsage:
+        return self._usage
+
+    async def start(self) -> None:
+        """Connect, start the microphone and the speaker, begin. Raises ``ProviderError``."""
+        if self._running or self._starting:
+            return
+        d = self.d
+        self._starting = True
+        self._loop = asyncio.get_running_loop()
+        self._loop_thread = threading.get_ident()
+        self._error = ""
+        self._reconnecting = False
+        self._set_state("connecting")
+        try:
+            await d.backend.connect(system_instruction(d.settings.mode, d.settings.language), TOOL_SPECS)
+        except ProviderError as exc:
+            self._starting = False
+            self._set_state("error", str(exc))
+            self._set_state("off")
+            raise
+        except Exception as exc:
+            self._starting = False
+            log.warning("live connect failed: %s", type(exc).__name__)
+            self._set_state("off")
+            raise ProviderError(
+                N_("Vayke could not start the conversation."), hint=N_("Check your internet connection and try again.")
+            ) from exc
+        self._audio_q = asyncio.Queue(maxsize=AUDIO_QUEUE)
+        try:
+            d.speaker.start()
+            d.mic.start(self._on_mic_chunk, self._on_mic_level)
+        except Exception as exc:
+            log.warning("live audio failed to start: %s", type(exc).__name__)
+            for fn in (d.mic.stop, d.speaker.stop):
+                try:
+                    fn()
+                except Exception:
+                    pass
+            try:
+                await d.backend.close()
+            except Exception:
+                pass
+            self._starting = False
+            self._set_state("off")
+            raise ProviderError(
+                N_("Vayke could not open the microphone or the speakers."),
+                hint=N_("Check that a microphone is connected and that Windows lets apps use it."),
+            ) from exc
+        now = self.clock()
+        self._started_at = now
+        self._last_activity = now
+        self._last_frame_try = -1e9
+        self._last_frame = None
+        self._running = True
+        self._starting = False
+        self._pumps = [
+            asyncio.ensure_future(self._event_pump()),
+            asyncio.ensure_future(self._audio_pump()),
+        ]
+        if d.run_ticker:
+            self._pumps.append(asyncio.ensure_future(self._ticker()))
+        self._update_state()
+
+    async def stop(self, reason: str = "") -> None:
+        """End the conversation. Idempotent; safe to call from a tool or an event."""
+        if not self._running or self._stopping:
+            return
+        d = self.d
+        self._stopping = True
+        self._stop_reason = reason
+        self._running = False
+        try:
+            self.halted = True
+            for fn in (d.mic.stop, d.speaker.stop):
+                try:
+                    fn()
+                except Exception:
+                    log.warning("stopping audio failed", exc_info=True)
+            await self.tools.shutdown()
+            me = asyncio.current_task()
+            pending = [t for t in [*self._tool_tasks.values(), *self._pumps, self._frame_task, *self._tasks]
+                       if t is not None and t is not me and not t.done()]
+            for t in pending:
+                t.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+            self._tool_tasks.clear()
+            if self.tools.posted_input() and d.input_backend is not None:
+                try:
+                    await asyncio.to_thread(d.input_backend.release_all)
+                except Exception:
+                    log.warning("release_all failed", exc_info=True)
+            try:
+                await d.backend.close()
+            except Exception:
+                log.warning("closing the live backend failed", exc_info=True)
+            self._finish_in()
+            self._finish_out()
+            self._report_usage(self.clock(), None)
+            self._set_state("off")
+        finally:
+            self._stopping = False
+
+    def send_text(self, text: str) -> None:
+        """The user typed something while live. Callable from any thread."""
+        text = (text or "").strip()
+        if text:
+            self._soon(self._typed, text)
+
+    def stop_actions(self) -> None:
+        """Esc twice, or the user took over: cancel running tools and the job, flush speech.
+
+        The conversation stays open. Callable from any thread.
+        """
+        self._soon(self._stop_actions_now)
+
+    def user_took_over(self) -> bool:
+        """Real mouse or keyboard input arrived. True if it cancelled an action using real input.
+
+        Call on the brain's loop.
+        """
+        cancelled = False
+        if self._running and self._busy and self.tools.posted_input():
+            self._stop_actions_now()
+            cancelled = True
+        if self.tools.job_running:
+            try:
+                cancelled = bool(self.d.brain.user_took_over()) or cancelled
+            except Exception:
+                log.warning("forwarding the takeover to the job failed", exc_info=True)
+        return cancelled
+
+    # ------------------------------------------------------------------ for LiveTools
+
+    def set_acting(self, label: str | None) -> None:
+        self._acting_label = label
+        if label is not None:  # clearing waits for tool_ended, so the state does not flicker
+            self._update_state()
+
+    def tool_started(self) -> None:
+        self._busy += 1
+        self._last_activity = self.clock()
+        self._update_state()
+
+    def tool_ended(self) -> None:
+        self._busy = max(0, self._busy - 1)
+        now = self.clock()
+        self._last_tool_end = now
+        self._last_activity = now
+        if not self._busy:
+            self._acting_label = None
+        self._update_state()
+
+    def note(self, text: str) -> None:
+        """Tell the model something from Vayke itself (a job ended, a step was answered)."""
+        if self._running:
+            self._spawn(self._send_text_safe(text))
+
+    # ------------------------------------------------------------------ threads and tasks
+
+    def _soon(self, fn: Callable[..., Any], *args: Any) -> None:
+        loop = self._loop
+        if loop is None:
+            return
+        if threading.get_ident() == self._loop_thread:
+            fn(*args)
+            return
+        try:
+            loop.call_soon_threadsafe(fn, *args)
+        except RuntimeError:
+            pass  # the loop is closed: the conversation is over
+
+    def _spawn(self, coro: Awaitable[Any]) -> asyncio.Future:
+        task = asyncio.ensure_future(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return task
+
+    async def _send_text_safe(self, text: str) -> None:
+        try:
+            await self.d.backend.send_text(text)
+        except Exception:
+            log.warning("sending text to the live model failed", exc_info=True)
+
+    # ------------------------------------------------------------------ audio in
+
+    def _on_mic_chunk(self, pcm: bytes) -> None:
+        """Audio thread: hand the chunk to the loop and return at once."""
+        loop = self._loop
+        if loop is None or not self._running:
+            return
+        try:
+            loop.call_soon_threadsafe(self._queue_audio, pcm)
+        except RuntimeError:
+            pass
+
+    def _on_mic_level(self, level: float) -> None:
+        """Audio thread: a float store is atomic enough for a level meter."""
+        self._mic_level_cb = True
+        self._mic_level = max(0.0, min(1.0, float(level)))
+
+    def _queue_audio(self, pcm: bytes) -> None:
+        q = self._audio_q
+        if q is None or not self._running:
+            return
+        if q.full():
+            try:
+                q.get_nowait()  # drop the oldest: late audio is worth less than fresh audio
+            except asyncio.QueueEmpty:
+                pass
+        q.put_nowait(pcm)
+
+    async def _audio_pump(self) -> None:
+        d = self.d
+        q = self._audio_q
+        assert q is not None
+        while True:
+            pcm = await q.get()
+            if not self._running:
+                continue
+            out = pcm
+            if d.echo is not None:
+                try:
+                    out = d.echo.process(pcm, bool(d.speaker.playing), float(d.speaker.level()))
+                except Exception:
+                    log.warning("echo guard failed", exc_info=True)
+                    out = pcm
+            if not self._mic_level_cb:
+                self._mic_level = _rms(out)
+            if d.detector is not None:
+                try:
+                    change = d.detector.feed(out)
+                except Exception:
+                    log.warning("speech detector failed", exc_info=True)
+                    change = None
+                if change == "start":
+                    self._awaiting = False
+                    self._last_activity = self.clock()
+                elif change == "end":
+                    self._awaiting = True
+                    self._last_activity = self.clock()
+                if change:
+                    self._update_state()
+            try:
+                await d.backend.send_audio(out)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.warning("sending audio failed", exc_info=True)
+
+    # ------------------------------------------------------------------ events from the service
+
+    async def _event_pump(self) -> None:
+        try:
+            async for ev in self.d.backend.events():
+                try:
+                    self._handle(ev)
+                except Exception:
+                    log.exception("handling a live event failed: %s", ev.kind)
+                if ev.kind == "closed":
+                    break
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning("the live connection failed: %s", type(exc).__name__)
+            self.d.events.notice("error", N_("The conversation was cut off."), N_("Start it again in a moment."))
+        if self._running:
+            self._spawn(self.stop("closed"))
+
+    def _handle(self, ev: LiveEvent) -> None:
+        d = self.d
+        k = ev.kind
+        now = self.clock()
+        if k == "audio":
+            if ev.audio:
+                d.speaker.play(ev.audio)
+            self._finish_in()
+            self._awaiting = False
+            self._last_activity = now
+        elif k == "transcript_in":
+            self._in_line += ev.text
+            self._last_activity = now
+            line = " ".join(self._in_line.split())
+            if ev.final:
+                self._finish_in()
+                self._awaiting = True
+            elif line:
+                d.events.caption("you", line, False)
+        elif k == "transcript_out":
+            self._finish_in()
+            self._out_line += ev.text
+            self._awaiting = False
+            self._last_activity = now
+            line = " ".join(self._out_line.split())
+            if ev.final:
+                self._finish_out()
+            elif line:
+                d.events.caption("vayke", line, False)
+        elif k == "activity":
+            self._activity = bool(ev.active)
+            self._last_activity = now
+            self._awaiting = not ev.active
+        elif k == "interrupted":
+            d.speaker.flush()
+            self._finish_out()
+        elif k == "tool_call":
+            self._finish_in()
+            self._awaiting = False
+            self._last_activity = now
+            self._start_tool(ev)
+        elif k == "tool_cancel":
+            for call_id in ev.ids:
+                task = self._tool_tasks.get(call_id)
+                if task is not None and not task.done():
+                    self._service_cancelled.add(call_id)
+                    task.cancel()
+        elif k == "turn_complete":
+            self._finish_out()
+            self._awaiting = False
+        elif k == "usage":
+            if ev.usage is not None:
+                self._usage.add(ev.usage)
+        elif k == "reconnecting":
+            self._reconnecting = True
+        elif k == "ready":
+            self._reconnecting = False
+            self._error = ""
+        elif k == "error":
+            d.events.notice("error", ev.text or N_("The conversation hit a problem."), ev.hint)
+            if not ev.retryable:
+                self._error = ev.text or N_("The conversation hit a problem.")
+        self._update_state()
+
+    def _finish_in(self) -> None:
+        line = " ".join(self._in_line.split())
+        self._in_line = ""
+        if line:
+            self.d.events.caption("you", line, True)
+            self.tools.on_user_line(line)
+
+    def _finish_out(self) -> None:
+        line = " ".join(self._out_line.split())
+        self._out_line = ""
+        if line:
+            self.d.events.caption("vayke", line, True)
+
+    def _typed(self, text: str) -> None:
+        if not self._running:
+            return
+        self._finish_in()
+        self.d.events.caption("you", text, True)
+        self.tools.on_user_line(text)
+        self._awaiting = True
+        self._last_activity = self.clock()
+        self._spawn(self._send_text_safe(text))
+        self._update_state()
+
+    # ------------------------------------------------------------------ tools
+
+    def _start_tool(self, ev: LiveEvent) -> None:
+        call_id = ev.call_id
+        task = asyncio.ensure_future(self._run_tool(ev))
+        self._tool_tasks[call_id] = task
+
+        def done(t: asyncio.Future, call_id: str = call_id) -> None:
+            if self._tool_tasks.get(call_id) is t:
+                del self._tool_tasks[call_id]
+            self._service_cancelled.discard(call_id)
+
+        task.add_done_callback(done)
+
+    async def _run_tool(self, ev: LiveEvent) -> None:
+        result: dict[str, Any] | None = None
+        self.tool_started()
+        try:
+            result = await self.tools.call(ev.name, ev.args if isinstance(ev.args, dict) else {})
+        except asyncio.CancelledError:
+            if ev.call_id in self._service_cancelled or not self._running:
+                return  # the service withdrew the call, or the conversation is over: no answer
+            result = {"ok": False, "error": "The user stopped this."}
+        except Exception:
+            log.exception("live tool failed: %s", ev.name)
+            result = {"ok": False, "error": "That did not work because of a problem inside Vayke."}
+        finally:
+            self.tool_ended()
+        if self._running and result is not None:
+            try:
+                await self.d.backend.send_tool_result(ev.call_id, ev.name, result)
+            except Exception:
+                log.warning("sending a tool result failed", exc_info=True)
+
+    def _stop_actions_now(self) -> None:
+        if not self._running:
+            return
+        d = self.d
+        self.halted = True
+        self.tools.halt()
+        for task in list(self._tool_tasks.values()):
+            if not task.done():
+                task.cancel()
+        try:
+            d.speaker.flush()
+        except Exception:
+            log.warning("flushing the speaker failed", exc_info=True)
+        self._finish_out()
+        if self.tools.posted_input() and d.input_backend is not None:
+            self._spawn(asyncio.to_thread(d.input_backend.release_all))
+        self._update_state()
+
+    # ------------------------------------------------------------------ the ticker
+
+    async def _ticker(self) -> None:
+        while self._running:
+            try:
+                await self.tick()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("live tick failed")
+            await asyncio.sleep(TICK_S)
+
+    def _user_speaking(self) -> bool:
+        det = self.d.detector
+        speaking = False
+        if det is not None:
+            try:
+                speaking = bool(det.speaking)
+            except Exception:
+                speaking = False
+        return speaking or self._activity
+
+    def _speaker_playing(self) -> bool:
+        try:
+            return bool(self.d.speaker.playing)
+        except Exception:
+            return False
+
+    def _active(self, now: float) -> bool:
+        """Something is happening that the model should watch closely."""
+        return (
+            self._user_speaking() or self._busy > 0 or now - self._last_tool_end < RECENT_TOOL_S
+            or self.tools.job_running
+        )
+
+    async def tick(self) -> None:
+        """One beat: levels, state, frames, usage and the cost guard. The ticker calls it 20 times a second."""
+        if not self._running:
+            return
+        d = self.d
+        s = d.settings
+        now = self.clock()
+        try:
+            spk = float(d.speaker.level())
+        except Exception:
+            spk = 0.0
+        d.events.voice_level(self._mic_level, spk)
+        if self._user_speaking() or self._speaker_playing() or self._busy or self.tools.job_running:
+            self._last_activity = now
+        self._update_state()
+
+        # screen frames, change-gated and paced
+        fps = float(getattr(d.backend, "max_fps", 1.0) or 1.0)
+        interval = 1.0 / max(0.05, fps) if self._active(now) else IDLE_FRAME_S
+        if (self._frame_task is None or self._frame_task.done()) and now - self._last_frame_try >= interval:
+            self._last_frame_try = now
+            self._frame_task = asyncio.ensure_future(self._send_frame())
+
+        # the cost guard
+        quiet = now - self._last_activity
+        left = float(s.live_silence_end_s) - quiet
+        silence_left = max(0, int(math.ceil(left))) if left <= SILENCE_WARN_S else None
+        if now - self._last_usage_report >= 1.0:
+            self._report_usage(now, silence_left)
+        if left <= 0:
+            d.events.notice(
+                "info",
+                fmt("The conversation ended after {span} of quiet.", span=_span(s.live_silence_end_s)),  # tr: {span} is a length of time, such as "a minute"
+                N_("Start it again whenever you want to talk."),
+            )
+            self._running_stop("silence")
+        elif now - self._started_at >= float(s.live_max_minutes) * 60:
+            d.events.notice(
+                "info",
+                fmt("The conversation ended because it reached {span}.", span=_span(s.live_max_minutes * 60)),  # tr: {span} is the time limit, such as "20 minutes"
+                N_("Start a new one whenever you want to keep going."),
+            )
+            self._running_stop("max_minutes")
+
+    def _running_stop(self, reason: str) -> None:
+        if self._running and not self._stopping:
+            self._spawn(self.stop(reason))
+
+    def _report_usage(self, now: float, silence_left: int | None) -> None:
+        self._last_usage_report = now
+        self.d.events.live_usage(
+            {
+                "seconds": int(max(0.0, now - self._started_at)),
+                "cost_usd": round(self._usage.cost_usd(), 4),
+                "silence_left_s": silence_left,
+            }
+        )
+
+    async def _send_frame(self) -> None:
+        """Capture the display of the foreground window and send it if it changed."""
+        d = self.d
+        if not self._running:
+            return
+        try:
+            window = await asyncio.to_thread(d.shell.foreground)
+            if not self._running:
+                return
+            frame = await asyncio.to_thread(self.tools.grab, window, d.settings.max_edge)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.warning("capturing a live frame failed", exc_info=True)
+            return
+        if not self._running:
+            return
+        if self._last_frame is not None and frame_diff(self._last_frame, frame) < SAME_FRAME:
+            return
+        try:
+            await d.backend.send_frame(frame.jpeg)
+            self._last_frame = frame
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.warning("sending a live frame failed", exc_info=True)
+
+    # ------------------------------------------------------------------ live state
+
+    def _compute_state(self) -> tuple[str, str]:
+        if self._error:
+            return "error", self._error[:80]
+        if self._reconnecting:
+            return "reconnecting", ""
+        if self._user_speaking():
+            return "hearing", ""
+        if self._busy and self._acting_label:
+            return "acting", self._acting_label
+        if self._speaker_playing():
+            return "speaking", ""
+        if self._busy:
+            return "acting", self._acting_label or N_("Working")
+        if self._awaiting:
+            return "thinking", ""
+        return "listening", ""
+
+    def _update_state(self) -> None:
+        if self._running and not self._stopping:
+            self._set_state(*self._compute_state())
+
+    def _set_state(self, state: str, label: str = "") -> None:
+        if self._state == (state, label):
+            return
+        self._state = (state, label)
+        try:
+            self.d.events.live_state(state, label)
+        except Exception:
+            log.warning("live_state failed", exc_info=True)
