@@ -190,10 +190,37 @@ def test_1_esc_twice_during_a_transcription_starts_nothing(monkeypatch):
 
 
 def test_2_approving_the_keyboard_once_does_not_cover_later_steps_typed_path():
-    brain, cap, shell, els, inp, ev, planner, _ = make([["press ctrl+t"], ["press ctrl+w"], ['done "ok"']])
+    # "Ask every time": a yes covers one step.
+    brain, cap, shell, els, inp, ev, planner, _ = make([["press ctrl+t"], ["press ctrl+w"], ['done "ok"']],
+                                                       mode_settings={"drive_fallback": "ask"})
     run(brain.run("two keys", "background"))
     asks = [c for c in ev.confirms if c["kind"] == "drive"]
     assert len(asks) == 2, "the second keyboard step ran on the first step's approval"
+
+
+def test_2_ask_once_each_session_asks_once_until_esc_twice():
+    # The default: one yes covers the session, across tasks, until Esc twice or Vayke closes.
+    from vayke.brain.executor import SESSION, forget_session_approvals
+
+    brain, cap, shell, els, inp, ev, planner, _ = make(
+        [["press ctrl+t"], ["press ctrl+w"], ['done "ok"'], ["press ctrl+t"], ['done "ok"'],
+         ["press ctrl+t"], ['done "ok"']])
+    assert brain.d.settings.drive_fallback == "session"
+    run(brain.run("two keys", "background"))
+    assert len([c for c in ev.confirms if c["kind"] == "drive"]) == 1 and SESSION.mouse_ok
+    run(brain.run("one more", "background"))
+    assert len([c for c in ev.confirms if c["kind"] == "drive"]) == 1, "a later task did not ask again"
+    forget_session_approvals()  # what Esc twice does
+    run(brain.run("after esc", "background"))
+    assert len([c for c in ev.confirms if c["kind"] == "drive"]) == 2, "after Esc twice it asks again"
+
+
+def test_2_a_no_is_not_remembered_for_the_session():
+    from vayke.brain.executor import SESSION
+
+    brain, cap, shell, els, inp, ev, planner, _ = make([["press ctrl+t"], ['done "ok"']], approve=False)
+    run(brain.run("one key", "background"))
+    assert not SESSION.mouse_ok
 
 
 def test_2_a_standing_always_allowance_still_needs_no_question():
@@ -707,5 +734,22 @@ def test_B_a_changed_mouse_fallback_applies_to_the_next_live_step():
             assert "needs_confirmation" in out and len(c.input.events) == n
         finally:
             await c._stop_live()
+
+    run(main())
+
+
+def test_2_live_ask_once_each_session_covers_later_steps():
+    async def main():
+        h = await started(drive_fallback="session")
+        try:
+            out = await call_tool(h, "act", call_id="a1", lines=["press ctrl+t"])
+            assert "needs_confirmation" in out
+            await say_line(h, "sure")
+            await until(lambda: any(e.kind == "key_down" for e in h.inp.events))
+            await until(lambda: h.session.tools.pending is None)
+            out = await call_tool(h, "act", call_id="a2", lines=["press ctrl+w"])
+            assert "needs_confirmation" not in out and out["ok"], "the session's yes covers the next step"
+        finally:
+            await h.session.stop()
 
     run(main())

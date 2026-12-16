@@ -11,147 +11,152 @@
   },
   {
     "text": "The stop shortcut (Esc twice) is not working, so Vayke will not use your mouse or keyboard. Restart Vayke, or let it work in the background.",
-    "where": "src/vayke/brain/executor.py:130",
+    "where": "src/vayke/brain/executor.py:144",
     "note": "why a step did not work, shown under the step"
   },
   {
     "text": "Windows blocked the input. The app may be running as administrator.",
-    "where": "src/vayke/brain/executor.py:187",
+    "where": "src/vayke/brain/executor.py:201",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Vayke did."
   },
   {
     "text": "Vayke does not do that.",
-    "where": "src/vayke/brain/executor.py:225",
+    "where": "src/vayke/brain/executor.py:239",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Vayke did."
   },
   {
     "text": "You did not allow this step.",
-    "where": "src/vayke/brain/executor.py:243",
+    "where": "src/vayke/brain/executor.py:257",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Vayke did."
   },
   {
     "text": "Locked the PC.",
-    "where": "src/vayke/brain/executor.py:259",
+    "where": "src/vayke/brain/executor.py:273",
     "note": "What a step did. Shown under a step in the panel's list of what Vayke did."
   },
   {
     "text": "Windows did not lock the PC.",
-    "where": "src/vayke/brain/executor.py:260",
+    "where": "src/vayke/brain/executor.py:274",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Vayke did."
   },
   {
     "text": "This step needs your mouse or keyboard, and Vayke is set never to use them. You can change this in Settings > Safety.",
-    "where": "src/vayke/brain/executor.py:324",
+    "where": "src/vayke/brain/executor.py:339",
     "note": "why a step did not work, shown under the step"
   },
   {
+    "text": "This step needs your real mouse and keyboard. If you allow it, Vayke will not ask again until you close it.",
+    "where": "src/vayke/brain/executor.py:350",
+    "note": "Why Vayke asks: under the title of the confirmation that asks before a step."
+  },
+  {
     "text": "This step needs your real mouse and keyboard for a moment.",
-    "where": "src/vayke/brain/executor.py:333",
+    "where": "src/vayke/brain/executor.py:352",
     "note": "Why Vayke asks: under the title of the confirmation that asks before a step."
   },
   {
     "text": "You did not allow Vayke to use the mouse and keyboard.",
-    "where": "src/vayke/brain/executor.py:339",
+    "where": "src/vayke/brain/executor.py:358",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Vayke did."
   },
   {
     "text": "Could not find anything called \"{name}\" to open.",
-    "where": "src/vayke/brain/executor.py:352",
+    "where": "src/vayke/brain/executor.py:373",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Vayke did. Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Would open \"{name}\".",
-    "where": "src/vayke/brain/executor.py:354",
+    "where": "src/vayke/brain/executor.py:375",
     "note": "What a step did. Shown under a step in the panel's list of what Vayke did. a practice run: nothing is opened Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{n} mouse and keyboard actions planned, none carried out.",
-    "where": "src/vayke/brain/executor.py:362",
+    "where": "src/vayke/brain/executor.py:383",
     "note": "What a step did. Shown under a step in the panel's list of what Vayke did. a practice run; {n} is a number, almost always more than one Placeholders {n} are filled in by Vayke: keep them, you may move them. {n} is a number."
   },
   {
     "text": "Accessibility is not available.",
-    "where": "src/vayke/brain/executor.py:369",
+    "where": "src/vayke/brain/executor.py:390",
     "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Vayke did."
   },
   {
     "text": "A right or middle click needs the mouse.",
-    "where": "src/vayke/brain/executor.py:374",
-    "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Vayke did."
-  },
-  {
-    "text": "Nothing accessible is at that spot.",
-    "where": "src/vayke/brain/executor.py:376",
-    "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Vayke did."
-  },
-  {
-    "text": "\"{name}\" is disabled.",
-    "where": "src/vayke/brain/executor.py:378, src/vayke/brain/executor.py:397",
-    "note": "Why a step did not work. Shown under a step in the panel's list of what Vayke did. Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
-  },
-  {
-    "text": "That element cannot be pressed without the mouse.",
-    "where": "src/vayke/brain/executor.py:384",
-    "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Vayke did."
-  },
-  {
-    "text": "No text field has focus.",
-    "where": "src/vayke/brain/executor.py:391",
-    "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Vayke did."
-  },
-  {
-    "text": "That field only accepts typed keys.",
-    "where": "src/vayke/brain/executor.py:393",
-    "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Vayke did."
-  },
-  {
-    "text": "Text with Enter or Tab has to be typed.",
     "where": "src/vayke/brain/executor.py:395",
     "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Vayke did."
   },
   {
-    "text": "The screen changed and that field is gone or has moved.",
-    "where": "src/vayke/brain/executor.py:399",
-    "note": "Why a step did not work. Shown under a step in the panel's list of what Vayke did."
+    "text": "Nothing accessible is at that spot.",
+    "where": "src/vayke/brain/executor.py:397",
+    "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Vayke did."
   },
   {
-    "text": "That element cannot take focus without a click.",
+    "text": "\"{name}\" is disabled.",
+    "where": "src/vayke/brain/executor.py:399, src/vayke/brain/executor.py:418",
+    "note": "Why a step did not work. Shown under a step in the panel's list of what Vayke did. Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
+  },
+  {
+    "text": "That element cannot be pressed without the mouse.",
     "where": "src/vayke/brain/executor.py:405",
     "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Vayke did."
   },
   {
-    "text": "Scrolling here needs the mouse wheel.",
-    "where": "src/vayke/brain/executor.py:410",
+    "text": "No text field has focus.",
+    "where": "src/vayke/brain/executor.py:412",
     "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Vayke did."
   },
   {
-    "text": "Key presses and pointer moves need the keyboard and mouse.",
+    "text": "That field only accepts typed keys.",
+    "where": "src/vayke/brain/executor.py:414",
+    "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Vayke did."
+  },
+  {
+    "text": "Text with Enter or Tab has to be typed.",
     "where": "src/vayke/brain/executor.py:416",
     "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Vayke did."
   },
   {
+    "text": "The screen changed and that field is gone or has moved.",
+    "where": "src/vayke/brain/executor.py:420",
+    "note": "Why a step did not work. Shown under a step in the panel's list of what Vayke did."
+  },
+  {
+    "text": "That element cannot take focus without a click.",
+    "where": "src/vayke/brain/executor.py:426",
+    "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Vayke did."
+  },
+  {
+    "text": "Scrolling here needs the mouse wheel.",
+    "where": "src/vayke/brain/executor.py:431",
+    "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Vayke did."
+  },
+  {
+    "text": "Key presses and pointer moves need the keyboard and mouse.",
+    "where": "src/vayke/brain/executor.py:437",
+    "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Vayke did."
+  },
+  {
     "text": "Mouse and keyboard control is not available on this system.",
-    "where": "src/vayke/brain/executor.py:429",
+    "where": "src/vayke/brain/executor.py:450",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Vayke did."
   },
   {
     "text": "The screen changed and that element is gone or has moved.",
-    "where": "src/vayke/brain/executor.py:431, src/vayke/brain/executor.py:380",
+    "where": "src/vayke/brain/executor.py:452, src/vayke/brain/executor.py:401",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Vayke did."
   },
   {
     "text": "Let go of the keys you are holding, then try again.",
-    "where": "src/vayke/brain/executor.py:445",
+    "where": "src/vayke/brain/executor.py:466",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Vayke did."
   },
   {
     "text": "Stopped.",
-    "where": "src/vayke/brain/executor.py:467, src/vayke/brain/loop.py:153, src/vayke/brain/loop.py:209, src/vayke/brain/loop.py:248, src/vayke/brain/loop.py:282",
+    "where": "src/vayke/brain/executor.py:488, src/vayke/brain/loop.py:153, src/vayke/brain/loop.py:209, src/vayke/brain/loop.py:248, src/vayke/brain/loop.py:282",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Vayke did. How a request ended, shown with the task in the panel and in History."
   },
   {
     "text": "There is no screenshot to point at.",
-    "where": "src/vayke/brain/executor.py:514",
+    "where": "src/vayke/brain/executor.py:535",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Vayke did."
   },
   {
@@ -626,7 +631,7 @@
   },
   {
     "text": "The details are in the log file.",
-    "where": "src/vayke/brain/loop.py:160, src/vayke/controller.py:724",
+    "where": "src/vayke/brain/loop.py:160, src/vayke/controller.py:727",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
@@ -636,7 +641,7 @@
   },
   {
     "text": "Stopped",
-    "where": "src/vayke/brain/loop.py:180, src/vayke/controller.py:535, src/vayke/ui/history.py:34",
+    "where": "src/vayke/brain/loop.py:180, src/vayke/controller.py:538, src/vayke/ui/history.py:34",
     "note": "Short status beside the orb while a request runs: keep it short (about 30 characters). how a past request ended (or that it still runs)"
   },
   {
@@ -1193,17 +1198,17 @@
   },
   {
     "text": "Spoken replies",
-    "where": "src/vayke/controller.py:265, src/vayke/controller.py:972, src/vayke/ui/onboarding.py:297, src/vayke/ui/onboarding.py:299, src/vayke/ui/settings.py:558, src/vayke/ui/settings.py:586",
+    "where": "src/vayke/controller.py:265, src/vayke/controller.py:980, src/vayke/ui/onboarding.py:297, src/vayke/ui/onboarding.py:299, src/vayke/ui/settings.py:579, src/vayke/ui/settings.py:607",
     "note": "A part of Vayke, in the notice \"{part} is not available (...)\". Switch label. Settings row: a title or its one-line description."
   },
   {
     "text": "Vayke could not start its screen and window access.",
-    "where": "src/vayke/controller.py:431, src/vayke/controller.py:634",
+    "where": "src/vayke/controller.py:431, src/vayke/controller.py:637",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Restart Vayke. The log file has details.",
-    "where": "src/vayke/controller.py:432, src/vayke/controller.py:635",
+    "where": "src/vayke/controller.py:432, src/vayke/controller.py:638",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
@@ -1213,147 +1218,147 @@
   },
   {
     "text": "Waiting for you",
-    "where": "src/vayke/controller.py:556",
+    "where": "src/vayke/controller.py:559",
     "note": "Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
     "text": "Conversations go through Google, so Vayke does not start one while an AI on this PC is selected.",
-    "where": "src/vayke/controller.py:643",
+    "where": "src/vayke/controller.py:646",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "To talk with Vayke, pick Google in Settings > Your key. Or choose \"Hold to talk\" in Settings > Conversation and speak one request at a time.",
-    "where": "src/vayke/controller.py:644",
+    "where": "src/vayke/controller.py:647",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Before Vayke can listen and look at your screen, it needs you to accept what it sends to the AI service.",
-    "where": "src/vayke/controller.py:652",
+    "where": "src/vayke/controller.py:655",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Finish setup to continue.",
-    "where": "src/vayke/controller.py:653, src/vayke/controller.py:462",
+    "where": "src/vayke/controller.py:656, src/vayke/controller.py:462",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Could not start",
-    "where": "src/vayke/controller.py:714, src/vayke/controller.py:726",
+    "where": "src/vayke/controller.py:717, src/vayke/controller.py:729",
     "note": "Status of a live conversation, beside the orb and on the live button: keep it short."
   },
   {
     "text": "Check your microphone in Settings > Voice.",
-    "where": "src/vayke/controller.py:720",
+    "where": "src/vayke/controller.py:723",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation could not start ({error}).",
-    "where": "src/vayke/controller.py:723",
+    "where": "src/vayke/controller.py:726",
     "note": "Notice in the panel (and a Windows notification): what happened. Placeholders {error} are filled in by Vayke: keep them, you may move them. {error} is a technical name or reason, usually in English."
   },
   {
     "text": "No microphone was found.",
-    "where": "src/vayke/controller.py:762",
+    "where": "src/vayke/controller.py:765",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Plug one in, or type your request instead.",
-    "where": "src/vayke/controller.py:762",
+    "where": "src/vayke/controller.py:765",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The microphone could not be opened.",
-    "where": "src/vayke/controller.py:769",
+    "where": "src/vayke/controller.py:772",
     "note": "A sentence shown on its own beside another one (a message and its hint)."
   },
   {
     "text": "Speech-to-text could not start.",
-    "where": "src/vayke/controller.py:834",
+    "where": "src/vayke/controller.py:837",
     "note": "A sentence shown on its own beside another one (a message and its hint)."
   },
   {
     "text": "Check Settings > Voice.",
-    "where": "src/vayke/controller.py:835, src/vayke/controller.py:770",
+    "where": "src/vayke/controller.py:838, src/vayke/controller.py:773",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Voice is not set up yet.",
-    "where": "src/vayke/controller.py:837",
+    "where": "src/vayke/controller.py:840",
     "note": "a notice"
   },
   {
     "text": "Open Settings > Voice, or type your request.",
-    "where": "src/vayke/controller.py:844",
+    "where": "src/vayke/controller.py:847",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Turning speech into text",
-    "where": "src/vayke/controller.py:849",
+    "where": "src/vayke/controller.py:852",
     "note": "Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
     "text": "Could not hear that",
-    "where": "src/vayke/controller.py:861, src/vayke/controller.py:868",
+    "where": "src/vayke/controller.py:864, src/vayke/controller.py:871",
     "note": "Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
     "text": "Speech-to-text failed ({error}).",
-    "where": "src/vayke/controller.py:866",
+    "where": "src/vayke/controller.py:869",
     "note": "Notice in the panel (and a Windows notification): what happened. Placeholders {error} are filled in by Vayke: keep them, you may move them. {error} is a technical name or reason, usually in English."
   },
   {
     "text": "Try again, or type your request.",
-    "where": "src/vayke/controller.py:867",
+    "where": "src/vayke/controller.py:870",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "You took over",
-    "where": "src/vayke/controller.py:913, src/vayke/controller.py:904",
+    "where": "src/vayke/controller.py:916, src/vayke/controller.py:907",
     "note": "Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
     "text": "Vayke cannot use your mouse until you allow it.",
-    "where": "src/vayke/controller.py:927",
+    "where": "src/vayke/controller.py:930",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Turn it on in Settings > Safety.",
-    "where": "src/vayke/controller.py:927",
+    "where": "src/vayke/controller.py:930",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Settings could not be saved ({error}).",
-    "where": "src/vayke/controller.py:952",
+    "where": "src/vayke/controller.py:960",
     "note": "Notice in the panel (and a Windows notification): what happened. Placeholders {error} are filled in by Vayke: keep them, you may move them. {error} is a technical name or reason, usually in English."
   },
   {
     "text": "That shortcut could not be used ({error}).",
-    "where": "src/vayke/controller.py:957",
+    "where": "src/vayke/controller.py:965",
     "note": "Notice in the panel (and a Windows notification): what happened. Placeholders {error} are filled in by Vayke: keep them, you may move them. {error} is a technical name or reason, usually in English."
   },
   {
     "text": "Pick another in Settings > Shortcuts.",
-    "where": "src/vayke/controller.py:958",
+    "where": "src/vayke/controller.py:966",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation ended because you picked an AI on this PC. Conversations go through Google.",
-    "where": "src/vayke/controller.py:985",
+    "where": "src/vayke/controller.py:993",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "To keep talking, choose \"Hold to talk\" in Settings > Conversation.",
-    "where": "src/vayke/controller.py:986",
+    "where": "src/vayke/controller.py:994",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The provider did not answer in time.",
-    "where": "src/vayke/controller.py:1017",
+    "where": "src/vayke/controller.py:1025",
     "note": "the result of checking a key"
   },
   {
     "text": "The check could not run ({error}).",
-    "where": "src/vayke/controller.py:1020",
+    "where": "src/vayke/controller.py:1028",
     "note": "the result of checking a key Placeholders {error} are filled in by Vayke: keep them, you may move them. {error} is a technical name or reason, usually in English."
   },
   {
@@ -1646,7 +1651,7 @@
   },
   {
     "text": "History",
-    "where": "src/vayke/ui/history.py:252, src/vayke/ui/panel.py:858, src/vayke/ui/settings.py:932, src/vayke/ui/tray.py:192",
+    "where": "src/vayke/ui/history.py:252, src/vayke/ui/panel.py:858, src/vayke/ui/settings.py:997, src/vayke/ui/tray.py:192",
     "note": "the window's heading: past requests Tooltip and accessible name of an icon button. Heading of a group of settings. Menu item."
   },
   {
@@ -1671,12 +1676,12 @@
   },
   {
     "text": "Delete all",
-    "where": "src/vayke/ui/history.py:300, src/vayke/ui/settings.py:951",
+    "where": "src/vayke/ui/history.py:300, src/vayke/ui/settings.py:1016",
     "note": "Inline question with two buttons: keep the buttons short."
   },
   {
     "text": "Keep",
-    "where": "src/vayke/ui/history.py:301, src/vayke/ui/history.py:351, src/vayke/ui/settings.py:952, src/vayke/ui/widgets.py:3223, src/vayke/ui/widgets.py:2531",
+    "where": "src/vayke/ui/history.py:301, src/vayke/ui/history.py:351, src/vayke/ui/settings.py:1017, src/vayke/ui/widgets.py:3223, src/vayke/ui/widgets.py:2531",
     "note": "Inline question with two buttons: keep the buttons short. deletes every past request after asking Keep = do not delete Button label: keep it short. button that cancels a deletion: keep it as it is"
   },
   {
@@ -1826,7 +1831,7 @@
   },
   {
     "text": "Language",
-    "where": "src/vayke/ui/onboarding.py:168, src/vayke/ui/onboarding.py:169, src/vayke/ui/settings.py:999, src/vayke/ui/settings.py:553, src/vayke/ui/settings.py:1007",
+    "where": "src/vayke/ui/onboarding.py:168, src/vayke/ui/onboarding.py:169, src/vayke/ui/settings.py:1064, src/vayke/ui/settings.py:574, src/vayke/ui/settings.py:1072",
     "note": "Accessible name, read aloud by screen readers. the language of Vayke's screens Settings row: a title or its one-line description. the language the user speaks the language of the interface"
   },
   {
@@ -1835,7 +1840,7 @@
   },
   {
     "text": "What leaves your computer",
-    "where": "src/vayke/ui/onboarding.py:184, src/vayke/ui/settings.py:925",
+    "where": "src/vayke/ui/onboarding.py:184, src/vayke/ui/settings.py:990",
     "note": "Page title or the lead sentence under it. Heading of a group of settings."
   },
   {
@@ -1849,7 +1854,7 @@
   },
   {
     "text": "Your key",
-    "where": "src/vayke/ui/onboarding.py:206, src/vayke/ui/settings.py:27, src/vayke/ui/settings.py:371",
+    "where": "src/vayke/ui/onboarding.py:206, src/vayke/ui/settings.py:27, src/vayke/ui/settings.py:392",
     "note": "Page title or the lead sentence under it. settings page name in the side rail: the user's own API key"
   },
   {
@@ -1859,22 +1864,22 @@
   },
   {
     "text": "Service",
-    "where": "src/vayke/ui/onboarding.py:216, src/vayke/ui/onboarding.py:222, src/vayke/ui/settings.py:377",
+    "where": "src/vayke/ui/onboarding.py:216, src/vayke/ui/onboarding.py:222, src/vayke/ui/settings.py:398",
     "note": "Accessible name, read aloud by screen readers. field label: the AI service Settings row: a title or its one-line description. the AI service whose key is used"
   },
   {
     "text": "Model",
-    "where": "src/vayke/ui/onboarding.py:226, src/vayke/ui/settings.py:396, src/vayke/ui/widgets.py:3085",
+    "where": "src/vayke/ui/onboarding.py:226, src/vayke/ui/settings.py:417, src/vayke/ui/widgets.py:3085",
     "note": "field label: the AI model Settings row: a title or its one-line description. Accessible name, read aloud by screen readers. the AI model a service uses (the field holds its name)"
   },
   {
     "text": "Address",
-    "where": "src/vayke/ui/onboarding.py:231, src/vayke/ui/onboarding.py:232, src/vayke/ui/settings.py:380",
+    "where": "src/vayke/ui/onboarding.py:231, src/vayke/ui/onboarding.py:232, src/vayke/ui/settings.py:401",
     "note": "Accessible name, read aloud by screen readers. field label: the web address of a local service Settings row: a title or its one-line description."
   },
   {
     "text": "Key",
-    "where": "src/vayke/ui/onboarding.py:237, src/vayke/ui/onboarding.py:464, src/vayke/ui/settings.py:382, src/vayke/ui/settings.py:464, src/vayke/ui/widgets.py:3195",
+    "where": "src/vayke/ui/onboarding.py:237, src/vayke/ui/onboarding.py:464, src/vayke/ui/settings.py:403, src/vayke/ui/settings.py:485, src/vayke/ui/widgets.py:3195",
     "note": "field label: an API key Settings row: a title or its one-line description. Accessible name, read aloud by screen readers. the secret code from the AI service (an API key), not a keyboard key"
   },
   {
@@ -1903,11 +1908,11 @@
   },
   {
     "text": "Talk shortcut",
-    "where": "src/vayke/ui/onboarding.py:286, src/vayke/ui/settings.py:728"
+    "where": "src/vayke/ui/onboarding.py:286, src/vayke/ui/settings.py:749"
   },
   {
     "text": "Start or end a conversation",
-    "where": "src/vayke/ui/onboarding.py:288, src/vayke/ui/onboarding.py:369, src/vayke/ui/settings.py:738, src/vayke/ui/settings.py:756",
+    "where": "src/vayke/ui/onboarding.py:288, src/vayke/ui/onboarding.py:369, src/vayke/ui/settings.py:759, src/vayke/ui/settings.py:777",
     "note": "Settings row: a title or its one-line description."
   },
   {
@@ -1917,7 +1922,7 @@
   },
   {
     "text": "Vayke says short answers out loud.",
-    "where": "src/vayke/ui/onboarding.py:299, src/vayke/ui/settings.py:586",
+    "where": "src/vayke/ui/onboarding.py:299, src/vayke/ui/settings.py:607",
     "note": "Settings row: a title or its one-line description."
   },
   {
@@ -1970,7 +1975,7 @@
   },
   {
     "text": "Hold to talk",
-    "where": "src/vayke/ui/onboarding.py:372, src/vayke/ui/settings.py:753, src/vayke/ui/settings.py:304, src/vayke/ui/widgets.py:1618, src/vayke/ui/widgets.py:1628, src/vayke/ui/widgets.py:1629",
+    "where": "src/vayke/ui/onboarding.py:372, src/vayke/ui/settings.py:774, src/vayke/ui/settings.py:324, src/vayke/ui/widgets.py:1618, src/vayke/ui/widgets.py:1628, src/vayke/ui/widgets.py:1629",
     "note": "on the large microphone button: press and hold it to speak Tooltip. Accessible name, read aloud by screen readers."
   },
   {
@@ -1993,15 +1998,15 @@
   },
   {
     "text": "Microphone found.",
-    "where": "src/vayke/ui/onboarding.py:398, src/vayke/ui/settings.py:659"
+    "where": "src/vayke/ui/onboarding.py:398, src/vayke/ui/settings.py:680"
   },
   {
     "text": "No microphone found.",
-    "where": "src/vayke/ui/onboarding.py:398, src/vayke/ui/settings.py:659"
+    "where": "src/vayke/ui/onboarding.py:398, src/vayke/ui/settings.py:680"
   },
   {
     "text": "Follow Windows",
-    "where": "src/vayke/ui/onboarding.py:410, src/vayke/ui/settings.py:1003, src/vayke/ui/settings.py:1000",
+    "where": "src/vayke/ui/onboarding.py:410, src/vayke/ui/settings.py:1068, src/vayke/ui/settings.py:1065",
     "note": "use the language Windows is in animations on or off use the language Windows is set to"
   },
   {
@@ -2224,7 +2229,7 @@
   },
   {
     "text": "How Vayke works",
-    "where": "src/vayke/ui/panel.py:812, src/vayke/ui/panel.py:819, src/vayke/ui/settings.py:794, src/vayke/ui/tray.py:175",
+    "where": "src/vayke/ui/panel.py:812, src/vayke/ui/panel.py:819, src/vayke/ui/settings.py:314, src/vayke/ui/settings.py:815, src/vayke/ui/tray.py:175",
     "note": "Accessible name, read aloud by screen readers. Settings row: a title or its one-line description. Menu item that opens a submenu."
   },
   {
@@ -2242,7 +2247,7 @@
   },
   {
     "text": "Settings",
-    "where": "src/vayke/ui/panel.py:859, src/vayke/ui/settings.py:178, src/vayke/ui/tray.py:194",
+    "where": "src/vayke/ui/panel.py:859, src/vayke/ui/settings.py:185, src/vayke/ui/tray.py:194",
     "note": "Tooltip and accessible name of an icon button. heading above the list of settings pages Menu item."
   },
   {
@@ -2315,42 +2320,42 @@
   },
   {
     "text": "Conversation",
-    "where": "src/vayke/ui/settings.py:26, src/vayke/ui/settings.py:301, src/vayke/ui/shell_live.py:412",
+    "where": "src/vayke/ui/settings.py:26, src/vayke/ui/settings.py:308, src/vayke/ui/shell_live.py:412",
     "note": "settings page name in the side rail Page title or the lead sentence under it. Accessible name, read aloud by screen readers. accessible name of the live captions (what you and Vayke said)"
   },
   {
     "text": "Voice",
-    "where": "src/vayke/ui/settings.py:28, src/vayke/ui/settings.py:308, src/vayke/ui/settings.py:533, src/vayke/ui/settings.py:317, src/vayke/ui/settings.py:581",
+    "where": "src/vayke/ui/settings.py:28, src/vayke/ui/settings.py:328, src/vayke/ui/settings.py:554, src/vayke/ui/settings.py:337, src/vayke/ui/settings.py:602",
     "note": "settings page name in the side rail Accessible name, read aloud by screen readers. Page title or the lead sentence under it. Settings row: a title or its one-line description."
   },
   {
     "text": "Shortcuts",
-    "where": "src/vayke/ui/settings.py:29, src/vayke/ui/settings.py:726",
+    "where": "src/vayke/ui/settings.py:29, src/vayke/ui/settings.py:747",
     "note": "settings page name in the side rail: keyboard shortcuts Page title or the lead sentence under it."
   },
   {
     "text": "Safety",
-    "where": "src/vayke/ui/settings.py:30, src/vayke/ui/settings.py:789",
+    "where": "src/vayke/ui/settings.py:30, src/vayke/ui/settings.py:810",
     "note": "settings page name in the side rail Page title or the lead sentence under it."
   },
   {
     "text": "Privacy",
-    "where": "src/vayke/ui/settings.py:31, src/vayke/ui/settings.py:924",
+    "where": "src/vayke/ui/settings.py:31, src/vayke/ui/settings.py:989",
     "note": "settings page name in the side rail Page title or the lead sentence under it."
   },
   {
     "text": "General",
-    "where": "src/vayke/ui/settings.py:32, src/vayke/ui/settings.py:994",
+    "where": "src/vayke/ui/settings.py:32, src/vayke/ui/settings.py:1059",
     "note": "settings page name in the side rail Page title or the lead sentence under it."
   },
   {
     "text": "Advanced",
-    "where": "src/vayke/ui/settings.py:33, src/vayke/ui/settings.py:1091",
+    "where": "src/vayke/ui/settings.py:33, src/vayke/ui/settings.py:1156",
     "note": "settings page name in the side rail Page title or the lead sentence under it."
   },
   {
     "text": "About",
-    "where": "src/vayke/ui/settings.py:34, src/vayke/ui/settings.py:1165",
+    "where": "src/vayke/ui/settings.py:34, src/vayke/ui/settings.py:1230",
     "note": "settings page name in the side rail Page title or the lead sentence under it."
   },
   {
@@ -2455,962 +2460,974 @@
     "where": "src/vayke/ui/settings.py:57"
   },
   {
-    "text": "Vayke asks before it uses your mouse for that step.",
-    "where": "src/vayke/ui/settings.py:62"
+    "text": "Ask once each session",
+    "where": "src/vayke/ui/settings.py:62",
+    "note": "a choice: ask the first time, then not again until Vayke closes"
   },
   {
-    "text": "Vayke uses your mouse for that step without asking.",
+    "text": "Always allow",
     "where": "src/vayke/ui/settings.py:63"
   },
   {
-    "text": "The step is skipped and Vayke tells you why.",
+    "text": "Ask every time",
     "where": "src/vayke/ui/settings.py:64"
   },
   {
-    "text": "Start a conversation and talk the way you would to a person. Vayke hears when you start and stop, answers out loud, and you can interrupt it.",
+    "text": "Never",
+    "where": "src/vayke/ui/settings.py:65"
+  },
+  {
+    "text": "Vayke asks the first time. After a yes it does not ask again until you close it or press Esc twice.",
+    "where": "src/vayke/ui/settings.py:68"
+  },
+  {
+    "text": "Vayke asks before it uses your mouse for that step.",
+    "where": "src/vayke/ui/settings.py:69"
+  },
+  {
+    "text": "Vayke uses your mouse for that step without asking.",
     "where": "src/vayke/ui/settings.py:70"
   },
   {
-    "text": "Hold the shortcut while you speak and let go when you are done. Nothing is heard in between.",
-    "where": "src/vayke/ui/settings.py:72"
+    "text": "The step is skipped and Vayke tells you why.",
+    "where": "src/vayke/ui/settings.py:71"
   },
   {
-    "text": "Vayke works out from your sound device whether it can hear itself.",
-    "where": "src/vayke/ui/settings.py:76"
-  },
-  {
-    "text": "Vayke cannot hear itself, so you can talk over it at any moment.",
+    "text": "Start a conversation and talk the way you would to a person. Vayke hears when you start and stop, answers out loud, and you can interrupt it.",
     "where": "src/vayke/ui/settings.py:77"
   },
   {
+    "text": "Hold the shortcut while you speak and let go when you are done. Nothing is heard in between.",
+    "where": "src/vayke/ui/settings.py:79"
+  },
+  {
+    "text": "Vayke works out from your sound device whether it can hear itself.",
+    "where": "src/vayke/ui/settings.py:83"
+  },
+  {
+    "text": "Vayke cannot hear itself, so you can talk over it at any moment.",
+    "where": "src/vayke/ui/settings.py:84"
+  },
+  {
     "text": "Vayke takes care not to hear its own voice, so talking over it may take a moment to work.",
-    "where": "src/vayke/ui/settings.py:78"
+    "where": "src/vayke/ui/settings.py:85"
   },
   {
     "text": "Follows the Windows setting “Show animations”.",
-    "where": "src/vayke/ui/settings.py:82",
+    "where": "src/vayke/ui/settings.py:89",
     "note": "use the name of the Windows setting in your language"
   },
   {
     "text": "Panes grow in, switches slide and pages cross-fade.",
-    "where": "src/vayke/ui/settings.py:83"
+    "where": "src/vayke/ui/settings.py:90"
   },
   {
     "text": "Everything changes in one step.",
-    "where": "src/vayke/ui/settings.py:84"
+    "where": "src/vayke/ui/settings.py:91"
   },
   {
     "text": "Default (Google chooses)",
-    "where": "src/vayke/ui/settings.py:105",
+    "where": "src/vayke/ui/settings.py:112",
     "note": "the first choice in the list of conversation voices"
   },
   {
     "text": "bright",
-    "where": "src/vayke/ui/settings.py:107, src/vayke/ui/settings.py:110",
+    "where": "src/vayke/ui/settings.py:114, src/vayke/ui/settings.py:117",
     "note": "how a voice sounds"
   },
   {
     "text": "upbeat",
-    "where": "src/vayke/ui/settings.py:107, src/vayke/ui/settings.py:113",
+    "where": "src/vayke/ui/settings.py:114, src/vayke/ui/settings.py:120",
     "note": "how a voice sounds"
   },
   {
     "text": "informative",
-    "where": "src/vayke/ui/settings.py:107, src/vayke/ui/settings.py:112",
+    "where": "src/vayke/ui/settings.py:114, src/vayke/ui/settings.py:119",
     "note": "how a voice sounds"
   },
   {
     "text": "firm",
-    "where": "src/vayke/ui/settings.py:108, src/vayke/ui/settings.py:109, src/vayke/ui/settings.py:113",
+    "where": "src/vayke/ui/settings.py:115, src/vayke/ui/settings.py:116, src/vayke/ui/settings.py:120",
     "note": "how a voice sounds"
   },
   {
     "text": "excitable",
-    "where": "src/vayke/ui/settings.py:108",
+    "where": "src/vayke/ui/settings.py:115",
     "note": "how a voice sounds"
   },
   {
     "text": "youthful",
-    "where": "src/vayke/ui/settings.py:108",
+    "where": "src/vayke/ui/settings.py:115",
     "note": "how a voice sounds"
   },
   {
     "text": "breezy",
-    "where": "src/vayke/ui/settings.py:109",
+    "where": "src/vayke/ui/settings.py:116",
     "note": "how a voice sounds"
   },
   {
     "text": "easy-going",
-    "where": "src/vayke/ui/settings.py:109, src/vayke/ui/settings.py:111",
+    "where": "src/vayke/ui/settings.py:116, src/vayke/ui/settings.py:118",
     "note": "how a voice sounds"
   },
   {
     "text": "breathy",
-    "where": "src/vayke/ui/settings.py:110",
+    "where": "src/vayke/ui/settings.py:117",
     "note": "how a voice sounds"
   },
   {
     "text": "clear",
-    "where": "src/vayke/ui/settings.py:110, src/vayke/ui/settings.py:112",
+    "where": "src/vayke/ui/settings.py:117, src/vayke/ui/settings.py:119",
     "note": "how a voice sounds"
   },
   {
     "text": "smooth",
-    "where": "src/vayke/ui/settings.py:111, src/vayke/ui/settings.py:111",
+    "where": "src/vayke/ui/settings.py:118, src/vayke/ui/settings.py:118",
     "note": "how a voice sounds"
   },
   {
     "text": "gravelly",
-    "where": "src/vayke/ui/settings.py:112",
+    "where": "src/vayke/ui/settings.py:119",
     "note": "how a voice sounds"
   },
   {
     "text": "soft",
-    "where": "src/vayke/ui/settings.py:113",
+    "where": "src/vayke/ui/settings.py:120",
     "note": "how a voice sounds"
   },
   {
     "text": "even",
-    "where": "src/vayke/ui/settings.py:114",
+    "where": "src/vayke/ui/settings.py:121",
     "note": "how a voice sounds"
   },
   {
     "text": "mature",
-    "where": "src/vayke/ui/settings.py:114",
+    "where": "src/vayke/ui/settings.py:121",
     "note": "how a voice sounds"
   },
   {
     "text": "forward",
-    "where": "src/vayke/ui/settings.py:114",
+    "where": "src/vayke/ui/settings.py:121",
     "note": "how a voice sounds"
   },
   {
     "text": "friendly",
-    "where": "src/vayke/ui/settings.py:115",
+    "where": "src/vayke/ui/settings.py:122",
     "note": "how a voice sounds"
   },
   {
     "text": "casual",
-    "where": "src/vayke/ui/settings.py:115",
+    "where": "src/vayke/ui/settings.py:122",
     "note": "how a voice sounds"
   },
   {
     "text": "gentle",
-    "where": "src/vayke/ui/settings.py:116",
+    "where": "src/vayke/ui/settings.py:123",
     "note": "how a voice sounds"
   },
   {
     "text": "lively",
-    "where": "src/vayke/ui/settings.py:116",
+    "where": "src/vayke/ui/settings.py:123",
     "note": "how a voice sounds"
   },
   {
     "text": "knowledgeable",
-    "where": "src/vayke/ui/settings.py:117",
+    "where": "src/vayke/ui/settings.py:124",
     "note": "how a voice sounds"
   },
   {
     "text": "warm",
-    "where": "src/vayke/ui/settings.py:117",
+    "where": "src/vayke/ui/settings.py:124",
     "note": "how a voice sounds"
   },
   {
     "text": "{voice}: {character}",
-    "where": "src/vayke/ui/settings.py:125",
+    "where": "src/vayke/ui/settings.py:132",
     "note": "a voice in a list, e.g. \"Kore: firm\" Placeholders {character}, {voice} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Vayke settings",
-    "where": "src/vayke/ui/settings.py:154"
+    "where": "src/vayke/ui/settings.py:161"
   },
   {
     "text": "Settings pages",
-    "where": "src/vayke/ui/settings.py:182",
+    "where": "src/vayke/ui/settings.py:189",
     "note": "Accessible name, read aloud by screen readers."
   },
   {
     "text": "Changes apply right away.",
-    "where": "src/vayke/ui/settings.py:185"
+    "where": "src/vayke/ui/settings.py:192"
   },
   {
     "text": "How a conversation with Vayke works. It listens only while a conversation is on.",
-    "where": "src/vayke/ui/settings.py:302",
-    "note": "Page title or the lead sentence under it."
-  },
-  {
-    "text": "Talk freely",
-    "where": "src/vayke/ui/settings.py:304"
-  },
-  {
-    "text": "How you talk",
-    "where": "src/vayke/ui/settings.py:305"
-  },
-  {
-    "text": "Headphones",
-    "where": "src/vayke/ui/settings.py:309"
-  },
-  {
-    "text": "Speakers",
-    "where": "src/vayke/ui/settings.py:310"
-  },
-  {
-    "text": "Headphones or speakers",
-    "where": "src/vayke/ui/settings.py:311"
-  },
-  {
-    "text": "Captions on screen",
-    "where": "src/vayke/ui/settings.py:313, src/vayke/ui/settings.py:319",
-    "note": "Switch label. Settings row: a title or its one-line description."
-  },
-  {
-    "text": "The Google voice Vayke talks with in a conversation.",
-    "where": "src/vayke/ui/settings.py:317",
-    "note": "Settings row: a title or its one-line description."
-  },
-  {
-    "text": "Shows what you and Vayke say, next to the orb.",
-    "where": "src/vayke/ui/settings.py:319",
-    "note": "Settings row: a title or its one-line description."
-  },
-  {
-    "text": "When a conversation ends",
-    "where": "src/vayke/ui/settings.py:323",
-    "note": "Heading of a group of settings."
-  },
-  {
-    "text": " s",
-    "where": "src/vayke/ui/settings.py:324, src/vayke/ui/settings.py:811, src/vayke/ui/settings.py:1096",
-    "note": "unit after a number of seconds; keep the leading space"
-  },
-  {
-    "text": " min",
-    "where": "src/vayke/ui/settings.py:325",
-    "note": "unit after a number of minutes; keep the leading space"
-  },
-  {
-    "text": "End after silence",
-    "where": "src/vayke/ui/settings.py:328",
-    "note": "Settings row: a title or its one-line description."
-  },
-  {
-    "text": "A conversation costs money while it is open, so it ends after this long with nobody speaking.",
-    "where": "src/vayke/ui/settings.py:328",
-    "note": "Settings row: a title or its one-line description."
-  },
-  {
-    "text": "Longest conversation",
-    "where": "src/vayke/ui/settings.py:330",
-    "note": "Settings row: a title or its one-line description."
-  },
-  {
-    "text": "It ends after this long, even while you are still talking.",
-    "where": "src/vayke/ui/settings.py:330",
-    "note": "Settings row: a title or its one-line description."
-  },
-  {
-    "text": "Press Esc twice to end a conversation and stop everything at once.",
-    "where": "src/vayke/ui/settings.py:333"
-  },
-  {
-    "text": "Vayke uses your own key to understand you, see your screen and decide what to do. One Gemini key from Google covers it all.",
-    "where": "src/vayke/ui/settings.py:371",
-    "note": "Page title or the lead sentence under it."
-  },
-  {
-    "text": "Where the server on your network listens.",
-    "where": "src/vayke/ui/settings.py:380",
-    "note": "Settings row: a title or its one-line description."
-  },
-  {
-    "text": "Vayke does not show it again.",
-    "where": "src/vayke/ui/settings.py:381"
-  },
-  {
-    "text": "Kept in Windows Credential Manager, never in a file.",
-    "where": "src/vayke/ui/settings.py:382",
-    "note": "Settings row: a title or its one-line description."
-  },
-  {
-    "text": "For experts",
-    "where": "src/vayke/ui/settings.py:391",
-    "note": "Heading of a group of settings."
-  },
-  {
-    "text": "Vayke picks all of these for you. Change them only if you know you need to.",
-    "where": "src/vayke/ui/settings.py:392"
-  },
-  {
-    "text": "The version of the service Vayke uses. Pick one from the list or type its name.",
-    "where": "src/vayke/ui/settings.py:396",
-    "note": "Settings row: a title or its one-line description."
-  },
-  {
-    "text": "Quick",
-    "where": "src/vayke/ui/settings.py:398",
-    "note": "how carefully the AI thinks"
-  },
-  {
-    "text": "Balanced",
-    "where": "src/vayke/ui/settings.py:398",
-    "note": "how carefully the AI thinks"
-  },
-  {
-    "text": "Careful",
-    "where": "src/vayke/ui/settings.py:398",
-    "note": "how carefully the AI thinks"
-  },
-  {
-    "text": "Automatic",
-    "where": "src/vayke/ui/settings.py:400, src/vayke/ui/settings.py:309",
-    "note": "Placeholder text in an empty field."
-  },
-  {
-    "text": "How carefully it thinks",
-    "where": "src/vayke/ui/settings.py:408"
-  },
-  {
-    "text": "Careful takes longer. Some services ignore this.",
-    "where": "src/vayke/ui/settings.py:408"
-  },
-  {
-    "text": "Model for quick checks",
-    "where": "src/vayke/ui/settings.py:410",
-    "note": "Settings row: a title or its one-line description."
-  },
-  {
-    "text": "A smaller, faster version for quick checks. Leave it empty and Vayke picks one.",
-    "where": "src/vayke/ui/settings.py:410",
-    "note": "Settings row: a title or its one-line description."
-  },
-  {
-    "text": "Model for conversations",
-    "where": "src/vayke/ui/settings.py:412",
-    "note": "Settings row: a title or its one-line description."
-  },
-  {
-    "text": "The version that talks with you. Leave it as it is unless you know you need another.",
-    "where": "src/vayke/ui/settings.py:412",
-    "note": "Settings row: a title or its one-line description."
-  },
-  {
-    "text": "No key needed",
-    "where": "src/vayke/ui/settings.py:464"
-  },
-  {
-    "text": "Only for holding to talk and for typed requests. In a conversation, Google hears you and Vayke talks with the voice chosen on the Conversation page.",
-    "where": "src/vayke/ui/settings.py:533",
-    "note": "Page title or the lead sentence under it."
-  },
-  {
-    "text": "Listening@@heading of the Voice page group about how Vayke hears you",
-    "where": "src/vayke/ui/settings.py:536",
-    "note": "Heading of a group of settings."
-  },
-  {
-    "text": "Speech to text",
-    "where": "src/vayke/ui/settings.py:551",
-    "note": "Settings row: a title or its one-line description."
-  },
-  {
-    "text": "What turns your voice into words.",
-    "where": "src/vayke/ui/settings.py:551",
-    "note": "Settings row: a title or its one-line description."
-  },
-  {
-    "text": "The language you speak to Vayke. Detecting takes a little longer.",
-    "where": "src/vayke/ui/settings.py:553",
-    "note": "Settings row: a title or its one-line description. the language the user speaks"
-  },
-  {
-    "text": "Speaking@@heading of the Voice page group about spoken replies",
-    "where": "src/vayke/ui/settings.py:557",
-    "note": "Heading of a group of settings."
-  },
-  {
-    "text": "Windows voices (stay on this PC)",
-    "where": "src/vayke/ui/settings.py:561"
-  },
-  {
-    "text": "OpenAI voices (need an OpenAI key)",
-    "where": "src/vayke/ui/settings.py:562"
-  },
-  {
-    "text": "Test voice",
-    "where": "src/vayke/ui/settings.py:578",
-    "note": "Button label: keep it short."
-  },
-  {
-    "text": "Speak with",
-    "where": "src/vayke/ui/settings.py:580",
-    "note": "Settings row: a title or its one-line description."
-  },
-  {
-    "text": "Hear it",
-    "where": "src/vayke/ui/settings.py:583",
-    "note": "Settings row: a title or its one-line description."
-  },
-  {
-    "text": "Says one short sentence.",
-    "where": "src/vayke/ui/settings.py:583, src/vayke/ui/settings.py:717",
-    "note": "Settings row: a title or its one-line description."
-  },
-  {
-    "text": "Speed",
-    "where": "src/vayke/ui/settings.py:585, src/vayke/ui/settings.py:582",
-    "note": "Accessible name, read aloud by screen readers. Settings row: a title or its one-line description. how fast the voice speaks"
-  },
-  {
-    "text": "{speed}×",
-    "where": "src/vayke/ui/settings.py:606",
-    "note": "speaking speed, e.g. \"1.5×\" (one and a half times normal) Placeholders {speed} are filled in by Vayke: keep them, you may move them."
-  },
-  {
-    "text": "System default",
-    "where": "src/vayke/ui/settings.py:649",
-    "note": "the Windows default voice"
-  },
-  {
-    "text": "Hello. This is how Vayke sounds.",
-    "where": "src/vayke/ui/settings.py:716",
-    "note": "spoken aloud by the chosen voice to test it"
-  },
-  {
-    "text": "Vayke could not play the voice. Check that a voice is installed and the speakers are on.",
-    "where": "src/vayke/ui/settings.py:721"
-  },
-  {
-    "text": "These work from anywhere in Windows.",
-    "where": "src/vayke/ui/settings.py:726",
-    "note": "Page title or the lead sentence under it."
-  },
-  {
-    "text": "Open the ask panel",
-    "where": "src/vayke/ui/settings.py:729, src/vayke/ui/settings.py:742",
-    "note": "Settings row: a title or its one-line description."
-  },
-  {
-    "text": "Always on",
-    "where": "src/vayke/ui/settings.py:735",
-    "note": "this shortcut is always on and cannot be changed"
-  },
-  {
-    "text": "Shows the panel where you talk or type.",
-    "where": "src/vayke/ui/settings.py:742",
-    "note": "Settings row: a title or its one-line description."
-  },
-  {
-    "text": "Stop everything",
-    "where": "src/vayke/ui/settings.py:743",
-    "note": "Settings row: a title or its one-line description."
-  },
-  {
-    "text": "Pressing Esc twice within a second stops Vayke, in every mode. This one cannot be changed.",
-    "where": "src/vayke/ui/settings.py:743",
-    "note": "Settings row: a title or its one-line description."
-  },
-  {
-    "text": "To change a shortcut, click it and press the new keys.",
-    "where": "src/vayke/ui/settings.py:746"
-  },
-  {
-    "text": "Hold it, say what you want, let go.",
-    "where": "src/vayke/ui/settings.py:754",
-    "note": "\"it\" is the shortcut"
-  },
-  {
-    "text": "Press it to start talking. Press it again to end.",
-    "where": "src/vayke/ui/settings.py:757",
-    "note": "\"it\" is the shortcut"
-  },
-  {
-    "text": "Both shortcuts are the same. Change one of them.",
-    "where": "src/vayke/ui/settings.py:771"
-  },
-  {
-    "text": "{keys} starts with these keys, so talking may start first.",
-    "where": "src/vayke/ui/settings.py:773",
-    "note": "{keys} is the other shortcut, e.g. Ctrl+Shift+Space Placeholders {keys} are filled in by Vayke: keep them, you may move them."
-  },
-  {
-    "text": "What Vayke may do on its own, and when it asks first.",
-    "where": "src/vayke/ui/settings.py:789",
+    "where": "src/vayke/ui/settings.py:309",
     "note": "Page title or the lead sentence under it."
   },
   {
     "text": "How Vayke acts",
-    "where": "src/vayke/ui/settings.py:790",
+    "where": "src/vayke/ui/settings.py:310, src/vayke/ui/settings.py:811",
     "note": "Heading of a group of settings."
   },
   {
-    "text": "Ask me",
-    "where": "src/vayke/ui/settings.py:796",
-    "note": "when a step needs the mouse"
-  },
-  {
-    "text": "Go ahead",
-    "where": "src/vayke/ui/settings.py:796",
-    "note": "when a step needs the mouse"
-  },
-  {
-    "text": "Never",
-    "where": "src/vayke/ui/settings.py:796",
-    "note": "when a step needs the mouse"
-  },
-  {
     "text": "When a step needs your mouse",
-    "where": "src/vayke/ui/settings.py:797"
+    "where": "src/vayke/ui/settings.py:318, src/vayke/ui/settings.py:820",
+    "note": "Settings row: a title or its one-line description."
+  },
+  {
+    "text": "Talk freely",
+    "where": "src/vayke/ui/settings.py:324"
+  },
+  {
+    "text": "How you talk",
+    "where": "src/vayke/ui/settings.py:325"
+  },
+  {
+    "text": "Headphones",
+    "where": "src/vayke/ui/settings.py:329"
+  },
+  {
+    "text": "Speakers",
+    "where": "src/vayke/ui/settings.py:330"
+  },
+  {
+    "text": "Headphones or speakers",
+    "where": "src/vayke/ui/settings.py:331"
+  },
+  {
+    "text": "Captions on screen",
+    "where": "src/vayke/ui/settings.py:333, src/vayke/ui/settings.py:339",
+    "note": "Switch label. Settings row: a title or its one-line description."
+  },
+  {
+    "text": "The Google voice Vayke talks with in a conversation.",
+    "where": "src/vayke/ui/settings.py:337",
+    "note": "Settings row: a title or its one-line description."
+  },
+  {
+    "text": "Shows what you and Vayke say, next to the orb.",
+    "where": "src/vayke/ui/settings.py:339",
+    "note": "Settings row: a title or its one-line description."
+  },
+  {
+    "text": "When a conversation ends",
+    "where": "src/vayke/ui/settings.py:343",
+    "note": "Heading of a group of settings."
+  },
+  {
+    "text": " s",
+    "where": "src/vayke/ui/settings.py:344, src/vayke/ui/settings.py:834, src/vayke/ui/settings.py:1161",
+    "note": "unit after a number of seconds; keep the leading space"
+  },
+  {
+    "text": " min",
+    "where": "src/vayke/ui/settings.py:345",
+    "note": "unit after a number of minutes; keep the leading space"
+  },
+  {
+    "text": "End after silence",
+    "where": "src/vayke/ui/settings.py:348",
+    "note": "Settings row: a title or its one-line description."
+  },
+  {
+    "text": "A conversation costs money while it is open, so it ends after this long with nobody speaking.",
+    "where": "src/vayke/ui/settings.py:348",
+    "note": "Settings row: a title or its one-line description."
+  },
+  {
+    "text": "Longest conversation",
+    "where": "src/vayke/ui/settings.py:350",
+    "note": "Settings row: a title or its one-line description."
+  },
+  {
+    "text": "It ends after this long, even while you are still talking.",
+    "where": "src/vayke/ui/settings.py:350",
+    "note": "Settings row: a title or its one-line description."
+  },
+  {
+    "text": "Press Esc twice to end a conversation and stop everything at once.",
+    "where": "src/vayke/ui/settings.py:353"
+  },
+  {
+    "text": "Vayke uses your own key to understand you, see your screen and decide what to do. One Gemini key from Google covers it all.",
+    "where": "src/vayke/ui/settings.py:392",
+    "note": "Page title or the lead sentence under it."
+  },
+  {
+    "text": "Where the server on your network listens.",
+    "where": "src/vayke/ui/settings.py:401",
+    "note": "Settings row: a title or its one-line description."
+  },
+  {
+    "text": "Vayke does not show it again.",
+    "where": "src/vayke/ui/settings.py:402"
+  },
+  {
+    "text": "Kept in Windows Credential Manager, never in a file.",
+    "where": "src/vayke/ui/settings.py:403",
+    "note": "Settings row: a title or its one-line description."
+  },
+  {
+    "text": "For experts",
+    "where": "src/vayke/ui/settings.py:412",
+    "note": "Heading of a group of settings."
+  },
+  {
+    "text": "Vayke picks all of these for you. Change them only if you know you need to.",
+    "where": "src/vayke/ui/settings.py:413"
+  },
+  {
+    "text": "The version of the service Vayke uses. Pick one from the list or type its name.",
+    "where": "src/vayke/ui/settings.py:417",
+    "note": "Settings row: a title or its one-line description."
+  },
+  {
+    "text": "Quick",
+    "where": "src/vayke/ui/settings.py:419",
+    "note": "how carefully the AI thinks"
+  },
+  {
+    "text": "Balanced",
+    "where": "src/vayke/ui/settings.py:419",
+    "note": "how carefully the AI thinks"
+  },
+  {
+    "text": "Careful",
+    "where": "src/vayke/ui/settings.py:419",
+    "note": "how carefully the AI thinks"
+  },
+  {
+    "text": "Automatic",
+    "where": "src/vayke/ui/settings.py:421, src/vayke/ui/settings.py:329",
+    "note": "Placeholder text in an empty field."
+  },
+  {
+    "text": "How carefully it thinks",
+    "where": "src/vayke/ui/settings.py:429"
+  },
+  {
+    "text": "Careful takes longer. Some services ignore this.",
+    "where": "src/vayke/ui/settings.py:429"
+  },
+  {
+    "text": "Model for quick checks",
+    "where": "src/vayke/ui/settings.py:431",
+    "note": "Settings row: a title or its one-line description."
+  },
+  {
+    "text": "A smaller, faster version for quick checks. Leave it empty and Vayke picks one.",
+    "where": "src/vayke/ui/settings.py:431",
+    "note": "Settings row: a title or its one-line description."
+  },
+  {
+    "text": "Model for conversations",
+    "where": "src/vayke/ui/settings.py:433",
+    "note": "Settings row: a title or its one-line description."
+  },
+  {
+    "text": "The version that talks with you. Leave it as it is unless you know you need another.",
+    "where": "src/vayke/ui/settings.py:433",
+    "note": "Settings row: a title or its one-line description."
+  },
+  {
+    "text": "No key needed",
+    "where": "src/vayke/ui/settings.py:485"
+  },
+  {
+    "text": "Only for holding to talk and for typed requests. In a conversation, Google hears you and Vayke talks with the voice chosen on the Conversation page.",
+    "where": "src/vayke/ui/settings.py:554",
+    "note": "Page title or the lead sentence under it."
+  },
+  {
+    "text": "Listening@@heading of the Voice page group about how Vayke hears you",
+    "where": "src/vayke/ui/settings.py:557",
+    "note": "Heading of a group of settings."
+  },
+  {
+    "text": "Speech to text",
+    "where": "src/vayke/ui/settings.py:572",
+    "note": "Settings row: a title or its one-line description."
+  },
+  {
+    "text": "What turns your voice into words.",
+    "where": "src/vayke/ui/settings.py:572",
+    "note": "Settings row: a title or its one-line description."
+  },
+  {
+    "text": "The language you speak to Vayke. Detecting takes a little longer.",
+    "where": "src/vayke/ui/settings.py:574",
+    "note": "Settings row: a title or its one-line description. the language the user speaks"
+  },
+  {
+    "text": "Speaking@@heading of the Voice page group about spoken replies",
+    "where": "src/vayke/ui/settings.py:578",
+    "note": "Heading of a group of settings."
+  },
+  {
+    "text": "Windows voices (stay on this PC)",
+    "where": "src/vayke/ui/settings.py:582"
+  },
+  {
+    "text": "OpenAI voices (need an OpenAI key)",
+    "where": "src/vayke/ui/settings.py:583"
+  },
+  {
+    "text": "Test voice",
+    "where": "src/vayke/ui/settings.py:599",
+    "note": "Button label: keep it short."
+  },
+  {
+    "text": "Speak with",
+    "where": "src/vayke/ui/settings.py:601",
+    "note": "Settings row: a title or its one-line description."
+  },
+  {
+    "text": "Hear it",
+    "where": "src/vayke/ui/settings.py:604",
+    "note": "Settings row: a title or its one-line description."
+  },
+  {
+    "text": "Says one short sentence.",
+    "where": "src/vayke/ui/settings.py:604, src/vayke/ui/settings.py:738",
+    "note": "Settings row: a title or its one-line description."
+  },
+  {
+    "text": "Speed",
+    "where": "src/vayke/ui/settings.py:606, src/vayke/ui/settings.py:603",
+    "note": "Accessible name, read aloud by screen readers. Settings row: a title or its one-line description. how fast the voice speaks"
+  },
+  {
+    "text": "{speed}×",
+    "where": "src/vayke/ui/settings.py:627",
+    "note": "speaking speed, e.g. \"1.5×\" (one and a half times normal) Placeholders {speed} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "System default",
+    "where": "src/vayke/ui/settings.py:670",
+    "note": "the Windows default voice"
+  },
+  {
+    "text": "Hello. This is how Vayke sounds.",
+    "where": "src/vayke/ui/settings.py:737",
+    "note": "spoken aloud by the chosen voice to test it"
+  },
+  {
+    "text": "Vayke could not play the voice. Check that a voice is installed and the speakers are on.",
+    "where": "src/vayke/ui/settings.py:742"
+  },
+  {
+    "text": "These work from anywhere in Windows.",
+    "where": "src/vayke/ui/settings.py:747",
+    "note": "Page title or the lead sentence under it."
+  },
+  {
+    "text": "Open the ask panel",
+    "where": "src/vayke/ui/settings.py:750, src/vayke/ui/settings.py:763",
+    "note": "Settings row: a title or its one-line description."
+  },
+  {
+    "text": "Always on",
+    "where": "src/vayke/ui/settings.py:756",
+    "note": "this shortcut is always on and cannot be changed"
+  },
+  {
+    "text": "Shows the panel where you talk or type.",
+    "where": "src/vayke/ui/settings.py:763",
+    "note": "Settings row: a title or its one-line description."
+  },
+  {
+    "text": "Stop everything",
+    "where": "src/vayke/ui/settings.py:764",
+    "note": "Settings row: a title or its one-line description."
+  },
+  {
+    "text": "Pressing Esc twice within a second stops Vayke, in every mode. This one cannot be changed.",
+    "where": "src/vayke/ui/settings.py:764",
+    "note": "Settings row: a title or its one-line description."
+  },
+  {
+    "text": "To change a shortcut, click it and press the new keys.",
+    "where": "src/vayke/ui/settings.py:767"
+  },
+  {
+    "text": "Hold it, say what you want, let go.",
+    "where": "src/vayke/ui/settings.py:775",
+    "note": "\"it\" is the shortcut"
+  },
+  {
+    "text": "Press it to start talking. Press it again to end.",
+    "where": "src/vayke/ui/settings.py:778",
+    "note": "\"it\" is the shortcut"
+  },
+  {
+    "text": "Both shortcuts are the same. Change one of them.",
+    "where": "src/vayke/ui/settings.py:792"
+  },
+  {
+    "text": "{keys} starts with these keys, so talking may start first.",
+    "where": "src/vayke/ui/settings.py:794",
+    "note": "{keys} is the other shortcut, e.g. Ctrl+Shift+Space Placeholders {keys} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "What Vayke may do on its own, and when it asks first.",
+    "where": "src/vayke/ui/settings.py:810",
+    "note": "Page title or the lead sentence under it."
   },
   {
     "text": "Vayke moves your mouse and types like a person. Moving the mouse always takes control back.",
-    "where": "src/vayke/ui/settings.py:801",
+    "where": "src/vayke/ui/settings.py:824",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Confirmations",
-    "where": "src/vayke/ui/settings.py:806",
+    "where": "src/vayke/ui/settings.py:829",
     "note": "Heading of a group of settings."
   },
   {
     "text": "Ask before risky actions",
-    "where": "src/vayke/ui/settings.py:807, src/vayke/ui/settings.py:814",
+    "where": "src/vayke/ui/settings.py:830, src/vayke/ui/settings.py:837",
     "note": "Switch label. Settings row: a title or its one-line description."
   },
   {
     "text": "Vayke will send, delete and pay without asking first.",
-    "where": "src/vayke/ui/settings.py:809",
+    "where": "src/vayke/ui/settings.py:832",
     "note": "Notice shown in a window."
   },
   {
     "text": "Turn this back on unless you are watching every step.",
-    "where": "src/vayke/ui/settings.py:810",
+    "where": "src/vayke/ui/settings.py:833",
     "note": "Notice shown in a window."
   },
   {
     "text": "Sending, deleting, paying, signing in and system changes wait for your yes.",
-    "where": "src/vayke/ui/settings.py:814",
+    "where": "src/vayke/ui/settings.py:837",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Wait for an answer",
-    "where": "src/vayke/ui/settings.py:816",
+    "where": "src/vayke/ui/settings.py:839",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "After this long with no answer, Vayke takes it as a no.",
-    "where": "src/vayke/ui/settings.py:816",
+    "where": "src/vayke/ui/settings.py:839",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Taking over",
-    "where": "src/vayke/ui/settings.py:821",
+    "where": "src/vayke/ui/settings.py:844",
     "note": "Heading of a group of settings. the user taking control of the mouse back from Vayke"
   },
   {
     "text": "Normal",
-    "where": "src/vayke/ui/settings.py:822"
+    "where": "src/vayke/ui/settings.py:845"
   },
   {
     "text": "Assistive pointer",
-    "where": "src/vayke/ui/settings.py:822"
+    "where": "src/vayke/ui/settings.py:845"
   },
   {
     "text": "Custom",
-    "where": "src/vayke/ui/settings.py:823"
+    "where": "src/vayke/ui/settings.py:846"
   },
   {
     "text": " px",
-    "where": "src/vayke/ui/settings.py:824, src/vayke/ui/settings.py:1112",
+    "where": "src/vayke/ui/settings.py:847, src/vayke/ui/settings.py:1177",
     "note": "unit after a number of pixels; keep the leading space"
   },
   {
     "text": "Pointer sensitivity",
-    "where": "src/vayke/ui/settings.py:827"
+    "where": "src/vayke/ui/settings.py:850"
   },
   {
     "text": "How far the pointer may drift before Vayke decides you took over. Assistive suits eye trackers, head pointers and unsteady hands.",
-    "where": "src/vayke/ui/settings.py:827"
+    "where": "src/vayke/ui/settings.py:850"
   },
   {
     "text": "Drift allowed",
-    "where": "src/vayke/ui/settings.py:830",
+    "where": "src/vayke/ui/settings.py:853",
     "note": "Settings row: a title or its one-line description. how far the pointer may drift, in pixels"
   },
   {
+    "text": "Turn on “{setting}” in Settings > Safety first.",
+    "where": "src/vayke/ui/settings.py:909",
+    "note": "{setting} is the name of a switch on the Safety page Placeholders {setting} are filled in by Vayke: keep them, you may move them."
+  },
+  {
     "text": "Turn on “{setting}” below first.",
-    "where": "src/vayke/ui/settings.py:873",
+    "where": "src/vayke/ui/settings.py:931",
     "note": "{setting} is the name of a switch further down the page Placeholders {setting} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "What leaves this PC, and what Vayke keeps on it.",
-    "where": "src/vayke/ui/settings.py:924",
+    "where": "src/vayke/ui/settings.py:989",
     "note": "Page title or the lead sentence under it."
   },
   {
     "text": "Keep a history of requests",
-    "where": "src/vayke/ui/settings.py:933, src/vayke/ui/settings.py:940",
+    "where": "src/vayke/ui/settings.py:998, src/vayke/ui/settings.py:1005",
     "note": "Switch label. Settings row: a title or its one-line description."
   },
   {
     "text": "Keep screenshots in history",
-    "where": "src/vayke/ui/settings.py:934, src/vayke/ui/settings.py:942",
+    "where": "src/vayke/ui/settings.py:999, src/vayke/ui/settings.py:1007",
     "note": "Switch label. Settings row: a title or its one-line description."
   },
   {
     "text": "Screenshots can show private things: messages, documents, anything on screen.",
-    "where": "src/vayke/ui/settings.py:936",
+    "where": "src/vayke/ui/settings.py:1001",
     "note": "Notice shown in a window."
   },
   {
     "text": "They stay on this PC in the data folder until you clear history.",
-    "where": "src/vayke/ui/settings.py:937",
+    "where": "src/vayke/ui/settings.py:1002",
     "note": "Notice shown in a window."
   },
   {
     "text": "What you asked and what Vayke did. Stored only on this PC.",
-    "where": "src/vayke/ui/settings.py:940",
+    "where": "src/vayke/ui/settings.py:1005",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Off unless you turn it on. Useful when something goes wrong and you want to see why.",
-    "where": "src/vayke/ui/settings.py:942",
+    "where": "src/vayke/ui/settings.py:1007",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Open the data folder",
-    "where": "src/vayke/ui/settings.py:950",
+    "where": "src/vayke/ui/settings.py:1015",
     "note": "Button label: keep it short."
   },
   {
     "text": "Clear history",
-    "where": "src/vayke/ui/settings.py:951",
+    "where": "src/vayke/ui/settings.py:1016",
     "note": "Inline question with two buttons: keep the buttons short."
   },
   {
     "text": "Delete every saved run?",
-    "where": "src/vayke/ui/settings.py:951",
+    "where": "src/vayke/ui/settings.py:1016",
     "note": "Inline question with two buttons: keep the buttons short."
   },
   {
     "text": "Right now: {sentence}",
-    "where": "src/vayke/ui/settings.py:967",
+    "where": "src/vayke/ui/settings.py:1032",
     "note": "{sentence} says where the screen and voice go Placeholders {sentence} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "You accepted this during setup.",
-    "where": "src/vayke/ui/settings.py:969"
+    "where": "src/vayke/ui/settings.py:1034"
   },
   {
     "text": "Not accepted yet. Setup asks before Vayke starts working.",
-    "where": "src/vayke/ui/settings.py:970"
+    "where": "src/vayke/ui/settings.py:1035"
   },
   {
     "text": "Nothing to clear.",
-    "where": "src/vayke/ui/settings.py:987"
+    "where": "src/vayke/ui/settings.py:1052"
   },
   {
     "text": "Deleted {n} run.",
-    "where": "src/vayke/ui/settings.py:989",
+    "where": "src/vayke/ui/settings.py:1054",
     "note": "a run is one request Vayke worked on A count: one of two forms (one / many); {n} is the number. Singular: 'Deleted {n} run.'; plural: 'Deleted {n} runs.'. Placeholders {n} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Deleted {n} runs.",
-    "where": "src/vayke/ui/settings.py:989",
+    "where": "src/vayke/ui/settings.py:1054",
     "note": "a run is one request Vayke worked on A count: one of two forms (one / many); {n} is the number. Singular: 'Deleted {n} run.'; plural: 'Deleted {n} runs.'. Placeholders {n} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Appearance",
-    "where": "src/vayke/ui/settings.py:995",
+    "where": "src/vayke/ui/settings.py:1060",
     "note": "Heading of a group of settings."
   },
   {
     "text": "System",
-    "where": "src/vayke/ui/settings.py:1001",
+    "where": "src/vayke/ui/settings.py:1066",
     "note": "System = follow the Windows theme"
   },
   {
     "text": "Light",
-    "where": "src/vayke/ui/settings.py:1001",
+    "where": "src/vayke/ui/settings.py:1066",
     "note": "System = follow the Windows theme"
   },
   {
     "text": "Dark",
-    "where": "src/vayke/ui/settings.py:1001",
+    "where": "src/vayke/ui/settings.py:1066",
     "note": "System = follow the Windows theme"
   },
   {
     "text": "See-through glass",
-    "where": "src/vayke/ui/settings.py:1002, src/vayke/ui/settings.py:1010",
+    "where": "src/vayke/ui/settings.py:1067, src/vayke/ui/settings.py:1075",
     "note": "Switch label. Settings row: a title or its one-line description."
   },
   {
     "text": "On",
-    "where": "src/vayke/ui/settings.py:1003",
+    "where": "src/vayke/ui/settings.py:1068",
     "note": "animations on or off"
   },
   {
     "text": "Off",
-    "where": "src/vayke/ui/settings.py:1003",
+    "where": "src/vayke/ui/settings.py:1068",
     "note": "animations on or off"
   },
   {
     "text": "Animation",
-    "where": "src/vayke/ui/settings.py:1004"
+    "where": "src/vayke/ui/settings.py:1069"
   },
   {
     "text": "The language of Vayke's own windows. Speech works in any language.",
-    "where": "src/vayke/ui/settings.py:1007",
+    "where": "src/vayke/ui/settings.py:1072",
     "note": "Settings row: a title or its one-line description. the language of the interface"
   },
   {
     "text": "Theme",
-    "where": "src/vayke/ui/settings.py:1009"
+    "where": "src/vayke/ui/settings.py:1074"
   },
   {
     "text": "System follows the Windows setting.",
-    "where": "src/vayke/ui/settings.py:1009"
+    "where": "src/vayke/ui/settings.py:1074"
   },
   {
     "text": "Your desktop shows softly through Vayke's windows. Turn it off on a slow PC; the glass turns frosted.",
-    "where": "src/vayke/ui/settings.py:1010",
+    "where": "src/vayke/ui/settings.py:1075",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "On your PC",
-    "where": "src/vayke/ui/settings.py:1014",
+    "where": "src/vayke/ui/settings.py:1079",
     "note": "Heading of a group of settings."
   },
   {
     "text": "Show the companion",
-    "where": "src/vayke/ui/settings.py:1015, src/vayke/ui/settings.py:1021",
+    "where": "src/vayke/ui/settings.py:1080, src/vayke/ui/settings.py:1086",
     "note": "Switch label. Settings row: a title or its one-line description."
   },
   {
     "text": "Start with Windows",
-    "where": "src/vayke/ui/settings.py:1017, src/vayke/ui/settings.py:1016",
+    "where": "src/vayke/ui/settings.py:1082, src/vayke/ui/settings.py:1081",
     "note": "Settings row: a title or its one-line description. Switch label."
   },
   {
     "text": "Vayke waits quietly in the tray after you sign in.",
-    "where": "src/vayke/ui/settings.py:1017, src/vayke/ui/settings.py:1080",
+    "where": "src/vayke/ui/settings.py:1082, src/vayke/ui/settings.py:1145",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "The orb on screen that shows where Vayke is looking and what it is doing.",
-    "where": "src/vayke/ui/settings.py:1021",
+    "where": "src/vayke/ui/settings.py:1086",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Windows did not let Vayke change this. Try again, or add it in Task Manager > Startup.",
-    "where": "src/vayke/ui/settings.py:1084",
+    "where": "src/vayke/ui/settings.py:1149",
     "note": "use the names Windows shows in your language"
   },
   {
     "text": "For experts. The defaults suit most people; change these only if you know you need to.",
-    "where": "src/vayke/ui/settings.py:1091",
+    "where": "src/vayke/ui/settings.py:1156",
     "note": "Page title or the lead sentence under it."
   },
   {
     "text": "Limits for one request",
-    "where": "src/vayke/ui/settings.py:1093",
+    "where": "src/vayke/ui/settings.py:1158",
     "note": "Heading of a group of settings."
   },
   {
     "text": " times",
-    "where": "src/vayke/ui/settings.py:1095",
+    "where": "src/vayke/ui/settings.py:1160",
     "note": "unit after a number of looks at the screen (\"15 times\"); keep the leading space"
   },
   {
     "text": " words",
-    "where": "src/vayke/ui/settings.py:1098",
+    "where": "src/vayke/ui/settings.py:1163",
     "note": "unit after a number of words; keep the leading space"
   },
   {
     "text": "Double-check before saying done",
-    "where": "src/vayke/ui/settings.py:1099, src/vayke/ui/settings.py:1108",
+    "where": "src/vayke/ui/settings.py:1164, src/vayke/ui/settings.py:1173",
     "note": "Switch label. Settings row: a title or its one-line description."
   },
   {
     "text": "Looks at the screen",
-    "where": "src/vayke/ui/settings.py:1102",
+    "where": "src/vayke/ui/settings.py:1167",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Vayke stops and tells you how far it got after looking at the screen this many times.",
-    "where": "src/vayke/ui/settings.py:1102",
+    "where": "src/vayke/ui/settings.py:1167",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Time",
-    "where": "src/vayke/ui/settings.py:1104",
+    "where": "src/vayke/ui/settings.py:1169",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "In seconds. Vayke stops after this long, finished or not.",
-    "where": "src/vayke/ui/settings.py:1104",
+    "where": "src/vayke/ui/settings.py:1169",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Longest reply",
-    "where": "src/vayke/ui/settings.py:1106",
+    "where": "src/vayke/ui/settings.py:1171",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "About how many words Vayke may write each time it decides what to do. Larger allows longer plans and costs more.",
-    "where": "src/vayke/ui/settings.py:1106",
+    "where": "src/vayke/ui/settings.py:1171",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Looks at the screen once more before reporting success.",
-    "where": "src/vayke/ui/settings.py:1108",
+    "where": "src/vayke/ui/settings.py:1173",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "What Vayke sees",
-    "where": "src/vayke/ui/settings.py:1111",
+    "where": "src/vayke/ui/settings.py:1176",
     "note": "Heading of a group of settings."
   },
   {
     "text": " / 100",
-    "where": "src/vayke/ui/settings.py:1113",
+    "where": "src/vayke/ui/settings.py:1178",
     "note": "after a score, e.g. \"70 / 100\"; keep the leading space"
   },
   {
     "text": " ms",
-    "where": "src/vayke/ui/settings.py:1114",
+    "where": "src/vayke/ui/settings.py:1179",
     "note": "unit after a number of milliseconds; keep the leading space"
   },
   {
     "text": " controls",
-    "where": "src/vayke/ui/settings.py:1115",
+    "where": "src/vayke/ui/settings.py:1180",
     "note": "unit after a number of buttons, fields and links; keep the leading space"
   },
   {
     "text": "Screenshot size",
-    "where": "src/vayke/ui/settings.py:1118",
+    "where": "src/vayke/ui/settings.py:1183",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "The longest side of each screenshot, in pixels. Smaller is faster and cheaper; larger reads small text better.",
-    "where": "src/vayke/ui/settings.py:1118",
+    "where": "src/vayke/ui/settings.py:1183",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Picture sharpness",
-    "where": "src/vayke/ui/settings.py:1120",
+    "where": "src/vayke/ui/settings.py:1185",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "A score out of 100, from 30 (smallest file) to 95 (sharpest picture).",
-    "where": "src/vayke/ui/settings.py:1120",
+    "where": "src/vayke/ui/settings.py:1185",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Wait for the screen",
-    "where": "src/vayke/ui/settings.py:1122",
+    "where": "src/vayke/ui/settings.py:1187",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "In milliseconds (1,000 ms is one second): how long Vayke waits for the screen to react after each step.",
-    "where": "src/vayke/ui/settings.py:1122",
+    "where": "src/vayke/ui/settings.py:1187",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Controls read per window",
-    "where": "src/vayke/ui/settings.py:1124",
+    "where": "src/vayke/ui/settings.py:1189",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "How many buttons, fields and links Vayke reads in each window.",
-    "where": "src/vayke/ui/settings.py:1124",
+    "where": "src/vayke/ui/settings.py:1189",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Reset this page to the defaults",
-    "where": "src/vayke/ui/settings.py:1129",
+    "where": "src/vayke/ui/settings.py:1194",
     "note": "Inline question with two buttons: keep the buttons short. the eight settings on this page"
   },
   {
     "text": "Reset all eight?",
-    "where": "src/vayke/ui/settings.py:1129",
+    "where": "src/vayke/ui/settings.py:1194",
     "note": "Inline question with two buttons: keep the buttons short. the eight settings on this page"
   },
   {
     "text": "Reset",
-    "where": "src/vayke/ui/settings.py:1130",
+    "where": "src/vayke/ui/settings.py:1195",
     "note": "Inline question with two buttons: keep the buttons short."
   },
   {
     "text": "Cancel",
-    "where": "src/vayke/ui/settings.py:1130, src/vayke/ui/widgets.py:3203",
+    "where": "src/vayke/ui/settings.py:1195, src/vayke/ui/widgets.py:3203",
     "note": "Inline question with two buttons: keep the buttons short. Button label: keep it short."
   },
   {
     "text": "Version {version}",
-    "where": "src/vayke/ui/settings.py:1173",
+    "where": "src/vayke/ui/settings.py:1238",
     "note": "Placeholders {version} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "A voice and screen agent for Windows. Say it, and it is done.",
-    "where": "src/vayke/ui/settings.py:1175"
+    "where": "src/vayke/ui/settings.py:1240"
   },
   {
     "text": "Freefall on GitHub",
-    "where": "src/vayke/ui/settings.py:1180",
+    "where": "src/vayke/ui/settings.py:1245",
     "note": "Link."
   },
   {
     "text": "Project page",
-    "where": "src/vayke/ui/settings.py:1181",
+    "where": "src/vayke/ui/settings.py:1246",
     "note": "Link."
   },
   {
     "text": "Licence",
-    "where": "src/vayke/ui/settings.py:1184",
+    "where": "src/vayke/ui/settings.py:1249",
     "note": "Settings row: a title or its one-line description. the software licence"
   },
   {
     "text": "Free and open source.",
-    "where": "src/vayke/ui/settings.py:1184",
+    "where": "src/vayke/ui/settings.py:1249",
     "note": "Settings row: a title or its one-line description. the software licence"
   },
   {
     "text": "Credit",
-    "where": "src/vayke/ui/settings.py:1185",
+    "where": "src/vayke/ui/settings.py:1250",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Built on ideas from Freefall (MIT).",
-    "where": "src/vayke/ui/settings.py:1185",
+    "where": "src/vayke/ui/settings.py:1250",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Source code",
-    "where": "src/vayke/ui/settings.py:1186",
+    "where": "src/vayke/ui/settings.py:1251",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Read it, report a problem, or help out.",
-    "where": "src/vayke/ui/settings.py:1186",
+    "where": "src/vayke/ui/settings.py:1251",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "No telemetry",
-    "where": "src/vayke/ui/settings.py:1187",
+    "where": "src/vayke/ui/settings.py:1252",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Vayke sends nothing to its makers. Your screen and voice go only to the service whose key you added.",
-    "where": "src/vayke/ui/settings.py:1187",
+    "where": "src/vayke/ui/settings.py:1252",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Show setup again",
-    "where": "src/vayke/ui/settings.py:1193",
+    "where": "src/vayke/ui/settings.py:1258",
     "note": "Button label: keep it short."
   },
   {
     "text": "Open the log folder",
-    "where": "src/vayke/ui/settings.py:1194",
+    "where": "src/vayke/ui/settings.py:1259",
     "note": "Button label: keep it short."
   },
   {

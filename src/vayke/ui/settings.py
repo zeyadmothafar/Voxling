@@ -58,7 +58,14 @@ STT_BASE: tuple[tuple[str, str], ...] = (
 )
 OPENAI_VOICES: tuple[str, ...] = ("alloy", "ash", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer")
 
+FALLBACK_CHOICES = (
+    ("session", N_("Ask once each session")),  # tr: a choice: ask the first time, then not again until Vayke closes
+    ("always", N_("Always allow")),
+    ("ask", N_("Ask every time")),
+    ("never", N_("Never")),
+)
 DRIVE_FALLBACK_HELP = {
+    "session": N_("Vayke asks the first time. After a yes it does not ask again until you close it or press Esc twice."),
     "ask": N_("Vayke asks before it uses your mouse for that step."),
     "always": N_("Vayke uses your mouse for that step without asking."),
     "never": N_("The step is skipped and Vayke tells you why."),
@@ -300,6 +307,19 @@ class SettingsWindow(W.Window):
     def _build_conversation(self) -> None:
         page = self._new_page("conversation", tr("Conversation"),
                               tr("How a conversation with Vayke works. It listens only while a conversation is on."))
+        acts = self._card(page, tr("How Vayke acts"))
+        self.conv_mode = W.Combo()
+        self.conv_mode.setMinimumWidth(240)
+        self.conv_mode.set_items([(m, W.mode_label(m)) for m in W.MODE_ORDER])
+        self.conv_mode_row = W.setting_row(tr("How Vayke works"), "", self.conv_mode)
+        self.conv_fallback = W.Combo()
+        self.conv_fallback.setMinimumWidth(240)
+        self.conv_fallback.set_items([(v, tr(t)) for v, t in FALLBACK_CHOICES])
+        self.conv_fallback_row = W.setting_row(tr("When a step needs your mouse"), "", self.conv_fallback)
+        self._rows(acts, self.conv_mode_row, self.conv_fallback_row)
+        self.conv_mode.currentIndexChanged.connect(lambda _i: self._pick_mode(self.conv_mode.data()))
+        self.conv_fallback.currentIndexChanged.connect(lambda _i: self._pick_fallback(self.conv_fallback.data()))
+
         how = self._card(page)
         self.interaction = W.Segmented([("live", tr("Talk freely")), ("push", tr("Hold to talk"))])
         self.interaction_row = self._fitted_row(tr("How you talk"), tr(INTERACTION_HELP["live"]), self.interaction, 280)
@@ -343,6 +363,7 @@ class SettingsWindow(W.Window):
 
     def _load_conversation(self) -> None:
         s = self.ctx.settings
+        self._load_conversation_acts()
         mode = s.interaction if s.interaction in ("live", "push") else "live"
         self.interaction.set_value(mode)
         self.interaction_row.description_label.setText(tr(INTERACTION_HELP[mode]))
@@ -793,8 +814,10 @@ class SettingsWindow(W.Window):
         self.mode.set_items([(m, W.mode_label(m)) for m in W.MODE_ORDER])
         self.mode_row = W.setting_row(tr("How Vayke works"), "", self.mode)
         self.drive_allowed = W.Toggle(name=tr(DRIVE_ALLOWED_NAME))
-        self.drive_fallback = W.Segmented([("ask", tr("Ask me")), ("always", tr("Go ahead")), ("never", tr("Never"))])  # tr: when a step needs the mouse
-        self.fallback_row = self._fitted_row(tr("When a step needs your mouse"), "", self.drive_fallback, 280)
+        self.drive_fallback = W.Combo()
+        self.drive_fallback.setMinimumWidth(240)
+        self.drive_fallback.set_items([(v, tr(t)) for v, t in FALLBACK_CHOICES])
+        self.fallback_row = W.setting_row(tr("When a step needs your mouse"), "", self.drive_fallback)
         self._rows(
             act,
             self.mode_row,
@@ -833,7 +856,7 @@ class SettingsWindow(W.Window):
 
         self.mode.currentIndexChanged.connect(lambda _i: self._on_mode())
         self.drive_allowed.toggled.connect(self._on_drive_allowed)
-        self.drive_fallback.changed.connect(self._on_fallback)
+        self.drive_fallback.currentIndexChanged.connect(lambda _i: self._on_fallback(self.drive_fallback.data()))
         self.confirmations.toggled.connect(self._on_confirmations)
         self.confirm_timeout.valueChanged.connect(lambda v: self._set("confirm_timeout_s", int(v)))
         self.pointer_preset.changed.connect(self._on_pointer_preset)
@@ -849,8 +872,10 @@ class SettingsWindow(W.Window):
         self.mode_row.description_label.setVisible(True)
         W.set_tone(self.mode_row.description_label, "muted")
         self.drive_allowed.set_checked(s.drive_allowed)
-        if s.drive_fallback in self.drive_fallback.values():
-            self.drive_fallback.set_value(s.drive_fallback)
+        self.drive_fallback.blockSignals(True)
+        self.drive_fallback.setCurrentIndex(max(0, self.drive_fallback.findData(s.drive_fallback)))
+        self.drive_fallback.blockSignals(False)
+        self.drive_fallback.update()
         self.fallback_row.description_label.setText(tr(DRIVE_FALLBACK_HELP.get(s.drive_fallback, "")))
         self.fallback_row.description_label.setVisible(True)
         self.confirmations.set_checked(s.confirmations)
@@ -859,6 +884,39 @@ class SettingsWindow(W.Window):
         self.pointer_px.set_value(s.pointer_tolerance_px)
         preset = {POINTER_NORMAL: "normal", POINTER_ASSISTIVE: "assistive"}.get(s.pointer_tolerance_px, "custom")
         self.pointer_preset.set_value(preset)
+
+    def _load_conversation_acts(self) -> None:
+        """The Conversation page's copy of the mode and the mouse choice follows the settings."""
+        s = self.ctx.settings
+        for combo, value in ((self.conv_mode, s.mode), (self.conv_fallback, s.drive_fallback)):
+            combo.blockSignals(True)
+            combo.setCurrentIndex(max(0, combo.findData(value)))
+            combo.blockSignals(False)
+            combo.update()
+        self.conv_mode_row.description_label.setText(W.mode_description(s.mode))
+        self.conv_mode_row.description_label.setVisible(True)
+        W.set_tone(self.conv_mode_row.description_label, "muted")
+        self.conv_fallback_row.description_label.setText(tr(DRIVE_FALLBACK_HELP.get(s.drive_fallback, "")))
+        self.conv_fallback_row.description_label.setVisible(True)
+
+    def _pick_mode(self, mode: str) -> None:
+        """A mode picked on the Conversation page: the Safety page's list does the rest."""
+        if self._loading or not mode:
+            return
+        if mode == "drive" and not self.ctx.settings.drive_allowed:
+            self._load_conversation_acts()
+            self.conv_mode_row.description_label.setText(
+                tr("Turn on “{setting}” in Settings > Safety first.", setting=tr(DRIVE_ALLOWED_NAME)))  # tr: {setting} is the name of a switch on the Safety page
+            W.set_tone(self.conv_mode_row.description_label, "warn")
+            return
+        self.mode.setCurrentIndex(max(0, self.mode.findData(mode)))  # runs _on_mode
+        self._load_conversation_acts()
+
+    def _pick_fallback(self, value: str) -> None:
+        if self._loading or not value:
+            return
+        self.drive_fallback.setCurrentIndex(max(0, self.drive_fallback.findData(value)))  # runs _on_fallback
+        self._load_conversation_acts()
 
     def _on_mode(self) -> None:
         if self._loading:
@@ -879,6 +937,7 @@ class SettingsWindow(W.Window):
             W.set_tone(self.mode_row.description_label, "muted")
             self.bridge.settingsSaved.emit()
             self.bridge.modeSelected.emit(mode)
+            self._load_conversation_acts()
 
     def _on_drive_allowed(self, on: bool) -> None:
         if self._loading:
@@ -896,8 +955,14 @@ class SettingsWindow(W.Window):
         self._loading = False
 
     def _on_fallback(self, value: str) -> None:
+        if self._loading or not value:
+            return
         self.fallback_row.description_label.setText(tr(DRIVE_FALLBACK_HELP.get(value, "")))
+        if value == "always" and not self.ctx.settings.drive_allowed:
+            self.ctx.settings.drive_allowed = True  # "always allow" is the user's consent to the mouse
+            self.drive_allowed.set_checked(True)
         self._set("drive_fallback", value)
+        self._load_conversation_acts()
 
     def _on_confirmations(self, on: bool) -> None:
         self.confirm_warning.setVisible(not on)

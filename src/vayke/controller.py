@@ -508,6 +508,9 @@ class Controller(QObject):
         """Stop everything now. Runs on the brain loop."""
         was_busy = self.busy()
         self._stop_gen += 1  # nothing that was in flight may start anything from here on
+        from .brain.executor import forget_session_approvals
+
+        forget_session_approvals()  # "stop everything" also takes back "you may use my mouse"
         for pending in (self._live_start, self._transcribing):
             if pending is not None and not pending.done():
                 pending.cancel()  # a conversation still connecting, speech still being transcribed
@@ -946,6 +949,11 @@ class Controller(QObject):
     @Slot()
     def on_settings_saved(self) -> None:
         s = self.settings
+        if s.drive_fallback != getattr(self, "_drive_fallback_seen", s.drive_fallback) or not s.drive_allowed:
+            from .brain.executor import forget_session_approvals
+
+            forget_session_approvals()  # a changed answer to "may Vayke use the mouse?" starts over
+        self._drive_fallback_seen = s.drive_fallback
         try:
             save_settings(s)
         except OSError as exc:

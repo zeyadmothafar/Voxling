@@ -956,7 +956,7 @@ def test_settings_edits_apply_at_once(app, ctx, keep, home):
     changed(win.confirmations.click, "confirmations", True)
     assert win.confirm_warning.isHidden()
     changed(lambda: win.confirm_timeout.plus.click(), "confirm_timeout_s", 35)
-    changed(lambda: win.drive_fallback.set_value("never", emit=True), "drive_fallback", "never")
+    changed(lambda: win.drive_fallback.setCurrentIndex(win.drive_fallback.findData("never")), "drive_fallback", "never")
     assert "skipped" in win.fallback_row.description_label.text()
     changed(lambda: win.pointer_preset.set_value("assistive", emit=True), "pointer_tolerance_px", POINTER_ASSISTIVE)
     assert win.pointer_px.value() == POINTER_ASSISTIVE
@@ -1071,6 +1071,7 @@ def test_every_setting_is_reachable_from_the_window():
 
     source = inspect.getsource(settings_module)
     reached_elsewhere = {"onboarded", "disclosure_accepted"}  # the welcome guide, reopened from About
+    reached_elsewhere |= {"settings_version"}  # bookkeeping, not a choice
     for f in fields(Settings):
         if f.name in reached_elsewhere:
             continue
@@ -1860,7 +1861,7 @@ def test_setup_asks_consent_to_listen_and_act(app, keep):
     # Not now goes on and changes nothing
     ob.decline.click()
     assert ob.step_name() == "voice"
-    assert ctx.settings.drive_allowed is False and ctx.settings.drive_fallback == "ask"
+    assert ctx.settings.drive_allowed is False and ctx.settings.drive_fallback == "session"
     assert ob.decline.isHidden()
     ob.back.click()
     saved = Spy(ctx.bridge.settingsSaved)

@@ -57,8 +57,9 @@ class Settings:
     mode: str = "background"  # dry-run | background | drive | guide
     drive_allowed: bool = False  # the user opted into Drive mode (real mouse and keyboard)
     # What to do when a Background step needs the real pointer or keyboard:
-    # "ask" (confirm each time), "always" (switch silently), "never" (fail the step).
-    drive_fallback: str = "ask"
+    # "session" (ask once; a yes lasts until Vayke closes or Esc twice), "ask" (every time),
+    # "always" (go ahead), "never" (fail the step).
+    drive_fallback: str = "session"
     confirmations: bool = True  # ask before send / delete / pay / credentials
     confirm_timeout_s: int = 30  # an unanswered confirmation is denied after this
     pointer_tolerance_px: int = 6  # pointer drift below this is not "the user took over"
@@ -102,6 +103,7 @@ class Settings:
 
     # look
     theme: str = "system"  # system | light | dark
+    settings_version: int = 0  # set on save; see SETTINGS_VERSION
     ui_language: str = "system"  # the language of Vayke's own screens: system | en | ar | es | fr | nl
     glass: bool = True  # see-through glass surfaces (off = frosted, for slow PCs)
     motion: str = "system"  # system | on | off: animation, following Windows by default
@@ -126,6 +128,7 @@ def settings_path() -> Path:
     return config_dir() / "settings.json"
 
 
+SETTINGS_VERSION = 2  # 2: drive_fallback gained "session", the new default
 LEGACY_APP_NAMES: tuple[str, ...] = ("Amrak",)  # what the app was called before
 
 
@@ -174,11 +177,15 @@ def load_settings(path: Path | None = None) -> Settings:
             ok = isinstance(value, str)
         if ok:
             setattr(s, f.name, value)
+    if s.settings_version < 2 and s.drive_fallback == "ask":
+        s.drive_fallback = "session"  # "ask" was only the old default; asking once per session replaced it
+    s.settings_version = SETTINGS_VERSION
     return s
 
 
 def save_settings(s: Settings, path: Path | None = None) -> None:
     p = path or settings_path()
+    s.settings_version = SETTINGS_VERSION
     with _lock:
         tmp = p.with_suffix(".tmp")
         tmp.write_text(json.dumps(asdict(s), indent=2, ensure_ascii=False), encoding="utf-8")

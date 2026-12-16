@@ -125,6 +125,20 @@ NOT_IN_FRONT = N_("Vayke could not bring that window to the front, so it did not
                    "Click the window once, then ask again.")  # tr: why a step did not work, shown under the step
 FRONT_CHANGED = N_("Another window came to the front, so Vayke stopped before clicking or typing in the wrong "
                    "place.")  # tr: why a step did not work, shown under the step
+class _Session:
+    """Approvals that last until Vayke closes (shared by the typed path and conversations)."""
+
+    mouse_ok = False  # the user allowed the mouse and keyboard once, with drive_fallback "session"
+
+
+SESSION = _Session()
+
+
+def forget_session_approvals() -> None:
+    """Esc twice (or a change of the setting): the next step that needs the mouse asks again."""
+    SESSION.mouse_ok = False
+
+
 GUIDE_REFUSAL = ("The mode is Show me how, where Vayke never acts. Use point, circle, arrow or highlight to "
                  "show the user, and tell them they can switch to In the background if they want it done for them.")  # for the model
 NO_KILL_SWITCH = N_("The stop shortcut (Esc twice) is not working, so Vayke will not use your mouse or keyboard. "
@@ -313,7 +327,8 @@ class Executor:
     ) -> ActionResult | bool:
         """A Background step needs the real pointer or keyboard. True = go ahead.
 
-        A yes covers this one step only; only the standing "always" setting covers every step.
+        With "ask" a yes covers this one step; with "session" (the default) it covers every
+        step until Vayke closes or the user presses Esc twice; "always" never asks.
         """
         if self.monitor is None or not self.monitor.healthy():
             return _fail("no_kill_switch", NO_KILL_SWITCH)  # do not ask for what cannot safely happen
@@ -326,17 +341,23 @@ class Executor:
             return _fail("needs_drive", join(why, never) if why else never)
         if policy == "always" and self.settings.drive_allowed:
             return True
+        if policy == "session" and SESSION.mouse_ok:
+            return True
         approved = await self.events.confirm(
             {
                 "kind": "drive",
                 "title": label,
-                "detail": N_("This step needs your real mouse and keyboard for a moment."),
+                "detail": N_("This step needs your real mouse and keyboard. If you allow it, Vayke will not ask "
+                             "again until you close it.") if policy == "session"
+                else N_("This step needs your real mouse and keyboard for a moment."),
                 "x": point[0] if point else None,
                 "y": point[1] if point else None,
             }
         )
         if not approved:
             return _fail("cancelled", N_("You did not allow Vayke to use the mouse and keyboard."))
+        if policy == "session":
+            SESSION.mouse_ok = True
         return True
 
     # ------------------------------------------------------------------ dry run

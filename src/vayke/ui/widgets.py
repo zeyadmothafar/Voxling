@@ -1152,8 +1152,20 @@ _app_icon: QIcon | None = None
 
 
 def app_icon() -> QIcon:
+    """Vayke's mark (the orange V from the logo) for windows and the taskbar.
+    Falls back to the drawn tile if the picture is missing."""
     global _app_icon
     if _app_icon is None:
+        mark = Path(__file__).with_name("assets") / "vayke-mark.png"
+        if mark.is_file():
+            source = QPixmap(str(mark))
+            if not source.isNull():
+                icon = QIcon()
+                for size in (16, 20, 24, 32, 40, 48, 64, 128, 256):
+                    icon.addPixmap(source.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio,
+                                                 Qt.TransformationMode.SmoothTransformation))
+                _app_icon = icon
+                return _app_icon
         icon = QIcon()
         for size in (16, 20, 24, 32, 40, 48, 64, 128, 256):
             pm = QPixmap(size, size)
