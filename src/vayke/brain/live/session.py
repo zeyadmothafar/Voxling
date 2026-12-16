@@ -9,11 +9,16 @@
     ticker (20 Hz) ─> voice levels, live state, change-gated frames, usage, the cost guard
 
 Everything here runs on the brain's asyncio loop except the microphone
-callbacks, which only hand their chunk to the loop and return.
+callbacks, which only hand their chunk to the loop and return, and opening
+and closing the audio devices, which runs on a thread of its own (a device
+that hangs must not take the loop with it).
 
 The cost guard: a conversation costs money while it is open, so it ends by
 itself after ``settings.live_silence_end_s`` of quiet (nobody spoke, no tool
 ran, no job ran) and after ``settings.live_max_minutes`` in any case.
+
+Ending never hangs: every step of ``stop`` has a time limit, and whatever is
+still stuck after it is left behind.
 """
 from __future__ import annotations
 
@@ -30,6 +35,7 @@ from typing import Any, Awaitable, Callable
 from ...core.config import Settings
 from ...core.text import N_, fmt, fmt_n
 from ...core.types import Frame, Provider, ProviderError, frame_diff
+from ..stall import run_blocking, within
 from .base import LiveBackend, LiveEvent, LiveUsage, Microphone, Speaker
 from .prompt import system_instruction
 from .tools import LiveTools, tool_specs
@@ -44,6 +50,13 @@ SILENCE_WARN_S = 20  # silence_left_s is reported during this final stretch
 AUDIO_QUEUE = 64  # about 2.5 s of 40 ms chunks; the oldest is dropped beyond that
 WATCH_S = 0.4  # how often the window in front is checked for the screen summary
 START_SUMMARY_WAIT_S = 0.4  # how long start() waits after connecting for the first summary
+# Time limits. Opening or closing an audio device, a frame or a screen check that takes longer is
+# left behind on its thread; the conversation goes on (or ends) without it.
+AUDIO_OPEN_S = 10.0
+AUDIO_CLOSE_S = 2.0
+FRAME_LIMIT_S = 6.0
+WATCH_LIMIT_S = 12.0
+STOP_STEP_S = 2.0  # each step of stop(): the tools, the running tasks, releasing keys, closing the connection
 
 
 @dataclass
@@ -87,6 +100,15 @@ def _rms(pcm: bytes) -> float:
         return 0.0
     mean = sum(s * s for s in samples) / len(samples)
     return min(1.0, math.sqrt(mean) / 32768 * 4)
+
+
+def _quiet_task(task: asyncio.Future) -> None:
+    """Fetch the outcome of a task nobody waits for any more, so asyncio does not warn about it."""
+    if not task.cancelled():
+        try:
+            task.exception()
+        except BaseException:  # noqa: BLE001
+            pass
 
 
 def _span(seconds: float) -> str:
@@ -183,7 +205,8 @@ class LiveSession:
             if not isinstance(exc, Exception):
                 raise  # cancelled while connecting: as before, the caller cleans up
             if summary is not None:
-                await asyncio.gather(summary, return_exceptions=True)
+                await asyncio.wait({summary}, timeout=STOP_STEP_S)  # cancelled: it unwinds at once, or is left
+                summary.add_done_callback(_quiet_task)
             self._starting = False
             if isinstance(exc, ProviderError):
                 self._set_state("error", str(exc))
@@ -197,17 +220,14 @@ class LiveSession:
         await self._first_summary(summary)
         self._audio_q = asyncio.Queue(maxsize=AUDIO_QUEUE)
         try:
-            d.speaker.start()
-            d.mic.start(self._on_mic_chunk, self._on_mic_level)
+            await self._open_audio()
         except Exception as exc:
-            log.warning("live audio failed to start: %s", type(exc).__name__)
-            for fn in (d.mic.stop, d.speaker.stop):
-                try:
-                    fn()
-                except Exception:
-                    pass
+            if isinstance(exc, TimeoutError):
+                log.warning("live audio did not open within %.0f s", AUDIO_OPEN_S)
+            else:
+                log.warning("live audio failed to start: %s", type(exc).__name__)
             try:
-                await d.backend.close()
+                await within(d.backend.close(), STOP_STEP_S)
             except Exception:
                 pass
             self._starting = False
@@ -232,6 +252,46 @@ class LiveSession:
             self._pumps.append(asyncio.ensure_future(self._ticker()))
         self._update_state()
 
+    async def _open_audio(self) -> None:
+        """Open the speaker and the microphone on a thread of their own, waiting at most
+        ``AUDIO_OPEN_S``: a device that hangs while opening must not hang the brain loop. When the
+        wait is given up (too slow, or the start was cancelled), whatever still opens afterwards is
+        closed again at once, so no device stays open behind a conversation that never began."""
+        d = self.d
+        gate = threading.Lock()
+        state = {"gave_up": False, "open": False}
+
+        def open_both() -> None:
+            try:
+                d.speaker.start()
+                d.mic.start(self._on_mic_chunk, self._on_mic_level)
+            except BaseException:
+                self._close_audio()
+                raise
+            with gate:
+                gave_up = state["gave_up"]
+                state["open"] = not gave_up
+            if gave_up:
+                self._close_audio()
+
+        try:
+            await run_blocking(open_both, limit_s=AUDIO_OPEN_S, name="audio-open")
+        except BaseException:
+            with gate:
+                state["gave_up"] = True
+                opened = state["open"]
+            if opened:  # it opened just as the wait ended
+                threading.Thread(target=self._close_audio, name="vayke-audio-close", daemon=True).start()
+            raise
+
+    def _close_audio(self) -> None:
+        """Stop the microphone and the speaker (blocking; any thread)."""
+        for fn in (self.d.mic.stop, self.d.speaker.stop):
+            try:
+                fn()
+            except Exception:
+                log.warning("stopping audio failed", exc_info=True)
+
     async def _first_summary(self, summary: asyncio.Future | None) -> None:
         """Send the screen summary read while connecting, as quiet context (no turn starts)."""
         if summary is None:
@@ -239,7 +299,8 @@ class LiveSession:
         done, _ = await asyncio.wait({summary}, timeout=START_SUMMARY_WAIT_S)
         if not done:
             summary.cancel()  # too slow to hold up the start: the ticker sends one when it is ready
-            await asyncio.gather(summary, return_exceptions=True)
+            await asyncio.wait({summary}, timeout=STOP_STEP_S)  # it unwinds at once, or is left behind
+            summary.add_done_callback(_quiet_task)
             self.tools.forget_told()
             return
         try:
@@ -248,14 +309,17 @@ class LiveSession:
             text = None
         if text:
             try:
-                await self.d.backend.send_context(text)
+                await within(self.d.backend.send_context(text), STOP_STEP_S)
                 log.info("screen summary sent at the start")
             except Exception:
                 log.warning("sending the screen summary failed", exc_info=True)
                 self.tools.forget_told()
 
     async def stop(self, reason: str = "") -> None:
-        """End the conversation. Idempotent; safe to call from a tool or an event."""
+        """End the conversation. Idempotent; safe to call from a tool or an event.
+
+        Finishes within a few seconds whatever is stuck: each step has a time limit
+        (``AUDIO_CLOSE_S``, ``STOP_STEP_S``), and what does not finish in time is left behind."""
         if not self._running or self._stopping:
             return
         d = self.d
@@ -264,12 +328,11 @@ class LiveSession:
         self._running = False
         try:
             self.halted = True
-            for fn in (d.mic.stop, d.speaker.stop):
-                try:
-                    fn()
-                except Exception:
-                    log.warning("stopping audio failed", exc_info=True)
-            await self.tools.shutdown()
+            try:
+                await run_blocking(self._close_audio, limit_s=AUDIO_CLOSE_S, name="audio-close")
+            except TimeoutError:
+                log.warning("the audio devices did not close within %.0f s; left behind", AUDIO_CLOSE_S)
+            await self._stop_step(self.tools.shutdown(), "the tools")
             me = asyncio.current_task()
             pending = [t for t in [*self._tool_tasks.values(), *self._pumps, self._frame_task, self._watch_task,
                                    *self._tasks]
@@ -277,23 +340,46 @@ class LiveSession:
             for t in pending:
                 t.cancel()
             if pending:
-                await asyncio.gather(*pending, return_exceptions=True)
+                _, late = await asyncio.wait(pending, timeout=STOP_STEP_S)
+                if late:
+                    log.warning("%d live tasks did not end within %.0f s; left behind", len(late), STOP_STEP_S)
+                for t in pending:
+                    t.add_done_callback(_quiet_task)
             self._tool_tasks.clear()
             if self.tools.posted_input() and d.input_backend is not None:
                 try:
-                    await asyncio.to_thread(d.input_backend.release_all)
+                    await run_blocking(d.input_backend.release_all, limit_s=STOP_STEP_S, name="release-all")
+                except TimeoutError:
+                    log.warning("releasing held keys did not finish within %.0f s", STOP_STEP_S)
                 except Exception:
                     log.warning("release_all failed", exc_info=True)
-            try:
-                await d.backend.close()
-            except Exception:
-                log.warning("closing the live backend failed", exc_info=True)
+            await self._stop_step(d.backend.close(), "closing the live backend")
             self._finish_in()
             self._finish_out()
             self._report_usage(self.clock(), None)
-            self._set_state("off")
         finally:
+            self._release_pointer()
+            self._set_state("off")
             self._stopping = False
+
+    async def _stop_step(self, aw: Awaitable[Any], what: str) -> None:
+        try:
+            await within(aw, STOP_STEP_S)
+        except TimeoutError:
+            log.warning("%s did not finish within %.0f s while ending; left behind", what, STOP_STEP_S)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.warning("%s failed while ending", what, exc_info=True)
+
+    def _release_pointer(self) -> None:
+        """The orb leaves the spot it was pinned to by an action and goes back to rest."""
+        release = getattr(self.d.events, "release", None)
+        if release is not None:
+            try:
+                release()
+            except Exception:
+                log.warning("releasing the pointer failed", exc_info=True)
 
     def send_text(self, text: str) -> None:
         """The user typed something while live. Callable from any thread."""
@@ -783,13 +869,25 @@ class LiveSession:
 
     async def _watch_screen(self, changed: bool) -> None:
         try:
-            await self.tools.watch_screen(changed)
+            await within(self.tools.watch_screen(changed), WATCH_LIMIT_S)
         except asyncio.CancelledError:
             raise
+        except TimeoutError:
+            # Left behind so the next beat can check again; a tool call never waits for it either.
+            log.warning("checking the screen for a summary took over %.0f s; skipped", WATCH_LIMIT_S)
         except Exception:
             log.warning("checking the screen for a summary failed", exc_info=True)
 
     async def _send_frame(self) -> None:
+        """``_send_frame_now`` within ``FRAME_LIMIT_S``: a capture that hangs skips the frame, not the next."""
+        try:
+            await within(self._send_frame_now(), FRAME_LIMIT_S)
+        except asyncio.CancelledError:
+            raise
+        except TimeoutError:
+            log.warning("capturing a live frame took over %.0f s; skipped", FRAME_LIMIT_S)
+
+    async def _send_frame_now(self) -> None:
         """Capture the display of the foreground window and send it if it changed."""
         d = self.d
         if not self._running:

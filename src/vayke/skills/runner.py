@@ -342,6 +342,11 @@ class SkillRunner:
         except Exception:
             return name
 
+    def time_limit(self, name: str) -> float | None:
+        """How long a call of this skill may run (seconds), or None for an unknown skill."""
+        skill = self.registry.get(name)
+        return self._timeout(skill) if skill is not None else None
+
     def _timeout(self, skill: Skill) -> float:
         own = getattr(skill, "timeout_s", None)
         if isinstance(own, (int, float)) and not isinstance(own, bool) and own > 0:

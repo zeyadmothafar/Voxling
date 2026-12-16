@@ -262,13 +262,16 @@ def main(argv: list[str] | None = None) -> int:
                 w.hide()
             except Exception:
                 pass
-        app.quit()
+        # exit(), not quit(): every window is already hidden, and Qt 6's quit() first asks each
+        # window to close, which since the mute button and orb hit-spots were added can hang
+        # forever. exit() ends the event loop directly; aboutToQuit still runs shutdown().
+        app.exit(0)
 
     bridge.quitRequested.connect(quit_now)
     app.aboutToQuit.connect(shutdown)
 
     # Let Ctrl+C in a console stop the app: Python only sees signals while it runs bytecode.
-    signal.signal(signal.SIGINT, lambda *_: app.quit())
+    signal.signal(signal.SIGINT, lambda *_: quit_now())
     heartbeat = QTimer()
     heartbeat.timeout.connect(lambda: None)
     heartbeat.start(250)
@@ -284,7 +287,7 @@ def main(argv: list[str] | None = None) -> int:
             if busy:
                 seen_busy["v"] = True
             elif seen_busy["v"]:
-                QTimer.singleShot(3500, app.quit)
+                QTimer.singleShot(3500, quit_now)
 
         bridge.busyChanged.connect(on_busy)
 

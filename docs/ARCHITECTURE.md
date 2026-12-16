@@ -103,6 +103,14 @@ Rules that keep it safe and cheap:
   Vayke's own voice from reaching the microphone stream when the user is on
   speakers.
 - Esc twice ends the conversation and anything it was doing.
+- Nothing stuck in Windows hangs a conversation (`brain/stall.py`). Each tool
+  call has a time limit (`tools.TIME_LIMITS`: act 25 s plus its waits and
+  skills, skill at least the skill's own limit, look 10 s, find and check
+  20 s); past it the model gets "That step got stuck" and the tools' lock is
+  free again. Audio devices open and close on a thread of their own, every
+  step of ending has a limit, and the conversation shortcut leaves a
+  conversation that does not finish starting or ending within 5 s behind.
+  What is stuck stays on its thread; nothing on the brain loop waits for it.
 
 ## Speed
 
@@ -155,6 +163,7 @@ model for that call, so a misconfigured decision model never breaks a task.
 | UIA | a COM apartment for UI Automation | win/uia.py |
 | Audio | PortAudio callbacks, speech playback | voice/ |
 | Glass | one worker per glass window: grabs the screen under it and renders the backdrop | ui/glass.py |
+| Watchdog | pings the brain loop every 2 s; after 8 s without an answer logs every thread's stack (code locations only), once per stall | brain/stall.py |
 
 Rules:
 
