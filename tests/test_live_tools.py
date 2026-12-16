@@ -191,12 +191,12 @@ def test_guide_mode_refuses_acting_but_draws():
     async def main():
         h = await started(mode="guide")
         out = await call_tool(h, "act", call_id="a", lines=['click @"Search"'])
-        assert out["ok"] is False and "Guide mode" in out["results"][0]
+        assert out["ok"] is False and "Show me how" in out["results"][0]
         assert h.els.acts == [] and h.inp.events == [] and h.ev.confirms == []
         out = await call_tool(h, "draw", call_id="d", lines=['point @"Search button"', 'highlight @"Name field"'])
         assert out["ok"] is True
         assert h.ev.targets and h.ev.inks[-1][0] == "highlight"
-        assert "Mode: Guide" in h.backend.system
+        assert "Mode: Show me how" in h.backend.system
         await h.session.stop()
 
     run(main())
@@ -598,3 +598,81 @@ def test_observation_dataclass_defaults():
     obs = Observation(frame=None, table=None, window=None)
     assert obs.t == 0.0
     assert ActionResult(ok=True).ok
+
+
+# --------------------------------------------------------------------------- switching mode by voice
+
+
+def test_mode_switch_needs_the_user_to_have_asked():
+    async def main():
+        h = make(mode="guide")
+        await h.session.start()
+        try:
+            out = await call_tool(h, "mode", "m1", to="background")
+            assert out["ok"] is False and "Ask them first" in out["error"]
+            assert h.s.mode == "guide"
+            await say_line(h, "please do it yourself, switch to background mode")
+            out = await call_tool(h, "mode", "m2", to="background")
+            assert out == {"ok": True, "mode": "In the background"} and h.s.mode == "background"
+            # one request, one switch: a second call needs a new request
+            out = await call_tool(h, "mode", "m3", to="practice")
+            assert out["ok"] is False and h.s.mode == "background"
+        finally:
+            await h.session.stop()
+
+    run(main())
+
+
+def test_mode_switch_understands_arabic_and_refuses_lines_about_something_else():
+    async def main():
+        h = make(mode="guide")
+        await h.session.start()
+        try:
+            await say_line(h, "open notepad for me")
+            out = await call_tool(h, "mode", "m1", to="background")
+            assert out["ok"] is False and h.s.mode == "guide"
+            await say_line(h, "حوّل إلى وضع الخلفية")
+            out = await call_tool(h, "mode", "m2", to="background")
+            assert out["ok"] is True and h.s.mode == "background"
+        finally:
+            await h.session.stop()
+
+    run(main())
+
+
+def test_mode_switch_never_turns_on_the_mouse_without_permission():
+    async def main():
+        h = make(mode="background", drive_allowed=False)
+        await h.session.start()
+        try:
+            await say_line(h, "use my mouse mode")
+            out = await call_tool(h, "mode", "m1", to="mouse")
+            assert out["ok"] is False and "Settings > Safety" in out["error"] and h.s.mode == "background"
+            h.s.drive_allowed = True
+            await say_line(h, "use my mouse mode")
+            out = await call_tool(h, "mode", "m2", to="mouse")
+            assert out["ok"] is True and h.s.mode == "drive"
+        finally:
+            await h.session.stop()
+
+    run(main())
+
+
+def test_a_refusal_in_show_me_how_names_the_mode_and_offers_to_switch():
+    async def main():
+        h = make(mode="guide")
+        await h.session.start()
+        try:
+            out = await call_tool(h, "act", "a1", lines=['click @"Search button"'])
+            text = " ".join(out["results"])
+            assert out["ok"] is False and "Show me how" in text and "In the background" in text
+            assert "Guide mode" not in text
+            assert "Show me how" in system_instruction("guide") and "Never call them" in system_instruction("guide")
+        finally:
+            await h.session.stop()
+
+    run(main())
+
+
+def test_the_mode_tool_is_offered_to_the_model():
+    assert "mode" in [t.name for t in TOOL_SPECS]

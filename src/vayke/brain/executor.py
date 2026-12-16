@@ -125,7 +125,8 @@ NOT_IN_FRONT = N_("Vayke could not bring that window to the front, so it did not
                    "Click the window once, then ask again.")  # tr: why a step did not work, shown under the step
 FRONT_CHANGED = N_("Another window came to the front, so Vayke stopped before clicking or typing in the wrong "
                    "place.")  # tr: why a step did not work, shown under the step
-GUIDE_REFUSAL = "Guide mode never acts. Use point, circle, arrow or highlight to show the user."  # for the model
+GUIDE_REFUSAL = ("The mode is Show me how, where Vayke never acts. Use point, circle, arrow or highlight to "
+                 "show the user, and tell them they can switch to In the background if they want it done for them.")  # for the model
 NO_KILL_SWITCH = N_("The stop shortcut (Esc twice) is not working, so Vayke will not use your mouse or keyboard. "
                     "Restart Vayke, or let it work in the background.")  # tr: why a step did not work, shown under the step
 
