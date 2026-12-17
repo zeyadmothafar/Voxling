@@ -94,7 +94,7 @@ def _refresh_pausing_speakers(refresh: Callable[[], bool] | None = None) -> bool
     finally:
         for sp in paused:
             try:
-                sp.start()
+                sp._resume()  # not one that was stopped meanwhile: stop wins
             except Exception:
                 log.warning("could not reopen the speaker after a device change", exc_info=True)
 
@@ -521,12 +521,14 @@ class SpeakerStream:
         self._latency = 0.05
         self._dropped_warned = False
         self._clock: Callable[[], float] = time.monotonic
+        self._paused = False  # closed for a device re-scan, to open again after it (unless stopped meanwhile)
 
     # ---- Speaker protocol
 
     def start(self) -> None:
         """Open the default output (or ``device``). Raises ``SpeakerError`` with a sentence for the user."""
         with self._api:
+            self._paused = False
             if self._stream is not None:
                 return
             sd = self._sd_injected if self._sd_injected is not None else _speaker_sd()
@@ -551,6 +553,7 @@ class SpeakerStream:
     def stop(self) -> None:
         """Stop playback, drop the queue and release the device. Idempotent; never raises."""
         with self._api:
+            self._paused = False  # a re-scan in progress must not open it again
             stream, self._stream = self._stream, None
             self.flush(fade=False)
             self._sound_until = 0.0
@@ -568,7 +571,16 @@ class SpeakerStream:
             if stream is None:
                 return False
             close_stream(stream)
+            self._paused = True
             return True
+
+    def _resume(self) -> None:
+        """Open again after ``_pause``, unless ``stop`` (or ``start``) came in between."""
+        with self._api:
+            if not self._paused:
+                return
+            self._paused = False
+            self.start()
 
     def play(self, pcm: bytes) -> None:
         """Queue mono PCM16 at ``rate``. Returns at once."""

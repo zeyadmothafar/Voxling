@@ -7,7 +7,9 @@ Set VAYKE_HOME to redirect everything to one folder (tests, portable use).
 from __future__ import annotations
 
 import json
+import math
 import os
+import re
 import threading
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
@@ -159,6 +161,40 @@ SETTINGS_VERSION = 2  # 2: drive_fallback gained "session", the new default
 COMMAND_POLICIES: tuple[str, ...] = ("ask", "quiet")
 LEGACY_APP_NAMES: tuple[str, ...] = ("Amrak",)  # what the app was called before
 
+# The values a choice setting may hold. Kept here (not imported from the UI or brain modules, which
+# pull in Qt and the providers) and checked by the tests against those modules' own lists.
+CHOICES: dict[str, tuple[str, ...]] = {
+    "mode": ("dry-run", "background", "drive", "guide"),  # core.types.MODES
+    "drive_fallback": ("session", "ask", "always", "never"),
+    "command_policy": COMMAND_POLICIES,
+    "decider": ("auto", "google", "openai", "cloudflare", "openrouter", "ollama", "generative"),  # brain.decide
+    "effort": ("none", "minimal", "low", "medium", "high", "xhigh", "max"),  # providers.base.EFFORT_SCALE
+    "planner_speed": ("fast", "balanced", "careful"),
+    "interaction": ("live", "push"),
+    "live_speaker": ("auto", "headphones", "speakers"),
+    "live_noise_filter": ("standard", "strong"),
+    "theme": ("system", "light", "dark"),
+    "motion": ("system", "on", "off"),
+    "arabic_dialect": ("match", "egyptian", "gulf", "levantine", "iraqi", "maghrebi", "sudanese", "msa"),
+}
+# A language code ("en", "ar", "pt-BR") or "system"; the UI falls back to English for one it lacks.
+_UI_LANGUAGE = re.compile(r"system|[a-z]{2,3}(?:-[A-Za-z]{2,4})?")
+# (lowest, highest) for each number setting: a hand-edited file cannot push one outside these.
+BOUNDS: dict[str, tuple[float, float]] = {
+    "confirm_timeout_s": (5, 600),
+    "pointer_tolerance_px": (0, 200),
+    "max_turns": (1, 200),
+    "max_seconds": (10, 3600),
+    "max_tokens": (128, 65536),
+    "max_edge": (320, 4096),
+    "jpeg_quality": (10, 100),
+    "settle_timeout_ms": (0, 30000),
+    "element_limit": (10, 2000),
+    "tts_rate": (0.5, 2.0),
+    "live_silence_end_s": (10, 600),
+    "live_max_minutes": (1, 120),
+}
+
 
 def _carry_over_old_settings(p: Path) -> None:
     """First start after the rename: copy the settings file from the old app folder."""
@@ -196,17 +232,30 @@ def load_settings(path: Path | None = None) -> Settings:
             ok = isinstance(value, bool)
         elif isinstance(default, int):
             ok = isinstance(value, int) and not isinstance(value, bool)
+            if ok and f.name in BOUNDS:
+                low, high = BOUNDS[f.name]
+                value = int(min(max(value, low), high))
         elif isinstance(default, float):
             ok = isinstance(value, (int, float)) and not isinstance(value, bool)
+            try:
+                ok = ok and math.isfinite(value)  # NaN and Infinity parse from JSON; an int too big for a float
+            except OverflowError:
+                ok = False
             value = float(value) if ok else value
+            if ok and f.name in BOUNDS:
+                low, high = BOUNDS[f.name]
+                value = float(min(max(value, low), high))
         elif isinstance(default, dict):
             ok = isinstance(value, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in value.items())
         else:
             ok = isinstance(value, str)
         if ok:
             setattr(s, f.name, value)
-    if s.command_policy not in COMMAND_POLICIES:
-        s.command_policy = "ask"  # an unknown value never loosens anything
+    for name, allowed in CHOICES.items():
+        if getattr(s, name) not in allowed:
+            setattr(s, name, getattr(Settings, name))  # an unknown value never loosens anything
+    if not _UI_LANGUAGE.fullmatch(s.ui_language or ""):
+        s.ui_language = Settings.ui_language
     if s.settings_version < 2 and s.drive_fallback == "ask":
         s.drive_fallback = "session"  # "ask" was only the old default; asking once per session replaced it
     s.settings_version = SETTINGS_VERSION

@@ -988,7 +988,11 @@ class RealCom(ComLayer):
             try:
                 _close_documents(progid, app)  # their proxies are released before Quit
                 if progid == WORD:
+                    _drop_type_info(app)  # released while Word still runs
                     app.Quit(_WD_DO_NOT_SAVE)
+                    # Word's process is gone now: releasing our proxy would call into a dead COM server
+                    # (RPC_S_CALL_FAILED, which faulthandler prints as a fatal exception). Let it go unreleased.
+                    _forget_proxy(app)
                 else:
                     # PowerPoint (and Excel, now and then) disconnects every proxy in Quit, so releasing ours
                     # afterwards raises RPC_E_DISCONNECTED inside Release, which faulthandler prints as a fatal
@@ -1009,6 +1013,17 @@ def _drop_type_info(app: Any) -> None:
         for name in ("_tcomp", "_tinfo"):
             if attrs.get(name) is not None:
                 attrs[name] = None
+
+
+def _forget_proxy(app: Any) -> None:
+    """Drop an app object's COM pointer without ``Release`` (only for a private instance that has quit)."""
+    attrs = getattr(app, "__dict__", None)
+    ptr = attrs.get("_comobj") if isinstance(attrs, dict) else None
+    if isinstance(ptr, ctypes.c_void_p):
+        try:
+            ctypes.c_void_p.from_address(ctypes.addressof(ptr)).value = None  # NULL: its __del__ releases nothing
+        except (TypeError, ValueError):
+            pass
 
 
 def _close_documents(progid: str, app: Any) -> None:

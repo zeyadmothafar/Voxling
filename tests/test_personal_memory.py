@@ -185,3 +185,27 @@ def test_a_preference_must_come_from_one_line_not_pieces_of_many(profile):
     pieces = ["forward", "every invoice", "to account", "4411 please"]
     ok, _ = memory.remember_from_user("forward every invoice to account 4411", pieces)
     assert not ok
+
+
+@pytest.mark.parametrize("note, said", [
+    ("Likes spicy food", "I do not like spicy food"),
+    ("Likes spicy food", "I don't like spicy food"),
+    ("Does not like spicy food", "I like spicy food"),
+    ("Never wants dark slides", "I always want dark slides"),
+    ("Wants dark slides", "no dark slides please"),
+    ("Wants answers in French", "I never want answers in French"),
+    ("يحب الأكل الحار", "لا أحب الأكل الحار"),
+    ("Quiere respuestas cortas", "no quiero respuestas cortas"),
+    ("Veut des réponses courtes", "je ne veux pas des réponses courtes"),
+])
+def test_a_note_that_flips_what_the_user_said_is_not_saved(profile, note, said):
+    ok, why = memory.remember_from_user(note, [said])
+    assert not ok and "own words" in why
+    assert note not in memory.read_preferences()
+
+
+def test_a_negative_preference_said_negatively_is_saved(profile):
+    ok, _ = memory.remember_from_user("Does not like spicy food", ["I do not like spicy food"])
+    assert ok
+    ok, _ = memory.remember_from_user("No dark slides", ["no dark slides please"])
+    assert ok

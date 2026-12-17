@@ -1133,6 +1133,7 @@
   "This can remove slides after slide {count} from the open presentation.": "Cette action peut supprimer les diapositives qui suivent la diapositive {count} dans la présentation ouverte.",
   "This can save as {formats}, not .{suffix}.": "On peut enregistrer en {formats}, pas en .{suffix}.",
   "This can save as {formats}.": "On peut enregistrer en {formats}.",
+  "This clears the picture in the open Paint window. Anything not saved there is lost.": "Cela efface l’image dans la fenêtre Paint ouverte. Tout ce qui n’y est pas enregistré sera perdu.",
   "This command deletes a folder and everything in it.": "Cette commande supprime un dossier et tout son contenu.",
   "This command is long ({count} characters), so only its start is shown.": "Cette commande est longue ({count} caractères), donc seul son début est affiché.",
   "This command is longer than {limit} characters, so Vayke will not run it.": "Cette commande dépasse {limit} caractères, donc Vayke ne l’exécutera pas.",

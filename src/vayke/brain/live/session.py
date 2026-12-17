@@ -224,14 +224,15 @@ def _step_line(ev: LiveEvent, result: dict[str, Any]) -> str:
 
 
 def unverified_change(steps: list[str]) -> bool:
-    """The request's last mouse or keyboard step went through and no check came after it: nothing has
-    shown that the clicks and keys did what they were meant to. (A skill that ran after it reports what it
-    changed itself.)"""
+    """The request's last mouse or keyboard step went through and nothing after it showed that the clicks
+    and keys did what they were meant to: only a check that saw it done does (one that failed or answered
+    no or unsure shows nothing), or a skill, which reports what it changed itself. ``draw`` only marks
+    the overlay, so it changes nothing that needs verifying."""
     last_act = last_check = -1
     for i, line in enumerate(steps):
-        if line.startswith(("act: ok", "draw: ok")):
+        if line.startswith("act: ok"):
             last_act = i
-        elif line.startswith("check:") or (line.startswith("skill ") and ": ok." in line):
+        elif line.startswith("check: ok. answered yes") or (line.startswith("skill ") and ": ok." in line):
             last_check = i
     return last_act > last_check
 
@@ -252,7 +253,7 @@ class LiveSession:
         self.sleep = deps.sleep
         self.halted = False  # Esc twice: running actions stop (reset by the next tool call)
         self.tools = LiveTools(self)
-        self._history = LiveHistory(deps.settings)
+        self._history = LiveHistory(deps.settings, engine=str(getattr(deps.backend, "name", "") or "live"))
         self._usage = LiveUsage()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._loop_thread: int | None = None
@@ -273,6 +274,7 @@ class LiveSession:
         # what is happening, for the live state and the cost guard
         self._state: tuple[str, str] | None = None
         self._busy = 0
+        self._screen_look: asyncio.Future | None = None  # the check of the screen after an unconfirmed "done"
         self._acting_label: str | None = None
         self._last_tool_end = -1e9
         self._progress = 0  # changes invalidate pending reminders, even for identical requests
@@ -1164,9 +1166,38 @@ class LiveSession:
         try:
             decider = self.d.decider()
         except Exception:
-            return
+            decider = None
+        own = None
         if decider is None:
-            return
+            # No decision model ("auto" with an OpenAI conversation, or "The chat model"): the chat
+            # vendor's own fast model judges, as it answers check. Text only, to the same service.
+            own = self._chat_decider()
+            if own is None:
+                return
+            decider = own
+        try:
+            await self._judge_with(decider, request, steps, said_all, said, tools, out_before)
+        finally:
+            if own is not None:
+                try:
+                    await own.provider.aclose()
+                except Exception:
+                    pass
+
+    def _chat_decider(self) -> Any:
+        from ..decide import GenerativeDecider
+
+        try:
+            spec = self.d.fast_spec(self.d.settings.provider)
+            return GenerativeDecider(self.d.make_provider(spec))
+        except Exception as exc:
+            log.info("live: no model to check the request with (%s)", type(exc).__name__)
+            return None
+
+    async def _judge_with(self, decider: Any, request: str, steps: list[str], said_all: str, said: str,
+                          tools: int, out_before: int) -> None:
+        from ..decide import Question, ask_or_none, yes_no_verdict
+
         q = Question(
             key="unfinished", kind="yes_no",
             text=("An assistant does jobs on a Windows PC for the user by calling tools. Its turn just ended. "
@@ -1228,16 +1259,28 @@ class LiveSession:
         if self._job_screen_checked or request != self._job_request or not self._can_remind(out_before):
             return
         self._job_screen_checked = True
+        question = {"question": f"Does the screen show this request done: {request[:300]}?", "compare": True}
         self.tool_started()
+        # Like a tool call: it takes the tools' lock (an act the model starts meanwhile waits for it)
+        # and Esc twice cancels it.
+        look = asyncio.ensure_future(
+            within(self.tools._locked(lambda: self.tools.check(question), fresh=False), 15.0))
+        self._screen_look = look
         try:
-            result = await within(self.tools.check({
-                "question": f"Does the screen show this request done: {request[:300]}?", "compare": True}), 15.0)
+            result = await look
         except asyncio.CancelledError:
-            raise
+            me = asyncio.current_task()
+            if me is not None and me.cancelling():
+                raise  # the conversation is ending, not just this look
+            result = None
         except Exception:
             result = None
         finally:
+            if self._screen_look is look:
+                self._screen_look = None
             self.tool_ended()
+        if self.halted:
+            return
         answer = (result or {}).get("answer")
         log.info("live: screen check after unconfirmed clicks: %s", answer or "no answer")
         if answer != "no":
@@ -1281,6 +1324,9 @@ class LiveSession:
         self._reply_since = None
         self._job_request = ""
         self.tools.halt()
+        look = self._screen_look
+        if look is not None and not look.done():
+            look.cancel()  # the look at the screen after a "done" is part of "everything"
         for task in list(self._tool_tasks.values()):
             if not task.done():
                 task.cancel()

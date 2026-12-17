@@ -169,6 +169,24 @@ def test_the_address_bar_wins_over_other_fields_and_localized_names_still_work(m
     assert video.video_in_front().id == ID
 
 
+def test_a_youtube_link_typed_into_another_page_is_never_taken_for_the_video(monkeypatch):
+    # The tab is not YouTube; a chat box or comment field on the page holds a YouTube address.
+    in_front(monkeypatch, fields=(("Address and search bar", "mail.example.com/inbox"),
+                                  ("Message", f"youtube.com/watch?v={ID}")))
+    with pytest.raises(video.Refused) as exc:
+        video.video_in_front()
+    assert exc.value.message == video.NOT_YOUTUBE
+    assert video.video_from_elements([Element(n=1, role="field", name="Address and search bar",
+                                              value="example.com"),
+                                      Element(n=2, role="field", name="Search", value=f"youtu.be/{ID}")]) is None
+    assert video.video_from_elements([Element(n=1, role="field", name="Address and search bar", value="example.com"),
+                                      Element(n=2, role="field", name="Video URL", value=f"youtu.be/{ID}")]) is None
+    # No field is recognisably the address bar: only the first one (the browser's own, above the page) counts
+    in_front(monkeypatch, fields=(("Barre d'adresse", "example.com/page"), ("Commentaire", f"youtu.be/{ID}")))
+    with pytest.raises(video.Refused):
+        video.video_in_front()
+
+
 def test_no_browser_in_front(monkeypatch):
     in_front(monkeypatch, app="notepad")
     with pytest.raises(video.Refused) as exc:
