@@ -132,8 +132,10 @@ def test_fast_spec_for():
     assert fast_spec_for("groq:qwen/qwen3.8-27b", s) == "groq:qwen/qwen3.8-27b"
     assert fast_spec_for("demo:", s) == "demo:"
     assert fast_spec_for("mystery:x", s) == "mystery:x"
-    s.fast_provider = "gemini:gemini-3.5-flash-lite"
-    assert fast_spec_for("anthropic:claude-opus-5-5", s) == "gemini:gemini-3.5-flash-lite"
+    s.fast_provider = "anthropic:claude-sonnet-5-5"  # the user's own pick, of the same vendor
+    assert fast_spec_for("anthropic:claude-opus-5-5", s) == "anthropic:claude-sonnet-5-5"
+    s.fast_provider = "gemini:gemini-3.5-flash-lite"  # another cloud: never gets the screen
+    assert fast_spec_for("anthropic:claude-opus-5-5", s) == "anthropic:claude-haiku-5-5"
 
 
 # --------------------------------------------------------------------------- make_provider

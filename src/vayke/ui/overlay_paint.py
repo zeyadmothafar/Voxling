@@ -78,6 +78,10 @@ MUTE_D = 32.0  # the button
 MUTE_GAP = 12.0  # from the orb's widest live rim (hearing at full voice) to the button
 MUTE_GLYPH = 18.0
 
+# ----- the camera badge on the orb's rim while the conversation sees the webcam (DIPs)
+CAMERA_BADGE_D = 20.0
+CAMERA_RED = QColor(206, 38, 46)  # a recording red: on light and dark glass alike, with a white rim
+
 
 def label_font() -> QFont:
     return theme.font(9.5, 500)
@@ -859,6 +863,43 @@ def paint_mute_button(
     p.restore()
 
 
+def camera_badge_box(f: OrbFrame, mon: Monitor, *, rtl: bool = False) -> Box:
+    """Where the camera badge sits: on the orb's upper rim, on the trailing side (the mute button
+    takes the leading one), in local DIPs. It follows the orb wherever it goes."""
+    cx, cy = mon.to_local(f.x, f.y)
+    r = max(6.0, f.radius) * 0.74
+    side = -1.0 if rtl else 1.0
+    d = CAMERA_BADGE_D
+    return (cx + side * r - d / 2.0, cy - r - d / 2.0, d, d)
+
+
+def paint_camera_badge(p: QPainter, box: Box, *, opacity: float = 1.0) -> None:
+    """A small red disc with a white camera: the webcam is on and the conversation sees it."""
+    if opacity <= 0.004:
+        return
+    x, y, w, h = box
+    rect = QRectF(x, y, w, h)
+    c = rect.center()
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.setOpacity(p.opacity() * opacity)
+    p.setPen(QPen(QColor(255, 255, 255, 235), 1.5))
+    p.setBrush(CAMERA_RED)
+    p.drawEllipse(rect.adjusted(0.75, 0.75, -0.75, -0.75))
+    s = w / CAMERA_BADGE_D
+    body = QRectF(c.x() - 6.0 * s, c.y() - 3.6 * s, 8.4 * s, 7.2 * s)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(255, 255, 255))
+    p.drawRoundedRect(body, 1.6 * s, 1.6 * s)
+    lens = QPainterPath(QPointF(body.right() + 0.6 * s, c.y() - 0.9 * s))
+    lens.lineTo(QPointF(body.right() + 3.8 * s, c.y() - 3.2 * s))
+    lens.lineTo(QPointF(body.right() + 3.8 * s, c.y() + 3.2 * s))
+    lens.lineTo(QPointF(body.right() + 0.6 * s, c.y() + 0.9 * s))
+    lens.closeSubpath()
+    p.drawPath(lens)
+    p.restore()
+
+
 # --------------------------------------------------------------------------- ink
 
 
@@ -940,4 +981,5 @@ def paint_ink(p: QPainter, item: InkItem, mon: Monitor, pal: theme.Palette, now:
 __all__ = [
     "TextBlock", "layout_text", "layout_tail", "paint_orb", "paint_orb_still", "orb_bounds", "orb_glass_box", "orb_path", "orb_outer_radius",
     "paint_text_glass", "paint_say", "paint_ink", "ink_bounds", "paint_mic", "paint_mute_button",
+    "camera_badge_box", "paint_camera_badge",
 ]

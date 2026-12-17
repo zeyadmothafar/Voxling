@@ -1352,8 +1352,9 @@ class SettingsWindow(W.Window):
         self.camera_allowed = W.Toggle(name=camera_name)
         self._rows(camera, W.setting_row(
             camera_name,
-            tr("Only when you ask in a conversation (\"look at this\", \"what am I holding?\"). Google sees the "
-               "camera instead of your screen until you say stop. The camera light shows when it's on."),
+            tr("Off until you turn it on. Then only when you ask in a conversation (\"turn on the camera\", "
+               "\"what am I holding?\"). Your AI service sees the camera instead of your screen until you say "
+               "stop; a camera badge by the orb and the camera light show while it's on."),
             self.camera_allowed))
 
         memory = self._card(page, tr("Personal memory"))
@@ -1450,7 +1451,7 @@ class SettingsWindow(W.Window):
                                         sentence=W.privacy_sentence(s, self.ctx.secrets)))
         self.accepted.setText(tr("You accepted this during setup.") if s.disclosure_accepted
                               else tr("Not accepted yet. Setup asks before Vayke starts working."))
-        self.camera_allowed.set_checked(bool(getattr(s, "camera_allowed", True)))
+        self.camera_allowed.set_checked(bool(getattr(s, "camera_allowed", False)))
         self.memory_enabled.set_checked(s.memory_enabled)
         self.memory_cloud.set_checked(s.memory_cloud)
         self._load_preference_notes()

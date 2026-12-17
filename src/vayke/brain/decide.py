@@ -632,11 +632,12 @@ DECIDERS = ("auto", "google", "openai", "cloudflare", "openrouter", "ollama", "g
 
 def _chat_vendor(settings: Any) -> tuple[str, bool]:
     """(the chat model's vendor, whether it runs on this PC)."""
-    from .providers.catalog import info, split_spec
+    from .providers.catalog import self_hosted, split_spec
 
-    vendor = split_spec(getattr(settings, "provider", "") or "")[0]
-    row = info(vendor)
-    return vendor, bool(row is not None and row.local)
+    spec = getattr(settings, "provider", "") or ""
+    vendor = split_spec(spec)[0]
+    # A compatible server at this PC's or the local network's address counts too, as do aliases.
+    return vendor, vendor in ("ollama", "lmstudio") or self_hosted(spec, settings)
 
 
 def decision_backend(settings: Any, secrets: Any, *, client: httpx.AsyncClient | None = None) -> Any:

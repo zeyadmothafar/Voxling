@@ -98,9 +98,17 @@ _LOCAL_VENDORS = ("ollama", "lmstudio")
 
 
 def _local_run(rows: list[dict]) -> bool:
-    """A conversation held with a model on this PC: it stays away from cloud models."""
-    provider = str((rows[0] if rows else {}).get("provider") or "").casefold()
-    return provider.split(":", 1)[0] in _LOCAL_VENDORS and not provider.endswith((":cloud", "-cloud"))
+    """A conversation held with a self-hosted model: it stays away from cloud models.
+
+    Aliases count ("lm-studio:", "fake:"). The address a compatible server had then is not in the
+    history, so a run with one counts as self-hosted: it may have been on this PC."""
+    from .providers.catalog import canonical_vendor
+
+    provider = str((rows[0] if rows else {}).get("provider") or "").strip().casefold()
+    vendor = canonical_vendor(provider.split(":", 1)[0])
+    if vendor in ("openai-compatible", "demo"):
+        return True
+    return vendor in _LOCAL_VENDORS and not provider.endswith((":cloud", "-cloud"))
 
 
 def recall(query: str, *, cloud: bool = False) -> list[str]:
@@ -222,13 +230,22 @@ def remember_from_user(note: str, user_lines: list[str]) -> tuple[bool, str]:
 
 
 def _local_spec(settings, spec: str) -> bool:
+    """``spec`` runs on this PC: Ollama or LM Studio at this PC's address (not one of Ollama's cloud
+    models), or an OpenAI-compatible server at this PC's address. Aliases count ("lm-studio:")."""
     from .providers.base import is_loopback
     from .providers.catalog import canonical_vendor
 
+    spec = (spec or "").strip()
     vendor = canonical_vendor(spec.split(":", 1)[0])
+    if vendor == "openai-compatible":
+        address = str((getattr(settings, "base_urls", None) or {}).get(vendor, "") or "").strip()
+        try:
+            return bool(address) and is_loopback(urlsplit(address).hostname)
+        except ValueError:
+            return False
     if vendor not in _LOCAL_VENDORS or spec.casefold().endswith((":cloud", "-cloud")):
         return False
-    address = settings.base_urls.get(vendor, "")
+    address = (getattr(settings, "base_urls", None) or {}).get(vendor, "")
     try:
         return not address or is_loopback(urlsplit(address).hostname)
     except ValueError:
@@ -241,17 +258,7 @@ def allowed(settings, spec: str) -> bool:
         return False
     if settings.memory_cloud:
         return True
-    from .providers.base import is_loopback
-    from .providers.catalog import canonical_vendor
-
-    vendor = canonical_vendor(spec.split(":", 1)[0])
-    if vendor not in ("ollama", "lmstudio") or spec.casefold().endswith((":cloud", "-cloud")):
-        return False
-    address = settings.base_urls.get(vendor, "")
-    try:
-        return not address or is_loopback(urlsplit(address).hostname)
-    except ValueError:
-        return False
+    return _local_spec(settings, spec)
 
 
 def model_context(settings, spec: str, query: str = "", *, index: bool = False) -> str:

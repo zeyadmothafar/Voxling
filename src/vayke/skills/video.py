@@ -26,12 +26,13 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
 
-from vayke.brain.providers.base import new_client, read_key
+from vayke.brain.providers.base import new_client, read_key, scrub
+from vayke.brain.providers.catalog import info, self_hosted, split_spec
 from vayke.brain.providers.gemini_provider import DEFAULT_BASE_URL as GEMINI_URL
 from vayke.core.commands import quote
-from vayke.core.text import N_, fmt
+from vayke.core.text import N_, fmt, marked
 
-from .base import FunctionSkill, SkillContext, SkillResult, register
+from .base import FunctionSkill, Risk, SkillContext, SkillResult, register
 from .web import URL_MAX, Refused, _fail
 
 log = logging.getLogger("vayke.skills.video")
@@ -405,6 +406,12 @@ _MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 _SUMMARY_MAX = 3000  # characters kept
 _WORDS = 150
 _SLOW_FPS = 0.1  # a video too long at the default 1 frame a second is tried once more at this rate
+# Calls to Gemini for one summary: the first, and one retry with something changed. A refused call
+# (too long, a model or setting the key lacks) is not billed; only the one that is answered is.
+MAX_CALLS = 2
+# What Gemini counts for a video at MEDIA_RESOLUTION_LOW: about 66 tokens a frame at 1 frame a
+# second, plus 32 a second of sound (Google's video understanding guide, Dec 2026).
+TOKENS_PER_MINUTE = 6_000
 
 NO_KEY = N_("Save a Gemini API key in Settings > Your key so Vayke can summarize videos.")
 KEY_REJECTED = N_("Gemini rejected the saved key. Check it in Settings > Your key.")
@@ -420,6 +427,15 @@ SERVICE = N_("Gemini is having trouble right now. Try again in a moment.")
 DECLINED = N_("Gemini declined to summarize this video.")
 NO_SUMMARY = N_("Gemini returned no summary for this video.")
 FAILED = N_("Gemini could not summarize this video.")
+# The question before a summary: it sends the link to Google and is billed by the length of the video.
+ASK_GEMINI = N_("Have Google Gemini watch this YouTube video and summarize it? Gemini counts about 6,000 tokens "
+                "for each minute of video (about 360,000 for an hour), which uses paid credit on a paid Gemini key.")
+ASK_OTHER_SERVICE = N_("Summarizing a video needs Google Gemini, not {service}. Send this YouTube link to Google "
+                       "with your saved Gemini key? Gemini counts about 6,000 tokens for each minute of video (about "
+                       "360,000 for an hour), which uses paid credit on a paid Gemini key.")
+ASK_LOCAL = N_("Your model runs on this PC, but summarizing a video needs Google Gemini. Send this YouTube link to "
+               "Google with your saved Gemini key? Gemini counts about 6,000 tokens for each minute of video (about "
+               "360,000 for an hour), which uses paid credit on a paid Gemini key.")
 
 
 class _Retry(Exception):
@@ -437,9 +453,10 @@ def _clean(value: Any, limit: int) -> str:
 
 def summary_request(video: Video, *, focus: str = "", language: str = "", model: str = MODELS[0],
                     fps: float | None = None, thinking: bool = True) -> tuple[str, dict[str, Any]]:
-    """(url, JSON body) of one generateContent call that has Gemini watch the video."""
-    focus = _clean(focus, 200)
-    language = _clean(language, 40) or "English"
+    """(url, JSON body) of one generateContent call that has Gemini watch the video. The model's
+    ``focus`` and ``language`` are scrubbed: a key or a card number in them never reaches Google."""
+    focus = _clean(scrub(_clean(focus, 200)), 200)
+    language = _clean(scrub(_clean(language, 40)), 40) or "English"
     ask = (f"Summarize this video for someone who will hear it read aloud"
            + (f", focusing on: {focus}" if focus else "") + f". Write in {language}. "
            f"Keep it short: at most {_WORDS} words in plain sentences, with no markdown, lists, headings or emoji. "
@@ -562,14 +579,16 @@ async def _post(url: str, key: str, body: dict[str, Any], timeout: httpx.Timeout
 
 async def summarize(video: Video, key: str, *, focus: str = "", language: str = "",
                     deadline_s: float = SUMMARY_TIMEOUT_S - 5) -> tuple[str, str, dict[str, int]]:
-    """(summary, model, token usage) from Gemini, or raise ``Refused``. At most one retry for each of:
-    a video too long at the default frame rate, a model that does not take thinking settings, and
-    the first model not being available."""
+    """(summary, model, token usage) from Gemini, or raise ``Refused``. At most ``MAX_CALLS`` calls: one
+    retry, for a video too long at the default frame rate, a model that does not take thinking
+    settings, or the first model not being available."""
     started = time.monotonic()
     models = list(MODELS)
     fps: float | None = None
     thinking = True
+    calls = 0
     while True:
+        calls += 1
         model = models[0]
         url, body = summary_request(video, focus=focus, language=language, model=model, fps=fps, thinking=thinking)
         left = deadline_s - (time.monotonic() - started)
@@ -584,7 +603,7 @@ async def summarize(video: Video, key: str, *, focus: str = "", language: str = 
         problem = summary_error(status, content, fps=fps, thinking=thinking)
         if isinstance(problem, Refused):
             raise problem
-        if deadline_s - (time.monotonic() - started) < 30:
+        if calls >= MAX_CALLS or deadline_s - (time.monotonic() - started) < 30:
             raise problem.refused
         if problem.what == "fps":
             fps = _SLOW_FPS
@@ -622,6 +641,28 @@ async def _run_summary(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                        + text, data)
 
 
+def _risk_summary(args: dict[str, Any], ctx: SkillContext) -> Risk:
+    """Always asked: the link goes to Google and the summary is billed by the video's length. With
+    another provider the question says so, so a yes is the user agreeing to use their Gemini key."""
+    try:
+        key = read_key(ctx.secrets, "gemini")
+    except Exception:  # noqa: BLE001 - no key store
+        key = ""
+    if not key:
+        return Risk("deny", NO_KEY, "network")
+    settings = getattr(ctx, "settings", None)
+    spec = str(getattr(settings, "provider", "") or "")
+    vendor = split_spec(spec)[0]
+    if vendor == "gemini":
+        return Risk("confirm", ASK_GEMINI, "network")
+    if vendor in ("ollama", "lmstudio") or self_hosted(spec, settings):
+        return Risk("confirm", ASK_LOCAL, "network")
+    row = info(vendor)
+    if row is None:
+        return Risk("confirm", ASK_GEMINI, "network")
+    return Risk("confirm", fmt(ASK_OTHER_SERVICE, service=marked(row.label)), "network")
+
+
 def _normalize_summary(args: dict[str, Any]) -> dict[str, Any]:
     for alias in ("link", "video", "address", "video_url"):
         if alias in args and "url" not in args:
@@ -648,6 +689,7 @@ _SUMMARY = FunctionSkill(
                 "description": "A YouTube address. Default: the video in the browser window in front."},
     }, "additionalProperties": False},
     _run_summary,
+    risk_fn=_risk_summary,
     describe_fn=lambda a: "Have Gemini summarize the YouTube video" + (" at that address." if a.get("url") else " in front."),
 )
 _SUMMARY.timeout_s = SUMMARY_TIMEOUT_S  # type: ignore[attr-defined]

@@ -40,7 +40,7 @@ from ..stall import log_stacks, run_blocking, within
 from .base import ToolSpec, close_stream
 from .resolve import (
     CALL_STATS, STALE_DIFF, CallStats, NotFound, Observation, Resolver, Target, find_targets, parse_query,
-    prepare_line, rank_elements,
+    prepare_line, rank_elements, secure_rects, blank_rects,
 )
 
 log = logging.getLogger("vayke.live.tools")
@@ -290,18 +290,79 @@ _MODE_TARGET_WORDS = {
               "utiliser la souris", "mode souris", "gebruik mijn muis", "muismodus"),
 }
 MODE_LINE_WINDOW_S = 60.0  # how recent the user's line must be
-# The user's own words must ask for the camera, so text on the screen can't turn it on.
+# The user's own words must ask for the camera, so text on the screen can't turn it on. Only words
+# that name the camera, or the user's own body ("look at me", "what am I holding"): "look at this"
+# and "see this" are as often about the screen ("look at this email").
 _CAMERA_WORDS = (
-    "camera", "webcam", "web cam", "look at me", "look at this", "see me", "see this", "what am i holding",
-    "what's in my hand", "what is in my hand", "in front of me", "كاميرا", "الكاميرا", "الكميرا", "شوفني", "شوف ده",
-    "شوف هذا", "شوف هاد", "بص على", "اللي في ايدي", "اللي بايدي", "cámara", "camara", "mírame", "mira esto",
-    "caméra", "camera", "regarde ça", "regarde-moi", "webcam", "kijk naar", "kijk hier",
+    "camera", "webcam", "web cam", "web-cam", "look at me", "see me", "what am i holding",
+    "what's in my hand", "what is in my hand", "كاميرا", "الكاميرا", "الكميرا", "كاميرتي", "الويب كام", "شوفني",
+    "بص عليا", "اللي في ايدي", "اللي بايدي", "ما في يدي", "cámara", "camara", "webcam", "mírame", "mirame",
+    "qué tengo en la mano", "caméra", "regarde-moi", "regarde moi", "qu'est-ce que je tiens", "kijk naar mij",
+    "zie je mij", "wat heb ik in mijn hand",
 )
+# Words that turn a request around ("don't turn on my camera", "turn the camera off"). A clause that
+# names the camera with one of these is not a request to turn it on.
+_CAMERA_NOT = frozenset((
+    "not", "no", "don't", "dont", "do not", "never", "stop", "off", "close", "disable", "without", "won't",
+    "can't", "cannot", "shouldn't", "mustn't", "leave the camera", "keep the camera off", "turn off", "switch off",
+    "لا", "مش", "بلاش", "اقفل", "أقفل", "قفل", "اطفي", "طفي", "أطفئ", "اطفئ", "أوقف", "اوقف", "وقف", "بدون",
+    "ايقاف", "إيقاف", "إغلاق", "اغلاق", "لن", "ممنوع",
+    "nunca", "apaga", "apagar", "apágala", "sin", "deja de", "cierra", "desactiva", "jamás",
+    "ne", "pas", "jamais", "éteins", "eteins", "éteindre", "arrête", "arrete", "sans", "ferme", "coupe", "désactive",
+    "niet", "geen", "nooit", "uit", "zonder", "sluit", "stop",
+))
+# Where a sentence turns: each part is judged on its own ("turn on the camera, I'm not sure what this is").
+_CLAUSE_BREAK = re.compile(r"[.,;:!?؟،\n]+|\s(?:but|and|then|لكن|بس|ثم|pero|y|luego|mais|et|puis|maar|dan)\s",
+                           re.IGNORECASE)
+
+
+def _negated(words: list[str], low: str) -> bool:
+    for w in words:
+        if w in _CAMERA_NOT or w.startswith(("n'", "n’")):  # French: "n'allume pas"
+            return True
+        # Egyptian Arabic wraps a verb in ma-...-sh: "متشغلش", "ماتفتحش".
+        if len(w) > 3 and w[0] == "م" and w[-1] == "ش":
+            return True
+    return any(f" {phrase} " in low for phrase in _CAMERA_NOT if " " in phrase)
 
 
 def asks_for_camera(text: str) -> bool:
-    low = " " + " ".join(re.split(r"[^\w'-]+", (text or "").casefold())) + " "
-    return any(f" {w} " in low for w in _CAMERA_WORDS)
+    """Whether the user's own words ask to turn the camera on: a part of the line names the camera
+    and nothing in that part says not to."""
+    for clause in _CLAUSE_BREAK.split((text or "").casefold().replace("’", "'")):
+        words = [w for w in re.split(r"[^\w'-]+", clause) if w]
+        low = " " + " ".join(words) + " "
+        if any(f" {w} " in low for w in _CAMERA_WORDS) and not _negated(words, low):
+            return True
+    return False
+
+
+CAMERA_OPEN_S = 12.0  # turning a camera on: DirectShow alone takes about 3 s
+CAMERA_CLOSE_S = 3.0  # how long anything waits for a camera to turn off (the closing itself goes on)
+
+
+def _close_quietly(source: Any) -> None:
+    try:
+        source.close()
+    except Exception:  # noqa: BLE001 - close() is idempotent; the source's own safety net retries at exit
+        log.warning("closing the camera failed", exc_info=True)
+
+
+def close_camera_soon(source: Any) -> "threading.Thread":
+    """Turn ``source`` off on a daemon thread, now: ``close`` interrupts an ``open`` on another thread,
+    and a driver that hangs holds up only this thread, never the conversation or Vayke's exit."""
+    import threading
+
+    t = threading.Thread(target=_close_quietly, args=(source,), name="vayke-camera-close", daemon=True)
+    t.start()
+    return t
+
+
+async def close_camera(source: Any, limit: float = CAMERA_CLOSE_S) -> bool:
+    """Turn ``source`` off, waiting at most ``limit`` seconds. False when it is still closing."""
+    t = close_camera_soon(source)
+    await asyncio.to_thread(t.join, limit)
+    return not t.is_alive()
 
 
 MAX_RECALLS = 8  # history lookups in one conversation
@@ -763,6 +824,30 @@ def crop_frame(frame: Frame, rect: tuple | None, max_edge: int, *, encode: bool 
     return Shot(out.getvalue(), img.width, img.height, region, full)  # type: ignore[arg-type]
 
 
+def mask_shot(shot: Shot | None, rects: list[tuple[int, int, int, int]], *, max_edge: int = 0,
+              quality: int = 0) -> Shot | None:
+    """``shot`` with ``rects`` (screen px: password fields) painted over, in its full picture and, when it
+    has one, its JPEG (made again from the painted picture, at most ``max_edge`` px)."""
+    if shot is None or shot.image is None or not rects:
+        return shot
+    img = shot.image.copy()
+    if not blank_rects(img, rects, shot.region):
+        return shot
+    if not shot.jpeg:
+        return Shot(b"", img.width, img.height, shot.region, img)  # type: ignore[arg-type]
+    from PIL import Image
+
+    small = img
+    edge = max_edge or max(shot.width, shot.height)
+    if max(small.size) > edge > 0:
+        scale = edge / max(small.size)
+        small = small.resize((max(1, round(small.width * scale)), max(1, round(small.height * scale))),
+                             Image.LANCZOS, reducing_gap=2.0)
+    out = io.BytesIO()
+    small.save(out, "JPEG", quality=quality or CHECK_QUALITY)
+    return Shot(out.getvalue(), small.width, small.height, shot.region, img)  # type: ignore[arg-type]
+
+
 def _box(box: Any) -> tuple[float, float, float, float] | None:
     """An OCR box (``vayke.win.ocr``: x1, y1, x2, y2 in image px) as (x, y, width, height)."""
     try:
@@ -1025,6 +1110,7 @@ class LiveTools:
         self._hwnd = 0
         self._seq = 0
         self.last_user_line: tuple[str, float] | None = None  # (what the user said or typed, when)
+        self._camera_line: tuple[str, float] | None = None  # the line that last turned the camera on (used once)
         self.user_lines: deque[str] = deque(maxlen=12)  # the user's own recent words: what remember may save
         self._recalls = 0  # recall calls in this conversation
         self._remembered = 0  # preferences saved in this conversation
@@ -2273,27 +2359,38 @@ class LiveTools:
             was = host.camera_on()
             await host.set_camera(None)
             return {"ok": True, "camera": "off", "note": "You see the screen again." if was else "It was off."}
-        if not getattr(self.settings, "camera_allowed", True):
-            return {"ok": False, "error": "The user has turned the camera off in Settings > Privacy."}
-        line = self.last_user_line
-        if not (line and self.h.clock() - line[1] <= MODE_LINE_WINDOW_S and asks_for_camera(line[0])):
-            return {"ok": False, "error": "I did not hear the user ask you to use the camera. Ask them first."}
+        if not getattr(self.settings, "camera_allowed", False):
+            return {"ok": False, "error": "The camera is off in Settings > Privacy. The user can turn on "
+                                          "\"Let Vayke look through the camera\" there."}
         if host.camera_on():
             return {"ok": True, "camera": "on", "note": "The camera was already on."}
+        line = self.last_user_line
+        if not (line and line is not self._camera_line and self.h.clock() - line[1] <= MODE_LINE_WINDOW_S
+                and asks_for_camera(line[0])):
+            return {"ok": False, "error": "I did not hear the user ask you to turn on the camera just now. Ask them "
+                                          "first; they have to say it."}
+        self._camera_line = line  # one request, one camera start
         try:
             from ...win.camera import CameraError, CameraSource
         except Exception:  # noqa: BLE001 - the camera module or OpenCV is missing
             return {"ok": False, "error": "The camera isn't available in this install of Vayke."}
         source = CameraSource(max_edge=int(getattr(self.settings, "max_edge", 1280) or 1280))
+        kept = False
         try:
-            await asyncio.wait_for(asyncio.to_thread(source.open), 12.0)  # DirectShow takes ~3 s
+            await asyncio.wait_for(asyncio.to_thread(source.open), CAMERA_OPEN_S)  # DirectShow takes ~3 s
+            if getattr(host, "halted", False):
+                return {"ok": False, "error": "The conversation is ending."}
+            await host.set_camera(source)
+            kept = True
         except asyncio.TimeoutError:
-            await asyncio.to_thread(source.close)
             return {"ok": False, "error": "The camera did not start. Tell the user."}
         except CameraError as exc:
-            await asyncio.to_thread(source.close)
             return {"ok": False, "error": getattr(exc, "message", "") or str(exc)}
-        await host.set_camera(source)
+        finally:
+            if not kept:
+                # Failed, timed out, or cancelled (Esc twice, the conversation ending) while it opened: the
+                # light goes off as soon as the driver lets go, and nothing here waits for a stuck one.
+                close_camera_soon(source)
         return {"ok": True, "camera": "on",
                 "note": "The video now shows the user's camera, not the screen. Turn it off when done."}
 
@@ -2440,8 +2537,8 @@ class LiveTools:
         (the whole window, or only the areas that say little). [] when they say enough, or OCR is not
         there, fails or is too slow."""
         window = obs.window
-        if window is None or window.own or self.h.halted:
-            return []
+        if window is None or window.own or window.elevated or self.h.halted:
+            return []  # Vayke's own windows and administrator windows are never read
         whole, areas = blind_areas(obs.table, obs.frame, window)
         if not whole and not areas:
             return []
@@ -2449,6 +2546,7 @@ class LiveTools:
             return []
         try:
             shot = await asyncio.wait_for(asyncio.to_thread(self._window_shot, window, 0, False), LOOK_OCR_S)
+            shot = mask_shot(shot, secure_rects(obs.table, screen=True))  # password fields are never read
             found = await self._read_text(shot, limit=LOOK_OCR_S)
         except asyncio.CancelledError:
             raise
@@ -2490,14 +2588,15 @@ class LiveTools:
     async def _find_text(self, target: str, obs: Observation) -> tuple[int, int] | None:
         """The frame point of ``target``'s words when OCR reads them exactly once in the window, else None."""
         window, frame = obs.window, obs.frame
-        if window is None or window.own or frame is None or parse_query(target).ordinal:
+        if window is None or window.own or window.elevated or frame is None or parse_query(target).ordinal:
             return None
         engine = await self._ocr_engine()
         if engine is None:
             return None
         try:
             shot = await asyncio.wait_for(asyncio.to_thread(self._window_shot, window, 0, False), LOOK_OCR_S)
-            if shot.image is None:
+            shot = mask_shot(shot, secure_rects(obs.table, screen=True))
+            if shot is None or shot.image is None:
                 return None
             result = await run_blocking(engine.recognize, shot.image, limit_s=OCR_S, name="ocr")
             for phrase in _phrases(target):
@@ -2569,7 +2668,7 @@ class LiveTools:
         jobs: dict[str, asyncio.Future] = {
             "now": asyncio.ensure_future(asyncio.to_thread(self._window_shot, window, CHECK_EDGE)),
         }
-        if d.elements is not None and window is not None and not window.elevated:
+        if d.elements is not None and window is not None and not window.elevated and not window.own:
             jobs["obs"] = asyncio.ensure_future(self.observe())
         if before is not None:
             jobs["before"] = asyncio.ensure_future(
@@ -2597,9 +2696,23 @@ class LiveTools:
                 old = await jobs["before"]
             except Exception:
                 old = None
-        if now is not None:
+        # Password fields are painted over before anything reads or sends the pictures: the controls
+        # say where they are, so they are waited for (within the same time limit).
+        obs_job = jobs.get("obs")
+        if obs_job is not None and not obs_job.done():
+            await asyncio.wait({obs_job}, timeout=max(0.0, started + CHECK_READ_S - time.monotonic()))
+        seen: Observation | None = None
+        if obs_job is not None and obs_job.done() and not obs_job.cancelled() and obs_job.exception() is None:
+            seen = obs_job.result()
+        if seen is not None and seen.window is not None and window is not None and seen.window.hwnd == window.hwnd:
+            now = mask_shot(now, secure_rects(seen.table, screen=True), max_edge=CHECK_EDGE)
+        if old is not None and before is not None:
+            old = mask_shot(old, secure_rects(before.table, screen=True), max_edge=CHECK_EDGE)
+        # Vayke's own windows and administrator windows: their text is never read.
+        readable = window is not None and not window.own and not window.elevated
+        if now is not None and readable:
             jobs["text_now"] = asyncio.ensure_future(self._read_text(now))
-        if old is not None and now is not None and now.image is not None:
+        if old is not None and now is not None and now.image is not None and readable:
             jobs["text_before"] = asyncio.ensure_future(self._read_text(old))
         pending = [j for j in jobs.values() if not j.done()]
         if pending:

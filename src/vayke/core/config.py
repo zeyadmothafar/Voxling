@@ -103,7 +103,9 @@ class Settings:
     # maghrebi, sudanese, msa (brain/live/prompt.ARABIC_DIALECTS)
     arabic_dialect: str = "match"
     live_web_search: bool = True  # conversations may use Google Search for current facts
-    camera_allowed: bool = True  # a conversation may look through the webcam when the user asks
+    # A conversation may look through the webcam when the user asks. Off until the user turns it on in
+    # Settings > Privacy (or setup): the camera is never on by default.
+    camera_allowed: bool = False
     # Conversation models per engine besides Gemini (whose is live_model), e.g. {"openai": "gpt-realtime-2.1"}
     live_models: dict = field(default_factory=dict)
     tts_enabled: bool = True
@@ -155,7 +157,7 @@ def settings_path() -> Path:
     return config_dir() / "settings.json"
 
 
-SETTINGS_VERSION = 2  # 2: drive_fallback gained "session", the new default
+SETTINGS_VERSION = 3  # 2: drive_fallback gained "session", the new default. 3: the camera is off by default
 COMMAND_POLICIES: tuple[str, ...] = ("ask", "quiet")
 LEGACY_APP_NAMES: tuple[str, ...] = ("Amrak",)  # what the app was called before
 
@@ -209,6 +211,8 @@ def load_settings(path: Path | None = None) -> Settings:
         s.command_policy = "ask"  # an unknown value never loosens anything
     if s.settings_version < 2 and s.drive_fallback == "ask":
         s.drive_fallback = "session"  # "ask" was only the old default; asking once per session replaced it
+    if s.settings_version < 3:
+        s.camera_allowed = False  # saved as the old default (on), never chosen: the user turns it on themselves
     s.settings_version = SETTINGS_VERSION
     return s
 
