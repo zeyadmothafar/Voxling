@@ -183,6 +183,9 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
 )
 
 SKILL_TOOL = "skill"
+# A drag line that names a chart, in the languages Vayke speaks
+_CHART_WORDS = re.compile(r"chart|graph|plot|diagram|مخطط|رسم\s*بياني|gr[aá]fic|graphique|grafiek", re.I)
+_TITLE_WORDS = re.compile(r"title|heading|عنوان|t[ií]tulo|titre|titel", re.I)  # a drag of a chart's title
 
 
 def skill_spec(names: list[str]) -> ToolSpec:
@@ -600,6 +603,11 @@ def screen_summary(obs: Observation) -> str:
     head = "[Vayke] " + screen_sentence(obs.window)
     if obs.window is not None and obs.window.elevated:
         return head + " It runs as administrator, so Vayke cannot read or act inside it."
+    if obs.window is not None and obs.window.app.casefold() == "excel":
+        head += (" Move, resize or recolor a chart here with the skill office.excel_chart_update (shift_columns and "
+                 "shift_rows move it from where it is; for the parts inside it, title_position moves the title: "
+                 "center, middle, left, right; title_size and title_bold style it; x_axis_title, y_axis_title and "
+                 "data_label_position); never drag it.")
     return head + " " + controls_text(obs)
 
 
@@ -1814,6 +1822,12 @@ class LiveTools:
                     "to switch to In the background with the mode tool if they want it done for them."
                 )
                 return await self._outcome(False, results)
+            if not ink_only and mode in ("background", "drive"):
+                error = await self._chart_drag(prep, obs, lines[i])
+                if error:
+                    _kind("chart_drag")
+                    results.append(f"Line {i + 1} not done: {error}")
+                    return await self._outcome(False, results)
             if not ink_only and mode in ("background", "drive") and self._calendar_save(prep, obs):
                 error = await self._calendar_problem(obs)
                 if error:
@@ -1829,6 +1843,38 @@ class LiveTools:
                 return out
             obs = await self._after(prep.commands, obs)
         return await self._outcome(True, results)
+
+    async def _chart_drag(self, prep, obs: Observation, line: str) -> str:
+        """A drag in Excel that would grab a chart: nothing is dragged, the model is sent to the chart skill.
+
+        Dragging a chart from here moves nothing (seen on a real Excel: three drags, no move), while the
+        skill moves it exactly. Excel's own hit test says whether the drag starts on a chart; when Excel
+        does not answer, a line that names a chart is treated the same way. Other drags run as before.
+        """
+        win = obs.window
+        if win is None or win.app.casefold() != "excel" or obs.frame is None:
+            return ""
+        drag = next((c for c in prep.commands if c.verb == "drag" and c.x is not None and c.y is not None), None)
+        if drag is None:
+            return ""
+        from ...skills import office  # Office is loaded only when a drag in Excel needs it
+
+        chart = await office.chart_at_point(*obs.frame.to_screen(drag.x, drag.y))
+        how = ("shift_columns moves it right (negative: left), shift_rows moves it down (negative: up), "
+               "move_to puts it at a cell, size or scale resizes it, title_position moves its title (center, "
+               "middle, left, right)")
+        if chart:
+            where = f" (it covers {chart['cells']})" if chart.get("cells") else ""
+            example, does = ('"title_position": "center"', "to centre its title") if _TITLE_WORDS.search(line) \
+                else ('"shift_columns": 3', "to move it right")
+            return (f'nothing was dragged: Vayke changes Excel charts with a skill, not by dragging. That drag '
+                    f'would grab the chart "{chart["chart"]}"{where}. Call the skill tool with name '
+                    f'"office.excel_chart_update" and args {{"chart": "{chart["chart"]}", {example}}} '
+                    f"{does}; {how}.")
+        if _CHART_WORDS.search(line):
+            return ('nothing was dragged: Vayke changes Excel charts with a skill, not by dragging. Call the skill '
+                    f'tool with name "office.excel_chart_update"; {how}.')
+        return ""
 
     def _calendar_target(self, obs: Observation) -> dict:
         title = obs.window.title.casefold() if obs.window else ""

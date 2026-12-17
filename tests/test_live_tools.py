@@ -1435,3 +1435,96 @@ def test_moving_the_mouse_after_an_action_finished_is_not_taking_over():
         assert t.posted_input()  # a key an earlier step left held still counts
     finally:
         loop.close()
+
+
+# --------------------------------------------------------------------------- drags on Excel charts
+
+
+def _charts(monkeypatch, answer):
+    from vayke.skills import office
+    asked = []
+
+    async def chart_at(sx, sy, timeout=1.5):
+        asked.append((sx, sy))
+        return answer
+
+    monkeypatch.setattr(office, "chart_at_point", chart_at)
+    return asked
+
+
+def _in_excel(h):
+    w = h.shell.window
+    h.shell.window = WindowInfo(hwnd=w.hwnd, pid=w.pid, app="excel", title="Book1 - Excel", rect=w.rect)
+
+
+def test_a_drag_that_would_grab_an_excel_chart_is_sent_to_the_chart_skill(monkeypatch):
+    asked = _charts(monkeypatch, {"chart": "Chart 1", "cells": "E2:L16", "sheet": "Sheet1"})
+
+    async def main():
+        h = await started(mode="drive")
+        _in_excel(h)
+        out = await call_tool(h, "act", lines=['drag @"name field" @"Search button"'])
+        assert out["ok"] is False, out
+        text = json.dumps(out)
+        assert "office.excel_chart_update" in text and '\\"Chart 1\\"' in text and "E2:L16" in text
+        assert "nothing was dragged" in text
+        assert [e for e in h.inp.events if e.kind == "mouse_down"] == [] and h.els.acts == []
+        assert len(asked) == 1  # Excel's hit test was asked where the drag starts
+        await h.session.stop()
+
+    run(main())
+
+
+def test_a_drag_naming_a_chart_is_sent_to_the_skill_when_excel_cannot_say(monkeypatch):
+    _charts(monkeypatch, None)
+
+    async def main():
+        h = await started(mode="drive", checker_turns=[["500 500"], ["700 500"]], coordinate_space="norm1000")
+        _in_excel(h)
+        out = await call_tool(h, "act", lines=['drag @"the sales chart" @"cell H2"'])
+        assert out["ok"] is False, out
+        assert "office.excel_chart_update" in json.dumps(out)
+        assert [e for e in h.inp.events if e.kind == "mouse_down"] == []
+        await h.session.stop()
+
+    run(main())
+
+
+def test_a_drag_of_a_chart_title_is_sent_to_the_title_place(monkeypatch):
+    """The user's case: "move the chart title to the center of the chart". The example names title_position."""
+    _charts(monkeypatch, {"chart": "Chart 1", "cells": "E2:L16", "sheet": "Sheet1"})
+
+    async def main():
+        h = await started(mode="drive", checker_turns=[["500 500"], ["700 500"]], coordinate_space="norm1000")
+        _in_excel(h)
+        out = await call_tool(h, "act", lines=['drag @"the chart title" @"the top middle of the chart"'])
+        assert out["ok"] is False, out
+        text = json.dumps(out)
+        assert '\\"title_position\\": \\"center\\"' in text and "shift_columns\\\": 3" not in text
+        assert [e for e in h.inp.events if e.kind == "mouse_down"] == []
+        await h.session.stop()
+
+    run(main())
+
+
+def test_other_drags_still_run(monkeypatch):
+    asked = _charts(monkeypatch, None)
+
+    async def main():
+        # In Excel, a drag that is not on a chart and names none runs as before.
+        h = await started(mode="drive")
+        _in_excel(h)
+        out = await call_tool(h, "act", lines=['drag @"name field" @"Search button"'])
+        assert out["ok"] is True, out
+        assert len([e for e in h.inp.events if e.kind == "mouse_down"]) == 1
+        assert len(asked) == 1
+        await h.session.stop()
+        # Outside Excel, Excel is never asked.
+        asked.clear()
+        h = await started(mode="drive")
+        out = await call_tool(h, "act", lines=['drag @"name field" @"Search button"'])
+        assert out["ok"] is True, out
+        assert asked == []
+        await h.session.stop()
+
+    run(main())

@@ -62,4 +62,6 @@ vayke = ["ui/assets/*", "ui/locales/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# This checkout's src first, so a git worktree tests its own code, not the one the shared venv was installed from
+pythonpath = ["src"]
 addopts = "-q"

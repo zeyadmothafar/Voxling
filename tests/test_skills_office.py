@@ -492,6 +492,8 @@ class FakePptText:
         self.HasTextFrame, self.HasTable = office._MSO_TRUE, office._MSO_FALSE
         self.Left, self.Top, self.Width, self.Height = _PLACES.get(kind, place)
         self.TextFrame2 = SimpleNamespace(AutoSize=0)
+        self.Fill = SimpleNamespace(Visible=office._MSO_FALSE, Solid=lambda: None, ForeColor=SimpleNamespace(RGB=None),
+                                    Transparency=0.0)
         font = SimpleNamespace(Color=SimpleNamespace(RGB=None))
         paragraph = SimpleNamespace(TextDirection=None, Alignment=None, Bullet=SimpleNamespace(Visible=0))
         text = SimpleNamespace(Text="", Font=font, ParagraphFormat=paragraph)
@@ -1044,7 +1046,7 @@ def test_table_sort_and_chart(com, ctx):
 
 
 @pytest.mark.parametrize("args, says", [
-    ({}, "Say what to change on the chart"),
+    ({}, "To move the chart, give shift_columns"),
     ({"color": "bluish"}, "bluish is not a color Vayke knows"),
     ({"size": "large", "scale": 2}, "not both"),
     ({"scale": 9}, "from 0.2 to 5"),
@@ -1073,6 +1075,166 @@ def test_chart_arguments_models_invent_are_tidied():
                        size="bigger", show_legend=False, theme={"text_color": "white"})
     assert args == {"chart": "Chart 1", "background": "black", "color": "orange", "move_to": "below data",
                     "size": "large", "legend": "none", "text_color": "white"}
+
+
+@pytest.mark.parametrize("args, plan", [
+    ({"move_to": "right"}, {"shift": (0, office.CHART_SHIFT_COLUMNS)}),
+    ({"move_to": "a bit more to the right"}, {"shift": (0, office.CHART_SHIFT_COLUMNS)}),
+    ({"move_to": "right", "shift_columns": 2}, {"shift": (0, 2)}),
+    ({"move_to": "left", "shift_columns": 2}, {"shift": (0, -2)}),
+    ({"move_to": "move it down a little"}, {"shift": (office.CHART_SHIFT_ROWS, 0)}),
+    ({"move_to": "up and left"}, {"shift": (-office.CHART_SHIFT_ROWS, -office.CHART_SHIFT_COLUMNS)}),
+    ({"shift_rows": -4}, {"shift": (-4, 0)}),
+    ({"move_to": "below the data"}, {"move_to": "below"}),
+    ({"move_to": "next to the data"}, {"move_to": "right"}),
+    ({"move_to": "h2"}, {"move_to": "H2"}),
+])
+def test_a_move_in_a_direction_starts_where_the_chart_is(args, plan):
+    """The user's case: "move the chart to the right" became move_to D1, a cell the model guessed, and the
+    chart went up; asked again, it went down. A direction now moves it from where it is."""
+    assert office._chart_plan(args, creating=False) == plan
+
+
+@pytest.mark.parametrize("args, says", [
+    ({"move_to": "H2", "shift_rows": 3}, "not both"),
+    ({"shift_columns": "lots"}, "whole number of rows"),
+    ({"move_to": "over there"}, "by a direction (right, left, up, down)"),
+])
+def test_chart_moves_that_cannot_both_happen_are_refused(args, says):
+    with pytest.raises(office.OfficeError) as err:
+        office._chart_plan(args, creating=False)
+    assert says in str(err.value)
+
+
+@pytest.mark.parametrize("args, plan", [
+    ({"title_position": "center"}, {"title_position": "center"}),
+    ({"title_position": "top right"}, {"title_position": "right"}),
+    ({"title_position": "Top-Left"}, {"title_position": "left"}),
+    ({"title_position": "middle of the plot"}, {"title_position": "middle"}),
+    ({"title_position": "top middle"}, {"title_position": "center"}),
+    ({"title_position": "centred overlay"}, {"title_position": "overlay"}),
+    ({"title_size": 18.2, "title_bold": True}, {"title_size": 18.0, "title_bold": True}),
+    ({"x_axis_title": " Month ", "y_axis_title": ""}, {"x_axis_title": "Month", "y_axis_title": ""}),
+    ({"data_label_position": "outside end"}, {"data_label_position": "outside_end"}),
+    ({"data_label_position": "inside", "data_labels": True}, {"data_label_position": "inside_end", "data_labels": True}),
+])
+def test_chart_parts_inside_are_planned(args, plan):
+    """The user's case: "move the chart title to the center of the chart" had no skill to do it."""
+    assert office._chart_plan(args, creating=False) == plan
+
+
+@pytest.mark.parametrize("args, says", [
+    ({"title_position": "somewhere"}, "A chart title goes center"),
+    ({"title_size": 200}, "from 6 to 72 points"),
+    ({"title_size": "big"}, "from 6 to 72 points"),
+    ({"show_title": False, "title_position": "center"}, "Hide the title or place and style it"),
+    ({"title": "", "title_bold": True}, "Hide the title or place and style it"),
+    ({"data_label_position": "sideways"}, "Data labels go center"),
+    ({"data_labels": False, "data_label_position": "center"}, "Hide the data labels or place them"),
+    ({"title_size_change": 0}, "Change a chart title's size by some points"),
+    ({"title_size": 20, "title_size_change": 4}, "a size or change its size, not both"),
+])
+def test_chart_parts_that_cannot_be_are_refused(args, says):
+    with pytest.raises(office.OfficeError) as err:
+        office._chart_plan(args, creating=False)
+    assert says in str(err.value)
+
+
+def test_chart_title_names_models_invent_are_tidied():
+    assert _normalized("office.excel_chart_update", title_position="top centre") == {"title_position": "center"}
+    assert _normalized("office.excel_chart_update", title_align="center") == {"title_position": "center"}
+    assert _normalized("office.excel_chart_update", title_alignment="Right") == {"title_position": "right"}
+    assert _normalized("office.excel_chart_update", title={"text": "Sales", "position": "center", "bold": True,
+                                                           "font": {"size": 18}}) == {
+        "title": "Sales", "title_position": "center", "title_bold": True, "title_size": 18}
+    assert _normalized("office.excel_chart_update", title={"position": "middle"}) == {"title_position": "middle"}
+    assert _normalized("office.excel_chart_update", style={"title_font_size": 16}, x_axis_label="Month",
+                       vertical_axis_title="Units") == {"title_size": 16, "x_axis_title": "Month",
+                                                        "y_axis_title": "Units"}
+    assert _normalized("office.excel_chart_update", data_labels="outside end") == {
+        "data_labels": True, "data_label_position": "outside_end"}
+    assert _normalized("office.excel_chart_update", data_labels="none") == {"data_labels": False}
+    assert _normalized("office.excel_chart_update", data_labels="show") == {"data_labels": True}
+    # Gemini sent {"title_bold": true, "title_size": "larger"} for "make the title bigger and bold"
+    assert _normalized("office.excel_chart_update", title_bold=True, title_size="larger") == {
+        "title_bold": True, "title_size_change": 4.0}
+    assert _normalized("office.excel_chart_update", title_size="-2") == {"title_size_change": -2.0}
+    assert _normalized("office.excel_chart_update", title_size="18pt") == {"title_size": 18.0}
+
+
+def test_chart_schemas_name_the_parts_inside():
+    for name in ("office.excel_chart_update", "office.excel_chart"):
+        skill = REGISTRY[name]
+        props = skill.params["properties"]
+        for key in ("title_position", "title_size", "title_bold", "x_axis_title", "y_axis_title",
+                    "data_label_position"):
+            assert key in props, (name, key)
+        assert set(props["title_position"]["enum"]) == {"center", "top", "above", "middle", "left", "right",
+                                                        "overlay"}
+        assert not check_args(skill.params, {"title_position": "center", "title_size": 18, "title_bold": True,
+                                             "data_label_position": "outside_end"})[1]
+        assert "must be one of" in check_args(skill.params, {"title_position": "sideways"})[1]
+    assert "title_position" in REGISTRY["office.excel_chart_update"].summary
+    assert "move the title to the center" in REGISTRY["office.excel_chart_update"].summary
+
+
+def test_chart_title_place_is_read_from_its_box():
+    """Where the result says the title is comes from the title's box in the chart, as Excel reports it."""
+    def chart(left, top, width=60.0, height=20.0, shown=True):
+        return SimpleNamespace(HasTitle=shown, ChartTitle=SimpleNamespace(Left=left, Top=top, Width=width, Height=height),
+                               ChartArea=SimpleNamespace(Width=480.0, Height=288.0))
+    assert office._title_where(chart(210, 2)) == "top center"
+    assert office._title_where(chart(400, 2)) == "top right"
+    assert office._title_where(chart(6, 2)) == "top left"
+    assert office._title_where(chart(220, 130)) == "middle center"
+    assert office._title_where(chart(210, 2, shown=False)) == ""
+    assert office._title_said({"title_position": "center"}, {"title_at": "top center", "title": "x"}) == \
+        "The title is now centred at the top of the chart."
+    assert office._title_said({"color": "red"}, {"title_at": "top center"}) == ""
+
+
+@pytest.mark.parametrize("args, plan", [
+    ({"move_to": "UP2"}, {"move_to": "UP2"}),  # a cell, not "up"
+    ({"move_to": "le5"}, {"move_to": "LE5"}),
+    ({"move_to": "right 2"}, {"shift": (0, 2)}),
+    ({"move_to": "2 columns to the right"}, {"shift": (0, 2)}),
+    ({"move_to": "left5"}, {"shift": (0, -5)}),
+    ({"move_to": "down 4 rows and right 1"}, {"shift": (4, 1)}),
+    ({"move_to": "right 2", "shift_columns": 6}, {"shift": (0, 6)}),  # the argument wins over the words
+    ({"shift_rows": 0, "shift_columns": 2}, {"shift": (0, 2)}),  # zero rows: no move that way
+    ({"shift_rows": 0}, {}),
+])
+def test_audit_chart_moves_read_cells_numbers_and_zero(args, plan):
+    """Audit: UP2 was read as "up", "right 2" moved 3 columns, and shift_rows=0 was refused."""
+    assert office._chart_plan(args, creating=False) == plan
+
+
+@pytest.mark.parametrize("args, says", [
+    ({"move_to": "right 2.5"}, "whole number"),
+    ({"move_to": "right 2 3"}, "next to its direction"),
+    ({"move_to": "right 900"}, "up to 100"),
+])
+def test_audit_chart_move_numbers_that_cannot_be_used_are_refused(args, says):
+    with pytest.raises(office.OfficeError) as err:
+        office._chart_plan(args, creating=False)
+    assert says in str(err.value)
+
+
+def test_audit_colors_point_by_point_are_capped():
+    """Audit: colouring one series point by point made one COM call per point, however many there were."""
+    touched = []
+
+    class Point:
+        def __init__(self):
+            self.Format = SimpleNamespace(Fill=SimpleNamespace(Visible=0, Solid=lambda: touched.append(1),
+                                                               ForeColor=SimpleNamespace(RGB=0)))
+
+    points = [Point() for _ in range(office.MAX_CHART_POINTS + 1)]
+    series = SimpleNamespace(Points=lambda: SimpleNamespace(Count=len(points), Item=lambda i: points[i - 1]))
+    chart = SimpleNamespace(ChartType=5, SeriesCollection=lambda: SimpleNamespace(Count=1, Item=lambda i: series))
+    done, failed = office._apply_chart(None, SimpleNamespace(Chart=chart), {"colors": [0xFF, 0xFF00]})
+    assert done == [] and len(failed) == 1 and str(office.MAX_CHART_POINTS) in failed[0]
+    assert touched == []
 
 
 def test_color_codes_take_hex_and_basic_names():
@@ -1605,14 +1767,39 @@ def test_real_excel_chart_is_moved_resized_and_recolored(private_com, ctx):
     values = [["Month", "Sales", "Costs"], ["Jan", 10, 7], ["Feb", 14, 8], ["Mar", 12, 9], ["Apr", 18, 11]]
     assert run("office.excel_new", ctx, values=values, header=True).ok
     r = run("office.excel_chart", ctx, type="column", title="Sales")
-    assert r.ok and r.data["chart"] == "Chart 1"
+    assert r.ok and r.data["chart"] == "Chart 1" and r.data["cells"].startswith("D1:")
+    assert f"It covers {r.data['cells']}." in r.summary
+    r = run("office.excel_chart_update", ctx, move_to="right")  # from where it is: three columns on, same rows
+    assert r.ok and r.data["top_left_cell"] == "G1" and "moved 3 columns right" in r.summary
+    assert f"It now covers {r.data['cells']}." in r.summary
+    r = run("office.excel_chart_update", ctx, shift_rows=2, shift_columns=-1)
+    assert r.ok and r.data["top_left_cell"] == "F3"
+    r = run("office.excel_chart_update", ctx, shift_columns=-40)  # stops at the sheet's edge and says so
+    assert r.ok and r.data["top_left_cell"] == "A3" and "5 columns left, to the sheet's edge" in r.summary
+    r = run("office.excel_chart_update", ctx, move_to="left")
+    assert not r.ok and "already at the sheet's edge" in r.summary
+
+    def right_to_left(on):
+        private_com._owned[office.EXCEL].ActiveWorkbook.ActiveSheet.DisplayRightToLeft = on
+
+    private_com.call(lambda: right_to_left(True), 10)  # column A is on the right: "left" goes away from it
+    r = run("office.excel_chart_update", ctx, move_to="left")
+    assert r.ok and r.data["top_left_cell"] == "D3" and "3 columns left" in r.summary
+    r = run("office.excel_chart_update", ctx, move_to="right", shift_columns=1)  # towards column A
+    assert r.ok and r.data["top_left_cell"] == "C3"
+    r = run("office.excel_chart_update", ctx, move_to="H5")
+    assert r.ok and r.data["top_left_cell"] == "H5"
+    private_com.call(lambda: right_to_left(False), 10)
+    r = run("office.excel_chart_update", ctx, move_to="A3")
+    assert r.ok and r.data["top_left_cell"] == "A3"
     t0 = time.perf_counter()
     r = run("office.excel_chart_update", ctx, move_to="below data", color="orange", background="black",
             text_color="white", legend="bottom", size="large")
     took = time.perf_counter() - t0
     assert r.ok, r.summary
     assert not r.data["not_changed"] and len(r.data["changed"]) == 6
-    assert r.data["top_left_cell"] == "A7" and (r.data["width"], r.data["height"]) == (720, 432)
+    assert r.data["top_left_cell"] == "A7"
+    assert abs(r.data["width"] - 720) <= 1 and abs(r.data["height"] - 432) <= 1  # Excel rounds to its grid
     assert "#F57C00" in r.summary and "background #000000" in r.summary
     print(f"\n[real Excel] chart moved, resized and recolored in {took * 1000:.0f} ms")
 
@@ -1642,6 +1829,100 @@ def test_real_excel_chart_is_moved_resized_and_recolored(private_com, ctx):
     assert r.ok and r.data["chart"] == "Chart 2"
     r = run("office.excel_chart_update", ctx, chart="Nope", color="red")
     assert not r.ok and "Charts there: Chart 1 (Monthly sales), Chart 2 (Second)" in r.summary
+
+
+@pytest.mark.skipif(not _installed("Excel.Application"), reason="real Office: Excel is not installed")
+def test_real_excel_chart_title_is_placed_and_styled(private_com, ctx):
+    """The user's case: "move the chart title to the center of the chart", with the placeholder title
+    dragged to the top right of a clustered column chart, could not be done: no skill moved a chart's parts."""
+    values = [["Color", "2019", "2020", "2021"], ["Purple", 10, 8, 1], ["Blue", 8, 6, 2], ["Red", 5, 5, 0],
+              ["Other", 8, 2, 3], ["Total", 44, 26, 13]]
+    assert run("office.excel_new", ctx, values=values, header=True).ok
+    assert run("office.excel_chart", ctx, type="column").ok
+    excel = private_com._owned[office.EXCEL]
+
+    def chart():
+        return excel.ActiveWorkbook.ActiveSheet.ChartObjects().Item(1).Chart
+
+    def to_top_right():
+        c = chart()
+        c.HasTitle = True
+        c.ChartTitle.Left = float(c.ChartArea.Width) - float(c.ChartTitle.Width) - 4
+
+    def title_now():
+        c = chart()
+        t, area, plot = c.ChartTitle, c.ChartArea, c.PlotArea
+        return {"text": str(t.Text), "middle_x": float(t.Left) + float(t.Width) / 2,
+                "middle_y": float(t.Top) + float(t.Height) / 2, "area_w": float(area.Width),
+                "area_h": float(area.Height), "overlay": not t.IncludeInLayout, "size": float(t.Font.Size),
+                "bold": bool(t.Font.Bold), "left": float(t.Left), "width": float(t.Width),
+                "plot_x": float(plot.InsideLeft) + float(plot.InsideWidth) / 2,
+                "plot_y": float(plot.InsideTop) + float(plot.InsideHeight) / 2}
+
+    private_com.call(to_top_right, 10)
+    assert run("office.excel_chart_update", ctx, color="orange").data["title_at"] == "top right"
+    r = run("office.excel_chart_update", ctx, **office._normalize_chart({"title_position": "center of the chart"}))
+    assert r.ok and not r.data["not_changed"], r.summary
+    assert "title centred at the top" in r.summary and "The title is now centred at the top of the chart." in r.summary
+    assert r.data["title_at"] == "top center"
+    now = private_com.call(title_now, 10)  # read straight from Excel, not from the skill's own report
+    assert abs(now["middle_x"] - now["area_w"] / 2) <= 2 and now["middle_y"] < now["area_h"] / 4
+    assert not now["overlay"] and now["text"] == "Chart Title"
+
+    r = run("office.excel_chart_update", ctx, title="Favourite colors", title_size=20, title_bold=True,
+            title_position="center", x_axis_title="Color", y_axis_title="People",
+            data_label_position="outside_end")
+    assert r.ok and not r.data["not_changed"] and len(r.data["changed"]) == 7, r.summary
+    now = private_com.call(title_now, 10)  # bigger text, still centred: it is placed after it grows
+    assert now["text"] == "Favourite colors" and now["size"] == 20 and now["bold"]
+    assert abs(now["middle_x"] - now["area_w"] / 2) <= 2
+
+    def axes():
+        c = chart()
+        return ([str(c.Axes(i).AxisTitle.Text) for i in (1, 2)],
+                {int(c.SeriesCollection(i).DataLabels().Position) for i in (1, 2, 3)})
+    assert private_com.call(axes, 10) == (["Color", "People"], {2})
+    r = run("office.excel_chart_update", ctx, **office._normalize_chart({"title_size": "bigger"}))  # Gemini's words
+    assert r.ok and "title size 24 points" in r.summary, r.summary
+    now = private_com.call(title_now, 10)
+    assert now["size"] == 24 and abs(now["middle_x"] - now["area_w"] / 2) <= 2  # Excel keeps its own title centred
+
+    r = run("office.excel_chart_update", ctx, title_position="left")
+    assert r.ok and r.data["title_at"] == "top left" and "top left" in r.summary
+    now = private_com.call(title_now, 10)
+    assert abs(now["left"] - 6) <= 1
+    r = run("office.excel_chart_update", ctx, title_position="right")
+    assert r.ok and r.data["title_at"] == "top right"
+    now = private_com.call(title_now, 10)
+    assert abs(now["left"] + now["width"] + 6 - now["area_w"]) <= 1.5
+    r = run("office.excel_chart_update", ctx, title_position="middle")
+    assert r.ok and r.data["title_at"] == "middle center", r.summary
+    now = private_com.call(title_now, 10)
+    assert now["overlay"] and abs(now["middle_x"] - now["plot_x"]) <= 2 and abs(now["middle_y"] - now["plot_y"]) <= 2
+    r = run("office.excel_chart_update", ctx, title_position="overlay", title_bold=False)
+    assert r.ok and r.data["title_at"] == "top center" and not r.data["not_changed"], r.summary
+    now = private_com.call(title_now, 10)
+    assert now["overlay"] and not now["bold"] and abs(now["middle_x"] - now["area_w"] / 2) <= 2
+    r = run("office.excel_chart_update", ctx, title_position="top", y_axis_title="")
+    assert r.ok and "value axis title removed" in r.summary
+    assert not private_com.call(lambda: bool(chart().Axes(2).HasTitle), 10)
+    assert not private_com.call(title_now, 10)["overlay"]
+
+    r = run("office.excel_chart_update", ctx, show_title=False)
+    assert r.ok and "title_at" not in r.data
+    r = run("office.excel_chart_update", ctx, title_position="center")  # placing a hidden title shows it
+    assert r.ok and r.data["title_at"] == "top center"
+
+    # a part Excel cannot have is reported as not done: a pie has no axes, and no data labels above a bar
+    r = run("office.excel_chart_update", ctx, data_label_position="above")
+    assert not r.ok and "data labels above" in r.summary and "not done" in r.summary
+    r = run("office.excel_chart_update", ctx, type="pie", x_axis_title="Color")
+    assert r.ok and r.data["not_changed"] == ["category axis title Color"], r.summary
+    assert "those parts are not done" in r.summary
+
+    r = run("office.excel_chart", ctx, type="bar", title="Second", title_position="left", title_size=16,
+            move_to="H30")
+    assert r.ok and "The title is now at the top left of the chart." in r.summary, r.summary
 
 
 @pytest.mark.skipif(not _installed("Word.Application"), reason="real Office: Word is not installed")
@@ -2257,6 +2538,57 @@ def test_real_powerpoint_pictures_go_full_screen_and_an_empty_update_says_so(pri
     target = tmp_path / "full.pptx"
     assert run("office.ppt_save", ctx, path=str(target)).ok
 
+
+
+def _covers(deck, picture):
+    width, height = deck.PageSetup.SlideWidth, deck.PageSetup.SlideHeight
+    return (picture.Left <= 1 and picture.Top <= 1 and picture.Left + picture.Width >= width - 1
+            and picture.Top + picture.Height >= height - 1)
+
+
+def test_a_deck_wide_full_layout_reaches_pictures_placed_in_the_same_update(com, ctx, tmp_path):
+    """Audit: ppt_update(image_layout="full") laid new pictures out beside the text, then skipped them."""
+    a, b = _pictures(tmp_path, "a.png", "b.png")
+    assert run("office.ppt_new", ctx, slides=[{"title": "One"}]).ok
+    r = run("office.ppt_update", ctx, image_layout="full",
+            slides=[{"number": 1, "image": a}, {"number": 2, "title": "Two", "image": b}])
+    assert r.ok, r.summary
+    deck, = com.running[office.POWERPOINT].decks
+    for slide in deck.slides:
+        picture, = _vayke_pictures(slide)
+        assert _covers(deck, picture), (picture.Left, picture.Top, picture.Width, picture.Height)
+    assert "full screen" in r.summary
+
+
+def test_deck_colours_keep_the_white_text_on_full_screen_slides(com, ctx, tmp_path):
+    """Audit: ppt_new with a theme recoloured the white text on the dark bands of full-screen slides."""
+    a, = _pictures(tmp_path, "a.png")
+    r = run("office.ppt_new", ctx, slides=[{"title": "Mars", "image": a}, {"title": "Plain"}],
+            image_layout="full", theme={"background": "#FFFFFF", "foreground": "#202020", "accent": "#1E88E5"})
+    assert r.ok, r.summary
+    full, plain = com.running[office.POWERPOINT].decks[0].slides
+    title = full.Shapes.items[0]
+    assert title.Fill.Visible == office._MSO_TRUE and title.TextFrame.TextRange.Font.Color.RGB == 0xFFFFFF
+    assert plain.Shapes.items[0].TextFrame.TextRange.Font.Color.RGB == 0xE5881E  # the accent, as before
+
+
+def test_a_picture_back_beside_the_text_takes_the_dark_bands_away(com, ctx, tmp_path):
+    """Audit: going from "full" back to "auto" left the dark see-through bands and the white text."""
+    a, = _pictures(tmp_path, "a.png")
+    assert run("office.ppt_new", ctx, slides=[{"title": "Mars", "bullets": ["Red"], "image": a}],
+               image_layout="full", theme={"foreground": "#202020"}).ok
+    assert run("office.ppt_new", ctx, slides=[{"title": "No theme", "image": a}], image_layout="full").ok
+    themed, plain = (deck.slides[0] for deck in com.running[office.POWERPOINT].decks)
+    title, body = themed.Shapes.items[:2]
+    assert title.Fill.Visible == office._MSO_TRUE and body.TextFrame.TextRange.Font.Color.RGB == 0xFFFFFF
+    for number, deck in ((1, "Presentation1"), (1, "Presentation2")):
+        r = run("office.ppt_update", ctx, presentation=deck, slides=[{"number": number, "image_layout": "auto"}])
+        assert r.ok and "beside the text" in r.summary, r.summary
+    for shape in (title, body):  # the deck's own text colour again
+        assert shape.Fill.Visible == office._MSO_FALSE
+        assert shape.TextFrame.TextRange.Font.Color.RGB == 0x202020
+    shape = plain.Shapes.items[0]  # no colour on the master: the text follows the theme's text colour
+    assert shape.Fill.Visible == office._MSO_FALSE and shape.TextFrame.TextRange.Font.Color.ObjectThemeColor == 13
 
 
 def test_an_update_that_changes_nothing_says_so():
