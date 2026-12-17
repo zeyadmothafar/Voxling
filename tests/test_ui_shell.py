@@ -41,7 +41,16 @@ from vayke.ui import shell_live as L
 from vayke.ui import widgets as W
 from vayke.ui.bridge import LIVE_STATES, AppContext, Bridge
 from vayke.ui.history import HistoryWindow, steps_from_rows, when_text
-from vayke.ui.onboarding import CONSENT_STEP, DISCLOSURE_STEP, MODEL_STEP, STEP_NAMES, TRY_STEP, VOICE_STEP, Onboarding
+from vayke.ui.onboarding import (
+    ACTING_STEP,
+    DISCLOSURE_STEP,
+    MODEL_STEP,
+    STEP_NAMES,
+    TRY_STEP,
+    VOICE_STEP,
+    WELCOME_STEP,
+    Onboarding,
+)
 from vayke.ui.panel import (
     EXAMPLES,
     ORB_CLEARANCE,
@@ -1325,7 +1334,9 @@ def test_onboarding_cannot_pass_the_disclosure_without_acceptance(app, keep):
     ob = Onboarding(ctx)
     keep(ob)
     saved = Spy(ctx.bridge.settingsSaved)
-    assert ob.step_name() == "welcome" and ob.back.isHidden()
+    assert ob.step_name() == "language" and ob.back.isHidden(), "the language comes first"
+    ob.next.click()
+    assert ob.step() == WELCOME_STEP and ob.next.text() == "Get started"
     ob.next.click()
     assert ob.step() == DISCLOSURE_STEP
     shown = " ".join(ob.disclosure_labels)
@@ -1368,14 +1379,17 @@ def test_onboarding_model_step_key_test_and_demo(app, keep):
     ob.key.test.click()
     assert asked.last == ("anthropic", "claude-opus-5-5", "bad-key") and ob.key.test.busy
     ctx.bridge.keyCheckResult.emit("anthropic", False, "Anthropic did not accept this key.")
-    assert ob.key.result.state == "error" and "did not accept" in ob.key.result.text.text()
+    assert ob.key_problem() == "key" and is_shown(ob.key_help), "a wrong key gets plain help with a way on"
+    assert ob.key_help.message_label.text() == "Anthropic did not accept this key."
+
     assert ctx.secrets.get("anthropic") is None
 
     # the right key is saved by a successful test
     ob.key.edit.setText(SECRET)
     ob.key.test.click()
-    ctx.bridge.keyCheckResult.emit("anthropic", True, "It works.")
-    assert ob.key.result.state == "ok"
+    ctx.bridge.keyCheckResult.emit("anthropic", True, "Anthropic is ready with claude-opus-5-5.")
+    assert ob.key.result.state == "ok" and ob.key_help.isHidden()
+    assert ob.key.result.text.text() == "It works. Vayke is connected to Anthropic.", "no model names on success"
     assert ctx.secrets.get("anthropic") == SECRET and ob.key.stack.currentIndex() == 1
     assert ob.key.edit.text() == ""
     assert SECRET not in json.dumps(asdict(ctx.settings))
@@ -1394,14 +1408,14 @@ def test_onboarding_model_step_key_test_and_demo(app, keep):
     assert ctx.settings.provider.startswith("ollama:") and ob.next.isEnabled()
     assert is_shown(ob.base_url) and ob.key.stack.currentIndex() == 2
     ob.provider.setCurrentIndex(ob.provider.findData("openai"))
-    assert not ob.next.isEnabled() and is_shown(ob.gate_hint)
+    assert not ob.next.isEnabled() and is_shown(ob.footer_links)
 
     # the demo path needs nothing
     ob.demo_link.click()
     assert ctx.settings.provider == "demo:" and ob.vendor() == "demo"
     assert ob.next.isEnabled() and ob.model.isHidden() and ob.demo_link.isHidden()
     ob.next.click()
-    assert ob.step_name() == "consent"
+    assert ob.step_name() == "voice"
 
 
 def test_a_controller_echo_does_not_disturb_what_the_user_is_doing(app, keep):
@@ -1410,10 +1424,11 @@ def test_a_controller_echo_does_not_disturb_what_the_user_is_doing(app, keep):
     ctx.bridge.settingsSaved.connect(ctx.bridge.settingsChanged)
     ob = Onboarding(ctx)
     keep(ob)
-    ob.go_next()
+    assert ob.go_to(DISCLOSURE_STEP)
     ob.accept.click()
     assert ob.accept.isChecked() and ctx.settings.disclosure_accepted is True
     ob.go_next()
+    assert ob.step_name() == "model"
     ob.key.edit.setText(SECRET)
     ob.model.combo.setCurrentText("claude-sonnet-5-5")
     ob.key.test.click()  # saves settings, which echoes back
@@ -1444,7 +1459,7 @@ def test_onboarding_saves_a_typed_key_when_moving_on(app, keep):
     ob.go_to(MODEL_STEP)
     ob.key.edit.setText(SECRET)
     ob.next.click()
-    assert ob.step_name() == "consent"
+    assert ob.step_name() == "voice"
     assert ctx.secrets.get("anthropic") == SECRET
     assert ctx.settings.provider == "anthropic:claude-opus-5-5"
     assert SECRET not in json.dumps(asdict(ctx.settings))
@@ -1477,22 +1492,19 @@ def test_onboarding_finish_sets_onboarded_and_opens_the_panel(app, keep):
     ob = Onboarding(ctx)
     keep(ob)
     ob.show()
-    ob.go_next()
+    assert ob.go_to(DISCLOSURE_STEP)
     ob.accept.click()
     ob.go_next()
     ob.use_demo()
-    assert ob.go_to(TRY_STEP) and ob.step_name() == "try"
-    assert ob.next.text() == "Finish"
-    assert ctx.settings.onboarded is False
-
-    demo = Spy(ctx.bridge.demoRequested)
-    ob.demo_button.click()
-    assert len(demo) == 1
-
+    assert ob.go_to(ACTING_STEP)
     assert ob.selected_mode() == "background"
     ob.mode_cards["drive"].click()
     assert ob.selected_mode() == "drive" and not ob.mode_cards["background"].isChecked()
-    assert ctx.settings.drive_allowed is False, "nothing is allowed until Finish"
+    assert ob.mouse.isChecked(), "picking Use my mouse turns the mouse permission on with it"
+    assert ctx.settings.drive_allowed is False, "nothing is allowed before the step is left"
+    assert ob.go_to(TRY_STEP) and ob.step_name() == "try"
+    assert ob.next.text() == "Finish"
+    assert ctx.settings.onboarded is False
 
     saved, panel = Spy(ctx.bridge.settingsSaved), Spy(ctx.bridge.showPanelRequested)
     selected, finished = Spy(ctx.bridge.modeSelected), Spy(ob.finished)
@@ -1512,7 +1524,7 @@ def test_onboarding_can_be_closed_early_and_reopened(app, keep):
     ob.close()
     assert not ob.isVisible() and ctx.settings.onboarded is False
     ob.restart()
-    assert ob.step_name() == "welcome"
+    assert ob.step_name() == "language"
 
 
 # --------------------------------------------------------------------------- history
@@ -1655,7 +1667,7 @@ def test_tray_menu_state_and_windows(app, ctx, keep):
     tray.start()
     assert tray.onboarding is None, "an onboarded user is not interrupted"
     titles = [a.text() for a in tray.menu.actions() if not a.isSeparator()]
-    assert titles == ["Start talking", "Mute microphone", "Ask Vayke…", "Finish setting up…",
+    assert titles == ["Start talking", "Mute microphone", "Ask Vayke…", "Finish setting up…", "What can I say?",
                       "How Vayke works: In the background", "Stop", "History", "Settings", "Quit Vayke"]
     assert isinstance(tray.menu, SG.GlassMenu) and isinstance(tray.mode_menu, SG.GlassMenu)
     assert not tray.setup_action.isVisible()
@@ -2010,6 +2022,8 @@ def test_conversation_and_look_settings_apply_at_once(app, ctx, keep):
 
 
 def test_no_jargon_where_a_user_reads(app, ctx, keep):
+    import re
+
     windows = [SettingsWindow(ctx), Onboarding(ctx), Panel(ctx), HistoryWindow(ctx)]
     for w in windows:
         keep(w)
@@ -2020,7 +2034,9 @@ def test_no_jargon_where_a_user_reads(app, ctx, keep):
         for b in w.findChildren(QPushButton):
             words.append(b.text())
     words += [W.provider_note(info) for info in W.catalog()]
-    text = " ".join(words)
+    # Another program's own button, named in quotes so it can be found ("Create API key" on
+    # Google's page), is not Vayke's jargon.
+    text = re.sub(r'"[^"]*"', "", " ".join(words))
     for bad in (" API", "token", "WebSocket", "VAD", "model spec"):
         assert bad not in text, bad
 
@@ -2032,23 +2048,28 @@ def test_setup_asks_consent_to_listen_and_act(app, keep):
     ctx = AppContext(Settings(theme="light", disclosure_accepted=True, provider="demo:"), MemSecrets(), Bridge())
     ob = Onboarding(ctx)
     keep(ob)
-    assert STEP_NAMES[MODEL_STEP] == "model" and STEP_NAMES[CONSENT_STEP] == "consent"
-    assert ob.go_to(CONSENT_STEP) and ob.step_name() == "consent"
-    assert ob.next.text() == "Allow" and is_shown(ob.decline) and ob.next.isEnabled()
-    # Not now goes on and changes nothing
-    ob.decline.click()
-    assert ob.step_name() == "voice"
+    assert STEP_NAMES[MODEL_STEP] == "model" and STEP_NAMES[ACTING_STEP] == "acting"
+    assert ob.go_to(ACTING_STEP) and ob.step_name() == "acting"
+    assert ob.next.text() == "Next" and ob.next.isEnabled()
+    assert not ob.mouse.isChecked() and not ob.camera.isChecked(), "the mouse and the camera start off"
+    # Going on with both off changes nothing: Vayke keeps asking once a session
+    ob.next.click()
+    assert ob.step_name() == "try"
     assert ctx.settings.drive_allowed is False and ctx.settings.drive_fallback == "session"
-    assert ob.decline.isHidden()
+    assert ctx.settings.camera_allowed is False
     ob.back.click()
     saved = Spy(ctx.bridge.settingsSaved)
+    ob.mouse.click()
+    ob.camera.click()
+    assert ctx.settings.drive_allowed is False, "a toggle decides nothing until the step is left"
     ob.next.click()
-    assert ob.step_name() == "voice"
     assert ctx.settings.drive_allowed is True and ctx.settings.drive_fallback == "always"
-    assert len(saved) >= 1
-    ob.go_to(CONSENT_STEP)
-    ob.refresh()
-    assert ob.consent_note.text() == "You have allowed this."
+    assert ctx.settings.camera_allowed is True and len(saved) >= 1
+    # turned off again: back to asking once a session
+    ob.back.click()
+    ob.mouse.click()
+    ob.next.click()
+    assert ctx.settings.drive_fallback == "session"
 
 
 def test_setup_leads_with_gemini_and_says_one_key_does_everything(app, keep):
@@ -2059,7 +2080,9 @@ def test_setup_leads_with_gemini_and_says_one_key_does_everything(app, keep):
     assert ob.provider.itemData(0) == "gemini" and ob.vendor() == "gemini"
     assert "One Gemini key from Google does everything" in ob.provider_note.text()
     assert ob.provider.itemText(0) == "Google (recommended)", "the service is called Google where a user reads it"
-    assert not ob.next.isEnabled() and ob.gate_hint.text() == "Paste a key, or try the demo"
+    assert not ob.next.isEnabled() and ob.gate_hint.isHidden(), "the footer's links say what else there is"
+    assert is_shown(ob.footer_links) and is_shown(ob.demo_link) and is_shown(ob.other_link)
+    assert is_shown(ob.google_steps) and ob.others.isHidden(), "Google's steps up front, other services behind a link"
 
 
 # --------------------------------------------------------------------------- tray: live items
@@ -2464,7 +2487,7 @@ def test_modes_have_plain_names_everywhere_a_user_reads(app, ctx, keep):
     assert win.page() == "models"
     ob = Onboarding(ctx)
     keep(ob)
-    assert {c.title for c in ob.mode_cards.values()} == {"In the background", "Use my mouse", "Practice"}
+    assert {c.title for c in ob.mode_cards.values()} == {"In the background", "Use my mouse", "Practice", "Show me how"}
     shown = " ".join(w.text() for w in ob.findChildren(QWidget) if hasattr(w, "text") and callable(w.text)
                      and isinstance(w.text(), str))
     assert not jargon.search(shown) and "dry run" not in shown.lower()

@@ -1563,7 +1563,22 @@ class SettingsWindow(W.Window):
                                                        "and what it is doing."), self.companion),
             self.autostart_row,
         )
+        helpcard = self._card(page, tr("Help"))  # tr: a group of settings about getting help
+        self.tips = W.Toggle(name=tr("Show tips"))
+        self.tour = W.button(tr("Show me around again"))  # tr: opens setup again, from the first step
+        self.examples = W.button(tr("What can I say?"))  # tr: opens a list of example requests
+        self._rows(
+            helpcard,
+            W.setting_row(tr("Show tips"), tr("A short tip the first time something new happens. Each one shows "
+                                              "only once."), self.tips),
+            W.setting_row(tr("Setup and tour"), tr("Go through setup again: your key, your microphone and how "
+                                                   "Vayke helps."), self.tour),  # tr: a setting's title; the button opens setup again
+            W.setting_row(tr("Things to say"), tr("Requests that work well, by kind."), self.examples),  # tr: a setting's title; the button opens a list of example requests
+        )
         page.addStretch(1)
+        self.tips.toggled.connect(lambda on: self._set("tips", bool(on)))
+        self.tour.clicked.connect(self.bridge.showOnboardingRequested)
+        self.examples.clicked.connect(self.bridge.showExamplesRequested)
         self.ui_language.currentIndexChanged.connect(lambda _i: self._on_ui_language())
         self.theme.changed.connect(self._on_theme)
         self.glass.toggled.connect(lambda on: self._set("glass", bool(on)))
@@ -1585,6 +1600,7 @@ class SettingsWindow(W.Window):
         self.motion.set_value(motion_value)
         self.motion_row.description_label.setText(tr(MOTION_HELP[motion_value]))
         self.companion.set_checked(s.companion_enabled)
+        self.tips.set_checked(bool(getattr(s, "tips", True)))
         # The registry is the truth: a reinstall or a cleanup tool may have changed it.
         self.autostart.set_checked(autostart.is_enabled())
 
@@ -1829,7 +1845,7 @@ class SettingsWindow(W.Window):
         row = QHBoxLayout()
         row.setContentsMargins(0, 10, 0, 0)
         row.setSpacing(6)
-        self.welcome_again = W.button(tr("Show setup again"))
+        self.welcome_again = W.button(tr("Show me around again"))
         self.open_logs = W.button(tr("Open the log folder"))
         row.addWidget(self.welcome_again)
         row.addWidget(self.open_logs)

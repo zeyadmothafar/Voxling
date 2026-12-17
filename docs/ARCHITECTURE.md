@@ -58,7 +58,7 @@ src/vayke/
   ui/
     bridge.py theme.py                                     lead (the UI contract: read both)
     overlay.py (+ helpers it needs)                        overlay
-    tray.py panel.py onboarding.py settings.py history.py widgets.py assets/   shell-ui
+    tray.py panel.py onboarding.py first_run.py help_window.py settings.py history.py widgets.py assets/   shell-ui
 tests/           each owner writes tests for their own files
 ```
 

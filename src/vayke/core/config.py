@@ -132,6 +132,7 @@ class Settings:
     ui_language: str = "system"  # the language of Vayke's own screens: system | en | ar | es | fr | nl
     glass: bool = True  # see-through glass surfaces (off = frosted, for slow PCs)
     motion: str = "system"  # system | on | off: animation, following Windows by default
+    tips: bool = True  # a short tip the first time something new happens (each once)
     companion_enabled: bool = True
     start_with_windows: bool = False
 
