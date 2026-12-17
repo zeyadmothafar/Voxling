@@ -26,6 +26,7 @@ import asyncio
 import concurrent.futures
 import contextlib
 import logging
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -488,18 +489,32 @@ async def _list_tools(session: Any, spec: ServerSpec) -> list[ToolFacts]:
         result = await (session.list_tools(cursor=cursor) if cursor else session.list_tools())
         for t in getattr(result, "tools", None) or []:
             out.append(tool_facts(t, spec))
-        cursor = getattr(result, "nextCursor", None)
+        cursor = getattr(result, "next_cursor", None) or getattr(result, "nextCursor", None)
         if not cursor:
             break
     return out
 
 
+def _getter(obj: Any):
+    """``get(camelName)`` for a dict or an SDK object, whose fields are snake_case in SDK 2.x."""
+    if obj is None:
+        return lambda k, d=None: d
+
+    def get(key: str, default: Any = None) -> Any:
+        snake = re.sub(r"([a-z])([A-Z])", r"\1_\2", key).lower()
+        if isinstance(obj, dict):
+            return obj.get(key, obj.get(snake, default))
+        value = getattr(obj, snake, None)
+        return value if value is not None else getattr(obj, key, default)
+
+    return get
+
+
 def tool_facts(t: Any, spec: ServerSpec) -> ToolFacts:
-    get = t.get if isinstance(t, dict) else lambda k, d=None: getattr(t, k, d)
-    ann = get("annotations", None)
-    aget = (ann.get if isinstance(ann, dict) else (lambda k, d=None: getattr(ann, k, d))) if ann else \
-        (lambda k, d=None: d)
+    get = _getter(t)
+    aget = _getter(get("annotations", None))
     title = get("title", None) or aget("title", None) or ""
+    schema = get("inputSchema", None)
 
     def hint(name: str) -> bool | None:
         v = aget(name, None)
@@ -507,13 +522,13 @@ def tool_facts(t: Any, spec: ServerSpec) -> ToolFacts:
 
     return ToolFacts(server=spec.id, app=spec.name, name=str(get("name", "")), title=str(title)[:80],
                      description=str(get("description", "") or "")[:4000],
-                     params=get("inputSchema", None) if isinstance(get("inputSchema", None), dict) else None,
+                     params=schema if isinstance(schema, dict) else None,
                      read_only=hint("readOnlyHint"), destructive=hint("destructiveHint"),
                      open_world=hint("openWorldHint"))
 
 
 def _result_parts(result: Any) -> dict:
-    get = result.get if isinstance(result, dict) else lambda k, d=None: getattr(result, k, d)
+    get = _getter(result)
     return {"content": list(get("content", None) or []), "structured": get("structuredContent", None),
             "is_error": bool(get("isError", False))}
 

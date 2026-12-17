@@ -429,3 +429,26 @@ def test_skill_describe_is_short_and_scrubbed():
     s = McpToolSkill(facts("create_page"), manager=None)
     text = s.describe({"title": "Plan", "token": "ghp_abcdefghijklmnopqrstuvwxyz0123"})
     assert text.startswith("Use Notion: create_page (") and "ghp_" not in text
+
+
+def test_loopback_takes_one_redirect_with_code_state_and_issuer():
+    import urllib.request
+
+    from vayke.connections.oauth import Loopback, SignInFailed, open_browser
+
+    lb = Loopback(preferred_port=0)
+    try:
+        base = f"http://127.0.0.1:{lb.port}"
+        with pytest.raises(Exception):
+            urllib.request.urlopen(base + "/other?code=x", timeout=5)  # 404: only /callback
+        page = urllib.request.urlopen(base + "/callback?code=c1&state=s1&iss=https%3A%2F%2Fauth.example",
+                                      timeout=5).read().decode()
+        assert "signed in" in page
+        assert asyncio.run(lb.wait(5)) == ("c1", "s1", "https://auth.example")
+    finally:
+        lb.close()
+    refused = Loopback(preferred_port=0)
+    urllib.request.urlopen(f"http://127.0.0.1:{refused.port}/callback?error=access_denied", timeout=5).read()
+    with pytest.raises(SignInFailed):
+        asyncio.run(refused.wait(5))
+    assert open_browser("http://evil.example/login") is False  # only https sign-in pages open
