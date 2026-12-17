@@ -175,7 +175,8 @@ def clean_target(target: str) -> str:
 
 def classify_target(text: str) -> tuple[str, str, str] | None:
     """Recognise URLs and URIs: ``("url" | "uri", value, display name)`` or None."""
-    if not text or " " in text.strip() and not text.lower().startswith(("http://", "https://", "mailto:")):
+    # Any whitespace (a no-break space too) makes it a name: the gate reads "ms-msdt:/id\u00a0x" the same way.
+    if not text or re.search(r"\s", text.strip()) and not text.lower().startswith(("http://", "https://", "mailto:")):
         return None
     if re.match(r"^[a-z]:[\\/]", text, re.I) or text.startswith("\\\\"):
         return None  # a drive or UNC path, not a scheme

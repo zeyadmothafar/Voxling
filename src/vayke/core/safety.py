@@ -485,8 +485,12 @@ def _bare(target: str) -> str:
     return (target or "").strip().strip("\"'").strip()
 
 
-def _scheme(target: str) -> str:
-    """The link type of an open target ("ms-msdt"), or "" for a name, a path or host:port."""
+def _scheme(target: str, *, strict: bool = False) -> str:
+    """The link type of an open target ("ms-msdt"), or "" for a name, a path or host:port.
+
+    ``strict`` reads "ms-msdt:/id x" as a link too (whitespace after the start of the link,
+    which a looser reader or a later step might still hand to Windows as one); only a space right
+    after the colon ("Word: report") still makes it a name."""
     t = _bare(target)
     m = _SCHEME_TARGET.fullmatch(t.lower())
     if not m:
@@ -494,7 +498,7 @@ def _scheme(target: str) -> str:
     scheme, rest = m.group(1), m.group(2)
     if re.fullmatch(r"\d+(?:/\S*)?", rest):
         return ""  # localhost:3000
-    if re.search(r"\s", t) and scheme not in ("http", "https", "mailto"):
+    if re.search(r"\s", t) and scheme not in ("http", "https", "mailto") and not (strict and rest[:1].strip()):
         return ""  # "Word: report" is a name, as the shell reads it
     return scheme
 
@@ -518,6 +522,10 @@ def opens_remote(target: str) -> bool:
 def _open_verdict(target: str) -> Verdict | None:
     """What opening the target as written means: a shell, a program file, another computer or a link type."""
     name = _short(target)
+    # A refused link type first: "ms-msdt:/cmd" names cmd and "javascript:x/a.js" ends in a script,
+    # and either "asks" would let it through once confirmations are off.
+    if _scheme(target, strict=True) in DANGEROUS_SCHEMES:
+        return Verdict("deny", fmt(_REFUSALS["open"], reason=marked(_DENY_REASONS["link"])), "system")
     if _starts_shell_or_tool(target):
         return Verdict("confirm", fmt('"{name}" opens a command shell or a system tool, so Vayke asks first.',
                                       name=name), "system")
@@ -639,10 +647,12 @@ class SafetyGate:
         if window is not None and window.elevated:
             return Verdict("deny", N_("This window runs as administrator, so Vayke cannot and will not control it."),
                            "system")
-        # move, scroll and focus change nothing by themselves; what follows them (a click, a held
-        # button let go, Enter on the focused control) is judged by the element it lands on.
+        # move and scroll change nothing by themselves; what follows them (a click, a held button let
+        # go, Enter on the focused control) is judged by the element it lands on. focus #N is judged
+        # as a click: with the mouse (Drive, or the fallback from the background) it is one.
         check = {"type": self._type, "open": self._open, "press": self._press, "hold": self._hold,
-                 "release": self._hold, "click": self._click, "double": self._click, "drag": self._click}.get(cmd.verb)
+                 "release": self._hold, "click": self._click, "double": self._click, "drag": self._click,
+                 "focus": self._click}.get(cmd.verb)
         return check(cmd, seen) if check else _ALLOW
 
     def _label(self, cmd: Command, element: Element | None, recent_text: str) -> Verdict | None:
