@@ -418,7 +418,8 @@ class SkillRunner:
     def registry(self) -> dict[str, Skill]:
         if self._registry is not None:
             return self._registry
-        return load_all()
+        connected = _connected_skills()
+        return {**load_all(), **connected} if connected else load_all()
 
     @property
     def enabled(self) -> bool:
@@ -428,7 +429,20 @@ class SkillRunner:
         return sorted(self.registry) if self.enabled else []
 
     def catalogue(self, budget: int = CATALOGUE_BUDGET) -> str:
-        return catalogue(self.registry, budget=budget) if self.enabled else ""
+        """Built-in skills by group, then the apps connected through their own MCP servers
+        (one short line each; ``mcp.tools`` gives the details)."""
+        if not self.enabled:
+            return ""
+        registry = self.registry
+        own = {k: v for k, v in registry.items() if getattr(v, "group", "") != "mcp"}
+        text = catalogue(own, budget=budget)
+        if len(own) != len(registry):
+            from ..connections.skills import catalogue as connections_catalogue
+
+            extra = connections_catalogue(registry)
+            if extra:
+                text = f"{text}\n{extra}" if text else extra
+        return text
 
     def describe(self, name: str, args: Any) -> str:
         """The skill's own sentence for a call, or its name when it cannot say."""
@@ -503,6 +517,13 @@ class SkillRunner:
             return self._refuse(name, "-", OFF, "Background skills are turned off in Settings > Safety. "
                                 "Do it on the screen instead, or tell the user they can turn them on.", OFF_ERROR)
         skill = self.registry.get(name)
+        if skill is None and name.startswith("mcp.") and name.count(".") >= 2 and self._registry is None:
+            from ..connections.skills import NOT_CONNECTED
+
+            app = name.split(".")[1][:30]
+            return self._refuse(name, "-", UNKNOWN, f'"{app}" is not connected now, so its tools cannot be used. '
+                                "Tell the user; they can connect it in Settings > Connections.",
+                                fmt(NOT_CONNECTED, app=app))
         if skill is None:
             near = [n for n in sorted(self.registry) if n.split(".", 1)[0] == name.split(".", 1)[0]][:8]
             hint = f" Skills in that group: {', '.join(near)}." if near else ""
@@ -789,6 +810,19 @@ class SkillRunner:
             log.warning("skill %s returned %s instead of a SkillResult", name, type(res).__name__)
             return self._refuse(name, level, FAILED, "It failed because of a problem inside Vayke.", INTERNAL_ERROR)
         return self._result(name, level, DONE if res.ok else FAILED, res)
+
+
+def _connected_skills() -> dict[str, Skill]:
+    """Tools of apps connected through their own MCP servers (``vayke.connections``), as skills."""
+    try:
+        from ..connections.manager import current
+        from ..connections.skills import make_skills
+
+        manager = current()
+        return make_skills(manager) if manager is not None else {}
+    except Exception as exc:  # noqa: BLE001 - connections must never take the built-in skills down
+        log.warning("connected apps' tools could not be listed: %s", type(exc).__name__)
+        return {}
 
 
 def short_result(out: dict, limit: int | None = None) -> str:
