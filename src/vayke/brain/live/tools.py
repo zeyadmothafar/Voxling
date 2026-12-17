@@ -273,18 +273,79 @@ _MODE_TARGET_WORDS = {
               "utiliser la souris", "mode souris", "gebruik mijn muis", "muismodus"),
 }
 MODE_LINE_WINDOW_S = 60.0  # how recent the user's line must be
-# The user's own words must ask for the camera, so text on the screen can't turn it on.
+# The user's own words must ask for the camera, so text on the screen can't turn it on. Only words
+# that name the camera, or the user's own body ("look at me", "what am I holding"): "look at this"
+# and "see this" are as often about the screen ("look at this email").
 _CAMERA_WORDS = (
-    "camera", "webcam", "web cam", "look at me", "look at this", "see me", "see this", "what am i holding",
-    "what's in my hand", "what is in my hand", "in front of me", "كاميرا", "الكاميرا", "الكميرا", "شوفني", "شوف ده",
-    "شوف هذا", "شوف هاد", "بص على", "اللي في ايدي", "اللي بايدي", "cámara", "camara", "mírame", "mira esto",
-    "caméra", "camera", "regarde ça", "regarde-moi", "webcam", "kijk naar", "kijk hier",
+    "camera", "webcam", "web cam", "web-cam", "look at me", "see me", "what am i holding",
+    "what's in my hand", "what is in my hand", "كاميرا", "الكاميرا", "الكميرا", "كاميرتي", "الويب كام", "شوفني",
+    "بص عليا", "اللي في ايدي", "اللي بايدي", "ما في يدي", "cámara", "camara", "webcam", "mírame", "mirame",
+    "qué tengo en la mano", "caméra", "regarde-moi", "regarde moi", "qu'est-ce que je tiens", "kijk naar mij",
+    "zie je mij", "wat heb ik in mijn hand",
 )
+# Words that turn a request around ("don't turn on my camera", "turn the camera off"). A clause that
+# names the camera with one of these is not a request to turn it on.
+_CAMERA_NOT = frozenset((
+    "not", "no", "don't", "dont", "do not", "never", "stop", "off", "close", "disable", "without", "won't",
+    "can't", "cannot", "shouldn't", "mustn't", "leave the camera", "keep the camera off", "turn off", "switch off",
+    "لا", "مش", "بلاش", "اقفل", "أقفل", "قفل", "اطفي", "طفي", "أطفئ", "اطفئ", "أوقف", "اوقف", "وقف", "بدون",
+    "ايقاف", "إيقاف", "إغلاق", "اغلاق", "لن", "ممنوع",
+    "nunca", "apaga", "apagar", "apágala", "sin", "deja de", "cierra", "desactiva", "jamás",
+    "ne", "pas", "jamais", "éteins", "eteins", "éteindre", "arrête", "arrete", "sans", "ferme", "coupe", "désactive",
+    "niet", "geen", "nooit", "uit", "zonder", "sluit", "stop",
+))
+# Where a sentence turns: each part is judged on its own ("turn on the camera, I'm not sure what this is").
+_CLAUSE_BREAK = re.compile(r"[.,;:!?؟،\n]+|\s(?:but|and|then|لكن|بس|ثم|pero|y|luego|mais|et|puis|maar|dan)\s",
+                           re.IGNORECASE)
+
+
+def _negated(words: list[str], low: str) -> bool:
+    for w in words:
+        if w in _CAMERA_NOT or w.startswith(("n'", "n’")):  # French: "n'allume pas"
+            return True
+        # Egyptian Arabic wraps a verb in ma-...-sh: "متشغلش", "ماتفتحش".
+        if len(w) > 3 and w[0] == "م" and w[-1] == "ش":
+            return True
+    return any(f" {phrase} " in low for phrase in _CAMERA_NOT if " " in phrase)
 
 
 def asks_for_camera(text: str) -> bool:
-    low = " " + " ".join(re.split(r"[^\w'-]+", (text or "").casefold())) + " "
-    return any(f" {w} " in low for w in _CAMERA_WORDS)
+    """Whether the user's own words ask to turn the camera on: a part of the line names the camera
+    and nothing in that part says not to."""
+    for clause in _CLAUSE_BREAK.split((text or "").casefold().replace("’", "'")):
+        words = [w for w in re.split(r"[^\w'-]+", clause) if w]
+        low = " " + " ".join(words) + " "
+        if any(f" {w} " in low for w in _CAMERA_WORDS) and not _negated(words, low):
+            return True
+    return False
+
+
+CAMERA_OPEN_S = 12.0  # turning a camera on: DirectShow alone takes about 3 s
+CAMERA_CLOSE_S = 3.0  # how long anything waits for a camera to turn off (the closing itself goes on)
+
+
+def _close_quietly(source: Any) -> None:
+    try:
+        source.close()
+    except Exception:  # noqa: BLE001 - close() is idempotent; the source's own safety net retries at exit
+        log.warning("closing the camera failed", exc_info=True)
+
+
+def close_camera_soon(source: Any) -> "threading.Thread":
+    """Turn ``source`` off on a daemon thread, now: ``close`` interrupts an ``open`` on another thread,
+    and a driver that hangs holds up only this thread, never the conversation or Vayke's exit."""
+    import threading
+
+    t = threading.Thread(target=_close_quietly, args=(source,), name="vayke-camera-close", daemon=True)
+    t.start()
+    return t
+
+
+async def close_camera(source: Any, limit: float = CAMERA_CLOSE_S) -> bool:
+    """Turn ``source`` off, waiting at most ``limit`` seconds. False when it is still closing."""
+    t = close_camera_soon(source)
+    await asyncio.to_thread(t.join, limit)
+    return not t.is_alive()
 
 
 MAX_RECALLS = 8  # history lookups in one conversation
@@ -1027,6 +1088,7 @@ class LiveTools:
         self._hwnd = 0
         self._seq = 0
         self.last_user_line: tuple[str, float] | None = None  # (what the user said or typed, when)
+        self._camera_line: tuple[str, float] | None = None  # the line that last turned the camera on (used once)
         self.user_lines: deque[str] = deque(maxlen=12)  # the user's own recent words: what remember may save
         self._recalls = 0  # recall calls in this conversation
         self._remembered = 0  # preferences saved in this conversation
@@ -2236,27 +2298,38 @@ class LiveTools:
             was = host.camera_on()
             await host.set_camera(None)
             return {"ok": True, "camera": "off", "note": "You see the screen again." if was else "It was off."}
-        if not getattr(self.settings, "camera_allowed", True):
-            return {"ok": False, "error": "The user has turned the camera off in Settings > Privacy."}
-        line = self.last_user_line
-        if not (line and self.h.clock() - line[1] <= MODE_LINE_WINDOW_S and asks_for_camera(line[0])):
-            return {"ok": False, "error": "I did not hear the user ask you to use the camera. Ask them first."}
+        if not getattr(self.settings, "camera_allowed", False):
+            return {"ok": False, "error": "The camera is off in Settings > Privacy. The user can turn on "
+                                          "\"Let Vayke look through the camera\" there."}
         if host.camera_on():
             return {"ok": True, "camera": "on", "note": "The camera was already on."}
+        line = self.last_user_line
+        if not (line and line is not self._camera_line and self.h.clock() - line[1] <= MODE_LINE_WINDOW_S
+                and asks_for_camera(line[0])):
+            return {"ok": False, "error": "I did not hear the user ask you to turn on the camera just now. Ask them "
+                                          "first; they have to say it."}
+        self._camera_line = line  # one request, one camera start
         try:
             from ...win.camera import CameraError, CameraSource
         except Exception:  # noqa: BLE001 - the camera module or OpenCV is missing
             return {"ok": False, "error": "The camera isn't available in this install of Vayke."}
         source = CameraSource(max_edge=int(getattr(self.settings, "max_edge", 1280) or 1280))
+        kept = False
         try:
-            await asyncio.wait_for(asyncio.to_thread(source.open), 12.0)  # DirectShow takes ~3 s
+            await asyncio.wait_for(asyncio.to_thread(source.open), CAMERA_OPEN_S)  # DirectShow takes ~3 s
+            if getattr(host, "halted", False):
+                return {"ok": False, "error": "The conversation is ending."}
+            await host.set_camera(source)
+            kept = True
         except asyncio.TimeoutError:
-            await asyncio.to_thread(source.close)
             return {"ok": False, "error": "The camera did not start. Tell the user."}
         except CameraError as exc:
-            await asyncio.to_thread(source.close)
             return {"ok": False, "error": getattr(exc, "message", "") or str(exc)}
-        await host.set_camera(source)
+        finally:
+            if not kept:
+                # Failed, timed out, or cancelled (Esc twice, the conversation ending) while it opened: the
+                # light goes off as soon as the driver lets go, and nothing here waits for a stuck one.
+                close_camera_soon(source)
         return {"ok": True, "camera": "on",
                 "note": "The video now shows the user's camera, not the screen. Turn it off when done."}
 

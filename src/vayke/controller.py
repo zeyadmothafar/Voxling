@@ -136,6 +136,10 @@ class _Events:
     def live_usage(self, info: dict) -> None:
         self.c.bridge.liveUsage.emit(dict(info))
 
+    def live_camera(self, on: bool) -> None:
+        """The camera is on (frames come from it) or off: the badge by the orb follows."""
+        self.c.bridge.liveCamera.emit(bool(on))
+
     def set_mode(self, mode: str) -> None:
         """The user asked, in the conversation, to change how Vayke acts."""
         self.c.on_mode_selected(mode)

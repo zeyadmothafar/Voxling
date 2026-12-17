@@ -610,9 +610,10 @@ def test_planner_profile_maps_each_speed_to_a_model_and_effort():
     assert planner_profile(MAIN, s, "careful") == (MAIN, "high")
     s.planner_speed = "fast"
     assert planner_profile(MAIN, s)[0] == "gemini:gemini-3.5-flash-lite"
-    # a quick-check model of another service is never used to plan: the screen stays with the chosen one
+    # a quick-check model of another service is never used to plan: the screen stays with the chosen one,
+    # whose own fast model plans instead (fast_spec_for ignores the other service's model)
     s.fast_provider = "openai:gpt-6-luna"
-    assert planner_profile(MAIN, s, "fast") == (MAIN, "low")
+    assert planner_profile(MAIN, s, "fast") == ("gemini:gemini-3.5-flash-lite", "low")
     assert planner_profile("groq:qwen/qwen3.8-27b", Settings(), "fast") == ("groq:qwen/qwen3.8-27b", "low")
     assert planner_profile("demo:", Settings(), "fast") == ("demo:", "low")
 

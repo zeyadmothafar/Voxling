@@ -84,6 +84,7 @@ class Bridge(QObject):
     caption = Signal(str, str, bool)  # who ("you" | "vayke"), the whole line so far, final?
     liveUsage = Signal(dict)  # see module docstring
     liveMuted = Signal(bool)  # the microphone is muted (True) or listening (False) in the conversation
+    liveCamera = Signal(bool)  # the conversation sees the webcam (True) or the screen (False): the badge by the orb
 
     # ----- UI -> controller -------------------------------------------------
     submitRequested = Signal(str)  # the user typed a request

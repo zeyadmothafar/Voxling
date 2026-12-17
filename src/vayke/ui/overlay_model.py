@@ -314,6 +314,7 @@ class OrbModel:
         self.attach = Tween(1.0)  # the action label's opacity (0 in flight)
         self.ring = Tween(0.0)
         self.muted = False  # the user muted the microphone in the conversation (bridge.liveMuted)
+        self.camera = False  # the conversation sees the webcam (bridge.liveCamera): a badge shows by the orb
         self.mute = Tween(0.0)  # how much of the muted look shows
         self.state_t0 = 0.0
         self.task_t0 = 0.0
@@ -371,8 +372,18 @@ class OrbModel:
             self.mic.reset()
             self.spk.reset()
             self.set_muted(False, now)  # a new conversation starts unmuted
+            self.camera = False  # no conversation, no camera frames
         self.dirty = True
         self._resolve(now)
+        return True
+
+    def set_camera(self, on: bool) -> bool:
+        """The conversation's camera turned on or off. True when that changed anything."""
+        on = bool(on) and self.live != "off"
+        if on == self.camera:
+            return False
+        self.camera = on
+        self.dirty = True
         return True
 
     def set_muted(self, muted: bool, now: float) -> bool:

@@ -244,8 +244,9 @@ def test_start_and_stop_lifecycle_is_idempotent():
         await h.session.start()
         assert h.session.running and h.backend.connected
         assert "Vayke" in h.backend.system and "Mode: In the background" in h.backend.system
+        # No camera tool: the camera is off until the user turns it on in Settings.
         assert {t.name for t in h.backend.tools} == {"act", "look", "find", "check", "say", "draw", "confirm", "task", "mode",
-                                                    "remember", "camera"}
+                                                    "remember"}
         assert h.mic.running and h.speaker.started
         assert h.ev.state_names[:2] == ["connecting", "listening"]
         await h.session.start()  # a second start does nothing
@@ -1290,7 +1291,7 @@ def test_the_camera_turns_on_only_when_asked_shows_instead_of_the_screen_and_alw
     monkeypatch.setattr(camera_mod, "CameraSource", FakeCamera)
 
     async def main():
-        h = make()
+        h = make(camera_allowed=True)  # off by default: the user turned it on
         await h.session.start()
         assert "camera" in {t.name for t in h.backend.tools}
         refused = await call_tool(h, "camera", "c1", on=True)  # nobody asked
