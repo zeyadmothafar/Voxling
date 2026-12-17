@@ -47,7 +47,13 @@ function Step([string]$Text) { Write-Host "`n== $Text" -ForegroundColor Cyan }
 
 function Invoke-Checked {
     param([string]$Exe, [string[]]$Arguments)
-    & $Exe @Arguments
+    # PyInstaller and pip log to stderr. When this script's output is redirected (CI, "*> build.log"),
+    # Windows PowerShell 5.1 turns each such line into an error record, which "Stop" would treat as a
+    # failure: judge the tool by its exit code alone.
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try { & $Exe @Arguments 2>&1 | ForEach-Object { "$_" } }
+    finally { $ErrorActionPreference = $previous }
     if ($LASTEXITCODE -ne 0) { throw "$Exe failed with exit code $LASTEXITCODE" }
 }
 
@@ -119,8 +125,7 @@ if ($SignCommand) {
     Step "Signing the programs"
     foreach ($exe in @("Vayke.exe", "vayke-cli.exe")) {
         $cmd = $SignCommand.Replace("{file}", (Join-Path $Frozen $exe))
-        cmd /c $cmd
-        if ($LASTEXITCODE -ne 0) { throw "Signing $exe failed" }
+        Invoke-Checked "cmd.exe" @("/c", $cmd)
     }
 }
 

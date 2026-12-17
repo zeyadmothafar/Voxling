@@ -62,7 +62,7 @@ and OpenCV.
   unpack about 290 MB to `%TEMP%` at every start, and antivirus software scans
   it each time.
 - **Size.** The folder is about 290 MB; Inno Setup's LZMA2 compression makes the
-  download much smaller. Unused Qt modules are left out (`vayke.spec`). The
+  download about 93 MB (`Vayke-Setup-0.1.0.exe`), and a silent install takes about 20 s. Unused Qt modules are left out (`vayke.spec`). The
   biggest single part is OpenCV (about 126 MB), used only for the camera: making
   it an optional download is the obvious way to shrink Vayke further.
 - **Antivirus.** No UPX packing, which trips heuristics.
