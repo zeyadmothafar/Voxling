@@ -42,14 +42,17 @@ def in_front(monkeypatch, app="chrome", fields=(("Address and search bar", f"you
     return seen
 
 
-def call(name, args, *, gemini=GEMINI_KEY):
-    r = SkillRunner(SimpleNamespace(confirmations=True), secrets={"gemini": gemini} if gemini else {},
-                    registry=REGISTRY)
+def call(name, args, *, gemini=GEMINI_KEY, provider="gemini:gemini-4-hydrogen"):
+    """Runs a skill. web.video_summary asks first (it is billed and goes to Google): the user says yes."""
+    r = SkillRunner(SimpleNamespace(confirmations=True, provider=provider),
+                    secrets={"gemini": gemini} if gemini else {}, registry=REGISTRY)
 
-    async def no(_request):
-        pytest.fail("a video skill asked for confirmation")
+    async def answer(_request):
+        if name != "web.video_summary":
+            pytest.fail("a video skill asked for confirmation")
+        return True
 
-    return asyncio.run(r.call(name, args, mode="background", confirm=no))
+    return asyncio.run(r.call(name, args, mode="background", confirm=answer))
 
 
 # =========================================================================== addresses
@@ -293,7 +296,7 @@ def test_summary_request_has_gemini_watch_the_youtube_link(monkeypatch, http):
     text = "The video shows a man singing. He promises never to give you up."
     assert out["data"]["summary"] == text and text in out["summary"] and "thinking..." not in out["summary"]
     assert out["data"]["tokens"] == {"prompt": 5000, "output": 40, "total": 5040}
-    assert out["data"]["url"] == f"https://www.youtube.com/watch?v={ID}" and out["risk"] == "safe"
+    assert out["data"]["url"] == f"https://www.youtube.com/watch?v={ID}" and out["risk"] == "confirm"
 
 
 def test_summary_defaults_to_english_and_takes_a_url(http):

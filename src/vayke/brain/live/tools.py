@@ -40,7 +40,7 @@ from ..stall import log_stacks, run_blocking, within
 from .base import ToolSpec, close_stream
 from .resolve import (
     CALL_STATS, STALE_DIFF, CallStats, NotFound, Observation, Resolver, Target, find_targets, parse_query,
-    prepare_line, rank_elements,
+    prepare_line, rank_elements, secure_rects, blank_rects,
 )
 
 log = logging.getLogger("vayke.live.tools")
@@ -739,6 +739,30 @@ def crop_frame(frame: Frame, rect: tuple | None, max_edge: int, *, encode: bool 
     out = io.BytesIO()
     img.save(out, "JPEG", quality=quality)
     return Shot(out.getvalue(), img.width, img.height, region, full)  # type: ignore[arg-type]
+
+
+def mask_shot(shot: Shot | None, rects: list[tuple[int, int, int, int]], *, max_edge: int = 0,
+              quality: int = 0) -> Shot | None:
+    """``shot`` with ``rects`` (screen px: password fields) painted over, in its full picture and, when it
+    has one, its JPEG (made again from the painted picture, at most ``max_edge`` px)."""
+    if shot is None or shot.image is None or not rects:
+        return shot
+    img = shot.image.copy()
+    if not blank_rects(img, rects, shot.region):
+        return shot
+    if not shot.jpeg:
+        return Shot(b"", img.width, img.height, shot.region, img)  # type: ignore[arg-type]
+    from PIL import Image
+
+    small = img
+    edge = max_edge or max(shot.width, shot.height)
+    if max(small.size) > edge > 0:
+        scale = edge / max(small.size)
+        small = small.resize((max(1, round(small.width * scale)), max(1, round(small.height * scale))),
+                             Image.LANCZOS, reducing_gap=2.0)
+    out = io.BytesIO()
+    small.save(out, "JPEG", quality=quality or CHECK_QUALITY)
+    return Shot(out.getvalue(), small.width, small.height, shot.region, img)  # type: ignore[arg-type]
 
 
 def _box(box: Any) -> tuple[float, float, float, float] | None:
@@ -2379,8 +2403,8 @@ class LiveTools:
         (the whole window, or only the areas that say little). [] when they say enough, or OCR is not
         there, fails or is too slow."""
         window = obs.window
-        if window is None or window.own or self.h.halted:
-            return []
+        if window is None or window.own or window.elevated or self.h.halted:
+            return []  # Vayke's own windows and administrator windows are never read
         whole, areas = blind_areas(obs.table, obs.frame, window)
         if not whole and not areas:
             return []
@@ -2388,6 +2412,7 @@ class LiveTools:
             return []
         try:
             shot = await asyncio.wait_for(asyncio.to_thread(self._window_shot, window, 0, False), LOOK_OCR_S)
+            shot = mask_shot(shot, secure_rects(obs.table, screen=True))  # password fields are never read
             found = await self._read_text(shot, limit=LOOK_OCR_S)
         except asyncio.CancelledError:
             raise
@@ -2429,14 +2454,15 @@ class LiveTools:
     async def _find_text(self, target: str, obs: Observation) -> tuple[int, int] | None:
         """The frame point of ``target``'s words when OCR reads them exactly once in the window, else None."""
         window, frame = obs.window, obs.frame
-        if window is None or window.own or frame is None or parse_query(target).ordinal:
+        if window is None or window.own or window.elevated or frame is None or parse_query(target).ordinal:
             return None
         engine = await self._ocr_engine()
         if engine is None:
             return None
         try:
             shot = await asyncio.wait_for(asyncio.to_thread(self._window_shot, window, 0, False), LOOK_OCR_S)
-            if shot.image is None:
+            shot = mask_shot(shot, secure_rects(obs.table, screen=True))
+            if shot is None or shot.image is None:
                 return None
             result = await run_blocking(engine.recognize, shot.image, limit_s=OCR_S, name="ocr")
             for phrase in _phrases(target):
@@ -2508,7 +2534,7 @@ class LiveTools:
         jobs: dict[str, asyncio.Future] = {
             "now": asyncio.ensure_future(asyncio.to_thread(self._window_shot, window, CHECK_EDGE)),
         }
-        if d.elements is not None and window is not None and not window.elevated:
+        if d.elements is not None and window is not None and not window.elevated and not window.own:
             jobs["obs"] = asyncio.ensure_future(self.observe())
         if before is not None:
             jobs["before"] = asyncio.ensure_future(
@@ -2536,9 +2562,23 @@ class LiveTools:
                 old = await jobs["before"]
             except Exception:
                 old = None
-        if now is not None:
+        # Password fields are painted over before anything reads or sends the pictures: the controls
+        # say where they are, so they are waited for (within the same time limit).
+        obs_job = jobs.get("obs")
+        if obs_job is not None and not obs_job.done():
+            await asyncio.wait({obs_job}, timeout=max(0.0, started + CHECK_READ_S - time.monotonic()))
+        seen: Observation | None = None
+        if obs_job is not None and obs_job.done() and not obs_job.cancelled() and obs_job.exception() is None:
+            seen = obs_job.result()
+        if seen is not None and seen.window is not None and window is not None and seen.window.hwnd == window.hwnd:
+            now = mask_shot(now, secure_rects(seen.table, screen=True), max_edge=CHECK_EDGE)
+        if old is not None and before is not None:
+            old = mask_shot(old, secure_rects(before.table, screen=True), max_edge=CHECK_EDGE)
+        # Vayke's own windows and administrator windows: their text is never read.
+        readable = window is not None and not window.own and not window.elevated
+        if now is not None and readable:
             jobs["text_now"] = asyncio.ensure_future(self._read_text(now))
-        if old is not None and now is not None and now.image is not None:
+        if old is not None and now is not None and now.image is not None and readable:
             jobs["text_before"] = asyncio.ensure_future(self._read_text(old))
         pending = [j for j in jobs.values() if not j.done()]
         if pending:

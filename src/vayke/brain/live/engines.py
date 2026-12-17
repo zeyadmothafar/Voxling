@@ -25,16 +25,30 @@ def _has_key(secrets: Any, vendor: str) -> bool:
         return False
 
 
-def _local(settings: Any) -> bool:
-    from ..providers.catalog import canonical_vendor, info
+def _vendor(settings: Any) -> str:
+    """The provider's vendor id, aliases ("google", "fake", "lm-studio") made canonical."""
+    from ..providers.catalog import canonical_vendor
 
-    found = info(canonical_vendor(settings.vendor()))
-    return bool(getattr(found, "local", False)) and settings.vendor() != "demo"
+    return canonical_vendor(settings.vendor())
+
+
+def _local(settings: Any) -> bool:
+    """The user's model is self-hosted (Ollama, LM Studio, a compatible server on their own machine):
+    a conversation would send the voice and the screen to a cloud service instead. The demo is not
+    counted: its practice conversation is scripted and never leaves the PC."""
+    from ..providers.catalog import self_hosted
+
+    vendor = _vendor(settings)
+    if vendor == "demo":
+        return False
+    # Ollama and LM Studio count even with one of Ollama's cloud models: the user picked a model app
+    # on their PC, not Google or OpenAI.
+    return vendor in ("ollama", "lmstudio") or self_hosted(getattr(settings, "provider", "") or "", settings)
 
 
 def conversation_vendor(settings: Any, secrets: Any) -> str:
     """"gemini", "openai", or "" when no conversation can start with this provider."""
-    vendor = settings.vendor()
+    vendor = _vendor(settings)
     if vendor in LIVE_VENDORS:
         return vendor
     if _local(settings):
@@ -86,7 +100,7 @@ def set_model(settings: Any, vendor: str, model: str) -> None:
 
 def note(settings: Any, secrets: Any) -> str:
     """One plain sentence (English, wrapped for translation) on what a conversation uses right now."""
-    vendor = settings.vendor()
+    vendor = _vendor(settings)
     live = conversation_vendor(settings, secrets)
     if live and live == vendor:
         return fmt("Conversations use {service}, your chosen provider.", service=LABELS[live])

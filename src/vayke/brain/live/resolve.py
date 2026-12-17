@@ -821,6 +821,47 @@ def locate_prompt(description: str, marks: list[Mark], space: str, size: tuple[i
     return system, user
 
 
+SECURE_PAD = 3  # px of the picture around a password field that are painted over too
+
+
+def secure_rects(table: ElementTable | None, *, screen: bool) -> list[tuple[int, int, int, int]]:
+    """The rects of the password (``secure``) fields in ``table``: screen px, or frame px."""
+    if table is None:
+        return []
+    out = []
+    for e in table.elements:
+        if not getattr(e, "secure", False):
+            continue
+        r = tuple(e.screen_rect if screen else e.rect)
+        if len(r) == 4 and r[2] > 0 and r[3] > 0:
+            out.append(r)
+    return out
+
+
+def blank_rects(image: Any, rects: list[tuple[int, int, int, int]], area: tuple[int, int, int, int]) -> int:
+    """Paint over ``rects`` (in the same px as ``area``, the part of the screen or frame ``image``
+    shows) on ``image``, in place, so neither OCR nor a model sees what a password field shows (a
+    revealed password, a code a password manager filled in). Returns how many were painted."""
+    if image is None or not rects:
+        return 0
+    ax, ay, aw, ah = area
+    if aw <= 0 or ah <= 0:
+        return 0
+    from PIL import ImageDraw
+
+    sx, sy = image.width / aw, image.height / ah
+    draw = ImageDraw.Draw(image)
+    painted = 0
+    for x, y, w, h in rects:
+        left, top = math.floor((x - ax) * sx) - SECURE_PAD, math.floor((y - ay) * sy) - SECURE_PAD
+        right, bottom = math.ceil((x + w - ax) * sx) + SECURE_PAD, math.ceil((y + h - ay) * sy) + SECURE_PAD
+        left, top, right, bottom = max(0, left), max(0, top), min(image.width, right), min(image.height, bottom)
+        if right > left and bottom > top:
+            draw.rectangle((left, top, right - 1, bottom - 1), fill=(0, 0, 0) if image.mode == "RGB" else 0)
+            painted += 1
+    return painted
+
+
 def _decode(jpeg: bytes) -> Any:
     try:
         from PIL import Image
@@ -915,9 +956,20 @@ class Resolver:
         return self._ocr
 
     def _make_view(self, obs: Observation, whole: bool) -> View | None:
-        """Blocking: the picture of the window in front (or the whole frame)."""
+        """Blocking: the picture of the window in front (or the whole frame), password fields painted
+        over. None for Vayke's own windows and windows that run as administrator: their text is
+        never read."""
+        view = self._make_view_unmasked(obs, whole)
+        if view is not None:
+            blank_rects(view.image, secure_rects(obs.table, screen=False), view.area)
+        return view
+
+    def _make_view_unmasked(self, obs: Observation, whole: bool) -> View | None:
         frame = obs.frame
         if frame is None:
+            return None
+        win = obs.window
+        if win is not None and (win.own or win.elevated):
             return None
         rx, ry, rw, rh = frame.region
         sx, sy, sw, sh = rx, ry, rw, rh

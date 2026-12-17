@@ -98,9 +98,10 @@ def test_a_stale_cloud_fast_model_is_ignored_with_a_local_model():
     # Local to local is the user's choice and stays on this PC.
     s.fast_provider = "lmstudio:small-vision"
     assert fast_spec_for(s.provider, s) == "lmstudio:small-vision"
-    # A cloud model may still name another cloud fast model on purpose.
+    # A cloud model never hands the screen to another cloud's fast model (round 2 audit, H10):
+    # Settings never says the screen goes there, and the value may be left over.
     s.fast_provider = "gemini:gemini-3.5-flash-lite"
-    assert fast_spec_for("anthropic:claude-opus-5-5", s) == "gemini:gemini-3.5-flash-lite"
+    assert fast_spec_for("anthropic:claude-opus-5-5", s) == "anthropic:claude-haiku-5-5"
 
 
 def test_the_settings_test_explains_the_local_refusal():
