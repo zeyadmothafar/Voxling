@@ -73,7 +73,8 @@ def test_live_language_and_theme_revisions_stay_in_one_deck(tmp_path, monkeypatc
             original = {"slides": [{"title": "Solar"}, {"title": "Power", "bullets": ["Light"]}]}
             assert (await call_skill(h, "one", name="office.ppt_new", args=original))["ok"]
             deck, = app.decks
-            assert not (await call_skill(h, "again", name="office.ppt_new", args=original))["ok"]
+            again = await call_skill(h, "again", name="office.ppt_new", args=original)
+            assert again["ok"] and again["skill"] == "office.ppt_update" and len(app.decks) == 1  # edits, never a 2nd deck
             await say_line(h, "Switch it to Arabic")
             # A mistaken second creation must edit the original, keeping the slide objects.
             before = deck.slides[1]

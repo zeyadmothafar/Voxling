@@ -774,6 +774,10 @@ class GlassTip(QWidget):
         p.drawText(pane.adjusted(13, 6, -13, -6), int(Qt.TextFlag.TextWordWrap | Qt.AlignmentFlag.AlignVCenter), self.text)
 
 
+_RESIZE_CURSORS = frozenset({Qt.CursorShape.SizeFDiagCursor, Qt.CursorShape.SizeBDiagCursor,
+                             Qt.CursorShape.SizeHorCursor, Qt.CursorShape.SizeVerCursor})
+
+
 class _TipFilter(QObject):
     """Shows ``GlassTip`` instead of Qt's tooltip for widgets inside Vayke's glass windows.
 
@@ -794,6 +798,13 @@ class _TipFilter(QObject):
         if t == QEvent.Type.Show and isinstance(obj, QWidget) and obj.isWindow():
             # Sent before the window reaches the screen: excluded before it is ever visible.
             exclude_from_capture(obj)
+        elif t in (QEvent.Type.Enter, QEvent.Type.HoverEnter, QEvent.Type.MouseMove) and isinstance(obj, QWidget) \
+                and not obj.isWindow():
+            # The pointer moved from a window's edge onto a control inside it. The window never hears
+            # about that, so its resize arrows would stay and every control would show them.
+            win = obj.window()
+            if win is not None and win.property("vaykeGlass") and win.cursor().shape() in _RESIZE_CURSORS:
+                win.unsetCursor()
         elif t == QEvent.Type.ToolTip and isinstance(obj, QWidget):
             win = obj.window()
             if win is not None and win.property("vaykeGlass"):
@@ -927,6 +938,10 @@ class GlassMenu(QMenu):
         whose ``min_pane_width`` is the combo's width, lines up with the combo's
         right edge; with no minimum it hangs to the left of the point)."""
         at = QPoint(pane_top_left)
+        if self.min_pane_width:
+            # Qt lays its rows out to the menu's minimum width, not to sizeHint: without this a row
+            # stops where its text does, and the pointer on the rest of the row highlights nothing.
+            self.setMinimumWidth(int(self.min_pane_width + 2 * self.M))
         if self.isRightToLeft():
             pane_w = self.sizeHint().width() - 2 * self.M
             at.setX(at.x() + int(self.min_pane_width) - pane_w)
@@ -1459,6 +1474,11 @@ class GlassWindow(QWidget):
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
         self._drag_from = None
         super().mouseReleaseEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        if self.cursor().shape() in _RESIZE_CURSORS:
+            self.unsetCursor()
+        super().leaveEvent(event)
 
     # ------------------------------------------------------------------ paint
     def paintEvent(self, _event) -> None:  # noqa: N802

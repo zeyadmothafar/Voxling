@@ -29,15 +29,45 @@ PRICE_OUT_TEXT = 4.50
 PRICE_OUT_AUDIO = 12.00
 
 
+@dataclass(frozen=True)
+class LivePrices:
+    """What one engine charges, USD per million tokens. A cached price of ``None`` is the uncached one."""
+
+    in_text: float
+    in_audio: float
+    in_image: float
+    out_text: float
+    out_audio: float
+    cached_text: float | None = None
+    cached_audio: float | None = None
+    cached_image: float | None = None
+
+
+GEMINI_LIVE_PRICES = LivePrices(PRICE_IN_TEXT, PRICE_IN_AUDIO, PRICE_IN_IMAGE, PRICE_OUT_TEXT, PRICE_OUT_AUDIO)
+
+
 @dataclass
 class LiveUsage:
-    """Tokens billed so far in a conversation."""
+    """Tokens billed so far in a conversation.
+
+    ``in_*`` count input tokens billed at the full price, ``cached_*`` the input tokens the
+    service served from its cache (billed at the cached price). ``extra_usd`` is money that is
+    not billed by token, such as speech recognition charged by the minute. ``prices`` says which
+    engine's price list applies; ``None`` means Gemini Live's. ``add`` adopts the price list of
+    the first usage that carries one, so the session's running total (a plain ``LiveUsage()``)
+    is priced for whichever engine reports into it.
+    """
 
     in_text: int = 0
     in_audio: int = 0
     in_image: int = 0
     out_text: int = 0
     out_audio: int = 0
+    cached_text: int = 0
+    cached_audio: int = 0
+    cached_image: int = 0
+    extra_usd: float = 0.0
+    prices: LivePrices | None = field(default=None, compare=False, repr=False)
 
     def add(self, other: "LiveUsage") -> None:
         self.in_text += other.in_text
@@ -45,15 +75,29 @@ class LiveUsage:
         self.in_image += other.in_image
         self.out_text += other.out_text
         self.out_audio += other.out_audio
+        self.cached_text += other.cached_text
+        self.cached_audio += other.cached_audio
+        self.cached_image += other.cached_image
+        self.extra_usd += other.extra_usd
+        if self.prices is None and other.prices is not None:
+            self.prices = other.prices
 
     def cost_usd(self) -> float:
+        p = self.prices or GEMINI_LIVE_PRICES
+
+        def cached(price: float | None, full: float) -> float:
+            return full if price is None else price
+
         return (
-            self.in_text * PRICE_IN_TEXT
-            + self.in_audio * PRICE_IN_AUDIO
-            + self.in_image * PRICE_IN_IMAGE
-            + self.out_text * PRICE_OUT_TEXT
-            + self.out_audio * PRICE_OUT_AUDIO
-        ) / 1_000_000
+            self.in_text * p.in_text
+            + self.in_audio * p.in_audio
+            + self.in_image * p.in_image
+            + self.out_text * p.out_text
+            + self.out_audio * p.out_audio
+            + self.cached_text * cached(p.cached_text, p.in_text)
+            + self.cached_audio * cached(p.cached_audio, p.in_audio)
+            + self.cached_image * cached(p.cached_image, p.in_image)
+        ) / 1_000_000 + self.extra_usd
 
 
 @dataclass

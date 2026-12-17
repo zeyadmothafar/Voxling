@@ -197,6 +197,27 @@ LIVE_VOICES: tuple[tuple[str, str], ...] = (
 )
 
 
+OPENAI_LIVE_VOICES: tuple[tuple[str, str], ...] = (  # used when the module is not there to ask
+    ("marin", N_("natural")), ("cedar", N_("natural")), ("alloy", N_("neutral")), ("ash", N_("clear")),
+    ("ballad", N_("warm")), ("coral", N_("friendly")), ("echo", N_("calm")), ("sage", N_("gentle")),
+    ("shimmer", N_("bright")), ("verse", N_("expressive")),
+)
+
+
+def openai_voice_choices() -> list[tuple[str, str]]:
+    """(value, label) for OpenAI Realtime's voices, in the interface language."""
+    try:
+        from ..brain.live.openai_realtime import REALTIME_VOICES
+
+        pairs = [(name, str(character)) for name, character in REALTIME_VOICES]
+    except Exception:  # noqa: BLE001 - the engine module is not there yet
+        pairs = list(OPENAI_LIVE_VOICES)
+    rows = [("", tr("Default (OpenAI chooses)"))]  # tr: the first choice in the list of OpenAI conversation voices
+    for name, character in pairs:
+        rows.append((name, tr("{voice}: {character}", voice=name.capitalize(), character=tr(character))))
+    return rows
+
+
 def live_voice_choices() -> list[tuple[str, str]]:
     """(value, label) for the conversation voice list, in the interface language."""
     rows = [("", tr(LIVE_VOICE_DEFAULT))]
@@ -448,6 +469,8 @@ class SettingsWindow(W.Window):
                                               ("strong", tr("Strong filter"))])  # tr: background noise: filters out more sound
         self.noise_row = self._fitted_row(tr("Background noise"), tr(NOISE_HELP["standard"]),  # tr: a setting: how much background sound Vayke ignores
                                           self.live_noise_filter, 280)
+        self.live_voice_row = W.setting_row(tr("Voice"), tr("The Google voice Vayke talks with in a conversation."),
+                                            self.live_voice)
         self.arabic_dialect = W.Combo()
         self.arabic_dialect.setFixedWidth(280)
         self.arabic_dialect.setAccessibleName(tr("Arabic dialect"))
@@ -465,7 +488,7 @@ class SettingsWindow(W.Window):
         self._rows(
             how,
             self.interaction_row,
-            W.setting_row(tr("Voice"), tr("The Google voice Vayke talks with in a conversation."), self.live_voice),
+            self.live_voice_row,
             self.arabic_dialect_row,
             W.setting_row(tr("Search the web for current facts"),
                           tr("For news, weather, prices and other things that change, Vayke asks Google Search. "
@@ -509,10 +532,16 @@ class SettingsWindow(W.Window):
         mode = s.interaction if s.interaction in ("live", "push") else "live"
         self.interaction.set_value(mode)
         self.interaction_row.description_label.setText(tr(INTERACTION_HELP[mode]))
-        voices = live_voice_choices()
-        if s.live_voice and s.live_voice not in dict(voices):
+        from ..brain.live.engines import conversation_vendor
+
+        engine = conversation_vendor(s, self.ctx.secrets)
+        voices = openai_voice_choices() if engine == "openai" else live_voice_choices()
+        if s.live_voice and s.live_voice not in dict(voices) and engine != "openai":
             voices.append((s.live_voice, s.live_voice))  # a name typed in an older version
-        self.live_voice.set_items(voices, s.live_voice or "")
+        self.live_voice.set_items(voices, s.live_voice if s.live_voice in dict(voices) else "")
+        self.live_voice_row.description_label.setText(
+            tr("The OpenAI voice Vayke talks with in a conversation.") if engine == "openai"
+            else tr("The Google voice Vayke talks with in a conversation."))
         self.live_web_search.set_checked(bool(getattr(s, "live_web_search", True)))
         dialect = getattr(s, "arabic_dialect", "match")
         dialect = dialect if dialect in dict(ARABIC_DIALECT_CHOICES) else "match"
@@ -549,8 +578,8 @@ class SettingsWindow(W.Window):
     # ------------------------------------------------------------------ Models
     def _build_models(self) -> None:
         page = self._new_page("models", tr("Your key"), tr("Vayke uses your own key to understand you, see your "
-                                                           "screen and decide what to do. One Gemini key from Google "
-                                                           "covers it all."))
+                                                           "screen and decide what to do. One Gemini or OpenAI key "
+                                                           "covers it all, conversations included."))
         card = self._card(page)
         self.provider = W.Combo()
         self.provider.setMinimumWidth(300)
@@ -592,6 +621,7 @@ class SettingsWindow(W.Window):
         self.live_model = W.GlassLineEdit()
         self.live_model.setFixedWidth(280)
         self.live_model.setPlaceholderText(Settings().live_model)
+        self.live_model_row = W.setting_row(tr("Model for conversations"), "", self.live_model)
         self._rows(
             tune,
             self.model_row,
@@ -600,8 +630,7 @@ class SettingsWindow(W.Window):
                              self.effort, 280),
             W.setting_row(tr("Model for quick checks"), tr("A smaller, faster version for quick checks. Leave it empty "
                                                            "and Vayke picks one."), self.fast),
-            W.setting_row(tr("Model for conversations"), tr("The version that talks with you. Leave it as it is unless "
-                                                            "you know you need another."), self.live_model),
+            self.live_model_row,
         )
         page.addStretch(1)
 
@@ -614,8 +643,38 @@ class SettingsWindow(W.Window):
         self.open_models_button.clicked.connect(lambda: self.open_models_guide())
         self.effort.changed.connect(lambda v: self._set("effort", v))
         self.fast.editingFinished.connect(self._on_fast)
-        self.live_model.editingFinished.connect(
-            lambda: self._set("live_model", self.live_model.text().strip() or Settings().live_model))
+        self.live_model.editingFinished.connect(self._on_live_model)
+
+    def _live_engine(self) -> str:
+        from ..brain.live.engines import conversation_vendor
+
+        return conversation_vendor(self.ctx.settings, self.ctx.secrets)
+
+    def _load_live_model(self) -> None:
+        """The conversation model follows the provider: Gemini Live, OpenAI Realtime, or none."""
+        from ..brain.live import engines
+
+        s = self.ctx.settings
+        live = self._live_engine()
+        self.live_model.setEnabled(bool(live))
+        if not self.live_model.hasFocus():
+            self.live_model.setText(engines.model_for(s, live) if live else "")
+        models = engines.models_for(live)
+        self.live_model.setPlaceholderText(models[0] if models else tr("Not available"))  # tr: no conversation model
+        about = tr(engines.note(s, self.ctx.secrets))
+        if live and len(models) > 1:
+            about += " " + tr("Options: {models}.", models=", ".join(models))  # tr: {models} lists model names
+        self.live_model_row.description_label.setText(about)
+        self.live_model_row.description_label.setVisible(True)
+
+    def _on_live_model(self) -> None:
+        from ..brain.live import engines
+
+        live = self._live_engine()
+        if not live:
+            return
+        engines.set_model(self.ctx.settings, live, self.live_model.text())  # .live_model, or .live_models[engine]
+        self.bridge.settingsSaved.emit()
 
     def _typed_key(self) -> str:
         return self.key.typed_key() if self.key.stack.currentIndex() == 0 else ""
@@ -636,8 +695,7 @@ class SettingsWindow(W.Window):
         self.speed_row.description_label.setText(tr(SPEED_HELP[speed]))
         if not self.fast.hasFocus():
             self.fast.setText(self._fast_display(s.fast_provider))
-        if not self.live_model.hasFocus():
-            self.live_model.setText(s.live_model)
+        self._load_live_model()
 
     def _show_vendor(self, vendor: str, model: str) -> None:
         s = self.ctx.settings
@@ -759,9 +817,9 @@ class SettingsWindow(W.Window):
 
     # ------------------------------------------------------------------ Voice
     def _build_voice(self) -> None:
-        page = self._new_page("voice", tr("Voice"), tr("Only for holding to talk and for typed requests. In a "
-                                                       "conversation, Google hears you and Vayke talks with the "
-                                                       "voice chosen on the Conversation page."))
+        page = self._new_page("voice", tr("Voice"))
+        self.voice_lead = W.label("", "muted", wrap=True)  # who hears you depends on the provider: set on load
+        page.insertWidget(1, self.voice_lead)
         hear = self._card(page, tr("Listening@@heading of the Voice page group about how Vayke hears you"))
         self.stt = W.Combo()
         self.stt.setMinimumWidth(300)
@@ -835,9 +893,26 @@ class SettingsWindow(W.Window):
         return tr("{speed}×", speed=f"{rate:.1f}")  # tr: speaking speed, e.g. "1.5×" (one and a half times normal)
 
     def _stt_choices(self) -> list[tuple[str, str]]:
+        """What can turn speech into text with this provider and these keys: services without a saved key are
+        left out (unless chosen already), and Automatic says what it picks right now."""
+        from ..brain.providers.base import read_key
+
+        s, secrets = self.ctx.settings, self.ctx.secrets
+        current = s.stt or "auto"
         rows = [(value, tr(text)) for value, text in STT_BASE]
-        rows[1:1] = W.stt_choices()
-        current = self.ctx.settings.stt or "auto"
+        cloud = [(spec, label) for spec, label in W.stt_choices()
+                 if spec == current or read_key(secrets, spec.split(":", 1)[0])]
+        rows[1:1] = cloud
+        try:
+            from ..voice.stt import LABELS as STT_LABELS, resolve_auto
+
+            auto = resolve_auto(s, secrets)
+        except Exception:  # noqa: BLE001 - the voice module isn't there
+            auto, STT_LABELS = None, {}
+        if auto:
+            vendor = auto.split(":", 1)[0]
+            now = tr("on this PC") if vendor == "local" else STT_LABELS.get(vendor, vendor)  # tr: where speech is turned into text
+            rows[0] = ("auto", tr("Automatic (now: {service})", service=now))  # tr: {service} is where speech goes now
         if current not in [r[0] for r in rows]:
             rows.append((current, current))
         return rows
@@ -846,7 +921,24 @@ class SettingsWindow(W.Window):
         return "openai" if self.ctx.settings.tts.startswith("openai") else "windows"
 
     def _load_voice(self) -> None:
+        from ..brain.live.engines import LABELS as LIVE_LABELS, conversation_vendor
+        from ..brain.providers.base import read_key
+
         s = self.ctx.settings
+        engine = conversation_vendor(s, self.ctx.secrets)
+        self.voice_lead.setText(
+            tr("Only for holding to talk and for typed requests. In a conversation, {service} hears you and Vayke "
+               "talks with the voice chosen on the Conversation page.", service=LIVE_LABELS[engine]) if engine
+            else tr("How Vayke hears you when you hold the shortcut to talk, and how it reads its answers aloud."))
+        openai_key = bool(read_key(self.ctx.secrets, "openai"))
+        engines = [("windows", tr("Windows voices (stay on this PC)"))]
+        if openai_key:
+            engines.append(("openai", tr("OpenAI voices (use your OpenAI key)")))
+        elif self._tts_engine_value() == "openai":
+            engines.append(("openai", tr("OpenAI voices (need an OpenAI key)")))
+        self.tts_engine.blockSignals(True)
+        self.tts_engine.set_items(engines)
+        self.tts_engine.blockSignals(False)
         self.stt.set_items(self._stt_choices(), s.stt or "auto")
         langs = [(code, tr(name)) for code, name in LANGUAGES]
         if s.language not in [code for code, _ in langs]:

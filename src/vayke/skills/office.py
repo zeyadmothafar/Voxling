@@ -2444,6 +2444,11 @@ def _slides(args: dict[str, Any], *, updating: bool = False) -> dict[int, dict[s
             slide["bullets"] = "\r".join(" ".join(b.split()) for b in bullets if b.strip())
         if item.get("image"):
             slide["image"] = str(item["image"])
+        layout = str(item.get("image_layout") or "").strip().lower()
+        if layout:
+            slide["image_layout"] = _IMAGE_LAYOUTS.get(layout, layout)
+            if slide["image_layout"] not in ("auto", "full"):
+                raise OfficeError(fmt("{layout} is not a picture layout. Use full or auto.", layout=layout[:20]))
         if not slide:
             raise OfficeError(fmt("Give the text to update on slide {number}.", number=number))
         if item.get("rtl") is not None:
@@ -2545,26 +2550,117 @@ def _fill_ppt_slide(pres: Any, slide: Any, content: dict[str, Any], rtl: bool | 
     """The slide's text, then its picture laid out around that text."""
     if any(role in content for role in _PP_TEXT_ROLES):
         _write_ppt_slide(pres, slide, content)
+    layout = content.get("image_layout", "auto")
     if "image" in content:
-        _place_ppt_image(pres, slide, content["image"], bool(content.get("rtl", rtl)))
+        _place_ppt_image(pres, slide, content["image"], bool(content.get("rtl", rtl)), layout)
+    elif "image_layout" in content:
+        _relayout_slide_picture(pres, slide, bool(content.get("rtl", rtl)), layout)
 
 
 _PP_IMAGE_NAME = "Vayke slide image"
 _MSO_AUTOSIZE_TEXT_TO_FIT = 2  # msoAutoSizeTextToFitShape: shrink the text, never the shape onto the picture
 
 
-def _place_ppt_image(pres: Any, slide: Any, path: Path, rtl: bool) -> Any:
+_IMAGE_LAYOUTS = {"full": "full", "fullscreen": "full", "full screen": "full", "full-screen": "full", "cover": "full",
+                  "background": "full", "fill": "full", "auto": "auto", "beside": "auto", "side": "auto",
+                  "below": "auto", "normal": "auto"}
+_MSO_PICTURE, _MSO_LINKED_PICTURE, _MSO_SEND_TO_BACK = 13, 11, 1
+
+
+def _slide_pictures(slide: Any) -> list[Any]:
+    """The pictures Vayke placed on a slide; else the slide's pictures, largest first."""
+    shapes = list(slide.Shapes)
+    mine = [s for s in shapes if getattr(s, "Name", "") == _PP_IMAGE_NAME]
+    if mine:
+        return mine
+    pictures = [s for s in shapes if getattr(s, "Type", None) in (_MSO_PICTURE, _MSO_LINKED_PICTURE)]
+    return sorted(pictures, key=lambda s: -float(s.Width) * float(s.Height))
+
+
+def _relayout_slide_picture(pres: Any, slide: Any, rtl: bool, layout: str) -> bool:
+    """Lay out the picture already on a slide again (e.g. "make the pictures full screen"). False: none there."""
+    pictures = _slide_pictures(slide)
+    if not pictures:
+        return False
+    _layout_ppt_picture(pres, slide, pictures[0], rtl, layout)
+    return True
+
+
+def _cover_slide(pres: Any, slide: Any, picture: Any) -> None:
+    """The picture fills the whole slide (cropped to the slide's shape, never stretched), behind the text,
+    and the text gets a dark see-through band so it stays readable over any picture."""
+    width, height = float(pres.PageSetup.SlideWidth), float(pres.PageSetup.SlideHeight)
+    try:
+        crop = picture.PictureFormat
+        crop.CropLeft = crop.CropRight = crop.CropTop = crop.CropBottom = 0
+        picture.ScaleHeight(1, _MSO_TRUE)  # back to the picture's own size: crops count in its points
+        picture.ScaleWidth(1, _MSO_TRUE)
+    except Exception:  # noqa: BLE001 - PowerPoint versions or doubles without these
+        crop = None
+    w, h = max(float(picture.Width), 1.0), max(float(picture.Height), 1.0)
+    scale = max(width / w, height / h)
+    picture.LockAspectRatio = _MSO_FALSE
+    if crop is not None:
+        cx, cy = (w * scale - width) / (2 * scale), (h * scale - height) / (2 * scale)
+        crop.CropLeft = crop.CropRight = cx
+        crop.CropTop = crop.CropBottom = cy
+        picture.Left, picture.Top, picture.Width, picture.Height = 0.0, 0.0, width, height
+    else:
+        picture.Width, picture.Height = w * scale, h * scale
+        picture.Left, picture.Top = (width - w * scale) / 2, (height - h * scale) / 2
+    picture.LockAspectRatio = _MSO_TRUE
+    try:
+        picture.ZOrder(_MSO_SEND_TO_BACK)
+    except Exception:  # noqa: BLE001
+        pass
+    for shape in slide.Shapes:
+        if shape.HasTextFrame == _MSO_TRUE and _ppt_text_role(shape) is not None and shape.TextFrame.HasText == _MSO_TRUE:
+            try:
+                fill = shape.Fill
+                fill.Visible = _MSO_TRUE
+                fill.Solid()
+                fill.ForeColor.RGB = 0x000000
+                fill.Transparency = 0.45
+                shape.TextFrame.TextRange.Font.Color.RGB = 0xFFFFFF
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def _layout_ppt_picture(pres: Any, slide: Any, picture: Any, rtl: bool, layout: str = "auto") -> None:
+    if layout == "full":
+        _cover_slide(pres, slide, picture)
+        return
+    _beside_text(pres, slide, picture, rtl)
+
+
+def _place_ppt_image(pres: Any, slide: Any, path: Path, rtl: bool, layout: str = "auto") -> Any:
     """Put a picture on a slide without covering its text, keeping the picture's shape.
 
     Under the title (and subtitle): with body text, the text takes one half and the picture the other (the picture
     on the left for right-to-left text); without, the picture is large below the title. A picture Vayke placed
     before on this slide is replaced, not stacked.
     """
-    width, height = float(pres.PageSetup.SlideWidth), float(pres.PageSetup.SlideHeight)
-    margin, gap = .05 * width, .03 * width
     shapes = slide.Shapes
     for old in [s for s in shapes if s.Name == _PP_IMAGE_NAME]:
         old.Delete()
+    picture = shapes.AddPicture(str(path), _MSO_FALSE, _MSO_TRUE, 0, 0, -1, -1)  # not linked, saved in the deck
+    picture.Name = _PP_IMAGE_NAME
+    _layout_ppt_picture(pres, slide, picture, rtl, layout)
+    return picture
+
+
+def _beside_text(pres: Any, slide: Any, picture: Any, rtl: bool) -> None:
+    """Beside the body text, or large under the title, keeping the picture's shape and off the text."""
+    width, height = float(pres.PageSetup.SlideWidth), float(pres.PageSetup.SlideHeight)
+    margin, gap = .05 * width, .03 * width
+    shapes = slide.Shapes
+    try:  # a picture that was full screen before: undo the crop and the bands
+        crop = picture.PictureFormat
+        crop.CropLeft = crop.CropRight = crop.CropTop = crop.CropBottom = 0
+        picture.ScaleHeight(1, _MSO_TRUE)
+        picture.ScaleWidth(1, _MSO_TRUE)
+    except Exception:  # noqa: BLE001
+        pass
     roles: dict[str, Any] = {}
     for shape in shapes:
         if shape.HasTextFrame == _MSO_TRUE and (role := _ppt_text_role(shape)) is not None:
@@ -2590,7 +2686,6 @@ def _place_ppt_image(pres: Any, slide: Any, path: Path, rtl: bool) -> Any:
     else:
         box_left, box_width = margin, width - 2 * margin
     box_height = max(bottom - top, 1.0)  # a very tall title leaves a small picture, never one over the text
-    picture = shapes.AddPicture(str(path), _MSO_FALSE, _MSO_TRUE, 0, 0, -1, -1)  # not linked, saved in the deck
     picture.LockAspectRatio = _MSO_TRUE
     scale = min(box_width / float(picture.Width), box_height / float(picture.Height))
     picture.Width = float(picture.Width) * scale  # the height follows: the aspect ratio is locked
@@ -2598,11 +2693,9 @@ def _place_ppt_image(pres: Any, slide: Any, path: Path, rtl: bool) -> Any:
         picture.Height = box_height
     picture.Left = box_left + (box_width - float(picture.Width)) / 2
     picture.Top = top + (box_height - float(picture.Height)) / 2
-    picture.Name = _PP_IMAGE_NAME
     alt = " ".join(str(title.TextFrame.TextRange.Text or "").split()) if title is not None else ""
     if alt:
         picture.AlternativeText = alt  # screen readers say what the slide is about
-    return picture
 
 
 def _ppt_text_ranges(shapes: Any):
@@ -2672,6 +2765,10 @@ def _ppt_undo_entry(app: Any) -> None:
 async def _ppt_new(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     slides = _slides(args)
     theme, rtl = _ppt_theme(args), args.get("rtl")
+    deck_layout = _IMAGE_LAYOUTS.get(str(args.get("image_layout") or "").strip().lower(), "")
+    if deck_layout:
+        for content in slides.values():
+            content.setdefault("image_layout", deck_layout)
     images = await _slide_images(slides, ctx)
 
     def work(com: ComLayer) -> dict[str, Any]:
@@ -2718,11 +2815,12 @@ async def _ppt_update(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     edits = _slides(args, updating=True)
     name, count = _str(args, "presentation"), args.get("slide_count")
     theme, rtl = _ppt_theme(args), args.get("rtl")
+    deck_layout = _IMAGE_LAYOUTS.get(str(args.get("image_layout") or "").strip().lower(), "")
     last_edit = max(edits, default=0)
     if count is not None and last_edit > count:
         raise OfficeError(N_("A slide to update is beyond the requested slide count."))
-    if not edits and count is None and not theme and rtl is None:
-        raise OfficeError(N_("Give the slide text, slide count, colors, or text direction to update."))
+    if not edits and count is None and not theme and rtl is None and not deck_layout:
+        raise OfficeError(N_("Give the slide text, slide count, colors, text direction or picture layout to update."))
     images = await _slide_images(edits, ctx)
 
     def work(com: ComLayer) -> dict[str, Any]:
@@ -2746,16 +2844,46 @@ async def _ppt_update(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         _apply_slide_directions(pres, {n: c for n, c in edits.items() if n <= target})
         for number in range(original, target, -1):
             pres.Slides.Item(number).Delete()
+        laid_out = []
+        if deck_layout:  # "make the pictures full screen": every slide's picture, except ones just placed
+            for number in range(1, target + 1):
+                if "image" in edits.get(number, {}):
+                    continue
+                if _relayout_slide_picture(pres, pres.Slides.Item(number), side, deck_layout):
+                    laid_out.append(number)
+        laid_out += [n for n, c in edits.items() if "image_layout" in c and "image" not in c and n <= target]
         out = {"presentation": pres.Name, "slides": target, "slides_updated": sorted(edits),
                "added": max(0, target - original), "removed": max(0, original - target)}
         if images:
             out["images"] = images
+        if laid_out:
+            out["pictures_laid_out"] = sorted(set(laid_out))
         return out
 
     data = await _job("PowerPoint", work)
-    pictures = f" Placed {_count(images, 'picture')}." if images else ""
-    return SkillResult(True, f"Updated {data['presentation']} in PowerPoint. It now has {data['slides']} slides."
-                       + pictures, data)
+    # Say exactly what changed: "Updated" with nothing changed let the model tell the user a job was done.
+    changes = []
+    if data["slides_updated"]:
+        changes.append(f"slides {', '.join(map(str, data['slides_updated']))} edited")
+    if data["added"]:
+        changes.append(f"{_count(data['added'], 'slide')} added")
+    if data["removed"]:
+        changes.append(f"{_count(data['removed'], 'slide')} removed")
+    if images:
+        changes.append(f"{_count(images, 'picture')} placed")
+    if data.get("pictures_laid_out"):
+        changes.append(f"pictures on slides {', '.join(map(str, data['pictures_laid_out']))} laid out "
+                       f"{'full screen' if deck_layout == 'full' or any(e.get('image_layout') == 'full' for e in edits.values()) else 'beside the text'}")
+    if theme:
+        changes.append("colours applied")
+    if rtl is not None:
+        changes.append("text direction set")
+    if not changes:
+        hint = (" There were no pictures to lay out." if deck_layout else "")
+        return SkillResult(False, f"Nothing in {data['presentation']} changed.{hint} Tell the user; don't say it's done.",
+                           data)
+    return SkillResult(True, f"Updated {data['presentation']}: {'; '.join(changes)}. It has {data['slides']} slides.",
+                       data)
 
 
 def _ppt_update_risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
@@ -2809,7 +2937,12 @@ _PPT_SLIDE_TEXT = {"title": {"type": "string"}, "bullets": {"type": "array", "it
                                                              "images.generate returned. Placed beside the bullets, or "
                                                              "large under the title."},
                    "rtl": {"type": "boolean", "description": "This slide only: right-to-left text, picture on the "
-                                                            "left."}}
+                                                            "left."},
+                   "image_layout": {"type": "string", "enum": ["auto", "full"],
+                                    "description": "full: the picture fills the whole slide behind the text."}}
+_PPT_IMAGE_LAYOUT_PARAM = {"type": "string", "enum": ["auto", "full"],
+                           "description": "For every slide's picture: full fills the slide behind the text "
+                                          "(\"make the pictures full screen\"); auto puts it beside the text."}
 _PPT_THEME_PARAM = {"type": "object", "properties": {
     role: {"type": "string", "description": "Six-digit hex color, e.g. #F57C00."} for role in _THEME_COLORS
 }}
@@ -2830,7 +2963,7 @@ _add("office.ppt_new",
          "slides": {"type": "array", "maxItems": MAX_SLIDES, "items": {
              "type": "object", "properties": _PPT_SLIDE_TEXT, "required": ["title"]}},
          "separate": {"type": "boolean", "description": "Only when explicitly asked to create a separate deck."},
-         "rtl": _PPT_RTL_PARAM, "theme": _PPT_THEME_PARAM},
+         "rtl": _PPT_RTL_PARAM, "theme": _PPT_THEME_PARAM, "image_layout": _PPT_IMAGE_LAYOUT_PARAM},
       "required": ["slides"]},
      _ppt_new,
      lambda a: f"Create a PowerPoint presentation with {len(a.get('slides') or [])} slides{_describe_pictures(a)}.",
@@ -2846,7 +2979,7 @@ _add("office.ppt_update",
              "number": {**_PPT_SLIDE_NUMBER, "description": "Slide to edit. Defaults to the entry's array position."},
              **_PPT_SLIDE_TEXT}}},
          "slide_count": {**_PPT_SLIDE_NUMBER, "description": "Target slide count. Can add blank slides."},
-         "theme": _PPT_THEME_PARAM, "rtl": _PPT_RTL_PARAM,
+         "theme": _PPT_THEME_PARAM, "rtl": _PPT_RTL_PARAM, "image_layout": _PPT_IMAGE_LAYOUT_PARAM,
          "remove_extra": {"type": "boolean", "description": "Request approval to remove slides after slide_count."}}},
      _ppt_update,
      lambda a: f"Update {a.get('presentation') or 'the open PowerPoint presentation'}{_describe_pictures(a)}.",

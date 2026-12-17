@@ -566,10 +566,14 @@ def privacy_sentence(settings: Settings, secrets: Any = None) -> str:
             return tr("{service}: your screen stays on this PC. Voice goes to {voice_service}.",  # tr: {service} is a program on this PC, such as Ollama; {voice_service} the name of a service, such as OpenAI
                       service=name, voice_service=voice_name)
         return tr("{service}: screen and voice stay on this PC.", service=name)  # tr: {service} is a program on this PC, such as Ollama
-    if getattr(settings, "interaction", "live") == "live" and vendor != "gemini":
-        # A conversation always goes through Google, whatever handles typed requests.
-        return tr("In a conversation your screen and voice go to Google; typed requests go to {service}.",  # tr: {service} is the name of a service, such as OpenAI
-                  service=name)
+    if getattr(settings, "interaction", "live") == "live":
+        from ..brain.live.engines import LABELS as LIVE_LABELS, conversation_vendor
+
+        live = conversation_vendor(settings, secrets)
+        if live and live != vendor:
+            # The provider can't hold a conversation: a saved key of another one does.
+            return tr("In a conversation your screen and voice go to {live_service}; typed requests go to {service}.",  # tr: {live_service} and {service} are names of services, such as Google Gemini and Claude
+                      live_service=LIVE_LABELS[live], service=name)
     if voice is None or voice == vendor:
         return tr("Screen and voice go to {service} while Vayke works.", service=name)  # tr: {service} is the name of a service, such as Google
     if voice == "local":

@@ -997,6 +997,8 @@ class LiveTools:
         self.pending: Pending | None = None
         self.finished: dict[str, Pending] = {}
         self.cur_ctx: TurnContext | None = None
+        self._running_cmd: asyncio.Future | None = None  # the executor run of the command now going
+        self.act_results: list[str] = []  # the running act's finished lines
         self.recent_text = ""
         self._hwnd = 0
         self._seq = 0
@@ -1785,6 +1787,7 @@ class LiveTools:
     async def _run_lines(self, lines: list[str], results: list[str], start: int, *, ink_only: bool,
                          obs: Observation | None = None) -> dict:
         mode = self.settings.mode
+        self.act_results = results  # what's done so far, for a result when the action is cut off
         for i in range(start, len(lines)):
             if self.h.halted:
                 _kind("stopped")
@@ -1925,6 +1928,7 @@ class LiveTools:
         raised = asyncio.Event()
         self._raised = raised
         run = asyncio.ensure_future(self.executor.run(cmd, ctx))
+        self._running_cmd = run  # real input counts as "the user took over" only while this runs
         waiter = asyncio.ensure_future(raised.wait())
         started = time.perf_counter()
         try:
@@ -1956,9 +1960,13 @@ class LiveTools:
         self.recent_text = ctx.recent_text  # a keyboard approval is never carried to the next step
 
     def posted_input(self) -> bool:
-        """Real input was injected by the action running now, or an earlier step left a key or button held."""
+        """Real input is being injected by the action running now, or an earlier step left a key or button held.
+
+        Only while that action runs: the user moving the mouse during a check or a look after a finished
+        paste is not taking over (it used to cancel the check, and the model thought the paste had failed)."""
         ctx = self.cur_ctx
-        if ctx is not None and ctx.posted_input:
+        run = self._running_cmd
+        if ctx is not None and ctx.posted_input and run is not None and not run.done():
             return True
         held = getattr(self.h.deps.input_backend, "held", None)
         try:
@@ -2103,6 +2111,7 @@ class LiveTools:
         self._arm_changes(pc.obs, [])
         self._release(pc, True)
         assert pc.run is not None and pc.ctx is not None and pc.obs is not None
+        self._running_cmd = pc.run
         res = await pc.run
         self._absorb(pc.ctx)
         results = pc.results

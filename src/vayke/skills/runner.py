@@ -528,8 +528,14 @@ class SkillRunner:
                     if drafts.deck_created or recent:
                         args.setdefault("presentation", drafts.deck_created or recent)
                 elif drafts.deck_created:
-                    return self._refuse(name, "-", REFUSED, "Already created a presentation. Use office.ppt_update "
-                                        "to edit it. Use separate=true only for an explicitly requested second deck.")
+                    # The same request made a deck already (often before its pictures were ready): put this
+                    # call's slides into that deck rather than refusing, which left the job half done.
+                    name = "office.ppt_update"
+                    skill = self.registry.get(name)
+                    if skill is None:
+                        return self._refuse(name, "-", UNKNOWN, "Cannot edit the existing presentation.")
+                    args.pop("separate", None)
+                    args.setdefault("presentation", drafts.deck_created)
             if name == "office.ppt_update" and drafts.deck_revision and recent:
                 args.setdefault("presentation", recent)
             theme = drafts.deck_theme

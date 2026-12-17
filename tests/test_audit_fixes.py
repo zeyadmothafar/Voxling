@@ -407,7 +407,7 @@ def test_7_a_local_model_refuses_to_start_a_conversation(provider, urls):
         await c._start_live()
         try:
             assert built == [], "audio and the screen would have gone to Google"
-            assert rec.notices and "Google" in rec.notices[-1][1] and "Hold to talk" in rec.notices[-1][2]
+            assert rec.notices and "online" in rec.notices[-1][1] and "Hold to talk" in rec.notices[-1][2]
             assert not c.live_running()
         finally:
             await c._stop_live()

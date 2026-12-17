@@ -588,9 +588,11 @@ def test_footer_says_where_the_screen_goes(app, ctx, keep, monkeypatch):
     monkeypatch.setattr(W, "voice_vendor", lambda settings, secrets=None: None)
     panel = Panel(ctx)
     keep(panel)
-    # Talking freely, a conversation goes through Google whatever handles typed requests.
+    # Talking freely with Claude, a conversation uses a saved Gemini key: the footer says so.
+    ctx.secrets.set("gemini", "saved-gemini-key")
+    ctx.bridge.settingsChanged.emit()
     assert panel.privacy.text() == (
-        "In a conversation your screen and voice go to Google; typed requests go to Anthropic.")
+        "In a conversation your screen and voice go to Google Gemini; typed requests go to Anthropic.")
     ctx.settings.interaction = "push"
     ctx.bridge.settingsChanged.emit()
     assert panel.privacy.text() == "Screen and voice go to Anthropic while Vayke works."
@@ -1005,6 +1007,10 @@ def test_settings_edits_apply_at_once(app, ctx, keep, home, monkeypatch):
     assert [win.tts_voice.itemText(i) for i in range(win.tts_voice.count())] == [
         "System default", "Test voice one", "Test voice two"]
     changed(lambda: win.tts_voice.setCurrentIndex(win.tts_voice.findData("voice-2")), "tts_voice", "voice-2")
+    assert win.tts_engine.findData("openai") < 0  # no OpenAI key: its voices aren't offered
+    ctx.secrets.set("openai", "saved-openai-key")
+    win.refresh()
+    assert "OpenAI" in win.stt.itemText(win.stt.findData("openai:gpt-4o-mini-transcribe")) or win.stt.count() > 5
     changed(lambda: win.tts_engine.setCurrentIndex(win.tts_engine.findData("openai")), "tts", "openai:alloy")
     changed(lambda: win.tts_voice.setCurrentIndex(win.tts_voice.findData("sage")), "tts", "openai:sage")
     win.tts_rate.setValue(150)
@@ -1977,6 +1983,10 @@ def test_conversation_and_look_settings_apply_at_once(app, ctx, keep):
     changed(win.live_captions.click, "live_captions", False)
     changed(win.live_silence_end_s.plus.click, "live_silence_end_s", 70)
     changed(win.live_max_minutes.minus.click, "live_max_minutes", 19)
+    # With Claude chosen, conversations use a saved Gemini key: the field shows Gemini's model.
+    ctx.secrets.set("gemini", "saved-gemini-key")
+    win.refresh()
+    assert win.live_model.isEnabled() and "Gemini" in win.live_model_row.description_label.text()
     win.live_model.setText("gemini-4-live-preview")
     changed(win.live_model.editingFinished.emit, "live_model", "gemini-4-live-preview")
     win.live_model.setText("")
@@ -2789,3 +2799,49 @@ def test_a_mode_change_after_settings_was_closed_reaches_no_deleted_widgets(app,
     ctx.settings.mode = "guide"
     ctx.bridge.modeChanged.emit("guide")  # closed and deleted: nothing may touch its widgets
     assert not errors, errors
+
+
+
+def test_the_conversation_model_follows_the_provider(app, ctx, keep):
+    win = SettingsWindow(ctx)
+    keep(win)
+    win.open_page("models")
+    # Claude with no Gemini or OpenAI key: no conversation engine, so the field is off and says why.
+    assert not win.live_model.isEnabled() and "can't hold a spoken conversation" in win.live_model_row.description_label.text()
+    ctx.secrets.set("openai", "saved-openai-key")
+    ctx.settings.provider = "openai:gpt-6.1-terra"
+    win.refresh()
+    assert win.live_model.isEnabled() and win.live_model.text().startswith("gpt-realtime")
+    assert "OpenAI" in win.live_model_row.description_label.text()
+    win.live_model.setText("gpt-realtime-2.1-mini")
+    win.live_model.editingFinished.emit()
+    assert ctx.settings.live_models == {"openai": "gpt-realtime-2.1-mini"} and ctx.settings.live_model == Settings().live_model
+    win.open_page("conversation")
+    assert win.live_voice.findData("marin") >= 0 and win.live_voice.findData("Kore") < 0
+    ctx.settings.provider = "gemini:gemini-4-hydrogen"
+    ctx.secrets.set("gemini", "saved-gemini-key")
+    win.refresh()
+    assert win.live_model.text() == Settings().live_model and win.live_voice.findData("Kore") >= 0
+    ctx.settings.provider = "ollama:qwen3-vl:8b"
+    win.refresh()
+    assert not win.live_model.isEnabled() and "on this PC" in win.live_model_row.description_label.text()
+
+
+def test_the_voice_page_follows_the_provider_and_keys(app, ctx, keep, monkeypatch):
+    import vayke.voice.stt as stt
+
+    monkeypatch.setattr(stt, "local_available", lambda: False)
+    ctx.settings.provider = "gemini:gemini-4-hydrogen"
+    ctx.secrets.set("gemini", "saved-gemini-key")
+    win = SettingsWindow(ctx)
+    keep(win)
+    win.open_page("voice")
+    specs = [win.stt.itemData(i) for i in range(win.stt.count())]
+    assert any(s.startswith("gemini:") for s in specs) and not any(s.startswith(("openai:", "groq:")) for s in specs)
+    assert "Gemini" in win.stt.itemText(0) and "Google Gemini hears you" in win.voice_lead.text()
+    assert win.tts_engine.findData("openai") < 0
+    ctx.secrets.set("openai", "saved-openai-key")
+    ctx.settings.provider = "openai:gpt-6.1-terra"
+    win.refresh()
+    assert "OpenAI" in win.stt.itemText(0) and "OpenAI hears you" in win.voice_lead.text()
+    assert win.tts_engine.findData("openai") >= 0
