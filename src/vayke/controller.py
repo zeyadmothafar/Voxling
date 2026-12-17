@@ -216,6 +216,7 @@ class Controller(QObject):
         b.modelsRequested.connect(self.on_models_requested)
         b.settingsSaved.connect(self.on_settings_saved)
         b.demoRequested.connect(self.on_demo)
+        b.speakTestRequested.connect(self.on_speak_test)
         b.liveToggleRequested.connect(self.on_live_toggle)
         b.muteToggleRequested.connect(self.on_mute_toggle)
 
@@ -470,6 +471,17 @@ class Controller(QObject):
                 self.tts.speak(text)
             except Exception:
                 log.exception("speak failed")
+
+    @Slot(str)
+    def on_speak_test(self, text: str) -> None:
+        """Setup's speaker check: one sentence out loud, even with spoken replies off (the user asked)."""
+        if self.tts is None or not text.strip():
+            return
+        try:
+            self.tts.stop()
+            self.tts.speak(text)
+        except Exception:
+            log.exception("the speaker check could not speak")
 
     def _quiet(self) -> None:
         if self.tts is not None:

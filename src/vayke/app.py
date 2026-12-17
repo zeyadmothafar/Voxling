@@ -157,6 +157,14 @@ def create_shortcut() -> str:
     return out.stdout.strip()
 
 
+MISSING_PARTS = (
+    "Vayke is missing a part it needs ({part}).\n"
+    "  Installed with the installer: run the installer again and choose Repair.\n"
+    "  From GitHub: in the Vayke folder run  python -m pip install -e .  then start Vayke again.\n"
+    "  Then run  vayke --doctor  to check everything."
+)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if args.version:
@@ -188,7 +196,11 @@ def main(argv: list[str] | None = None) -> int:
     except Exception:
         log.warning("could not set DPI awareness before Qt", exc_info=True)
 
-    from PySide6.QtCore import QTimer
+    try:
+        from PySide6.QtCore import QTimer
+    except ImportError:
+        print(MISSING_PARTS.format(part="PySide6"))
+        return 1
     from .ui import prepare_qt
 
     prepare_qt()  # before Qt loads: lets our windows be hidden from capture

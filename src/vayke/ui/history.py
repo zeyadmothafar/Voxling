@@ -412,6 +412,8 @@ class HistoryWindow(W.Window):
         el.addSpacing(10)
         self.empty_action = W.button(tr("Ask Vayke something"), "primary")
         el.addWidget(self.empty_action, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.empty_ideas = W.LinkButton(tr("What can I say?"))  # tr: opens a list of example requests
+        el.addWidget(self.empty_ideas, 0, Qt.AlignmentFlag.AlignHCenter)
         el.addStretch(2)
         self.pages.addWidget(empty)
 
@@ -425,6 +427,7 @@ class HistoryWindow(W.Window):
         self.delete.confirmed.connect(self._delete_current)
         self.again.clicked.connect(self._ask_again)
         self.empty_action.clicked.connect(self._empty_action)
+        self.empty_ideas.clicked.connect(self.bridge.showExamplesRequested)
         self.bridge.historyChanged.connect(self._history_changed)
 
         self.apply_theme()
@@ -547,11 +550,13 @@ class HistoryWindow(W.Window):
             self.empty_text.setText(tr("Requests you make show up here, with what Vayke did step by step. "
                                        "They are kept only on this PC."))
             self.empty_action.setText(tr("Ask Vayke something"))
+            self.empty_ideas.setVisible(True)
         else:
             self.empty_title.setText(tr("History is off"))
             self.empty_text.setText(tr("Turn it on to keep a list of what you asked and what Vayke did. "
                                        "It stays on this PC."))
             self.empty_action.setText(tr("Open Settings > Privacy"))  # tr: a button; Settings > Privacy is a page
+            self.empty_ideas.setVisible(False)
         # A centred, wrapped label does not ask its layout for enough height by itself.
         self.empty_text.ensurePolished()
         self.empty_text.setFixedHeight(self.empty_text.heightForWidth(self.empty_text.width()) + 2)

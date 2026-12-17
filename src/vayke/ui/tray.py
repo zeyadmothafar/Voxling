@@ -63,6 +63,7 @@ class Tray(QObject):
         self.onboarding = None
         self.settings_window = None
         self.history_window = None
+        self.examples_window = None
         self.icon: QSystemTrayIcon | None = None
         self.menu: SG.GlassMenu | None = None
         self.toasts: list[tuple[str, str, str]] = []  # (level, title, body) of every toast shown
@@ -145,7 +146,7 @@ class Tray(QObject):
                 pass
         if self.icon is not None:
             self.icon.hide()
-        for w in (self.panel, self.onboarding, self.settings_window, self.history_window):
+        for w in (self.panel, self.onboarding, self.settings_window, self.history_window, self.examples_window):
             if w is not None:
                 w.close()
 
@@ -156,6 +157,8 @@ class Tray(QObject):
             (b.showSettingsRequested, self.show_settings),
             (b.showHistoryRequested, self.show_history),
             (b.showOnboardingRequested, self.show_onboarding),
+            (b.showExamplesRequested, self.show_examples),
+            (b.askTextRequested, self._ask_again),
             (b.quitRequested, self.stop),
             (b.busyChanged, self._on_busy),
             (b.companionState, self._on_companion),
@@ -191,6 +194,8 @@ class Tray(QObject):
         self.ask_action.triggered.connect(lambda: self.show_panel("orb"))
         self.setup_action = menu.addAction(tr("Finish setting up…"))
         self.setup_action.triggered.connect(self.show_onboarding)
+        self.examples_action = menu.addAction(tr("What can I say?"))  # tr: menu item; opens a list of example requests
+        self.examples_action.triggered.connect(self.show_examples)
         menu.addSeparator()
 
         self.mode_menu = menu.add_submenu(tr("How Vayke works"))
@@ -301,13 +306,23 @@ class Tray(QObject):
         self.history_window.reload()
         self.history_window.present()
 
+    def show_examples(self) -> None:
+        """"What can I say?": a click on one puts it in the panel's ask box."""
+        if self.examples_window is None or not _alive(self.examples_window):
+            from .help_window import ExamplesWindow
+
+            self.examples_window = ExamplesWindow(self.ctx)
+            self.examples_window.picked.connect(self._ask_again)
+        self.examples_window.present()
+
     def _ask_again(self, text: str) -> None:
         self.show_panel("orb")
         if self.panel is not None:
             self.panel.set_text(text)
 
     def windows(self) -> list:
-        return [w for w in (self.panel, self.onboarding, self.settings_window, self.history_window) if w is not None]
+        return [w for w in (self.panel, self.onboarding, self.settings_window, self.history_window,
+                            self.examples_window) if w is not None]
 
     # ------------------------------------------------------------------ state
     def state(self) -> str:
@@ -564,6 +579,17 @@ class Tray(QObject):
                 self.history_window.setGeometry(geom)
                 if active is old:
                     focus_next = self.history_window
+
+        old = self.examples_window
+        self.examples_window = None
+        if _alive(old):
+            shown, geom = old.isVisible(), old.geometry()
+            _drop(old)
+            if shown:
+                self.show_examples()
+                self.examples_window.setGeometry(geom)
+                if active is old:
+                    focus_next = self.examples_window
 
         old = self.onboarding
         self.onboarding = None
