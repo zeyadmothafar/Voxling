@@ -497,14 +497,9 @@ class Onboarding(W.Window):
 
     def open_models_guide(self) -> None:
         """The guide to open models, for the service picked here."""
-        import shiboken6
+        from .open_models_guide import open_guide
 
-        from .open_models_guide import OpenModelsGuide
-
-        if self._guide is None or not shiboken6.isValid(self._guide):
-            self._guide = OpenModelsGuide(self.ctx, self._vendor)
-        else:
-            self._guide.set_route(self._vendor)
+        self._guide = open_guide(self.ctx, self._vendor)  # the one guide, also after setup was rebuilt
         self._guide.present()
 
     def use_demo(self) -> None:

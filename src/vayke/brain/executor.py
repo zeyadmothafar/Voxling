@@ -301,6 +301,7 @@ class Executor:
                 {
                     "kind": "risk",
                     "title": label,
+                    "secure": bool(ctx.secure_target or (seen is not None and seen.secure)),
                     "detail": verdict.reason,
                     "x": point[0] if point else None,
                     "y": point[1] if point else None,
@@ -693,7 +694,8 @@ class Executor:
         if before is not None and (before.decision, str(before.reason)) == ("confirm", str(verdict.reason)):
             return None  # the user was asked exactly this already
         approved = await self.events.confirm(
-            {"kind": "risk", "title": describe(cmd, focused), "detail": verdict.reason, "x": None, "y": None})
+            {"kind": "risk", "title": describe(cmd, focused), "detail": verdict.reason, "x": None, "y": None,
+             "secure": bool(ctx.secure_target or focused.secure)})
         if not approved:
             return _fail("cancelled", N_("You did not allow this step."))
         self._follow_mode(ctx)

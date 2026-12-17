@@ -1343,7 +1343,8 @@ def _not_done(h) -> list[str]:
 def test_a_done_claim_after_unconfirmed_clicks_is_checked_on_screen(screen, last_step):
     """The user's case: the chart was "moved and recoloured" by dragging and ribbon clicks that did nothing,
     and the model said it was done. The screen is checked once; when it shows the job not done, the model is
-    told to say so and do it another way. A skill or a check after the clicks needs no second look."""
+    told to say so and do it another way. A skill after the clicks needs no second look; a check that
+    answered no showed nothing done, so it does not count as one."""
     async def main():
         h = make()
         judge = _DoneClaimDecider()
@@ -1372,12 +1373,12 @@ def test_a_done_claim_after_unconfirmed_clicks_is_checked_on_screen(screen, last
         h.backend.push(LiveEvent("turn_complete"))
         await until(lambda: judge.asked, timeout=2.0)
         await asyncio.sleep(0.2)
-        if last_step == "act":
+        if last_step in ("act", "check"):
             assert judge.asked[0] == ["unfinished", "claims_done"]
             assert len(checks) == 1 and "make it orange" in checks[0]["question"]
         else:
             assert judge.asked[0] == ["unfinished"] and not checks
-        if screen == "no" and last_step == "act":
+        if screen == "no" and last_step in ("act", "check"):
             assert len(_not_done(h)) == 1 and "The chart is still blue." in _not_done(h)[0]
             assert "office.excel_chart_update" in _not_done(h)[0]
             # one look per request: a second "done" is not checked again
@@ -1397,7 +1398,7 @@ def test_unverified_change_reads_the_steps():
     from vayke.brain.live.session import unverified_change
 
     assert unverified_change(["act: ok. done"])
-    assert unverified_change(["look: ok.", "draw: ok. drawn"])
+    assert not unverified_change(["look: ok.", "draw: ok. drawn"])  # the overlay changes nothing
     assert not unverified_change(["act: ok. done", "check: ok. answered yes: orange"])
     assert not unverified_change(["act: ok. done", "skill office.excel_chart_update: ok. Changed Chart 1"])
     assert not unverified_change(["act: failed. not found"])
