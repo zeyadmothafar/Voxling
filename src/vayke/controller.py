@@ -43,6 +43,22 @@ def _log_failure(fut) -> None:
         log.error("a job on the brain loop failed", exc_info=exc)
 
 
+PRIVATE_REQUEST = "(a request with private details, not repeated)"
+
+
+def memory_line(text: str, limit: int = 200, *, first_line: bool = True) -> str:
+    """A request or its outcome as kept for the next typed request: saved keys, key-shaped strings and
+    card numbers scrubbed, and a line about a password, a code or a key not repeated at all."""
+    from .brain.memory import _sensitive
+    from .brain.providers.base import scrub
+
+    text = (text or "").strip()
+    line = (text.splitlines()[0] if first_line else " ".join(text.split())) if text else ""
+    if _sensitive.search(line):
+        return PRIVATE_REQUEST
+    return scrub(line)[:limit]
+
+
 class _KeyOverlay:
     """A SecretStore that answers one name with a key typed in the UI but not saved yet."""
 
@@ -119,6 +135,10 @@ class _Events:
 
     def live_usage(self, info: dict) -> None:
         self.c.bridge.liveUsage.emit(dict(info))
+
+    def live_camera(self, on: bool) -> None:
+        """The camera is on (frames come from it) or off: the badge by the orb follows."""
+        self.c.bridge.liveCamera.emit(bool(on))
 
     def set_mode(self, mode: str) -> None:
         """The user asked, in the conversation, to change how Vayke acts."""
@@ -632,7 +652,7 @@ class Controller(QObject):
             self._pending_question = (request, outcome.question)
             self._question_owner = owner
         elif lines is None and remembering and gen == run_history.history_generation and self._memory_on():
-            self._memory.append((request.splitlines()[0][:200], outcome.summary or outcome.state))
+            self._memory.append((memory_line(request), memory_line(outcome.summary or outcome.state, first_line=False)))
             self._memory = self._memory[-6:]
             self._memory_t = time.time()
             self._memory_owner = owner

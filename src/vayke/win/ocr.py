@@ -10,7 +10,10 @@ nothing to UI Automation: a canvas, a game, a custom-drawn toolbar, a web canvas
 
 Threading: WinRT async calls are only waited on from one worker thread of this module, which joins
 the multi-threaded apartment (a single-threaded apartment, such as the Qt thread, cannot block on
-them). Engines are made on that thread, one per language, and kept.
+them). Engines are made on that thread, one per language, and kept. Every call waits at most its
+time limit. A worker that Windows leaves stuck past it is abandoned (a daemon thread, so it never
+holds up exit) and the next call gets a fresh one; after ``MAX_STUCK`` stuck workers OCR is off
+until Vayke restarts.
 
 Arabic, Hebrew and other right-to-left scripts: Windows gives the words of a line in visual order,
 left to right. ``OcrLine.words`` keeps that order (their boxes read across the screen), while
@@ -22,6 +25,7 @@ from __future__ import annotations
 import concurrent.futures
 import io
 import logging
+import queue
 import re
 import sys
 import threading
@@ -210,8 +214,8 @@ def _line_matches(want: list[str], line: OcrLine, li: int) -> list[OcrMatch]:
 
 # --------------------------------------------------------------------------- the engine
 
-_executor: concurrent.futures.ThreadPoolExecutor | None = None
-_executor_lock = threading.Lock()
+MAX_STUCK = 2  # workers left stuck in Windows before OCR gives up for this run of Vayke
+
 _engines: dict[str, Any] = {}  # recognizer tag -> OcrEngine; touched only on the worker thread
 _profile: list[str] | None = None  # the user's languages, read once (worker thread)
 _available: bool | None = None
@@ -226,16 +230,75 @@ def _join_mta() -> None:
         pass
 
 
-def _worker() -> concurrent.futures.ThreadPoolExecutor:
-    global _executor
-    with _executor_lock:
-        if _executor is None:
-            _executor = concurrent.futures.ThreadPoolExecutor(1, thread_name_prefix="vayke-ocr", initializer=_join_mta)
-        return _executor
+class _Worker:
+    """One daemon thread in the multi-threaded apartment, running the jobs it is given in order."""
+
+    def __init__(self) -> None:
+        self.jobs: queue.SimpleQueue = queue.SimpleQueue()
+        self.thread = threading.Thread(target=self._loop, name="vayke-ocr", daemon=True)
+        self.thread.start()
+
+    def _loop(self) -> None:
+        _join_mta()
+        while True:
+            item = self.jobs.get()
+            if item is None:
+                return
+            future, fn, args = item
+            if not future.set_running_or_notify_cancel():
+                continue
+            try:
+                future.set_result(fn(*args))
+            except BaseException as exc:  # noqa: BLE001 - handed to the caller
+                future.set_exception(exc)
+
+    def submit(self, fn: Any, *args: Any) -> concurrent.futures.Future:
+        future: concurrent.futures.Future = concurrent.futures.Future()
+        self.jobs.put((future, fn, args))
+        return future
+
+    def stop(self) -> None:
+        self.jobs.put(None)  # ends the thread once whatever it is stuck in returns
+
+
+_worker_lock = threading.Lock()
+_current: _Worker | None = None
+_stuck = 0  # workers abandoned so far
+
+
+def _worker() -> _Worker:
+    global _current
+    with _worker_lock:
+        if _stuck >= MAX_STUCK:
+            raise RuntimeError("Windows text recognition stopped answering.")
+        if _current is None:
+            _current = _Worker()
+        return _current
+
+
+def _abandon(worker: _Worker) -> None:
+    """Leave a worker Windows did not let go of; the next call starts a fresh one."""
+    global _current, _stuck, _engines
+    with _worker_lock:
+        if _current is not worker:
+            return
+        _current = None
+        _stuck += 1
+        _engines = {}  # made on the stuck thread: the new one makes its own
+    worker.stop()
+    log.warning("Windows text recognition did not answer in time; its worker was left behind (%d so far)", _stuck)
 
 
 def _run(fn: Any, *args: Any, timeout: float = TIMEOUT_S) -> Any:
-    return _worker().submit(fn, *args).result(timeout)
+    """``fn(*args)`` on the OCR worker, waiting at most ``timeout`` seconds. Raises TimeoutError."""
+    worker = _worker()
+    future = worker.submit(fn, *args)
+    try:
+        return future.result(timeout)
+    except concurrent.futures.TimeoutError:
+        future.cancel()  # not started: it never will; started: Windows has it, and the worker goes
+        _abandon(worker)
+        raise
 
 
 def _profile_languages() -> list[str]:

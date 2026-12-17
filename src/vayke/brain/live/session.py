@@ -41,7 +41,7 @@ from ...win.capture import CaptureError
 from ..stall import run_blocking, within
 from .base import LiveBackend, LiveEvent, LiveUsage, Microphone, Speaker
 from .prompt import system_instruction
-from .tools import LiveTools, tool_specs
+from .tools import LiveTools, close_camera, tool_specs
 
 log = logging.getLogger("vayke.live")
 
@@ -340,6 +340,10 @@ class LiveSession:
             searches = bool(getattr(d.backend, "web_search", False))  # Gemini's Google Search; OpenAI Realtime has none
             instruction = system_instruction(d.settings.mode, self._language, catalogue,
                                              getattr(d.settings, "arabic_dialect", "match"), web_search=searches)
+            if not getattr(d.settings, "camera_allowed", False):
+                instruction += ("\nThe camera is off in Settings: you have no camera tool. If the user asks you to "
+                                "look through the camera, tell them they can turn on \"Let Vayke look through the "
+                                "camera\" in Settings > Privacy.")
             shared = d.settings.memory_enabled and d.settings.memory_cloud
             recall = shared and d.settings.history_enabled
             if shared:
@@ -359,7 +363,7 @@ class LiveSession:
             if names:
                 log.info("live instruction: %d bytes, %d skills", len(instruction.encode("utf-8")), len(names))
             await d.backend.connect(instruction, tool_specs(names, recall=recall, remember=shared,
-                                                              camera=bool(getattr(d.settings, "camera_allowed", True))))
+                                                              camera=bool(getattr(d.settings, "camera_allowed", False))))
         except BaseException as exc:
             if summary is not None:
                 summary.cancel()
@@ -500,7 +504,8 @@ class LiveSession:
             await self._stop_step(self.tools.shutdown(), "the tools")
             camera, self._camera = self._camera, None
             if camera is not None:  # the camera light goes off with the conversation
-                await self._stop_step(asyncio.to_thread(camera.close), "the camera")
+                self._camera_shown(False)
+                await self._stop_step(close_camera(camera), "the camera")
             me = asyncio.current_task()
             pending = [t for t in [*self._tool_tasks.values(), *self._pumps, self._frame_task, self._watch_task,
                                    *self._tasks]
@@ -920,20 +925,35 @@ class LiveSession:
     def camera_on(self) -> bool:
         return self._camera is not None
 
-    async def set_camera(self, source) -> None:
-        """Show Gemini the camera (a started CameraSource) instead of the screen, or the screen again (None)."""
-        old, self._camera = self._camera, source
-        if old is not None and old is not source:
+    def _camera_shown(self, on: bool) -> None:
+        """The badge by the orb: on for the whole time camera frames can go out."""
+        shown = getattr(self.d.events, "live_camera", None)
+        if shown is not None:
             try:
-                await asyncio.to_thread(old.close)
-            except Exception:  # noqa: BLE001 - the light must still go off: close() is idempotent and retried at stop
-                log.warning("closing the camera failed", exc_info=True)
+                shown(bool(on))
+            except Exception:  # noqa: BLE001 - the UI never stops the camera from turning off
+                log.warning("showing the camera state failed", exc_info=True)
+
+    async def set_camera(self, source, *, lost: bool = False) -> None:
+        """Show the model the camera (a started CameraSource) instead of the screen, or the screen again
+        (None). ``lost``: the camera stopped sending pictures (unplugged, or taken by another app)."""
+        old, self._camera = self._camera, source
+        self._camera_shown(source is not None)
         self._last_frame = None  # the next frame goes out whatever it looks like
         self._last_frame_try = 0.0
+        if old is not None and old is not source:
+            if not await close_camera(old):
+                log.warning("the camera did not turn off within a few seconds; it goes off when its driver lets go")
         if source is not None:
             log.info("live: camera on")
             self.d.events.notice("info", N_("The camera is on. Vayke sees it instead of your screen."),
                                  N_('Say "stop the camera" when you\'re done.'))
+        elif old is not None and lost:
+            log.info("live: the camera stopped sending pictures; back to the screen")
+            self.d.events.notice("warn", N_("The camera stopped sending pictures. Vayke sees your screen again."),
+                                 N_("It may have been unplugged or taken by another app."))
+            self._spawn(self.write_context("[Vayke] The camera stopped sending pictures (unplugged, or taken by another "
+                                           "app), so it is off and you see the screen again. Tell the user."))
         elif old is not None:
             log.info("live: camera off")
             self.d.events.notice("info", N_("The camera is off. Vayke sees your screen again."), "")
@@ -1448,7 +1468,16 @@ class LiveSession:
                 return
             camera = self._camera
             if camera is not None:
-                frame = await asyncio.to_thread(camera.grab)
+                try:
+                    frame = await asyncio.to_thread(camera.grab)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - unplugged, taken by another app, a driver error
+                    # Once, not a traceback per frame: the camera is let go and the screen comes back.
+                    if self._camera is camera:
+                        log.info("live: the camera failed (%s)", type(exc).__name__)
+                        await self.set_camera(None, lost=True)
+                    return
             else:
                 frame = await asyncio.to_thread(self.tools.grab, window, d.settings.max_edge)
         except asyncio.CancelledError:

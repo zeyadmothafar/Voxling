@@ -180,20 +180,73 @@ def planner_profile(spec: str, settings: Any, speed: str | None = None, *,
     return spec, effort
 
 
+_CLOUD_SUFFIXES = (":cloud", "-cloud")  # Ollama's models that run on Ollama's servers, not this PC
+
+
+def _host_of(url: str) -> str:
+    from urllib.parse import urlsplit
+
+    try:
+        return (urlsplit((url or "").strip()).hostname or "").strip("[]").rstrip(".").lower()
+    except ValueError:
+        return ""
+
+
+def _own_network_host(host: str) -> bool:
+    """This PC or the user's own network: loopback, a private or link-local address, or a bare name or
+    ``.local`` / ``.lan`` name a home network gives a machine. Pure: no DNS."""
+    import ipaddress
+
+    if not host:
+        return False
+    if host == "localhost" or host.endswith((".localhost", ".local", ".lan", ".home.arpa", ".internal")):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return "." not in host and ":" not in host  # "nas", "gpu-box": a name on the local network
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return ip.is_loopback or ip.is_private or ip.is_link_local
+
+
+def self_hosted(spec: str, settings: Any) -> bool:
+    """Whether ``spec`` is answered by the user's own machine rather than a cloud service: the demo,
+    Ollama or LM Studio (not one of Ollama's cloud models), or an OpenAI-compatible server at this PC's
+    or the local network's address. With such a model nothing may send the screen, the voice or
+    history to a cloud service on the side (a left-over fast model, a conversation engine)."""
+    vendor, _model = split_spec(spec)
+    if vendor == "demo":
+        return True
+    if vendor in ("ollama", "lmstudio"):
+        return not (spec or "").strip().casefold().endswith(_CLOUD_SUFFIXES)
+    if vendor == "openai-compatible":
+        urls = getattr(settings, "base_urls", None) or {}
+        address = str(urls.get("openai-compatible") or urls.get("compatible") or "").strip()
+        return _own_network_host(_host_of(address))
+    return False
+
+
 def fast_spec_for(spec: str, settings: Any) -> str:
     """The model to use for quick checks.
 
     ``settings.fast_provider`` when the user set one, else the vendor's fast
-    model, else ``spec`` itself. With a model on this PC, a fast model of a
-    cloud service is ignored (it may be left over from an earlier provider):
-    the screen then stays on this PC, as Settings says.
+    model, else ``spec`` itself. The screen goes to quick checks too, so a fast
+    model is used only where it cannot reach a service the user did not pick:
+    one of the same vendor as ``spec``, or one on the user's own machine. With
+    a model on this PC only another self-hosted one is used. A fast model of
+    another cloud service is ignored (it may be left over from an earlier
+    provider; Settings never says the screen goes there).
     """
     vendor, _model = split_spec(spec)
     row = info(vendor)
     chosen = (getattr(settings, "fast_provider", "") or "").strip()
     if chosen:
-        chosen_row = info(split_spec(chosen)[0])
-        if row is None or not row.local or (chosen_row is not None and chosen_row.local):
+        if self_hosted(spec, settings):
+            usable = self_hosted(chosen, settings)
+        else:
+            usable = split_spec(chosen)[0] == vendor or self_hosted(chosen, settings)
+        if usable:
             return chosen
     if row is not None and row.fast_model:
         return f"{row.id}:{row.fast_model}"
