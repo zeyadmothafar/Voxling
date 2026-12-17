@@ -183,6 +183,11 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
 )
 
 SKILL_TOOL = "skill"
+# Excel, Word and PowerPoint in front: their objects change through skills, never by dragging or the ribbon
+OFFICE_WINDOWS = frozenset({"excel", "winword", "powerpnt"})
+OFFICE_HINT = (" Office objects here (charts and their titles, fonts, fills, shapes, column widths, formats) change "
+               "with a skill: the specific office skill when one fits, else office.do; never drag them or click "
+               "through the ribbon for them.")
 
 
 def skill_spec(names: list[str]) -> ToolSpec:
@@ -600,7 +605,10 @@ def screen_summary(obs: Observation) -> str:
     head = "[Vayke] " + screen_sentence(obs.window)
     if obs.window is not None and obs.window.elevated:
         return head + " It runs as administrator, so Vayke cannot read or act inside it."
-    return head + " " + controls_text(obs)
+    text = head + " " + controls_text(obs)
+    if obs.window is not None and obs.window.app.casefold() in OFFICE_WINDOWS:
+        text += OFFICE_HINT
+    return text
 
 
 def controls_text(obs: Observation) -> str:

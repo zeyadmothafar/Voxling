@@ -109,7 +109,7 @@ UNFINISHED_TEXT = ("(Vayke: the user's request is not finished yet: \"{request}\
 NOT_DONE_TEXT = ("(Vayke: you said it is done, but the screen does not show it: \"{request}\". {why}"
                  "Your clicks and keys were sent, but they did not make the change. Tell the user in one short "
                  "sentence that it is not done yet, then do it another way: a skill if one fits (for example "
-                 "office.excel_chart_update for a chart), else look at the screen first. Never say it is done "
+                 "office.excel_chart_update for a chart, office.do for anything else in Office), else look at the screen first. Never say it is done "
                  "until a result or a check shows it.)")
 ACTIVITY_STUCK_S = 30.0  # the user 'speaking' this long with no words heard: a lost end-of-speech signal
 STALL_S = 8.0  # mid-request, the model silent this long (no words, no tool, no turn end): check the job
