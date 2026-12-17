@@ -171,20 +171,37 @@ def _deletes_user_folder(norm: str) -> bool:
     return False
 
 
+_DELETE_METHOD = re.compile(r"\.delete\s*\(")
+
+
+def _pipeline_deletes(later: list[str]) -> tuple[bool, bool]:
+    """(deletes, recursively) for the commands after a lister in a pipeline: a delete command
+    anywhere in them, also inside ``ForEach-Object { Remove-Item $_ }`` or ``% { $_.Delete() }``."""
+    deletes = recursive = False
+    for piece in later:
+        tokens = [t for t in re.split(r"[\s{}();]+", piece) if t]
+        names = [re.split(r"[\\/]", t)[-1].removesuffix(".exe") for t in tokens]
+        if any(name in _DELETE_COMMANDS for name in names) or _DELETE_METHOD.search(piece):
+            deletes = True
+            recursive = recursive or _flags(tokens)[0] or "/s" in tokens or bool(_DELETE_METHOD.search(piece))
+    return deletes, recursive
+
+
 def _pipeline_wipes(norm: str) -> bool:
-    """``Get-ChildItem <drive, system or user folder> -Recurse | Remove-Item``."""
+    """``Get-ChildItem <drive, system or user folder> -Recurse | Remove-Item``, also with the delete
+    inside a ``ForEach-Object`` script block."""
     for line in norm.split("\n"):
-        pieces = [p.split() for p in line.split("|")]
+        raw_pieces = line.split("|")
+        pieces = [p.split() for p in raw_pieces]
         for i, tokens in enumerate(pieces):
             if not tokens or re.split(r"[\\/]", tokens[0])[-1] not in _LISTERS:
                 continue
             args = tokens[1:]
-            recursive = _flags(args)[0] or "/s" in args
             joined = " ".join(args)
-            if not recursive or not (_PRECIOUS_TARGET.search(joined) or _USER_FOLDER.search(joined)):
+            if not (_PRECIOUS_TARGET.search(joined) or _USER_FOLDER.search(joined)):
                 continue
-            if any(later and re.split(r"[\\/]", later[0])[-1].removesuffix(".exe") in _DELETE_COMMANDS
-                   for later in pieces[i + 1:]):
+            deletes, deletes_recursively = _pipeline_deletes(raw_pieces[i + 1:])
+            if deletes and (_flags(args)[0] or "/s" in args or deletes_recursively):
                 return True
     return False
 
@@ -240,7 +257,8 @@ _NATIVE_READ = frozenset({
 _CMD_READ = _NATIVE_READ | {"dir", "echo", "ver"}
 _CMD_SAFE_VARIABLES = ("userprofile", "username", "userdomain", "computername", "systemroot", "windir",
                        "systemdrive", "homedrive", "homepath", "temp", "tmp", "appdata", "localappdata",
-                       "programdata", "programfiles", "public", "onedrive", "cd", "date", "time", "errorlevel")
+                       "programdata", "programfiles", "public", "onedrive", "date", "time", "errorlevel")
+# No "cd": %CD% is the working folder, which the caller chooses, and a folder name may hold "& x &".
 _IPCONFIG_READ_ARGS = frozenset({"/all", "-all", "/displaydns", "-displaydns", "/?", "-?", "/allcompartments"})
 _REMOTE_SWITCHES = frozenset({"/s", "/u", "/p", "-s", "-u", "-p"})  # tasklist and systeminfo asking another computer
 
@@ -250,7 +268,32 @@ _QUOTES = {**dict.fromkeys(map(ord, "\u2018\u2019\u201a\u201b"), "'"), **dict.fr
 # blocks, types, splatting, calls, assignments, comments and files.
 _PS_CODE_CHARS = frozenset("$@&()[]{}=<>#`")
 # A network share (Windows signs in to the server just by looking) or a drive of secrets.
-_UNSAFE_WORD = re.compile(r"\\\\|//|(?<![\w-])(?:env|variable|function|alias|wsman)\s*:", re.I)
+# "::" is a provider-qualified path (Environment::, Variable::) and Win32_Environment lists the
+# environment variables, where API keys often live.
+_UNSAFE_WORD = re.compile(r"\\\\|//|(?<![\w-])(?:env|variable|function|alias|wsman)\s*:|::|\bwin32_environment\b",
+                          re.I)
+
+
+def _names_secret(words: list[str]) -> bool:
+    """Does any argument name a key, a password store or a credentials folder (~\\.ssh, id_rsa)?"""
+    from .files import is_secret_file
+
+    for word in words:
+        word = word.strip().strip("'\"")
+        if not word:
+            continue
+        # "/x" is a path in PowerShell and a switch to a native program, and a switch may carry a
+        # value (-Path:~\.ssh, /c:id_rsa): the word and its value are both checked.
+        candidates = [word]
+        if word[0] in "-/" and ":" in word:
+            candidates.append(word.split(":", 1)[1])
+        for candidate in candidates:
+            try:
+                if candidate and is_secret_file(Path(candidate)):
+                    return True
+            except (ValueError, OSError):
+                return True
+    return False
 
 
 def _normalise(text: str) -> str:
@@ -259,8 +302,8 @@ def _normalise(text: str) -> str:
 
 
 def _split_ps_strings(text: str) -> tuple[str, list[str]] | None:
-    """(code with each quoted string as ``''``, the strings' contents); None when unsure (an
-    unterminated string, or a double-quoted one that expands variables or escapes)."""
+    """(code with each quoted string as ``'<n>'``, its index in the strings' contents); None when
+    unsure (an unterminated string, or a double-quoted one that expands variables or escapes)."""
     out: list[str] = []
     literals: list[str] = []
     i, n = 0, len(text)
@@ -279,8 +322,8 @@ def _split_ps_strings(text: str) -> tuple[str, list[str]] | None:
             body = text[i + 1:j]
             if c == '"' and ("$" in body or "`" in body):
                 return None  # "...$x..." and "...$(...)..." run code inside the string
+            out.append(f"'{len(literals)}'")
             literals.append(body)
-            out.append(" '' ")
             i = j + 1
         else:
             out.append(c)
@@ -293,12 +336,18 @@ def _bans_param(token: str, banned: tuple[str, ...]) -> bool:
     return len(name) >= 2 and any(b.startswith(name) for b in banned)
 
 
-def _ps_command_ok(name: str, args: list[str], piped: bool) -> bool:
+_PS_LITERAL = re.compile(r"'(\d+)'")
+
+
+def _ps_command_ok(name: str, args: list[str], piped: bool, literals: list[str] | None = None) -> bool:
     if any(ch in name for ch in "\\/:") or name in (".", "&"):
         return False  # a path, a drive, a scoped name, dot-sourcing or a call
     native = name.removesuffix(".exe")
     if native in _NATIVE_READ and (name.endswith(".exe") or name not in _PS_QUIET):
-        return _native_args_ok(native, args, piped)
+        # A native program gets a quoted string's contents: "/s" is a switch to it.
+        given = [_PS_LITERAL.sub(lambda m: (literals or [])[int(m.group(1))].lower()
+                                 if int(m.group(1)) < len(literals or []) else m.group(0), a) for a in args]
+        return _native_args_ok(native, given, piped)
     if name not in _PS_QUIET:
         return False
     return not any(a == "--%" or (a.startswith("-") and _bans_param(a, _PS_BANNED_PARAMS)) for a in args)
@@ -310,15 +359,28 @@ def _native_args_ok(name: str, args: list[str], piped: bool = False) -> bool:
     if name == "hostname":
         return not args  # with an argument it tries to rename the PC
     if name in ("tasklist", "systeminfo"):
-        return not any(a.split(":", 1)[0] in _REMOTE_SWITCHES for a in args)
+        return not any(re.split(r"[:=]", a.strip().strip('"'), maxsplit=1)[0] in _REMOTE_SWITCHES for a in args)
     if name == "findstr":
-        if not piped:
-            return False  # given a file name, it reads the file
-        switches = [a for a in args if a.startswith("/")]
-        if any(a[:2] in ("/f", "/g", "/d") for a in switches):
-            return False  # /f: /g: /d: read file lists and folders
-        return len(args) - len(switches) <= 1
+        return _findstr_ok(args, piped)
     return True
+
+
+def _findstr_ok(args: list[str], piped: bool) -> bool:
+    """findstr only searching what is piped in: no file names, no switches that read files."""
+    if not piped:
+        return False  # given a file name, it reads the file
+    others = 0
+    explicit = False  # /c:"text" gives the search text, so every other word is a file name
+    for arg in args:
+        arg = arg.strip().strip('"')
+        if len(arg) > 1 and arg[0] in "/-":
+            letters = arg[1:].split(":", 1)[0]
+            if any(ch in letters for ch in "fgd"):
+                return False  # /f: /g: /d: (also -g:, /rg:) read file lists, search texts and folders
+            explicit = explicit or "c" in letters
+        else:
+            others += 1
+    return others <= (0 if explicit else 1)
 
 
 def ps_read_only(text: str) -> bool:
@@ -335,20 +397,24 @@ def ps_read_only(text: str) -> bool:
         return False
     if any(_UNSAFE_WORD.search(s) for s in literals) or _UNSAFE_WORD.search(code):
         return False
+    words: list[str] = list(literals)
     for statement in re.split(r"[;\n]", code):
         if not statement.strip():
             continue
         for index, segment in enumerate(statement.split("|")):
             tokens = segment.split()
-            if not tokens or not _ps_command_ok(tokens[0], tokens[1:], index > 0):
+            if not tokens or not _ps_command_ok(tokens[0], tokens[1:], index > 0, literals):
                 return False
-    return True
+            words += [t for t in tokens[1:] if not _PS_LITERAL.fullmatch(t)]
+    return not _names_secret(words)
 
 
 def cmd_read_only(text: str) -> bool:
     """Is this whole Command Prompt line simple and read-only? Conservative: unsure means no."""
-    norm = _normalise(text).strip()
-    if not norm or "\n" in norm:
+    norm = (text or "").strip()
+    # cmd reads the line exactly as typed: a curly or fullwidth quote is no quote to it, so
+    # nothing is made plain here, and any character outside printable ASCII means no.
+    if not norm or any(ord(ch) > 126 or ord(ch) < 32 for ch in norm):
         return False
     low = norm.lower()
     # cmd expands %VARIABLES% everywhere, inside quotes too, and re-reads the result: a "&" in one
@@ -367,9 +433,10 @@ def cmd_read_only(text: str) -> bool:
     code = " ".join(p if i % 2 == 0 else " x " for i, p in enumerate(parts))
     if any(ch in code for ch in "^()<>!`"):
         return False
-    if any(ord(ch) > 126 or ord(ch) < 32 for ch in code):
-        return False
-    pieces = re.split(r"(&&|\|\||[&|])", code)
+    # The same line with each quoted piece as a marker, so a program's arguments are what it gets.
+    marked_code = "".join(p if i % 2 == 0 else f"\x01{i}\x01" for i, p in enumerate(parts))
+    pieces = re.split(r"(&&|\|\||[&|])", marked_code)
+    words: list[str] = []
     for index in range(0, len(pieces), 2):
         segment = pieces[index].strip().lstrip("@").strip()
         if not segment:
@@ -378,14 +445,15 @@ def cmd_read_only(text: str) -> bool:
         if not m:
             return False
         name, rest = m.group(1), m.group(2)
-        args = rest.replace("/", " /").split()
+        args = [re.sub(r"\x01(\d+)\x01", lambda q: parts[int(q.group(1))], a) for a in rest.replace("/", " /").split()]
         if name.endswith(".exe"):
             name = name[:-4]
-        if any(ch in name for ch in "\\:.") or name not in _CMD_READ:
+        if any(ch in name for ch in "\\:.\x01") or name not in _CMD_READ:
             return False
         if not _native_args_ok(name, args, piped=index > 0 and pieces[index - 1] == "|"):
             return False
-    return True
+        words += args
+    return not _names_secret(words)
 
 
 # --------------------------------------------------------------------------- risk
@@ -415,6 +483,12 @@ def _joined(text: str) -> str:
     return _CONTINUATION.sub(lambda m: "| " if m.group(1) else " ", _normalise(text))
 
 
+def _one_line(text: str) -> str:
+    """Every line joined: PowerShell reads ``Stop-Service -Name (<newline>'WinDefend'<newline>)`` and
+    a decode on one line with ``iex`` on the next as one command, so the deny rules do too."""
+    return re.sub(r"\s*\n\s*", " ", _joined(text))
+
+
 def command_risk(command: str, shell: str = "powershell", policy: str = "ask") -> Risk:
     """The risk of running ``command`` in ``shell`` under the user's command policy."""
     text = command or ""
@@ -424,7 +498,7 @@ def command_risk(command: str, shell: str = "powershell", policy: str = "ask") -
         return Risk("deny", fmt("This command is longer than {limit} characters, so Vayke will not run it.",
                                 limit=MAX_COMMAND_CHARS), "command")
     verdict = None
-    for candidate in dict.fromkeys((text, _joined(text))):
+    for candidate in dict.fromkeys((text, _joined(text), _one_line(text))):
         found = _text_verdict(candidate, "run")
         if found is not None and found.decision == "deny":
             return Risk("deny", found.reason, found.risk or "system")
@@ -455,6 +529,9 @@ def _ask(text: str, shell: str) -> str:
     return ask
 
 
+_CMD_SPECIAL = frozenset("&|<>^%!()")
+
+
 def _cwd_risk(args: dict[str, Any], ctx: SkillContext) -> tuple[Risk | None, Path | None]:
     """``(refusal or None, the folder)`` for the ``cwd`` asked for; ``(None, None)`` when none was."""
     raw = str(args.get("cwd") or "").strip()
@@ -471,6 +548,10 @@ def _cwd_risk(args: dict[str, Any], ctx: SkillContext) -> tuple[Risk | None, Pat
     if in_secret_folder(cwd):
         return Risk("deny", N_("Vayke will not run commands in a folder of passwords, keys or its own data."),
                     "command"), cwd
+    if _shell_of(args) == "cmd" and any(ch in _CMD_SPECIAL for ch in str(cwd)):
+        # %CD% and anything that reads the folder name would hand cmd an "&" or a "|" to run
+        return Risk("deny", N_("Vayke will not run a Command Prompt command in a folder whose name has "
+                               "any of & | < > ^ % ! ( ). Use PowerShell there."), "command"), cwd
     if _AUTOSTART.search(str(cwd).lower() + "\\"):
         # a file a command writes here starts with Windows (the deny rules only see the command's text)
         return Risk("deny", fmt(_REFUSALS["run"], reason=marked(_EXTRA_REASONS["persist"])), "command"), cwd
