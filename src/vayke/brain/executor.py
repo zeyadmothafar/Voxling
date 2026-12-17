@@ -41,6 +41,9 @@ from ..core.types import (
 
 from ..core.text import N_, fmt, join
 
+# The character a key types with Shift on a US keyboard ("shift+;" is ":").
+_SHIFTED = dict(zip("`1234567890-=[]\\;',./", '~!@#$%^&*()_+{}|:"<>?'))
+
 log = logging.getLogger("vayke.executor")
 
 KEYBOARD_VERBS = frozenset({"type", "press", "hold", "release"})
@@ -332,7 +335,7 @@ class Executor:
             result = await self._background(cmd, ctx, element)
             if result.ok:
                 ctx.acted = True
-                self._note_text(cmd, ctx)
+                self._note_text(cmd, ctx, self._held())
                 return result
             if result.error != "needs_drive":
                 return result
@@ -530,7 +533,9 @@ class Executor:
 
         if cmd.verb == "open":
             resolve = getattr(self.shell, "resolve", None)
-            if resolve is not None:
+            # A share on another computer is never looked up in Practice: only touching it sends the
+            # user's Windows sign-in (NTLM) to that computer.
+            if resolve is not None and not opens_remote(cmd.text):
                 found = await asyncio.to_thread(resolve, cmd.text)
                 if found is None:
                     return _fail("no_target", fmt('Could not find anything called "{name}" to open.', name=cmd.text))
@@ -662,7 +667,7 @@ class Executor:
                 return _fail("cancelled", N_("Stopped."))
             await asyncio.to_thread(self.input.post, events[i : i + 4])
         ctx.acted = True
-        self._note_text(cmd, ctx)
+        self._note_text(cmd, ctx, self._held())
         return _ok("sendinput")
 
     async def _check_focus_again(self, cmd: Command, ctx: TurnContext, before: Verdict | None) -> ActionResult | None:
@@ -730,24 +735,29 @@ class Executor:
         return None
 
     @staticmethod
-    def _note_text(cmd: Command, ctx: TurnContext) -> None:
+    def _note_text(cmd: Command, ctx: TurnContext, held: tuple[str, ...] = ()) -> None:
         """Keep ``recent_text`` equal to what is typed but not yet submitted.
 
         The gate asks before an Enter that would send typed text. Once Enter has
         gone through, that text is submitted, so it must not make every later
         Enter in the task ask again. A character pressed as a key is typed text
-        too: "rd /s /q c:" with its last letter pressed is still that line.
+        too: "rd /s /q c:" with its last letter pressed is still that line, and so is a key held
+        down (it types at least once) or pressed with Shift ("shift+;" is ":"). ``held`` are the
+        keys still held from an earlier ``hold``.
         """
         if cmd.verb == "type":
             ctx.recent_text += cmd.text
             if cmd.text.endswith(("\n", "\r")):
                 ctx.recent_text = ""
-        elif cmd.verb == "press":
-            keys = tuple(cmd.keys or ())
+        elif cmd.verb in ("press", "hold"):
+            keys = tuple(k for k in (cmd.keys or ()) if k != MOUSE)
+            if not keys:
+                return
             if "enter" in keys:
                 ctx.recent_text = ""
                 return
-            if any(base_modifier(k) not in (None, "shift") for k in keys):
+            mods = {base_modifier(k) for k in keys + tuple(held or ())} - {None}
+            if mods - {"shift"}:
                 return  # a shortcut, not a character
             plain = [k for k in keys if base_modifier(k) is None]
             if len(plain) != 1:
@@ -757,6 +767,8 @@ class Executor:
                 ctx.recent_text = ctx.recent_text[:-1]
             else:
                 ch = key if len(key) == 1 else " " if key == "space" else ""  # Tab moves the focus: not text
+                if ch and "shift" in mods:
+                    ch = _SHIFTED.get(ch, ch.upper())  # a US layout: the commonest, and what the rules read
                 ctx.recent_text += ch
 
     def _is_front(self, hwnd: int) -> bool:

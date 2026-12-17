@@ -49,12 +49,12 @@ import tempfile
 import threading
 import time
 import zipfile
-import zlib
 from xml.etree import ElementTree as ET
 from pathlib import Path
 from typing import Any, Callable
 
 from ..core.text import N_, fmt, fmt_n
+from ..core.ziplimit import ZipLimitError, read_member
 from .base import (REGISTRY, SAFE, AmbiguousFileName, FunctionSkill, Risk, SkillContext, SkillResult, UnsafePath,
                    register)
 from .files import _area_label, area, is_secret_file
@@ -358,13 +358,21 @@ def _cell_out(value: Any) -> Any:
 # --------------------------------------------------------------------------- formulas that are never written
 
 _FORMULA_START = ("=", "+", "-", "@")
-# DDE is app|topic!item, and the app may be quoted or spaced (='cmd' |'/c calc'!A0). A pipe has no other use in a
-# formula, so any pipe followed by a "!" is refused, even inside a quoted text (rare, and cheap to refuse).
-_DDE = re.compile(r"\|[^\r\n]*!")
-_BLOCKED_FUNCS = re.compile(r"\b(CALL|REGISTER(\.ID)?|EXEC|EXECUTE|RUN|RTD)\s*\(", re.IGNORECASE)
+# DDE is app|topic!item, and the app may be quoted, spaced or broken over lines (='cmd' |'/c calc'<newline>!A0).
+# A pipe has no other use in a formula, so any pipe followed anywhere by a "!" is refused, even inside a quoted
+# text (rare, and cheap to refuse).
+def _is_dde(text: str) -> bool:
+    pipe = text.find("|")
+    return pipe >= 0 and "!" in text[pipe:]
+
+
+# Programs, macros, Python in Excel (PY runs code) and SQL.REQUEST (a query on another data source).
+_BLOCKED_FUNCS = re.compile(r"\b(CALL|REGISTER(\.ID)?|EXEC|EXECUTE|RUN|RTD|PY|SQL\.REQUEST)\s*\(", re.IGNORECASE)
 _WEBSERVICE = re.compile(r"\bWEBSERVICE\s*\(", re.IGNORECASE)
-_NETWORK_FUNCS = re.compile(r"\b(IMAGE|HYPERLINK|STOCKHISTORY)\s*\(", re.IGNORECASE)
-_REMOTE_REF = re.compile(r"\\\\|\b[a-z][a-z0-9+.\-]*://", re.IGNORECASE)  # \\server\share, http://, file://
+# CUBE* functions read a data connection's server.
+_NETWORK_FUNCS = re.compile(r"\b(IMAGE|HYPERLINK|STOCKHISTORY|CUBE[A-Z]*)\s*\(", re.IGNORECASE)
+# \\server\share, //server/share, and so http://, file://
+_REMOTE_REF = re.compile(r"\\\\|//")
 
 
 def _formula_risk(texts: Any) -> Risk | None:
@@ -374,7 +382,7 @@ def _formula_risk(texts: Any) -> Risk | None:
         text = raw.lstrip()  # " =cmd|..." is written as a formula once the spaces are trimmed
         if not text.startswith(_FORMULA_START):
             continue
-        if _DDE.search(text) or _BLOCKED_FUNCS.search(text):
+        if _is_dde(text) or _BLOCKED_FUNCS.search(text):
             return Risk("deny", N_("Formulas that start programs or run macros are not allowed."), "command")
         if _WEBSERVICE.search(text):
             network = N_("A formula sends data to a web address (WEBSERVICE).")
@@ -1471,8 +1479,9 @@ def _source_risk(raws: list[Any], ctx: SkillContext) -> Risk:
                                     path=str(p)), "privacy")
         kind = area(p, ctx)
         if kind:
+            # "privacy", as for files.read: a kind the user's confirmation setting never skips
             return Risk("confirm", fmt('"{path}" is in {area}, so Vayke asks before reading it.', path=str(p),
-                                       area=_area_label(kind)), "system")
+                                       area=_area_label(kind)), "privacy")
     return SAFE
 
 
@@ -4322,9 +4331,10 @@ class _Package:
         if info.file_size > _MAX_PART_BYTES or self.read_bytes + info.file_size > _MAX_READ_BYTES:
             raise OfficeError(fmt("{name} is too large to read.", name=self.name))
         try:
-            with self.zip.open(info) as part_file:
-                data = part_file.read(_MAX_PART_BYTES + 1)  # never more than the limit, whatever the header says
-        except (zipfile.BadZipFile, OSError, RuntimeError, EOFError, zlib.error):
+            # never more than the limit, whatever the header says, decompressed a little at a time (a
+            # forged BZIP2 or LZMA part would otherwise grow in memory before any check)
+            data = read_member(self.zip, info, _MAX_PART_BYTES)
+        except ZipLimitError:
             raise OfficeError(fmt("{name} is damaged; its text could not be read.", name=self.name)) from None
         self.read_bytes += len(data)
         if len(data) > _MAX_PART_BYTES or self.read_bytes > _MAX_READ_BYTES:

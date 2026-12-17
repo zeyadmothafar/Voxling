@@ -56,7 +56,8 @@ def test_enter_or_space_on_a_focused_risky_button_asks(line):
 
 
 def test_moving_focusing_and_plain_keys_stay_one_step():
-    for line in ("move #1", "focus #1", "scroll #1 0 3", "press tab", "press ctrl+enter"):
+    # focus #N is a click with the mouse, so it asks like one (tests/test_audit3_security.py)
+    for line in ("move #1", "scroll #1 0 3", "press tab", "press ctrl+enter"):
         assert check(line, element=send(), window=NOTEPAD).decision == "allow", line
     # Enter in a text field is judged by what was typed, not by the field's name.
     assert check("press enter", element=send(role="field"), window=NOTEPAD).decision == "allow"
