@@ -138,6 +138,8 @@ class Settings:
     motion: str = "system"  # system | on | off: animation, following Windows by default
     companion_enabled: bool = True
     start_with_windows: bool = False
+    # Once a day, ask GitHub for the newest release's version number (nothing else is sent) and offer it.
+    check_updates: bool = True
 
     # history
     history_enabled: bool = True

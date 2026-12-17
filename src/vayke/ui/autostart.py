@@ -20,8 +20,10 @@ def _quote(path: str) -> str:
 
 def command() -> str:
     """The command line that starts Vayke without a console window."""
-    if getattr(sys, "frozen", False):
-        return _quote(sys.executable)
+    from ..core.frozen import app_executable, is_frozen
+
+    if is_frozen():  # Vayke.exe, also when vayke-cli.exe (which has a console) turned this on
+        return _quote(str(app_executable()))
     exe = Path(sys.executable)
     pythonw = exe.with_name("pythonw.exe")
     launcher = pythonw if pythonw.exists() else exe

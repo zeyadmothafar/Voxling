@@ -1,0 +1,453 @@
+"""The installed (frozen) build: what must hold when Vayke runs from Vayke.exe instead of Python.
+
+The audit (round 2, C5) found three things that only break once packaged: background skills were
+found by listing a folder (empty inside a PyInstaller archive), the desktop shortcut looked for
+vaykew.exe and an icon in PyInstaller's temporary folder, and comtypes wrote generated code into
+the install folder. Each is pinned here; the real build is checked by packaging/smoke_test.ps1.
+"""
+from __future__ import annotations
+
+import re
+import sys
+import tomllib
+import uuid
+from pathlib import Path
+
+import httpx
+import pytest
+
+import vayke
+from vayke.core import frozen, updates, userdata
+from vayke.skills import base as skills_base
+
+ROOT = Path(__file__).resolve().parent.parent
+windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
+
+
+@pytest.fixture
+def fake_install(tmp_path, monkeypatch):
+    """Pretend to be the installed app: Vayke.exe and vayke-cli.exe in an install folder."""
+    folder = tmp_path / "Programs" / "Vayke"
+    folder.mkdir(parents=True)
+    for name in (frozen.APP_EXE, frozen.CLI_EXE):
+        (folder / name).write_bytes(b"MZ")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(folder / frozen.CLI_EXE))
+    return folder
+
+
+# --------------------------------------------------------------------------- skills
+
+
+def test_skill_module_list_matches_the_folder():
+    folder = Path(skills_base.__file__).parent
+    on_disk = {p.stem for p in folder.glob("*.py") if not p.stem.startswith("_")}
+    listed = set(skills_base.SKILL_MODULES)
+    assert len(listed) == len(skills_base.SKILL_MODULES), "a module is listed twice"
+    assert listed | set(skills_base.NOT_SKILL_MODULES) == on_disk, (
+        "add the new skill module to SKILL_MODULES in vayke/skills/base.py "
+        f"(missing: {sorted(on_disk - listed - set(skills_base.NOT_SKILL_MODULES))}, "
+        f"gone: {sorted(listed - on_disk)})")
+
+
+def test_loading_skills_does_not_list_a_folder(monkeypatch):
+    """Inside a PyInstaller or Nuitka archive pkgutil.iter_modules finds nothing: loading must not need it."""
+    import pkgutil
+
+    monkeypatch.setattr(pkgutil, "iter_modules", lambda *a, **k: iter(()))
+    monkeypatch.setattr(skills_base, "_loaded", False)
+    registry = skills_base.load_all()
+    groups = {s.group for s in registry.values()}
+    assert set(skills_base.GROUPS) <= groups
+    assert not hasattr(skills_base, "pkgutil")
+
+
+# --------------------------------------------------------------------------- the program and its icon
+
+
+def test_installed_app_points_at_vayke_exe(fake_install):
+    assert frozen.is_frozen()
+    assert frozen.install_dir() == fake_install.resolve()
+    # Started as vayke-cli.exe (console), shortcuts still get the windowed Vayke.exe.
+    assert frozen.app_executable() == fake_install / frozen.APP_EXE
+    assert frozen.app_icon() == fake_install / frozen.APP_EXE
+
+
+def test_from_source_the_icon_is_the_packaged_ico(monkeypatch):
+    monkeypatch.delattr(sys, "frozen", raising=False)
+    icon = frozen.app_icon()
+    assert icon.name == "vayke-app.ico" and icon.is_file()
+    assert frozen.install_dir() is None
+
+
+def test_from_source_without_vaykew_says_how_to_fix(monkeypatch, tmp_path):
+    monkeypatch.delattr(sys, "frozen", raising=False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "python.exe"))
+    with pytest.raises(FileNotFoundError, match="pip install -e"):
+        frozen.app_executable()
+
+
+def test_shortcut_of_the_installed_app(fake_install, monkeypatch):
+    """No vaykew.exe and no _MEIPASS: the shortcut starts Vayke.exe and shows the icon inside it."""
+    from vayke import app
+
+    monkeypatch.setattr(sys, "_MEIPASS", str(fake_install / "_MEI12345"), raising=False)
+    seen = {}
+
+    class Done:
+        returncode, stdout, stderr = 0, r"C:\Users\Someone\Desktop\Vayke.lnk", ""
+
+    def fake_run(cmd, **kw):
+        seen.update(kw["env"])
+        return Done()
+
+    monkeypatch.setattr("subprocess.run", fake_run)
+    assert app.create_shortcut().endswith("Vayke.lnk")
+    exe = str(fake_install / frozen.APP_EXE)
+    assert seen["VAYKE_SHORTCUT_TARGET"] == exe
+    assert seen["VAYKE_SHORTCUT_DIR"] == str(fake_install)
+    assert seen["VAYKE_SHORTCUT_ICON"] == exe
+    assert "_MEI" not in "".join(v for k, v in seen.items() if k.startswith("VAYKE_SHORTCUT"))
+
+
+def test_start_with_windows_uses_the_windowed_exe(fake_install):
+    from vayke.ui import autostart
+
+    assert autostart.command() == f'"{fake_install / frozen.APP_EXE}"'
+
+
+# --------------------------------------------------------------------------- comtypes
+
+
+def test_comtypes_code_is_generated_in_local_app_data(tmp_path, monkeypatch):
+    import comtypes.client
+    import comtypes.gen
+
+    monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
+    old_path, old_dir = list(comtypes.gen.__path__), comtypes.client.gen_dir
+    try:
+        assert frozen.prepare_comtypes(frozen=False) is None
+        assert comtypes.client.gen_dir == old_dir, "from source nothing changes"
+        target = frozen.prepare_comtypes(frozen=True)
+        assert target == tmp_path / "data" / "comtypes_gen" and target.is_dir()
+        assert comtypes.client.gen_dir == str(target)
+        assert list(comtypes.gen.__path__)[0] == str(target)
+        frozen.prepare_comtypes(frozen=True)  # twice is fine
+        assert list(comtypes.gen.__path__).count(str(target)) == 1
+    finally:
+        comtypes.gen.__path__ = old_path
+        comtypes.client.gen_dir = old_dir
+
+
+def test_app_moves_comtypes_before_anything_uses_it():
+    text = (ROOT / "src" / "vayke" / "app.py").read_text(encoding="utf-8")
+    main = text[text.index("def main("):]
+    assert main.index("prepare_comtypes()") < main.index("run_doctor()") < main.index("QApplication(")
+
+
+# --------------------------------------------------------------------------- versions and build files
+
+
+def test_one_version_everywhere():
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    assert project["version"] == vayke.__version__
+    assert updates.parse_version(vayke.__version__) is not None, "the update check compares x.y.z versions"
+
+
+def test_packaging_files_agree():
+    spec = (ROOT / "packaging" / "vayke.spec").read_text(encoding="utf-8")
+    iss = (ROOT / "packaging" / "vayke.iss").read_text(encoding="utf-8")
+    build = (ROOT / "packaging" / "build.ps1").read_text(encoding="utf-8")
+    for exe in (frozen.APP_EXE, frozen.CLI_EXE):
+        assert exe.removesuffix(".exe") in spec
+        assert exe in iss
+    # Setup closes a running Vayke before replacing its files: the mutex Vayke holds.
+    from vayke import app
+
+    assert f"AppMutex={app._MUTEX_NAME}" in iss
+    # Per user, no administrator, into %LOCALAPPDATA%\Programs\Vayke.
+    assert "PrivilegesRequired=lowest" in iss and r"{localappdata}\Programs\Vayke" in iss
+    # Start with Windows: the same value name and command line the app writes, so the switch agrees.
+    from vayke.ui import autostart
+
+    assert autostart.VALUE_NAME in iss and autostart.RUN_KEY in iss
+    assert '""{app}\\Vayke.exe""' in iss
+    assert "Vayke-Setup-" in build and "pyproject.toml" in build
+    workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    assert "packaging/build.ps1" in workflow and "tags:" in workflow
+
+
+def test_build_outputs_are_ignored():
+    ignored = (ROOT / ".gitignore").read_text(encoding="utf-8").split()
+    assert "build/" in ignored and "dist/" in ignored
+
+
+# --------------------------------------------------------------------------- update check
+
+
+@pytest.mark.parametrize("text, want", [
+    ("0.1.0", (0, 1, 0)), ("v1.2", (1, 2, 0)), ("v2", (2, 0, 0)), (" v1.2.3 ", (1, 2, 3)),
+    ("1.2.3-beta", None), ("latest", None), ("", None), ("v1.2.3.4", None),
+])
+def test_parse_version(text, want):
+    assert updates.parse_version(text) == want
+
+
+def test_is_newer_and_due():
+    assert updates.is_newer("v0.2.0", "0.1.0") and updates.is_newer("0.10.0", "0.9.9")
+    assert not updates.is_newer("v0.1.0", "0.1.0") and not updates.is_newer("0.0.9", "0.1.0")
+    assert not updates.is_newer("nightly", "0.1.0")
+    day = updates.CHECK_EVERY_S
+    assert updates.due(0, 1000)
+    assert not updates.due(1000, 1000 + day - 1)
+    assert updates.due(1000, 1000 + day)
+    assert updates.due(5000, 1000), "a clock set backwards checks again"
+
+
+def _release(tag="v0.2.0", **extra):
+    base = "https://github.com/zeyadmothafar/Vayke/releases"
+    release = {
+        "tag_name": tag, "html_url": f"{base}/tag/{tag}", "draft": False, "prerelease": False,
+        "assets": [
+            {"name": "Vayke-0.2.0-source.zip", "browser_download_url": f"{base}/download/{tag}/src.zip"},
+            {"name": "Vayke-Setup-0.2.0.exe", "browser_download_url": f"{base}/download/{tag}/Vayke-Setup-0.2.0.exe"},
+        ],
+    }
+    release.update(extra)
+    return release
+
+
+def test_release_offers_the_setup_download():
+    found = updates.from_release(_release(), "0.1.0")
+    assert found.version == "0.2.0"
+    assert found.download_url.endswith("/Vayke-Setup-0.2.0.exe")
+    assert found.page_url.endswith("/tag/v0.2.0")
+    assert updates.from_release(_release(), "0.2.0") is None
+    assert updates.from_release(_release(draft=True), "0.1.0") is None
+    assert updates.from_release(_release(prerelease=True), "0.1.0") is None
+    assert updates.from_release("not a release", "0.1.0") is None
+
+
+def test_release_links_never_leave_the_project():
+    evil = _release(html_url="https://example.com/phish", assets=[
+        {"name": "Vayke-Setup-0.2.0.exe", "browser_download_url": "https://example.com/Vayke-Setup-0.2.0.exe"}])
+    found = updates.from_release(evil, "0.1.0")
+    assert found.page_url == updates.RELEASES_PAGE
+    assert found.download_url == updates.RELEASES_PAGE
+    no_setup = updates.from_release(_release(assets=[]), "0.1.0")
+    assert no_setup.download_url == no_setup.page_url
+
+
+def test_check_sends_only_the_version_request():
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=_release())
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        found = updates.check("0.1.0", client=client)
+    assert found.version == "0.2.0"
+    (request,) = seen
+    assert request.method == "GET" and str(request.url) == updates.RELEASES_API
+    assert request.content == b""
+    assert request.headers["user-agent"] == updates.USER_AGENT
+    assert "0.1.0" not in str(request.headers) and "cookie" not in request.headers
+    assert "authorization" not in request.headers
+
+
+@pytest.mark.parametrize("status", [403, 500, 502])
+def test_check_failures_raise(status):
+    with httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(status))) as client:
+        with pytest.raises(updates.UpdateCheckError):
+            updates.check("0.1.0", client=client)
+
+
+def test_check_with_no_release_yet_and_offline():
+    with httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(404))) as client:
+        assert updates.check("0.1.0", client=client) is None
+
+    def offline(request):
+        raise httpx.ConnectError("no network", request=request)
+
+    with httpx.Client(transport=httpx.MockTransport(offline)) as client:
+        with pytest.raises(updates.UpdateCheckError):
+            updates.check("0.1.0", client=client)
+
+
+def test_daily_check_only_in_the_installed_app_and_only_when_on(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    from vayke.core.config import Settings
+    from vayke.ui import updates as ui_updates
+
+    QApplication.instance() or QApplication(["vayke-tests", "-platform", "offscreen"])
+    monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
+    calls = []
+    checker = ui_updates.UpdateChecker("0.1.0", fetch=lambda v: calls.append(v) or None)
+    monkeypatch.setattr(checker, "check_now", lambda: calls.append("now") or True)
+    monkeypatch.delattr(sys, "frozen", raising=False)
+    assert checker.check_if_due(Settings()) is False, "from source, git pull is the update"
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    assert checker.check_if_due(Settings(check_updates=False)) is False
+    assert checker.check_if_due(Settings()) is True
+    from vayke.ui import widgets as W
+
+    W.save_ui_state(update_checked_at=1_000_000.0)
+    assert checker.check_if_due(Settings(), now=1_000_000.0 + 60) is False, "once a day"
+    assert calls == ["now"]
+
+
+def test_checker_states_and_one_announcement(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    from vayke.ui import updates as ui_updates
+
+    QApplication.instance() or QApplication(["vayke-tests", "-platform", "offscreen"])
+    monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
+    checker = ui_updates.UpdateChecker("0.1.0")
+    changes = []
+    checker.changed.connect(lambda: changes.append(checker.state))
+    newer = updates.from_release(_release(), "0.1.0")
+    checker._busy.acquire()
+    checker._on_finished(newer, False)
+    assert checker.state == "available" and checker.latest == newer
+    assert checker.announce_once() == newer
+    assert checker.announce_once() is None, "the notification shows once per version"
+    checker._busy.acquire()
+    checker._on_finished(None, True)
+    assert checker.state == "failed" and checker.latest is None
+    checker._busy.acquire()
+    checker._on_finished(None, False)
+    assert checker.state == "current"
+    assert changes == ["available", "failed", "current"]
+
+
+# --------------------------------------------------------------------------- doctor
+
+
+def test_doctor_explains_a_blocked_microphone():
+    from vayke import doctor
+
+    assert doctor._mic_blocked_by_privacy(lambda sub: "Deny" if sub == "" else None)
+    assert doctor._mic_blocked_by_privacy(lambda sub: "Deny" if sub == "NonPackaged" else "Allow")
+    assert not doctor._mic_blocked_by_privacy(lambda sub: "Allow")
+    assert not doctor._mic_blocked_by_privacy(lambda sub: None)
+
+    def broken(sub):
+        raise OSError("no registry")
+
+    assert not doctor._mic_blocked_by_privacy(broken)
+
+
+def test_doctor_office_and_python(capsys, monkeypatch):
+    from vayke import doctor
+
+    r = doctor._Report()
+    doctor._office(r, has_progid=lambda progid: False)
+    out = capsys.readouterr().out
+    assert r.warned == 1 and "not installed" in out and "->" in out
+    doctor._office(r, has_progid=lambda progid: progid.startswith("Excel"))
+    assert "Excel" in capsys.readouterr().out
+    monkeypatch.setattr(sys, "version_info", (3, 10, 4))
+    r = doctor._Report()
+    doctor._python(r)
+    out = capsys.readouterr().out
+    assert r.failed == 1 and "py -3.11 -m venv .venv" in out
+
+
+def test_doctor_missing_parts_says_how_to_reinstall(capsys, monkeypatch):
+    from vayke import doctor
+
+    monkeypatch.setattr(doctor, "_REQUIRED", (("vayke_no_such_module", "a test part"),))
+    r = doctor._Report()
+    assert doctor._parts(r) is False
+    out = capsys.readouterr().out
+    assert "a test part" in out and "pip install -e ." in out
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    doctor._parts(doctor._Report())
+    assert "Vayke-Setup" in capsys.readouterr().out
+
+
+# --------------------------------------------------------------------------- removing the user's data
+
+
+class _Keys:
+    def __init__(self):
+        self.cleared = 0
+
+    def delete_all(self):
+        self.cleared += 1
+        return 2
+
+
+@windows_only
+def test_remove_user_data(tmp_path, monkeypatch):
+    import winreg
+
+    home = tmp_path / "home"
+    (home / "data" / "runs").mkdir(parents=True)
+    (home / "settings.json").write_text("{}", encoding="utf-8")
+    (home / "ui_state.json").write_text("{}", encoding="utf-8")
+    (home / "data" / "vayke-memory.json").write_text("{}", encoding="utf-8")
+    (home / "unrelated.txt").write_text("keep me", encoding="utf-8")
+    monkeypatch.setenv("VAYKE_HOME", str(home))
+    parent = rf"Software\VaykeTests-{uuid.uuid4().hex}"
+    run_key = parent + r"\Run"
+    from vayke.ui import autostart
+
+    keys = _Keys()
+    try:
+        assert autostart.set_enabled(True, run_key)
+        assert userdata.remove_user_data(secrets=keys, autostart_key=run_key) == []
+        assert keys.cleared == 1
+        assert autostart.current_command(run_key) is None
+        assert sorted(p.name for p in home.iterdir()) == ["unrelated.txt"]
+        assert userdata.remove_user_data(secrets=keys, autostart_key=run_key) == [], "twice is fine"
+    finally:
+        for path in (run_key, parent):
+            try:
+                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, path)
+            except OSError:
+                pass
+
+
+@windows_only
+def test_credential_store_lists_and_removes_only_its_own_keys():
+    from vayke.win.credentials import CredentialStore
+
+    tag = uuid.uuid4().hex[:8]
+    prefix = f"VaykeTest{tag}:"
+    mine, other = CredentialStore(prefix=prefix), CredentialStore(prefix=f"VaykeOther{tag}:")
+    try:
+        assert mine.targets() == []
+        mine.set("gemini", "one")
+        mine.set("openai", "two")
+        other.set("gemini", "keep")
+        assert sorted(mine.targets()) == [prefix + "gemini", prefix + "openai"]
+        assert other.targets() == [f"VaykeOther{tag}:gemini"]
+        assert mine.delete_all() == 2
+        assert mine.targets() == [] and mine.get("gemini") is None
+        assert other.get("gemini") == "keep", "another prefix is not Vayke's"
+    finally:
+        for store in (mine, other):
+            for name in ("gemini", "openai"):
+                store.delete(name)
+
+
+def test_remove_user_data_flag_runs_before_logging(monkeypatch):
+    from vayke import app
+
+    called = []
+    monkeypatch.setattr(app, "_setup_logging", lambda verbose: called.append("logging"))
+    monkeypatch.setattr(app, "_already_running", lambda: False)
+    monkeypatch.setattr("vayke.core.userdata.remove_user_data", lambda: called.append("removed") or [])
+    assert app.main(["--remove-user-data"]) == 0
+    assert called == ["removed"]
+
+
+def test_readme_routes():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "Download for Windows" in readme and "Run from source" in readme
+    assert "py -3.11 -m venv .venv" in readme and "pip install -e ." in readme
+    assert re.search(r"vayke --doctor", readme)

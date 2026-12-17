@@ -223,20 +223,44 @@ unattended on anything you cannot afford to lose.
 
 ## Get started
 
-### What you need
+There are two ways to get Vayke. Most people want the first.
 
-- Windows 10 version 2004 or newer, or Windows 11.
-- [Python 3.11 or newer](https://www.python.org/downloads/windows/). In the
-  installer, tick **Add python.exe to PATH**.
-- [Git](https://git-scm.com/download/win), to download Vayke.
+| | Download for Windows | Run from source |
+|---|---|---|
+| For | Everyone | Developers and tinkerers |
+| You install | One file, a few clicks | Python 3.11 and Git |
+| Administrator rights | Not needed | Not needed |
+| Updates | Vayke tells you, you click | `git pull` |
+
+Either way you need:
+
+- Windows 10 version 2004 or newer, or Windows 11, 64-bit.
 - A free **Google Gemini key** for conversations:
   [aistudio.google.com/apikey](https://aistudio.google.com/apikey). Google has a
   free tier; see [What it costs](#live-conversation).
 - A microphone. Headphones make interrupting Vayke easier.
 
-### Install
+### Download for Windows
 
-Open **PowerShell** and run these one at a time:
+1. Open the [latest release](https://github.com/zeyadmothafar/Vayke/releases/latest)
+   and download **Vayke-Setup-*version*.exe**.
+2. Open it. Until Vayke's downloads are signed, Windows may say
+   **"Windows protected your PC"**. Choose **More info**, then **Run anyway**.
+3. Choose whether you want a desktop shortcut and whether Vayke should start when
+   you sign in, then choose **Install**. Vayke installs for you only, into
+   `%LOCALAPPDATA%\Programs\Vayke`, and never asks for administrator rights.
+4. Vayke starts and its setup opens (see [First start](#first-start)). Later,
+   start it from the Start menu.
+
+> The first release is still being prepared. Until it appears on the releases
+> page, use [Run from source](#run-from-source).
+
+### Run from source
+
+You need [Python 3.11](https://www.python.org/downloads/windows/) (the
+**Windows installer (64-bit)**; newer versions work too) and
+[Git](https://git-scm.com/download/win). Open **PowerShell** and run these one
+at a time. They are the same on Windows 10 and Windows 11.
 
 ```powershell
 git clone https://github.com/zeyadmothafar/Vayke.git
@@ -251,8 +275,18 @@ py -3.11 -m venv .venv
 ```
 
 ```powershell
-.venv\Scripts\pip install -e .
+.venv\Scripts\python -m pip install -e .
 ```
+
+```powershell
+.venv\Scripts\vayke
+```
+
+`py` is the Python launcher that python.org's installer adds. If PowerShell says
+it is not recognised, use the full path instead, for example
+`& "$env:LOCALAPPDATA\Programs\Python\Python311\python.exe" -m venv .venv`.
+If anything goes wrong, run `.venv\Scripts\vayke --doctor`
+([Check your setup](#check-your-setup)).
 
 To start Vayke with a double-click, put a shortcut with the Vayke icon on your
 desktop:
@@ -261,15 +295,12 @@ desktop:
 .venv\Scripts\vayke --shortcut
 ```
 
-There is no installer yet; that is planned.
+To build the Windows download yourself, see
+[packaging/README.md](packaging/README.md).
 
 ### First start
 
-```powershell
-.venv\Scripts\vayke
-```
-
-A short setup opens:
+The first time Vayke starts, a short setup opens:
 
 1. **Language.** Pick the language of Vayke's screens, or follow Windows.
 2. **What Vayke sends.** Read and accept what goes to Google while you use it.
@@ -311,8 +342,16 @@ comfortable.
 .venv\Scripts\vayke --doctor
 ```
 
-This checks the screen, accessibility, the stop shortcut, key storage, the
-microphone, the speaker and your key, and tells you how to fix what is missing.
+With the download, run this instead:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\Vayke\vayke-cli.exe" --doctor
+```
+
+This checks Python and Vayke's own files, the screen, accessibility, the stop
+shortcut, key storage, the microphone (including Windows' privacy switch), the
+speaker, text recognition, Office and your key. For each problem it says, in
+plain words, how to fix it.
 
 ### Try it without a key
 
@@ -329,19 +368,30 @@ answers in captions. Nothing leaves your PC. For a scripted typed request:
 
 ### Update
 
+**Download:** when a new version is out, Vayke says so with a notification and
+in its tray menu (**Settings > About > Check for updates** turns this off; the
+check only asks GitHub for the newest version number). Download the new
+Setup and run it. Your settings, history, memory and keys stay.
+
+**From source:**
+
 ```powershell
 git pull
 ```
 
 ```powershell
-.venv\Scripts\pip install -e .
+.venv\Scripts\python -m pip install -e .
 ```
 
 ### Uninstall
 
-Quit Vayke from its tray icon, delete the `Vayke` folder, then remove its data:
-`%APPDATA%\Vayke` (settings), `%LOCALAPPDATA%\Vayke` (history and logs), and
-the entries starting with `Vayke:` in Windows Credential Manager.
+**Download:** open **Settings > Apps > Installed apps**, find **Vayke**, and
+choose **Uninstall**. It asks whether to keep your settings, history and memory;
+choose **No** to remove them and your saved keys too.
+
+**From source:** quit Vayke from its tray icon, delete the `Vayke` folder, then
+remove its data: `%APPDATA%\Vayke` (settings), `%LOCALAPPDATA%\Vayke` (history
+and logs), and the entries starting with `Vayke:` in Windows Credential Manager.
 
 ## Models
 
@@ -495,6 +545,7 @@ Bug reports with the output of `vayke --doctor` are very welcome.
 | Settings | `%APPDATA%\Vayke\settings.json` |
 | Keys | Windows Credential Manager, entries starting with `Vayke:` |
 | Run history and log | `%LOCALAPPDATA%\Vayke\` |
+| The program (download) | `%LOCALAPPDATA%\Programs\Vayke\` |
 
 Delete those and Vayke is gone without a trace.
 

@@ -1656,7 +1656,9 @@ def test_tray_menu_state_and_windows(app, ctx, keep):
     assert tray.onboarding is None, "an onboarded user is not interrupted"
     titles = [a.text() for a in tray.menu.actions() if not a.isSeparator()]
     assert titles == ["Start talking", "Mute microphone", "Ask Vayke…", "Finish setting up…",
-                      "How Vayke works: In the background", "Stop", "History", "Settings", "Quit Vayke"]
+                      "How Vayke works: In the background", "Stop", "History", "Settings",
+                      "Download the new version of Vayke…", "Quit Vayke"]
+    assert not tray.update_action.isVisible(), "the download item shows only when a new version is out"
     assert isinstance(tray.menu, SG.GlassMenu) and isinstance(tray.mode_menu, SG.GlassMenu)
     assert not tray.setup_action.isVisible()
     assert not tray.mute_action.isVisible(), "muting is offered only during a conversation"
@@ -1771,7 +1773,7 @@ def test_tray_click_toggles_the_panel(app, ctx, keep):
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="the Run key is a Windows thing")
-def test_autostart_against_a_throwaway_registry_key(monkeypatch):
+def test_autostart_against_a_throwaway_registry_key(monkeypatch, tmp_path):
     import winreg
 
     set_enabled, is_enabled = REAL_SET_ENABLED, REAL_IS_ENABLED  # the real functions, not the fixture's fakes
@@ -1795,7 +1797,11 @@ def test_autostart_against_a_throwaway_registry_key(monkeypatch):
         assert is_enabled(key_path) is False and autostart.current_command(key_path) is None
 
         monkeypatch.setattr(sys, "frozen", True, raising=False)
-        assert autostart.command() == f'"{sys.executable}"'
+        program = tmp_path / "Vayke" / "Vayke.exe"  # installed (tests/test_packaging.py has vayke-cli.exe)
+        program.parent.mkdir()
+        program.write_bytes(b"MZ")
+        monkeypatch.setattr(sys, "executable", str(program))
+        assert autostart.command() == f'"{program}"'
     finally:
         for path in (key_path, parent):
             try:

@@ -36,7 +36,6 @@ import ctypes
 import importlib
 import logging
 import os
-import pkgutil
 import re
 import threading
 from dataclasses import dataclass, field
@@ -378,6 +377,15 @@ def groups() -> dict[str, list[Skill]]:
     return out
 
 
+# Every skill module, by name. A fixed list, not a scan of this folder: inside a packaged build
+# (PyInstaller, Nuitka) the modules sit in an archive, where pkgutil.iter_modules finds nothing and
+# every background skill would silently vanish. tests/test_packaging.py keeps it equal to the folder.
+SKILL_MODULES: tuple[str, ...] = (
+    "apps", "calendar_event", "clipboard", "command", "draw", "files", "images",
+    "media", "office", "system", "video", "web",
+)
+NOT_SKILL_MODULES: tuple[str, ...] = ("base", "runner")  # the machinery, not skills
+
 _loaded = False
 _load_lock = threading.Lock()
 
@@ -389,14 +397,11 @@ def load_all() -> dict[str, Skill]:
     with _load_lock:
         if _loaded:
             return REGISTRY
-        pkg = Path(__file__).parent
-        for mod in pkgutil.iter_modules([str(pkg)]):
-            if mod.name in ("base", "runner") or mod.name.startswith("_"):
-                continue
+        for name in SKILL_MODULES:
             try:
-                importlib.import_module(f"{__package__}.{mod.name}")
+                importlib.import_module(f"{__package__}.{name}")
             except Exception:
-                log.exception("skill module %s could not be loaded", mod.name)
+                log.exception("skill module %s could not be loaded", name)
         _loaded = True
     return REGISTRY
 
