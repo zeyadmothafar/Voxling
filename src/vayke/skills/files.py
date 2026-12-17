@@ -41,7 +41,8 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from vayke.core.safety import RUNNABLE_EXTENSIONS
-from vayke.core.text import N_, fmt, fmt_n, marked
+from vayke.core.text import N_, fmt, fmt_n, join, marked
+from vayke.core.ziplimit import SUPPORTED as ZIP_SUPPORTED, ZipLimitError, iter_member
 
 from .base import AmbiguousFileName, FunctionSkill, Risk, SkillContext, SkillResult, UnsafePath, is_vayke_data, register
 
@@ -1507,16 +1508,34 @@ def _unzip_target(src: Path, raw: Any, ctx: SkillContext) -> Path:
     return _resolve(ctx, raw) if raw else src.with_suffix("") if src.suffix else src.with_name(src.name + " files")
 
 
+def _unzip_source_risk(src: Path, ctx: SkillContext) -> Risk | None:
+    """Extracting a zip reads it: a key store's backup is refused and protected folders ask, as for files.read."""
+    if is_secret_file(src):
+        return Risk("deny", fmt('Vayke will not read "{path}" because it looks like a key or password store.',
+                                path=str(src)), "privacy")
+    kind = area(src, ctx)
+    if kind:
+        return Risk("confirm", fmt('"{path}" is in {area}, so Vayke asks before reading it.', path=str(src),
+                                   area=_area_label(kind)), "privacy")
+    return None
+
+
 def _unzip_risk(args, ctx):
     src = _resolve(ctx, args.get("path"))
+    source = _unzip_source_risk(src, ctx)
+    if source is not None and source.level == "deny":
+        return source
     folder = _unzip_target(src, args.get("to_folder"), ctx)
     denied = _deny_write(folder, ctx)
     if denied:
         return denied
     if args.get("overwrite") and folder.exists():
-        return Risk("confirm", fmt('Files in "{path}" with the same names are replaced (the old ones go to the '
-                                   'Recycle Bin).', path=str(folder)), "files")
-    return Risk.safe()
+        replaced = Risk("confirm", fmt('Files in "{path}" with the same names are replaced (the old ones go to the '
+                                       'Recycle Bin).', path=str(folder)), "files")
+        if source is not None:
+            return Risk("confirm", join(source.reason, replaced.reason), source.kind)
+        return replaced
+    return source or Risk.safe()
 
 
 def _zone_of(path: Path) -> bytes:
@@ -1571,6 +1590,9 @@ def unzip(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     src = _resolve(ctx, args.get("path"))
     if not src.is_file():
         raise Refused(fmt('Could not find the zip file "{path}".', path=str(src)))
+    if is_secret_file(src):  # again here: the risk check may have been skipped
+        raise Refused(fmt('Vayke will not read "{path}" because it looks like a key or password store.',
+                          path=str(src)))
     folder = _unzip_target(src, args.get("to_folder"), ctx)
     denied = _deny_write(folder, ctx)
     if denied:
@@ -1593,6 +1615,8 @@ def unzip(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                                   'folder, so Vayke extracted nothing.', name=info.filename[:120]))
             if info.flag_bits & 0x1:
                 raise Refused(N_("The zip file is password protected; Vayke cannot extract it."))
+            if info.compress_type not in ZIP_SUPPORTED:  # stored, deflate, bzip2, lzma: each read with a cap
+                raise Refused(N_("The zip file uses a kind of compression Vayke cannot extract."))
             mode = (info.external_attr >> 16) & 0xFFFF
             if stat.S_ISLNK(mode):
                 raise Refused(fmt('The zip file contains a link ("{name}"), so Vayke extracted nothing.',
@@ -1614,10 +1638,16 @@ def unzip(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                 target.mkdir(parents=True, exist_ok=True)
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
-            # zipfile never gives more than a member's header size (a larger stream fails its CRC
-            # check), so the 4 GB check above holds even for a zip whose header lies.
-            with zf.open(info) as fin, open(target, "wb") as fout:
-                shutil.copyfileobj(fin, fout, 1024 * 1024)
+            # Never more than a member's header size (a larger stream fails), decompressed a little at
+            # a time: a forged BZIP2 or LZMA member cannot fill the memory, and the 4 GB check above
+            # holds even for a zip whose header lies.
+            try:
+                with open(target, "wb") as fout:
+                    for block in iter_member(zf, info):
+                        fout.write(block)
+            except ZipLimitError:
+                raise Refused(fmt('"{name}" in the zip file is damaged or larger than it says, so Vayke stopped '
+                                  'extracting.', name=info.filename[:120])) from None
             if zone:
                 _mark_zone(target, zone)
             files += 1

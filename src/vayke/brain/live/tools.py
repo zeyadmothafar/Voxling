@@ -55,6 +55,20 @@ EDIT_KEYS = frozenset({
 FIELD_KEYS = (frozenset({"tab"}), frozenset({"shift", "tab"}))
 
 
+def _acts_at_pointer(line: str) -> bool:
+    """A bare ``click``, ``double`` or ``hold mouse``: it acts on whatever is under the pointer
+    (put there by an earlier ``move @"Send"``), so the gate needs the element table to see it."""
+    from ...core.commands import MOUSE, parse_line
+
+    try:
+        cmd = parse_line(line.strip())
+    except (CommandError, ValueError):
+        return False
+    if cmd.verb in ("click", "double"):
+        return cmd.n is None and not cmd.has_point
+    return cmd.verb in ("hold", "release") and tuple(cmd.keys or ()) == (MOUSE,)
+
+
 def _changes_screen(cmd: Command) -> bool:
     if cmd.verb != "press":
         return cmd.verb in SCREEN_CHANGERS
@@ -1801,8 +1815,9 @@ class LiveTools:
                 _kind("stopped")
                 results.append("Stopped by the user.")
                 return await self._outcome(False, results)
-            if obs is None:
-                obs = await self.observe(elements=bool(find_targets(lines[i])))
+            at_pointer = _acts_at_pointer(lines[i])
+            if obs is None or (at_pointer and obs.table is None):
+                obs = await self.observe(elements=bool(find_targets(lines[i])) or at_pointer)
             resolve_started = time.perf_counter()
             try:
                 prep = await prepare_line(lines[i], obs, self.resolver, ink_only=ink_only)

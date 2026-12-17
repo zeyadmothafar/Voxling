@@ -76,10 +76,11 @@ def test_h18_office_never_opens_or_attaches_key_stores(com, ctx, tmp_path):
 
 def test_h18_files_in_protected_folders_ask_first_and_ordinary_files_do_not(com, ctx, tmp_path):
     windir = Path(office.os.environ.get("SystemRoot", r"C:\Windows"))
+    # "privacy", a kind confirmations never skip (tests/test_audit3_security.py)
     r = _risk("office.excel_open", ctx, path=str(windir / "vayke-test.csv"))
-    assert (r.level, r.kind) == ("confirm", "system")
+    assert (r.level, r.kind) == ("confirm", "privacy")
     r = _risk("office.outlook_draft", ctx, attachments=[str(windir / "win.ini")])
-    assert (r.level, r.kind) == ("confirm", "system")
+    assert (r.level, r.kind) == ("confirm", "privacy")
     (tmp_path / "Documents" / "Budget.csv").write_text("a,b")
     assert _risk("office.excel_open", ctx, path="Budget.csv").level == "safe"
     prepared = asyncio.run(REGISTRY["office.excel_open"].prepare_fn({"path": "Budget.csv"}, ctx))

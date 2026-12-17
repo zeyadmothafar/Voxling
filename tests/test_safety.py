@@ -396,7 +396,7 @@ def test_destructive_text_into_a_secure_field_is_still_denied():
     assert verdict.decision == "deny"
 
 
-@pytest.mark.parametrize("line", ["focus #1", "move #1", "scroll #1 0 3", "click #2"])
+@pytest.mark.parametrize("line", ["move #1", "scroll #1 0 3", "click #2"])  # focus #N clicks: it reads the label
 def test_only_invoking_or_typing_reads_the_label(line):
     element = el("Delete") if "#1" in line else el("Cancel")
     assert check(line, element=element).decision == "allow"
