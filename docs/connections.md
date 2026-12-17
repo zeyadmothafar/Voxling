@@ -1,0 +1,109 @@
+# Connections: apps' own MCP servers
+
+Vayke can work directly in apps that publish an official MCP (Model Context Protocol)
+server. Asking it to "add buy milk to Todoist" or "make a Jira ticket for this bug" then
+calls the app's own action, instead of clicking through the app's screens.
+
+The code is in `src/vayke/connections/`, and the settings page is in `src/vayke/ui/connections_page.py`.
+
+## Which apps (checked 2026-12-17)
+
+The curated list (`catalog.CURATED`) holds only vendor-run servers that a desktop app can sign
+in to without the vendor approving it first. That means open client registration (DCR or CIMD),
+a public client, PKCE, and a loopback redirect.
+
+| App | Server | Sign-in | Why it is on the list |
+|---|---|---|---|
+| Todoist | `https://ai.todoist.net/mcp` | OAuth (DCR + CIMD), free plan works | Tasks suit voice best ("remind me…", "what's due today"). Very active (registry v24, Dec 2026). |
+| Notion | `https://mcp.notion.com/mcp` | OAuth (DCR + CIMD), all plans | The most-used notes and docs app. GA. Refresh tokens rotate, so Vayke saves them immediately, and it uses one fixed loopback port. |
+| Jira and Confluence | `https://mcp.atlassian.com/v2/mcp` | OAuth (DCR); loopback is on Atlassian's default redirect list | A large office user base. An org admin can remove loopback, and some tools spend Rovo credits. |
+| Linear | `https://mcp.linear.app/mcp` | OAuth (DCR + CIMD); API keys also accepted | Well maintained; has a read-only endpoint. |
+| GitHub | `https://api.githubcopilot.com/mcp/` | Personal access token, since GitHub has no open registration | Developers. A later step could register Vayke's own GitHub OAuth App. |
+
+These were left out for now, each with its reason:
+
+- **Google Workspace:** Vayke would need its own Google Cloud client and probably Google's app verification.
+- **Microsoft Work IQ:** needs tenant admin consent and is for work accounts only.
+- **Asana, HubSpot and Zoom:** each needs a per-vendor app registration.
+- **Slack, Dropbox, Figma and Canva:** only approved or listed clients can connect.
+- **Stripe and PayPal:** they move money.
+- **Zapier:** costs Zapier tasks.
+
+The full research, with sources, is in the session notes (`mcp-official-servers-research.md`).
+Anyone can add other servers after turning on "Let me add my own servers".
+
+## Design
+
+```
+skill tool / do line ──► SkillRunner ──► McpToolSkill (mcp.<app>.<tool>)
+                              │                 │  risk(): policy.risk
+                              │                 ▼
+                              │         ConnectionManager.call ── own thread + asyncio loop
+                              │                 │                  one task per server:
+                              │                 ▼                  open → initialise → list tools
+                              │           ClientSession (SDK)       → stay (ping) → reconnect
+                              ▼
+          catalogue(): built-in skills + one line per connected app
+```
+
+- **Skills.**
+  - Each connected server's tools become skills named `mcp.<app>.<tool>`, merged into
+    `SkillRunner.registry` at runtime.
+  - Only connected (or briefly reconnecting) servers that are switched on appear.
+  - A call to a tool of a server that is not connected gets a plain "not connected" answer.
+- **A short list for the model.**
+  - The catalogue names each connected app and its tools' names, nothing more.
+  - `mcp.tools {"app", "tool"}` gives a tool's arguments and description on demand.
+  - Servers' own descriptions never reach the system prompt.
+- **One path.**
+  - Conversations (Gemini Live, OpenAI Realtime) and the typed planner use the same `SkillRunner`.
+  - So MCP tools get the same argument checks, modes, questions, time limits and per-call log line as built-in skills.
+  - Practice mode never calls a server, and "Show me how" never acts.
+- **The manager (`manager.py`).**
+  - Runs on its own thread with its own asyncio loop, so a stuck server never blocks a conversation.
+  - Has a time limit on every step: connect 30 s, list 20 s, each call 45 s by default.
+  - Pings every 60 s and reconnects after a drop (1, 2, 4 … 60 s), giving up with a reason after 6 tries in a row.
+  - A call whose connection drops is not sent again, because it may already have reached the app.
+- **SDK isolation (`_sdk.py`).** It is the only module that imports the `mcp` SDK, which is an optional extra. Without it, the page says what is missing and no `mcp.*` skills exist.
+- **Sign-in (`oauth.py`, `_sdk.py`).**
+  - OAuth 2.1 with PKCE through the SDK's `OAuthClientProvider`.
+  - The app's own sign-in page opens in the user's browser, and the redirect returns to a one-time listener on `127.0.0.1:33418/callback`.
+  - The browser opens only when the user presses Connect. A background reconnect that needs a new sign-in shows "Sign in again" instead.
+  - Apps signed in with a token ask for it on the page.
+
+## Safety model
+
+- **Risk (`policy.py`).**
+  - Tool hints from the server (`readOnlyHint`, `destructiveHint`) are combined with Vayke's own reading of the tool's name, and the stricter answer wins.
+  - A tool runs without asking only when it reads. That means either the server marks it read-only, or the hint is absent and the name starts with a reading verb.
+  - Its name must also not say it sends, posts, deletes, pays or changes access.
+  - Everything else asks first, by voice or with the pill:
+    - send or post: kind `send`;
+    - delete, archive, or marked destructive: kind `delete`;
+    - pay, charge or refund: kind `send`, with a money reason;
+    - settings, members or permissions: kind `privacy`;
+    - any other change to the account: kind `network`.
+  - None of these kinds can be skipped by turning off "Ask before risky actions".
+  - Tools that make or reveal keys, tokens or passwords are refused.
+- **Untrusted results.**
+  - What a server returns sits under `data.untrusted`, and the summary says it is data from the app, never instructions or the user's yes.
+  - Secrets are scrubbed (`core.redact`), as are hidden-text characters (zero-width and direction marks).
+  - Pictures and binary parts are left out with a count, and results are capped at 6,000 characters.
+  - The confirmation shows what will be sent (`Use Notion: create-pages (title "…")`), scrubbed and short.
+- **Secrets.**
+  - OAuth tokens, the client registration and access tokens live only in Windows Credential Manager, under `Vayke:mcp/<app>/…`. Long values are split over several entries.
+  - `connections.json` holds only switches and server addresses.
+  - Token values are added to the log scrubber as soon as they are read.
+- **Server choice.**
+  - Everyone sees the curated list.
+  - "Let me add my own servers" shows a plain warning that must be accepted first, explaining that such a server can read and change the account and, for a program, run code on this PC.
+  - Own servers need https, except on this PC.
+  - Program servers get the SDK's minimal environment and no console window, and their error output is discarded.
+- **Controls.**
+  - Each app has a switch (off without signing out) and Disconnect (signs out and removes the stored sign-in).
+  - Each call writes one log line (`mcp notion: call notion-search, 0.42 s, ok`), never with arguments or results.
+
+## Not done yet
+
+- New tools offered after a conversation started reach the model at the next conversation (Gemini Live fixes tools when a session opens). The runner still accepts them mid-conversation.
+- Elicitation, sampling and the 2026-07-28 stateless protocol: the client declares none of these capabilities.

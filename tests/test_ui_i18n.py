@@ -357,6 +357,9 @@ def _is_value(text: str) -> bool:
     t = text.strip()
     names = {"Vayke", "MIT"} | {name for _, name in i18n.available()}
     names |= {info.label for info in W.catalog()} | set(W.PROVIDER_LABELS.values())  # product names
+    from vayke.connections.catalog import CURATED
+
+    names |= {s.name for s in CURATED if s.name != "Jira and Confluence"}  # apps Vayke connects to
     return (t in names or re.fullmatch(r"[\d\s:.,%+×/-]+", t) is not None
             or re.match(r"https?://", t) is not None
             or re.fullmatch(r"[a-z0-9][a-z0-9.\-]*", t) is not None  # model ids
