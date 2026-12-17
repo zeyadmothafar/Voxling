@@ -64,10 +64,10 @@ skill tool / do line ──► SkillRunner ──► McpToolSkill (mcp.<app>.<to
   - Has a time limit on every step: connect 30 s, list 20 s, each call 45 s by default.
   - Pings every 60 s and reconnects after a drop (1, 2, 4 … 60 s), giving up with a reason after 6 tries in a row.
   - A call whose connection drops is not sent again, because it may already have reached the app.
-- **SDK isolation (`_sdk.py`).** It is the only module that imports the `mcp` SDK, which is an optional extra. Without it, the page says what is missing and no `mcp.*` skills exist.
+- **SDK isolation (`_sdk.py`).** It is the only module that imports the `mcp` SDK (2.x `Client`), which is an optional extra. Without it, the page says what is missing and no `mcp.*` skills exist.
 - **Sign-in (`oauth.py`, `_sdk.py`).**
   - OAuth 2.1 with PKCE through the SDK's `OAuthClientProvider`.
-  - The app's own sign-in page opens in the user's browser, and the redirect returns to a one-time listener on `127.0.0.1:33418/callback`.
+  - The app's own sign-in page opens in the user's browser, and the redirect returns to a one-time listener on `127.0.0.1:33418/callback`. The port is bound exclusively, and the SDK checks `state`, PKCE and the issuer (RFC 9207).
   - The browser opens only when the user presses Connect. A background reconnect that needs a new sign-in shows "Sign in again" instead.
   - Apps signed in with a token ask for it on the page.
 
@@ -102,6 +102,19 @@ skill tool / do line ──► SkillRunner ──► McpToolSkill (mcp.<app>.<to
 - **Controls.**
   - Each app has a switch (off without signing out) and Disconnect (signs out and removes the stored sign-in).
   - Each call writes one log line (`mcp notion: call notion-search, 0.42 s, ok`), never with arguments or results.
+
+## Installing and testing
+
+- `pip install vayke[connections]` adds the official SDK (`mcp` 2.3, which on Windows also brings pywin32).
+  Without it, Settings > Connections says so and Connect stays off.
+- `tests/test_connections.py` and `tests/test_connections_ui.py` run without the SDK, against a
+  stand-in session.
+- `tests/test_connections_mcp.py` runs against `tests/mcp_standin_server.py`, a stand-in notes app
+  built with the SDK, over stdio and streamable HTTP. It covers tools and hints, questions, untrusted
+  results, time limits, a crash and reconnect, tokens, a 401, and a background reconnect that never
+  opens a browser. It is skipped when the SDK is not installed.
+- No test signs in to a real app. A real OAuth sign-in (browser, consent, token refresh) has not
+  been tried against any vendor yet.
 
 ## Not done yet
 

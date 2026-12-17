@@ -42,6 +42,9 @@ dependencies = [
 [project.optional-dependencies]
 # Speech-to-text on your own machine (no key, nothing leaves the PC).
 local-voice = ["faster-whisper>=1.0"]
+# Connections: apps' own MCP servers (Settings > Connections). The official SDK; 2.x speaks both the
+# 2026-07-28 protocol and the older handshake. On Windows it brings pywin32.
+connections = ["mcp>=2.3,<3"]
 dev = ["pytest>=8.0"]
 
 [project.urls]

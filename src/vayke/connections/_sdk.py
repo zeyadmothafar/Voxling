@@ -88,59 +88,49 @@ class VaultTokenStorage:
 def _oauth(spec: ServerSpec, vault: Vault, *, interactive: bool, translate: Callable[[str], str],
            on_signing_in: Callable[[], None] | None, stack: contextlib.AsyncExitStack) -> Any:
     from mcp.client.auth import OAuthClientProvider
-    from mcp.shared.auth import OAuthClientMetadata
+    from mcp.shared.auth import AuthorizationCodeResult, OAuthClientMetadata
 
-    from .oauth import Loopback, open_browser, registered_port
+    from .oauth import FIXED_PORT, Loopback, open_browser, registered_port
 
-    port = registered_port(vault)
+    port = registered_port(vault) or FIXED_PORT
     loopback: Loopback | None = None
     if interactive:
         loopback = Loopback(translate=translate, preferred_port=port)
+        if loopback.port != registered_port(vault):
+            vault.delete("client")  # registered for another address (or not at all): register with this one
         port = loopback.port
-        if port != registered_port(vault):
-            vault.delete("client")  # registered for another address: register again with this one
         stack.callback(loopback.close)
-    redirect = f"http://127.0.0.1:{port or 8765}/callback"
     metadata = OAuthClientMetadata(
-        client_name="Vayke", redirect_uris=[redirect], grant_types=["authorization_code", "refresh_token"],
-        response_types=["code"], token_endpoint_auth_method="none",
+        client_name="Vayke", redirect_uris=[f"http://127.0.0.1:{port}/callback"],
+        grant_types=["authorization_code", "refresh_token"], response_types=["code"],
+        token_endpoint_auth_method="none", application_type="native",
         scope=" ".join(spec.scopes) or None, client_uri="https://github.com/zeyadmothafar/Vayke",
     )
 
     async def redirect_handler(url: str) -> None:
         if loopback is None:
-            raise NeedsSignIn()
+            raise NeedsSignIn()  # a background reconnect never opens the browser
         if on_signing_in is not None:
             on_signing_in()
         if not await asyncio.to_thread(open_browser, url):
             raise NeedsSignIn()
 
-    async def callback_handler() -> tuple[str, str | None]:
+    async def callback_handler() -> Any:
         if loopback is None:
             raise NeedsSignIn()
-        return await loopback.wait(SIGN_IN_TIMEOUT_S)
+        code, state, iss = await loopback.wait(SIGN_IN_TIMEOUT_S)
+        return AuthorizationCodeResult(code=code, state=state, iss=iss)  # the SDK checks state and iss (RFC 9207)
 
     return OAuthClientProvider(server_url=spec.url, client_metadata=metadata, storage=VaultTokenStorage(vault),
                                redirect_handler=redirect_handler, callback_handler=callback_handler)
 
 
-def _streamable_http(url: str, headers: dict, auth: Any):
-    """The SDK's streamable HTTP client, whichever name this SDK version gives it."""
-    from mcp.client import streamable_http as sh
-
-    fn = getattr(sh, "streamablehttp_client", None)
-    if fn is not None:
-        return fn(url, headers=headers or None, auth=auth, timeout=CONNECT_TIMEOUT_S)
-    import httpx
-
-    client = httpx.AsyncClient(headers=headers or None, auth=auth, timeout=httpx.Timeout(CONNECT_TIMEOUT_S, read=300))
-    return sh.streamable_http_client(url, http_client=client)
-
-
 @contextlib.asynccontextmanager
 async def open_session(spec: ServerSpec, vault: Vault, *, interactive: bool, translate: Callable[[str], str],
                        on_signing_in: Callable[[], None] | None = None) -> AsyncIterator[Any]:
-    from mcp import ClientSession
+    """An entered ``mcp.Client`` (the SDK negotiates the protocol version: the stateless
+    2026-07-28 one when the server offers it, the initialize handshake otherwise)."""
+    from mcp import Client
 
     async with contextlib.AsyncExitStack() as stack:
         if spec.transport == "stdio":
@@ -149,9 +139,12 @@ async def open_session(spec: ServerSpec, vault: Vault, *, interactive: bool, tra
 
             params = StdioServerParameters(command=spec.command, args=list(spec.args))
             errlog = stack.enter_context(open(os.devnull, "w", encoding="utf-8"))
-            streams = await stack.enter_async_context(stdio_client(params, errlog=errlog))
+            transport = stdio_client(params, errlog=errlog)  # the SDK starts it with no console window
         else:
-            headers: dict[str, str] = {}
+            import httpx2
+            from mcp.client.streamable_http import streamable_http_client
+
+            headers: dict[str, str] = {"User-Agent": f"Vayke/{__version__}"}
             auth = None
             if spec.auth == "token":
                 token = await asyncio.to_thread(vault.get, "token")
@@ -162,9 +155,12 @@ async def open_session(spec: ServerSpec, vault: Vault, *, interactive: bool, tra
             elif spec.auth == "oauth":
                 auth = _oauth(spec, vault, interactive=interactive, translate=translate,
                               on_signing_in=on_signing_in, stack=stack)
-            streams = await stack.enter_async_context(_streamable_http(spec.url, headers, auth))
-        read, write = streams[0], streams[1]
-        session = await stack.enter_async_context(ClientSession(read, write, client_info=_client_info()))
+            http = await stack.enter_async_context(httpx2.AsyncClient(
+                headers=headers, auth=auth, timeout=httpx2.Timeout(CONNECT_TIMEOUT_S, read=300.0)))
+            transport = streamable_http_client(spec.url, http_client=http)
+        client = Client(transport, client_info=_client_info(), raise_exceptions=False)
         limit = CONNECT_TIMEOUT_S + (SIGN_IN_TIMEOUT_S if interactive and spec.auth == "oauth" else 0)
-        await asyncio.wait_for(session.initialize(), limit)
-        yield session
+        # asyncio.timeout, not wait_for: the SDK's task groups must be entered and left in this same task
+        async with asyncio.timeout(limit):
+            await stack.enter_async_context(client)
+        yield client

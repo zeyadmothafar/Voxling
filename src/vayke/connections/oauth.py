@@ -60,6 +60,20 @@ def open_browser(url: str) -> bool:
         return False
 
 
+class _ExclusiveServer(ThreadingHTTPServer):
+    """No address reuse: on Windows SO_REUSEADDR would let another program bind the same port and
+    catch the sign-in code. SO_EXCLUSIVEADDRUSE keeps the port this listener's alone."""
+
+    allow_reuse_address = False
+    daemon_threads = True
+
+    def server_bind(self) -> None:
+        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        if exclusive is not None:
+            self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+        super().server_bind()
+
+
 class SignInFailed(Exception):
     def __init__(self, message: str) -> None:
         super().__init__(message)
@@ -67,24 +81,23 @@ class SignInFailed(Exception):
 
 
 class Loopback:
-    """A one-time listener for the sign-in redirect. ``wait`` returns ``(code, state)``."""
+    """A one-time listener for the sign-in redirect. ``wait`` returns ``(code, state, iss)``."""
 
     def __init__(self, *, translate: Callable[[str], str] | None = None, preferred_port: int = 0) -> None:
         self.translate = translate or (lambda s: s)
-        self._result: tuple[str, str | None] | None = None
+        self._result: tuple[str, str | None, str | None] | None = None
         self._error = ""
         self._got = threading.Event()
         handler = self._handler()
         server = None
         for port in [*dict.fromkeys(p for p in (preferred_port, FIXED_PORT) if p), 0]:
             try:
-                server = ThreadingHTTPServer(("127.0.0.1", port), handler)
+                server = _ExclusiveServer(("127.0.0.1", port), handler)
                 break
             except OSError:
                 continue
         if server is None:
             raise OSError("no port was free for the sign-in redirect")
-        server.daemon_threads = True
         self._server = server
         self.port = int(server.server_address[1])
         self._thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.2},
@@ -107,9 +120,10 @@ class Loopback:
                 q = parse_qs(u.query)
                 code = (q.get("code") or [""])[0]
                 state = (q.get("state") or [None])[0]
+                iss = (q.get("iss") or [None])[0]  # RFC 9207: the SDK checks it against the server's issuer
                 ok = bool(code)
                 if ok:
-                    outer._result = (code, state)
+                    outer._result = (code, state, iss)
                 else:
                     outer._error = (q.get("error") or ["denied"])[0][:40]
                 page = outer.translate(DONE_PAGE if ok else FAILED_PAGE)
@@ -126,9 +140,9 @@ class Loopback:
 
         return Handler
 
-    async def wait(self, timeout_s: float) -> tuple[str, str | None]:
+    async def wait(self, timeout_s: float) -> tuple[str, str | None, str | None]:
         got = await asyncio.to_thread(self._got.wait, timeout_s)
-        self.close()
+        await asyncio.to_thread(self.close)
         if not got:
             raise SignInFailed(N_("Signing in took too long. Try Connect again."))  # tr: why a connection failed
         if self._result is None:
@@ -137,9 +151,11 @@ class Loopback:
         return self._result
 
     def close(self) -> None:
+        """Stop listening (waits up to a fifth of a second for the listener thread)."""
         server, self._server = getattr(self, "_server", None), None
         if server is not None:
-            threading.Thread(target=lambda: (server.shutdown(), server.server_close()), daemon=True).start()
+            server.shutdown()
+            server.server_close()
 
 
 def free_port() -> int:
