@@ -31,12 +31,13 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
+from ...core.redact import scrub as _scrub
 from ...core.text import N_, clip, fmt
 from ...skills.calendar_event import editor_times
 from ...skills.runner import DraftTracker
 from ...core.types import ActionResult, Command, CommandError, Element, ElementTable, Frame, WindowInfo, frame_diff
 from ..executor import Executor, TurnContext
-from ..stall import log_stacks, run_blocking, within
+from ..stall import UNWIND_S, log_stacks, run_blocking, within
 from .base import ToolSpec, close_stream
 from .resolve import (
     CALL_STATS, STALE_DIFF, CallStats, NotFound, Observation, Resolver, Target, find_targets, parse_query,
@@ -369,11 +370,30 @@ MAX_RECALLS = 8  # history lookups in one conversation
 MAX_REMEMBERS = 3  # preferences saved in one conversation
 
 
+# A mode named after one of these ("don't use my mouse", "no practice") is not asked for.
+_MODE_NEGATIONS = frozenset(
+    "don't dont not never no stop without nicht ne pas sin sans nunca jamais niet geen nooit".split()
+    + ["لا", "مش", "بلاش", "بدون", "ما", "متستخدمش"]
+)
+_MODE_NEGATION_AFTER = frozenset(("niet", "pas"))  # "gebruik mijn muis niet"
+
+
 def asks_for_mode(text: str, target: str | None = None) -> bool:
     """Whether the user's own words ask for a mode (``target``: that one in particular)."""
-    low = " " + " ".join(re.split(r"[^\w'-]+", (text or "").casefold())) + " "
+    words = [w for w in re.split(r"[^\w'-]+", (text or "").casefold().replace("’", "'")) if w]
+    low = " " + " ".join(words) + " "
     targets = [target] if target else list(_MODE_TARGET_WORDS)
-    return any(f" {w} " in low for t in targets for w in _MODE_TARGET_WORDS.get(t, ()))
+    for t in targets:
+        for phrase in _MODE_TARGET_WORDS.get(t, ()):
+            start = low.find(f" {phrase} ")
+            while start >= 0:
+                before = low[:start].split()[-3:]
+                after = low[start + len(phrase) + 2:].split()[:2]
+                if not (any(w in _MODE_NEGATIONS for w in before)
+                        or any(w in _MODE_NEGATION_AFTER for w in after)):
+                    return True
+                start = low.find(f" {phrase} ", start + 1)
+    return False
 
 
 # --------------------------------------------------------------------------- spoken yes / no
@@ -399,17 +419,39 @@ def _fold_arabic(text: str) -> str:
     return re.sub(r"[ً-ْـ]", "", text)  # harakat and tatweel
 
 
+_QUESTION_WORDS = frozenset("what why how which who whom whose when where هل ماذا ليه ليش ازاي كيف".split())
+_ASKING_VERBS = frozenset("are is am was were do does did can could will would shall should may might have has "
+                          "est".split())
+_ASKED_ABOUT = frozenset("you u it that this we i he she they there ce".split())
+
+
+def _asks(words: list[str]) -> bool:
+    """The line opens like a question: a question word, or "are you", "is it", "can you", "est-ce"."""
+    first = words[0]
+    if first in _QUESTION_WORDS:
+        return True
+    if first == "est" and len(words) > 1 and words[1] in ("ce", "ce'"):
+        return True
+    if len(words) < 2 or first not in _ASKING_VERBS:
+        return False
+    if first in ("do", "does", "did"):
+        return words[1] in ("you", "u", "we", "i", "he", "she", "they")  # "do it" tells, "do you" asks
+    return words[1] in _ASKED_ABOUT
+
+
 def spoken_answer(text: str) -> str | None:
     """``"yes"`` when a line clearly means yes, ``"no"`` when it says no, else None.
 
     A line holding both (``"yes, no wait"``) is a no: when in doubt, nothing runs.
     """
-    if (text or "").strip().endswith(("?", "؟", "¿")):
+    if (text or "").strip().endswith(("?", "؟", "¿")) or (text or "").strip().startswith("¿"):
         return None  # "Are you sure?" asks; it doesn't answer
     folded = _fold_arabic(text or "")
     words = [w for w in re.split(r"[^\w']+", folded) if w]
     if not words or len(words) > 12:
         return None
+    if _asks(words):
+        return None  # "Are you sure" asks too, even without its question mark
     joined = " " + " ".join(words) + " "
     said_no = any(w in _NO_WORDS for w in words) or any(f" {p} " in joined for p in _NO_PHRASES)
     if said_no:
@@ -448,6 +490,7 @@ class Pending:
     model_waiting: bool = False
     outcome: dict | None = None
     skill: str = ""  # a background skill call waiting for the answer (run is the SkillRunner's call)
+    nested: bool = False  # raised by a step that was already resuming: answered in place, never parked
 
 
 class _ConfirmingEvents:
@@ -1098,6 +1141,7 @@ class LiveTools:
                                  capture=d.capture)
         self.lock = asyncio.Lock()
         self._holder: asyncio.Future | None = None  # the task holding ``lock``
+        self._left_behind: set[asyncio.Future] = set()  # stuck holders whose turn was handed on
         self.limits: dict[str, float] = dict(TIME_LIMITS)
         self._stacks_logged = False  # where a stuck call was is logged once per conversation
         self.confirm_grace_s = CONFIRM_GRACE_S
@@ -1116,6 +1160,8 @@ class LiveTools:
         self._remembered = 0  # preferences saved in this conversation
         self._raised: asyncio.Event | None = None
         self._cur_label = ""
+        self._resuming: Pending | None = None  # the parked step running again after the user's yes
+        self._act_input = False  # the act running now has used the real mouse or keyboard
         self._line_vias: list[str] = []  # how each command of the line running now was done
         self._continuations: set[asyncio.Future] = set()
         self.job: asyncio.Task | None = None
@@ -1282,17 +1328,21 @@ class LiveTools:
     async def _locked(self, run: Any, *, fresh: bool) -> dict:
         """``await run()`` holding the tools' lock, as the task recorded in ``_holder``. ``fresh``:
         a new request, so Esc twice no longer holds it back."""
-        async with self.lock:
-            me = asyncio.current_task()
-            self._holder = me
+        await self.lock.acquire()
+        me = asyncio.current_task()
+        self._holder = me
+        try:
             if fresh:
                 self.h.halted = False  # a new request after Esc twice
-            try:
-                return await run()
-            finally:
-                if self._holder is me:  # not when it was left behind as stuck: a newer call owns the label
-                    self._holder = None
-                    self.h.set_acting(None)
+            return await run()
+        finally:
+            if self._holder is me:  # not when it was left behind as stuck: a newer call owns the label
+                self._holder = None
+                self.h.set_acting(None)
+            if me in self._left_behind:
+                self._left_behind.discard(me)  # its turn was handed on already: the lock is not its own
+            else:
+                self.lock.release()
 
     def _limit(self, name: str, args: dict) -> float | None:
         """The time limit of one call, or None for a tool that needs none (say, task)."""
@@ -1349,12 +1399,13 @@ class LiveTools:
         return {"ok": False, "error": STUCK}
 
     def _abandon(self, job: asyncio.Future) -> None:
-        """``job`` did not unwind after its cancellation. If it still holds the lock, the lock goes
-        with it and later calls take a fresh one (``async with`` releases the very lock it took,
-        whenever the stuck call comes back)."""
+        """``job`` did not unwind after its cancellation. If it still holds the lock, its turn is handed
+        on to the next call waiting (in order), and its own release, whenever it comes back, is skipped.
+        The lock stays the same one, so no waiting call is stranded and two calls never run at once."""
         if self._holder is job and not job.done():
             self._holder = None
-            self.lock = asyncio.Lock()
+            self._left_behind.add(job)
+            self.lock.release()
 
     def _release_pointer(self) -> None:
         """The orb leaves the target an action pinned it to and goes back to rest."""
@@ -1755,7 +1806,11 @@ class LiveTools:
             return waiting
         await self.drop_pending("moved_on")  # the user spoke since: they moved on
         self._before_open = True
-        return await self._run_lines(lines, [], 0, ink_only=False)
+        self._act_input = False
+        try:
+            return await self._run_lines(lines, [], 0, ink_only=False)
+        finally:
+            self._act_input = False
 
     def _still_waiting(self) -> dict | None:
         """The answer to a new acting call while a question is open and the user has not spoken since
@@ -1888,9 +1943,14 @@ class LiveTools:
         """The user said yes to a parked skill call: let it run and wait for its result."""
         self.h.halted = False
         self.h.set_acting(N_("Working in the background"))
-        self._release(pc, True)
-        assert pc.run is not None
-        return self._skill_out(await pc.run)
+        self._resuming = pc
+        try:
+            self._release(pc, True)
+            assert pc.run is not None
+            return self._skill_out(await pc.run)
+        finally:
+            if self._resuming is pc:
+                self._resuming = None
 
     async def _run_lines(self, lines: list[str], results: list[str], start: int, *, ink_only: bool,
                          obs: Observation | None = None) -> dict:
@@ -2047,6 +2107,8 @@ class LiveTools:
             res, pc = await self._exec(cmd, obs)
             if pc is not None:
                 _kind("needs_confirmation")
+                if pc.request.get("secure"):
+                    label = pc.what  # never the typed text
                 pc.lines, pc.index, pc.rest, pc.obs = lines, i, list(cmds[k + 1:]), obs
                 pc.label, pc.results, pc.ink_only = label, results, ink_only
                 results.append(f"{label}: waiting for the user's answer.")
@@ -2105,6 +2167,8 @@ class LiveTools:
 
     def _absorb(self, ctx: TurnContext) -> None:
         self.recent_text = ctx.recent_text  # a keyboard approval is never carried to the next step
+        if ctx.posted_input:
+            self._act_input = True  # until the act ends, the user's own input stops the rest of it
 
     def posted_input(self) -> bool:
         """Real input is being injected by the action running now, or an earlier step left a key or button held.
@@ -2115,6 +2179,8 @@ class LiveTools:
         run = self._running_cmd
         if ctx is not None and ctx.posted_input and run is not None and not run.done():
             return True
+        if getattr(self, "_act_input", False):
+            return True  # between the lines of an act that has used the real mouse or keyboard
         held = getattr(self.h.deps.input_backend, "held", None)
         try:
             keys, buttons = held() if callable(held) else ((), ())
@@ -2129,7 +2195,13 @@ class LiveTools:
         loop = asyncio.get_running_loop()
         self._seq += 1
         request = dict(request)
-        label = self._cur_label or str(request.get("title") or "this step")
+        if request.get("secure"):
+            # A password: the executor's own title never carries the text ("Type into the password
+            # field"); the model's words for the line may.
+            label = str(request.get("title") or "this step")
+        else:
+            label = self._cur_label or str(request.get("title") or "this step")
+        label = _scrub(label)
         request["title"] = label  # the words the model used, never a position
         if request.get("kind") == "drive":
             what, why = f"Use your mouse and keyboard for: {label}", "This step needs the real mouse and keyboard."
@@ -2139,12 +2211,47 @@ class LiveTools:
             id=f"c{self._seq}", what=what, why=why, request=request, raised_at=self.h.clock(),
             decision=loop.create_future(), go=loop.create_future(),
         )
+        outer = self._resuming
+        if self._raised is None and outer is not None:
+            # The step was parked once and is running again after a yes, and now asks a second
+            # question (the focus it could read only now is a "Send" button or a password field).
+            # Nothing would park it again, so it is answered right here.
+            return await self._ask_in_place(pc, outer)
         self.pending = pc
         pc.pill = asyncio.ensure_future(self._pill(pc))
         pc.timer = asyncio.ensure_future(self._timeout(pc))
         if self._raised is not None:
             self._raised.set()
-        return bool(await pc.go)
+        try:
+            return bool(await pc.go)
+        except asyncio.CancelledError:
+            if pc.continuation is None:
+                # Stopped before it was parked (Esc twice as the question went up): nobody will
+                # answer it, so it goes now; it must not hold the pill up or the silence guard off.
+                self._decide(pc, False, "stopped")
+                self._drop_pill(pc)
+                if self.pending is pc:
+                    self.pending = None
+            raise
+
+    async def _ask_in_place(self, pc: Pending, outer: Pending) -> bool:
+        """A second question of a step that is resuming: wait for its answer here."""
+        pc.nested = True
+        pc.label = outer.label
+        pc.continuation = outer.continuation  # the model's confirm waits for the whole step
+        self.pending = pc
+        pc.pill = asyncio.ensure_future(self._pill(pc))
+        pc.timer = asyncio.ensure_future(self._timeout(pc))
+        try:
+            approved = bool(await pc.decision)
+        finally:
+            self._drop_pill(pc)
+            if self.pending is pc:
+                self.pending = None
+            self.finished[pc.id] = pc
+            while len(self.finished) > 20:
+                self.finished.pop(next(iter(self.finished)))
+        return approved
 
     async def _pill(self, pc: Pending) -> None:
         try:
@@ -2188,7 +2295,7 @@ class LiveTools:
                 limit = self.limits.get("look", TIME_LIMITS["look"]) + UNANSWERED_RUN_S
                 job = asyncio.ensure_future(self._declined(pc))
             try:
-                out = await within(job, limit)
+                out = await self._within_answering(job, limit)
             except TimeoutError:
                 out = self._stuck("confirm", limit, job)
                 if pc.skill:
@@ -2213,6 +2320,29 @@ class LiveTools:
         if not pc.model_waiting:
             self.h.note(self._note_for(pc, out))
         return out
+
+    async def _within_answering(self, job: asyncio.Future, limit: float) -> Any:
+        """``within(job, limit)``, except that time spent waiting for the user's answer to a second
+        question of the same step does not count (the step then gets its full limit again)."""
+        loop = asyncio.get_running_loop()
+        end = loop.time() + limit
+        try:
+            while True:
+                done, _ = await asyncio.wait({job}, timeout=max(0.0, end - loop.time()))
+                if job in done:
+                    return job.result()
+                asked = self.pending
+                if asked is None or not asked.nested or asked.decision.done():
+                    break
+                await asyncio.wait({job, asked.decision}, return_when=asyncio.FIRST_COMPLETED)
+                end = loop.time() + limit
+        except asyncio.CancelledError:
+            job.cancel()
+            await asyncio.wait({job}, timeout=UNWIND_S)
+            raise
+        job.cancel()
+        await asyncio.wait({job}, timeout=UNWIND_S)
+        raise TimeoutError(f"took longer than {limit:.1f} s")
 
     @staticmethod
     def _drop_pill(pc: Pending) -> None:
@@ -2249,6 +2379,16 @@ class LiveTools:
 
     async def _resume(self, pc: Pending) -> dict:
         self.h.halted = False
+        self._resuming = pc
+        self._act_input = False
+        try:
+            return await self._resume_lines(pc)
+        finally:
+            self._act_input = False
+            if self._resuming is pc:
+                self._resuming = None
+
+    async def _resume_lines(self, pc: Pending) -> dict:
         self._cur_label = pc.label
         self.h.set_acting(_ing(pc.label))
         if pc.ctx is not None and self.settings.drive_fallback != "never":

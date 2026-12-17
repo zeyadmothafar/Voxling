@@ -32,6 +32,7 @@ Imports nothing heavy: the settings window loads it at once.
 """
 from __future__ import annotations
 
+import asyncio
 import functools
 import json
 import logging
@@ -460,6 +461,11 @@ OLLAMA_URL = "http://localhost:11434"
 LMSTUDIO_URL = "http://localhost:1234/v1"
 GROQ_URL = "https://api.groq.com/openai/v1"
 _TIMEOUT = httpx.Timeout(connect=3.0, read=8.0, write=8.0, pool=3.0)
+# What a server may send: a model list is small, one progress line is a few hundred bytes. More is
+# a broken or hostile server, and is never read into memory.
+MAX_LIST_BYTES = 4 * 1024 * 1024
+MAX_LINE_BYTES = 64 * 1024
+CHECK_DEADLINE_S = 20.0  # one check, start to end (the read timeout is per chunk: a trickle never trips it)
 _MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+\-]{0,199}")
 
 OLLAMA_DOWN = N_("Ollama is not running on this PC.")
@@ -536,16 +542,50 @@ def lmstudio_base(settings: Any) -> str:
     return url
 
 
+class TooLarge(Exception):
+    """A server sent more than it should have."""
+
+
+async def _read_capped(resp: httpx.Response, limit: int) -> bytes:
+    """The body, or ``TooLarge`` as soon as it passes ``limit`` bytes."""
+    body = bytearray()
+    async for chunk in resp.aiter_bytes():
+        body += chunk
+        if len(body) > limit:
+            raise TooLarge(f"more than {limit} bytes")
+    return bytes(body)
+
+
 async def _get_json(client: httpx.AsyncClient | None, url: str, headers: dict[str, str] | None = None) -> Any:
     own = client is None
     client = client or new_client()
+
+    async def go() -> Any:
+        async with client.stream("GET", url, headers=headers or {}) as resp:
+            resp.raise_for_status()
+            return json.loads(await _read_capped(resp, MAX_LIST_BYTES))
+
     try:
-        resp = await client.get(url, headers=headers or {})
-        resp.raise_for_status()
-        return resp.json()
+        return await asyncio.wait_for(go(), CHECK_DEADLINE_S)
     finally:
         if own:
             await client.aclose()
+
+
+async def _capped_lines(resp: httpx.Response) -> Any:
+    """The body's lines, like ``aiter_lines``, but a line longer than ``MAX_LINE_BYTES`` raises ``TooLarge``."""
+    pending = b""
+    async for chunk in resp.aiter_bytes():
+        pending += chunk
+        *lines, pending = pending.split(b"\n")
+        for line in lines:
+            if len(line) > MAX_LINE_BYTES:
+                raise TooLarge("a line too long")
+            yield line.decode("utf-8", "replace")
+        if len(pending) > MAX_LINE_BYTES:
+            raise TooLarge("a line too long")
+    if pending:
+        yield pending.decode("utf-8", "replace")
 
 
 async def detect_ollama(settings: Any, *, client: httpx.AsyncClient | None = None) -> Installed:
@@ -659,7 +699,9 @@ class PullTracker:
             return None
         p = self.progress
         if event.get("error"):
-            p.error = str(event["error"])[:200]
+            from .base import scrub
+
+            p.error = scrub(str(event["error"])[:200])  # shown to the user: never a key it may echo
             return p
         status = str(event.get("status") or "")
         p.status = status or p.status
@@ -702,12 +744,14 @@ async def pull_ollama(model: str, settings: Any, *, on_progress: Callable[[PullP
         root = ollama_root(settings)
         async with client.stream("POST", f"{root}/api/pull", json={"model": model, "stream": True}) as resp:
             if resp.status_code != 200:
-                body = (await resp.aread()).decode("utf-8", "replace")
-                tracker.feed(body)
+                try:
+                    tracker.feed(await _read_capped(resp, MAX_LINE_BYTES))
+                except TooLarge:
+                    pass
                 if not p.error:
                     p.error = PULL_FAILED
                 return p
-            async for line in resp.aiter_lines():
+            async for line in _capped_lines(resp):
                 if cancel is not None and cancel.is_set():
                     p.cancelled = True
                     break

@@ -737,14 +737,10 @@ class SettingsWindow(W.Window):
 
     def open_models_guide(self, route: str = "") -> None:
         """Open the open models guide (one window, reused), showing ``route`` or the service in use."""
-        from .open_models_guide import OpenModelsGuide
+        from .open_models_guide import open_guide
 
         route = route if route in OPEN_MODEL_ROUTES else self._vendor
-        guide = self._guide
-        if guide is None or not shiboken6.isValid(guide):
-            guide = self._guide = OpenModelsGuide(self.ctx, route)
-        elif route in OPEN_MODEL_ROUTES:
-            guide.set_route(route)
+        guide = self._guide = open_guide(self.ctx, route)  # the one guide, also after Settings was rebuilt
         guide.present()
 
     def _on_provider(self, vendor: str) -> None:

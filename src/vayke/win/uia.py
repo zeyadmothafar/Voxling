@@ -359,7 +359,9 @@ class _Win32:
             ctypes.POINTER(ctypes.c_size_t),
         )
         self._GetSystemMetrics = fn(u, "GetSystemMetrics", ctypes.c_int, ctypes.c_int)
-        self._GetWindowLongPtrW = fn(u, "GetWindowLongPtrW", ctypes.c_ssize_t, wt.HWND, ctypes.c_int)
+        # 32-bit Python's user32 has no GetWindowLongPtrW (it is a macro there): GetWindowLongW.
+        self._GetWindowLongPtrW = fn(u, "GetWindowLongPtrW" if hasattr(u, "GetWindowLongPtrW") else "GetWindowLongW",
+                                     ctypes.c_ssize_t, wt.HWND, ctypes.c_int)
         self._GetParent = fn(u, "GetParent", wt.HWND, wt.HWND)
         self._GetDlgCtrlID = fn(u, "GetDlgCtrlID", ctypes.c_int, wt.HWND)
         self._PostMessageW = fn(u, "PostMessageW", wt.BOOL, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)

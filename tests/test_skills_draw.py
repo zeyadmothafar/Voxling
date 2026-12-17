@@ -743,3 +743,169 @@ def test_see_through_colours_become_the_flat_colour_they_make():
     shadow = [p for p in traced.parts if p.group == 1 and p.kind == "oval"][0]  # the car's soft shadow
     assert shadow.fill is not None
     assert all(0 < b - a < 40 for a, b in zip(shadow.fill, (0x20, 0x40, 0x80)))  # the blue, a little darker
+
+
+# --------------------------------------------------------------------------- audit H3: asking before wiping a picture
+
+def ask(r: SkillRunner, args: dict, answer: bool) -> tuple[dict, list[dict]]:
+    asked: list[dict] = []
+
+    async def confirm(request):
+        asked.append(request)
+        return answer
+
+    return asyncio.run(r.call("draw.picture", args, mode="background", confirm=confirm)), asked
+
+
+def test_clearing_the_picture_in_an_open_paint_asks_first(tmp_path, monkeypatch, live):
+    """new_canvas makes the live route select all and delete what is in Paint: unsaved work there."""
+    monkeypatch.setattr(draw, "_paint_open", lambda: True)
+    live.report = done_report()
+    shapes = [{"type": "house", "box": [200, 200, 800, 900]}]
+    r = SkillRunner(SimpleNamespace(provider="gemini:chat", confirmations=False), home=tmp_path, registry=REGISTRY)
+    for name in ("Desktop", "Documents", "Pictures"):
+        (tmp_path / name).mkdir(exist_ok=True)
+    result, asked = ask(r, {"shapes": shapes, "new_canvas": True}, False)
+    assert len(asked) == 1 and asked[0]["kind"] == "delete"  # asked even with "Ask before risky actions" off
+    assert "not saved" in asked[0]["detail"]
+    assert not result["ok"] and not live.calls  # declined: Paint is not touched
+    result, asked = ask(r, {"shapes": shapes, "new_canvas": True}, True)
+    assert asked and result["ok"] and len(live.calls) == 1
+    result, asked = ask(r, {"shapes": shapes}, False)  # drawn inside what is there: nothing is cleared
+    assert not asked and result["ok"]
+    result, asked = ask(r, {"shapes": shapes, "new_canvas": True, "open_in": "none"}, False)
+    assert not asked and result["ok"]
+
+
+def test_a_new_canvas_with_no_paint_open_asks_nothing(tmp_path, monkeypatch, live):
+    monkeypatch.setattr(draw, "_paint_open", lambda: False)  # Vayke starts a new, blank Paint
+    live.report = done_report()
+    result, asked = ask(runner(tmp_path), {"shapes": [{"type": "sun"}], "new_canvas": True}, False)
+    assert not asked and result["ok"]
+
+
+def test_practice_mode_says_it_would_ask_before_clearing_paint(tmp_path, monkeypatch, live):
+    monkeypatch.setattr(draw, "_paint_open", lambda: True)
+    result = call(runner(tmp_path), {"shapes": [{"type": "sun"}], "new_canvas": True}, mode="dry-run")
+    assert result["status"] == "practice" and "ask the user first" in result["summary"]
+
+
+# --------------------------------------------------------------------------- audit H3: the user takes over
+
+def test_a_drawing_the_user_took_over_is_reported_as_stopped_not_done(tmp_path, paint, live):
+    live.report = live_paint.LiveReport(ok=False, stopped=True, took_over=True, ops=80, done=20,
+                                        reason="the user took over the mouse or keyboard")
+    result = call(runner(tmp_path), {"shapes": [{"type": "tree", "box": [300, 300, 600, 900]}]})
+    assert not result["ok"] and result["status"] == "failed" and result["error"] == "Stopped."
+    assert not paint  # the user has taken over: no other Paint window is opened on top of them
+    summary = result["summary"]
+    assert "Stopped" in summary and "20 of 80" in summary and "took over" in summary
+    assert "Drew the picture live" not in summary
+    assert Path(result["data"]["path"]).is_file() and result["data"]["drawn_in_paint"] is False
+
+
+# --------------------------------------------------------------------------- audit H3: bounded work
+
+class TooBig(BaseException):
+    """A picture far larger than any canvas was asked for (BaseException: nothing swallows it)."""
+
+
+@pytest.fixture
+def no_huge_images(monkeypatch):
+    """Pillow is never asked for an image of more than 100 million pixels (one was ~144 GB)."""
+    limit = 100_000_000
+    real_new, real_resize = Image.new, Image.Image.resize
+
+    def new(mode, size, *a, **kw):
+        if size[0] * size[1] > limit:
+            raise TooBig(size)
+        return real_new(mode, size, *a, **kw)
+
+    def resize(self, size, *a, **kw):
+        if size[0] * size[1] > limit:
+            raise TooBig(size)
+        return real_resize(self, size, *a, **kw)
+
+    monkeypatch.setattr(Image, "new", new)
+    monkeypatch.setattr(Image.Image, "resize", resize)
+
+
+@pytest.mark.parametrize("shape", [
+    {"type": "sky", "center": [500, 500], "radius": 40000},
+    {"type": "moon", "center": [500, 500], "radius": 40000},
+    {"type": "ground", "center": [500, 500], "size": 90000},
+])
+def test_huge_objects_are_clamped_to_the_canvas(shape, no_huge_images):
+    t0 = time.monotonic()
+    img, drawn, skipped, _ = draw.render(draw.normalize({"shapes": [shape]}))
+    assert drawn == 1 and not skipped and time.monotonic() - t0 < 5
+    traced = draw.trace(draw.normalize({"shapes": [shape]}), (800, 500))
+    assert traced.drawn == 1 and time.monotonic() - t0 < 8
+
+
+def test_a_huge_arc_is_a_bounded_number_of_points():
+    t0 = time.monotonic()
+    traced = draw.trace(draw.normalize({"shapes": [{"type": "arc", "center": [500, 500], "radius": 50000}]}),
+                        (1600, 1000))
+    assert traced.drawn == 1
+    assert sum(len(p.points) for p in traced.parts) <= 1000
+    ops = live_paint.plan(traced.parts, (0, 0, 1600, 1000))
+    assert sum(len(op.path) for op in ops) <= 1000 and time.monotonic() - t0 < 3
+
+
+def test_huge_text_asks_for_a_bounded_font(monkeypatch):
+    asked: list[int] = []
+    real = draw.font
+
+    def small_font(size, bold=False, arabic=False):
+        asked.append(size)
+        return real(12, bold, arabic)  # never really made at the size asked
+
+    monkeypatch.setattr(draw, "font", small_font)
+    draw.render(draw.normalize({"shapes": [{"type": "text", "text": "Hi", "center": [500, 500],
+                                            "size": 1000000}]}))
+    assert asked and max(asked) <= 3 * 1000  # at most the canvas's height (1000 on the grid, 3x supersampled)
+
+
+def test_huge_and_long_text_is_drawn_quickly_and_fits():
+    t0 = time.monotonic()
+    img, drawn, skipped, _ = draw.render(draw.normalize({"shapes": [
+        {"type": "text", "text": "W" * 500, "center": [500, 500], "size": 1000000}]}))
+    assert drawn == 1 and time.monotonic() - t0 < 10
+    traced = draw.trace(draw.normalize({"shapes": [
+        {"type": "text", "text": "W" * 500, "center": [500, 500], "size": 1000000}]}), (800, 500))
+    assert traced.drawn == 1 and time.monotonic() - t0 < 20
+
+
+def test_huge_line_widths_are_clamped(monkeypatch):
+    from PIL import ImageDraw
+
+    widths: list[float] = []
+    real = ImageDraw.ImageDraw.rectangle
+
+    def record(self, xy, fill=None, outline=None, width=1):
+        widths.append(width)
+        return real(self, xy, fill=fill, outline=outline, width=min(int(width), 50))  # never the huge one
+
+    monkeypatch.setattr(ImageDraw.ImageDraw, "rectangle", record)
+    draw.render(draw.normalize({"shapes": [{"type": "rect", "box": [100, 100, 900, 900], "width": 100000,
+                                            "outline": "red", "fill": "none"}]}))
+    assert widths and max(widths) <= 3 * 250
+
+
+def test_a_thin_stretched_object_is_a_bounded_number_of_parts():
+    t0 = time.monotonic()
+    traced = draw.trace(draw.normalize({"shapes": [{"type": "grass", "box": [0, 0, 1000, 3]}]}), (1600, 1000))
+    assert traced.drawn == 1 and 0 < len(traced.parts) <= draw.MAX_PARTS_PER_SHAPE  # was 8,207
+    img, drawn, *_ = draw.render(draw.normalize({"shapes": [{"type": "grass", "box": [0, 0, 1000, 3]}]}))
+    assert drawn == 1 and time.monotonic() - t0 < 3
+
+
+def test_a_picture_has_a_bounded_number_of_parts_in_all():
+    shapes = [{"type": "grass", "box": [0, i * 5, 1000, i * 5 + 3]} for i in range(200)]
+    t0 = time.monotonic()
+    traced = draw.trace(draw.normalize({"shapes": shapes}), (1600, 1000))
+    assert len(traced.parts) <= draw.MAX_PARTS
+    ops = live_paint.schedule(live_paint.plan(traced.parts, (0, 0, 1600, 1000)))
+    assert len(ops) <= live_paint.MAX_OPS and time.monotonic() - t0 < 15
+    assert any("simplified" in w for w in traced.warnings)

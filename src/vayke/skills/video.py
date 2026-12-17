@@ -283,7 +283,12 @@ def _address_fields(elements: Iterable[Any]) -> list[Any]:
 
 
 def video_from_elements(elements: Iterable[Any]) -> Video | None:
-    for e in _address_fields(elements):
+    """The video the browser's own address bar shows. Fields on the page (a chat box or comment holding a
+    YouTube link, or a page's own "URL" box) are never read: only the first field named like an address
+    bar counts, or with none named so, the first field: the browser's own, above the page."""
+    fields = _address_fields(elements)
+    named = [e for e in fields if _ADDRESS_NAME.search(str(getattr(e, "name", "") or ""))]
+    for e in (named or fields)[:1]:
         found = parse_youtube(e.value)
         if found is not None:
             return found

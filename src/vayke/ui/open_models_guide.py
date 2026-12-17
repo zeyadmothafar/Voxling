@@ -16,10 +16,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+import weakref
 from typing import Callable
 
 import shiboken6
-from PySide6.QtCore import QObject, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QCoreApplication, QObject, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication, QPainter
 from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 
@@ -215,7 +216,34 @@ class OpenModelsGuide(W.Window):
         self.worker.progress.connect(self._on_progress)
         self.worker.pulled.connect(self._on_pulled)
 
-        root = QVBoxLayout(self.body)
+        self._root = QVBoxLayout(self.body)
+        self._root.setContentsMargins(0, 0, 0, 0)
+        self._root.setSpacing(0)
+        self._content: QWidget | None = None
+        self._build()
+
+        self.apply_theme()
+        self.refresh()
+        self.check()
+        W.register_window(ctx, self)
+        _GUIDES.append(weakref.ref(self))
+        # Like the windows the tray owns: a new language rebuilds it, Windows' light or dark follows,
+        # and quitting closes it. A closed or deleted guide stops its downloads.
+        i18n.languageChanged.connect(self.retranslate)
+        hints = QGuiApplication.styleHints()
+        if hasattr(hints, "colorSchemeChanged"):
+            hints.colorSchemeChanged.connect(self._on_system_theme)
+        ctx.bridge.quitRequested.connect(self.close)
+        app = QCoreApplication.instance()
+        if app is not None:
+            app.aboutToQuit.connect(self.cancel_all)
+        cancels = self.cancels  # the dict, not self: the window is gone when destroyed fires
+        self.destroyed.connect(lambda *_a, c=cancels: _stop_all(c))
+
+    def _build(self) -> None:
+        """The header and the page, in the current language (built again for a new one)."""
+        content = QWidget()
+        root = QVBoxLayout(content)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
         bar = QHBoxLayout()
@@ -283,11 +311,30 @@ class OpenModelsGuide(W.Window):
         self.route_choice.changed.connect(self.set_route)
         self.tier_choice.changed.connect(self.set_tier)
         self.recheck.clicked.connect(lambda: self.check(force=True))
+        self._root.addWidget(content, 1)
+        self._content = content
 
+    def retranslate(self, _code: str = "") -> None:
+        """Build the page again in the current language, keeping the service, the PC and any download."""
+        if not shiboken6.isValid(self) or self._content is None:
+            return
+        old, scrolled = self._content, self.scroll.verticalScrollBar().value()
+        self.setWindowTitle(tr("Open models"))
+        self._root.removeWidget(old)
+        old.hide()
+        old.deleteLater()
+        self._build()
         self.apply_theme()
         self.refresh()
-        self.check()
-        W.register_window(ctx, self)
+        self.scroll.verticalScrollBar().setValue(scrolled)
+
+    def _on_system_theme(self, *_args) -> None:
+        if shiboken6.isValid(self) and self.ctx.settings.theme == "system":
+            self.apply_theme()
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self.cancel_all()  # closing the window stops its downloads (they continue next time)
+        super().closeEvent(event)
 
     # ------------------------------------------------------------------ choosing
     def set_route(self, route: str) -> None:
@@ -511,8 +558,8 @@ class OpenModelsGuide(W.Window):
             card.progress_text.setText(tr("Stopping…"))  # tr: a download is being stopped
 
     def cancel_all(self) -> None:
-        for event in self.cancels.values():
-            event.set()
+        """Stop every download (the window closed, or Vayke is quitting)."""
+        _stop_all(self.cancels)
 
     def _on_progress(self, model: str, progress: object) -> None:
         if model not in self.cancels or not isinstance(progress, om.PullProgress):
@@ -544,6 +591,26 @@ class OpenModelsGuide(W.Window):
             self.refresh()
 
 
+def _stop_all(cancels: dict[str, threading.Event]) -> None:
+    for event in list(cancels.values()):
+        event.set()
+
+
+_GUIDES: list[weakref.ref] = []  # the guides made, so one is reused (Settings is rebuilt for a new language)
+
+
+def open_guide(ctx: AppContext, route: str = "") -> OpenModelsGuide:
+    """The one guide for ``ctx``: the open one (showing ``route`` when given) or a new one. Not shown yet."""
+    _GUIDES[:] = [r for r in _GUIDES if r() is not None and shiboken6.isValid(r())]
+    for ref in _GUIDES:
+        guide = ref()
+        if guide is not None and guide.ctx is ctx:
+            if route in om.ROUTES:
+                guide.set_route(route)
+            return guide
+    return OpenModelsGuide(ctx, route)
+
+
 def _emit(signal, *args) -> None:
     try:
         signal.emit(*args)
@@ -551,4 +618,4 @@ def _emit(signal, *args) -> None:
         pass
 
 
-__all__ = ["OpenModelsGuide", "ProgressBar", "TaskCard", "hardware_sentence", "run_in_background"]
+__all__ = ["OpenModelsGuide", "ProgressBar", "TaskCard", "hardware_sentence", "open_guide", "run_in_background"]

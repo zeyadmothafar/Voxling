@@ -603,10 +603,14 @@ class GenerativeDecider:
         for q in questions:
             v = got.get(q.key.lower(), "")
             if q.kind == "yes_no":
-                yes = 1.0 if v.startswith("yes") else 0.0 if v.startswith("no") else 0.5
+                # The first word decides: "not sure", "nope" or "none" is not a "no", "yesterday" not a "yes".
+                first = re.match(r"\w*", v).group()
+                yes = 1.0 if first == "yes" else 0.0 if first == "no" else 0.5
                 out[q.key] = Answer("yes_no", yes=yes, confidence=max(yes, 1 - yes))
             elif q.kind == "choice":
-                pick = next((k for k in q.options if v.startswith(k.lower())), None)
+                # The whole key: "e1" is not the start of "e10".
+                pick = next((k for k in sorted(q.options, key=len, reverse=True)
+                             if re.match(re.escape(k.lower()) + r"(?!\w)", v)), None)
                 out[q.key] = Answer("choice", choice=pick, probabilities={pick: 1.0} if pick else {},
                                     confidence=1.0 if pick else 0.0)
             else:

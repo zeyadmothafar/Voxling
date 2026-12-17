@@ -57,9 +57,18 @@ VK_DELETE = 0x2E
 BM_GETCHECK = 0x00F0
 BM_CLICK = 0x00F5
 IDOK = 1
+IDCANCEL = 2
+SMTO_ABORTIFHUNG = 0x0002
+SEND_TIMEOUT_MS = 2000  # how long a message sent to Paint may wait for it (a hung Paint fails at once)
 
 BRUSH_SIZES = (1, 3, 5, 8)
 CANVAS_MARGIN = 5  # Paint draws the picture this far in from the canvas window's corner (at 100 %)
+
+# Bounds on the work one picture can make, whatever its shapes ask for.
+MAX_OPS = 3000  # Paint operations in one picture (a busy street is about 400)
+MAX_PATH_POINTS = 1000  # points along one stroke or selection
+MAX_THICK_SEGMENTS = 48  # pieces a line thicker than Paint's brush is cut into
+SCHEDULE_CHUNK = 800  # ``schedule`` reorders this many operations at a time (its work grows as the square)
 
 # Names of Paint's ribbon controls (English Windows; elsewhere the live route falls back).
 _TOOL_BUTTONS = {"rect": "Rectangle", "oval": "Oval", "pencil": "Pencil"}
@@ -72,6 +81,10 @@ class PaintError(RuntimeError):
 
 class Stopped(Exception):
     """The drawing was cancelled."""
+
+
+class TookOver(Stopped):
+    """The user used the mouse or keyboard while Vayke was drawing: their input wins."""
 
 
 # --------------------------------------------------------------------------- what is drawn
@@ -144,9 +157,18 @@ def _capsule(pts: list[Point], width: float) -> list[list[Point]]:
     return out
 
 
-def plan(parts: Iterable[Part], area: tuple[int, int, int, int]) -> list[Op]:
+def _thin(points: list[Point], most: int) -> list[Point]:
+    """``points`` with at most ``most`` of them, evenly picked, the first and the last kept."""
+    if len(points) <= most:
+        return points
+    step = (len(points) - 1) / (most - 1)
+    return [points[round(i * step)] for i in range(most)]
+
+
+def plan(parts: Iterable[Part], area: tuple[int, int, int, int], max_ops: int = MAX_OPS) -> list[Op]:
     """Paint operations for ``parts`` drawn in ``area`` (x, y, width, height of the canvas, in picture
-    pixels), in the parts' order. Every point is kept inside ``area``."""
+    pixels), in the parts' order. Every point is kept inside ``area``. At most ``max_ops`` operations
+    (the parts past that are left out), each with at most ``MAX_PATH_POINTS`` points."""
     ax, ay, aw, ah = area
     x_max, y_max = ax + aw - 1, ay + ah - 1
 
@@ -155,7 +177,7 @@ def plan(parts: Iterable[Part], area: tuple[int, int, int, int]) -> list[Op]:
 
     def path_of(points: Iterable[Point]) -> list[tuple[int, int]]:
         out: list[tuple[int, int]] = []
-        for p in points:
+        for p in _thin(list(points), MAX_PATH_POINTS):
             q = pt(p)
             if not out or q != out[-1]:
                 out.append(q)
@@ -168,7 +190,7 @@ def plan(parts: Iterable[Part], area: tuple[int, int, int, int]) -> list[Op]:
     ops: list[Op] = []
 
     def add(tool: str, colour: RGB, path: list[tuple[int, int]], group: int, size: int = 0) -> None:
-        if not path:
+        if not path or len(ops) >= max_ops:
             return
         if tool == "area" and (len(path) < 3 or _area(path) < 2):
             tool, size = "brush", 1  # a sliver: a thin line
@@ -179,12 +201,15 @@ def plan(parts: Iterable[Part], area: tuple[int, int, int, int]) -> list[Op]:
 
     def stroke(points: list[Point], colour: RGB, width: float, group: int) -> None:
         if width > 9:  # thicker than Paint's brush: filled shapes
-            for piece in _capsule(points, width):
+            for piece in _capsule(_thin(points, MAX_THICK_SEGMENTS + 1), width):
                 add("area", colour, path_of(piece), group)
             return
         add("brush", colour, path_of(points), group, brush_size(width))
 
     for part in parts:
+        if len(ops) >= max_ops:
+            log.info("the picture has more parts than Paint is given; %d operations kept", len(ops))
+            break
         g = part.group
         if part.kind in ("rect", "oval") and part.box is not None:
             x1, y1, x2, y2 = part.box
@@ -285,9 +310,19 @@ def _apply(op: Op, s: _State) -> None:
         s.sizes[op.tool] = op.size
 
 
-def schedule(ops: list[Op], window: int = 400) -> list[Op]:
+def schedule(ops: list[Op], window: int = 400, chunk: int = SCHEDULE_CHUNK) -> list[Op]:
     """``ops`` reordered to change colours and tools less often. An op is never drawn before an earlier
-    op that it overlaps (their boxes touch), so the picture comes out the same."""
+    op that it overlaps (their boxes touch), so the picture comes out the same. Long lists are reordered
+    ``chunk`` ops at a time, one chunk after the other, so the work grows only as fast as the list."""
+    if len(ops) > chunk:
+        out: list[Op] = []
+        for i in range(0, len(ops), chunk):
+            out += _schedule(ops[i:i + chunk], window)
+        return out
+    return _schedule(ops, window)
+
+
+def _schedule(ops: list[Op], window: int) -> list[Op]:
     import numpy as np
 
     n = len(ops)
@@ -381,13 +416,15 @@ class Painter:
 
     def __init__(self, canvas: int, controls: Controls, post: Poster, geometry: Geometry | None = None,
                  pace: Pace | None = None, stop: threading.Event | None = None,
-                 sleep: Callable[[float], None] = time.sleep, bounds: tuple[int, int] | None = None):
+                 sleep: Callable[[float], None] = time.sleep, bounds: tuple[int, int] | None = None,
+                 interrupted: Callable[[], bool] | None = None):
         self.canvas = canvas
         self.controls = controls
         self.post = post
         self.geo = geometry or Geometry()
         self.pace = pace or Pace()
         self.stop = stop or threading.Event()
+        self.interrupted = interrupted  # True once the user has used the mouse or keyboard (``InputWatch``)
         self.sleep = sleep
         self.state = _State()
         self.bounds = bounds  # the picture's size: where a click may settle a shape
@@ -404,6 +441,8 @@ class Painter:
     def _check(self) -> None:
         if self.stop.is_set():
             raise Stopped
+        if self.interrupted is not None and self.interrupted():
+            raise TookOver
 
     def release(self) -> None:
         """Let go of the button if it is held (always safe to call; never raises)."""
@@ -529,11 +568,9 @@ class Painter:
             steps = [(round(x1 + (x2 - x1) * t / 6), round(y1 + (y2 - y1) * t / 6)) for t in range(7)]
             a, b = self.geo.client((x1, y1)), self.geo.client((x2, y2))
             self._live = (min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1]))
-            try:
-                self.drag(steps, right, step=1e9)
-            finally:
-                if not self.stop.is_set():
-                    self._settle()
+            self.drag(steps, right, step=1e9)
+            if not self.stop.is_set():  # (stopped, or the user took over: no more input from Vayke)
+                self._settle()
         elif op.tool == "area":
             self.drag(op.path + [op.path[0]], step=self.pace.area_step_px, delay=self.pace.area_s)
             self._check()
@@ -591,6 +628,8 @@ def _u() -> Any:
             "AllowSetForegroundWindow": ([wt.DWORD], B),
             "PrintWindow": ([H, wt.HDC, U], B),
             "GetDC": ([H], wt.HDC), "ReleaseDC": ([H, wt.HDC], I),
+            "GetLastInputInfo": ([ctypes.POINTER(_LASTINPUTINFO)], B),
+            "GetCursorPos": ([ctypes.POINTER(wt.POINT)], B),
         }
         for name, (args, res) in proto.items():
             fn = getattr(u, name)
@@ -600,6 +639,10 @@ def _u() -> Any:
 
 
 _ENUM = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM) if hasattr(ctypes, "WINFUNCTYPE") else None
+
+
+class _LASTINPUTINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wt.UINT), ("dwTime", wt.DWORD)]
 
 
 def _windows(parent: int | None = None) -> list[int]:
@@ -642,6 +685,69 @@ def post_message(hwnd: int, msg: int, wparam: int, lp: int) -> bool:
     return bool(_u().PostMessageW(hwnd, msg, wparam, lp))
 
 
+def send_message(hwnd: int, msg: int, wparam: int, lp: int, timeout_ms: int = SEND_TIMEOUT_MS) -> int:
+    """SendMessage that never waits on a hung Paint for long (SendMessageTimeout, abort if hung)."""
+    result = ctypes.c_size_t(0)
+    if not _u().SendMessageTimeoutW(hwnd, msg, wparam, lp, SMTO_ABORTIFHUNG, timeout_ms, ctypes.byref(result)):
+        raise PaintError("Paint is not responding")
+    return int(result.value)
+
+
+# --------------------------------------------------------------------------- the user's own input
+
+def _last_input() -> int:
+    """When the user last used the mouse or keyboard (GetLastInputInfo's tick). Messages posted to
+    Paint are not input; only real (or injected) input moves it."""
+    info = _LASTINPUTINFO(ctypes.sizeof(_LASTINPUTINFO), 0)
+    if not _u().GetLastInputInfo(ctypes.byref(info)):
+        return 0
+    return int(info.dwTime)
+
+
+def _cursor() -> tuple[int, int] | None:
+    pt = wt.POINT()
+    if not _u().GetCursorPos(ctypes.byref(pt)):
+        return None
+    return (pt.x, pt.y)
+
+
+class InputWatch:
+    """"Your input wins" for the live drawing, without the keyboard and mouse hooks: True once the user
+    has pressed a key, clicked, scrolled or moved the mouse more than ``tolerance_px`` since ``arm()``
+    (Esc included, so a stop never depends on the hooks being healthy). Drawing only posts messages to
+    Paint, which are not input, so this never sees Vayke's own strokes."""
+
+    def __init__(self, tolerance_px: int = 6, last_input: Callable[[], int] | None = None,
+                 cursor: Callable[[], tuple[int, int] | None] | None = None):
+        self.tolerance = max(0, int(tolerance_px))
+        self.last_input = last_input or _last_input
+        self.cursor = cursor or _cursor
+        self.tick: int | None = None
+        self.pos: tuple[int, int] | None = None  # where the pointer was when armed
+        self.seen: tuple[int, int] | None = None  # where it was at the last look
+
+    def arm(self) -> None:
+        """From now on (after anything Vayke itself does to bring Paint to the front)."""
+        self.tick, self.pos = self.last_input(), self.cursor()
+        self.seen = self.pos
+
+    def __call__(self) -> bool:
+        if self.tick is None:
+            return False
+        tick = self.last_input()
+        if tick == self.tick:
+            return False
+        pos = self.cursor()
+        if pos is None or self.pos is None:
+            return True
+        if max(abs(pos[0] - self.pos[0]), abs(pos[1] - self.pos[1])) > self.tolerance:
+            return True  # the mouse moved away
+        if pos == self.seen:
+            return True  # input with the pointer still: a key, a click or the wheel
+        self.tick, self.seen = tick, pos  # the mouse nudged: not taking over
+        return False
+
+
 @dataclass
 class PaintWindow:
     hwnd: int  # the main window (class MSPaintApp)
@@ -674,25 +780,58 @@ def classic(hwnd: int) -> PaintWindow | None:
     return PaintWindow(hwnd, _pid(hwnd), best, status[0] if status else 0)
 
 
+_shell_facts: Any = None
+
+
+def _shell() -> Any:
+    """vayke.win.shell's window facts (cloaked, Vayke's own, the process's name and elevation)."""
+    global _shell_facts
+    if _shell_facts is None:
+        from vayke.win import shell
+
+        _shell_facts = shell.WindowsShell(warm_index=False)
+    return _shell_facts
+
+
+def drivable(h: int, minimised_ok: bool = False) -> bool:
+    """Can Vayke draw in this window: mspaint.exe's, not Vayke's own, not running as administrator
+    when Vayke is not (Windows drops input sent up to it), not on another virtual desktop (cloaked)
+    and, unless ``minimised_ok``, not minimised. Anything it cannot find out counts as no."""
+    from vayke.win import shell
+
+    try:
+        if not minimised_ok and _u().IsIconic(h):
+            return False
+        L, facts = shell._api(), _shell()
+        if facts._cloaked(L, h) or facts._is_own(L, h):
+            return False
+        app, elevated = facts._process_facts(L, _pid(h))
+        return app == "mspaint" and not elevated
+    except Exception:  # noqa: BLE001 - a window that cannot be looked at is not drawn in
+        log.debug("could not check a Paint window", exc_info=True)
+        return False
+
+
 def find_paint() -> PaintWindow | None:
-    """The classic Paint window the user is most likely looking at: the one in front, else the
-    frontmost visible one."""
+    """The classic Paint window the user is most likely looking at, among those Vayke can draw in
+    (``drivable``): the one in front, else the frontmost visible one."""
     u = _u()
     front = u.GetForegroundWindow()
     if front:
         w = classic(int(front))
-        if w is not None:
+        if w is not None and drivable(w.hwnd):
             return w
     for h in _windows():
         if u.IsWindowVisible(h) and _class(h) == "MSPaintApp":
             w = classic(h)
-            if w is not None:
+            if w is not None and drivable(w.hwnd):
                 return w
     return None
 
 
-def start_paint(program: str, timeout: float = 12.0) -> PaintWindow | None:
-    """Start classic Paint (maximised, with a new picture) and wait for its window."""
+def start_paint(program: str, timeout: float = 12.0, stop: threading.Event | None = None) -> PaintWindow | None:
+    """Start classic Paint (maximised, with a new picture) and wait for its window (None when it does
+    not come, or as soon as ``stop`` is set)."""
     u = _u()
     u.AllowSetForegroundWindow(0xFFFFFFFF)
     info = subprocess.STARTUPINFO()
@@ -701,6 +840,8 @@ def start_paint(program: str, timeout: float = 12.0) -> PaintWindow | None:
     proc = subprocess.Popen([program], startupinfo=info, close_fds=True)
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
+        if stop is not None and stop.is_set():
+            return None
         if proc.poll() is not None and proc.returncode not in (0, None):
             return None
         for h in _windows():
@@ -753,7 +894,13 @@ def capture(hwnd: int) -> Any:
 # --------------------------------------------------------------------------- the ribbon, through UI Automation
 
 class Ribbon:
-    """Paint's ribbon and dialogs, for one Paint window, on the calling (COM) thread."""
+    """Paint's ribbon and dialogs, for one Paint window, on the calling (COM) thread.
+
+    Once ``stop`` is set no new action starts (``Stopped``); one under way finishes first (within
+    ``wait`` seconds), so no drop-down or dialog is left open."""
+
+    stop: threading.Event | None = None
+    _homes: dict[int, tuple[int, int]] | None = None  # dialogs moved off the screen: where they were
 
     def __init__(self, win: PaintWindow, wait: float = 3.0):
         import comtypes
@@ -767,6 +914,10 @@ class Ribbon:
         self.root = self.auto.ElementFromHandle(win.hwnd)
         self._found: dict[tuple[str, int], Any] = {}
         self.area_mode = ""  # what the Select tool does now: "" (unknown), "rect", "free"
+
+    def _go_on(self) -> None:
+        if self.stop is not None and self.stop.is_set():
+            raise Stopped
 
     # -- finding and pressing
     def _all(self, root: Any, name: str) -> list[Any]:
@@ -798,6 +949,7 @@ class Ribbon:
 
     def choose(self, button: str, item: str, part: int = 0) -> None:
         """Open a ribbon drop-down and pick ``item`` in it."""
+        self._go_on()
         settle = time.monotonic() + 0.6
         while self._popups() and time.monotonic() < settle:  # the last drop-down is still closing
             time.sleep(0.01)
@@ -823,6 +975,7 @@ class Ribbon:
 
     # -- Controls
     def tool(self, name: str) -> None:
+        self._go_on()
         if name == "area":
             if self.area_mode != "free":
                 self.choose("Select", "Free-form selection", 2)
@@ -840,13 +993,17 @@ class Ribbon:
 
 
     def _dialog(self, control: int) -> int:
-        """Paint's dialog that has a control with this id, once it is open; moved off the screen."""
+        """Paint's dialog that has a control with this id, once it is open; moved off the screen (it is
+        put back by ``_put_back`` whenever it does not close as it should)."""
         u = _u()
         deadline = time.monotonic() + self.wait
         while time.monotonic() < deadline:
             for h in _windows():
                 if _class(h) == "#32770" and _pid(h) == self.win.pid and u.IsWindowVisible(h) and \
                         u.GetDlgItem(h, control):
+                    if self._homes is None:
+                        self._homes = {}
+                    self._homes[h] = _rect(h)[:2]
                     right = u.GetSystemMetrics(76) + u.GetSystemMetrics(78)  # virtual screen's right edge
                     u.SetWindowPos(h, None, right + 200, u.GetSystemMetrics(77) + 100, 0, 0,
                                    0x0001 | 0x0004 | 0x0010)  # NOSIZE, NOZORDER, NOACTIVATE
@@ -854,34 +1011,73 @@ class Ribbon:
             time.sleep(0.003)
         raise PaintError("a Paint dialog did not open")
 
-    def _closed(self, dlg: int) -> None:
-        """Wait until the dialog is gone, and Paint has gone back to its own work: a dialog hides before
-        Paint takes its answer, and mouse messages it handled in between would use the old colour."""
+    def _put_back(self, dlg: int) -> None:
+        """A dialog that is still open goes back where it was, so Paint never waits on one no one sees."""
+        home = (self._homes or {}).pop(dlg, None)
+        try:
+            u = _u()
+            if home is not None and u.IsWindow(dlg):
+                u.SetWindowPos(dlg, None, home[0], home[1], 0, 0, 0x0001 | 0x0004)  # NOSIZE, NOZORDER
+        except Exception:  # noqa: BLE001 - nothing more can be done for it
+            log.debug("could not put a Paint dialog back", exc_info=True)
+
+    def _gone(self, dlg: int, seconds: float) -> bool:
         u = _u()
-        deadline = time.monotonic() + self.wait
+        deadline = time.monotonic() + seconds
         while u.IsWindow(dlg) and time.monotonic() < deadline:
             time.sleep(0.003)
-        if u.IsWindow(dlg):
-            u.PostMessageW(dlg, WM_COMMAND, 2, 0)  # IDCANCEL
+        return not u.IsWindow(dlg)
+
+    def _closed(self, dlg: int) -> None:
+        """Wait until the dialog is gone, and Paint has gone back to its own work: a dialog hides before
+        Paint takes its answer, and mouse messages it handled in between would use the old colour. A
+        dialog that does not close is cancelled, and put back on the screen if even that fails."""
+        u = _u()
+        if not self._gone(dlg, self.wait):
+            self._cancel(dlg)
             raise PaintError("a Paint dialog did not close")
+        (self._homes or {}).pop(dlg, None)
         result = ctypes.c_size_t()
-        u.SendMessageTimeoutW(self.win.hwnd, 0, 0, 0, 0x0002, 2000, ctypes.byref(result))  # WM_NULL, ABORTIFHUNG
+        u.SendMessageTimeoutW(self.win.hwnd, 0, 0, 0, SMTO_ABORTIFHUNG, SEND_TIMEOUT_MS,
+                              ctypes.byref(result))  # WM_NULL
+
+    def _cancel(self, dlg: int) -> None:
+        """Close the dialog without taking what was typed in it; if it stays open, put it back."""
+        try:
+            _u().PostMessageW(dlg, WM_COMMAND, IDCANCEL, 0)
+            if self._gone(dlg, min(self.wait, 1.0)):
+                (self._homes or {}).pop(dlg, None)
+                return
+        except Exception:  # noqa: BLE001
+            log.debug("could not cancel a Paint dialog", exc_info=True)
+        self._put_back(dlg)
 
     def _set_text(self, dlg: int, control: int, value: str) -> None:
         buf = ctypes.create_unicode_buffer(value)
-        _u().SendMessageW(_u().GetDlgItem(dlg, control), WM_SETTEXT, 0, ctypes.addressof(buf))
+        send_message(_u().GetDlgItem(dlg, control), WM_SETTEXT, 0, ctypes.addressof(buf))
+
+    def _answer(self, dlg: int, fill: Callable[[], None]) -> None:
+        """Fill in the dialog and press OK; on any failure (or a stop) cancel it instead."""
+        try:
+            fill()
+        except BaseException:
+            self._cancel(dlg)
+            raise
+        _u().PostMessageW(dlg, WM_COMMAND, IDOK, 0)
+        self._closed(dlg)
 
     def colour(self, slot: int, rgb: RGB) -> None:
         """Make Color 1 or Color 2 exactly ``rgb``, through Edit colors (Red, Green, Blue, OK)."""
+        self._go_on()
         self.press(self.element("Color 1" if slot == 1 else "Color 2"))
         self.press(self.element("Edit colors"))
         dlg = self._dialog(706)
-        try:
+
+        def fill() -> None:
             for control, value in zip((706, 707, 708), rgb):
                 self._set_text(dlg, control, str(int(value)))
-        finally:
-            _u().PostMessageW(dlg, WM_COMMAND, IDOK, 0)
-        self._closed(dlg)
+
+        self._answer(dlg, fill)
 
     # -- the canvas
     def status_parts(self) -> list[str]:
@@ -910,15 +1106,17 @@ class Ribbon:
         return 1.0
 
     def zoom_out(self) -> bool:
+        self._go_on()
         for h in _windows(self.win.status):
             if _class(h) == "Button" and _u().GetDlgCtrlID(h) == 53252:  # "Zoom out"
-                _u().SendMessageW(h, BM_CLICK, 0, 0)
+                send_message(h, BM_CLICK, 0, 0)
                 return True
         return False
 
     def probe(self, at: tuple[int, int]) -> tuple[int, int] | None:
         """The picture pixel under canvas window point ``at``, as Paint's status bar shows it while the
         (rectangular) selection tool is pressed there without moving (which selects nothing)."""
+        self._go_on()
         if self.area_mode != "rect":
             self.choose("Select", "Rectangular selection", 2)
             self.area_mode = "rect"
@@ -940,19 +1138,20 @@ class Ribbon:
 
     def resize(self, width: int, height: int) -> None:
         """Resize the picture through Paint's Resize dialog (in pixels, not keeping its proportions)."""
+        self._go_on()
         u = _u()
         self.press(self.element("Resize"))
         dlg = self._dialog(1019)
-        try:
-            u.SendMessageW(u.GetDlgItem(dlg, 1102), BM_CLICK, 0, 0)  # By: Pixels
+
+        def fill() -> None:
+            send_message(u.GetDlgItem(dlg, 1102), BM_CLICK, 0, 0)  # By: Pixels
             keep = u.GetDlgItem(dlg, 1100)
-            if keep and u.SendMessageW(keep, BM_GETCHECK, 0, 0) == 1:
-                u.SendMessageW(keep, BM_CLICK, 0, 0)  # Maintain aspect ratio: off
+            if keep and send_message(keep, BM_GETCHECK, 0, 0) == 1:
+                send_message(keep, BM_CLICK, 0, 0)  # Maintain aspect ratio: off
             self._set_text(dlg, 1019, str(int(width)))
             self._set_text(dlg, 1020, str(int(height)))
-        finally:
-            u.PostMessageW(dlg, WM_COMMAND, IDOK, 0)
-        self._closed(dlg)
+
+        self._answer(dlg, fill)
 
 
 # --------------------------------------------------------------------------- the whole job
@@ -962,7 +1161,8 @@ class LiveReport:
     ok: bool = False
     reason: str = ""  # why the live route stopped or could not start (for the model)
     started: bool = False  # Vayke started Paint
-    stopped: bool = False  # cancelled part way
+    stopped: bool = False  # cancelled part way, or the user took over
+    took_over: bool = False  # stopped because the user used the mouse or keyboard
     resized: bool = False  # the canvas was resized to the picture
     canvas: tuple[int, int] = (0, 0)  # Paint's picture size
     area: tuple[int, int, int, int] = (0, 0, 0, 0)  # where the drawing went: x, y, width, height
@@ -1054,15 +1254,20 @@ def _paced(ops: list[Op], pace: Pace, zoom: float, budget_s: float) -> Pace:
     return Pace(pace.move_s * k, pace.step_px, pace.area_s, pace.area_step_px, pace.run_s * k)
 
 
-def _setup(ribbon: Ribbon, ops: list[Op]) -> str:
-    """Solid fill and no outline for the shape tools, the plain Brush; returns the tool left chosen."""
+def _setup(ribbon: Ribbon, ops: list[Op], check: Callable[[], None] = lambda: None) -> str:
+    """Solid fill and no outline for the shape tools, the plain Brush; returns the tool left chosen.
+    ``check`` runs before each step (it raises to stop)."""
     tool = ""
     if any(op.tool in ("rect", "oval") for op in ops):
+        check()
         ribbon.tool("rect")
+        check()
         ribbon.choose("Outline", "No outline")
+        check()
         ribbon.choose("Fill", "Solid color")
         tool = "rect"
     if any(op.tool == "brush" for op in ops):
+        check()
         ribbon.choose("Brushes", "Brush", 2)
         tool = "brush"
     return tool
@@ -1071,24 +1276,41 @@ def _setup(ribbon: Ribbon, ops: list[Op]) -> str:
 def run_live(picture: tuple[int, int], make_parts: Callable[[int, int], tuple[list[Part], RGB]], *,
              program: str, stop: threading.Event, pace: Pace | None = None, new_picture: bool | None = None,
              activate: Callable[[int], Any] | None = None, on_window: Callable[[int], Any] | None = None,
-             hwnd: int | None = None, budget_s: float = 45.0) -> LiveReport:
+             hwnd: int | None = None, budget_s: float = 45.0, watch: InputWatch | None = None) -> LiveReport:
     """Draw a picture in classic Paint: the Paint window in front (or a new one, started from
     ``program``); a new, blank picture is resized to the picture's proportions (unless ``new_picture``
     is False), a picture with something on it gets the drawing fitted inside it. ``make_parts(w, h)``
     gives the parts at that size and the picture's background colour. ``hwnd``: draw in that Paint
-    window only. ``budget_s``: roughly how long the strokes may take (they speed up to fit)."""
+    window only. ``budget_s``: roughly how long the strokes may take (they speed up to fit).
+
+    It stops (``report.stopped``) as soon as ``stop`` is set, at every step from finding Paint on, or
+    when the user uses the mouse or keyboard after Paint is brought to the front (``watch``, by default
+    an ``InputWatch``; ``report.took_over``). The mouse button is always let go of."""
     report = LiveReport()
     started = _com_start()
     painter: Painter | None = None
     ribbon: Ribbon | None = None
+    watch = watch if watch is not None else InputWatch()
+
+    def check() -> None:
+        if stop.is_set():
+            raise Stopped
+        if watch():
+            raise TookOver
+
     try:
         win = classic(hwnd) if hwnd else find_paint()
         if win is None and hwnd:
             raise PaintError("that window is not classic Paint")
+        if win is not None and hwnd and not drivable(win.hwnd, minimised_ok=True):
+            raise PaintError("that Paint window cannot be drawn in (it may be running as administrator, or "
+                             "on another desktop)")
+        check()
         if win is None:
             if not program:
                 raise PaintError("classic Paint (mspaint.exe) is not on this PC")
-            win = start_paint(program)
+            win = start_paint(program, stop=stop)
+            check()
             if win is None:
                 raise PaintError("classic Paint did not open (Windows 11's new Paint cannot be drawn in this way)")
             report.started = True
@@ -1100,10 +1322,14 @@ def run_live(picture: tuple[int, int], make_parts: Callable[[int, int], tuple[li
             u.ShowWindow(win.hwnd, 9)  # SW_RESTORE
         if activate is not None:
             activate(win.hwnd)
+        watch.arm()  # from here on, input is the user's (bringing Paint to the front may inject some)
+        check()
         ribbon = Ribbon(win)
+        ribbon.stop = stop
         deadline = time.monotonic() + (8.0 if report.started else 1.5)
         home = False
         while True:  # a new Paint builds its ribbon after its window shows
+            check()
             try:
                 ribbon.element("Pencil")
                 ribbon.element("Edit colors")
@@ -1122,9 +1348,12 @@ def run_live(picture: tuple[int, int], make_parts: Callable[[int, int], tuple[li
                     ribbon._found.clear()
                 time.sleep(0.2)
         size = ribbon.canvas_size()
+        check()
         geo = _geometry(ribbon, win, size)
+        check()
         blank = _blank(win, geo, size)
         if blank is None and new_picture:  # asked for a new picture: clear this one (Select all, Delete)
+            check()
             ribbon.choose("Select", "Select all", 2)
             ribbon.area_mode = ""
             post_message(win.canvas, WM_KEYDOWN, VK_DELETE, 0x01530001)
@@ -1137,6 +1366,7 @@ def run_live(picture: tuple[int, int], make_parts: Callable[[int, int], tuple[li
             want = _fit(picture, room)
             if abs(want[0] - size[0]) > 2 or abs(want[1] - size[1]) > 2:
                 for _ in range(4):  # Paint resizes by at most 500 % at a time
+                    check()
                     step = (min(want[0], size[0] * 4.9), min(want[1], size[1] * 4.9))
                     ribbon.resize(int(step[0]), int(step[1]))
                     time.sleep(0.1)
@@ -1144,6 +1374,7 @@ def run_live(picture: tuple[int, int], make_parts: Callable[[int, int], tuple[li
                     if size == want or step == want:
                         break
                 report.resized = True
+                check()
                 geo = _geometry(ribbon, win, size)
             area = (0, 0, size[0], size[1])
         else:  # something is on it: the drawing goes in the middle, as large as fits
@@ -1151,6 +1382,7 @@ def run_live(picture: tuple[int, int], make_parts: Callable[[int, int], tuple[li
             w, h = max(8, min(size[0], int(picture[0] * k))), max(8, min(size[1], int(picture[1] * k)))
             area = ((size[0] - w) // 2, (size[1] - h) // 2, w, h)
         report.canvas, report.area = size, area
+        check()
         parts, background = make_parts(area[2], area[3])
         ops = plan(parts, area)
         if blank is None or tuple(blank) != tuple(background):  # the picture's own background first
@@ -1160,22 +1392,24 @@ def run_live(picture: tuple[int, int], make_parts: Callable[[int, int], tuple[li
         merge_colours(ops)
         ops = schedule(ops)
         report.ops = len(ops)
-        if stop.is_set():
-            raise Stopped
+        check()
         pace = _paced(ops, pace or Pace(), geo.zoom, budget_s)
-        painter = Painter(win.canvas, ribbon, post_message, geo, pace, stop, bounds=size)
-        painter.state.tool = _setup(ribbon, ops)
+        painter = Painter(win.canvas, ribbon, post_message, geo, pace, stop, bounds=size, interrupted=watch)
+        painter.state.tool = _setup(ribbon, ops, check)
         begun = time.monotonic()
         try:
             painter.run(ops)
         finally:
             report.seconds = round(time.monotonic() - begun, 1)
-            if painter.state.tool in ("rect", "oval", "area"):
+            if painter.state.tool in ("rect", "oval", "area") and not stop.is_set() and not watch():
                 try:  # the last shape is still being edited (handles round it): another tool settles it
                     ribbon.tool("brush")
                 except Exception:  # noqa: BLE001
                     log.debug("could not settle the last shape", exc_info=True)
         report.ok = True
+    except TookOver:
+        report.stopped = report.took_over = True
+        report.reason = "the user took over the mouse or keyboard"
     except Stopped:
         report.stopped = True
         report.reason = "stopped"

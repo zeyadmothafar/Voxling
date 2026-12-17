@@ -898,3 +898,46 @@ def test_snapshot_timings(ui: UIAElements, app: FixtureApp, frame: Frame) -> Non
             stats.get("calls"), real.truncated, dict(roles), ui.last_error))
         assert max(runs) < 5000
         assert all(e.value is None for e in real.elements if e.secure)
+
+
+class _FakeFn:
+    """A ctypes function stand-in: takes restype/argtypes, answers with ``result``."""
+
+    def __init__(self, name, result=0):
+        self.name, self.result, self.calls = name, result, []
+
+    def __call__(self, *args):
+        self.calls.append(args)
+        return self.result
+
+
+class _User32Of32BitPython:
+    """user32 as 32-bit Python sees it: no GetWindowLongPtrW export, only GetWindowLongW."""
+
+    def __init__(self):
+        self.fns = {"GetWindowLongW": _FakeFn("GetWindowLongW", 0x00C00000)}
+
+    def __getattr__(self, name):
+        if name.startswith("__") or name == "GetWindowLongPtrW":
+            raise AttributeError(name)
+        return self.fns.setdefault(name, _FakeFn(name))
+
+
+def test_win32_helpers_work_without_the_ptr_export_on_32_bit_python(monkeypatch):
+    import ctypes as real_ctypes
+
+    from vayke.win import uia as uia_module
+
+    user32 = _User32Of32BitPython()
+
+    def windll(name, use_last_error=False):
+        if name == "user32":
+            return user32
+        if name == "kernel32":
+            return type("K", (), {"__getattr__": lambda self, n: _FakeFn(n)})()
+        raise OSError(name)  # dwmapi: not there
+
+    monkeypatch.setattr(real_ctypes, "WinDLL", windll)
+    w = uia_module._Win32()
+    assert w.has_caption(1234), "GetWindowLongW answers when GetWindowLongPtrW does not exist"
+    assert user32.fns["GetWindowLongW"].calls == [(1234, -16)]

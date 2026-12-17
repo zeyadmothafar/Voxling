@@ -200,7 +200,12 @@ CODE_RUNNERS = frozenset({
     "forfiles", "odbcconf", "wmic", "certutil", "bitsadmin", "schtasks", "at", "sc", "reg", "presentationhost",
     "dfsvc", "ieexec", "msxsl", "infdefaultinstall", "syncappvpublishingserver",
 })
-_RUNS_CODE = SHELLS_AND_SYSTEM_TOOLS | CODE_RUNNERS
+# The Linux shells WSL installs from the Store ("ubuntu2204.exe", "CanonicalGroupLimited.Ubuntu...!ubuntu").
+LINUX_SHELLS = frozenset({
+    "ubuntu", "debian", "kali", "kalilinux", "opensuse", "sles", "suse", "fedoraremix", "archlinux", "oraclelinux",
+    "almalinux", "pengwin", "wsl", "bash",
+})
+_RUNS_CODE = SHELLS_AND_SYSTEM_TOOLS | CODE_RUNNERS | LINUX_SHELLS
 # As a word in an app name, short program names are often plain words ("at", "sc"): only their
 # file names ("at.exe") count.
 _RUNS_CODE_WORDS = _RUNS_CODE - {"at", "sc", "reg", "hh", "bun", "lua"}
@@ -230,11 +235,28 @@ def is_system_tool_name(name: str) -> bool:
 
 
 def _program_stem(text: str) -> str:
-    """"C:\\Python311\\python.exe" -> "python"."""
+    """"C:\\Python311\\python.exe" -> "python"; a versioned one ("python3.12.exe", "ubuntu2204.exe",
+    the Store's aliases) -> its unversioned name when that runs code."""
     name = text.strip().strip("\"'").replace("/", "\\").rsplit("\\", 1)[-1].lower().rstrip(". ")
     for ext in (".exe", ".msc", ".cpl", ".com", ".lnk", ".bat", ".cmd"):
         name = name.removesuffix(ext)
-    return name
+    bare = re.sub(r"(?<=[a-z])[\d][\d._\-]*$", "", name)
+    return bare if bare != name and bare in _RUNS_CODE else name
+
+
+# Store app ids (AUMIDs) of shells and interpreters: "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App",
+# "PythonSoftwareFoundation.Python.3.12_qbz5n2kfra8p0!Python", "CanonicalGroupLimited.Ubuntu_...!ubuntu".
+_AUMID_WORDS = ("windowsterminal", "powershell", "python", "subsystemforlinux", "canonicalgrouplimited",
+                "debian", "kalilinux", "opensuse", "suse", "fedoraremix", "archlinux", "oraclelinux", "almalinux",
+                "pengwin", "nodejs")
+
+
+def _aumid_runs_code(value: str) -> bool:
+    low = value.lower()
+    if any(word in low for word in _AUMID_WORDS):
+        return True
+    app = low.rsplit("!", 1)[-1]  # the app inside the package: "!ubuntu2204", "!Python"
+    return bool(app) and _program_stem(app) in _RUNS_CODE
 
 
 def resolved_is_system_tool(kind: str, value: str) -> bool:
@@ -242,8 +264,8 @@ def resolved_is_system_tool(kind: str, value: str) -> bool:
     if kind in ("exe", "shortcut", "path"):
         stem = _program_stem(os.path.basename(value))
         return stem in _RUNS_CODE or is_system_tool_name(stem)
-    if kind == "aumid":  # Store apps: Windows Terminal, PowerShell 7, Python from the Store
-        return any(word in value.lower() for word in ("windowsterminal", "powershell", "python"))
+    if kind == "aumid":  # Store apps: Windows Terminal, PowerShell 7, Python, WSL and its Linux shells
+        return _aumid_runs_code(value)
     return False
 
 
@@ -751,7 +773,9 @@ class WindowsAppsBackend:
         info.fMask = 0x00000100 | 0x00000400  # SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI
         info.lpFile = target
         info.lpParameters = (extra + " " if extra else "") + subprocess.list2cmdline([file_path])
-        info.lpDirectory = os.path.dirname(file_path) or None
+        # The program's own folder, never the file's: a DLL planted beside a downloaded file would
+        # otherwise be loaded by the app that opens it.
+        info.lpDirectory = os.path.dirname(os.path.abspath(target)) or None
         info.nShow = 1  # SW_SHOWNORMAL
         with sh._Com():
             ok = L.shell32.ShellExecuteExW(ctypes.byref(info))

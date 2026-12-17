@@ -365,6 +365,64 @@ def test_pull_reports_failures_without_raising(http):
     assert len(seen) == before, "a bad name is never sent"
 
 
+class _Firehose:
+    """An async body that counts what was read: ``chunks`` of ``size`` bytes, ``pause`` seconds apart."""
+
+    def __init__(self, piece: bytes, size: int = 1 << 20, chunks: int = 64, pause: float = 0.0):
+        self.piece, self.size, self.chunks, self.pause, self.sent = piece, size, chunks, pause, 0
+
+    async def __aiter__(self):
+        block = (self.piece * (self.size // len(self.piece) + 1))[: self.size]
+        for _ in range(self.chunks):
+            if self.pause:
+                await asyncio.sleep(self.pause)
+            self.sent += len(block)
+            yield block
+
+
+def test_a_huge_model_list_is_not_read_whole(http):
+    body = _Firehose(b'{"models": [' + b'{"name": "x"},' * 100)
+    http(lambda r: httpx.Response(200, content=body))
+    found = run(om.detect_ollama(Settings()))
+    assert not found.reachable
+    assert body.sent <= om.MAX_LIST_BYTES + (1 << 20), "64 MB were offered; only the cap is read"
+
+
+def test_a_slow_trickle_of_a_model_list_gives_up(http, monkeypatch):
+    monkeypatch.setattr(om, "CHECK_DEADLINE_S", 0.3)
+    body = _Firehose(b" ", size=16, chunks=200, pause=0.05)  # 10 s of whitespace, each byte in time
+    http(lambda r: httpx.Response(200, content=body))
+    found = run(om.detect_ollama(Settings()))
+    assert not found.reachable and body.sent < 200 * 16
+
+
+def test_a_pull_line_without_an_end_is_not_read_whole(http):
+    body = _Firehose(b'{"status": "pulling ' + b"a" * 1000)
+    http(lambda r: httpx.Response(200, content=body))
+    result = run(om.pull_ollama("qwen3-vl:8b", Settings()))
+    assert result.error == om.PULL_FAILED and not result.done
+    assert body.sent <= om.MAX_LINE_BYTES + (1 << 20)
+
+
+def test_a_huge_pull_error_body_is_not_read_whole(http):
+    body = _Firehose(b"x")
+    http(lambda r: httpx.Response(500, content=body))
+    result = run(om.pull_ollama("qwen3-vl:8b", Settings()))
+    assert result.error == om.PULL_FAILED and body.sent <= om.MAX_LINE_BYTES + (1 << 20)
+
+
+def test_an_error_from_the_server_is_scrubbed(http):
+    from vayke.brain.providers.base import remember_secret
+
+    remember_secret(GROQ_KEY)
+    http(lambda r: httpx.Response(200, content=_lines(PULL_EVENTS[0], {"error": f"bad header {GROQ_KEY} rejected"})))
+    result = run(om.pull_ollama("qwen3-vl:8b", Settings()))
+    assert result.error and GROQ_KEY not in result.error and "rejected" in result.error
+    http(lambda r: httpx.Response(400, content=json.dumps({"error": f"no: {GROQ_KEY}"}).encode()))
+    result = run(om.pull_ollama("qwen3-vl:8b", Settings()))
+    assert result.error and GROQ_KEY not in result.error
+
+
 # --------------------------------------------------------------------------- the guide window
 
 
@@ -560,6 +618,96 @@ def test_guide_reads_right_to_left_in_arabic(app, ctx, keep, http, at_once, bala
     ltr.resize(200, 10)
     ltr.set_value(0.25)
     assert ltr.fill_rect().left() < 10
+
+
+def _start_held_download(app, guide, at_once):
+    at_once["hold"] = True
+    guide.cards["planner"].download.click()
+    event = guide.cancels["qwen3-vl:8b"]
+    assert not event.is_set()
+    return event
+
+
+def test_closing_the_guide_stops_its_downloads(app, ctx, keep, http, at_once, balanced_pc):
+    http(ollama_server(installed=()))
+    guide = make_guide(ctx, keep, "ollama")
+    event = _start_held_download(app, guide, at_once)
+    guide.close()
+    assert event.is_set(), "an 18 GB download must not go on after its window closed"
+
+
+def test_a_guide_deleted_without_closing_still_stops_its_downloads(app, ctx, http, at_once, balanced_pc):
+    import shiboken6
+
+    http(ollama_server(installed=()))
+    guide = G.OpenModelsGuide(ctx, "ollama")
+    event = _start_held_download(app, guide, at_once)
+    shiboken6.delete(guide)
+    pump(app)
+    assert event.is_set()
+    at_once["held"].pop()()  # the worker finishes after the window is gone: nothing breaks
+    pump(app)
+
+
+def test_the_guide_closes_and_stops_downloads_when_vayke_quits(app, ctx, keep, http, at_once, balanced_pc):
+    http(ollama_server(installed=()))
+    guide = make_guide(ctx, keep, "ollama")
+    guide.present()
+    event = _start_held_download(app, guide, at_once)
+    ctx.bridge.quitRequested.emit()
+    pump(app)
+    assert event.is_set() and not guide.isVisible()
+
+
+def test_the_guide_follows_a_new_language_and_keeps_its_downloads(app, ctx, keep, http, at_once, balanced_pc):
+    from vayke.ui import i18n
+
+    http(ollama_server(installed=()))
+    guide = make_guide(ctx, keep, "ollama")
+    guide.set_tier("strong")
+    at_once["hold"] = True
+    guide.cards["planner"].download.click()
+    english_use = guide.cards["planner"].use.text()
+    i18n.set_language("ar")
+    pump(app)
+    arabic_use = i18n.tr("Use this")
+    assert arabic_use != "Use this", "the Arabic catalogue translates this button"
+    planner = guide.cards["planner"]
+    assert planner.use.text() == arabic_use != english_use
+    assert guide.isRightToLeft() and guide.windowTitle() == i18n.tr("Open models")
+    assert guide.tier == "strong" and "qwen3.8:27b" in guide.cancels and is_shown(planner.progress_box)
+    planner.cancel.click()  # the new buttons work
+    assert guide.cancels["qwen3.8:27b"].is_set()
+
+
+def test_the_guide_follows_the_windows_theme(app, ctx, keep, http, at_once, balanced_pc):
+    http(ollama_server())
+    guide = make_guide(ctx, keep, "ollama")
+    applied = []
+    guide.apply_theme = lambda: applied.append(ctx.settings.theme)
+    hints = QGuiApplication.styleHints()
+    ctx.settings.theme = "system"
+    hints.colorSchemeChanged.emit(Qt.ColorScheme.Dark)
+    assert applied == ["system"]
+    ctx.settings.theme = "light"  # the user's own choice: Windows changing does not matter
+    hints.colorSchemeChanged.emit(Qt.ColorScheme.Dark)
+    assert applied == ["system"]
+
+
+def test_one_guide_stays_one_when_settings_is_built_again(app, ctx, keep, http, at_once, balanced_pc):
+    from vayke.ui.settings import SettingsWindow
+
+    http(ollama_server())
+    ctx.settings.provider = "ollama:qwen3-vl:8b"
+    first_settings = SettingsWindow(ctx)
+    keep(first_settings)
+    first_settings.open_models_guide()
+    guide = first_settings._guide
+    keep(guide)
+    again = SettingsWindow(ctx)  # the tray builds Settings again for a new language
+    keep(again)
+    again.open_models_guide("groq")
+    assert again._guide is guide and guide.route == "groq"
 
 
 # --------------------------------------------------------------------------- entry points

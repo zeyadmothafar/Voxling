@@ -239,6 +239,24 @@ def test_system_tool_names():
     assert not resolved_is_system_tool("exe", r"C:\Windows\System32\notepad.exe")
 
 
+def test_versioned_interpreters_and_linux_store_apps_run_code():
+    for value in (r"C:\Users\u\AppData\Local\Microsoft\WindowsApps\python3.12.exe", r"C:\Py\python3.exe",
+                  r"C:\Py\pythonw3.11.exe", r"C:\Users\u\AppData\Local\Microsoft\WindowsApps\ubuntu2204.exe",
+                  r"C:\Users\u\AppData\Local\Microsoft\WindowsApps\debian.exe", r"C:\Tools\node22.exe"):
+        assert resolved_is_system_tool("exe", value), value
+    for aumid in ("PythonSoftwareFoundation.Python.3.12_qbz5n2kfra8p0!Python",
+                  "CanonicalGroupLimited.Ubuntu_79rhkp1fndgsc!ubuntu",
+                  "CanonicalGroupLimited.Ubuntu22.04LTS_79rhkp1fndgsc!ubuntu2204",
+                  "TheDebianProject.DebianGNULinux_76v4gfsz19hv4!debian",
+                  "KaliLinux.54290C8133FEE_ey8k8hqnwqnmg!kali", "MicrosoftCorporationII.WindowsSubsystemForLinux_8wekyb3d8bbwe!wsl"):
+        assert resolved_is_system_tool("aumid", aumid), aumid
+    for name in ("python3.12", "python3", "ubuntu", "Ubuntu 22.04", "debian"):
+        assert is_system_tool_name(name), name
+    assert not resolved_is_system_tool("aumid", "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify")
+    assert not resolved_is_system_tool("exe", r"C:\Program Files\App\app3.exe")
+    assert not is_system_tool_name("spotify")
+
+
 def test_position_rect_halves_quarters_thirds():
     work = (0, 0, 2560, 1400)
     assert position_rect(work, "left") == (0, 0, 1280, 1400)
