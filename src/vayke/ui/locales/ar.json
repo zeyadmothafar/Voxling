@@ -1149,6 +1149,7 @@
   "This can remove slides after slide {count} from the open presentation.": "قد يؤدي هذا إلى حذف الشرائح التي تلي الشريحة {count} من العرض التقديمي المفتوح.",
   "This can save as {formats}, not .{suffix}.": "يمكن الحفظ بصيغة {formats}، وليس .{suffix}.",
   "This can save as {formats}.": "يمكن الحفظ بصيغة {formats}.",
+  "This clears the picture in the open Paint window. Anything not saved there is lost.": "سيؤدي هذا إلى مسح الصورة في نافذة الرسام المفتوحة. وسيضيع كل ما لم يُحفظ فيها.",
   "This command deletes a folder and everything in it.": "هذا الأمر يحذف مجلدًا وكل ما فيه.",
   "This command is long ({count} characters), so only its start is shown.": "هذا الأمر طويل ({count} حرفًا)، لذلك يظهر أوله فقط.",
   "This command is longer than {limit} characters, so Vayke will not run it.": "هذا الأمر أطول من {limit} حرف، لذا لن يشغّله Vayke.",

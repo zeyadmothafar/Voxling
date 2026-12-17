@@ -667,7 +667,9 @@ class Controller(QObject):
                 self.live.stop_actions()
             except Exception:
                 log.exception("stopping live actions failed")
-            asyncio.ensure_future(self._stop_live())  # "stop everything" includes listening
+            # "stop everything" includes listening. The conversation is let go of now, not when the
+            # task first runs, so a new one started meanwhile is never the one ended.
+            asyncio.ensure_future(self._end_live(*self._detach_live()))
         if self.brain is not None:
             self.brain.stop()
         for fut in list(self._confirms.values()):
@@ -913,6 +915,9 @@ class Controller(QObject):
                     detector=detector,
                 )
             )
+            ending = self._ending
+            if ending is not None:
+                ending.active = False  # an older conversation still ending must not touch this one's orb
             self.live = session
             self._live_events = events
             start = asyncio.ensure_future(session.start())
@@ -987,15 +992,25 @@ class Controller(QObject):
         self.loop.call_later(4.0, lambda: None if self.live_running() else self.bridge.liveState.emit("off", ""))
 
     async def _stop_live(self) -> None:
+        await self._end_live(*self._detach_live())
+
+    def _detach_live(self) -> tuple[Any, _SessionEvents | None]:
+        """Let go of the conversation (cancelling one still connecting): (session, its events)."""
         start = self._live_start
         if start is not None and not start.done():
             start.cancel()  # ending a conversation that is still connecting
         live, self.live = self.live, None
         events, self._live_events = self._live_events, None
         self.bridge.liveMuted.emit(False)  # the next conversation starts listening
+        return live, events
+
+    async def _end_live(self, live: Any, events: _SessionEvents | None) -> None:
+        """End a conversation already let go of; the orb goes to rest unless a newer one owns it."""
         if live is None:
             return
         mine = self._live_gen
+        if events is not None and self.live is not None:
+            events.active = False  # a newer conversation is already up: this one's reports are dropped
         self._ending = events  # muted too if this end is left behind as stuck
         try:
             await within(live.stop("ended"), LIVE_STOP_S)
@@ -1009,11 +1024,13 @@ class Controller(QObject):
         finally:
             if self._ending is events:
                 self._ending = None
-        if mine != self._live_gen:
-            return  # this end was left behind as stuck meanwhile: a newer press owns the orb
+        self.bridge.historyChanged.emit()
+        if mine != self._live_gen or self.live is not None:
+            # This end was left behind as stuck meanwhile, or the user started a new conversation
+            # while this one was still ending: the newer one owns the orb.
+            return
         self.bridge.liveState.emit("off", "")
         self.bridge.pointerRelease.emit()
-        self.bridge.historyChanged.emit()
 
     async def _stop_live_locked(self) -> None:
         """End the conversation, after a start or end that is in progress (not for Esc twice, which

@@ -837,3 +837,44 @@ def test_stream_status_says_what_is_missing():
     assert st.stream_status(FakeSD(accept_out=lambda r, c: False)) == (False, st.SPEAKER_BLOCKED)
     ok, _ = st.stream_status(FakeSD(accept_out=lambda r, c: r == 48000))  # converts at play time
     assert ok
+
+
+def _rescan_while(sd, during):
+    """Run a device re-scan on another thread; ``during`` runs while the speakers are paused for it."""
+    from vayke.voice import stream as voice_stream
+
+    paused, go_on = threading.Event(), threading.Event()
+
+    def refresh():
+        paused.set()
+        assert go_on.wait(5)
+        return True
+
+    worker = threading.Thread(target=voice_stream._refresh_pausing_speakers, args=(refresh,), daemon=True)
+    worker.start()
+    assert paused.wait(5)
+    during()
+    go_on.set()
+    worker.join(5)
+    assert not worker.is_alive()
+
+
+def test_a_speaker_paused_for_a_device_rescan_opens_again():
+    sd = FakeSD()
+    sp, first = make_speaker(sd)
+    _rescan_while(sd, lambda: None)
+    outs = [s for s in sd.streams if s.kind == "out"]
+    assert first.closed and len(outs) == 2 and outs[-1].active and sp._stream is outs[-1]
+    sp.stop()
+
+
+def test_a_speaker_stopped_during_a_device_rescan_stays_stopped():
+    sd = FakeSD()
+    sp, first = make_speaker(sd)
+    _rescan_while(sd, sp.stop)  # the conversation ended while the devices were re-scanned
+    outs = [s for s in sd.streams if s.kind == "out"]
+    assert len(outs) == 1 and first.closed, "stop wins: the re-scan never opens the device again"
+    assert sp._stream is None
+    sp.start()  # it can still be started on purpose
+    assert len([s for s in sd.streams if s.kind == "out"]) == 2
+    sp.stop()

@@ -49,8 +49,23 @@ DEFAULT_SIZE = (1600, 1000)
 _SUPERSAMPLE = 3
 _MAX_WORK_PIXELS = 40_000_000  # of the enlarged canvas the shapes are drawn on
 
+# Bounds on what one shape may ask for (on the 0-1000 grid), so that no shape can make the work explode
+# (a radius of 50000, a sky of about 144 GB, a font a million units tall).
+_REACH = 250.0  # an object's box may reach this far past the canvas's edges
+_MAX_RADIUS = 1500.0  # from anywhere on the canvas, past its far corner
+_MAX_WIDTH = 250.0  # outline and line widths
+_MAX_TEXT = 1000.0  # text size: the canvas's height
+_MAX_STRETCH = 16.0  # a stretchy object (road, grass...) is drawn at most this many times longer than tall
+_MAX_ARC_POINTS = 720
+MAX_PARTS_PER_SHAPE = 400  # Paint parts one shape may become (a taxi is about 100)
+MAX_PARTS = 3000  # Paint parts in the whole picture (a busy street is about 300)
+
 # Reused, already translated: shown when no shape could be drawn.
 _NOTHING_DRAWN = N_("Vayke could not do that as it was asked.")
+# Reused, already translated: the live drawing stopped because the user took over.
+_STOPPED = N_("Stopped.")
+# Asked before new_canvas clears the picture in a Paint window that is open (Select all, Delete).
+_CLEARS_PAINT = N_("This clears the picture in the open Paint window. Anything not saved there is lost.")
 
 TYPES = ("rect", "rounded_rect", "ellipse", "circle", "polygon", "line", "polyline", "arc", "text", "star")
 _TYPE_ALIASES = {
@@ -875,6 +890,15 @@ def _draw_text(d: ImageDraw.ImageDraw, c: _Canvas, shape: dict[str, Any], index:
 
     f = font(size, bold, rtl)
     l, t, r, btm = measure(f)
+    # far too big for its box, or for twice the canvas: straight down to about the size that fits
+    room = c.box(box) if box is not None else [0, 0, 2 * c.w * c.ss, 2 * c.h * c.ss]
+    for _ in range(6):
+        k = min((room[2] - room[0]) / max(1.0, r - l), (room[3] - room[1]) / max(1.0, btm - t))
+        if k >= 1 or size <= 6:
+            break
+        size = max(6, int(size * k))
+        f = font(size, bold, rtl)
+        l, t, r, btm = measure(f)
     if box is not None:
         b = c.box(box)
         while size > 6 and (r - l > (b[2] - b[0]) * 0.98 or btm - t > (b[3] - b[1]) * 1.05):
@@ -2118,13 +2142,16 @@ def _draw_object(img: Image.Image, d: ImageDraw.ImageDraw, c: _Canvas, shape: di
             box = list(kind.box)
         else:
             raise _Skip("needs box [x1,y1,x2,y2]")
+    box = [min(max(v, -_REACH), 1000 + _REACH) for v in box]  # what is past that is never seen
     b = c.box(box)
     bw, bh = b[2] - b[0], b[3] - b[1]
     if bw < 2 or bh < 2:
         raise _Skip("its box is too small")
     if kind.stretch:
         left, top, width, height = b[0], b[1], bw, bh
-        w, h = (100 * bw / bh, 100.0) if bw >= bh else (100.0, 100 * bh / bw)
+        # a thin strip is drawn stretched, not as thousands of tiny pieces
+        ratio = min(max(bw / bh, 1 / _MAX_STRETCH), _MAX_STRETCH)
+        w, h = (100 * ratio, 100.0) if ratio >= 1 else (100.0, 100 / ratio)
     else:
         natural = kind.w / kind.h
         aspect = min(max(bw / bh, natural * kind.lo), natural * kind.hi)
@@ -2177,6 +2204,17 @@ def canvas_size(args: dict[str, Any]) -> tuple[int, int]:
     return w, h
 
 
+def _bound(shape: Any) -> None:
+    """Radii, widths and text sizes no larger than anything the canvas can show, in place."""
+    if not isinstance(shape, dict):
+        return
+    for key, top in (("radius", _MAX_RADIUS), ("rx", _MAX_RADIUS), ("ry", _MAX_RADIUS), ("width", _MAX_WIDTH),
+                     ("size", _MAX_TEXT)):
+        n = _number(shape.get(key))
+        if n is not None and abs(n) > top:
+            shape[key] = math.copysign(top, n)
+
+
 def _scene(args: dict[str, Any], width: int, height: int
            ) -> tuple[tuple[int, int, int], list[Any], list[int], list[str]]:
     """(background, tidied shapes, the order they are drawn in, warnings) for a canvas of this size."""
@@ -2191,6 +2229,8 @@ def _scene(args: dict[str, Any], width: int, height: int
     how = to_grid(shapes, width, height)
     if how:
         warnings.append(f"coordinates looked like {how}; mapped them onto the 0-1000 grid")
+    for shape in shapes:
+        _bound(shape)
 
     def z(shape: Any) -> float:
         if not isinstance(shape, dict):
@@ -2269,6 +2309,8 @@ class _Recorder:
         self.parts: list[Any] = []
         self.group = 0
         self._caps: list[tuple[float, float, float]] = []  # round ends of the last line: (x, y, width)
+        self._in_group = 0  # parts of the shape being drawn
+        self.simplified: set[int] = set()  # shapes with parts left out (too many for Paint)
 
     # -- helpers
     @staticmethod
@@ -2305,6 +2347,10 @@ class _Recorder:
     def _add(self, **kw: Any) -> None:
         if kw.get("fill") is None and kw.get("line") is None and not kw.get("runs"):
             return
+        if self._in_group >= MAX_PARTS_PER_SHAPE or len(self.parts) >= MAX_PARTS:
+            self.simplified.add(self.group)
+            return
+        self._in_group += 1
         self.parts.append(self.Part(group=self.group, **kw))
 
     # -- the ImageDraw calls the drawing code makes
@@ -2408,7 +2454,7 @@ def _arc_pts(b: tuple[float, float, float, float], start: float, end: float) -> 
         end += 360
     end = min(end, start + 360)
     cx, cy, rx, ry = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2, (b[2] - b[0]) / 2, (b[3] - b[1]) / 2
-    n = max(4, int((end - start) / 360 * max(16, math.pi * (rx + ry) / 3)))
+    n = max(4, min(_MAX_ARC_POINTS, int((end - start) / 360 * max(16, math.pi * (rx + ry) / 3))))
     out = []
     for i in range(n + 1):
         a = math.radians(start + (end - start) * i / n)
@@ -2492,8 +2538,11 @@ def trace(args: dict[str, Any], size: tuple[int, int] | None = None) -> Trace:
     def start(i: int) -> None:
         rec.group = i
         rec._caps = []
+        rec._in_group = 0
 
     drawn, skipped = _draw_all(rec, _Canvas(width, height, 1), _TraceImage(rec), shapes, order, warnings, start)
+    if rec.simplified:
+        warnings.append(f"shapes {sorted(rec.simplified)[:12]} were simplified for Paint (too many pieces)")
     return Trace(width, height, background, rec.parts, drawn, skipped, warnings, sim)
 
 
@@ -2640,6 +2689,22 @@ def _png(img: Image.Image) -> str:
     return base64.b64encode(out.getvalue()).decode("ascii")
 
 
+def _clears_paint(args: dict[str, Any]) -> bool:
+    """Would the live route clear a picture already in Paint (``new_canvas``: Select all, Delete)?"""
+    return args.get("open_in", "paint_live") == "paint_live" and args.get("new_canvas") is True
+
+
+def _paint_open() -> bool:
+    """Is there a classic Paint window the live route would draw in? True when it cannot tell (with no
+    Paint open, Vayke starts a new one, which has nothing on it to lose)."""
+    try:
+        from vayke.win import paint
+
+        return paint.find_paint() is not None
+    except Exception:  # noqa: BLE001 - not Windows, or the windows could not be listed: ask
+        return True
+
+
 async def _prepare(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any] | SkillResult:
     try:
         plan = await asyncio.to_thread(plan_destination, args, ctx)
@@ -2647,7 +2712,10 @@ async def _prepare(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any] | 
         return _fail(exc.message)
     except OSError:
         return _fail(_SAVE_ERROR)
-    return {**args, "_destination": plan}
+    out = {**args, "_destination": plan}
+    if _clears_paint(args):
+        out["_paint_open"] = await asyncio.to_thread(_paint_open)
+    return out
 
 
 def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
@@ -2657,6 +2725,9 @@ def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
         return Risk("deny", exc.message, "files")
     except OSError:
         return Risk("deny", _SAVE_ERROR, "files")
+    if _clears_paint(args) and args.get("_paint_open", True):
+        # Kind "delete", not "files": unsaved work is lost, so "Ask before risky actions" off never skips it.
+        return Risk("confirm", _CLEARS_PAINT, "delete")
     return SAFE
 
 
@@ -2714,6 +2785,11 @@ def _contents(args: dict[str, Any], drawn: int) -> str:
 
 def _live_summary(live: Any, drawn: int, path: Path, opened: bool, args: dict[str, Any] | None = None) -> str:
     shapes = _contents(args or {}, drawn)
+    if live.stopped:
+        why = " because the user took over the mouse or keyboard" if getattr(live, "took_over", False) else ""
+        return (f"Stopped drawing in Paint part way{why}, after {live.done} of {live.ops} steps; it is not "
+                f'finished. The whole picture ({shapes}) is saved as "{path}". Tell the user it was stopped; '
+                "do not draw it again or go on unless they ask.")
     if live.ok:
         where = "in a new Paint window" if live.started else "in the Paint window"
         if live.resized:
@@ -2762,7 +2838,7 @@ async def draw_picture(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     live: Any = None
     if choice == "paint_live":
         live = await _draw_live(args, (img.width, img.height))
-        if not live.ok:  # not classic Paint, or it went wrong: the finished picture instead
+        if not live.ok and not live.stopped:  # not classic Paint, or it went wrong: the finished picture instead
             opened = await asyncio.to_thread(_launch_paint, path)
     elif choice == "paint":
         opened = await asyncio.to_thread(_launch_paint, path)
@@ -2788,6 +2864,8 @@ async def draw_picture(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         summary += ", but Paint could not be opened: tell the user where the file is."
     if skipped:
         summary += f" {len(skipped)} shape{'s were' if len(skipped) != 1 else ' was'} skipped (see data.skipped)."
+    if live is not None and live.stopped:  # stopped part way (the user took over): not done
+        return SkillResult(False, summary, data, _STOPPED)
     return SkillResult(True, summary, data)
 
 

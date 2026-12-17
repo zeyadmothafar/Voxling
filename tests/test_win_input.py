@@ -500,3 +500,35 @@ def test_release_all_during_a_paste_releases_ctrl(rec, clip, monkeypatch):
     ctrl = _VK["ctrl"]
     assert _keys(rec)[0] == (ctrl, False) and (ctrl, True) in _keys(rec)
     _wait(lambda: clip.content == ("text", "the user's text"))
+
+
+def test_password_box_check_works_without_the_ptr_export_on_32_bit_python(monkeypatch):
+    """32-bit Python's user32 has no GetWindowLongPtrW: GetWindowLongW stands in."""
+    import ctypes as real_ctypes
+
+    from vayke.win import input as input_module
+
+    class Fn:
+        def __init__(self, body):
+            self.body = body
+
+        def __call__(self, *args):
+            return self.body(*args)
+
+    def thread_info(_thread, info_ref):
+        info_ref._obj.hwndFocus = 0x1234
+        return 1
+
+    def class_name(_hwnd, buf, _n):
+        buf.value = "Edit"
+        return 4
+
+    class User32:
+        GetGUIThreadInfo = Fn(thread_info)
+        GetClassNameW = Fn(class_name)
+        GetWindowLongW = Fn(lambda hwnd, index: 0x0020 if (hwnd, index) == (0x1234, -16) else 0)
+
+    monkeypatch.setattr(input_module, "_focus_api", None)
+    monkeypatch.setattr(input_module.sys, "platform", "win32")
+    monkeypatch.setattr(real_ctypes, "WinDLL", lambda name, use_last_error=False: User32())
+    assert input_module._focused_password_box() is True

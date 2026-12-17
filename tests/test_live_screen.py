@@ -436,17 +436,19 @@ def test_a_table_read_while_something_acted_is_not_kept():
         tools = h.session.tools
         tools.forget_table()
         gate = asyncio.Event()
+        reading = asyncio.Event()  # the table read has begun (no sleep: under load 20 ms may not be enough)
         original = els.snapshot
         loop = asyncio.get_running_loop()
 
         def slow(frame, hwnd=None, *, limit=160):
+            loop.call_soon_threadsafe(reading.set)
             asyncio.run_coroutine_threadsafe(gate.wait(), loop).result(2.0)
             return original(frame, hwnd, limit=limit)
 
         els.snapshot = slow
         h.shell.window = EXCEL
         watch = asyncio.ensure_future(tools.watch_screen(False))
-        await asyncio.sleep(0.02)
+        await asyncio.wait_for(reading.wait(), 5.0)
         tools.forget_table()  # a line acted meanwhile
         gate.set()
         await watch

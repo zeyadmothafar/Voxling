@@ -342,6 +342,30 @@ def test_parse_answer(reply, marks, expected):
     assert parse_answer(reply, marks) == expected
 
 
+@pytest.mark.parametrize("reply, marks", [
+    ("The 2nd button among 40 marks", 40),
+    ("The 2nd button among 40 marks", 0),
+    ("I think it is the 3rd icon from the left, about 200 px wide.", 9),
+    ("It might be near 512 300 but I am not sure", 0),
+    ("There are 12 items; item 4 looks like a 10 by 20 box", 0),
+    ("Step 1: look at the toolbar. Step 2: the save icon is at 30 40", 0),
+])
+def test_prose_with_incidental_numbers_is_not_an_answer(reply, marks):
+    assert parse_answer(reply, marks) is None
+
+
+@pytest.mark.parametrize("reply, marks, expected", [
+    ("box: [10, 20, 30, 40]", 0, ("box", 10.0, 20.0, 30.0, 40.0)),
+    ("Answer: box 10 20 30 40", 0, ("box", 10.0, 20.0, 30.0, 40.0)),
+    ("**box 10 20 30 40**", 0, ("box", 10.0, 20.0, 30.0, 40.0)),
+    ("x=512, y=300", 0, ("point", 512.0, 300.0)),
+    ("point 512 300", 0, ("point", 512.0, 300.0)),
+    ("Mark 7: the Save button", 9, ("mark", 7)),
+])
+def test_real_answer_formats_still_parse(reply, marks, expected):
+    assert parse_answer(reply, marks) == expected
+
+
 # --------------------------------------------------------------------------- marks
 
 

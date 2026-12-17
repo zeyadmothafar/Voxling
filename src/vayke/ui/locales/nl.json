@@ -1133,6 +1133,7 @@
   "This can remove slides after slide {count} from the open presentation.": "Hiermee kunnen de dia’s na dia {count} uit de geopende presentatie worden verwijderd.",
   "This can save as {formats}, not .{suffix}.": "Dit kan opslaan als {formats}, niet als .{suffix}.",
   "This can save as {formats}.": "Dit kan opslaan als {formats}.",
+  "This clears the picture in the open Paint window. Anything not saved there is lost.": "Hiermee wordt de afbeelding in het geopende Paint-venster gewist. Alles wat daar niet is opgeslagen, gaat verloren.",
   "This command deletes a folder and everything in it.": "Dit commando verwijdert een map en alles erin.",
   "This command is long ({count} characters), so only its start is shown.": "Deze opdracht is lang ({count} tekens), dus alleen het begin wordt getoond.",
   "This command is longer than {limit} characters, so Vayke will not run it.": "Deze opdracht is langer dan {limit} tekens, dus Vayke voert hem niet uit.",

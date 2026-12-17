@@ -190,8 +190,34 @@ def recent_index(limit: int = INDEX_SIZE, *, cloud: bool = False) -> list[str]:
     return out
 
 
+# Words that turn a sentence around, in the languages Vayke speaks. They count whatever their length
+# ("no", "ne", "لا"): a note must say "not" exactly where the user did.
+NEGATIONS = frozenset({
+    # English
+    "no", "not", "never", "none", "nothing", "nobody", "neither", "nor", "without", "cannot", "dont", "doesnt",
+    "didnt", "isnt", "arent", "wasnt", "werent", "wont", "wouldnt", "shouldnt", "cant", "couldnt", "hasnt",
+    "havent", "hadnt", "mustnt", "neednt", "hate", "hates",
+    "dislike", "dislikes", "stop", "avoid",
+    # Spanish, French, Dutch
+    "nunca", "jamás", "jamas", "ni", "nada", "ninguno", "ninguna", "ne", "pas", "jamais", "non", "aucun",
+    "aucune", "rien", "niet", "geen", "nooit", "nee",
+    # Arabic (standard and spoken)
+    "لا", "لم", "لن", "ليس", "ليست", "لست", "ما", "مش", "مو", "ماني", "بلاش", "أبدا", "ابدا", "أبداً", "ابداً", "بدون",
+})
+
+
+def _tokens(value: str) -> list[str]:
+    """Words, with "don't" read as "dont" (so the negation is one word, not "don" and "t")."""
+    return [w.replace("'", "").replace("’", "") for w in re.findall(r"\w+(?:['’]\w+)*", value.casefold())]
+
+
 def _words(value: str) -> set[str]:
-    return {w for w in re.findall(r"\w+", value.casefold()) if len(w) >= 3}
+    return {w for w in _tokens(value) if len(w) >= 3 or w in NEGATIONS}
+
+
+def _negated(value: str) -> frozenset[str]:
+    """The negation words in ``value``."""
+    return frozenset(w for w in _tokens(value) if w in NEGATIONS)
 
 
 def remember_from_user(note: str, user_lines: list[str]) -> tuple[bool, str]:
@@ -207,7 +233,11 @@ def remember_from_user(note: str, user_lines: list[str]) -> tuple[bool, str]:
     words = _words(note) - {"user", "prefers", "prefer", "likes", "wants", "always", "the", "and", "for", "with"}
     # Most of the note must come from ONE of the user's last few lines: pieces gathered from many
     # lines (some of them reading screen text aloud) can't add up to a preference.
-    best = max((len(words & _words(line)) for line in user_lines[-4:]), default=0)
+    # And it must say it the same way round: "likes X" from "I do not like X" (or "never wants X"
+    # from "I always want X") is not what the user said.
+    negated = bool(_negated(note))
+    best = max((len(words & _words(line)) for line in user_lines[-4:] if bool(_negated(line)) == negated),
+               default=0)
     if not words or best * 10 < len(words) * 6:
         return False, "Not saved: save only what the user said about themselves, in their own words."
     if not _safe(note):
@@ -280,8 +310,9 @@ def model_context(settings, spec: str, query: str = "", *, index: bool = False) 
 class LiveHistory:
     """Buffer a bounded text transcript. Clear history invalidates buffered lines too."""
 
-    def __init__(self, settings) -> None:
+    def __init__(self, settings, engine: str = "live") -> None:
         self.settings = settings
+        self.engine = engine or "live"  # the conversation's engine ("openai-realtime:…", "gemini-live:…")
         self.lines: deque[tuple[str, str, float]] = deque(maxlen=200)
         self.generation = history.history_generation
         self.started = time.time()
@@ -306,7 +337,7 @@ class LiveHistory:
                 self.lines.clear()
                 return
             summary = next((s for k, s, _ in reversed(self.lines) if k == "say"), "")
-            log = history.RunLog(title[:200], self.settings.mode, "gemini-live", started=self.started)
+            log = history.RunLog(title[:200], self.settings.mode, self.engine, started=self.started)
             for kind, line, stamp in self.lines:
                 log.event(kind, text=line, t=stamp)
             log.close("done", summary[:350])

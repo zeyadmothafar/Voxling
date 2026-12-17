@@ -340,12 +340,14 @@ def fake_paint(monkeypatch):
 
     monkeypatch.setattr(paint, "Ribbon", ribbon)
     monkeypatch.setattr(paint, "find_paint", lambda: state["found"])
-    monkeypatch.setattr(paint, "start_paint", lambda program: state["started"])
+    monkeypatch.setattr(paint, "start_paint", lambda program, **kw: state["started"])
     monkeypatch.setattr(paint, "classic", lambda h: win if h == 0x100 else None)
     monkeypatch.setattr(paint, "post_message", state["poster"])
     monkeypatch.setattr(paint, "_blank", lambda w, geo, size: state["blank"])
     monkeypatch.setattr(paint, "_rect", lambda h, client=False: (0, 0, 1500, 800))
     monkeypatch.setattr(paint, "_u", lambda: type("U", (), {"IsIconic": staticmethod(lambda h: False)})())
+    monkeypatch.setattr(paint, "_last_input", lambda: 0)  # the user never touches the real mouse here
+    monkeypatch.setattr(paint, "_cursor", lambda: (0, 0))
     return state
 
 
@@ -405,3 +407,268 @@ def test_a_stop_before_drawing_draws_nothing(fake_paint):
     report = paint.run_live((100, 100), car_parts, program="", stop=stop)
     assert report.stopped and not report.ok and report.done == 0
     assert fake_paint["poster"].sent == []
+
+
+# --------------------------------------------------------------------------- audit H3: the right Paint window
+
+import time  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+
+
+class FakeShell:
+    """vayke.win.shell's window facts, per window (the pid of each fake window is its hwnd)."""
+
+    def __init__(self, facts):
+        self.facts = facts
+
+    def _cloaked(self, L, h):
+        return self.facts[h].get("cloaked", False)
+
+    def _is_own(self, L, h):
+        return self.facts[h].get("own", False)
+
+    def _process_facts(self, L, pid):
+        return self.facts[pid].get("app", "mspaint"), self.facts[pid].get("elevated", False)
+
+
+@pytest.fixture
+def paint_windows(monkeypatch):
+    """Six classic Paint windows, front to back; only the last one can be drawn in."""
+    from vayke.win import shell
+
+    facts = {1: {"elevated": True}, 2: {"own": True}, 3: {"app": "notpaint"}, 4: {"minimised": True},
+             5: {"cloaked": True}, 6: {}}
+    user32 = SimpleNamespace(GetForegroundWindow=lambda: 1, IsWindowVisible=lambda h: True,
+                             IsIconic=lambda h: facts[h].get("minimised", False))
+    monkeypatch.setattr(paint, "_u", lambda: user32)
+    monkeypatch.setattr(paint, "_windows", lambda parent=None: list(facts))
+    monkeypatch.setattr(paint, "_class", lambda h: "MSPaintApp")
+    monkeypatch.setattr(paint, "_pid", lambda h: h)
+    monkeypatch.setattr(paint, "classic", lambda h: paint.PaintWindow(h, h, h + 100, 0) if h in facts else None)
+    monkeypatch.setattr(paint, "_shell", lambda: FakeShell(facts))
+    monkeypatch.setattr(shell, "_api", lambda: object())
+    return facts
+
+
+def test_find_paint_skips_windows_it_cannot_draw_in(paint_windows):
+    """Elevated (UIPI drops its input), Vayke's own, not mspaint.exe, minimised, on another desktop."""
+    win = paint.find_paint()
+    assert win is not None and win.hwnd == 6
+    assert [h for h in paint_windows if paint.drivable(h)] == [6]
+    assert paint.drivable(4, minimised_ok=True)  # a window asked for by name may be restored
+
+
+def test_a_named_paint_window_that_cannot_be_driven_is_refused(paint_windows, monkeypatch):
+    monkeypatch.setattr(paint, "_com_start", lambda: False)
+    report = paint.run_live((100, 100), car_parts, program="", stop=threading.Event(), hwnd=1)
+    assert not report.ok and "administrator" in report.reason
+
+
+# --------------------------------------------------------------------------- audit H3: the user takes over
+
+def test_the_users_own_input_is_noticed_but_a_nudge_of_the_mouse_is_not():
+    tick, pos = [100], [(50, 50)]
+    watch = paint.InputWatch(tolerance_px=6, last_input=lambda: tick[0], cursor=lambda: pos[0])
+    watch.arm()
+    assert not watch()
+    tick[0], pos[0] = 101, (52, 51)  # the mouse nudged
+    assert not watch()
+    tick[0] = 102  # input, the pointer where it was: a key, a click or the wheel
+    assert watch()
+    watch.arm()
+    tick[0], pos[0] = 103, (90, 51)  # the mouse moved away
+    assert watch()
+
+
+def test_the_user_taking_over_stops_the_stroke_and_lets_go_of_the_button():
+    checks = [0]
+
+    def took_over():
+        checks[0] += 1
+        return checks[0] > 5
+
+    p, controls, poster = painter(interrupted=took_over)
+    with pytest.raises(paint.TookOver):
+        p.run([Op("brush", RED, [(0, 0), (500, 0)], size=3), Op("brush", BLUE, [(0, 9), (9, 9)], size=3)])
+    assert poster.sent[-1][0] == WM_LBUTTONUP and p._held is None and p.done == 0
+
+
+def test_run_live_stops_and_says_so_when_the_user_takes_over(fake_paint, monkeypatch):
+    tick = [0]
+    monkeypatch.setattr(paint, "_last_input", lambda: tick[0])
+    monkeypatch.setattr(paint, "_cursor", lambda: (10, 10))
+
+    def activate(hwnd):  # bringing Paint to the front injects input of Vayke's own: not the user
+        tick[0] += 1
+
+    report = paint.run_live((400, 300), car_parts, program="", stop=threading.Event(), pace=Pace(0, 10, 0),
+                            activate=activate)
+    assert report.ok, report
+    poster = fake_paint["poster"]
+    poster.sent.clear()
+    real = poster.__call__
+
+    def post_then_key(hwnd, msg, wparam, lp):  # the user presses a key part way
+        if len(poster.sent) == 12:
+            tick[0] += 1
+        return real(hwnd, msg, wparam, lp)
+
+    monkeypatch.setattr(paint, "post_message", post_then_key)
+    report = paint.run_live((400, 300), car_parts, program="", stop=threading.Event(), pace=Pace(0, 10, 0),
+                            activate=activate)
+    assert not report.ok and report.stopped and report.took_over and "took over" in report.reason
+    assert report.done < report.ops
+    downs = sum(1 for m in poster.sent if m[0] in (WM_LBUTTONDOWN, WM_RBUTTONDOWN))
+    ups = sum(1 for m in poster.sent if m[0] in (WM_LBUTTONUP, WM_RBUTTONUP))
+    assert downs == ups  # the button let go of
+
+
+# --------------------------------------------------------------------------- audit H3: stopping while setting up
+
+@pytest.mark.parametrize("when", ["canvas_size", "choose", "resize"])
+def test_a_stop_while_paint_is_being_set_up_goes_no_further(fake_paint, monkeypatch, when):
+    stop = threading.Event()
+    real = getattr(FakeRibbon, when)
+
+    def then_stop(self, *a, **kw):
+        out = real(self, *a, **kw)
+        self.calls.append(("stopped here",))
+        stop.set()
+        return out
+
+    monkeypatch.setattr(FakeRibbon, when, then_stop)
+    report = paint.run_live((1600, 1000), car_parts, program="", stop=stop, pace=Pace(0, 10, 0))
+    assert report.stopped and not report.ok
+    calls = fake_paint["ribbon"].calls
+    assert calls.index(("stopped here",)) == len(calls) - 1, calls  # nothing done in Paint after the stop
+    assert fake_paint["poster"].sent == []
+
+
+def test_a_stop_while_paint_starts_stops_waiting_for_it(monkeypatch):
+    class Proc:
+        pid, returncode = 77, None
+
+        def poll(self):
+            return None
+
+    monkeypatch.setattr(paint.subprocess, "Popen", lambda *a, **kw: Proc())
+    monkeypatch.setattr(paint, "_windows", lambda parent=None: [])
+    monkeypatch.setattr(paint, "_u", lambda: SimpleNamespace(AllowSetForegroundWindow=lambda pid: True))
+    stop = threading.Event()
+    timer = threading.Timer(0.1, stop.set)
+    timer.start()
+    t0 = time.monotonic()
+    assert paint.start_paint("mspaint.exe", timeout=10, stop=stop) is None
+    assert time.monotonic() - t0 < 2
+    timer.cancel()
+
+
+# --------------------------------------------------------------------------- audit H3: dialogs and hung Paint
+
+class FakeUser32:
+    """Paint's Edit colors / Resize dialog (0x500, at 300, 200 on the screen), recorded."""
+
+    def __init__(self, closes=True, hangs=False):
+        self.calls: list[tuple] = []
+        self.open = {0x500}
+        self.closes, self.hangs = closes, hangs
+
+    def IsWindowVisible(self, h):  # noqa: N802
+        return h in self.open
+
+    def IsWindow(self, h):  # noqa: N802
+        return h in self.open
+
+    def GetDlgItem(self, h, cid):  # noqa: N802
+        return 0x600 + cid if h == 0x500 else 0
+
+    def GetSystemMetrics(self, i):  # noqa: N802
+        return {76: 0, 77: 0, 78: 1920, 79: 1080}.get(i, 0)
+
+    def SetWindowPos(self, h, after, x, y, cx, cy, flags):  # noqa: N802
+        self.calls.append(("pos", h, x, y))
+        return True
+
+    def PostMessageW(self, h, msg, wparam, lp):  # noqa: N802
+        self.calls.append(("post", h, msg, wparam))
+        if msg == paint.WM_COMMAND and self.closes and not self.hangs:
+            self.open.discard(h)
+        return True
+
+    def SendMessageW(self, h, msg, wparam, lp):  # noqa: N802
+        self.calls.append(("send", msg))
+        return 0
+
+    def SendMessageTimeoutW(self, h, msg, wparam, lp, flags, timeout, result):  # noqa: N802
+        self.calls.append(("send_timeout", msg, flags, timeout))
+        if self.hangs and h != 0x100:
+            return 0
+        return 1
+
+
+@pytest.fixture
+def dialog(monkeypatch):
+    def make(**kw):
+        user32 = FakeUser32(**kw)
+        monkeypatch.setattr(paint, "_u", lambda: user32)
+        monkeypatch.setattr(paint, "_windows", lambda parent=None: [0x500])
+        monkeypatch.setattr(paint, "_class", lambda h: "#32770")
+        monkeypatch.setattr(paint, "_pid", lambda h: 4242)
+        monkeypatch.setattr(paint, "_rect", lambda h, client=False: (300, 200, 700, 600))
+        ribbon = object.__new__(paint.Ribbon)  # no UI Automation: the ribbon's buttons do nothing
+        ribbon.win, ribbon.wait = paint.PaintWindow(0x100, 4242, 0xCA, 0), 0.05
+        ribbon.element = lambda name, part=0: name
+        ribbon.press = lambda element: None
+        return ribbon, user32
+    return make
+
+
+def test_colours_are_typed_with_a_timeout_and_the_dialog_is_closed(dialog):
+    ribbon, user32 = dialog()
+    ribbon.colour(1, (10, 20, 30))
+    assert not [c for c in user32.calls if c[0] == "send"]  # never a SendMessage that can wait forever
+    typed = [c for c in user32.calls if c[0] == "send_timeout" and c[1] == paint.WM_SETTEXT]
+    assert len(typed) == 3 and all(c[2] & 0x0002 and 0 < c[3] <= 5000 for c in typed)  # SMTO_ABORTIFHUNG
+    assert ("post", 0x500, paint.WM_COMMAND, paint.IDOK) in user32.calls and 0x500 not in user32.open
+
+
+def test_a_hung_paint_never_freezes_vayke_and_its_dialog_comes_back_on_screen(dialog):
+    ribbon, user32 = dialog(hangs=True)
+    with pytest.raises(paint.PaintError):
+        ribbon.colour(1, (10, 20, 30))
+    assert ("post", 0x500, paint.WM_COMMAND, paint.IDOK) not in user32.calls  # half-typed colour not taken
+    assert ("post", 0x500, paint.WM_COMMAND, 2) in user32.calls  # Cancel
+    moves = [c for c in user32.calls if c[0] == "pos"]
+    assert moves[0][2] > 1920 and moves[-1][2:] == (300, 200)  # off the screen while typing, then back
+
+
+def test_a_dialog_that_will_not_close_is_put_back_on_screen(dialog):
+    ribbon, user32 = dialog(closes=False)
+    with pytest.raises(paint.PaintError, match="did not close"):
+        ribbon.resize(800, 600)
+    assert not [c for c in user32.calls if c[0] == "send"]
+    moves = [c for c in user32.calls if c[0] == "pos"]
+    assert moves[-1][2:] == (300, 200)
+
+
+# --------------------------------------------------------------------------- audit H3: bounded work
+
+def test_scheduling_thousands_of_overlapping_parts_stays_fast_and_in_order():
+    ops = [Op("area", (i % 7 * 30, 0, 0), [(0, 0), (9, 0), (9, 9)], bbox=(0, 0, 100, 100)) for i in range(8000)]
+    t0 = time.monotonic()
+    out = paint.schedule(ops)
+    assert time.monotonic() - t0 < 4
+    assert [id(op) for op in out] == [id(op) for op in ops]  # every one overlaps every other: order kept
+
+
+def test_a_plan_has_a_bounded_number_of_operations_and_points():
+    long_thick = Part("line", 0, points=[(i * 0.3, 50 + (i % 2) * 5) for i in range(4000)], line=RED, width=20)
+    huge_brush = Part("line", 1, points=[(200 + 150 * __import__("math").cos(i / 500), 200) for i in range(50000)],
+                      line=BLUE, width=3)
+    many = [Part("rect", 2 + i, box=(i % 300, i % 200, i % 300 + 5, i % 200 + 5), fill=GREEN) for i in range(9000)]
+    t0 = time.monotonic()
+    ops = paint.plan([long_thick, huge_brush, *many], (0, 0, 400, 400))
+    assert time.monotonic() - t0 < 3
+    assert len(ops) <= paint.MAX_OPS
+    assert len([op for op in ops if op.group == 0]) <= 80  # a thick line: a bounded number of pieces
+    assert all(len(op.path) <= paint.MAX_PATH_POINTS for op in ops)

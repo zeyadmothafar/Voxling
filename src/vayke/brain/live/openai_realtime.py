@@ -505,7 +505,7 @@ class _Out:
 
     def __init__(self, kind: str, text: str, size: int = 0, *, sent: asyncio.Future[bool] | None = None,
                  call_id: str = "", name: str = "", result: str = "") -> None:
-        self.kind = kind  # audio | frame | delete | truncate | text | context | tool | respond
+        self.kind = kind  # audio | frame | delete | truncate | text | note | context | tool | respond
         self.text = text
         self.size = size
         self.sent = sent
@@ -1192,7 +1192,8 @@ class OpenAIRealtimeBackend:
         elif kind == "response.output_item.done":
             item = msg.get("item") if isinstance(msg.get("item"), Mapping) else {}
             if item.get("type") == "function_call":
-                self._on_call(str(item.get("call_id") or ""), str(item.get("name") or ""), item.get("arguments"))
+                self._on_call(str(item.get("call_id") or ""), str(item.get("name") or ""), item.get("arguments"),
+                              cut=str(item.get("status") or "") == "incomplete")
         elif kind == "response.done":
             return self._on_response_done(msg.get("response"))
         elif kind == "rate_limits.updated":
@@ -1321,23 +1322,38 @@ class OpenAIRealtimeBackend:
 
     # tool calls
 
-    def _on_call(self, call_id: str, name: str, arguments: Any) -> None:
+    def _on_call(self, call_id: str, name: str, arguments: Any, *, cut: bool = False) -> None:
+        """Run a whole call. A call the user cut off (``status: incomplete``) or whose arguments are not a
+        JSON object never runs with made-up arguments: the model is told it was not run instead."""
         if not call_id or call_id in self._calls_here:
             return  # already reported (arguments.done and output_item.done both carry it)
-        args: Any = {}
+        args: Any = None
         if isinstance(arguments, Mapping):
             args = dict(arguments)
-        elif isinstance(arguments, str) and arguments.strip():
+        elif isinstance(arguments, str):
             try:
-                args = json.loads(arguments)
+                args = json.loads(arguments) if arguments.strip() else {}
             except ValueError:
-                log.info("openai realtime: tool arguments were not JSON (%s)", name)
-                args = {}
+                args = None
         self._calls_here.add(call_id)
+        if cut or not isinstance(args, dict):
+            why = ("it was cut off before its arguments were complete" if cut
+                   else "its arguments were not a complete JSON object")
+            log.info("openai realtime: a %s call was not run (%s)", _clip(scrub(name), 40),
+                     "cut off" if cut else "bad arguments")
+            output = _dumps({"ok": False, "error": f"The {name} call was not run: {why}. Nothing was done. "
+                                                   "Call it again with complete arguments if it is still wanted."})
+            item = {"type": "function_call_output", "call_id": call_id, "output": output}
+            self._out.append(_Out("tool", self._event("conversation.item.create", item=item),
+                                  call_id=call_id, name=name, result=output))
+            if not cut:
+                self._want_response = True  # the model waits for a result: let it try again
+            self._kick()
+            return
         self._open_calls[call_id] = name
         self._response_calls += 1
         self._discard_context()  # a tool may report newer screen refs in its result
-        self._gate(LiveEvent("tool_call", call_id=call_id, name=name, args=args if isinstance(args, dict) else {}))
+        self._gate(LiveEvent("tool_call", call_id=call_id, name=name, args=args))
 
     # the end of a response
 
@@ -1518,7 +1534,8 @@ class OpenAIRealtimeBackend:
             self._ws = ws
             note = self.summary_note()
             if note:
-                self._out.appendleft(_Out("text", self._message(note)))
+                # A "note": it asks for no answer, and a further reconnect drops it for a fresh one.
+                self._out.appendleft(_Out("note", self._message(note)))
             self._state = "open"
             self._emit(LiveEvent("ready"))
             self._maybe_respond()

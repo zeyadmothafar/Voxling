@@ -756,8 +756,9 @@ _NUM = r"-?\d+(?:\.\d+)?"
 def parse_answer(reply: str, marks: int = 0) -> tuple | None:
     """The vision model's answer: ("mark", n), ("box", x1, y1, x2, y2), ("point", x, y) or None.
 
-    Accepts ``mark 7`` / ``#7`` / ``7`` (only when there are marks), ``box 10 20 30 40``, four or two
-    numbers, Gemini's own ``"box_2d": [y1, x1, y2, x2]``, and ``none``."""
+    Accepts ``mark 7`` / ``#7`` / ``7`` (only when there are marks), ``box 10 20 30 40``, a line of just
+    four or two numbers, Gemini's own ``"box_2d": [y1, x1, y2, x2]``, and ``none``. Prose that happens
+    to hold numbers is not an answer (None)."""
     text = (reply or "").strip()
     m = re.search(r"box_2d\"?\s*:\s*\[\s*(" + _NUM + r")\s*,\s*(" + _NUM + r")\s*,\s*(" + _NUM + r")\s*,\s*("
                   + _NUM + r")", text)
@@ -773,7 +774,15 @@ def parse_answer(reply: str, marks: int = 0) -> tuple | None:
     if named or (mk and marks):
         n = int((named or mk).group(1))
         return ("mark", n) if 1 <= n <= marks else None
-    nums = [float(v) for v in re.findall(_NUM, low)]
+    # Coordinates only from a line that is nothing but them: "box 10 20 30 40", "(512, 300)", "x=5, y=9".
+    # Prose with numbers in it ("the 2nd button among 40 marks") is not an answer.
+    body = re.sub(r"^(?:answer\s*:\s*)?(?:(?:box|bbox|point|click|coordinates?)\b\s*:?\s*)?", "", low)
+    body = re.sub(r"\b[xy][12]?\s*[=:]", " ", body)
+    if not re.fullmatch(r"[\s,;\[\]().]*", re.sub(_NUM, " ", body)):
+        return None
+    nums = [float(v) for v in re.findall(_NUM, body)]
+    if len(nums) not in (2, 4):
+        return None
     if any(v < 0 for v in nums):
         return None
     if len(nums) >= 4:

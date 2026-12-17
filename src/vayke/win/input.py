@@ -343,10 +343,12 @@ def _focused_password_box() -> bool:
             u.GetGUIThreadInfo.restype = wintypes.BOOL
             u.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
             u.GetClassNameW.restype = ctypes.c_int
-            u.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
-            u.GetWindowLongPtrW.restype = ctypes.c_ssize_t
-            _focus_api = u
-        u = _focus_api
+            # 32-bit Python's user32 has no GetWindowLongPtrW (it is a macro there): GetWindowLongW.
+            get_long = getattr(u, "GetWindowLongPtrW", None) or u.GetWindowLongW
+            get_long.argtypes = [wintypes.HWND, ctypes.c_int]
+            get_long.restype = ctypes.c_ssize_t
+            _focus_api = (u, get_long)
+        u, get_long = _focus_api
         info = _GUITHREADINFO()
         info.cbSize = ctypes.sizeof(_GUITHREADINFO)
         if not u.GetGUIThreadInfo(0, ctypes.byref(info)) or not info.hwndFocus:
@@ -355,7 +357,7 @@ def _focused_password_box() -> bool:
         u.GetClassNameW(info.hwndFocus, name, 128)
         if "edit" not in name.value.lower():  # the bit means something else for other classes
             return False
-        return bool(u.GetWindowLongPtrW(info.hwndFocus, _GWL_STYLE) & _ES_PASSWORD)
+        return bool(get_long(info.hwndFocus, _GWL_STYLE) & _ES_PASSWORD)
     except Exception:  # noqa: BLE001 - cannot tell: the caller's own checks still apply
         return False
 
