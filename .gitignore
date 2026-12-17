@@ -15,3 +15,6 @@ vayke-memory.json*
 /runs/
 /settings.json
 /ui_state.json
+
+# Private documents dropped into the project folder (audits, business plans): never commit them
+/*.pdf

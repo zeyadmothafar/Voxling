@@ -54,7 +54,7 @@ from xml.etree import ElementTree as ET
 from pathlib import Path
 from typing import Any, Callable
 
-from ..core.text import N_, fmt
+from ..core.text import N_, fmt, fmt_n
 from .base import (REGISTRY, SAFE, AmbiguousFileName, FunctionSkill, Risk, SkillContext, SkillResult, UnsafePath,
                    register)
 from .files import _area_label, area, is_secret_file
@@ -120,8 +120,29 @@ _LINE_CHARTS = {65, 4, 63, 64, -4169}  # line, line with markers, stacked lines,
 _ROUND_CHARTS = {5, -4120}  # pie, doughnut: one colour per slice
 _LEGEND_POSITIONS = {"right": -4152, "left": -4131, "top": -4160, "bottom": -4107}
 _CHART_SIZES = {"small": (360.0, 216.0), "medium": (480.0, 288.0), "large": (720.0, 432.0)}
-_CHART_PLACES = {"right": "right", "rightofdata": "right", "nexttodata": "right", "besidedata": "right",
-                 "below": "below", "belowdata": "below", "underdata": "below", "under": "below"}
+_CHART_PLACES = {"rightofdata": "right", "nexttodata": "right", "besidedata": "right", "rightofthedata": "right",
+                 "nexttothedata": "right", "besidethedata": "right", "belowdata": "below", "underdata": "below",
+                 "belowthedata": "below", "underthedata": "below"}
+_CHART_DIRECTIONS = {"right": (0, 1), "left": (0, -1), "up": (-1, 0), "down": (1, 0), "higher": (-1, 0),
+                     "lower": (1, 0), "upwards": (-1, 0), "downwards": (1, 0)}
+CHART_SHIFT_COLUMNS, CHART_SHIFT_ROWS = 3, 5  # "move it right" with no amount
+MAX_CHART_POINTS = 500  # bars or slices coloured one by one; each is a few calls into Excel
+# Where a chart's title goes. center, top and above are one place: centred above the plot (Excel's own).
+TITLE_POSITIONS = ("center", "top", "above", "middle", "left", "right", "overlay")
+_TITLE_WORDS = {  # words a model or the user may use for a place; "top right" is right (see title_place)
+    "overlay": "overlay", "over": "overlay", "overlap": "overlay", "overlapping": "overlay", "floating": "overlay",
+    "middle": "middle", "plot": "middle", "inside": "middle", "left": "left", "right": "right", "center": "center",
+    "centre": "center", "centered": "center", "centred": "center", "top": "top",
+    "above": "above", "default": "center", "automatic": "center", "auto": "center", "normal": "center",
+}
+_SIZE_WORDS = {"bigger": 4.0, "larger": 4.0, "big": 4.0, "large": 4.0, "increase": 4.0, "huge": 12.0,
+               "much bigger": 10.0, "smaller": -4.0, "small": -4.0, "decrease": -4.0, "tiny": -8.0}
+_TITLE_MARGIN = 6.0  # points between a title put left or right and the chart's edge
+_DATA_LABEL_POSITIONS = {"center": -4108, "inside_end": 3, "inside_base": 4, "outside_end": 2, "above": 0,
+                         "below": 1, "left": -4131, "right": -4152, "best_fit": 5}
+_AXES = (("x_axis_title", 1), ("y_axis_title", 2))  # xlCategory, xlValue
+_MOVE_FILLER = {"move", "it", "the", "chart", "to", "a", "an", "bit", "little", "more", "slightly", "further",
+                "some", "towards", "toward", "side", "please", "again", "of", "by", "and", "then"}
 NAMED_COLORS = {  # basic names the model may use instead of a hex code
     "red": "E53935", "dark red": "B71C1C", "orange": "F57C00", "dark orange": "E65100", "yellow": "FBC02D",
     "gold": "FFB300", "green": "43A047", "dark green": "1B5E20", "light green": "8BC34A", "teal": "00897B",
@@ -1907,16 +1928,28 @@ async def _excel_chart(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             chart.HasTitle = True
             chart.ChartTitle.Text = title
         done, failed = _apply_chart(ws, chart.Parent, plan) if plan else ([], [])
-        return {"workbook": wb.Name, "sheet": ws.Name, "range": address, "type": kind, "chart": chart.Parent.Name,
-                "changed": done, "not_changed": failed}
+        try:
+            state = _chart_state(chart.Parent)
+        except Exception:  # noqa: BLE001 - where it is is a nicety; the chart is made
+            state = {}
+        out = {"workbook": wb.Name, "sheet": ws.Name, "range": address, "type": kind, "chart": chart.Parent.Name,
+               "changed": done, "not_changed": failed, "cells": state.get("cells", ""),
+               "title": state.get("title", "")}
+        if state.get("title_at"):
+            out["title_at"] = state["title_at"]
+        return out
 
     data = await _job("Excel", work)
     summary = f"Added a {data['type']} chart of {data['range']} on {data['sheet']} ({data['chart']})."
+    if data.get("cells"):
+        summary += " " + fmt("It covers {cells}.", cells=data["cells"])
     if data["changed"]:
-        summary += " " + fmt("Styled: {changes}.", changes="; ".join(data["changed"]))
+        summary += " " + fmt("Styled: {changes}.", changes="; ".join(str(c) for c in data["changed"]))
+    if _title_said(plan, data):
+        summary += " " + _title_said(plan, data)
     if data["not_changed"]:
         summary += " " + fmt("Excel did not take: {failed}. Tell the user those parts are not done.",
-                             failed=", ".join(data["not_changed"]))
+                             failed=", ".join(str(c) for c in data["not_changed"]))
     return SkillResult(True, summary, data)
 
 
@@ -1936,8 +1969,72 @@ def _hex(bgr: int) -> str:
     return f"#{bgr & 0xFF:02X}{(bgr >> 8) & 0xFF:02X}{(bgr >> 16) & 0xFF:02X}"
 
 
-_CHART_STYLE_KEYS = ("type", "title", "show_title", "move_to", "size", "scale", "width", "height", "color", "colors",
-                     "background", "text_color", "legend", "data_labels")
+_CHART_STYLE_KEYS = ("type", "title", "show_title", "title_position", "title_size", "title_size_change",
+                     "title_bold", "x_axis_title", "y_axis_title", "move_to", "shift_columns", "shift_rows",
+                     "size", "scale", "width", "height", "color", "colors", "background", "text_color", "legend",
+                     "data_labels", "data_label_position")
+
+
+_MOVE_UNITS = {"row", "rows", "column", "columns", "col", "cols", "cell", "cells", "place", "places", "step", "steps"}
+_CELL_TEXT = re.compile(r"\$?[A-Za-z]{1,3}\$?\d+(?::\$?[A-Za-z]{1,3}\$?\d+)?")
+
+
+def _is_range(text: str) -> bool:
+    try:
+        parse_range(text.strip())
+    except OfficeError:
+        return False
+    return True
+
+
+def _direction_amounts(tokens: list[str]) -> dict[str, int]:
+    """``{"right": 2, "down": 0}`` from ["right", "2", "down"]: each number belongs to the direction just
+    before it, else to the next one; 0 is "not said". A number with no direction of its own is refused."""
+    amounts: dict[str, int] = {}
+    given: set[str] = set()
+    waiting: list[int] = []
+    last = ""
+    for token in tokens:
+        if token[0].isdigit():
+            if not token.isdigit():
+                raise OfficeError(N_("Move a chart by a whole number of rows or columns, such as right 2."))
+            if last and last not in given:
+                amounts[last] = int(token)
+                given.add(last)
+            else:
+                waiting.append(int(token))
+            continue
+        last = token
+        amounts.setdefault(token, 0)
+        if waiting and token not in given:
+            amounts[token] = waiting.pop(0)
+            given.add(token)
+    if waiting:
+        raise OfficeError(N_("Give each number in a move next to its direction, such as right 2 or down 5."))
+    return amounts
+
+
+def label_place(raw: Any) -> str:
+    """Where data labels go, from words such as "outside end" or "inside"; unknown words come back as given."""
+    where = "_".join(str(raw or "").strip().lower().replace("-", " ").replace("_", " ").split())
+    return {"inside": "inside_end", "outside": "outside_end", "end": "outside_end", "top": "outside_end",
+            "middle": "center", "centre": "center", "centered": "center", "base": "inside_base",
+            "bottom": "inside_base", "best": "best_fit", "auto": "best_fit"}.get(where, where)
+
+
+def title_place(raw: Any) -> str:
+    """The title place asked for (one of TITLE_POSITIONS), from words such as "top centre" or "centered"."""
+    text = str(raw or "").strip().lower()
+    if text in TITLE_POSITIONS:
+        return text
+    found = {_TITLE_WORDS[w] for w in re.findall(r"[a-z]+", text.replace("_", " ")) if w in _TITLE_WORDS}
+    if "middle" in found and found & {"top", "above"}:  # "top middle": centred at the top
+        found = (found - {"middle"}) | {"center"}
+    for place in ("left", "right", "middle", "overlay", "center", "top", "above"):  # "top right" is right
+        if place in found:
+            return place
+    raise OfficeError(fmt("A chart title goes center (at the top, the usual place), middle (over the middle of "
+                          "the plot), left, right, top, above or overlay, not {place}.", place=text[:30]))
 
 
 def _chart_plan(args: dict[str, Any], *, creating: bool) -> dict[str, Any]:
@@ -1952,18 +2049,86 @@ def _chart_plan(args: dict[str, Any], *, creating: bool) -> dict[str, Any]:
         plan["title"] = " ".join(str(args["title"]).split())
     if args.get("show_title") is not None:
         plan["show_title"] = bool(args["show_title"])
+    if _str(args, "title_position"):
+        plan["title_position"] = title_place(args["title_position"])
+    if args.get("title_size") is not None:
+        try:
+            points = float(args["title_size"])
+        except (TypeError, ValueError):
+            points = 0.0
+        if not 6 <= points <= 72:
+            raise OfficeError(N_("A chart title's size is from 6 to 72 points (14 is usual)."))
+        plan["title_size"] = round(points * 2) / 2  # Excel keeps half points
+    if args.get("title_size_change") is not None:
+        try:
+            change = float(args["title_size_change"])
+        except (TypeError, ValueError):
+            change = 0.0
+        if not change or abs(change) > 60:
+            raise OfficeError(N_("Change a chart title's size by some points: 4 makes it bigger, -4 smaller."))
+        if "title_size" in plan:
+            raise OfficeError(N_("Give the title a size or change its size, not both."))
+        plan["title_size_change"] = round(change * 2) / 2
+    if args.get("title_bold") is not None:
+        plan["title_bold"] = bool(args["title_bold"])
+    styled = [k for k in ("title_position", "title_size", "title_size_change", "title_bold") if k in plan]
+    if styled and (plan.get("show_title") is False or plan.get("title") == ""):
+        raise OfficeError(N_("Hide the title or place and style it, not both."))
+    for key, _code in _AXES:
+        if args.get(key) is not None:
+            plan[key] = " ".join(str(args[key]).split())[:255]
+    where = label_place(_str(args, "data_label_position") or "")
+    if where:
+        if where not in _DATA_LABEL_POSITIONS:
+            raise OfficeError(N_("Data labels go center, inside_end, inside_base or outside_end on bars; above, "
+                                 "below, left, right or center on lines; best_fit on a pie."))
+        if args.get("data_labels") is False:
+            raise OfficeError(N_("Hide the data labels or place them, not both."))
+        plan["data_label_position"] = where
+    shift = [0, 0]  # rows, columns
+    limits = (500, 100)
+    for i, key in ((0, "shift_rows"), (1, "shift_columns")):
+        if args.get(key) is not None:
+            try:
+                n = int(round(float(args[key])))
+            except (TypeError, ValueError, OverflowError):
+                n = None
+            if n is None or abs(n) > limits[i]:
+                raise OfficeError(N_("Shift a chart by a whole number of rows (up to 500) or columns (up to 100); "
+                                     "negative moves it up or left."))
+            shift[i] = n  # 0: no move that way
     place = _str(args, "move_to")
     if place:
-        key = re.sub(r"[^a-z]", "", place.lower()).removeprefix("the")
-        if key in _CHART_PLACES:
+        words = re.findall(r"[a-z]+", place.lower())
+        key = "".join(w for w in words if w not in ("the", "a", "an"))
+        tokens = [t for t in re.findall(r"\d+(?:[.,]\d+)?|[a-z]+", place.lower())
+                  if t not in _MOVE_FILLER and t not in _MOVE_UNITS]
+        moves = [t for t in tokens if not t[0].isdigit()]
+        if _CELL_TEXT.fullmatch(place.strip()) and _is_range(place):  # UP2 is a cell, not "up"
+            top, left, _rows, _cols = parse_range(place)
+            plan["move_to"] = cell_address(top, left)
+        elif key in _CHART_PLACES:
             plan["move_to"] = _CHART_PLACES[key]
+        elif moves and all(w in _CHART_DIRECTIONS for w in moves):
+            for w, amount in _direction_amounts(tokens).items():  # "up" and "right" both apply
+                d_rows, d_cols = _CHART_DIRECTIONS[w]
+                axis = 0 if d_rows else 1
+                size = abs(shift[axis]) or amount or (CHART_SHIFT_ROWS if axis == 0 else CHART_SHIFT_COLUMNS)
+                if size > limits[axis]:
+                    raise OfficeError(N_("Shift a chart by a whole number of rows (up to 500) or columns (up to "
+                                         "100); negative moves it up or left."))
+                shift[axis] = (d_rows or d_cols) * size
         else:
             try:
                 top, left, rows, cols = parse_range(place)
             except OfficeError:
-                raise OfficeError(fmt("Move a chart to a cell such as H2, or to right of data or below data, "
-                                      "not {place}.", place=place[:30])) from None
+                raise OfficeError(fmt("Move a chart to a cell such as H2, to right of data or below data, or by a "
+                                      "direction (right, left, up, down), not {place}.", place=place[:30])) from None
             plan["move_to"] = cell_address(top, left)
+    if shift != [0, 0]:
+        if "move_to" in plan:
+            raise OfficeError(N_("Move a chart to a place or shift it from where it is, not both."))
+        plan["shift"] = tuple(shift)
     size = (_str(args, "size") or "").lower()
     if size:
         if size not in _CHART_SIZES:
@@ -2093,6 +2258,23 @@ def _near(a: Any, b: float) -> bool:
     return abs(float(a) - float(b)) < 1.5
 
 
+def _right_to_left(ws: Any) -> bool:
+    try:
+        return bool(ws.DisplayRightToLeft)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _chart_left(ws: Any, obj: Any, cell_left: float) -> float:
+    """The chart's Left that lines its first column up with a cell whose Left is ``cell_left``. On a
+    right-to-left sheet a cell's Left counts from column A (on the right) but a chart's Left counts from
+    the far end of the sheet (on the left)."""
+    if not _right_to_left(ws):
+        return cell_left
+    last = ws.Cells(1, MAX_COLS)
+    return float(last.Left) + float(last.Width) - cell_left - float(obj.Width)
+
+
 def _apply_chart(ws: Any, obj: Any, plan: dict[str, Any]) -> tuple[list[str], list[str]]:
     """Make each change, then read it back: what holds is done, what does not is failed."""
     chart = obj.Chart
@@ -2125,6 +2307,45 @@ def _apply_chart(ws: Any, obj: Any, plan: dict[str, Any]) -> tuple[list[str], li
         show = plan["show_title"]
         step(N_("title shown") if show else N_("title hidden"), lambda: setattr(chart, "HasTitle", show),
              lambda: bool(chart.HasTitle) == show)
+    if "title_size" in plan or "title_size_change" in plan:
+        if "title_size" in plan:
+            points = plan["title_size"]
+        else:  # "make the title bigger": from the size it has now
+            chart.HasTitle = True
+            points = min(72.0, max(6.0, float(chart.ChartTitle.Font.Size) + plan["title_size_change"]))
+
+        def size_title() -> None:
+            chart.HasTitle = True
+            chart.ChartTitle.Font.Size = points
+        step(fmt("title size {size} points", size=f"{points:g}"), size_title,
+             lambda: abs(float(chart.ChartTitle.Font.Size) - points) < 0.3)
+    if "title_bold" in plan:
+        bold = plan["title_bold"]
+
+        def bold_title() -> None:
+            chart.HasTitle = True
+            chart.ChartTitle.Font.Bold = bold
+        step(N_("title bold") if bold else N_("title not bold"), bold_title,
+             lambda: bool(chart.ChartTitle.Font.Bold) == bold)
+    for key, code in _AXES:
+        if key not in plan:
+            continue
+        text = plan[key]
+
+        def axis_title(code: int = code, text: str = text) -> None:
+            axis = chart.Axes(code)
+            axis.HasTitle = bool(text)
+            if text:
+                axis.AxisTitle.Text = text
+
+        def axis_holds(code: int = code, text: str = text) -> bool:
+            axis = chart.Axes(code)
+            return (bool(axis.HasTitle) and str(axis.AxisTitle.Text) == text) if text else not axis.HasTitle
+        if key == "x_axis_title":
+            label = fmt("category axis title {title}", title=text) if text else N_("category axis title removed")
+        else:
+            label = fmt("value axis title {title}", title=text) if text else N_("value axis title removed")
+        step(label, axis_title, axis_holds)
     if "size" in plan or "scale" in plan or "width" in plan or "height" in plan:
         if "size" in plan:
             width, height = plan["size"]
@@ -2140,6 +2361,35 @@ def _apply_chart(ws: Any, obj: Any, plan: dict[str, Any]) -> tuple[list[str], li
             obj.Width, obj.Height = width, height
         step(fmt("size {width} x {height} points", width=round(width), height=round(height)), resize,
              lambda: _near(obj.Width, width) and _near(obj.Height, height))
+    if "shift" in plan:
+        d_rows, d_cols = plan["shift"]  # as the user sees it: positive columns go right
+        flip = -1 if _right_to_left(ws) else 1  # column A on the right: going right means fewer columns
+        corner = obj.TopLeftCell
+        start_row, start_col = int(corner.Row), int(corner.Column)
+        row = max(1, min(start_row + d_rows, MAX_ROWS))
+        col = max(1, min(start_col + d_cols * flip, MAX_COLS))
+        edge = (row, col) != (start_row + d_rows, start_col + d_cols * flip)
+        d_rows, d_cols = row - start_row, (col - start_col) * flip  # what is left after the sheet's edge
+        target = ws.Range(cell_address(row, col))
+        x = _chart_left(ws, obj, float(target.Left)) if plan["shift"][1] else float(obj.Left)
+        y = float(target.Top) if plan["shift"][0] else float(obj.Top)
+        parts = []
+        if d_cols:
+            parts.append(fmt_n("{n} column right", "{n} columns right", d_cols) if d_cols > 0
+                         else fmt_n("{n} column left", "{n} columns left", -d_cols))
+        if d_rows:
+            parts.append(fmt_n("{n} row down", "{n} rows down", d_rows) if d_rows > 0
+                         else fmt_n("{n} row up", "{n} rows up", -d_rows))
+        if edge:
+            parts.append(N_("to the sheet's edge"))
+
+        def shift_chart() -> None:
+            obj.Left, obj.Top = x, y
+        if not d_rows and not d_cols:
+            failed.append(N_("a move: it is already at the sheet's edge"))
+        else:
+            step(fmt("moved {how}", how=", ".join(str(part) for part in parts)), shift_chart,
+                 lambda: _near(obj.Left, x) and _near(obj.Top, y))
     if "move_to" in plan:
         where = plan["move_to"]
         if where in ("right", "below"):
@@ -2156,6 +2406,7 @@ def _apply_chart(ws: Any, obj: Any, plan: dict[str, Any]) -> tuple[list[str], li
             cell = ws.Range(where)
             x, y = float(cell.Left), float(cell.Top)
             label = fmt("moved to {cell}", cell=where)
+        x = _chart_left(ws, obj, x)
 
         def move() -> None:
             obj.Left, obj.Top = x, y
@@ -2168,6 +2419,9 @@ def _apply_chart(ws: Any, obj: Any, plan: dict[str, Any]) -> tuple[list[str], li
         by_point = bool(series) and (kind in _ROUND_CHARTS or (len(series) == 1 and len(colors) > 1))
         if not series:
             failed.append(N_("colors (the chart has no data)"))
+        elif by_point and int(series[0].Points().Count) > MAX_CHART_POINTS:  # one COM call per point: capped
+            failed.append(fmt("colors (the chart has {n} points; Vayke colors at most {limit} one by one)",
+                              n=int(series[0].Points().Count), limit=MAX_CHART_POINTS))
         elif by_point:
             points = series[0].Points()
             count = int(points.Count)
@@ -2228,7 +2482,103 @@ def _apply_chart(ws: Any, obj: Any, plan: dict[str, Any]) -> tuple[list[str], li
                 part.HasDataLabels = show
         step(N_("data labels shown") if show else N_("data labels hidden"), labels,
              lambda: bool(series) and all(bool(p.HasDataLabels) == show for p in series))
+    if "data_label_position" in plan:
+        where = plan["data_label_position"]
+        code = _DATA_LABEL_POSITIONS[where]
+        series = _series(chart)
+
+        def place_labels() -> None:
+            for part in series:
+                part.HasDataLabels = True
+                part.DataLabels().Position = code
+        step(fmt("data labels {position}", position=where.replace("_", " ")), place_labels,
+             lambda: bool(series) and all(int(p.DataLabels().Position) == code for p in series))
+    if "title_position" in plan:  # last: the title's size, the chart's size and the legend all move it
+        where = plan["title_position"]
+        step(_TITLE_LABELS[where], lambda: _place_title(chart, where), lambda: _title_at(chart, where))
     return done, failed
+
+
+_TITLE_LABELS = {"center": N_("title centred at the top"), "top": N_("title centred at the top"),
+                 "above": N_("title centred at the top"), "overlay": N_("title centred over the top of the plot"),
+                 "middle": N_("title in the middle of the plot"), "left": N_("title at the top left"),
+                 "right": N_("title at the top right")}
+_TITLE_WHERE = {  # where the title is, read from Excel, as the result says it
+    "top center": N_("The title is now centred at the top of the chart."),
+    "top left": N_("The title is now at the top left of the chart."),
+    "top right": N_("The title is now at the top right of the chart."),
+    "middle center": N_("The title is now in the middle of the chart."),
+    "middle left": N_("The title is now at the middle left of the chart."),
+    "middle right": N_("The title is now at the middle right of the chart."),
+    "bottom center": N_("The title is now centred at the bottom of the chart."),
+    "bottom left": N_("The title is now at the bottom left of the chart."),
+    "bottom right": N_("The title is now at the bottom right of the chart."),
+}
+
+
+def _title_box(chart: Any) -> tuple[float, float, float, float, float, float]:
+    """The title's left, top, width and height, and the chart area's width and height, in points."""
+    title, area = chart.ChartTitle, chart.ChartArea
+    return (float(title.Left), float(title.Top), float(title.Width), float(title.Height), float(area.Width),
+            float(area.Height))
+
+
+def _title_layout(chart: Any, overlay: bool) -> None:
+    """Excel's own title place, centred at the top: above the plot, or over it (``overlay``)."""
+    try:
+        chart.SetElement(1 if overlay else 2)  # msoElementChartTitleCenteredOverlay / AboveChart
+    except Exception:  # noqa: BLE001 - Excel 2007 and older builds: the same by hand
+        chart.HasTitle = True
+        chart.ChartTitle.Position = -4105  # xlChartElementPositionAutomatic
+        chart.ChartTitle.IncludeInLayout = not overlay
+
+
+def _place_title(chart: Any, where: str) -> None:
+    _title_layout(chart, where in ("overlay", "middle"))
+    title = chart.ChartTitle
+    _left, _top, width, height, area_w, _area_h = _title_box(chart)
+    if where == "left":
+        title.Left = _TITLE_MARGIN
+    elif where == "right":
+        title.Left = max(_TITLE_MARGIN, area_w - width - _TITLE_MARGIN)
+    elif where == "middle":
+        plot = chart.PlotArea
+        title.Left = float(plot.InsideLeft) + (float(plot.InsideWidth) - width) / 2
+        title.Top = float(plot.InsideTop) + (float(plot.InsideHeight) - height) / 2
+
+
+def _title_at(chart: Any, where: str) -> bool:
+    """Whether the title now is where it was put, read back from Excel."""
+    if not chart.HasTitle:
+        return False
+    left, top, width, height, area_w, area_h = _title_box(chart)
+    middle_x, middle_y = left + width / 2, top + height / 2
+    overlay = not bool(chart.ChartTitle.IncludeInLayout)
+    if where == "left":
+        return _near(left, _TITLE_MARGIN) and middle_y < area_h / 4
+    if where == "right":
+        return abs(left + width + _TITLE_MARGIN - area_w) < 1.5 and middle_y < area_h / 4
+    if where == "middle":
+        plot = chart.PlotArea
+        return (overlay and abs(middle_x - (float(plot.InsideLeft) + float(plot.InsideWidth) / 2)) < 2.5
+                and abs(middle_y - (float(plot.InsideTop) + float(plot.InsideHeight) / 2)) < 2.5)
+    # Excel centres its own title to within a point or two of the chart's middle
+    return overlay == (where == "overlay") and abs(middle_x - area_w / 2) < 2.5 and middle_y < area_h / 4
+
+
+def _title_where(chart: Any) -> str:
+    """Where the chart's title is, as "top center", "middle left" and so on; "" with no title."""
+    try:
+        if not chart.HasTitle:
+            return ""
+        left, top, width, height, area_w, area_h = _title_box(chart)
+    except Exception:  # noqa: BLE001 - no title object, or an Excel without its size (2010)
+        return ""
+    middle_x, middle_y = left + width / 2, top + height / 2
+    near = max(2.5, area_w * 0.06)  # over the middle of the plot, beside an axis title, is still the middle
+    across = "center" if abs(middle_x - area_w / 2) < near else ("left" if middle_x < area_w / 2 else "right")
+    down = "top" if middle_y < area_h / 4 else ("bottom" if middle_y > area_h * 3 / 4 else "middle")
+    return f"{down} {across}"
 
 
 def _chart_state(obj: Any) -> dict[str, Any]:
@@ -2236,19 +2586,71 @@ def _chart_state(obj: Any) -> dict[str, Any]:
     out: dict[str, Any] = {"chart": str(obj.Name), "title": _chart_title(chart),
                            "left": round(float(obj.Left)), "top": round(float(obj.Top)),
                            "width": round(float(obj.Width)), "height": round(float(obj.Height))}
-    try:
-        address = obj.TopLeftCell.Address
-        out["top_left_cell"] = str(address(False, False) if callable(address) else address).replace("$", "")
-    except Exception:  # noqa: BLE001
-        pass
+    for key, corner in (("top_left_cell", "TopLeftCell"), ("bottom_right_cell", "BottomRightCell")):
+        try:
+            address = getattr(obj, corner).Address
+            out[key] = str(address(False, False) if callable(address) else address).replace("$", "")
+        except Exception:  # noqa: BLE001
+            pass
+    if out.get("top_left_cell") and out.get("bottom_right_cell"):
+        out["cells"] = f"{out['top_left_cell']}:{out['bottom_right_cell']}"
+    where = _title_where(chart)
+    if where:
+        out["title_at"] = where
     return out
+
+
+def _title_said(plan: dict[str, Any], data: dict[str, Any]) -> str:
+    """Where the title is now, read from Excel, when the call placed or styled it; else ""."""
+    if not any(k in plan for k in ("title_position", "title_size", "title_size_change", "title_bold")):
+        return ""
+    where = data.get("title_at")
+    if where in _TITLE_WHERE:
+        return _TITLE_WHERE[where]
+    return N_("The chart has no title now.") if not data.get("title") else ""
+
+
+async def chart_at_point(sx: int, sy: int, timeout: float = 1.5) -> dict[str, Any] | None:
+    """The chart in the user's open Excel under a screen point (screen px), or None.
+
+    Read-only: Excel's own hit test (``Window.RangeFromPoint``). None when no Excel is open, the point
+    is on a cell, or Excel does not answer in time - the caller then goes on as if there were no chart.
+    """
+    def work(com: ComLayer) -> dict[str, Any] | None:
+        app = com.active(EXCEL)  # only an Excel the user has open; never start one for this
+        if app is None:
+            return None
+        win = app.ActiveWindow
+        if win is None:
+            return None
+        hit = win.RangeFromPoint(int(sx), int(sy))
+        if hit is None:
+            return None
+        try:
+            name = str(hit.Name)
+        except Exception:  # noqa: BLE001 - a cell (a Range has no plain name)
+            return None
+        ws = app.ActiveSheet
+        objs = ws.ChartObjects()
+        for i in range(1, int(objs.Count) + 1):
+            obj = objs.Item(i)
+            if str(obj.Name) == name:
+                return {"sheet": str(ws.Name), **_chart_state(obj)}
+        return None
+
+    try:
+        return await _job("Excel", work, timeout)
+    except Exception:  # noqa: BLE001 - busy, closed or slow: no answer, no chart
+        return None
 
 
 async def _excel_chart_update(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     plan = _chart_plan(args, creating=False)
     if not plan:
-        raise OfficeError(N_("Say what to change on the chart: where it goes, its size, colors, background, text "
-                             "color, type, title, legend or data labels."))
+        raise OfficeError(N_("Nothing changed: the call said nothing to change. To move the chart, give shift_columns "
+                             "(3 moves it right, -3 left) or shift_rows (5 moves it down, -5 up), or move_to a cell; "
+                             "or give its size, colors, background, text color, type, title, legend or data labels; "
+                             "to move its title, give title_position (center, middle, left, right)."))
     wb_name, sheet_name, name = _str(args, "workbook"), _str(args, "sheet"), _str(args, "chart")
 
     def work(com: ComLayer) -> dict[str, Any]:
@@ -2266,10 +2668,14 @@ async def _excel_chart_update(args: dict[str, Any], ctx: SkillContext) -> SkillR
                                       "is not done; don't say it is.", chart=label,
                                       failed=", ".join(data["not_changed"])), data)
     summary = fmt("Changed {chart} on {sheet}: {changes}.", chart=label, sheet=data["sheet"],
-                  changes="; ".join(data["changed"]))
+                  changes="; ".join(str(c) for c in data["changed"]))
+    if data.get("cells"):
+        summary += " " + fmt("It now covers {cells}.", cells=data["cells"])
+    if _title_said(plan, data):
+        summary += " " + _title_said(plan, data)
     if data["not_changed"]:
         summary += " " + fmt("Excel did not take: {failed}. Tell the user those parts are not done.",
-                             failed=", ".join(data["not_changed"]))
+                             failed=", ".join(str(c) for c in data["not_changed"]))
     return SkillResult(True, summary, data)
 
 
@@ -2498,8 +2904,14 @@ _add("office.excel_sort",
                             f"({a.get('order') or 'ascending'}).")
 
 _CHART_STYLE_PROPS: dict[str, Any] = {
-    "move_to": {"type": "string", "description": "Where the chart's top-left corner goes: a cell such as H2, or "
-                                                 "\"right of data\" or \"below data\"."},
+    "move_to": {"type": "string", "description": "Where the chart's top-left corner goes: a cell such as H2, "
+                                                 "\"right of data\" or \"below data\". For \"move it right / left / "
+                                                 "up / down\" give the direction (right, left, up, down): it moves "
+                                                 "from where it is now. Never guess a cell for a move in a direction."},
+    "shift_columns": {"type": "integer", "description": "Move it this many columns from where it is now: "
+                                                        "positive right, negative left."},
+    "shift_rows": {"type": "integer", "description": "Move it this many rows from where it is now: positive down, "
+                                                     "negative up."},
     "size": {"type": "string", "enum": list(_CHART_SIZES)},
     "scale": {"type": "number", "description": "Resize by a factor: 1.5 is half as big again, 0.5 is half."},
     "width": {"type": "number", "description": "Width in points (480 is medium); alone, the height follows."},
@@ -2513,11 +2925,28 @@ _CHART_STYLE_PROPS: dict[str, Any] = {
     "text_color": {"type": "string", "description": "Color of all the chart's text: title, axes, legend."},
     "legend": {"type": "string", "enum": [*_LEGEND_POSITIONS, "none"]},
     "data_labels": {"type": "boolean", "description": "Show the values on the bars, points or slices."},
+    "data_label_position": {"type": "string", "enum": list(_DATA_LABEL_POSITIONS),
+                            "description": "Where the values sit (shows them): on bars center, inside_end, "
+                                           "inside_base or outside_end; on lines above, below, left, right or "
+                                           "center; on a pie best_fit."},
+    "title_position": {"type": "string", "enum": list(TITLE_POSITIONS),
+                       "description": "Where the chart's title goes. \"Move the title to the center\" is center "
+                                      "(centred at the top, Excel's usual place); middle is over the middle of "
+                                      "the plot; left or right is the top left or right corner; overlay is "
+                                      "centred over the top of the plot. Shows the title if it was hidden."},
+    "title_size": {"type": "number", "description": "The title's font size in points (6 to 72; 14 is usual)."},
+    "title_size_change": {"type": "number", "description": "Points to add to the title's size now: 4 for "
+                                                           "\"make the title bigger\", -4 for smaller."},
+    "title_bold": {"type": "boolean", "description": "Make the title bold (true) or not (false)."},
+    "x_axis_title": {"type": "string", "description": "Title of the category axis (under a column chart's bars); "
+                                                      "empty removes it."},
+    "y_axis_title": {"type": "string", "description": "Title of the value axis (beside a column chart's "
+                                                      "numbers); empty removes it."},
 }
 
 _add("office.excel_chart",
      "Add a chart of a range next to the data, styled in the same call if asked (colors, background, text color, "
-     "legend, data labels, place, size). Default range: the sheet's table or used range. To change a chart that "
+     "legend, data labels, place, size, the title's place and size, axis titles). Default range: the sheet's table or used range. To change a chart that "
      "is already there, use office.excel_chart_update.",
      {"type": "object", "properties": {
          "type": {"type": "string", "enum": list(CHART_TYPES)}, "range": {"type": "string"},
@@ -2526,16 +2955,21 @@ _add("office.excel_chart",
                              f"on {_where(a)}.")
 
 _add("office.excel_chart_update",
-     "Change a chart that is ALREADY in Excel, all in one call: move it (to a cell, or right of / below the "
-     "data), resize it, recolor its bars, lines or slices, set its background and text colors, change its type, "
-     "title, legend or data labels. Each change is read back from Excel, so the result says exactly what changed. "
+     "Change a chart that is ALREADY in Excel, all in one call. To move it right, left, up or down, give "
+     "shift_columns and/or shift_rows: it moves from where it is now (you do not know its cells, so never guess "
+     "one). move_to puts it at a named cell or right of / below the data. It can also resize it, recolor its "
+     "bars, lines or slices, set its background and text colors, change its type, title, legend or data labels, "
+     "and move or style the parts inside it: the title's place (title_position: \"move the title to the center\" "
+     "is center), size and bold, the axis titles and where the data labels sit. Each change is read back from Excel, so the result says exactly what changed. "
      "Default chart: the selected one, else the newest on the sheet. Use this for any change to an existing "
-     "chart; never drag it with the mouse or click through the ribbon.",
+     "chart or to anything inside it (title, axis titles, labels); never drag it with the mouse or click "
+     "through the ribbon.",
      {"type": "object", "properties": {
          "chart": {"type": "string", "description": "The chart's name (e.g. Chart 1) or its title. Default: the "
                                                     "selected chart, else the newest."},
          "type": {"type": "string", "enum": list(CHART_TYPES)},
-         "title": {"type": "string", "description": "New title; empty removes it."},
+         "title": {"type": "string", "description": "New title text; empty removes it. To move the title, "
+                                                    "use title_position."},
          "show_title": {"type": "boolean"},
          **_CHART_STYLE_PROPS, "workbook": _WB_PARAM, "sheet": _SHEET_PARAM}},
      _excel_chart_update,
@@ -3035,10 +3469,53 @@ def _cover_slide(pres: Any, slide: Any, picture: Any) -> None:
                 fill.Visible = _MSO_TRUE
                 fill.Solid()
                 fill.ForeColor.RGB = 0x000000
-                fill.Transparency = 0.45
+                fill.Transparency = _SCRIM_TRANSPARENCY
                 shape.TextFrame.TextRange.Font.Color.RGB = 0xFFFFFF
             except Exception:  # noqa: BLE001
                 pass
+
+
+_SCRIM_TRANSPARENCY = 0.45  # the dark see-through band behind text on a full-screen picture
+
+
+def _has_scrim(shape: Any) -> bool:
+    """Whether a slide's text box has the dark band Vayke puts behind text on a full-screen picture."""
+    try:
+        if shape.HasTextFrame != _MSO_TRUE or _ppt_text_role(shape) is None:
+            return False
+        fill = shape.Fill
+        return (fill.Visible == _MSO_TRUE and int(fill.ForeColor.RGB) == 0
+                and abs(float(fill.Transparency) - _SCRIM_TRANSPARENCY) < 0.02)
+    except Exception:  # noqa: BLE001 - a shape without a fill
+        return False
+
+
+def _master_text_color(pres: Any, role: str) -> int | None:
+    """The colour the deck's master gives text in this role (the title's or the body's), or None."""
+    try:
+        master = next(iter(pres.Designs)).SlideMaster
+        style = _PP_TEXT_STYLES["title" if role == "title" else "body"]
+        color = master.TextStyles.Item(style).Levels.Item(1).Font.Color.RGB
+        return None if color is None else int(color)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _remove_scrims(pres: Any, slide: Any) -> None:
+    """Back from full screen: no dark bands, and the text in the deck's own colours again."""
+    for shape in slide.Shapes:
+        if not _has_scrim(shape):
+            continue
+        try:
+            shape.Fill.Visible = _MSO_FALSE
+            color = shape.TextFrame.TextRange.Font.Color
+            master = _master_text_color(pres, _ppt_text_role(shape) or "")
+            if master is not None:
+                color.RGB = master
+            else:
+                color.ObjectThemeColor = 13  # msoThemeColorText1: follows the deck's theme
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def _layout_ppt_picture(pres: Any, slide: Any, picture: Any, rtl: bool, layout: str = "auto") -> None:
@@ -3076,6 +3553,7 @@ def _beside_text(pres: Any, slide: Any, picture: Any, rtl: bool) -> None:
         picture.ScaleWidth(1, _MSO_TRUE)
     except Exception:  # noqa: BLE001
         pass
+    _remove_scrims(pres, slide)
     roles: dict[str, Any] = {}
     for shape in shapes:
         if shape.HasTextFrame == _MSO_TRUE and (role := _ppt_text_role(shape)) is not None:
@@ -3168,6 +3646,9 @@ def _apply_ppt_style(pres: Any, theme: dict[str, int], rtl: bool | None, count: 
             _ppt_background(slide, background)
         for text, role in _ppt_text_ranges(slide.Shapes):
             _format_ppt_text(text, title_color if role == "title" else foreground, rtl)
+        for shape in slide.Shapes:  # text on a dark band over a full-screen picture stays white
+            if _has_scrim(shape):
+                shape.TextFrame.TextRange.Font.Color.RGB = 0xFFFFFF
 
 
 def _ppt_undo_entry(app: Any) -> None:
@@ -3236,6 +3717,10 @@ async def _ppt_update(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         raise OfficeError(N_("A slide to update is beyond the requested slide count."))
     if not edits and count is None and not theme and rtl is None and not deck_layout:
         raise OfficeError(N_("Give the slide text, slide count, colors, text direction or picture layout to update."))
+    if deck_layout:  # a picture placed in this update is laid out the deck-wide way too
+        for content in edits.values():
+            if "image" in content:
+                content.setdefault("image_layout", deck_layout)
     images = await _slide_images(edits, ctx)
 
     def work(com: ComLayer) -> dict[str, Any]:
@@ -3285,7 +3770,8 @@ async def _ppt_update(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     if data["removed"]:
         changes.append(f"{_count(data['removed'], 'slide')} removed")
     if images:
-        changes.append(f"{_count(images, 'picture')} placed")
+        full = any(c.get("image_layout") == "full" for c in edits.values() if "image" in c)
+        changes.append(f"{_count(images, 'picture')} placed" + (" full screen" if full else ""))
     if data.get("pictures_laid_out"):
         changes.append(f"pictures on slides {', '.join(map(str, data['pictures_laid_out']))} laid out "
                        f"{'full screen' if deck_layout == 'full' or any(e.get('image_layout') == 'full' for e in edits.values()) else 'beside the text'}")
@@ -3551,7 +4037,25 @@ _CHART_ALIASES = {  # names models reach for, mapped to the chart skills' own
     "font_colour": "text_color", "label_color": "text_color", "position": "move_to", "location": "move_to",
     "move": "move_to", "anchor": "move_to", "cell": "move_to", "chart_type": "type", "kind": "type",
     "legend_position": "legend", "show_legend": "legend", "labels": "data_labels", "show_data_labels": "data_labels",
-    "name": "chart", "chart_name": "chart",
+    "name": "chart", "chart_name": "chart", "direction": "move_to", "shift_cols": "shift_columns",
+    "columns": "shift_columns", "rows": "shift_rows", "offset_columns": "shift_columns", "offset_rows": "shift_rows",
+    "move_columns": "shift_columns", "move_rows": "shift_rows",
+    "title_align": "title_position", "title_alignment": "title_position", "title_placement": "title_position",
+    "title_location": "title_position", "title_pos": "title_position", "title_place": "title_position",
+    "move_title": "title_position", "title_font_size": "title_size", "title_fontsize": "title_size",
+    "title_size_pt": "title_size", "title_size_delta": "title_size_change", "title_grow": "title_size_change",
+    "title_font_bold": "title_bold", "bold_title": "title_bold",
+    "chart_title": "title", "title_text": "title", "x_axis_label": "x_axis_title", "x_title": "x_axis_title",
+    "horizontal_axis_title": "x_axis_title", "category_axis_title": "x_axis_title", "x_label": "x_axis_title",
+    "y_axis_label": "y_axis_title", "y_title": "y_axis_title", "vertical_axis_title": "y_axis_title",
+    "value_axis_title": "y_axis_title", "y_label": "y_axis_title", "label_position": "data_label_position",
+    "data_labels_position": "data_label_position", "labels_position": "data_label_position",
+}
+_TITLE_PARTS = {  # a title given as an object: {"title": {"text": ..., "position": "center", "bold": true}}
+    "text": "title", "title": "title", "position": "title_position", "align": "title_position",
+    "alignment": "title_position", "placement": "title_position", "location": "title_position",
+    "place": "title_position", "size": "title_size", "font_size": "title_size", "fontsize": "title_size",
+    "bold": "title_bold", "show": "show_title", "visible": "show_title",
 }
 
 
@@ -3565,7 +4069,42 @@ def _normalize_chart(args: dict[str, Any]) -> dict[str, Any]:
             for inner, v in value.items():
                 out.setdefault(_CHART_ALIASES.get(inner, inner), v)
             continue
+        if _CHART_ALIASES.get(key, key) == "title" and isinstance(value, dict):
+            for inner, v in value.items():
+                inner = str(inner).lower()
+                if inner in ("font", "style", "format") and isinstance(v, dict):  # {"font": {"size": 18}}
+                    for part, w in v.items():
+                        name = _TITLE_PARTS.get(str(part).lower())
+                        if name in ("title_size", "title_bold"):
+                            out.setdefault(name, w)
+                elif inner in _TITLE_PARTS:
+                    out.setdefault(_TITLE_PARTS[inner], v)
+            continue
         out.setdefault(_CHART_ALIASES.get(key, key), value)
+    if isinstance(out.get("title_position"), str):
+        try:
+            out["title_position"] = title_place(out["title_position"])
+        except OfficeError:  # left as it is: the skill says what it can be
+            pass
+    if isinstance(out.get("data_label_position"), str):
+        out["data_label_position"] = label_place(out["data_label_position"])
+    if isinstance(out.get("title_size"), str):  # "larger", "+4", "18pt"
+        text = out["title_size"].strip().lower()
+        number = re.fullmatch(r"([+-]?)\s*(\d+(?:\.\d+)?)\s*(?:pt|points?)?", text)
+        if number and number.group(1):
+            out.setdefault("title_size_change", float(number.group(1) + number.group(2)))
+            del out["title_size"]
+        elif number:
+            out["title_size"] = float(number.group(2))
+        elif text in _SIZE_WORDS:
+            out.setdefault("title_size_change", _SIZE_WORDS[text])
+            del out["title_size"]
+    if isinstance(out.get("data_labels"), str):  # "data_labels": "outside end" is where they go
+        text = out["data_labels"].strip().lower()
+        shown = text not in ("none", "off", "hide", "hidden", "false", "no")
+        if shown and text not in ("on", "show", "shown", "true", "yes", "values"):
+            out.setdefault("data_label_position", label_place(text))
+        out["data_labels"] = shown
     if isinstance(out.get("legend"), bool):
         out["legend"] = "right" if out["legend"] else "none"
     if isinstance(out.get("size"), str):

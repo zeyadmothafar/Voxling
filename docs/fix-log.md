@@ -1,0 +1,151 @@
+# Fix log
+
+Every problem found while using Vayke: what was seen, why it happened, what changed, and where it
+stands. Newest first.
+
+**Status** is one of:
+- **Open:** being worked on (the session doing it is named).
+- **Fixed:** done and tested on this PC, not on GitHub yet.
+- **Pushed:** on GitHub, in the commit named.
+
+Each kind of fix is worked on in its own session. That session reports back, and the entry here is
+updated.
+
+---
+
+## 2026-12-17: Second outside audit (Gemini, round 2)
+The audit's claims are checked one by one: each is reproduced with a failing test before it's fixed.
+- **Security bypasses.** Status: Fixed on branch `claude/confident-elion-e654fb`, not merged yet.
+  Each finding has a test that failed first. Covers:
+  - commands that slip past the read-only check: Unicode quotes, `%CD%` with `&` in the folder,
+    secret reads, multi-line tricks;
+  - `focus #N` and bare clicks that skip confirmation;
+  - a Unicode space in link schemes;
+  - zip bombs, unzipping secret files, Excel formulas that call out;
+  - the order of link checks, and Practice mode resolving network shares.
+- **Privacy leaks.** Status: Fixed on branch `claude/stoic-raman-1a1e2a`, not merged yet. 48 new
+  tests, each failing on the old code. The camera is now off until the user allows it, and a badge
+  shows when it is on. Covers:
+  - camera consent and the camera light staying on;
+  - OCR reading password fields, admin windows and Vayke's own windows;
+  - YouTube summaries spending money without asking and going to Google whatever the provider;
+  - screenshots and secrets reaching the wrong provider.
+- **Reliability.** Status: Fixed on branch `claude/zealous-galileo-f734ef`, not merged yet. Two
+  claims did not hold up as written: a skipped secret on a missing element, and responses queued
+  on fatal errors. Paint now stops the moment the user touches the mouse or keyboard. Covers:
+  - Paint's unconfirmed clear, missing stop checks and huge shapes;
+  - OpenAI Realtime running half-received tool calls;
+  - stuck confirmations and the lock;
+  - regressions from `9ad09f3` and `f8e8d15`;
+  - the emergency-stop race;
+  - a list of medium bugs.
+- **Packaged-build blockers.** Status: Fixed on branch `claude/dreamy-faraday-d74649`, not merged
+  yet. The packaged app loads all 99 skills and starts cleanly. The installer itself is not built
+  yet. Skills vanish when packaged, the desktop shortcut fails, and a write goes into the
+  read-only install folder.
+- **Chart and slide bugs.** Status: Fixed, not pushed. All seven were real, and each has a test that
+  failed first:
+  - a cell address such as `UP2` was read as the direction "up";
+  - numbers in a move like `"right 2"` were ignored;
+  - `shift_rows=0` was refused;
+  - colouring point by point had no limit (now capped at 500 points);
+  - a deck-wide "full screen" skipped pictures placed in the same call;
+  - a theme turned the white text on dark bands dark;
+  - going back from full screen left the dark bands behind.
+
+  The three slide fixes are tested only against a stand-in PowerPoint, because the real one was in
+  use.
+
+## 2026-12-17: The chart title can't be moved to the centre of the chart
+- **Seen:** "move the chart title to the center of the chart" did nothing.
+- **Why:** the chart skill could set a title's text but not where it sits, and dragging inside a
+  chart does nothing from Vayke.
+- **Fix:**
+  - The chart skill now places the title: centred at the top, the middle of the plot, top left or
+    right, or overlaid.
+  - It also sets the title's size and bold, the axis titles, and where the data labels sit.
+  - It reads each change back and says where the title now is.
+- **Tested:** in a hidden real Excel, the title was centred to within 2 points. With Gemini against a
+  stand-in Excel, all 3 runs worked ($0.10).
+- **Status:** Fixed, not pushed.
+
+## 2026-12-17: "Move the chart right" moved it up, then down, then not at all
+- **Seen:** a request to move a chart right moved it up and then down. In a later conversation it
+  didn't move at all.
+- **Why:**
+  - Gemini didn't know which cells the chart was on, so it guessed a fixed cell.
+  - In a new conversation it dragged the chart with the mouse. Those drags never move an Excel chart.
+- **Fix:**
+  - Directions (right, left, up, down) now move the chart from where it is, by columns or rows. This
+    also works on right-to-left sheets.
+  - Every chart result now says which cells the chart covers.
+  - A drag that starts on an Excel chart is stopped (Excel's own hit test checks), and Gemini is
+    given the exact chart-skill call instead.
+  - When Excel is in front, Gemini is told that charts change through the chart skill.
+- **Status:** Fixed, not pushed.
+
+## 2026-12-17: The chart was moved and recoloured "done", but nothing changed
+- **Why:** there was no skill for changing an existing chart. Clicks on the ribbon went through but
+  didn't do the job.
+- **Fix:**
+  - `office.excel_chart_update` changes a chart's place, size, colours, type, title, legend and
+    labels, then reads the result back from Excel.
+  - After a "done" that nothing confirmed, Vayke checks the screen once.
+- **Status:** Pushed, `9ad09f3`.
+
+## 2026-12-17: Provider switch, Settings and Paint problems
+- **Seen:**
+  - "Model for conversations" and the Voice page didn't follow the chosen provider.
+  - The dropdown highlight only covered part of each row.
+  - The resize-arrow pointer stayed inside windows.
+  - Paint got a pasted picture instead of a drawing.
+  - A paste that worked was reported as "stopped because the mouse moved".
+  - "Make the images full screen" in slides did nothing but said it was done.
+- **Status:** Pushed, `f8e8d15`.
+
+## 2026-12-17: Paint drawing, seeing the screen, YouTube
+- **Seen:**
+  - Paint drawings were only boxes and ignored the canvas size.
+  - "Go to minute 10" on YouTube said done but didn't seek.
+  - A YouTube summary opened a Google search first.
+  - Buttons were found and results checked unreliably.
+- **Status:** Pushed, `7cdf513`.
+
+## 2026-12-17: Language, dialect and a deck with five pictures
+- **Seen:**
+  - In Arabic, Vayke sometimes switched to English.
+  - It didn't follow the user's dialect.
+  - A deck with 5 pictures got 1 picture, and the first try ended the conversation.
+  - Plus the Gemini audit items.
+- **Status:** Pushed, `8c4baf8`.
+
+## 2026-12-16: Settings crash "Internal C++ object (Combo) already deleted"
+- **Why:** a closed Settings window still reacted to mode changes.
+- **Status:** Pushed, `cc96b86`.
+
+## 2026-12-16: An Arabic version made a new deck; the orange and black theme failed
+- **Status:** Pushed, `cb52746`. The same commit added image generation and on-PC memory.
+
+## 2026-12-16: PowerPoint, then summary, then Outlook draft stalled; captions stuttered; files not found
+- **Status:** Pushed in `f836e78`, `445c48d` and `ac7e117`.
+
+## 2026-12-16: The bubble froze on "Right click Desktop"; desktop sort said done but wasn't
+- **Status:** Pushed, `b2303db`.
+
+## 2026-12-16: Run dialog errors; "Cancelled" after allowing the mouse
+- **Status:** Pushed, `b342819`. The same commit added the background skills.
+
+## 2026-12-16: Slow acting, an Excel fill that froze, too sensitive to noise
+- **Status:** Pushed in `c1451f4` and `da1227d`.
+
+## 2026-12-16: The orange pause stayed on the orb; actions were slow
+- **Status:** Pushed, `f0d029f`.
+
+## 2026-12-16: Asked for mouse permission too often
+- **Status:** Pushed, `39d827f`.
+
+## 2026-12-16: The bubble stayed after closing Vayke; "session not found" ended conversations
+- **Status:** Pushed, `dc7a8bb`.
+
+## 2026-12-16: "I'm in guide mode, I can't do that"
+- **Status:** Pushed, `d5dc8c8`.

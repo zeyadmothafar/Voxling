@@ -83,7 +83,9 @@ def test_summary_lists_focused_then_fields_buttons_tabs_and_never_a_password():
     assert lines[1:4] == ['e4 field "Formula Bar" = "=SUM(A1:A3)"', 'e5 field "Password" (password)', 'e2 button "Bold"']
     assert lines[4:] == ['e1 tab "Home"', 'e10 link "Help"'] and more == 0
     text = screen_summary(Observation(frame=FRAME, table=table, window=EXCEL))
-    assert text.startswith('[Vayke] In front: excel, window "Book1 - Excel". Controls: e6 row "A1" (focused); ')
+    assert text.startswith('[Vayke] In front: excel, window "Book1 - Excel". Move, resize or recolor a chart here '
+                           'with the skill office.excel_chart_update')
+    assert 'never drag it. Controls: e6 row "A1" (focused); ' in text
     assert "hunter2" not in text and "Some label" not in text and "Greyed" not in text and "Gone" not in text
     assert "act" in text
 
@@ -190,7 +192,9 @@ def test_a_new_window_is_summarised_when_the_model_is_quiet():
         h.session._awaiting = False
         await tools.watch_screen(False)
         await until(lambda: len(h.backend.contexts) == 2)
-        assert h.backend.contexts[1].startswith('[Vayke] In front: excel, window "Book1 - Excel". Controls: e1 combobox')
+        assert h.backend.contexts[1].startswith('[Vayke] In front: excel, window "Book1 - Excel". Move, resize or '
+                                                'recolor a chart here with the skill office.excel_chart_update')
+        assert 'never drag it. Controls: e1 combobox' in h.backend.contexts[1]
         await tools.watch_screen(False)
         assert len(h.backend.contexts) == 2  # nothing new
         await h.session.stop()
