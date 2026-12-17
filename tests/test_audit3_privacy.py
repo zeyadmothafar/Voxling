@@ -365,3 +365,252 @@ def test_h2_a_stuck_windows_ocr_call_neither_wedges_ocr_nor_holds_up_exit(monkey
             ocr._run(lambda: 1, timeout=0.5)
     finally:
         release.set()
+
+
+# =========================================================================== H1 camera
+
+
+def test_h1_the_camera_is_off_until_the_user_turns_it_on(tmp_path):
+    import json
+
+    from vayke.core.config import load_settings, save_settings
+
+    assert Settings().camera_allowed is False
+    old = tmp_path / "old.json"  # saved by an older Vayke, with the old default written out
+    old.write_text(json.dumps({"camera_allowed": True, "settings_version": 2}), encoding="utf-8")
+    assert load_settings(old).camera_allowed is False
+    s = Settings()
+    s.camera_allowed = True  # the user's own choice, saved by this Vayke
+    save_settings(s, tmp_path / "new.json")
+    assert load_settings(tmp_path / "new.json").camera_allowed is True
+
+
+@pytest.mark.parametrize("line, asks", [
+    ("look at this email", False),
+    ("see this?", False),
+    ("can you look at this for me", False),
+    ("don't turn on my camera", False),
+    ("do not use the webcam", False),
+    ("turn the camera off", False),
+    ("stop the camera", False),
+    ("متشغلش الكاميرا", False),
+    ("no enciendas la cámara", False),
+    ("n'allume pas la caméra", False),
+    ("zet de camera niet aan", False),
+    ("turn on the camera", True),
+    ("turn on the camera, I'm not sure what this is", True),
+    ("what am I holding?", True),
+    ("look at me", True),
+    ("شغل الكاميرا", True),
+    ("enciende la cámara", True),
+    ("¿qué tengo en la mano?", True),
+    ("wat heb ik in mijn hand", True),
+    ("allume la caméra", True),
+    ("zet de camera aan", True),
+])
+def test_h1_only_explicit_camera_words_count_and_negation_is_read(line, asks):
+    from vayke.brain.live.tools import asks_for_camera
+
+    assert asks_for_camera(line) is asks
+
+
+class FakeCamera:
+    """CameraSource stand-in: never touches a real webcam."""
+
+    made: list = []
+    slow_open = False  # open() waits until the test lets it finish
+
+    def __init__(self, index=0, **kw):
+        import threading
+
+        self.open_calls = self.closed = 0
+        self.opening = threading.Event()  # set while open() runs
+        self.let_open = threading.Event()
+        if not FakeCamera.slow_open:
+            self.let_open.set()
+        self.let_close = threading.Event()
+        self.let_close.set()
+        self.fail_grab = None
+        FakeCamera.made.append(self)
+
+    def open(self):
+        self.open_calls += 1
+        self.opening.set()
+        self.let_open.wait(10)
+
+    def grab(self):
+        from types import SimpleNamespace
+
+        if self.fail_grab is not None:
+            raise self.fail_grab
+        return SimpleNamespace(jpeg=b"camera", width=64, height=36, thumb=bytes([128] * 64), region=(0, 0, 64, 36))
+
+    def close(self):
+        self.let_close.wait(10)
+        self.closed += 1
+
+
+@pytest.fixture
+def fake_camera(monkeypatch):
+    import vayke.win.camera as camera_mod
+
+    FakeCamera.made = []
+    monkeypatch.setattr(camera_mod, "CameraSource", FakeCamera)
+    monkeypatch.setattr(FakeCamera, "slow_open", False)
+    yield FakeCamera
+    for cam in FakeCamera.made:  # nothing is left waiting
+        cam.let_open.set()
+        cam.let_close.set()
+
+
+def _cam_session(**settings):
+    from tests.test_live_session import make
+
+    h = make(camera_allowed=True, **settings)
+    h.cams = []
+    h.ev.live_camera = h.cams.append
+    return h
+
+
+def test_h1_each_line_turns_the_camera_on_once(fake_camera):
+    from tests.test_live_session import call_tool, run, say_line
+
+    async def main():
+        h = _cam_session()
+        await h.session.start()
+        await say_line(h, "turn on the camera please")
+        assert (await call_tool(h, "camera", "c1", on=True))["ok"]
+        assert (await call_tool(h, "camera", "c2", on=False))["ok"]
+        again = await call_tool(h, "camera", "c3", on=True)  # the same line, a few seconds later
+        assert not again["ok"] and len(fake_camera.made) == 1
+        await say_line(h, "turn the camera on again")
+        assert (await call_tool(h, "camera", "c4", on=True))["ok"]
+        await h.session.stop()
+
+    run(main())
+
+
+def test_h1_a_badge_shows_for_the_whole_time_camera_frames_go_out(fake_camera):
+    from tests.test_live_session import call_tool, run, say_line
+
+    async def main():
+        h = _cam_session()
+        await h.session.start()
+        await say_line(h, "use my webcam")
+        await call_tool(h, "camera", "c1", on=True)
+        assert h.cams == [True]
+        await call_tool(h, "camera", "c2", on=False)
+        assert h.cams == [True, False]
+        await say_line(h, "camera on please")
+        await call_tool(h, "camera", "c3", on=True)
+        await h.session.stop()  # the conversation ends with the camera on
+        assert h.cams == [True, False, True, False]
+
+    run(main())
+
+
+def test_h1_the_overlay_shows_a_camera_badge_by_the_orb():
+    from PySide6.QtWidgets import QApplication
+
+    from tests.test_ui_overlay import PRIMARY, Rig, _talk
+
+    QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
+    rig = Rig()
+    try:
+        _talk(rig)
+        assert not rig.overlay.camera_shown()
+        rig.bridge.liveCamera.emit(True)
+        rig.run(200)
+        assert rig.overlay.camera_shown()
+        key, box = rig.overlay._camera_place
+        assert key == PRIMARY.key and box[2] >= 16
+        assert "camera" in rig.overlay._items(PRIMARY, rig.clock.t)
+        rig.bridge.liveCamera.emit(False)
+        rig.run(200)
+        assert not rig.overlay.camera_shown()
+        rig.bridge.liveCamera.emit(True)
+        _talk(rig, "off", 600)  # the conversation ended: no camera
+        assert not rig.overlay.camera_shown()
+    finally:
+        rig.close()
+
+
+def test_h1_cancelling_while_the_camera_opens_still_turns_it_off(fake_camera):
+    from tests.test_live_session import run, say_line, until
+
+    async def main():
+        h = _cam_session()
+        await h.session.start()
+        await say_line(h, "turn on the camera")
+        from tests.test_live_session import FakeLiveBackend
+
+        fake_camera.slow_open = True  # the driver takes its time
+        h.backend.push(FakeLiveBackend.tool_call("c1", "camera", on=True))
+        await until(lambda: fake_camera.made and fake_camera.made[0].opening.is_set())
+        cam = fake_camera.made[0]
+        await h.session.stop()  # Esc twice, or the conversation ending, while it opens
+        cam.let_open.set()  # the driver finishes opening: the light would come on...
+        await until(lambda: cam.closed >= 1, timeout=3.0)  # ...and goes straight off
+        assert not h.session.camera_on()
+
+    run(main())
+
+
+def test_h1_a_camera_that_never_opens_is_closed_without_waiting_on_it(fake_camera, monkeypatch):
+    import time
+
+    from vayke.brain.live import tools as tools_mod
+    from tests.test_live_session import call_tool, run, say_line
+
+    monkeypatch.setattr(tools_mod, "CAMERA_OPEN_S", 0.2, raising=False)
+
+    async def main():
+        h = _cam_session()
+        await h.session.start()
+        await say_line(h, "turn on the webcam")
+        orig_init = FakeCamera.__init__
+
+        def wedged(self, *a, **kw):
+            orig_init(self, *a, **kw)
+            self.let_open.clear()  # never opens...
+            self.let_close.clear()  # ...and closing waits on the driver too
+
+        monkeypatch.setattr(FakeCamera, "__init__", wedged)
+        started = time.monotonic()
+        out = await asyncio.wait_for(call_tool(h, "camera", "c1", on=True), 5.0)
+        assert not out["ok"] and time.monotonic() - started < 3.0
+        cam = fake_camera.made[0]
+        cam.let_open.set()
+        cam.let_close.set()
+        from tests.test_live_session import until
+
+        await until(lambda: cam.closed >= 1, timeout=3.0)
+        await h.session.stop()
+
+    run(main())
+
+
+def test_h1_an_unplugged_camera_is_let_go_once_not_a_traceback_per_frame(fake_camera, caplog):
+    import logging
+
+    from vayke.win.camera import LOST, CameraError
+    from tests.test_live_session import call_tool, run, say_line
+
+    async def main():
+        h = _cam_session()
+        await h.session.start()
+        await say_line(h, "look at me through the camera")
+        await call_tool(h, "camera", "c1", on=True)
+        cam = fake_camera.made[0]
+        cam.fail_grab = CameraError(LOST)
+        with caplog.at_level(logging.INFO, logger="vayke"):
+            for _ in range(5):
+                await h.session._send_frame_now()
+        assert not h.session.camera_on() and cam.closed >= 1
+        assert h.cams == [True, False]
+        assert not [r for r in caplog.records if r.exc_info], "a traceback was logged"
+        assert sum("stopped sending pictures" in n[1] for n in h.ev.notices) == 1
+        await h.session._send_frame_now()  # the screen again
+        await h.session.stop()
+
+    run(main())

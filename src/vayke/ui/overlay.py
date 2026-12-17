@@ -95,6 +95,7 @@ from .overlay_paint import (
     YOU_PAD_X,
     YOU_PAD_Y,
     TextBlock,
+    camera_badge_box,
     caption_font,
     caption_size,
     ink_bounds,
@@ -105,6 +106,7 @@ from .overlay_paint import (
     orb_bounds,
     orb_glass_box,
     orb_outer_radius,
+    paint_camera_badge,
     paint_ink,
     paint_mute_button,
     paint_orb,
@@ -231,6 +233,7 @@ class Overlay(QObject):
         self._mute = None  # the mute button's click spot (MuteSpot): made when it first shows, real windows only
         self._mute_rect: tuple[int, int, int, int] | None = None
         self._mute_place: tuple[int, Box] | None = None  # (display key, local DIPs) while it shows or fades
+        self._camera_place: tuple[int, Box] | None = None  # the camera badge (display key, local DIPs) while on
         self._mute_fade = Tween(0.0)
         self._mute_hover = Tween(0.0)
         self._mute_press = False
@@ -417,6 +420,7 @@ class Overlay(QObject):
             (b.companionState, self._on_state),
             (b.liveState, self._on_live),
             (b.liveMuted, self._on_muted),
+            (b.liveCamera, self._on_camera),
             (b.voiceLevel, self._on_voice),
             (b.caption, self._on_caption),
             (b.pointerTarget, self._on_target),
@@ -839,6 +843,15 @@ class Overlay(QObject):
             self._mute.set_muted(self.orb.muted)
         self._wake()
 
+    def _on_camera(self, on: bool) -> None:
+        """The controller says the conversation sees the webcam (True) or the screen again."""
+        if self.orb.set_camera(bool(on)):
+            self._wake()
+
+    def camera_shown(self) -> bool:
+        """The camera badge is by the orb."""
+        return self._camera_place is not None
+
     def _mute_clicked(self) -> None:
         """The mute button was clicked: ask the controller; the look follows ``liveMuted``."""
         if self.mute_shown():
@@ -1123,6 +1136,13 @@ class Overlay(QObject):
             cx, cy = m.to_local(f.x, f.y)
             r = orb_outer_radius(f)
             avoid(m.key, (cx - r, cy - r, 2 * r, 2 * r))
+        # The camera badge rides on the orb's rim for as long as the conversation sees the webcam.
+        self._camera_place = None
+        if o.camera and f is not None and self._orb_mon is not None:
+            m = self._orb_mon
+            box = clamp_box(camera_badge_box(f, m, rtl=i18n.is_rtl()), inset(m.work_bounds(), 2.0))
+            self._camera_place = (m.key, snap_box(box, m.dpr))
+            avoid(*self._camera_place)
         if self._pill_place is not None and self._pill is not None and self._pill.active:
             avoid(self._pill_place[0].key, self._pill_place[1])
 
@@ -1140,6 +1160,8 @@ class Overlay(QObject):
             anchor = m.to_local(f.x, f.y)
             order = ("w", "e", "s", "n") if block.rtl else ("e", "w", "s", "n")
             near = mute_avoid if self._mute_place is not None and self._mute_place[0] == m.key else []
+            if self._camera_place is not None and self._camera_place[0] == m.key:
+                near = [*near, grow(self._camera_place[1], 4.0)]
             box, _ = place_box(anchor, label_size(block), m.work_bounds(), gap=orb_outer_radius(f) + LABEL_GAP, order=order,
                                avoid=near)
             box = snap_box(box, m.dpr)
@@ -1325,6 +1347,9 @@ class Overlay(QObject):
                     (mp[1], round(fade, 3), round(self.orb.mute.value(now), 3), round(self._mute_hover.value(now), 3),
                      self._mute_press, mat.version if mat else 0, round(self._clarity_of("mute"), 3), self._pal.name),
                 )
+        cp = self._camera_place
+        if cp is not None and cp[0] == mon.key and f is not None:
+            items["camera"] = (grow(cp[1], 3.0), (cp[1], round(f.opacity, 3)))
         for item in self.ink.items:
             box = ink_bounds(item, mon)
             if boxes_overlap(box, area):
@@ -1402,6 +1427,9 @@ class Overlay(QObject):
                 p, f, mon, dark=dark, placed=self._placed("orb", mon) if on_own else None,
                 clarity=self._clarity_of("orb") if on_own else 0.0,
             )
+        cp = self._camera_place
+        if cp is not None and cp[0] == mon.key and f is not None and wanted(grow(cp[1], 3.0)):
+            paint_camera_badge(p, cp[1], opacity=f.opacity)
         mp = self._mute_place
         if mp is not None and mp[0] == mon.key and wanted(grow(mp[1], MUTE_SHADOW_PAD)):
             paint_mute_button(
