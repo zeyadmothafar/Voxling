@@ -2,7 +2,10 @@
 
 Model ids here are suggestions: every model field in the UI stays free text.
 Defaults were checked against each provider's own documentation in December
-2026. Imports nothing heavy, so the UI can load it instantly.
+2026. For the open-model routes (Groq, Ollama, LM Studio) the default is the
+"balanced" pick of ``open_models`` and the list holds its picks for every kind
+of PC, so the two never disagree. Imports nothing heavy, so the UI can load it
+instantly.
 """
 from __future__ import annotations
 
@@ -65,7 +68,7 @@ CATALOG: tuple[ProviderInfo, ...] = (
         label="Groq",
         key_name="groq",
         key_url="https://console.groq.com/keys",
-        default_model="qwen/qwen3.8-27b",
+        default_model="qwen/qwen3.8-27b",  # Groq's only open model that can see images (a preview)
         fast_model="",
         models=("qwen/qwen3.8-27b",),
         supports_stt=True,
@@ -76,8 +79,8 @@ CATALOG: tuple[ProviderInfo, ...] = (
         label=N_("Ollama (on this PC)"),  # tr: a choice of service; keep the name Ollama
         key_name=None,
         default_model="qwen3-vl:8b",
-        fast_model="",
-        models=("qwen3-vl:8b",),
+        fast_model="",  # checks reuse the main model: a second one would need its own memory
+        models=("qwen3-vl:8b", "qwen3-vl:4b", "qwen3.8:27b"),
         local=True,
         note=N_("Runs on this PC with Ollama (ollama.com). No key, and nothing leaves your computer. Needs a model that can see images."),
     ),
@@ -85,9 +88,9 @@ CATALOG: tuple[ProviderInfo, ...] = (
         id="lmstudio",
         label=N_("LM Studio (on this PC)"),  # tr: a choice of service; keep the name LM Studio
         key_name=None,
-        default_model="",
+        default_model="qwen/qwen3-vl-8b",
         fast_model="",
-        models=(),
+        models=("qwen/qwen3-vl-8b", "qwen/qwen3-vl-4b", "qwen/qwen3.8-27b"),
         local=True,
         note=N_("Runs on this PC with LM Studio (lmstudio.ai). No key. Load a model that can see images and start the local server."),
     ),

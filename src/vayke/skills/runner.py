@@ -44,7 +44,7 @@ GROUP_TIMEOUT_S: dict[str, float] = {"office": 120.0, "images": 180.0}
 # Kinds whose question the setting "Ask before risky actions" may skip. Everything else always asks.
 SKIPPABLE_KINDS = frozenset({"files", "system"})
 ALWAYS_ASK_KINDS = frozenset({"delete", "send", "command", "install", "network", "privacy", "power", "quit"})
-CATALOGUE_BUDGET = 6000  # bytes of skill catalogue in a prompt
+CATALOGUE_BUDGET = 6_600  # bytes of skill catalogue in a prompt
 MAX_ARGS_TEXT = 20_000  # characters of arguments given as JSON text
 
 Confirm = Callable[[dict], Awaitable[bool]]
@@ -283,7 +283,8 @@ def catalogue(registry: dict[str, Skill], *, budget: int = CATALOGUE_BUDGET) -> 
                 # a blank window, or a folder lookup into a PC-wide search.
                 keep_all = s.name in ("office.outlook_draft", "web.email", "files.find", "office.ppt_read",
                                       "web.calendar", "office.ppt_new", "office.ppt_update",
-                                      "images.generate", "office.add_image")
+                                      "images.generate", "office.add_image", "web.video_time",
+                                      "web.video_summary")
                 hint = args_hint(s.params or {}, upto=None if keep_all else upto, types=types)
                 lines.append(f"{s.name}({hint}): {_first_sentence(str(s.summary or ''), limit)}")
         return "\n".join(lines)

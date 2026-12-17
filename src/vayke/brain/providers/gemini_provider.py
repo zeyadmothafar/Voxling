@@ -72,7 +72,7 @@ def thinking_levels(model: str) -> tuple[str, ...] | None:
         return ("low", "medium", "high", "xhigh")
     if m.startswith("gemini-4"):
         return ("low", "medium", "high")  # Carbon, Argon and names we do not know yet
-    if m.startswith(("gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite")):
+    if m.startswith(("gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.1-flash-lite")):  # 3.5-flash takes minimal too
         return ("minimal", "low", "medium", "high")
     if m.startswith("gemini-3"):
         return ("low", "medium", "high")

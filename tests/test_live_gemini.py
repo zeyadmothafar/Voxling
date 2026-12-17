@@ -217,9 +217,18 @@ def test_setup_default_configuration():
         "realtimeInputConfig": REALTIME,
         "inputAudioTranscription": {},
         "outputAudioTranscription": {},
-        "contextWindowCompression": {"slidingWindow": {}},
+        "contextWindowCompression": {"triggerTokens": "40000", "slidingWindow": {"targetTokens": "20000"}},
         "sessionResumption": {},
     }}
+
+
+def test_web_search_is_a_tool_when_turned_on():
+    be = GeminiLiveBackend(api_key=KEY, web_search=True)
+    be._tools = TOOLS
+    be._behaviour = {t.name: be._tool_behaviour(t) for t in TOOLS}
+    tools = be.setup_message()["setup"]["tools"]
+    assert {"googleSearch": {}} in tools and "functionDeclarations" in tools[0]
+    assert {"googleSearch": {}} not in GeminiLiveBackend(api_key=KEY).setup_message()["setup"].get("tools", [])
 
 
 def test_setup_voice_language_thinking_and_resume():

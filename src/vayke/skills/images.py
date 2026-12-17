@@ -269,10 +269,12 @@ def _save(encoded: str, plan: _Generation, ctx: SkillContext, path: Path | None 
         raise Refused(_NO_IMAGE) from None
 
     path = path or plan.destination
-    _check_destination(path, ctx)
     if plan.create_folder:
-        with _FOLDER_LOCK:  # several images finishing together all create Pictures\Vayke at once
+        # Before the check: Windows reports a path differently once its folder exists, so a check made
+        # while another image is creating Pictures\Vayke could fail. Created only once an image arrived.
+        with _FOLDER_LOCK:
             path.parent.mkdir(parents=True, exist_ok=True)
+    _check_destination(path, ctx)
     temp = None
     try:
         with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".vayke-image-", suffix=".tmp", delete=False) as out:
@@ -333,6 +335,13 @@ async def generate(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     label = _LABELS[plan.provider]
     data = {"path": saved[0], "paths": saved, "provider": plan.provider, "model": _MODELS[plan.provider],
             "width": sizes[0][0], "height": sizes[0][1]}
+    if args.get("open_in") == "paint":
+        from .draw import _launch_paint
+
+        try:
+            data["opened"] = bool(await asyncio.to_thread(_launch_paint, Path(saved[0])))
+        except Exception:  # noqa: BLE001 - the picture is saved either way
+            data["opened"] = False
     if len(plan.prompts) == 1:
         return SkillResult(True, f'Generated one image with {label} and saved it as "{saved[0]}".', data)
     summary = f"Generated {len(saved)} of {len(plan.prompts)} images with {label}. Their paths are in data.paths, in order."
@@ -390,6 +399,8 @@ _SKILL = FunctionSkill(
         "path": {"type": "string", "minLength": 1, "maxLength": 1024,
                  "description": "Existing folder or new .png path. Default: unique PNGs in Pictures\\Vayke."},
         "aspect_ratio": {"type": "string", "enum": list(_SIZES), "description": "Default: 1:1 (square). 16:9 suits slides."},
+        "open_in": {"type": "string", "enum": ["none", "paint"],
+                    "description": "paint: open the (first) picture in Paint, for 'draw it in Paint' requests."},
     }, "additionalProperties": False},
     generate, describe_fn=_describe, risk_fn=_risk, prepare_fn=_prepare,
 )

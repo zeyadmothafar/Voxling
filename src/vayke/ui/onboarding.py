@@ -25,6 +25,7 @@ from .i18n import N_, tr
 
 STEP_NAMES: tuple[str, ...] = ("welcome", "disclosure", "model", "consent", "voice", "try")
 RECOMMENDED_VENDOR = "gemini"  # Google: one key does everything
+OPEN_MODEL_ROUTES = ("ollama", "lmstudio", "groq")  # services with free, open models: the guide helps pick one
 DISCLOSURE_STEP = 1
 MODEL_STEP = 2
 CONSENT_STEP = 3
@@ -219,6 +220,9 @@ class Onboarding(W.Window):
         pcol.setSpacing(6)
         pcol.addWidget(self.provider)
         pcol.addWidget(self.provider_note)
+        self.open_models_link = W.LinkButton(tr("Which open model should I use?"))  # tr: opens the guide to free, open models
+        pcol.addWidget(self.open_models_link, 0, Qt.AlignmentFlag.AlignLeft)
+        self._guide = None
         grid.addWidget(self._field_label(tr("Service")), 0, 0, Qt.AlignmentFlag.AlignTop)  # tr: field label: the AI service
         grid.addLayout(pcol, 0, 1)
 
@@ -257,6 +261,7 @@ class Onboarding(W.Window):
         self.key.changed.connect(self._update_nav)
         self.key.edited.connect(self._update_nav)
         self.demo_link.clicked.connect(self.use_demo)
+        self.open_models_link.clicked.connect(self.open_models_guide)
         return page
 
     def _field_label(self, text: str) -> QWidget:
@@ -441,6 +446,7 @@ class Onboarding(W.Window):
         note = W.provider_note(info)
         self.provider_note.setText(note)
         self.provider_note.setVisible(bool(note))
+        self.open_models_link.setVisible(vendor in OPEN_MODEL_ROUTES)
         current = s.model() if s.vendor() == vendor or (W.is_demo(vendor) and W.is_demo(s.vendor())) else ""
         if not current and info is not None:
             current = info.default_model or (info.models[0] if info.models else "")
@@ -488,6 +494,18 @@ class Onboarding(W.Window):
         if urls != self.ctx.settings.base_urls:
             self.ctx.settings.base_urls = urls
             self.bridge.settingsSaved.emit()
+
+    def open_models_guide(self) -> None:
+        """The guide to open models, for the service picked here."""
+        import shiboken6
+
+        from .open_models_guide import OpenModelsGuide
+
+        if self._guide is None or not shiboken6.isValid(self._guide):
+            self._guide = OpenModelsGuide(self.ctx, self._vendor)
+        else:
+            self._guide.set_route(self._vendor)
+        self._guide.present()
 
     def use_demo(self) -> None:
         i = self.provider.findData("demo")

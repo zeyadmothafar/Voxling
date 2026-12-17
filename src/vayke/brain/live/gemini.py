@@ -101,6 +101,8 @@ _LANGUAGES = {
     "ml": "ml-IN",
 }
 
+CONTEXT_TRIGGER_TOKENS = 40_000  # trim the conversation's context here...
+CONTEXT_TARGET_TOKENS = 20_000  # ...down to this (the instruction and tools always stay)
 CONTEXT_STALE_S = 10.0  # the service silent this long during a 'turn': the turn is over
 _THINKING_LEVELS = ("MINIMAL", "LOW", "MEDIUM", "HIGH")
 _SCHEMA_TYPES = {"object", "string", "array", "boolean", "integer", "number", "null"}
@@ -376,6 +378,7 @@ class GeminiLiveBackend:
         start_sensitivity: str = "LOW",
         media_resolution: str = "MEDIA_RESOLUTION_LOW",
         connect: ConnectFn | None = None,
+        web_search: bool = False,
     ) -> None:
         self.model = clean_model(model) or DEFAULT_MODEL
         self.name = f"gemini-live:{self.model}"
@@ -384,6 +387,7 @@ class GeminiLiveBackend:
         self._url = live_url(base_url)
         self.voice = (voice or "").strip()
         self.language = language_code(language)
+        self.web_search = bool(web_search)
         self.silence_ms = max(0, int(silence_ms))
         # How readily the service decides the user started speaking. HIGH treats background
         # sound (a fan, a TV, typing) as speech and lets it interrupt Vayke; LOW needs real speech.
@@ -609,6 +613,9 @@ class GeminiLiveBackend:
                 }
                 for t in self._tools
             ]}]
+        if self.web_search:
+            # Google Search for current facts (news, prices, opening hours); answered by Google itself.
+            setup.setdefault("tools", []).append({"googleSearch": {}})
         setup["realtimeInputConfig"] = {
             "automaticActivityDetection": {
                 "disabled": False,
@@ -622,7 +629,10 @@ class GeminiLiveBackend:
         }
         setup["inputAudioTranscription"] = {}
         setup["outputAudioTranscription"] = {}
-        setup["contextWindowCompression"] = {"slidingWindow": {}}
+        # Every turn re-reads (and bills) the whole context, so trim it early: the default trims only
+        # at 80% of a very large window, which makes long conversations cost more each minute.
+        setup["contextWindowCompression"] = {"triggerTokens": str(CONTEXT_TRIGGER_TOKENS),
+                                             "slidingWindow": {"targetTokens": str(CONTEXT_TARGET_TOKENS)}}
         setup["sessionResumption"] = {"handle": self._handle} if resume and self._handle else {}
         return {"setup": setup}
 
@@ -1076,4 +1086,5 @@ def make_live_backend(settings: Any, secrets: Any) -> GeminiLiveBackend:
         language=getattr(settings, "language", "") or "",
         start_sensitivity="LOW",  # background sound is not speech (both noise settings)
         silence_ms=800 if getattr(settings, "live_noise_filter", "standard") == "strong" else 650,
+        web_search=bool(getattr(settings, "live_web_search", True)),
     )

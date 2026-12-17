@@ -60,6 +60,7 @@ STT_BASE: tuple[tuple[str, str], ...] = (
     ("auto", N_("Automatic (recommended)")),
     ("local:base", N_("On this PC, fast")),
     ("local:small", N_("On this PC, more accurate")),
+    ("local:large-v3-turbo", N_("On this PC, most accurate (best with a graphics card)")),
     ("off", N_("Off: typing only")),
 )
 OPENAI_VOICES: tuple[str, ...] = ("alloy", "ash", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer")
@@ -150,6 +151,17 @@ DECIDER_HELP = {
 }
 CLOUDFLARE_TOKEN = ProviderInfo(id="cloudflare", label="Cloudflare", key_name="cloudflare",
                                 key_url="https://dash.cloudflare.com/profile/api-tokens")
+
+# Services that run free, open models: the Your key page offers the open models guide for them.
+OPEN_MODEL_ROUTES: tuple[str, ...] = ("ollama", "lmstudio", "groq")
+
+
+def _open_models():
+    """The open model recommendations (imported when first needed)."""
+    from ..brain.providers import open_models
+
+    return open_models
+
 
 # A control wider than this (in pixels) goes under its words instead of beside them.
 SIDE_CONTROL_MAX = 340
@@ -443,6 +455,7 @@ class SettingsWindow(W.Window):
             tr("Arabic dialect"),  # tr: a setting: which kind of spoken Arabic Vayke uses in a conversation
             tr("How Vayke speaks Arabic in a conversation. Matching follows the dialect you speak."),
             self.arabic_dialect)
+        self.live_web_search = W.Toggle(name=tr("Search the web for current facts"))  # tr: a setting
         self.live_captions = W.Toggle(name=tr("Captions on screen"))
         self.live_mute_button = W.Toggle(name=tr("Mute button beside the orb"))  # tr: a setting; the small button that mutes the microphone in a conversation
         self.mute_button_row = W.setting_row(
@@ -454,6 +467,9 @@ class SettingsWindow(W.Window):
             self.interaction_row,
             W.setting_row(tr("Voice"), tr("The Google voice Vayke talks with in a conversation."), self.live_voice),
             self.arabic_dialect_row,
+            W.setting_row(tr("Search the web for current facts"),
+                          tr("For news, weather, prices and other things that change, Vayke asks Google Search. "
+                             "Everything else it answers from what it knows."), self.live_web_search),
             self.speaker_row,
             self.noise_row,
             W.setting_row(tr("Captions on screen"), tr("Shows what you and Vayke say, next to the orb."),
@@ -477,6 +493,7 @@ class SettingsWindow(W.Window):
 
         self.interaction.changed.connect(self._on_interaction)
         self.live_voice.currentIndexChanged.connect(lambda _i: self._set("live_voice", self.live_voice.data()))
+        self.live_web_search.toggled.connect(lambda on: self._set("live_web_search", bool(on)))
         self.arabic_dialect.currentIndexChanged.connect(
             lambda _i: self._set("arabic_dialect", self.arabic_dialect.data() or "match"))
         self.live_speaker.changed.connect(self._on_speaker)
@@ -496,6 +513,7 @@ class SettingsWindow(W.Window):
         if s.live_voice and s.live_voice not in dict(voices):
             voices.append((s.live_voice, s.live_voice))  # a name typed in an older version
         self.live_voice.set_items(voices, s.live_voice or "")
+        self.live_web_search.set_checked(bool(getattr(s, "live_web_search", True)))
         dialect = getattr(s, "arabic_dialect", "match")
         dialect = dialect if dialect in dict(ARABIC_DIALECT_CHOICES) else "match"
         self.arabic_dialect.set_items([(k, tr(v)) for k, v in ARABIC_DIALECT_CHOICES], dialect)
@@ -543,7 +561,10 @@ class SettingsWindow(W.Window):
         self.key = W.KeyField(self.ctx, saved_note=tr("Vayke does not show it again."))
         self.key_row = W.setting_row(tr("Key"), tr("Kept in Windows Credential Manager, never in a file."), self.key,
                                      below=True)
-        self._rows(card, self.provider_row, self.base_url_row, self.key_row)
+        self.open_models_button = W.button(tr("Open the guide"), "secondary")  # tr: opens the guide to open models
+        self.open_models_row = W.setting_row(tr("Open models"), "", self.open_models_button)  # tr: free AI models that run on this PC or on Groq
+        self._rows(card, self.provider_row, self.base_url_row, self.key_row, self.open_models_row)
+        self._guide = None
 
         self.where = W.StatusLine()
         _mirror_margins(self.where, 6, 4, 0, 0)
@@ -590,6 +611,7 @@ class SettingsWindow(W.Window):
         self.base_url.editingFinished.connect(self._on_base_url)
         self.key.changed.connect(self._on_key_changed)
         self.key.testRequested.connect(self._test_key)
+        self.open_models_button.clicked.connect(lambda: self.open_models_guide())
         self.effort.changed.connect(lambda v: self._set("effort", v))
         self.fast.editingFinished.connect(self._on_fast)
         self.live_model.editingFinished.connect(
@@ -637,13 +659,44 @@ class SettingsWindow(W.Window):
             self.key.set_provider(info)
         self.key_row.title_label.setText(tr("Key") if (info is None or info.key_name) else tr("No key needed"))
         self.key_row.description_label.setVisible(bool(info is None or info.key_name))
+        self._show_open_models(vendor)
         self.where.set("info", W.privacy_sentence(s, self.ctx.secrets))
+
+    def _show_open_models(self, vendor: str) -> None:
+        """The open models guide row: only for a service that runs open models."""
+        show = vendor in OPEN_MODEL_ROUTES
+        W.show_row(self.open_models_row, show)
+        if not show:
+            return
+        if vendor == "groq":
+            text = tr("Which of Groq's open models to use for each job, and what works less well.")
+        else:
+            om = _open_models()
+            text = tr("Free models that suit this PC. We recommend {model}. The guide shows what to download "
+                      "for each job, and what works less well.", model=om.recommended_model(vendor, om.pc_tier()))  # tr: {model} is a model id such as qwen3-vl:8b
+        self.open_models_row.description_label.setText(text)
+        self.open_models_row.description_label.setVisible(True)
+
+    def open_models_guide(self, route: str = "") -> None:
+        """Open the open models guide (one window, reused), showing ``route`` or the service in use."""
+        from .open_models_guide import OpenModelsGuide
+
+        route = route if route in OPEN_MODEL_ROUTES else self._vendor
+        guide = self._guide
+        if guide is None or not shiboken6.isValid(guide):
+            guide = self._guide = OpenModelsGuide(self.ctx, route)
+        elif route in OPEN_MODEL_ROUTES:
+            guide.set_route(route)
+        guide.present()
 
     def _on_provider(self, vendor: str) -> None:
         if self._loading or not vendor:
             return
         info = W.provider_info(vendor)
         model = (info.default_model or (info.models[0] if info.models else "")) if info else ""
+        if vendor in OPEN_MODEL_ROUTES:  # the open model that suits this PC (a smaller one on a small PC)
+            om = _open_models()
+            model = om.recommended_model(vendor, om.pc_tier()) or model
         if vendor != self.ctx.settings.vendor():
             self.ctx.settings.fast_provider = ""  # a quick model of the old provider would keep sending there
         self.ctx.settings.provider = f"{vendor}:{model}"
@@ -1202,6 +1255,15 @@ class SettingsWindow(W.Window):
         self.accepted = W.label("", "caption", wrap=True)
         leaves.addWidget(self.accepted)
 
+        camera = self._card(page, tr("Camera"))
+        camera_name = tr("Let Vayke look through the camera")  # tr: a setting; Vayke may turn on the webcam when asked
+        self.camera_allowed = W.Toggle(name=camera_name)
+        self._rows(camera, W.setting_row(
+            camera_name,
+            tr("Only when you ask in a conversation (\"look at this\", \"what am I holding?\"). Google sees the "
+               "camera instead of your screen until you say stop. The camera light shows when it's on."),
+            self.camera_allowed))
+
         memory = self._card(page, tr("Personal memory"))
         memory_name = tr("Use personal memory")
         cloud_name = tr("Let the AI use my memory")
@@ -1271,6 +1333,7 @@ class SettingsWindow(W.Window):
 
         self.memory_enabled.toggled.connect(self._on_memory_enabled)
         self.memory_cloud.toggled.connect(lambda on: self._set("memory_cloud", bool(on)))
+        self.camera_allowed.toggled.connect(lambda on: self._set("camera_allowed", bool(on)))
         self.preference_notes.textChanged.connect(self._on_preference_edit)
         self.save_preferences.clicked.connect(self._save_preferences)
         self.clear_preferences.confirmed.connect(self._clear_preferences)
@@ -1295,6 +1358,7 @@ class SettingsWindow(W.Window):
                                         sentence=W.privacy_sentence(s, self.ctx.secrets)))
         self.accepted.setText(tr("You accepted this during setup.") if s.disclosure_accepted
                               else tr("Not accepted yet. Setup asks before Vayke starts working."))
+        self.camera_allowed.set_checked(bool(getattr(s, "camera_allowed", True)))
         self.memory_enabled.set_checked(s.memory_enabled)
         self.memory_cloud.set_checked(s.memory_cloud)
         self._load_preference_notes()

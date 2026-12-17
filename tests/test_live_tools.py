@@ -342,11 +342,12 @@ def test_check_answers_from_the_fast_model():
     async def main():
         h = await started(checker_turns=[["yes: the file is saved"], ["what?"]])
         out = await call_tool(h, "check", call_id="c1", question="Is the file saved?")
-        assert out == {"answer": "yes", "why": "the file is saved"}
+        assert out == {"answer": "yes", "why": "the file is saved", "seen": "controls, picture"}
         sent = h.checker.messages[0]
         assert sent[1].images and "Is the file saved?" in sent[1].text
+        assert 'field "Name"' in sent[1].text, "the window's controls go with the question"
         out = await call_tool(h, "check", call_id="c2", question="Is it open?")
-        assert out["answer"] == "unsure"
+        assert out["answer"] == "unsure" and "Do not say it is done" in out["hint"]
         await h.session.stop()
 
     run(main())
@@ -919,34 +920,44 @@ class ChoiceDecider:
         return out
 
 
-def test_check_asks_the_decision_model_and_maps_its_probability():
+def test_check_falls_back_to_the_decision_model_and_maps_its_probability():
+    """The check model answers first (it reads exact text best); the decision model answers when it fails."""
+    from vayke.core.types import ProviderError
+
     async def main():
-        h = await started(checker_turns=[["yes: unused"]])
+        h = await started()
+
+        def broken(spec):
+            raise ProviderError("Google did not answer.")
+
+        h.session.tools.h.deps.make_provider = broken
         for yes, answer, why in ((0.87, "yes", "Decision model, 87% sure."), (0.2, "no", "Decision model, 80% sure."),
                                  (0.55, "unsure", "Decision model, not sure (55% yes).")):
             dec = ChoiceDecider(yes=yes)
             h.deps.decider = lambda dec=dec: dec
             out = await call_tool(h, "check", call_id=f"c{yes}", question="Is the file saved?")
-            assert out == {"answer": answer, "why": why, "confidence": round(max(yes, 1 - yes), 2)}
+            assert {k: out[k] for k in ("answer", "why", "confidence")} == {
+                "answer": answer, "why": why, "confidence": round(max(yes, 1 - yes), 2)}
+            assert out["seen"].endswith("(decision model)")
             jpeg, context, qs = dec.asked[0]
             assert jpeg and qs[0].kind == "yes_no" and qs[0].text == "Is the file saved?"
             assert 'In front: fixture, window "Fixture".' in context
-        assert h.checker.calls == 0, "the chat model is not asked"
+            assert 'field "Name"' in context, "what was read exactly goes with it"
         await h.session.stop()
 
     run(main())
 
 
-def test_check_falls_back_to_the_chat_model_when_the_decision_model_fails():
+def test_check_asks_the_check_model_before_the_decision_model():
     from vayke.core.types import ProviderError
 
     async def main():
         h = await started(checker_turns=[["no: a dialog is open"]])
-        dec = ChoiceDecider(fail=ProviderError("Google did not accept the key."))
+        dec = ChoiceDecider(yes=0.9)
         h.deps.decider = lambda: dec
         out = await call_tool(h, "check", question="Is the file saved?")
-        assert out == {"answer": "no", "why": "a dialog is open"}
-        assert len(dec.asked) == 1 and h.checker.calls == 1
+        assert out == {"answer": "no", "why": "a dialog is open", "seen": "controls, picture"}
+        assert dec.asked == [] and h.checker.calls == 1
         h.deps.decider = lambda: (_ for _ in ()).throw(ProviderError("no key"))  # cannot even be made
         out = await call_tool(h, "check", call_id="c2", question="Is it saved?")
         assert out["answer"] in ("yes", "no", "unsure") and h.checker.calls == 2
@@ -1106,7 +1117,7 @@ def test_stuck_coordinate_provider_releases_the_action_without_clicking(monkeypa
             await asyncio.Event().wait()
 
         monkeypatch.setattr(resolve, "LOCATE_TIMEOUT_S", 0.02)
-        monkeypatch.setattr(h.session.tools.resolver, "locate", hang)
+        monkeypatch.setattr(h.session.tools.resolver, "locate_target", hang)
         out = await call_tool(h, "act", "slow", lines=['click @"purple elephant"'])
         assert not out["ok"] and "fresh ref" in out["results"][0] and not h.inp.events
         assert "elements" in await call_tool(h, "look", "next")

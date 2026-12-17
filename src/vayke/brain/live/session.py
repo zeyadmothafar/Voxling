@@ -64,6 +64,30 @@ REPLY_GRACE_S = 12.0  # one bounded wait after asking for the missing reply
 REPLY_TEXT = ("(Vayke: no reply reached the user. Acknowledge their latest request aloud and continue "
               "only unfinished work. If anything is unclear, ask them to repeat it. "
               "Never repeat an action or treat this reminder as approval.)")
+_CANCEL_TEXT = {
+    "stop": "The user pressed Esc twice to stop this. Don't retry unless they ask.",
+    "takeover": ("Stopped: the real mouse or keyboard was used while Vayke was acting, so Vayke let go. "
+                 "Tell the user you stopped because the mouse or keyboard moved, and ask whether to try again."),
+}
+
+
+def _warm_ocr() -> None:
+    try:
+        from ...win import ocr
+
+        ocr.available()
+    except Exception:  # noqa: BLE001 - OCR is optional
+        pass
+
+
+def frame_is_black(frame) -> bool:
+    """An all-black capture: DRM-protected video or a game in exclusive full-screen, not a dark scene."""
+    thumb = getattr(frame, "thumb", None)
+    if not thumb:
+        return False
+    return max(thumb) <= 12 and sum(thumb) <= len(thumb) * 3
+
+
 def conversation_language(settings) -> str:
     """The language a conversation speaks: the speech language if one is set, else Vayke's own language."""
     spoken = (getattr(settings, "language", "") or "").strip()
@@ -201,6 +225,9 @@ class LiveSession:
         self.deps = deps
         self.d = deps
         self._language = ""  # the conversation's language code, set at start
+        self._screen_black = False  # the last frame was all black (protected or exclusive full-screen)
+        self._cancel_why = "stop"  # why running tools were cancelled: "stop" (Esc twice) or "takeover"
+        self._camera = None  # a CameraSource while the user has the camera on; frames come from it
         self.clock = deps.clock
         self.sleep = deps.sleep
         self.halted = False  # Esc twice: running actions stop (reset by the next tool call)
@@ -284,6 +311,7 @@ class LiveSession:
         # The window in front is read while the connection opens, so the model knows its controls
         # before the user's first request and does not have to call look first.
         summary = asyncio.ensure_future(self.tools.summary_now()) if self.tools.summaries else None
+        self._spawn(asyncio.to_thread(_warm_ocr))  # the first look/check/find then needn't wait ~3 s
         try:
             names = await asyncio.to_thread(self.tools.skill_names)  # the first call imports the skill modules
             catalogue = self.tools.skill_catalogue() if names else ""
@@ -307,7 +335,8 @@ class LiveSession:
                                 "approval.")
             if names:
                 log.info("live instruction: %d bytes, %d skills", len(instruction.encode("utf-8")), len(names))
-            await d.backend.connect(instruction, tool_specs(names, recall=recall, remember=shared))
+            await d.backend.connect(instruction, tool_specs(names, recall=recall, remember=shared,
+                                                              camera=bool(getattr(d.settings, "camera_allowed", True))))
         except BaseException as exc:
             if summary is not None:
                 summary.cancel()
@@ -446,6 +475,9 @@ class LiveSession:
             except TimeoutError:
                 log.warning("the audio devices did not close within %.0f s; left behind", AUDIO_CLOSE_S)
             await self._stop_step(self.tools.shutdown(), "the tools")
+            camera, self._camera = self._camera, None
+            if camera is not None:  # the camera light goes off with the conversation
+                await self._stop_step(asyncio.to_thread(camera.close), "the camera")
             me = asyncio.current_task()
             pending = [t for t in [*self._tool_tasks.values(), *self._pumps, self._frame_task, self._watch_task,
                                    *self._tasks]
@@ -516,6 +548,7 @@ class LiveSession:
         """
         cancelled = False
         if self._running and self._busy and self.tools.posted_input():
+            self._cancel_why = "takeover"
             self._stop_actions_now()
             cancelled = True
         if self.tools.job_running:
@@ -861,6 +894,27 @@ class LiveSession:
             self._got_output = True
         self._update_state()
 
+    def camera_on(self) -> bool:
+        return self._camera is not None
+
+    async def set_camera(self, source) -> None:
+        """Show Gemini the camera (a started CameraSource) instead of the screen, or the screen again (None)."""
+        old, self._camera = self._camera, source
+        if old is not None and old is not source:
+            try:
+                await asyncio.to_thread(old.close)
+            except Exception:  # noqa: BLE001 - the light must still go off: close() is idempotent and retried at stop
+                log.warning("closing the camera failed", exc_info=True)
+        self._last_frame = None  # the next frame goes out whatever it looks like
+        self._last_frame_try = 0.0
+        if source is not None:
+            log.info("live: camera on")
+            self.d.events.notice("info", N_("The camera is on. Vayke sees it instead of your screen."),
+                                 N_('Say "stop the camera" when you\'re done.'))
+        elif old is not None:
+            log.info("live: camera off")
+            self.d.events.notice("info", N_("The camera is off. Vayke sees your screen again."), "")
+
     def _language_reminder(self) -> str:
         """Appended to Vayke's own notes: they're English, and a model reading them drifts into English."""
         from .prompt import LANGUAGE_NAMES
@@ -948,7 +1002,8 @@ class LiveSession:
         except asyncio.CancelledError:
             if ev.call_id in self._service_cancelled or not self._running:
                 return  # the service withdrew the call, or the conversation is over: no answer
-            result = {"ok": False, "error": "The user stopped this."}
+            why, self._cancel_why = self._cancel_why, "stop"
+            result = {"ok": False, "error": _CANCEL_TEXT.get(why, _CANCEL_TEXT["stop"])}
         except Exception:
             log.exception("live tool failed: %s", ev.name)
             result = {"ok": False, "error": "That did not work because of a problem inside Vayke."}
@@ -1156,6 +1211,8 @@ class LiveSession:
         for task in list(self._tool_tasks.values()):
             if not task.done():
                 task.cancel()
+        if self._camera is not None:  # stop everything includes the camera
+            self._spawn(self.set_camera(None))
         try:
             d.speaker.flush()
         except Exception:
@@ -1316,7 +1373,11 @@ class LiveSession:
             window = await asyncio.to_thread(d.shell.foreground)
             if not self._running:
                 return
-            frame = await asyncio.to_thread(self.tools.grab, window, d.settings.max_edge)
+            camera = self._camera
+            if camera is not None:
+                frame = await asyncio.to_thread(camera.grab)
+            else:
+                frame = await asyncio.to_thread(self.tools.grab, window, d.settings.max_edge)
         except asyncio.CancelledError:
             raise
         except CaptureError as exc:
@@ -1329,6 +1390,15 @@ class LiveSession:
             return
         if not self._running:
             return
+        black = frame_is_black(frame) and self._camera is None
+        if black != self._screen_black:
+            self._screen_black = black
+            title = (getattr(window, "title", "") or "the window in front")[:80]
+            note = (f"[Vayke] The picture of {title} is black: it is probably a protected video or a game in "
+                    "exclusive full-screen, which Windows won't let Vayke see. Don't guess what is on it; tell "
+                    "the user if it matters." if black else "[Vayke] The screen is visible again.")
+            log.info("live: the screen capture is %s", "black (protected or exclusive full-screen)" if black else "visible again")
+            self._spawn(self.write_context(note))
         if self._last_frame is not None and frame_diff(self._last_frame, frame) < SAME_FRAME:
             return
         try:
