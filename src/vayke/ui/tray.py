@@ -30,6 +30,8 @@ log = logging.getLogger("vayke.ui.tray")
 
 _BUSY_FRAMES = 8
 DONE_LINGER_MS = 1500  # the tray orb stays green this long after a request finishes, like the orb
+UPDATE_FIRST_CHECK_MS = 45_000  # the daily update check waits until Vayke has settled after starting
+UPDATE_RECHECK_MS = 6 * 3600 * 1000  # then looks again now and then; core.updates.due() keeps it to once a day
 
 
 def _alive(obj) -> bool:
@@ -79,6 +81,9 @@ class Tray(QObject):
         self._frame = 0
         self._mode = ctx.settings.mode if ctx.settings.mode in W.MODE_ORDER else "background"
         self._last_toast = 0.0
+        self._last_toast_kind = ""  # "update" when the last balloon offered a new version
+        self.updates = None  # ui.updates.UpdateChecker, set in start()
+        self._update_timer: QTimer | None = None
         self._icons: dict[tuple[str, int], QIcon] = {}
         self._mode_actions: dict[str, QAction] = {}
         self._theme_name = ""
@@ -115,7 +120,7 @@ class Tray(QObject):
             self.icon = QSystemTrayIcon(self._icon_for("idle", 0), self)
             self.icon.setContextMenu(self.menu)
             self.icon.activated.connect(self._activated)
-            self.icon.messageClicked.connect(lambda: self.show_panel("orb"))
+            self.icon.messageClicked.connect(self._message_clicked)
             self.icon.show()
         else:
             log.info("no system tray here; the panel opens with the shortcut only")
@@ -123,12 +128,16 @@ class Tray(QObject):
         i18n.languageChanged.connect(self._on_language)
         self._language_wired = True
         self._refresh_state()
+        self._start_update_checks()
         if not self.ctx.settings.onboarded:
+            log.info("first start: opening setup")
             self.show_onboarding()
 
     def stop(self) -> None:
         """Take the icon away and close every window (called on quit)."""
         self._spin.stop()
+        if self._update_timer is not None:
+            self._update_timer.stop()
         self._done_timer.stop()
         # Nothing from the brain reaches the tray once it is going away.
         for signal, conn in self._wired:
@@ -214,6 +223,9 @@ class Tray(QObject):
         self.history_action.triggered.connect(self.show_history)
         self.settings_action = menu.addAction(tr("Settings"))
         self.settings_action.triggered.connect(lambda: self.show_settings(""))
+        self.update_action = menu.addAction(tr("Download the new version of Vayke…"))  # tr: menu item, shown when a new version is out
+        self.update_action.setVisible(False)
+        self.update_action.triggered.connect(self._open_update)
         menu.addSeparator()
         self.quit_action = menu.addAction(tr("Quit Vayke"))
         self.quit_action.triggered.connect(self.bridge.quitRequested)
@@ -248,6 +260,52 @@ class Tray(QObject):
             self.live_action.setText(tr("Start talking"))  # tr: starts a live conversation
         self.mute_action.setVisible(L.is_on(self._live))
         self.mute_action.setText(L.mute_words(self._muted))
+        latest = self.updates.latest if self.updates is not None else None
+        self.update_action.setVisible(latest is not None)
+        if latest is not None:
+            self.update_action.setText(tr("Download Vayke {version}…",  # tr: menu item when a new version is out; {version} is like 0.2.0
+                                          version=latest.version))
+
+    # ------------------------------------------------------------------ updates
+    def _start_update_checks(self) -> None:
+        try:
+            from . import updates
+
+            self.updates = updates.checker(self.ctx.version)
+            self.updates.changed.connect(self._on_update)
+        except Exception:
+            log.exception("the update check is unavailable")
+            return
+        self._update_timer = QTimer(self)
+        self._update_timer.setInterval(UPDATE_RECHECK_MS)
+        self._update_timer.timeout.connect(self._check_updates)
+        self._update_timer.start()
+        QTimer.singleShot(UPDATE_FIRST_CHECK_MS, self, self._check_updates)
+
+    def _check_updates(self) -> None:
+        if self.updates is not None:
+            self.updates.check_if_due(self.ctx.settings)
+
+    def _on_update(self) -> None:
+        self._sync_menu()
+        update = self.updates.announce_once() if self.updates is not None else None
+        if update is None or self.icon is None:
+            return
+        self._last_toast_kind = "update"
+        self.icon.showMessage(tr("A new version of Vayke is ready"),  # tr: title of a Windows notification
+                              tr("Vayke {version} is available. Click here to download it.", version=update.version),
+                              QSystemTrayIcon.MessageIcon.Information, 15000)
+
+    def _open_update(self) -> None:
+        latest = self.updates.latest if self.updates is not None else None
+        if latest is not None:
+            W.open_url(latest.download_url)
+
+    def _message_clicked(self) -> None:
+        if self._last_toast_kind == "update":
+            self._open_update()
+        else:
+            self.show_panel("orb")
 
     def _pick_mode(self, mode: str) -> None:
         if self.panel is None:
@@ -476,6 +534,7 @@ class Tray(QObject):
         if now - self._last_toast < 3.0:
             return
         self._last_toast = now
+        self._last_toast_kind = "notice"
         self.toasts.append((level, title, body))
         if self.icon is not None:
             kind = QSystemTrayIcon.MessageIcon.Critical if level == "error" else QSystemTrayIcon.MessageIcon.Warning

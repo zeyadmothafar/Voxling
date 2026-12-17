@@ -1,0 +1,100 @@
+# Building the Windows download
+
+`packaging/build.ps1` turns a checkout into `dist\Vayke-Setup-<version>.exe`, the
+file non-technical users download. `packaging/smoke_test.ps1` checks the result
+without putting anything on screen.
+
+## Build
+
+You need 64-bit Python 3.11 (the `py` launcher finds it) and
+[Inno Setup 6](https://jrsoftware.org/isdl.php). Then, from the repository folder:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\build.ps1
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\smoke_test.ps1
+```
+
+`build.ps1` makes its own virtual environment in `build\venv` (your `.venv`
+is not touched), installs Vayke there the way a user would get it, freezes it
+with PyInstaller into `build\dist\Vayke`, and compiles `packaging\vayke.iss`.
+The version comes from `pyproject.toml`; `src/vayke/__init__.py` must say the
+same (a test checks). `-SkipInstaller` stops after PyInstaller; `-Clean` starts
+from a fresh environment; `-InnoSetup <path>\ISCC.exe` points at a portable Inno
+Setup. `build\` and `dist\` are ignored by git: never commit what they hold.
+
+Pushing a tag such as `v0.2.0` runs the same two scripts on GitHub Actions
+(`.github/workflows/release.yml`) and attaches the installer to a **draft**
+release. Nothing is published until someone presses Publish.
+
+## What is in it
+
+```
+%LOCALAPPDATA%\Programs\Vayke\
+  Vayke.exe          starts Vayke, no console window (Start menu, desktop, start with Windows)
+  vayke-cli.exe      the same program with a console: --doctor, --version, --verbose
+  unins000.exe       the uninstaller
+  _internal\         Python 3.11, Qt, and the rest
+```
+
+The user's data is never in the program folder: settings are in
+`%APPDATA%\Vayke`, history, memory and logs in `%LOCALAPPDATA%\Vayke`, keys in
+Windows Credential Manager. So installing a new version over an old one keeps
+everything, and the uninstaller asks before removing any of it
+(`vayke-cli.exe --remove-user-data` does the removing).
+
+## Why PyInstaller, one folder
+
+The choice was between PyInstaller (one folder) and Nuitka (standalone). Vayke
+leans on things that are fragile to freeze: PySide6, comtypes (which generates
+code at run time), the WinRT projections, sounddevice's PortAudio DLL, numpy
+and OpenCV.
+
+- **Reliability first.** PyInstaller runs the real CPython bytecode, so the
+  frozen app behaves like the source. Every one of those libraries ships or has
+  a maintained PyInstaller hook (the WinRT packages bring their own). Nuitka
+  compiles to C: faster in places, but each upgrade of a C-extension-heavy
+  dependency is a new chance for a compile or behaviour difference, and a build
+  takes far longer (the PyInstaller build takes about five minutes).
+- **Start time.** One folder starts straight from disk: about one second to ready in the smoke test. A one-file build would
+  unpack about 290 MB to `%TEMP%` at every start, and antivirus software scans
+  it each time.
+- **Size.** The folder is about 290 MB; Inno Setup's LZMA2 compression makes the
+  download much smaller. Unused Qt modules are left out (`vayke.spec`). The
+  biggest single part is OpenCV (about 126 MB), used only for the camera: making
+  it an optional download is the obvious way to shrink Vayke further.
+- **Antivirus.** No UPX packing, which trips heuristics.
+
+Nuitka remains an option if start time ever matters more than build simplicity;
+nothing in Vayke depends on PyInstaller (`vayke.core.frozen` works with both).
+
+## What had to change for a frozen build
+
+The second audit (C5) found three things that break only once packaged; all are
+fixed and pinned by `tests/test_packaging.py`:
+
+1. **Skills vanished.** `skills.load_all()` listed the package folder with
+   `pkgutil.iter_modules`, which finds nothing inside an archive. It now uses a
+   fixed list, `SKILL_MODULES`, and a test keeps it equal to the folder.
+2. **The desktop shortcut failed.** `create_shortcut()` looked for `vaykew.exe`
+   and an icon inside PyInstaller's temporary folder. Installed, it now uses
+   `Vayke.exe` for both (`vayke.core.frozen.app_executable()` and `app_icon()`).
+   "Start with Windows" also always points at `Vayke.exe`, even when switched on
+   from `vayke-cli.exe`.
+3. **comtypes wrote into the program folder.** Installed, generated COM wrappers
+   now go to `%LOCALAPPDATA%\Vayke\comtypes_gen` (`prepare_comtypes()`, run
+   before anything imports `comtypes.client`). They are generated on each PC,
+   not shipped, because UIAutomationCore differs between Windows 10 and 11.
+
+Also checked in the frozen build: translations and icons are bundled and found
+(`--doctor` reports "App files"); PortAudio loads; Windows voices and OCR work
+through WinRT; the single-instance mutex works, and Setup uses the same mutex to
+ask the user to quit Vayke before an upgrade.
+
+## Code signing
+
+Unsigned, Windows SmartScreen warns on download. See
+[docs/code-signing.md](../docs/code-signing.md) for what to buy and how to plug
+it into `build.ps1`.

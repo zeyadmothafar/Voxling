@@ -1826,6 +1826,7 @@ class SettingsWindow(W.Window):
             W.setting_row(tr("No telemetry"), tr("Vayke sends nothing to its makers. Your screen and voice go only "
                                                  "to the service whose key you added."), None),
         )
+        self._build_updates(page)
         row = QHBoxLayout()
         row.setContentsMargins(0, 10, 0, 0)
         row.setSpacing(6)
@@ -1838,6 +1839,65 @@ class SettingsWindow(W.Window):
         page.addStretch(1)
         self.welcome_again.clicked.connect(self.bridge.showOnboardingRequested)
         self.open_logs.clicked.connect(lambda: W.open_folder(log_path().parent))
+
+    def _build_updates(self, page: QVBoxLayout) -> None:
+        from . import updates
+
+        card = self._card(page, tr("Updates"))
+        self.check_updates = W.Toggle(name=tr("Check for updates"))
+        self.update_status = W.label("", "muted", wrap=True, selectable=True)
+        self.check_now = W.button(tr("Check now"))  # tr: button; asks GitHub for the newest version
+        self.update_download = W.LinkButton(tr("Download"))
+        self.update_download.hide()
+        actions = QHBoxLayout()
+        actions.setContentsMargins(0, 0, 0, 0)
+        actions.setSpacing(6)
+        actions.addWidget(self.check_now)
+        actions.addWidget(self.update_download)
+        actions.addStretch(1)
+        status = QWidget()
+        status_lay = QVBoxLayout(status)
+        status_lay.setContentsMargins(0, 0, 0, 0)
+        status_lay.setSpacing(6)
+        status_lay.addWidget(self.update_status)
+        status_lay.addLayout(actions)
+        self._rows(
+            card,
+            W.setting_row(tr("Check for updates"), tr("Once a day, Vayke asks GitHub for the number of the newest "
+                                                      "version. Nothing about you or this PC is sent. Vayke never "
+                                                      "installs anything by itself."), self.check_updates),
+            status,
+        )
+        self.updates = updates.checker(self.ctx.version)
+        self.updates.changed.connect(self._show_update_state)
+        self.check_updates.toggled.connect(lambda on: self._set("check_updates", bool(on)))
+        self.check_now.clicked.connect(self.updates.check_now)
+        self.update_download.clicked.connect(self._open_update)
+        self._show_update_state()
+
+    def _show_update_state(self) -> None:
+        state, latest = self.updates.state, self.updates.latest
+        if state == "checking":
+            text, tone = tr("Checking…"), "muted"  # tr: while asking GitHub for the newest version
+        elif state == "available" and latest is not None:
+            text, tone = tr("Vayke {version} is available.", version=latest.version), "accent"
+        elif state == "current":
+            text, tone = tr("You have the newest version."), "ok"
+        elif state == "failed":
+            text, tone = tr("Vayke could not reach GitHub. Check your internet connection and try again."), "warn"
+        else:
+            text, tone = tr("Version {version}", version=self.ctx.version), "muted"
+        self.update_status.setText(text)
+        W.set_tone(self.update_status, tone)
+        self.check_now.setEnabled(state != "checking")
+        self.update_download.setVisible(state == "available" and latest is not None)
+
+    def _open_update(self) -> None:
+        if self.updates.latest is not None:
+            W.open_url(self.updates.latest.download_url)
+
+    def _load_about(self) -> None:
+        self.check_updates.set_checked(self.ctx.settings.check_updates)
 
     # ------------------------------------------------------------------ refresh
     def apply_theme(self) -> None:
@@ -1861,5 +1921,6 @@ class SettingsWindow(W.Window):
             self._load_privacy()
             self._load_general()
             self._load_advanced()
+            self._load_about()
         finally:
             self._loading = False
