@@ -175,7 +175,7 @@ if (-not $SkipInstaller) {
     while ((Get-Date) -lt $deadline -and ((Test-Path $UninstallKey) -or (Test-Path (Join-Path $dir "Vayke.exe")))) { Start-Sleep -Milliseconds 500 }
     Start-Sleep -Seconds 2
     Check (-not (Test-Path $UninstallKey)) "uninstall entry removed"
-    $left = if (Test-Path $dir) { @(Get-ChildItem $dir -Recurse -Force) } else { @() }
+    $left = @(if (Test-Path $dir) { Get-ChildItem $dir -Recurse -Force })
     Check ($left.Count -eq 0) "no files left in the install folder$(if ($left) { ': ' + (($left | Select-Object -First 5 | ForEach-Object Name) -join ', ') })"
     Check (-not (Test-Path $dir)) "install folder removed"
     $linksNow = @($links | Where-Object { Test-Path $_ })

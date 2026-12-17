@@ -35,6 +35,8 @@ PrivilegesRequired=lowest
 DefaultDirName={localappdata}\Programs\Vayke
 DisableDirPage=yes
 DisableProgramGroupPage=yes
+; There is no Start menu page, but /NOICONS (scripted installs, packaging\smoke_test.ps1) must still work.
+AllowNoIcons=yes
 DefaultGroupName=Vayke
 UsePreviousAppDir=yes
 ArchitecturesAllowed=x64compatible
