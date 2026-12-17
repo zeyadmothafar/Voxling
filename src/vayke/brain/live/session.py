@@ -106,6 +106,11 @@ NUDGE_TEXT = ("(Vayke: use the last tool result. Do only the remaining steps, or
               "Never repeat a completed action.)")
 UNFINISHED_TEXT = ("(Vayke: the user's request is not finished yet: \"{request}\". {missing}"
                    "Continue only the missing steps. Never repeat completed actions or open another draft.)")
+NOT_DONE_TEXT = ("(Vayke: you said it is done, but the screen does not show it: \"{request}\". {why}"
+                 "Your clicks and keys were sent, but they did not make the change. Tell the user in one short "
+                 "sentence that it is not done yet, then do it another way: a skill if one fits (for example "
+                 "office.excel_chart_update for a chart), else look at the screen first. Never say it is done "
+                 "until a result or a check shows it.)")
 ACTIVITY_STUCK_S = 30.0  # the user 'speaking' this long with no words heard: a lost end-of-speech signal
 STALL_S = 8.0  # mid-request, the model silent this long (no words, no tool, no turn end): check the job
 JOB_REMINDERS = 4  # reminders for one request at most: a model that keeps stopping is left to the user
@@ -213,7 +218,22 @@ def _step_line(ev: LiveEvent, result: dict[str, Any]) -> str:
         name = f"skill {args.get('name')}"
     ok = "ok" if result.get("ok", "error" not in result) else "failed"
     what = str(result.get("summary") or result.get("error") or result.get("status") or "")
+    if name == "check" and result.get("answer"):
+        what = f"answered {result['answer']}: {result.get('why') or ''}"
     return f"{name}: {ok}. {' '.join(what.split())[:160]}".strip()
+
+
+def unverified_change(steps: list[str]) -> bool:
+    """The request's last mouse or keyboard step went through and no check came after it: nothing has
+    shown that the clicks and keys did what they were meant to. (A skill that ran after it reports what it
+    changed itself.)"""
+    last_act = last_check = -1
+    for i, line in enumerate(steps):
+        if line.startswith(("act: ok", "draw: ok")):
+            last_act = i
+        elif line.startswith("check:") or (line.startswith("skill ") and ": ok." in line):
+            last_check = i
+    return last_act > last_check
 
 
 class LiveSession:
@@ -265,6 +285,7 @@ class LiveSession:
         self._job_steps: list[str] = []  # the tool calls made for it, one short line each
         self._job_said = ""  # what the model said while working on it
         self._job_reminders = 0
+        self._job_screen_checked = False  # the screen was already checked after this request's last claim
         self._last_out_at = 0.0  # when the model last said or did anything
         self._stall_checked = -1  # this quiet spell already has a reminder or a check
         self._activity = False  # the service says the user is speaking
@@ -1036,6 +1057,7 @@ class LiveSession:
         self._interrupted = False
         self._job_request = " ".join(str(request or "").split())
         self._job_steps, self._job_said, self._job_reminders = [], "", 0
+        self._job_screen_checked = False
         self._last_out_at = self.clock()
         self._reply_since = self._last_out_at
         self._unheard_since = None
@@ -1160,16 +1182,26 @@ class LiveSession:
                       "or it asked the user a question, needs the user's answer, said it cannot do it, or the "
                       "request was only a question or a chat"),
         )
+        questions = [q]
+        unverified = unverified_change(steps) and not self._job_screen_checked
+        if unverified:
+            questions.append(Question(
+                key="claims_done", kind="yes_no",
+                text="Did the assistant tell the user that the request is done (or that the change was made)?",
+                yes_means="it said the request or the change is done, made, moved, changed or finished",
+                no_means="it asked a question, said it could not do it, or said it is still working"))
         done = "\n".join(f"- {line}" for line in steps[-12:]) or "- (no tool calls)"
         context = (f"User's request: {request[:600]}\nSteps done so far:\n{done}\n"
                    f"Assistant's words while working: {said_all[-600:]}\nAssistant's last words: {said[:400]}")
         try:
-            answers = await within(ask_or_none(decider, None, context, [q]), 8.0)
+            answers = await within(ask_or_none(decider, None, context, questions), 8.0)
         except Exception:
             return
         verdict = yes_no_verdict((answers or {}).get("unfinished"))
         log.info("live: request check after a turn: %s", "unfinished" if verdict == "yes" else verdict or "no answer")
         if verdict != "yes":
+            if unverified and yes_no_verdict((answers or {}).get("claims_done")) == "yes":
+                await self._confirm_on_screen(request, out_before)
             return
         # turn_complete may precede the end of buffered speech.
         while self._can_remind(out_before) and self._speaker_has_audio():
@@ -1187,6 +1219,41 @@ class LiveSession:
         self._update_state()
         missing = "You said what you would do next but did not call the tool. " if said and not tools else ""
         await self._send_text_safe(UNFINISHED_TEXT.format(request=request[:300].replace('"', "'"), missing=missing)
+                                   + self._language_reminder())
+
+    async def _confirm_on_screen(self, request: str, out_before: int) -> None:
+        """The model said it is done after mouse or keyboard steps that nothing confirmed. Look at the
+        screen once; when it clearly does not show the request done, tell the model so it does not leave
+        the user with a false "done"."""
+        if self._job_screen_checked or request != self._job_request or not self._can_remind(out_before):
+            return
+        self._job_screen_checked = True
+        self.tool_started()
+        try:
+            result = await within(self.tools.check({
+                "question": f"Does the screen show this request done: {request[:300]}?", "compare": True}), 15.0)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            result = None
+        finally:
+            self.tool_ended()
+        answer = (result or {}).get("answer")
+        log.info("live: screen check after unconfirmed clicks: %s", answer or "no answer")
+        if answer != "no":
+            return
+        while self._can_remind(out_before) and self._speaker_has_audio():
+            await asyncio.sleep(TICK_S)
+        if not self._can_remind(out_before) or request != self._job_request or self._job_reminders >= JOB_REMINDERS:
+            return
+        self._job_reminders += 1
+        self._reply_since = self.clock()
+        self._reply_prompted = True
+        self._awaiting = True
+        self._update_state()
+        why = " ".join(str((result or {}).get("why") or "").split())[:200]
+        await self._send_text_safe(NOT_DONE_TEXT.format(request=request[:300].replace('"', "'"),
+                                                        why=f"What the screen shows: {why} " if why else "")
                                    + self._language_reminder())
 
     async def _nudge_if_silent(self, progress: int) -> None:
