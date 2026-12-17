@@ -145,7 +145,8 @@ def test_make_provider_for_every_vendor():
     secrets = Secrets(anthropic=KEY, openai=KEY, gemini=KEY, openrouter=KEY, groq=KEY)
     expect = {
         "anthropic": "pixels", "openai": "pixels", "gemini": "norm1000", "openrouter": "pixels",
-        "groq": "pixels", "ollama": "norm1000", "lmstudio": "pixels", "openai-compatible": "pixels", "demo": "pixels",
+        # LM Studio's default is Qwen3-VL (qwen/qwen3-vl-8b), trained on 0..1000 coordinates.
+        "groq": "pixels", "ollama": "norm1000", "lmstudio": "norm1000", "openai-compatible": "pixels", "demo": "pixels",
     }
     for row in CATALOG:
         spec = f"{row.id}:{row.default_model or ('some-model' if row.id == 'openai-compatible' else '')}"

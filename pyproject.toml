@@ -26,12 +26,17 @@ dependencies = [
   "comtypes>=1.4",
   "sounddevice>=0.4.6",
   "numpy>=1.26",
+  "opencv-python-headless>=4.8",  # the camera, only when the user turns it on
   # Windows voices for spoken replies
   "winrt-runtime>=3.0",
   "winrt-Windows.Media.SpeechSynthesis>=3.0",
   "winrt-Windows.Storage.Streams>=3.0",
   "winrt-Windows.Foundation>=3.0",
   "winrt-Windows.Foundation.Collections>=3.0",
+  # Reading text on the screen (Windows' own OCR) to find targets apps do not expose
+  "winrt-Windows.Media.Ocr>=3.0",
+  "winrt-Windows.Graphics.Imaging>=3.0",
+  "winrt-Windows.Globalization>=3.0",
 ]
 
 [project.optional-dependencies]

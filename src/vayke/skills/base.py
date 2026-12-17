@@ -53,6 +53,7 @@ GROUPS: dict[str, str] = {  # group -> what it covers (for the model)
     "files": "Files and folders: create, read, write, copy, move, rename, delete to the Recycle Bin, search, zip.",
     "office": "Excel, Word, PowerPoint and Outlook through the apps themselves: workbooks, documents, slides, draft emails.",
     "images": "Generate an image with a configured provider and save it on this PC.",
+    "draw": "Draw a picture from simple shapes, save it as a PNG and show it in Paint.",
     "system": "Windows settings and status: volume, brightness, dark mode, Wi-Fi, Bluetooth, power, notifications, "
               "battery, storage, network, opening Settings pages.",
     "apps": "Apps and windows: open, close, switch to, arrange, minimise, list running apps.",

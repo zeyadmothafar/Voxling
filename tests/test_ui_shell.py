@@ -936,7 +936,11 @@ def test_shortcut_helpers():
 # --------------------------------------------------------------------------- settings
 
 
-def test_settings_edits_apply_at_once(app, ctx, keep, home):
+def test_settings_edits_apply_at_once(app, ctx, keep, home, monkeypatch):
+    from vayke.brain.providers import open_models
+
+    # Picking Ollama pre-fills the model that suits this PC: make it an everyday (balanced) one.
+    monkeypatch.setattr(open_models, "detect_hardware", lambda: open_models.Hardware(16.0, 8.0, ""))
     win = SettingsWindow(ctx)
     keep(win)
     saved = Spy(ctx.bridge.settingsSaved)

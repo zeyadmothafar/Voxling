@@ -238,3 +238,15 @@ def test_near_miss_arguments_from_the_live_model_are_accepted(tmp_path, http, pn
     assert json.loads(calls[0].content)["size"] == "1536x1024"  # 4:3 -> the nearest supported, 3:2
     too_many = generate(r, {"prompts": [f"p{i}" for i in range(6)]}, confirm=confirm)
     assert not too_many["ok"]
+
+
+def test_a_generated_picture_can_open_in_paint(tmp_path, http, png, monkeypatch):
+    from vayke.skills import draw
+
+    http(lambda _: openai_response(png))
+    opened = []
+    monkeypatch.setattr(draw, "_launch_paint", lambda path: opened.append(path) or True)
+    r = runner(tmp_path, provider="openai:chat", confirmations=False)
+    result = generate(r, {"open_in": "paint"}, confirm=approve)
+    assert result["status"] == "done" and result["data"]["opened"] and opened == [Path(result["data"]["path"])]
+    assert not generate(r, {"prompt": "another", "path": r"Desktop\x.png"}, confirm=approve)["data"].get("opened")

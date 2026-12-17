@@ -102,6 +102,8 @@ class Settings:
     # How a conversation speaks Arabic: "match" follows the user; or egyptian, gulf, levantine, iraqi,
     # maghrebi, sudanese, msa (brain/live/prompt.ARABIC_DIALECTS)
     arabic_dialect: str = "match"
+    live_web_search: bool = True  # conversations may use Google Search for current facts
+    camera_allowed: bool = True  # a conversation may look through the webcam when the user asks
     tts_enabled: bool = True
     tts: str = "windows"  # windows | openai:<voice> | off
     tts_voice: str = ""  # voice id ("" = system default)

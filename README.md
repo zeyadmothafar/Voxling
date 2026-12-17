@@ -71,6 +71,21 @@ everything else.
   speak: Egyptian, Gulf, Levantine, Iraqi, Maghrebi, Sudanese or Modern
   Standard Arabic. To always use one dialect, choose it under Settings >
   Conversation > Arabic dialect.
+- **It knows things.** Ask about a topic, or for suggestions, recommendations
+  or step-by-step guidance, and it answers from what it knows. For things that
+  change (news, weather, prices, scores, opening hours) it searches Google; you
+  can turn that off in Settings > Conversation.
+- **It can look through your camera.** Say "look at this" or "what am I
+  holding?" and Vayke turns the webcam on; Gemini then sees the camera instead
+  of your screen until you say "stop the camera" (or the conversation ends, or
+  you press `Esc` twice). The camera light shows while it's on. Turn it off for
+  good in Settings > Privacy > Camera.
+- **Full-screen apps and games.** Vayke keeps listening and talking whatever
+  is in front, including full-screen apps. It sees about one frame a second, so
+  it can help with menus, settings and turn-based games, not fast action. Games
+  in exclusive full-screen and DRM-protected video (Netflix and similar) show up
+  black to screen capture; Vayke notices and says so instead of guessing. Some
+  games ignore simulated input or run as administrator, where Windows blocks it.
 - **It suggests the next step.** When a job is done and there's an obvious
   follow-up (speaker notes for a new deck, attaching the file to a draft), it
   offers it in one short question and waits for your yes.
@@ -363,6 +378,46 @@ Notes:
   cut off.
 - You pay your provider directly. A typical request is a few screenshots and a
   short reply.
+
+### Open-source models
+
+Free, open models run on your PC with [Ollama](https://ollama.com/download) or
+[LM Studio](https://lmstudio.ai/download), so nothing leaves your computer.
+[Groq](https://console.groq.com/keys) runs them in the cloud with a Groq key.
+Pick one of them in **Settings > Your key** and click **Open the guide**. You can
+also reach the guide from the setup step "Your key". The guide checks what your
+PC can run. For each job, it shows the recommended model and whether you already
+have it. It can download Ollama models for you, and the **Use this** button makes
+a model the one Vayke uses for that job.
+
+Recommended main models (they must see images, because Vayke reads your screen):
+
+| Your PC | Ollama | LM Studio |
+|---|---|---|
+| 8 GB of memory, no graphics card | `qwen3-vl:4b` (3.3 GB) | `qwen/qwen3-vl-4b` (3 GB) |
+| 16 GB of memory or an 8 GB graphics card (default) | `qwen3-vl:8b` (6.2 GB) | `qwen/qwen3-vl-8b` (6 GB) |
+| A graphics card with 24 GB or more | `qwen3.8:27b` (18 GB) | `qwen/qwen3.8-27b` (16 GB) |
+
+On Groq, use `qwen/qwen3.8-27b`. It is Groq's only open model that can see
+images, and it is a preview.
+
+To download a model yourself:
+
+- Ollama: `ollama pull qwen3-vl:8b`
+- LM Studio: `lms get qwen/qwen3-vl-8b`, or search for it in the Discover tab,
+  then turn on the server in the Developer tab.
+
+What each job uses with open models, and the limits:
+
+| Job | With open models |
+|---|---|
+| Seeing the screen and planning | The model above. Small local models misread screens more often and are slower. Without a graphics card, a step can take half a minute. |
+| Checking the screen | The main model. A second local model would need its own memory. |
+| Quick decisions | The main model. On a 24 GB graphics card with Ollama, the decision model `clef-flash` (11 GB) answers faster. It is best with 32 GB of memory. LM Studio and Groq have no decision model Vayke can use. |
+| Speech to text | Whisper on your PC (`pip install -e .[local-voice]`): `base` on a light PC, `small` on an everyday PC, `large-v3-turbo` with a graphics card. On Groq, `whisper-large-v3-turbo` with the same key. |
+| Spoken replies | The voices built into Windows. More natural voices need an OpenAI key. |
+| Live conversations | Need Google's Gemini. With open models, hold the shortcut to talk. |
+| Making pictures | Needs a Gemini or OpenAI key. Ollama makes pictures only on Macs for now. YouTube summaries also need a Gemini key. |
 
 ## How it works
 

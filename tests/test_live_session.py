@@ -245,7 +245,7 @@ def test_start_and_stop_lifecycle_is_idempotent():
         assert h.session.running and h.backend.connected
         assert "Vayke" in h.backend.system and "Mode: In the background" in h.backend.system
         assert {t.name for t in h.backend.tools} == {"act", "look", "find", "check", "say", "draw", "confirm", "task", "mode",
-                                                    "remember"}
+                                                    "remember", "camera"}
         assert h.mic.running and h.speaker.started
         assert h.ev.state_names[:2] == ["connecting", "listening"]
         await h.session.start()  # a second start does nothing
@@ -845,7 +845,7 @@ def test_stop_actions_cancels_running_tools_flushes_speech_and_keeps_talking():
         await asyncio.sleep(0.02)
         h.session.stop_actions()
         await until(lambda: h.backend.result("l") is not None)
-        assert h.backend.result("l") == {"ok": False, "error": "The user stopped this."}
+        assert h.backend.result("l")["ok"] is False and "Esc twice" in h.backend.result("l")["error"]
         assert h.speaker.flushes == 1 and h.session.running
         slow.set()
         # the conversation goes on: the next tool works
@@ -1252,5 +1252,69 @@ def test_the_quiet_spell_starts_when_a_wait_ends():
         h.clock.advance(1)
         await h.session.tick()
         assert h.session.running, "ended the moment the wait was over"
+
+    run(main())
+
+
+def test_a_black_capture_is_reported_once_and_its_end_too():
+    from types import SimpleNamespace
+
+    from vayke.brain.live.session import frame_is_black
+
+    assert frame_is_black(SimpleNamespace(thumb=bytes(64)))
+    assert not frame_is_black(SimpleNamespace(thumb=bytes([8] * 60 + [200] * 4)))  # a dark scene with a light
+    assert not frame_is_black(SimpleNamespace(thumb=None))
+
+
+def test_the_camera_turns_on_only_when_asked_shows_instead_of_the_screen_and_always_closes(monkeypatch):
+    from types import SimpleNamespace
+
+    import vayke.win.camera as camera_mod
+
+    made = []
+
+    class FakeCamera:
+        def __init__(self, index=0, **kw):
+            self.open_calls, self.closed = 0, 0
+            made.append(self)
+
+        def open(self):
+            self.open_calls += 1
+
+        def grab(self):
+            return SimpleNamespace(jpeg=b"camera", width=64, height=36, thumb=bytes([128] * 64), region=(0, 0, 64, 36))
+
+        def close(self):
+            self.closed += 1
+
+    monkeypatch.setattr(camera_mod, "CameraSource", FakeCamera)
+
+    async def main():
+        h = make()
+        await h.session.start()
+        assert "camera" in {t.name for t in h.backend.tools}
+        refused = await call_tool(h, "camera", "c1", on=True)  # nobody asked
+        assert not refused["ok"] and not made
+        await say_line(h, "Can you look at this through my camera?")
+        on = await call_tool(h, "camera", "c2", on=True)
+        assert on["ok"] and h.session.camera_on() and made[0].open_calls == 1
+        await h.session._send_frame_now()
+        assert h.backend.frames and h.backend.frames[-1] == b"camera"
+        off = await call_tool(h, "camera", "c3", on=False)
+        assert off["ok"] and not h.session.camera_on() and made[0].closed == 1
+        await say_line(h, "turn the camera on again")
+        assert (await call_tool(h, "camera", "c4", on=True))["ok"]
+        await h.session.stop()
+        assert made[1].closed >= 1, "the camera stayed on after the conversation ended"
+
+    run(main())
+
+
+def test_the_camera_switch_in_settings_removes_the_tool():
+    async def main():
+        h = make(camera_allowed=False)
+        await h.session.start()
+        assert "camera" not in {t.name for t in h.backend.tools}
+        await h.session.stop()
 
     run(main())
