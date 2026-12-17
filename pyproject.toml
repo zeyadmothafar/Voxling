@@ -62,4 +62,5 @@ vayke = ["ui/assets/*", "ui/locales/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["src"]  # the worktree's own code, not an editable install elsewhere
 addopts = "-q"
