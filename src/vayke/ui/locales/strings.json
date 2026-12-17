@@ -2488,27 +2488,27 @@
   },
   {
     "text": "\"{path}\" is a device path, which Vayke does not use.",
-    "where": "src/vayke/skills/base.py:167",
+    "where": "src/vayke/skills/base.py:166",
     "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "\"{path}\" is on a network share, which Vayke does not use.",
-    "where": "src/vayke/skills/base.py:170",
+    "where": "src/vayke/skills/base.py:169",
     "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "\"{path}\" is not a valid path: a colon may only follow the drive letter.",
-    "where": "src/vayke/skills/base.py:173",
+    "where": "src/vayke/skills/base.py:172",
     "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "\"{name}\" is a name Windows keeps for devices, so Vayke will not use it.",
-    "where": "src/vayke/skills/base.py:178",
+    "where": "src/vayke/skills/base.py:177",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{path}\" holds Vayke's own settings and history, which its skills do not touch.",
-    "where": "src/vayke/skills/base.py:181",
+    "where": "src/vayke/skills/base.py:180",
     "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
@@ -4443,7 +4443,7 @@
   },
   {
     "text": "History",
-    "where": "src/vayke/ui/history.py:285, src/vayke/ui/panel.py:876, src/vayke/ui/settings.py:1395, src/vayke/ui/tray.py:213",
+    "where": "src/vayke/ui/history.py:285, src/vayke/ui/panel.py:876, src/vayke/ui/settings.py:1395, src/vayke/ui/tray.py:222",
     "note": "the window's heading: past requests Tooltip and accessible name of an icon button. Heading of a group of settings. Menu item."
   },
   {
@@ -4873,8 +4873,8 @@
   },
   {
     "text": "Download",
-    "where": "src/vayke/ui/open_models_guide.py:144",
-    "note": "Button label: keep it short. downloads the model through Ollama"
+    "where": "src/vayke/ui/open_models_guide.py:144, src/vayke/ui/settings.py:1850",
+    "note": "Button label: keep it short. downloads the model through Ollama Link."
   },
   {
     "text": "Copy command",
@@ -5128,7 +5128,7 @@
   },
   {
     "text": "Stop",
-    "where": "src/vayke/ui/panel.py:500, src/vayke/ui/tray.py:209, src/vayke/ui/tray.py:242",
+    "where": "src/vayke/ui/panel.py:500, src/vayke/ui/tray.py:218, src/vayke/ui/tray.py:254",
     "note": "Button label: keep it short. a short button that stops the task Menu item. menu item; stops what Vayke is doing"
   },
   {
@@ -5241,7 +5241,7 @@
   },
   {
     "text": "How Vayke works",
-    "where": "src/vayke/ui/panel.py:830, src/vayke/ui/panel.py:837, src/vayke/ui/settings.py:449, src/vayke/ui/settings.py:1128, src/vayke/ui/tray.py:196",
+    "where": "src/vayke/ui/panel.py:830, src/vayke/ui/panel.py:837, src/vayke/ui/settings.py:449, src/vayke/ui/settings.py:1128, src/vayke/ui/tray.py:205",
     "note": "Accessible name, read aloud by screen readers. Settings row: a title or its one-line description. Menu item that opens a submenu."
   },
   {
@@ -5259,7 +5259,7 @@
   },
   {
     "text": "Settings",
-    "where": "src/vayke/ui/panel.py:877, src/vayke/ui/settings.py:307, src/vayke/ui/tray.py:215",
+    "where": "src/vayke/ui/panel.py:877, src/vayke/ui/settings.py:307, src/vayke/ui/tray.py:224",
     "note": "Tooltip and accessible name of an icon button. heading above the list of settings pages Menu item."
   },
   {
@@ -6711,7 +6711,7 @@
   },
   {
     "text": "Version {version}",
-    "where": "src/vayke/ui/settings.py:1812",
+    "where": "src/vayke/ui/settings.py:1812, src/vayke/ui/settings.py:1889",
     "note": "Placeholders {version} are filled in by Vayke: keep them, you may move them."
   },
   {
@@ -6770,13 +6770,51 @@
   },
   {
     "text": "Show setup again",
-    "where": "src/vayke/ui/settings.py:1832",
+    "where": "src/vayke/ui/settings.py:1833",
     "note": "Button label: keep it short."
   },
   {
     "text": "Open the log folder",
-    "where": "src/vayke/ui/settings.py:1833",
+    "where": "src/vayke/ui/settings.py:1834",
     "note": "Button label: keep it short."
+  },
+  {
+    "text": "Updates",
+    "where": "src/vayke/ui/settings.py:1846",
+    "note": "Heading of a group of settings."
+  },
+  {
+    "text": "Check for updates",
+    "where": "src/vayke/ui/settings.py:1847, src/vayke/ui/settings.py:1866",
+    "note": "Switch label. Settings row: a title or its one-line description."
+  },
+  {
+    "text": "Check now",
+    "where": "src/vayke/ui/settings.py:1849",
+    "note": "Button label: keep it short. button; asks GitHub for the newest version"
+  },
+  {
+    "text": "Once a day, Vayke asks GitHub for the number of the newest version. Nothing about you or this PC is sent. Vayke never installs anything by itself.",
+    "where": "src/vayke/ui/settings.py:1866",
+    "note": "Settings row: a title or its one-line description."
+  },
+  {
+    "text": "Checking…",
+    "where": "src/vayke/ui/settings.py:1881",
+    "note": "while asking GitHub for the newest version"
+  },
+  {
+    "text": "Vayke {version} is available.",
+    "where": "src/vayke/ui/settings.py:1883",
+    "note": "Placeholders {version} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "You have the newest version.",
+    "where": "src/vayke/ui/settings.py:1885"
+  },
+  {
+    "text": "Vayke could not reach GitHub. Check your internet connection and try again.",
+    "where": "src/vayke/ui/settings.py:1887"
   },
   {
     "text": "You're speaking",
@@ -6810,7 +6848,7 @@
   },
   {
     "text": "Start talking",
-    "where": "src/vayke/ui/shell_live.py:54, src/vayke/ui/shell_live.py:172, src/vayke/ui/tray.py:183, src/vayke/ui/tray.py:248",
+    "where": "src/vayke/ui/shell_live.py:54, src/vayke/ui/shell_live.py:172, src/vayke/ui/tray.py:192, src/vayke/ui/tray.py:260",
     "note": "the live button before a conversation (a verb: start one); best under ~22 characters Menu item. starts a live conversation"
   },
   {
@@ -6820,7 +6858,7 @@
   },
   {
     "text": "End conversation",
-    "where": "src/vayke/ui/shell_live.py:169, src/vayke/ui/tray.py:246",
+    "where": "src/vayke/ui/shell_live.py:169, src/vayke/ui/tray.py:258",
     "note": "accessible name of the live button while a conversation is on menu item; ends the live conversation"
   },
   {
@@ -6840,102 +6878,122 @@
   },
   {
     "text": "Ask Vayke…",
-    "where": "src/vayke/ui/tray.py:190",
+    "where": "src/vayke/ui/tray.py:199",
     "note": "Menu item. opens the panel to type a request"
   },
   {
     "text": "Finish setting up…",
-    "where": "src/vayke/ui/tray.py:192",
+    "where": "src/vayke/ui/tray.py:201",
     "note": "Menu item."
   },
   {
+    "text": "Download the new version of Vayke…",
+    "where": "src/vayke/ui/tray.py:226",
+    "note": "Menu item. menu item, shown when a new version is out"
+  },
+  {
     "text": "Quit Vayke",
-    "where": "src/vayke/ui/tray.py:218",
+    "where": "src/vayke/ui/tray.py:230",
     "note": "Menu item."
   },
   {
     "text": "How Vayke works: {mode}",
-    "where": "src/vayke/ui/tray.py:235",
+    "where": "src/vayke/ui/tray.py:247",
     "note": "Menu or group title. menu item opening the modes; {mode} is the current one, e.g. In the background Placeholders {mode} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Stop what Vayke is doing",
-    "where": "src/vayke/ui/tray.py:240",
+    "where": "src/vayke/ui/tray.py:252",
     "note": "menu item while Vayke works"
   },
   {
+    "text": "Download Vayke {version}…",
+    "where": "src/vayke/ui/tray.py:266",
+    "note": "menu item when a new version is out; {version} is like 0.2.0 Placeholders {version} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "A new version of Vayke is ready",
+    "where": "src/vayke/ui/tray.py:295",
+    "note": "Windows notification. title of a Windows notification"
+  },
+  {
+    "text": "Vayke {version} is available. Click here to download it.",
+    "where": "src/vayke/ui/tray.py:296",
+    "note": "Windows notification. Placeholders {version} are filled in by Vayke: keep them, you may move them."
+  },
+  {
     "text": "Vayke: listening. Let go when you are done.",
-    "where": "src/vayke/ui/tray.py:325",
+    "where": "src/vayke/ui/tray.py:383",
     "note": "tray icon tooltip"
   },
   {
     "text": "Vayke: in a conversation ({state}). Press {keys} to end it.",
-    "where": "src/vayke/ui/tray.py:327",
+    "where": "src/vayke/ui/tray.py:385",
     "note": "tray icon tooltip; {state} is e.g. listening, {keys} a shortcut such as Ctrl+Win Placeholders {keys}, {state} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Vayke: in a conversation. Click to see it.",
-    "where": "src/vayke/ui/tray.py:329",
+    "where": "src/vayke/ui/tray.py:387",
     "note": "tray icon tooltip"
   },
   {
     "text": "Vayke: waiting for your answer.",
-    "where": "src/vayke/ui/tray.py:331",
+    "where": "src/vayke/ui/tray.py:389",
     "note": "tray icon tooltip"
   },
   {
     "text": "Vayke: working on “{request}”. Press Esc twice to stop.",
-    "where": "src/vayke/ui/tray.py:334",
+    "where": "src/vayke/ui/tray.py:392",
     "note": "tray icon tooltip; {request} is the user's request Placeholders {request} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Vayke: working. Press Esc twice to stop.",
-    "where": "src/vayke/ui/tray.py:336",
+    "where": "src/vayke/ui/tray.py:394",
     "note": "tray icon tooltip"
   },
   {
     "text": "Vayke: the last request did not finish. Click to see why.",
-    "where": "src/vayke/ui/tray.py:338",
+    "where": "src/vayke/ui/tray.py:396",
     "note": "tray icon tooltip"
   },
   {
     "text": "Vayke: done.",
-    "where": "src/vayke/ui/tray.py:340",
+    "where": "src/vayke/ui/tray.py:398",
     "note": "tray icon tooltip"
   },
   {
     "text": "Vayke: idle. Hold {keys} to talk.",
-    "where": "src/vayke/ui/tray.py:342",
+    "where": "src/vayke/ui/tray.py:400",
     "note": "tray icon tooltip; {keys} is a shortcut such as Ctrl+Win Placeholders {keys} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Vayke: idle. Press {keys} to start talking.",
-    "where": "src/vayke/ui/tray.py:344",
+    "where": "src/vayke/ui/tray.py:402",
     "note": "tray icon tooltip; {keys} is a shortcut such as Ctrl+Win Placeholders {keys} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Vayke: idle. Click to ask.",
-    "where": "src/vayke/ui/tray.py:346",
+    "where": "src/vayke/ui/tray.py:404",
     "note": "tray icon tooltip"
   },
   {
     "text": "Vayke could not finish",
-    "where": "src/vayke/ui/tray.py:437",
+    "where": "src/vayke/ui/tray.py:495",
     "note": "Windows notification. title of a Windows notification"
   },
   {
     "text": "The request did not finish.",
-    "where": "src/vayke/ui/tray.py:438",
+    "where": "src/vayke/ui/tray.py:496",
     "note": "Windows notification."
   },
   {
     "text": "Vayke needs your attention",
-    "where": "src/vayke/ui/tray.py:463",
+    "where": "src/vayke/ui/tray.py:521",
     "note": "title of a Windows notification"
   },
   {
     "text": "Vayke ran into a problem",
-    "where": "src/vayke/ui/tray.py:465",
+    "where": "src/vayke/ui/tray.py:523",
     "note": "title of a Windows notification"
   },
   {

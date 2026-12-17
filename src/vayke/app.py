@@ -63,6 +63,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--exit-when-idle", action="store_true", help="quit after the first task ends (for scripts)")
     p.add_argument("--allow-multiple", action="store_true", help="do not enforce a single running copy")
     p.add_argument("--verbose", action="store_true", help="log to the console as well as the log file")
+    p.add_argument("--remove-user-data", action="store_true",
+                   help="delete your settings, history, memory, logs and saved keys, then exit (used when uninstalling)")
     return p
 
 
@@ -132,14 +134,11 @@ def create_shortcut() -> str:
     """A desktop shortcut that starts Vayke without a console window, with the Vayke icon."""
     import os
     import subprocess
-    from pathlib import Path
 
-    exe = Path(sys.executable).with_name("vaykew.exe")
-    if not exe.is_file():
-        exe = Path(sys.executable).parent / "Scripts" / "vaykew.exe"
-    if not exe.is_file():
-        raise FileNotFoundError("vaykew.exe was not found next to this Python. Reinstall Vayke with pip.")
-    icon = Path(__file__).with_name("ui") / "assets" / "vayke-app.ico"
+    from .core.frozen import app_executable, app_icon
+
+    exe = app_executable()  # installed: Vayke.exe; from source: the venv's vaykew.exe
+    icon = app_icon()  # installed: the icon inside Vayke.exe, never PyInstaller's temporary folder
     # The paths reach PowerShell as environment variables, never inside the script text: a
     # user folder such as C:\Users\O'Connor would otherwise end the quoted string early.
     script = (
@@ -157,6 +156,20 @@ def create_shortcut() -> str:
     return out.stdout.strip()
 
 
+def _remove_user_data() -> int:
+    if _already_running():
+        print("Quit Vayke first (right-click its icon in the system tray > Quit Vayke), then try again.")
+        return 1
+    from .core.userdata import remove_user_data
+
+    problems = remove_user_data()
+    for line in problems:
+        print(line)
+    if not problems:
+        print("Removed your Vayke settings, history, memory, logs and saved keys.")
+    return 1 if problems else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if args.version:
@@ -169,7 +182,15 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:
             print(f"Could not create the shortcut: {exc}")
             return 1
+    if args.remove_user_data:  # before logging: the log file lives in the folder that goes
+        return _remove_user_data()
     _setup_logging(args.verbose)
+    try:
+        from .core.frozen import prepare_comtypes
+
+        prepare_comtypes()  # installed: COM wrappers are generated in %LOCALAPPDATA%, never the program folder
+    except Exception:
+        log.warning("could not move the comtypes cache", exc_info=True)
     if args.doctor:
         from .doctor import run_doctor
 
