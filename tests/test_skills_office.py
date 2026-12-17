@@ -1334,7 +1334,7 @@ def test_ppt_update_replaces_vayke_pictures_instead_of_stacking(com, ctx, tmp_pa
     users = FakePptPicture()  # the user's own picture stays
     second.Shapes.items.append(users)
     r = run("office.ppt_update", ctx, slides=[{"number": 2, "image": b}, {"number": 3, "title": "Three", "image": c}])
-    assert r.ok and r.data["images"] == 2 and r.summary.endswith("Placed 2 pictures."), r.summary
+    assert r.ok and r.data["images"] == 2 and r.summary.count("2 pictures placed") == 1, r.summary
     picture = _check_slide(second, "Two")
     assert second.Shapes.pictures[-1][0] == str(tmp_path / "Documents" / b) and users in second.Shapes.items
     assert second.Shapes.items[1].TextFrame.TextRange.Text == "x"  # the text was left as it was
@@ -2140,3 +2140,47 @@ def test_real_word_read(private_com, ctx, tmp_path, monkeypatch):
     assert r.ok, r.summary
     assert [{k: v for k, v in b.items() if k != "n"} for b in r.data["blocks"]][:3] == expected[:3]
     assert private_com.call(lambda: private_com._owned[office.WORD].Documents.Count, 10) == 0
+
+
+def test_real_powerpoint_pictures_go_full_screen_and_an_empty_update_says_so(private_com, ctx, tmp_path):
+    if office.process_running("POWERPNT.EXE"):
+        pytest.skip("PowerPoint is open; Windows would hand back the user's own PowerPoint")
+    pictures = []
+    for name, size in (("wide.png", (1600, 900)), ("tall.png", (600, 900))):
+        Image.new("RGB", size, "orange").save(tmp_path / name)
+        pictures.append(str(tmp_path / name))
+    created = run("office.ppt_new", ctx, slides=[
+        {"title": "Past", "bullets": ["Turing", "ELIZA"], "image": pictures[0]},
+        {"title": "Future", "image": pictures[1]}])
+    assert created.ok, created.summary
+    full = run("office.ppt_update", ctx, image_layout="full")
+    assert full.ok and full.data["pictures_laid_out"] == [1, 2] and "full screen" in full.summary, full.summary
+
+    def geometry():
+        pres = private_com._owned[office.POWERPOINT].Presentations.Item(1)
+        w, h = float(pres.PageSetup.SlideWidth), float(pres.PageSetup.SlideHeight)
+        out = []
+        for n in (1, 2):
+            pic = [s for s in pres.Slides.Item(n).Shapes if s.Name == office._PP_IMAGE_NAME][0]
+            out.append((round(pic.Left), round(pic.Top), round(pic.Width - w), round(pic.Height - h), pic.ZOrderPosition))
+        return out
+
+    for left, top, dw, dh, z in private_com.call(geometry, 10):
+        assert (left, top, dw, dh) == (0, 0, 0, 0) and z == 1  # covers the slide, behind the text
+    back = run("office.ppt_update", ctx, slides=[{"number": 1, "image_layout": "auto"}])
+    assert back.ok and "beside the text" in back.summary
+    target = tmp_path / "full.pptx"
+    assert run("office.ppt_save", ctx, path=str(target)).ok
+
+
+
+def test_an_update_that_changes_nothing_says_so():
+    app = FakePowerPoint()
+    previous = office.use_com_layer(FakeCom(powerpoint=app))
+    try:
+        ctx = SkillContext(settings=None)
+        assert run("office.ppt_new", ctx, slides=[{"title": "No pictures here"}]).ok
+        out = run("office.ppt_update", ctx, image_layout="full")
+        assert not out.ok and "Nothing" in out.summary and "no pictures" in out.summary
+    finally:
+        office.use_com_layer(previous)

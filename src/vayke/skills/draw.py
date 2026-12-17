@@ -3,9 +3,11 @@
 The live model cannot draw with the mouse (a drag between two points is a straight line), but it
 can describe a picture: ready-made objects (a car, a house, a tree, a person, a road...) placed in
 boxes, and simple shapes for anything else. This skill renders them cleanly with Pillow (at three
-times the size, then reduced, for smooth edges), saves a new PNG where ``images.generate`` saves its
-pictures (Pictures\\Vayke by default, with the same path checks) and opens it in Paint, or puts it
-on the clipboard to be pasted into a Paint canvas that is already open.
+times the size, then reduced, for smooth edges) and saves a new PNG where ``images.generate`` saves its
+pictures (Pictures\\Vayke by default, with the same path checks). Then, by default, it draws the same
+picture live in Paint, stroke by stroke, while the user watches (``trace`` turns it into vector parts,
+vayke.win.paint draws them with Paint's own tools); or it opens the PNG in Paint, or puts it on the
+clipboard to be pasted into a Paint canvas that is already open.
 
 Every object is drawn in one flat-illustration style: a darker outline of its own colour, a darker
 lower side, a light highlight, a soft shadow on the ground. It fits its box keeping its proportions,
@@ -25,6 +27,7 @@ import math
 import ntpath
 import os
 import re
+import threading
 from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache
@@ -404,10 +407,15 @@ def _open_choice(value: Any) -> str:
     text = str(value).strip().lower()
     if not text or text in ("none", "no", "false", "nothing", "off", "0", "dont", "don't", "save", "save_only"):
         return "none"
-    if any(w in text for w in ("clip", "paste", "copy", "canvas")):  # "paste into paint" too
+    if any(w in text for w in ("clip", "paste", "copy")):  # "paste into paint" too
         return "clipboard"
-    if "paint" in text or text in ("yes", "true", "open", "1"):
+    if any(w in text for w in ("live", "draw", "stroke", "watch", "sketch")):
+        return "paint_live"
+    if any(w in text for w in ("file", "png", "image", "picture", "open", "show")) or \
+            text in ("paint", "mspaint", "ms_paint", "yes", "true", "1"):
         return "paint"
+    if "paint" in text or "canvas" in text:  # "in paint", "paint canvas"
+        return "paint_live"
     return text
 
 
@@ -1801,6 +1809,25 @@ def _moon(p: _Pen, o: _Look) -> None:
 
     inset = p.ow / p.k
     ink = p.edge(o.main)
+    if isinstance(p.img, _TraceImage):  # Paint: the crescent as one outlined shape
+        disc = _oval_pts(100, 100, 92, 92, 0, 72)
+        if not full:
+            outer = [q for q in disc if math.hypot(q[0] - 142, q[1] - 76) > 76]
+            start = max(range(len(disc)), key=lambda i: disc[i] in outer and disc[i - 1] not in outer)
+            outer = [disc[(start + i) % len(disc)] for i in range(len(disc)) if disc[(start + i) % len(disc)] in outer]
+            a1 = math.atan2(outer[-1][1] - 76, outer[-1][0] - 142)
+            a2 = math.atan2(outer[0][1] - 76, outer[0][0] - 142)
+            a2 += 2 * math.pi * round((a1 - a2) / (2 * math.pi))  # the shorter way round...
+            mid = (a1 + a2) / 2
+            if math.hypot(142 + 76 * math.cos(mid) - 100, 76 + 76 * math.sin(mid) - 100) > 92:
+                a2 += 2 * math.pi if a2 < a1 else -2 * math.pi  # ...unless that way lies outside the disc
+            inner = [(142 + 76 * math.cos(a1 + (a2 - a1) * i / 24), 76 + 76 * math.sin(a1 + (a2 - a1) * i / 24))
+                     for i in range(1, 24)]
+            disc = outer + inner
+        p.poly(disc, o.main, ink)
+        for cx, cy, r in ((48, 104, 11), (72, 150, 7), (52, 64, 6)):
+            p.circle(cx, cy, r, _dark(o.main, 0.1), None)
+        return
     for colour, grow in ((ink, 0.0), (o.main, -inset)):
         if colour is None:
             continue
@@ -2006,6 +2033,12 @@ def _ground(p: _Pen, o: _Look) -> None:
 
 
 def _gradient(p: _Pen, top: Any, bottom: Any) -> None:
+    if isinstance(p.img, _TraceImage):  # Paint is flat: a few bands, top to bottom
+        bands = max(3, min(6, round(p.H / 90)))
+        for i in range(bands):
+            p.d.rectangle([p.left, p.top + p.H * i / bands, p.left + p.W, p.top + p.H * (i + 1) / bands],
+                          fill=_mix(top, bottom, (i + 0.5) / bands))
+        return
     x, y = round(p.left), round(p.top)
     w, h = max(1, round(p.left + p.W) - x), max(1, round(p.top + p.H) - y)
     p.img.paste(tuple(top), (x, y, x + w, y + h))
@@ -2144,12 +2177,9 @@ def canvas_size(args: dict[str, Any]) -> tuple[int, int]:
     return w, h
 
 
-def render(args: dict[str, Any]) -> tuple[Image.Image, int, list[dict[str, Any]], list[str]]:
-    """(picture, shapes drawn, shapes skipped with why, colour warnings). Pure: touches no files."""
-    width, height = canvas_size(args)
-    ss = _SUPERSAMPLE
-    while ss > 1 and width * height * ss * ss > _MAX_WORK_PIXELS:
-        ss -= 1
+def _scene(args: dict[str, Any], width: int, height: int
+           ) -> tuple[tuple[int, int, int], list[Any], list[int], list[str]]:
+    """(background, tidied shapes, the order they are drawn in, warnings) for a canvas of this size."""
     warnings: list[str] = []
     background = (255, 255, 255)
     if not _no_colour(args.get("background")):
@@ -2161,6 +2191,7 @@ def render(args: dict[str, Any]) -> tuple[Image.Image, int, list[dict[str, Any]]
     how = to_grid(shapes, width, height)
     if how:
         warnings.append(f"coordinates looked like {how}; mapped them onto the 0-1000 grid")
+
     def z(shape: Any) -> float:
         if not isinstance(shape, dict):
             return 0.0
@@ -2168,15 +2199,19 @@ def render(args: dict[str, Any]) -> tuple[Image.Image, int, list[dict[str, Any]]
         return n if n is not None else _BACK_Z.get(str(shape.get("type")), 0.0)
 
     order = sorted(range(len(shapes)), key=lambda i: z(shapes[i]))
-    img = Image.new("RGB", (width * ss, height * ss), background)
-    d = ImageDraw.Draw(img, "RGBA")  # shadows, glows and shines are see-through
-    c = _Canvas(width, height, ss)
+    return background, shapes, order, warnings
+
+
+def _draw_all(d: Any, c: _Canvas, img: Any, shapes: list[Any], order: list[int], warnings: list[str],
+              before: Callable[[int], None] | None = None) -> tuple[int, list[dict[str, Any]]]:
     drawn, skipped = 0, []
     for i in order:
         shape = shapes[i]
         if not isinstance(shape, dict):
             skipped.append({"index": i, "type": "", "reason": "not an object"})
             continue
+        if before is not None:
+            before(i)
         try:
             _draw_shape(d, c, shape, i, warnings, img)
             drawn += 1
@@ -2186,9 +2221,280 @@ def render(args: dict[str, Any]) -> tuple[Image.Image, int, list[dict[str, Any]]
             skipped.append({"index": i, "type": str(shape.get("type") or "")[:30],
                             "reason": f"could not be drawn ({type(exc).__name__})"})
     skipped.sort(key=lambda s: s["index"])
+    return drawn, skipped
+
+
+def render(args: dict[str, Any]) -> tuple[Image.Image, int, list[dict[str, Any]], list[str]]:
+    """(picture, shapes drawn, shapes skipped with why, colour warnings). Pure: touches no files."""
+    width, height = canvas_size(args)
+    ss = _SUPERSAMPLE
+    while ss > 1 and width * height * ss * ss > _MAX_WORK_PIXELS:
+        ss -= 1
+    background, shapes, order, warnings = _scene(args, width, height)
+    img = Image.new("RGB", (width * ss, height * ss), background)
+    d = ImageDraw.Draw(img, "RGBA")  # shadows, glows and shines are see-through
+    drawn, skipped = _draw_all(d, _Canvas(width, height, ss), img, shapes, order, warnings)
     if ss > 1:
         img = img.reduce(ss)  # the average of each ss x ss block: smooth edges, exact flat colours
     return img, drawn, skipped, warnings
+
+
+# --------------------------------------------------------------------------- tracing (drawing in Paint)
+#
+# ``trace`` draws the same picture with the same code, but through a recorder that stands in for
+# ImageDraw: every rectangle, oval, polygon, line, arc, pie and piece of text becomes a ``Part`` (a vector
+# path with a flat fill and outline colour, in pixels of the given size), in the order it is drawn. It
+# also draws them on a plain picture of its own, so see-through colours (shadows, glare, glows) can be
+# turned into the flat colour they come out as there. vayke.win.paint draws the parts in Paint.
+
+class _TraceImage:
+    """Stands in for the picture an object pastes into (gradients, the moon's mask)."""
+
+    def __init__(self, rec: "_Recorder"):
+        self.rec = rec
+
+    def paste(self, colour: Any, box: Any = None, mask: Image.Image | None = None) -> None:
+        self.rec.paste(colour, box, mask)
+
+
+class _Recorder:
+    """The ImageDraw calls the drawing code makes, recorded as parts (and drawn on ``sim``)."""
+
+    def __init__(self, sim: Image.Image):
+        from vayke.win.paint import Part
+
+        self.Part = Part
+        self.sim = sim
+        self.real = ImageDraw.Draw(sim, "RGBA")
+        self.parts: list[Any] = []
+        self.group = 0
+        self._caps: list[tuple[float, float, float]] = []  # round ends of the last line: (x, y, width)
+
+    # -- helpers
+    @staticmethod
+    def _xy(xy: Any) -> list[tuple[float, float]]:
+        flat: list[float] = []
+        for v in xy:
+            if isinstance(v, (list, tuple)):
+                flat.extend(float(n) for n in v[:2])
+            else:
+                flat.append(float(v))
+        return [(flat[i], flat[i + 1]) for i in range(0, len(flat) - 1, 2)]
+
+    def _box(self, xy: Any) -> tuple[float, float, float, float]:
+        pts = self._xy(xy)
+        (x1, y1), (x2, y2) = pts[0], pts[1]
+        return (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))
+
+    def _sample(self, x: float, y: float) -> tuple[int, int, int]:
+        xi = min(max(0, int(x)), self.sim.width - 1)
+        yi = min(max(0, int(y)), self.sim.height - 1)
+        return self.sim.getpixel((xi, yi))[:3]
+
+    def _flat(self, colour: Any, draw: Callable[[], None], inside: tuple[float, float] | None) -> Any:
+        """Draw on the plain picture; a see-through colour comes back as the flat colour it made there
+        (None when it made no visible difference)."""
+        if colour is None or len(colour) < 4 or colour[3] >= 255 or inside is None:
+            draw()
+            return tuple(colour[:3]) if colour is not None else None
+        before = self._sample(*inside)
+        draw()
+        after = self._sample(*inside)
+        return after if sum(abs(a - b) for a, b in zip(after, before)) > 9 else None
+
+    def _add(self, **kw: Any) -> None:
+        if kw.get("fill") is None and kw.get("line") is None and not kw.get("runs"):
+            return
+        self.parts.append(self.Part(group=self.group, **kw))
+
+    # -- the ImageDraw calls the drawing code makes
+    def rectangle(self, xy: Any, fill: Any = None, outline: Any = None, width: float = 1) -> None:
+        b = self._box(xy)
+        inside = ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
+        f = self._flat(fill, lambda: self.real.rectangle(b, fill=fill, outline=outline, width=int(width)), inside)
+        self._add(kind="rect", box=b, fill=f, line=_opaque(outline), width=float(width) if outline else 0.0)
+
+    def rounded_rectangle(self, xy: Any, radius: float = 0, fill: Any = None, outline: Any = None,
+                          width: float = 1) -> None:
+        b = self._box(xy)
+        r = max(0.0, min(float(radius), (b[2] - b[0]) / 2, (b[3] - b[1]) / 2))
+        corners = [(b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3])]
+        pts = _round_corners(corners, r, 6) if r >= 1 else corners
+        inside = ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
+        f = self._flat(fill, lambda: self.real.rounded_rectangle(b, radius=r, fill=fill, outline=outline,
+                                                                 width=int(width)), inside)
+        self._add(kind="poly", points=pts, fill=f, line=_opaque(outline), width=float(width) if outline else 0.0)
+
+    def ellipse(self, xy: Any, fill: Any = None, outline: Any = None, width: float = 1) -> None:
+        b = self._box(xy)
+        cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+        for i, (x, y, w) in enumerate(self._caps):  # the round end of a line: part of the line in Paint
+            if fill is not None and outline is None and abs(cx - x) < 0.6 and abs(cy - y) < 0.6 and \
+                    abs((b[2] - b[0]) - w) < 0.6:
+                self._caps.pop(i)
+                self.real.ellipse(b, fill=fill)
+                return
+        f = self._flat(fill, lambda: self.real.ellipse(b, fill=fill, outline=outline, width=int(width)), (cx, cy))
+        self._add(kind="oval", box=b, fill=f, line=_opaque(outline), width=float(width) if outline else 0.0)
+
+    def polygon(self, xy: Any, fill: Any = None, outline: Any = None, width: float = 1) -> None:
+        pts = self._xy(xy)
+        if len(pts) < 2:
+            return
+        f = self._flat(fill, lambda: self.real.polygon(pts, fill=fill, outline=outline, width=int(width)),
+                       _inside(pts))
+        self._add(kind="poly", points=pts, fill=f, line=_opaque(outline), width=float(width) if outline else 0.0)
+
+    def line(self, xy: Any, fill: Any = None, width: float = 0, joint: Any = None) -> None:
+        pts = self._xy(xy)
+        if not pts or fill is None:
+            return
+        self.real.line(pts, fill=fill, width=int(width), joint=joint)
+        w = max(1.0, float(width))
+        self._caps = [(pts[0][0], pts[0][1], w), (pts[-1][0], pts[-1][1], w)] if w >= 3 else []
+        colour = fill if len(fill) < 4 or fill[3] >= 255 else self._sample(*pts[len(pts) // 2])
+        self._add(kind="line", points=pts, line=tuple(colour[:3]), width=w)
+
+    def arc(self, xy: Any, start: float, end: float, fill: Any = None, width: float = 1) -> None:
+        b = self._box(xy)
+        self.real.arc(b, start, end, fill=fill, width=int(width))
+        if fill is not None:
+            self._add(kind="line", points=_arc_pts(b, start, end), line=_opaque(fill), width=max(1.0, float(width)))
+
+    def pieslice(self, xy: Any, start: float, end: float, fill: Any = None, outline: Any = None,
+                 width: float = 1) -> None:
+        b = self._box(xy)
+        pts = [((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)] + _arc_pts(b, start, end)
+        f = self._flat(fill, lambda: self.real.pieslice(b, start, end, fill=fill, outline=outline,
+                                                        width=int(width)), _inside(pts))
+        self._add(kind="poly", points=pts, fill=f, line=_opaque(outline), width=float(width) if outline else 0.0)
+
+    def multiline_textbbox(self, *args: Any, **kwargs: Any) -> Any:
+        return self.real.multiline_textbbox(*args, **kwargs)
+
+    def multiline_text(self, xy: Any, text: str, fill: Any = None, **kwargs: Any) -> None:
+        """Text becomes rows of pixels (drawn with the pencil, like a printer)."""
+        mask = Image.new("L", self.sim.size, 0)
+        ImageDraw.Draw(mask).multiline_text(xy, text, fill=255, **kwargs)
+        self.real.multiline_text(xy, text, fill=fill, **kwargs)
+        runs = _runs(mask.point(lambda v: 255 if v >= 110 else 0))
+        if runs and fill is not None:
+            self._add(kind="runs", runs=runs, fill=_opaque(fill))
+
+    def paste(self, colour: Any, box: Any, mask: Image.Image | None) -> None:
+        if box is None:
+            box = (0, 0, self.sim.width, self.sim.height)
+        x1, y1, x2, y2 = (int(v) for v in box)
+        colour = tuple(colour)
+        if mask is None:
+            self.sim.paste(colour[:3], (x1, y1, x2, y2))
+            self._add(kind="rect", box=(x1, y1, x2, y2), fill=colour[:3], line=None, width=0.0)
+            return
+        self.sim.paste(colour[:3], (x1, y1, x2, y2), mask)
+        full = Image.new("L", self.sim.size, 0)
+        full.paste(mask.point(lambda v: 255 if v >= 128 else 0), (x1, y1))
+        runs = _runs(full)
+        if runs:
+            self._add(kind="runs", runs=runs, fill=colour[:3])
+
+
+def _opaque(colour: Any) -> Any:
+    return tuple(colour[:3]) if colour is not None else None
+
+
+def _arc_pts(b: tuple[float, float, float, float], start: float, end: float) -> list[tuple[float, float]]:
+    """Points along an arc of the ellipse in box ``b`` (degrees clockwise from 3 o'clock, as Pillow draws)."""
+    while end <= start:
+        end += 360
+    end = min(end, start + 360)
+    cx, cy, rx, ry = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2, (b[2] - b[0]) / 2, (b[3] - b[1]) / 2
+    n = max(4, int((end - start) / 360 * max(16, math.pi * (rx + ry) / 3)))
+    out = []
+    for i in range(n + 1):
+        a = math.radians(start + (end - start) * i / n)
+        out.append((cx + rx * math.cos(a), cy + ry * math.sin(a)))
+    return out
+
+
+def _inside_polygon(x: float, y: float, pts: list[tuple[float, float]]) -> bool:
+    inside = False
+    j = len(pts) - 1
+    for i in range(len(pts)):
+        (xi, yi), (xj, yj) = pts[i], pts[j]
+        if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / ((yj - yi) or 1e-9) + xi:
+            inside = not inside
+        j = i
+    return inside
+
+
+def _inside(pts: list[tuple[float, float]]) -> tuple[float, float] | None:
+    """A point inside a polygon (its centre if that is inside), or None for a polygon with no inside."""
+    if len(pts) < 3:
+        return None
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    cx, cy = sum(xs) / len(xs), sum(ys) / len(ys)
+    if _inside_polygon(cx, cy, pts):
+        return (cx, cy)
+    for y in (cy, (min(ys) * 2 + max(ys)) / 3, (min(ys) + max(ys) * 2) / 3):
+        cuts = []
+        j = len(pts) - 1
+        for i in range(len(pts)):
+            (xi, yi), (xj, yj) = pts[i], pts[j]
+            if (yi > y) != (yj > y):
+                cuts.append((xj - xi) * (y - yi) / ((yj - yi) or 1e-9) + xi)
+            j = i
+        cuts.sort()
+        for a, b in zip(cuts[0::2], cuts[1::2]):
+            if b - a > 1:
+                return ((a + b) / 2, y)
+    return None
+
+
+def _runs(mask: Image.Image) -> list[tuple[int, int, int]]:
+    """(y, x1, x2) for every row of lit pixels in a 0/255 mask."""
+    import numpy as np
+
+    box = mask.getbbox()
+    if box is None:
+        return []
+    arr = np.asarray(mask.crop(box)) > 0
+    out = []
+    for y in range(arr.shape[0]):
+        row = arr[y]
+        if not row.any():
+            continue
+        edges = np.flatnonzero(np.diff(np.concatenate(([0], row.view(np.int8), [0]))))
+        for a, b in zip(edges[0::2], edges[1::2]):
+            out.append((box[1] + y, box[0] + int(a), box[0] + int(b) - 1))
+    return out
+
+
+@dataclass
+class Trace:
+    width: int
+    height: int
+    background: tuple[int, int, int]
+    parts: list[Any]
+    drawn: int
+    skipped: list[dict[str, Any]]
+    warnings: list[str]
+    sim: Image.Image  # what the parts look like drawn flat, one after another
+
+
+def trace(args: dict[str, Any], size: tuple[int, int] | None = None) -> Trace:
+    """The picture as Paint parts, in pixels of ``size`` (default: the picture's own size). Pure."""
+    width, height = size or canvas_size(args)
+    width, height = max(8, int(width)), max(8, int(height))
+    background, shapes, order, warnings = _scene(args, width, height)
+    sim = Image.new("RGB", (width, height), background)
+    rec = _Recorder(sim)
+
+    def start(i: int) -> None:
+        rec.group = i
+        rec._caps = []
+
+    drawn, skipped = _draw_all(rec, _Canvas(width, height, 1), _TraceImage(rec), shapes, order, warnings, start)
+    return Trace(width, height, background, rec.parts, drawn, skipped, warnings, sim)
 
 
 # --------------------------------------------------------------------------- where it goes
@@ -2253,6 +2559,64 @@ def _paint_program() -> str:
     return ""
 
 
+def _classic_paint() -> str:
+    """Windows' own classic mspaint.exe (Windows 7 to 10), the one that can be drawn in live; ""."""
+    windir = os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows"
+    candidate = Path(windir) / "System32" / "mspaint.exe"
+    try:
+        return str(candidate) if candidate.is_file() else ""
+    except OSError:
+        return ""
+
+
+def _live_route(args: dict[str, Any], picture: tuple[int, int], stop: threading.Event) -> Any:
+    """Draw the picture in Paint, stroke by stroke (vayke.win.paint); a ``LiveReport``. Blocking."""
+    from vayke.win import paint
+    from . import apps
+
+    def parts(width: int, height: int) -> tuple[list[Any], tuple[int, int, int]]:
+        traced = trace(args, (width, height))
+        return traced.parts, traced.background
+
+    def activate(hwnd: int) -> None:
+        try:
+            apps.backend().activate(hwnd)
+        except Exception:  # noqa: BLE001 - drawing still works behind other windows
+            pass
+
+    new = args.get("new_canvas")
+    try:
+        return paint.run_live(picture, parts, program=_classic_paint(), stop=stop, activate=activate,
+                              new_picture=None if new is None else bool(new))
+    except Exception as exc:  # noqa: BLE001 - whatever it was, the finished picture is opened instead
+        return paint.LiveReport(reason=f"Paint could not be driven ({type(exc).__name__})")
+
+
+async def _draw_live(args: dict[str, Any], picture: tuple[int, int]) -> Any:
+    """``_live_route`` on a thread of its own; cancelling this stops the drawing at once (the mouse
+    button is let go of before the thread ends)."""
+    loop = asyncio.get_running_loop()
+    done: asyncio.Future[Any] = loop.create_future()
+    stop = threading.Event()
+
+    def work() -> None:
+        try:
+            result: Any = _live_route(args, picture, stop)
+        except BaseException as exc:  # noqa: BLE001 - handed to the waiting coroutine
+            loop.call_soon_threadsafe(lambda: done.done() or done.set_exception(exc))
+            return
+        loop.call_soon_threadsafe(lambda: done.done() or done.set_result(result))
+
+    worker = threading.Thread(target=work, name="vayke-paint-live", daemon=True)
+    worker.start()
+    try:
+        return await asyncio.shield(done)
+    except asyncio.CancelledError:
+        stop.set()
+        await asyncio.to_thread(worker.join, 3.0)
+        raise
+
+
 def _launch_paint(path: Path) -> bool:
     """Open ``path`` in Paint through the apps skills' open-with launcher (ShellExecuteEx, the file
     quoted, no shell). False when Paint is missing or Windows would not start it."""
@@ -2300,7 +2664,9 @@ def _describe(args: dict[str, Any]) -> str:
     n = len(args.get("shapes") or [])
     where = args.get("_destination")
     target = f" as {where[0]}" if where else " in Pictures\\Vayke"
-    choice = args.get("open_in", "paint")
+    choice = args.get("open_in", "paint_live")
+    if choice == "paint_live":
+        return f"Draw a picture from {n} shapes in Paint, stroke by stroke, saving a copy{target}."
     show = (" and open it in Paint" if choice == "paint" else
             " and put it on the clipboard to paste into Paint" if choice == "clipboard" else "")
     return f"Draw a picture from {n} shapes{show}, saving it{target}."
@@ -2316,6 +2682,53 @@ def _copy_picture(img: Image.Image) -> bool:
     except (Refused, OSError, ValueError):
         return False
     return True
+
+
+def _live_facts(live: Any) -> dict[str, Any]:
+    facts: dict[str, Any] = {"seconds": live.seconds, "canvas": list(live.canvas), "area": list(live.area),
+                             "started_paint": live.started, "canvas_resized": live.resized,
+                             "steps": live.ops, "steps_done": live.done}
+    if not live.ok:
+        facts["why_not"] = live.reason
+    return facts
+
+
+def _contents(args: dict[str, Any], drawn: int) -> str:
+    """What the picture has in it, for the model: "a sky, a road, 5 cars"."""
+    counts: dict[str, int] = {}
+    for shape in args.get("shapes") or []:
+        if isinstance(shape, dict) and isinstance(shape.get("type"), str):
+            name = shape["type"].replace("_", " ")
+            counts[name] = counts.get(name, 0) + 1
+    if not counts:
+        return f'{drawn} shape{"s" if drawn != 1 else ""}'
+    words = []
+    for name, n in list(counts.items())[:12]:
+        if n == 1:
+            words.append(f"{'an' if name[0] in 'aeiou' else 'a'} {name}")
+        else:
+            plural = "people" if name == "person" else name + ("es" if name.endswith(("s", "sh", "ch", "x")) else "s")
+            words.append(f"{n} {plural}")
+    return ", ".join(words)
+
+
+def _live_summary(live: Any, drawn: int, path: Path, opened: bool, args: dict[str, Any] | None = None) -> str:
+    shapes = _contents(args or {}, drawn)
+    if live.ok:
+        where = "in a new Paint window" if live.started else "in the Paint window"
+        if live.resized:
+            where += f" (its canvas resized to {live.canvas[0]}x{live.canvas[1]})"
+        elif live.area[2:] != live.canvas:
+            where += " (fitted inside the picture that was already there)"
+        return (f"Drew the picture live {where}, stroke by stroke ({shapes}, {live.seconds:g} s); it is on "
+                f"Paint's canvas now, not saved there yet. Do not draw it again, open the file, or use the "
+                f'mouse on it. A copy is saved as "{path}".')
+    part_way = (f" after {live.done} of {live.ops} steps" if live.done else "")
+    head = f"Could not draw it live in Paint ({live.reason}{part_way})"
+    if opened:
+        return (f'{head}, so the finished picture ({shapes}) was saved as "{path}" and opened in Paint instead. '
+                "Tell the user it was opened as a picture rather than drawn live. Do not draw it again.")
+    return f'{head}, and Paint could not be opened: the picture ({shapes}) is saved as "{path}"; tell the user.'
 
 
 _PASTE = ('To put it into the Paint window that is already open, bring Paint to the front and run the act line '
@@ -2344,16 +2757,25 @@ async def draw_picture(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         return _fail(exc.message, data)
     except OSError:
         return _fail(_SAVE_ERROR, data)
-    choice = args.get("open_in", "paint")
+    choice = args.get("open_in", "paint_live")
     opened = copied = False
-    if choice == "paint":
+    live: Any = None
+    if choice == "paint_live":
+        live = await _draw_live(args, (img.width, img.height))
+        if not live.ok:  # not classic Paint, or it went wrong: the finished picture instead
+            opened = await asyncio.to_thread(_launch_paint, path)
+    elif choice == "paint":
         opened = await asyncio.to_thread(_launch_paint, path)
     elif choice == "clipboard":
         copied = await asyncio.to_thread(_copy_picture, img)
     data = {"path": str(path), "opened": opened, "copied": copied, "width": img.width, "height": img.height,
             **data}
+    if live is not None:
+        data = {"drawn_in_paint": bool(live.ok), **data, "live": _live_facts(live)}
     summary = f'Drew {drawn} shape{"s" if drawn != 1 else ""} and saved the picture as "{path}"'
-    if choice == "clipboard":
+    if live is not None:
+        summary = _live_summary(live, drawn, path, opened, args)
+    elif choice == "clipboard":
         summary += (f", and put it on the clipboard ({img.width}x{img.height} pixels). {_PASTE} Do not draw it "
                     "again with the mouse." if copied else
                     ", but it could not be put on the clipboard (another app may be using it): try again, or "
@@ -2401,9 +2823,15 @@ _PARAMS: dict[str, Any] = {"type": "object", "properties": {
     "height": {"type": "integer", "minimum": 64, "maximum": MAX_SIDE, "description": "Pixels. Default 1000."},
     "background": {"type": "string", "maxLength": 40, "description": _COLOUR_HELP + " Default white."},
     "title": {"type": "string", "maxLength": 120, "description": "Short name for the file."},
-    "open_in": {"type": "string", "enum": ["paint", "clipboard", "none"],
-                "description": "paint (default): open the picture in Paint. clipboard: put it on the clipboard "
-                               "to paste (ctrl+v) into a Paint canvas that is already open. none: only save it."},
+    "open_in": {"type": "string", "enum": ["paint_live", "paint", "clipboard", "none"],
+                "description": "paint_live (default): draw it in Paint stroke by stroke while the user watches "
+                               "(the Paint window in front, or a new one). paint: just open the finished "
+                               "picture in Paint. clipboard: put it on the clipboard to paste (ctrl+v) into a "
+                               "Paint canvas that is already open. none: only save it."},
+    "new_canvas": {"type": "boolean", "description": "paint_live: true to resize Paint's canvas to the "
+                                                       "picture even if something is on it already; false to "
+                                                       "draw inside the canvas as it is. Default: resize a "
+                                                       "blank canvas, fit the drawing inside one with a picture."},
     "path": {"type": "string", "minLength": 1, "maxLength": 1024,
              "description": "Existing folder or new .png path. Default: a new PNG in Pictures\\Vayke."},
 }, "required": ["shapes"], "additionalProperties": False}
@@ -2411,8 +2839,10 @@ _PARAMS: dict[str, Any] = {"type": "object", "properties": {
 _SKILL = FunctionSkill(
     "draw.picture",
     "Draw cars, houses, trees, people, roads and other ready-made objects or simple shapes as a picture on a "
-    "0-1000 canvas, open it in Paint or put it on the clipboard; use this instead of drawing with the mouse.",
+    "0-1000 canvas: drawn live in Paint stroke by stroke (default), or opened in Paint, or put on the "
+    "clipboard; use this instead of drawing with the mouse.",
     _PARAMS, draw_picture, describe_fn=_describe, risk_fn=_risk, prepare_fn=_prepare,
 )
 _SKILL.normalize = normalize  # type: ignore[attr-defined]
+_SKILL.timeout_s = 180.0  # type: ignore[attr-defined]  # starting Paint and drawing a busy scene live
 register(_SKILL)

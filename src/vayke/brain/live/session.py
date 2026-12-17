@@ -316,12 +316,14 @@ class LiveSession:
             names = await asyncio.to_thread(self.tools.skill_names)  # the first call imports the skill modules
             catalogue = self.tools.skill_catalogue() if names else ""
             self._language = conversation_language(d.settings)
+            searches = bool(getattr(d.backend, "web_search", False))  # Gemini's Google Search; OpenAI Realtime has none
             instruction = system_instruction(d.settings.mode, self._language, catalogue,
-                                             getattr(d.settings, "arabic_dialect", "match"))
+                                             getattr(d.settings, "arabic_dialect", "match"), web_search=searches)
             shared = d.settings.memory_enabled and d.settings.memory_cloud
             recall = shared and d.settings.history_enabled
             if shared:
-                instruction += await asyncio.to_thread(model_context, d.settings, "gemini:live", index=True)
+                engine = str(getattr(d.backend, "name", "") or "gemini").split("-", 1)[0]  # "gemini-live:…", "openai-realtime:…"
+                instruction += await asyncio.to_thread(model_context, d.settings, f"{engine}:live", index=True)
                 instruction += ("\nMemory: when the user states a lasting preference about themselves or how they "
                                 "like things done, call remember with it in their words, then carry on. Vayke itself "
                                 "saves lines that start with 'remember that'; do not save those twice. Never save "
@@ -1004,6 +1006,10 @@ class LiveSession:
                 return  # the service withdrew the call, or the conversation is over: no answer
             why, self._cancel_why = self._cancel_why, "stop"
             result = {"ok": False, "error": _CANCEL_TEXT.get(why, _CANCEL_TEXT["stop"])}
+            done = [r for r in list(getattr(self.tools, "act_results", []) or []) if r.endswith(": done.")]
+            if ev.name == "act" and done:
+                # Steps that already happened stay done: never redo them or doubt them.
+                result["done_before_stop"] = done[-10:]
         except Exception:
             log.exception("live tool failed: %s", ev.name)
             result = {"ok": False, "error": "That did not work because of a problem inside Vayke."}

@@ -104,6 +104,8 @@ class Settings:
     arabic_dialect: str = "match"
     live_web_search: bool = True  # conversations may use Google Search for current facts
     camera_allowed: bool = True  # a conversation may look through the webcam when the user asks
+    # Conversation models per engine besides Gemini (whose is live_model), e.g. {"openai": "gpt-realtime-2.1"}
+    live_models: dict = field(default_factory=dict)
     tts_enabled: bool = True
     tts: str = "windows"  # windows | openai:<voice> | off
     tts_voice: str = ""  # voice id ("" = system default)

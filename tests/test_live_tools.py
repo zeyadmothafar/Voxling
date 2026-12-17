@@ -1411,3 +1411,27 @@ def test_only_the_named_mode_counts_as_a_mode_request():
     assert asks_for_mode("let's practice first", "dry-run")
     assert asks_for_mode("show me how to do it", "guide")
     assert asks_for_mode("اشتغل في الخلفية", "background")
+
+
+def test_moving_the_mouse_after_an_action_finished_is_not_taking_over():
+    import asyncio as _a
+    from types import SimpleNamespace
+
+    from vayke.brain.live.tools import LiveTools
+
+    t = LiveTools.__new__(LiveTools)
+    t.cur_ctx = SimpleNamespace(posted_input=True)  # the paste that already ran
+    t.h = SimpleNamespace(deps=SimpleNamespace(input_backend=SimpleNamespace(held=lambda: ((), ()))))
+    loop = _a.new_event_loop()
+    try:
+        running = loop.create_future()
+        t._running_cmd = running
+        assert t.posted_input()  # while it runs, real input is taking over
+        running.set_result(None)
+        assert not t.posted_input()  # a check afterwards is not
+        t._running_cmd = None
+        assert not t.posted_input()
+        t.h.deps.input_backend.held = lambda: (("shift",), ())
+        assert t.posted_input()  # a key an earlier step left held still counts
+    finally:
+        loop.close()

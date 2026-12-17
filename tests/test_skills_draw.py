@@ -1,4 +1,5 @@
-"""draw.picture: shapes rendered to a PNG in temporary user folders; Paint is never really started."""
+"""draw.picture: shapes rendered to a PNG in temporary user folders; Paint is never really started or
+driven (the live route is faked: see ``live``)."""
 from __future__ import annotations
 
 import asyncio
@@ -11,6 +12,7 @@ from PIL import Image
 from vayke.skills import apps, draw
 from vayke.skills.base import GROUPS, REGISTRY, load_all
 from vayke.skills.runner import SkillRunner, catalogue
+from vayke.win import paint as live_paint
 
 RED, BLUE, GREEN, YELLOW, PURPLE = (255, 0, 0), (0, 0, 255), (0, 128, 0), (255, 255, 0), (128, 0, 128)
 WHITE, BLACK, ORANGE, GOLD = (255, 255, 255), (0, 0, 0), (255, 165, 0), (255, 215, 0)
@@ -28,6 +30,20 @@ def paint(monkeypatch):
 
     monkeypatch.setattr(draw, "_launch_paint", fake)
     return opened
+
+
+@pytest.fixture(autouse=True)
+def live(monkeypatch):
+    """Every test: drawing live in Paint is recorded, never done. By default it reports that there is
+    no classic Paint (so the picture is opened instead); a test sets ``live.report`` to change that."""
+    state = SimpleNamespace(calls=[], report=live_paint.LiveReport(ok=False, reason="no classic Paint here"))
+
+    def fake(args, picture, stop):
+        state.calls.append((args, picture, stop))
+        return state.report
+
+    monkeypatch.setattr(draw, "_live_route", fake)
+    return state
 
 
 def runner(home: Path) -> SkillRunner:
@@ -261,10 +277,11 @@ def test_practice_mode_writes_nothing(tmp_path, paint):
     assert not (tmp_path / "Pictures" / "Vayke").exists() and not paint
 
 
-def test_the_picture_opens_in_paint_unless_told_not_to(tmp_path, paint):
+def test_the_picture_opens_in_paint_unless_told_not_to(tmp_path, paint, live):
     r = runner(tmp_path)
     shapes = [{"type": "circle", "center": [500, 500], "radius": 100, "fill": "red"}]
-    shown = call(r, {"shapes": shapes})
+    shown = call(r, {"shapes": shapes, "open_in": "paint"})
+    assert not live.calls
     assert shown["data"]["opened"] is True and paint == [Path(shown["data"]["path"])]
     assert "opened it in Paint" in shown["summary"]
     hidden = call(r, {"shapes": shapes, "open_in": "none"})
@@ -296,7 +313,8 @@ def test_paint_is_started_with_the_file_through_the_apps_launcher(tmp_path, monk
 
 def test_paint_that_will_not_start_still_keeps_the_picture(tmp_path, monkeypatch):
     monkeypatch.setattr(draw, "_launch_paint", lambda path: False)
-    result = call(runner(tmp_path), {"shapes": [{"type": "rect", "box": [0, 0, 5, 5], "fill": "red"}]})
+    result = call(runner(tmp_path), {"shapes": [{"type": "rect", "box": [0, 0, 5, 5], "fill": "red"}],
+                                     "open_in": "paint"})
     assert result["ok"] and result["data"]["opened"] is False and Path(result["data"]["path"]).is_file()
     assert "could not be opened" in result["summary"]
 
@@ -527,3 +545,201 @@ def test_practice_mode_says_it_will_use_the_clipboard(tmp_path, fake_clipboard):
                   mode="dry-run")
     assert result["status"] == "practice" and "clipboard" in result["summary"]
     assert not fake_clipboard.put and not (tmp_path / "Pictures" / "Vayke").exists()
+
+
+# --------------------------------------------------------------------------- drawing live in Paint
+
+import threading  # noqa: E402
+import time  # noqa: E402
+
+STREET = {"shapes": [
+    {"type": "sky"},
+    {"type": "building", "box": [30, 150, 200, 560], "color": "gray"},
+    {"type": "tree", "box": [395, 350, 505, 560]},
+    {"type": "road", "box": [0, 540, 1000, 1000], "sidewalks": True},
+    {"type": "car", "box": [40, 630, 300, 770], "color": "red"},
+    {"type": "car", "box": [370, 630, 630, 770], "color": "blue"},
+    {"type": "car", "box": [700, 630, 960, 770], "color": "yellow"},
+    {"type": "car", "box": [150, 800, 410, 940], "color": "green", "facing": "left"},
+    {"type": "car", "box": [560, 800, 820, 940], "color": "white", "facing": "left"},
+]}
+
+
+def done_report(**kw) -> live_paint.LiveReport:
+    facts = dict(ok=True, started=True, resized=True, canvas=(1211, 757), area=(0, 0, 1211, 757), ops=120,
+                 done=120, colour_changes=30, seconds=12.5, hwnd=0x1234)
+    facts.update(kw)
+    return live_paint.LiveReport(**facts)
+
+
+def test_drawing_live_in_paint_is_the_default(tmp_path, paint, live):
+    live.report = done_report()
+    shapes = [{"type": "car", "box": [100, 300, 900, 800], "color": "red", "wheels": "black"}]
+    result = call(runner(tmp_path), {"shapes": shapes})
+    assert result["ok"], result
+    data = result["data"]
+    assert data["drawn_in_paint"] is True and data["opened"] is False and not paint  # never opened as a file
+    assert data["live"]["steps"] == 120 and data["live"]["started_paint"] is True and data["live"]["seconds"] == 12.5
+    assert Path(data["path"]).is_file()  # a copy is still saved
+    summary = result["summary"]
+    assert "live in a new Paint window" in summary and "stroke by stroke" in summary
+    assert "Do not draw it again" in summary and "1211x757" in summary and "(a car, 12.5 s)" in summary
+    (args, picture, stop), = live.calls
+    assert picture == (1600, 1000) and isinstance(stop, threading.Event) and not stop.is_set()
+    assert args["shapes"][0]["type"] == "car"
+
+
+def test_drawn_into_a_picture_already_in_paint_says_so(tmp_path, live):
+    live.report = done_report(started=False, resized=False, canvas=(800, 800), area=(0, 150, 800, 500))
+    result = call(runner(tmp_path), {"shapes": [{"type": "sun"}], "open_in": "paint_live"})
+    assert "in the Paint window (fitted inside the picture that was already there)" in result["summary"]
+    street = call(runner(tmp_path), dict(STREET))
+    assert "(a sky, a building, a tree, a road, 5 cars, " in street["summary"]
+
+
+def test_live_drawing_that_cannot_start_opens_the_picture_instead(tmp_path, paint, live):
+    live.report = live_paint.LiveReport(ok=False, reason="classic Paint did not open (Windows 11's new Paint "
+                                                         "cannot be drawn in this way)")
+    result = call(runner(tmp_path), {"shapes": [{"type": "house", "box": [200, 200, 800, 900]}]})
+    assert result["ok"] and result["data"]["drawn_in_paint"] is False
+    assert result["data"]["opened"] is True and paint == [Path(result["data"]["path"])]
+    assert "Could not draw it live in Paint (classic Paint did not open" in result["summary"]
+    assert "opened in Paint instead" in result["summary"]
+    assert "Windows 11" in result["data"]["live"]["why_not"]
+
+
+def test_live_drawing_that_stops_part_way_says_how_far_it_got(tmp_path, monkeypatch, live):
+    monkeypatch.setattr(draw, "_launch_paint", lambda path: False)
+    live.report = live_paint.LiveReport(ok=False, reason="Paint stopped taking input", ops=50, done=12)
+    result = call(runner(tmp_path), {"shapes": [{"type": "tree", "box": [300, 300, 600, 900]}]})
+    assert result["ok"] and "after 12 of 50 steps" in result["summary"]
+    assert "Paint could not be opened" in result["summary"] and "tell the user" in result["summary"]
+
+
+def test_the_ways_of_showing_it_are_understood():
+    for said, choice in (("draw in paint", "paint_live"), ("live", "paint_live"), ("paint_live", "paint_live"),
+                         ("in paint", "paint_live"), ("Paint canvas", "paint_live"), ("watch", "paint_live"),
+                         ("paint", "paint"), ("open in paint", "paint"), ("show the png", "paint"),
+                         (True, "paint"), ("paste into paint", "clipboard"), ("clipboard", "clipboard"),
+                         (False, "none"), ("save only", "save only")):
+        assert draw.normalize({"shapes": [], "open_in": said})["open_in"] == choice, said
+    assert draw.normalize({"shapes": [], "open": "none"})["open_in"] == "none"
+
+
+def test_practice_mode_says_it_will_draw_in_paint(tmp_path, live):
+    result = call(runner(tmp_path), {"shapes": [{"type": "car", "box": [0, 0, 500, 500]}]}, mode="dry-run")
+    assert result["status"] == "practice" and "in Paint, stroke by stroke" in result["summary"]
+    assert not live.calls and not (tmp_path / "Pictures" / "Vayke").exists()
+
+
+def test_cancelling_stops_the_live_drawing_and_lets_go_of_the_button(monkeypatch):
+    """Esc cancels the skill's task: the drawing thread is told to stop and the button is let go of."""
+    posted: list[tuple[int, int]] = []
+    started = threading.Event()
+    finished = threading.Event()
+
+    class Controls:
+        def tool(self, name): pass
+
+        def size(self, px): pass
+
+        def colour(self, slot, rgb): pass
+
+    def slow_route(args, picture, stop):
+        painter = live_paint.Painter(1, Controls(), lambda h, m, w, l: posted.append((m, w)), stop=stop,
+                                     pace=live_paint.Pace(move_s=0.002, step_px=1))
+        started.set()
+        try:
+            painter.run([live_paint.Op("brush", (0, 0, 0), [(0, 0), (5000, 0)], size=3)])
+        except live_paint.Stopped:
+            pass
+        finished.set()
+        return live_paint.LiveReport(stopped=True)
+
+    monkeypatch.setattr(draw, "_live_route", slow_route)
+
+    async def go():
+        task = asyncio.create_task(draw._draw_live({}, (100, 100)))
+        await asyncio.to_thread(started.wait, 5)
+        await asyncio.sleep(0.05)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    t0 = time.monotonic()
+    asyncio.run(go())
+    assert finished.is_set() and time.monotonic() - t0 < 3
+    assert posted[1] == (live_paint.WM_LBUTTONDOWN, live_paint.MK_LBUTTON)
+    assert posted[-1] == (live_paint.WM_LBUTTONUP, 0)  # the button is up at the end
+    assert sum(1 for m, _ in posted if m == live_paint.WM_MOUSEMOVE) < 4000  # it stopped well before the end
+
+
+# --------------------------------------------------------------------------- tracing: the picture as Paint parts
+
+def inside(part, w, h, slack=1.0) -> bool:
+    pts = list(part.points)
+    if part.box is not None:
+        pts += [part.box[:2], part.box[2:]]
+    pts += [(x, y) for y, x1, x2 in part.runs for x in (x1, x2)]
+    return all(-slack <= x <= w + slack and -slack <= y <= h + slack for x, y in pts)
+
+
+def test_trace_turns_the_picture_into_flat_vector_parts():
+    args = draw.normalize(dict(STREET))
+    traced = draw.trace(args, (800, 500))
+    assert traced.drawn == len(STREET["shapes"]) and traced.skipped == [] and traced.parts
+    assert (traced.width, traced.height) == (800, 500)
+    kinds = {p.kind for p in traced.parts}
+    assert {"rect", "poly", "oval", "line"} <= kinds
+    for part in traced.parts:
+        assert inside(part, 800, 500, slack=4), part  # (Paint's plan keeps every point on the canvas)
+        for colour in (part.fill, part.line):
+            assert colour is None or (len(colour) == 3 and all(0 <= v <= 255 for v in colour))  # no alpha
+    groups = [p.group for p in traced.parts]
+    # drawn back to front: the sky first, then the road, then the cars (shapes 4 to 8)
+    first = {g: groups.index(g) for g in set(groups)}
+    assert first[0] < first[3] < first[4] < first[8]
+    fills = {p.fill for p in traced.parts if p.group == 4}
+    assert (220, 53, 53) in fills  # the red car is red
+
+
+def test_trace_looks_like_the_rendered_picture():
+    args = draw.normalize(dict(STREET))
+    traced = draw.trace(args, (800, 500))
+    img, *_ = draw.render({**args, "width": 800, "height": 500})
+    diff = ImageChops.difference(img, traced.sim).convert("L")
+    mean = sum(i * n for i, n in enumerate(diff.histogram())) / (800 * 500)
+    assert mean < 12, mean  # flat colours and bands instead of gradients and soft shadows, otherwise the same
+
+
+@pytest.mark.parametrize("kind", draw.OBJECT_TYPES)
+def test_every_object_traces_inside_its_box(kind):
+    traced = draw.trace(draw.normalize({"shapes": [{"type": kind, "box": [250, 250, 750, 750]}]}), (400, 400))
+    assert traced.drawn == 1 and traced.parts, kind
+    for part in traced.parts:
+        x1, y1, x2, y2 = 100, 100, 300, 300
+        pts = list(part.points) + ([part.box[:2], part.box[2:]] if part.box else [])
+        assert all(x1 - 6 <= x <= x2 + 6 and y1 - 6 <= y <= y2 + 6 for x, y in pts), (kind, part)
+
+
+def test_text_and_the_moon_trace_as_rows_and_a_crescent():
+    traced = draw.trace(draw.normalize({"shapes": [
+        {"type": "text", "text": "HI", "center": [500, 500], "size": 200, "fill": "black"},
+        {"type": "moon", "box": [600, 600, 900, 900]}]}), (500, 500))
+    rows = [p for p in traced.parts if p.kind == "runs"]
+    assert rows and rows[0].fill == (0, 0, 0) and len(rows[0].runs) > 20
+    ys = [y for y, _, _ in rows[0].runs]
+    assert 200 < sum(ys) / len(ys) < 300  # around the middle of the picture
+    moon = [p for p in traced.parts if p.group == 1 and p.kind == "poly"][0]
+    assert moon.fill == (250, 226, 140) and moon.line is not None and len(moon.points) > 30
+    xs = [x for x, _ in moon.points]
+    assert 290 < min(xs) and max(xs) < 460
+
+
+def test_see_through_colours_become_the_flat_colour_they_make():
+    traced = draw.trace(draw.normalize({"background": "white", "shapes": [
+        {"type": "rect", "box": [0, 0, 1000, 1000], "fill": "#204080"},
+        {"type": "car", "box": [100, 100, 900, 900]}]}), (400, 400))
+    shadow = [p for p in traced.parts if p.group == 1 and p.kind == "oval"][0]  # the car's soft shadow
+    assert shadow.fill is not None
+    assert all(0 < b - a < 40 for a, b in zip(shadow.fill, (0x20, 0x40, 0x80)))  # the blue, a little darker

@@ -248,13 +248,16 @@ def run_doctor() -> int:
     def live_model() -> str:
         import websockets  # noqa: F401  (the conversation runs over a WebSocket)
 
-        from .brain.live.gemini import make_live_backend
+        from .brain.live.engines import LABELS, conversation_vendor, make_conversation_backend, model_for
 
-        make_live_backend(settings, secrets)  # raises, with a plain message, when the Gemini key is missing
-        return f"{settings.live_model} with your Gemini key (not contacted: a conversation is billed while it is open)"
+        make_conversation_backend(settings, secrets)  # raises, with a plain message, when no engine can be used
+        vendor = conversation_vendor(settings, secrets)
+        return (f"{model_for(settings, vendor)} with your {LABELS[vendor]} key "
+                "(not contacted: a conversation is billed while it is open)")
 
     if secrets is not None:
-        _check(r, "Live model", live_model, "Open Settings > Your key and paste a Gemini key. Live conversations use Gemini.")
+        _check(r, "Live model", live_model, "Open Settings > Your key and paste a Gemini or OpenAI key. "
+                                            "Live conversations use Gemini Live or OpenAI Realtime.")
 
     print()
     if r.failed:

@@ -19,7 +19,7 @@ How to talk
 - Narrate each meaningful step aloud in a short, complete sentence as you work. For example, "I'm checking this folder for the presentation." Then "I found it. I'm opening it now." Then "I'm reading the slides." Then "I'm drafting the email." Speak only the step you're actually on. Never restart the sentence or narrate individual keystrokes or retries.
 - Finish by saying what you verified and what remains, for example "Your draft is open for review. I haven't sent it." Mention any step you could not complete. For a simple question, answer directly. Respect requests to work quietly.
 - The camera: when the user asks you to look at them, at something they hold or show you, or through the camera, call camera with on=true; the video then shows the camera instead of the screen. Describe what you see honestly and say when it's unclear. Call camera with on=false when that's done or they ask, and before working on the screen again.
-- You are also a knowledgeable assistant: answer questions, explain topics, and give suggestions, recommendations and step-by-step guidance from your own knowledge, directly and without tools. Use Google Search only for current or changing facts (news, weather, prices, scores, opening hours, recent releases) or when you are unsure, and then say briefly that you looked it up. Never open a browser just to answer a question.
+{knowledge_rule}
 - Be proactive: whenever you finish a job that made or changed something (a file, a deck, a draft, a setting, an event), end your closing sentence with ONE short offer of the most useful next step, as a question, based on what the user is doing, the conversation so far and their preferences. For example, after a deck: "Want me to add speaker notes, or email it to your team?"; after a draft: "Should I attach the file?"; after a summary: "Want it in a Word document?". Do the next step only after they say yes. No offer after a plain question or a chat, when they say they're done, or one they already turned down.
 - Never read out coordinates, element refs such as e7, tool names or command text.
 {language_rule}
@@ -139,11 +139,25 @@ def language_rule(language: str = "", dialect: str = "match") -> str:
     return rule
 
 
-def system_instruction(mode: str, language: str = "", skills: str = "", dialect: str = "match") -> str:
+KNOWLEDGE_WITH_SEARCH = (
+    "- You are also a knowledgeable assistant: answer questions, explain topics, and give suggestions, "
+    "recommendations and step-by-step guidance from your own knowledge, directly and without tools. Use Google "
+    "Search only for current or changing facts (news, weather, prices, scores, opening hours, recent releases) or "
+    "when you are unsure, and then say briefly that you looked it up. Never open a browser just to answer a question.")
+KNOWLEDGE_NO_SEARCH = (
+    "- You are also a knowledgeable assistant: answer questions, explain topics, and give suggestions, "
+    "recommendations and step-by-step guidance from your own knowledge, directly and without tools. You can't search "
+    "the web: for current or changing facts (news, weather, prices, scores) say what you know may be out of date and "
+    "offer to open a web search for the user.")
+
+
+def system_instruction(mode: str, language: str = "", skills: str = "", dialect: str = "match", *,
+                       web_search: bool = True) -> str:
     """The live model's system instruction for this mode. ``skills`` is the skill catalogue
     (``SkillRunner.catalogue``); empty when background skills are off or none are loaded.
     ``language`` is the conversation's language code (empty: the language the user speaks)."""
-    text = _LIVE.replace("{language_rule}", language_rule(language, dialect))
+    text = _LIVE.replace("{language_rule}", language_rule(language, dialect)).replace(
+        "{knowledge_rule}", KNOWLEDGE_WITH_SEARCH if web_search else KNOWLEDGE_NO_SEARCH)
     if skills.strip():
         text += _SKILLS.format(catalogue=skills.strip(), workflow=DOCUMENT_WORKFLOW.strip())
     text += "\n" + _MODE.get(mode, _MODE["background"]) + " " + MODE_NAMES_FOR_USERS + "\n"

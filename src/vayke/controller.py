@@ -840,10 +840,12 @@ class Controller(QObject):
             from .brain.live import fake
 
             return fake.demo_backend(), fake.FakeMic(), fake.FakeSpeaker(), None, None
-        from .brain.live.gemini import make_live_backend
+        from .brain.live.engines import make_conversation_backend
         from .voice.stream import EchoGuard, MicStream, SpeakerStream, SpeechDetector
 
-        return make_live_backend(s, self.secrets), MicStream(), SpeakerStream(), EchoGuard(s.live_speaker), SpeechDetector()
+        # The engine follows the provider: Gemini Live, OpenAI Realtime, or a saved key of either.
+        return (make_conversation_backend(s, self.secrets), MicStream(), SpeakerStream(), EchoGuard(s.live_speaker),
+                SpeechDetector())
 
     async def _start_live(self) -> None:
         s = self.settings
@@ -858,8 +860,8 @@ class Controller(QObject):
             # screen of someone who chose a model on this PC there.
             self.bridge.notice.emit(
                 "warn",
-                N_("Conversations go through Google, so Vayke does not start one while an AI on this PC is selected."),
-                N_('To talk with Vayke, pick Google in Settings > Your key. Or choose "Hold to talk" in '
+                N_("Conversations go online, so Vayke does not start one while an AI on this PC is selected."),
+                N_('To talk with Vayke, pick Google or OpenAI in Settings > Your key. Or choose "Hold to talk" in '
                    "Settings > Conversation and speak one request at a time."),
             )
             self.bridge.liveState.emit("off", "")
