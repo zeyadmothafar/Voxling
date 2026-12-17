@@ -1043,6 +1043,45 @@ def test_table_sort_and_chart(com, ctx):
     assert ws.charts[0].position[0] > 48.0 * 2  # placed right of the data
 
 
+@pytest.mark.parametrize("args, says", [
+    ({}, "Say what to change on the chart"),
+    ({"color": "bluish"}, "bluish is not a color Vayke knows"),
+    ({"size": "large", "scale": 2}, "not both"),
+    ({"scale": 9}, "from 0.2 to 5"),
+    ({"width": 5000}, "width is from 120 to 2000 points"),
+    ({"height": 10}, "height is from 80 to 1400 points"),
+    ({"size": "large", "width": 500}, "not both"),
+    ({"move_to": "somewhere nice"}, "cell such as H2"),
+    ({"color": "red", "colors": ["blue"]}, "not both"),
+])
+def test_chart_update_checks_what_it_is_asked_before_excel(com, ctx, args, says):
+    r = run("office.excel_chart_update", ctx, **args)
+    assert not r.ok and says in r.summary
+
+
+def test_chart_update_schema_names_its_choices():
+    params = REGISTRY["office.excel_chart_update"].params
+    for bad in ({"legend": "middle"}, {"size": "huge"}, {"type": "radar"}):
+        assert "must be one of" in check_args(params, bad)[1]
+    assert not check_args(params, {"move_to": "H2", "colors": ["orange", "#000000"], "legend": "none"})[1]
+
+
+def test_chart_arguments_models_invent_are_tidied():
+    """Gemini sent {"chart": "Chart 1", "style": {"background": "black", "series_color": "orange"}}."""
+    args = _normalized("office.excel_chart_update", chart="Chart 1",
+                       style={"background": "black", "series_color": "orange"}, position="below data",
+                       size="bigger", show_legend=False, theme={"text_color": "white"})
+    assert args == {"chart": "Chart 1", "background": "black", "color": "orange", "move_to": "below data",
+                    "size": "large", "legend": "none", "text_color": "white"}
+
+
+def test_color_codes_take_hex_and_basic_names():
+    assert office.color_code("#F57C00", "x") == office.color_code("orange", "x") == 0x007CF5
+    assert office.color_code("Dark-Grey", "x") == office.color_code("424242", "x")
+    with pytest.raises(office.OfficeError):
+        office.color_code("#12345", "x")
+
+
 def test_save_as_xlsx_csv_pdf_and_in_place(com, ctx, tmp_path):
     ws = _data_sheet(com)
     book = ws.book
@@ -1557,6 +1596,52 @@ def test_real_excel_fill_read_save(private_com, ctx, tmp_path):
     assert r.ok and (tmp_path / "real.csv").read_text(encoding="utf-8-sig").startswith("Date,Product,Units")
     r = run("office.excel_list", ctx)
     assert r.ok and len(r.data["workbooks"]) == 2
+
+
+@pytest.mark.skipif(not _installed("Excel.Application"), reason="real Office: Excel is not installed")
+def test_real_excel_chart_is_moved_resized_and_recolored(private_com, ctx):
+    """The user's case: a chart was made, then "move it and make it orange" was done with the mouse and
+    reported done while nothing changed. office.excel_chart_update makes each change and reads it back."""
+    values = [["Month", "Sales", "Costs"], ["Jan", 10, 7], ["Feb", 14, 8], ["Mar", 12, 9], ["Apr", 18, 11]]
+    assert run("office.excel_new", ctx, values=values, header=True).ok
+    r = run("office.excel_chart", ctx, type="column", title="Sales")
+    assert r.ok and r.data["chart"] == "Chart 1"
+    t0 = time.perf_counter()
+    r = run("office.excel_chart_update", ctx, move_to="below data", color="orange", background="black",
+            text_color="white", legend="bottom", size="large")
+    took = time.perf_counter() - t0
+    assert r.ok, r.summary
+    assert not r.data["not_changed"] and len(r.data["changed"]) == 6
+    assert r.data["top_left_cell"] == "A7" and (r.data["width"], r.data["height"]) == (720, 432)
+    assert "#F57C00" in r.summary and "background #000000" in r.summary
+    print(f"\n[real Excel] chart moved, resized and recolored in {took * 1000:.0f} ms")
+
+    def chart_now():
+        chart = private_com._owned[office.EXCEL].ActiveWorkbook.ActiveSheet.ChartObjects().Item(1).Chart
+        series = chart.SeriesCollection()
+        return ([int(series.Item(i).Format.Fill.ForeColor.RGB) for i in (1, 2)],
+                int(chart.ChartArea.Format.Fill.ForeColor.RGB), int(chart.ChartArea.Font.Color),
+                bool(chart.HasLegend), int(chart.Legend.Position))
+
+    # read straight from Excel, not from the skill's own report
+    assert private_com.call(chart_now, 10) == ([0x007CF5, 0x007CF5], 0, 0xFFFFFF, True, -4107)
+
+    r = run("office.excel_chart_update", ctx, move_to="H2", colors=["#F57C00", "gray"], data_labels=True, scale=0.5)
+    assert r.ok and r.data["top_left_cell"] == "H2"
+    assert abs(r.data["width"] - 360) <= 1 and abs(r.data["height"] - 216) <= 1  # Excel rounds to its grid
+    assert private_com.call(chart_now, 10)[0] == [0x007CF5, 0x9E9E9E]
+    r = run("office.excel_chart_update", ctx, width=600)  # one side: the chart keeps its proportions
+    assert r.ok and abs(r.data["width"] - 600) <= 1 and abs(r.data["height"] - 360) <= 1
+    r = run("office.excel_chart_update", ctx, type="pie", colors=["red", "orange", "yellow", "green"])
+    assert r.ok and "type pie" in r.summary
+    r = run("office.excel_chart", ctx, type="bar", title="Second", color="navy", move_to="H30", legend="none")
+    assert r.ok and "Styled:" in r.summary and r.data["chart"] == "Chart 2"
+    r = run("office.excel_chart_update", ctx, chart="Sales", title="Monthly sales")
+    assert r.ok and r.data["chart"] == "Chart 1" and r.data["title"] == "Monthly sales"
+    r = run("office.excel_chart_update", ctx, color="purple")  # no name: the newest chart
+    assert r.ok and r.data["chart"] == "Chart 2"
+    r = run("office.excel_chart_update", ctx, chart="Nope", color="red")
+    assert not r.ok and "Charts there: Chart 1 (Monthly sales), Chart 2 (Second)" in r.summary
 
 
 @pytest.mark.skipif(not _installed("Word.Application"), reason="real Office: Word is not installed")

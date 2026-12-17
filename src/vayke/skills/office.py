@@ -116,6 +116,21 @@ CHART_TYPES = {
     "scatter": -4169,
 }
 
+_LINE_CHARTS = {65, 4, 63, 64, -4169}  # line, line with markers, stacked lines, scatter: colour the line
+_ROUND_CHARTS = {5, -4120}  # pie, doughnut: one colour per slice
+_LEGEND_POSITIONS = {"right": -4152, "left": -4131, "top": -4160, "bottom": -4107}
+_CHART_SIZES = {"small": (360.0, 216.0), "medium": (480.0, 288.0), "large": (720.0, 432.0)}
+_CHART_PLACES = {"right": "right", "rightofdata": "right", "nexttodata": "right", "besidedata": "right",
+                 "below": "below", "belowdata": "below", "underdata": "below", "under": "below"}
+NAMED_COLORS = {  # basic names the model may use instead of a hex code
+    "red": "E53935", "dark red": "B71C1C", "orange": "F57C00", "dark orange": "E65100", "yellow": "FBC02D",
+    "gold": "FFB300", "green": "43A047", "dark green": "1B5E20", "light green": "8BC34A", "teal": "00897B",
+    "cyan": "00ACC1", "blue": "1E88E5", "light blue": "64B5F6", "dark blue": "0D47A1", "navy": "1A237E",
+    "purple": "8E24AA", "violet": "7E57C2", "pink": "D81B60", "magenta": "C2185B", "brown": "6D4C41",
+    "black": "000000", "white": "FFFFFF", "gray": "9E9E9E", "grey": "9E9E9E", "light gray": "E0E0E0",
+    "light grey": "E0E0E0", "dark gray": "424242", "dark grey": "424242", "silver": "BDBDBD",
+}
+
 # Word constants
 _WD_FORMAT_DOCX = 16
 _WD_EXPORT_PDF = 17
@@ -1871,6 +1886,7 @@ async def _excel_chart(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     if raw:
         parse_range(raw)
     title = _str(args, "title")
+    plan = _chart_plan(args, creating=True)
     wb_name, sheet_name = _str(args, "workbook"), _str(args, "sheet")
 
     def work(com: ComLayer) -> dict[str, Any]:
@@ -1890,10 +1906,371 @@ async def _excel_chart(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         if title:
             chart.HasTitle = True
             chart.ChartTitle.Text = title
-        return {"workbook": wb.Name, "sheet": ws.Name, "range": address, "type": kind, "chart": chart.Parent.Name}
+        done, failed = _apply_chart(ws, chart.Parent, plan) if plan else ([], [])
+        return {"workbook": wb.Name, "sheet": ws.Name, "range": address, "type": kind, "chart": chart.Parent.Name,
+                "changed": done, "not_changed": failed}
 
     data = await _job("Excel", work)
-    return SkillResult(True, f"Added a {data['type']} chart of {data['range']} on {data['sheet']}.", data)
+    summary = f"Added a {data['type']} chart of {data['range']} on {data['sheet']} ({data['chart']})."
+    if data["changed"]:
+        summary += " " + fmt("Styled: {changes}.", changes="; ".join(data["changed"]))
+    if data["not_changed"]:
+        summary += " " + fmt("Excel did not take: {failed}. Tell the user those parts are not done.",
+                             failed=", ".join(data["not_changed"]))
+    return SkillResult(True, summary, data)
+
+
+def color_code(raw: Any, what: str) -> int:
+    """A colour for Office (0xBBGGRR) from a six-digit hex code or a basic name such as orange."""
+    text = " ".join(str(raw or "").strip().lower().replace("-", " ").replace("_", " ").split())
+    code = NAMED_COLORS.get(text, text).removeprefix("#").lower()
+    if not re.fullmatch(r"[0-9a-f]{6}", code):
+        raise OfficeError(fmt("{color} is not a color Vayke knows. Use a six-digit hex code or a basic color "
+                              "name, such as #F57C00 or orange.", color=str(raw or "")[:30]))
+    red, green, blue = bytes.fromhex(code)
+    return red | (green << 8) | (blue << 16)
+
+
+def _hex(bgr: int) -> str:
+    bgr = int(bgr)
+    return f"#{bgr & 0xFF:02X}{(bgr >> 8) & 0xFF:02X}{(bgr >> 16) & 0xFF:02X}"
+
+
+_CHART_STYLE_KEYS = ("type", "title", "show_title", "move_to", "size", "scale", "width", "height", "color", "colors",
+                     "background", "text_color", "legend", "data_labels")
+
+
+def _chart_plan(args: dict[str, Any], *, creating: bool) -> dict[str, Any]:
+    """The changes asked for, checked before Excel is touched."""
+    plan: dict[str, Any] = {}
+    kind = (_str(args, "type") or "").lower().replace(" ", "_")
+    if kind and not creating:
+        if kind not in CHART_TYPES:
+            raise OfficeError(fmt("A chart can be: {types}.", types=", ".join(CHART_TYPES)))
+        plan["type"] = kind
+    if "title" in args and args.get("title") is not None and not creating:
+        plan["title"] = " ".join(str(args["title"]).split())
+    if args.get("show_title") is not None:
+        plan["show_title"] = bool(args["show_title"])
+    place = _str(args, "move_to")
+    if place:
+        key = re.sub(r"[^a-z]", "", place.lower()).removeprefix("the")
+        if key in _CHART_PLACES:
+            plan["move_to"] = _CHART_PLACES[key]
+        else:
+            try:
+                top, left, rows, cols = parse_range(place)
+            except OfficeError:
+                raise OfficeError(fmt("Move a chart to a cell such as H2, or to right of data or below data, "
+                                      "not {place}.", place=place[:30])) from None
+            plan["move_to"] = cell_address(top, left)
+    size = (_str(args, "size") or "").lower()
+    if size:
+        if size not in _CHART_SIZES:
+            raise OfficeError(N_("A chart size is small, medium or large."))
+        plan["size"] = _CHART_SIZES[size]
+    if args.get("scale") is not None:
+        try:
+            scale = float(args["scale"])
+        except (TypeError, ValueError):
+            scale = 0.0
+        if not 0.2 <= scale <= 5:
+            raise OfficeError(N_("Scale a chart by a number from 0.2 to 5, such as 1.5 for half as big again."))
+        plan["scale"] = scale
+    for side, low, high in (("width", 120.0, 2000.0), ("height", 80.0, 1400.0)):
+        if args.get(side) is not None:
+            try:
+                value = float(args[side])
+            except (TypeError, ValueError):
+                value = 0.0
+            if not low <= value <= high:
+                text = (N_("A chart's width is from {low} to {high} points.") if side == "width"
+                        else N_("A chart's height is from {low} to {high} points."))
+                raise OfficeError(fmt(text, low=int(low), high=int(high)))
+            plan[side] = value
+    if sum(k in plan for k in ("size", "scale")) + (("width" in plan or "height" in plan)) > 1:
+        raise OfficeError(N_("Give a size or a scale for the chart, not both."))
+    if args.get("color"):
+        plan["colors"] = [color_code(args["color"], "the chart")]
+    if args.get("colors"):
+        raw = args["colors"]
+        if isinstance(raw, str):
+            raw = [part for part in re.split(r"[,;]", raw) if part.strip()]
+        if not isinstance(raw, list) or not raw:
+            raise OfficeError(N_("colors is a list of colors, one for each series or slice."))
+        if "colors" in plan:
+            raise OfficeError(N_("Give color or colors for the chart, not both."))
+        plan["colors"] = [color_code(c, "the chart") for c in raw[:50]]
+    if args.get("background"):
+        plan["background"] = color_code(args["background"], "the background")
+    if args.get("text_color"):
+        plan["text_color"] = color_code(args["text_color"], "the text")
+    legend = (_str(args, "legend") or "").lower()
+    if legend:
+        if legend not in _LEGEND_POSITIONS and legend not in ("none", "hide", "off"):
+            raise OfficeError(N_("The legend goes right, left, top or bottom, or none to hide it."))
+        plan["legend"] = "none" if legend in ("hide", "off") else legend
+    if args.get("data_labels") is not None:
+        plan["data_labels"] = bool(args["data_labels"])
+    return plan
+
+
+def _chart_objects(ws: Any) -> list[Any]:
+    objs = ws.ChartObjects()
+    return [objs.Item(i) for i in range(1, int(objs.Count) + 1)]
+
+
+def _chart_title(chart: Any) -> str:
+    try:
+        return str(chart.ChartTitle.Text) if chart.HasTitle else ""
+    except Exception:  # noqa: BLE001 - a chart without a title object
+        return ""
+
+
+def _chart_label(obj: Any) -> str:
+    title = _chart_title(obj.Chart)
+    return f"{obj.Name} ({title})" if title else str(obj.Name)
+
+
+def _find_chart(app: Any, ws: Any, name: str | None) -> Any:
+    """The chart object to change: the named one (name or title), else the selected one, else the newest."""
+    items = _chart_objects(ws)
+    if not items:
+        raise OfficeError(fmt("There is no chart on {sheet}.", sheet=ws.Name))
+    if name:
+        for obj in items:
+            if _same_name(str(obj.Name), name):
+                return obj
+        wanted = name.strip().casefold()
+        for obj in items:
+            if _chart_title(obj.Chart).strip().casefold() == wanted:
+                return obj
+        raise OfficeError(fmt("No chart on {sheet} is called {name}. Charts there: {charts}.", sheet=ws.Name,
+                              name=name[:40], charts=", ".join(_chart_label(o) for o in items)[:300]))
+    if len(items) > 1:
+        try:
+            active = app.ActiveChart
+        except Exception:  # noqa: BLE001 - no chart is selected
+            active = None
+        if active is not None:
+            try:
+                picked = str(active.Parent.Name)
+            except Exception:  # noqa: BLE001
+                picked = ""
+            for obj in items:
+                if str(obj.Name) == picked:
+                    return obj
+    return items[-1]
+
+
+def _series(chart: Any) -> list[Any]:
+    coll = chart.SeriesCollection()
+    return [coll.Item(i) for i in range(1, int(coll.Count) + 1)]
+
+
+def _fill_of(part: Any, line: bool) -> int:
+    fmt_ = part.Format
+    return int(fmt_.Line.ForeColor.RGB if line else fmt_.Fill.ForeColor.RGB)
+
+
+def _paint(part: Any, bgr: int, line: bool) -> None:
+    fmt_ = part.Format
+    if line:
+        fmt_.Line.Visible = True
+        fmt_.Line.ForeColor.RGB = bgr
+        try:  # the markers of a line chart follow the line
+            part.MarkerBackgroundColor = bgr
+            part.MarkerForegroundColor = bgr
+        except Exception:  # noqa: BLE001 - no markers
+            pass
+    else:
+        fmt_.Fill.Visible = True
+        fmt_.Fill.Solid()
+        fmt_.Fill.ForeColor.RGB = bgr
+
+
+def _near(a: Any, b: float) -> bool:
+    return abs(float(a) - float(b)) < 1.5
+
+
+def _apply_chart(ws: Any, obj: Any, plan: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """Make each change, then read it back: what holds is done, what does not is failed."""
+    chart = obj.Chart
+    done: list[str] = []
+    failed: list[str] = []
+
+    def step(label: str, change: Callable[[], None], holds: Callable[[], bool]) -> None:
+        try:
+            change()
+            ok = holds()
+        except Exception as exc:  # noqa: BLE001 - Excel refused this one change
+            log.info("chart change refused: %s (%s)", label, type(exc).__name__)
+            ok = False
+        (done if ok else failed).append(label)
+
+    if "type" in plan:
+        code = CHART_TYPES[plan["type"]]
+        step(fmt("type {type}", type=plan["type"].replace("_", " ")),
+             lambda: setattr(chart, "ChartType", code), lambda: int(chart.ChartType) == code)
+    if "title" in plan:
+        text = plan["title"]
+
+        def set_title() -> None:
+            chart.HasTitle = bool(text)
+            if text:
+                chart.ChartTitle.Text = text
+        step(fmt("title {title}", title=text) if text else N_("title removed"), set_title,
+             lambda: (_chart_title(chart) == text) if text else not chart.HasTitle)
+    if "show_title" in plan and "title" not in plan:
+        show = plan["show_title"]
+        step(N_("title shown") if show else N_("title hidden"), lambda: setattr(chart, "HasTitle", show),
+             lambda: bool(chart.HasTitle) == show)
+    if "size" in plan or "scale" in plan or "width" in plan or "height" in plan:
+        if "size" in plan:
+            width, height = plan["size"]
+        elif "scale" in plan:
+            width, height = float(obj.Width) * plan["scale"], float(obj.Height) * plan["scale"]
+        else:  # one side alone keeps the chart's proportions
+            ratio = float(obj.Height) / max(float(obj.Width), 1.0)
+            width = plan.get("width") or plan["height"] / ratio
+            height = plan.get("height") or plan["width"] * ratio
+        width, height = max(120.0, min(width, 2000.0)), max(80.0, min(height, 1400.0))
+
+        def resize() -> None:
+            obj.Width, obj.Height = width, height
+        step(fmt("size {width} x {height} points", width=round(width), height=round(height)), resize,
+             lambda: _near(obj.Width, width) and _near(obj.Height, height))
+    if "move_to" in plan:
+        where = plan["move_to"]
+        if where in ("right", "below"):
+            top, left, nrows, ncols = _data_region(ws, None)
+            if where == "right":
+                x = float(ws.Range(cell_address(top, min(left + ncols, MAX_COLS))).Left) + 15
+                y = float(ws.Range(cell_address(top, left)).Top)
+                label = N_("moved right of the data")
+            else:
+                x = float(ws.Range(cell_address(top, left)).Left)
+                y = float(ws.Range(cell_address(min(top + nrows, MAX_ROWS), left)).Top) + 15
+                label = N_("moved below the data")
+        else:
+            cell = ws.Range(where)
+            x, y = float(cell.Left), float(cell.Top)
+            label = fmt("moved to {cell}", cell=where)
+
+        def move() -> None:
+            obj.Left, obj.Top = x, y
+        step(label, move, lambda: _near(obj.Left, x) and _near(obj.Top, y))
+    if "colors" in plan:
+        colors = plan["colors"]
+        kind = int(chart.ChartType)
+        line = kind in _LINE_CHARTS
+        series = _series(chart)
+        by_point = bool(series) and (kind in _ROUND_CHARTS or (len(series) == 1 and len(colors) > 1))
+        if not series:
+            failed.append(N_("colors (the chart has no data)"))
+        elif by_point:
+            points = series[0].Points()
+            count = int(points.Count)
+            parts = [points.Item(i) for i in range(1, count + 1)]
+            wanted = [colors[i % len(colors)] for i in range(count)]
+
+            def paint_points() -> None:
+                for part, bgr in zip(parts, wanted):
+                    _paint(part, bgr, line)
+            step(fmt("colors {colors}", colors=", ".join(dict.fromkeys(_hex(c) for c in wanted))), paint_points,
+                 lambda: all(_fill_of(p, line) == c for p, c in zip(parts, wanted)))
+        else:
+            wanted = [colors[i % len(colors)] for i in range(len(series))]
+
+            def paint_series() -> None:
+                for part, bgr in zip(series, wanted):
+                    _paint(part, bgr, line)
+            step(fmt("colors {colors}", colors=", ".join(dict.fromkeys(_hex(c) for c in wanted))), paint_series,
+                 lambda: all(_fill_of(p, line) == c for p, c in zip(series, wanted)))
+    if "background" in plan:
+        bgr = plan["background"]
+
+        def set_background() -> None:
+            area = chart.ChartArea.Format.Fill
+            area.Visible = True
+            area.Solid()
+            area.ForeColor.RGB = bgr
+            try:  # the plot area lets the background show through
+                chart.PlotArea.Format.Fill.Visible = False
+            except Exception:  # noqa: BLE001
+                pass
+        step(fmt("background {color}", color=_hex(bgr)), set_background,
+             lambda: int(chart.ChartArea.Format.Fill.ForeColor.RGB) == bgr)
+    if "text_color" in plan:
+        bgr = plan["text_color"]
+        step(fmt("text {color}", color=_hex(bgr)), lambda: setattr(chart.ChartArea.Font, "Color", bgr),
+             lambda: int(chart.ChartArea.Font.Color) == bgr)
+    if "legend" in plan:
+        where = plan["legend"]
+        if where == "none":
+            step(N_("legend hidden"), lambda: setattr(chart, "HasLegend", False), lambda: not chart.HasLegend)
+        else:
+            code = _LEGEND_POSITIONS[where]
+
+            def place_legend() -> None:
+                chart.HasLegend = True
+                chart.Legend.Position = code
+            label = {"right": N_("legend on the right"), "left": N_("legend on the left"),
+                     "top": N_("legend at the top"), "bottom": N_("legend at the bottom")}[where]
+            step(label, place_legend,
+                 lambda: bool(chart.HasLegend) and int(chart.Legend.Position) == code)
+    if "data_labels" in plan:
+        show = plan["data_labels"]
+        series = _series(chart)
+
+        def labels() -> None:
+            for part in series:
+                part.HasDataLabels = show
+        step(N_("data labels shown") if show else N_("data labels hidden"), labels,
+             lambda: bool(series) and all(bool(p.HasDataLabels) == show for p in series))
+    return done, failed
+
+
+def _chart_state(obj: Any) -> dict[str, Any]:
+    chart = obj.Chart
+    out: dict[str, Any] = {"chart": str(obj.Name), "title": _chart_title(chart),
+                           "left": round(float(obj.Left)), "top": round(float(obj.Top)),
+                           "width": round(float(obj.Width)), "height": round(float(obj.Height))}
+    try:
+        address = obj.TopLeftCell.Address
+        out["top_left_cell"] = str(address(False, False) if callable(address) else address).replace("$", "")
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+async def _excel_chart_update(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    plan = _chart_plan(args, creating=False)
+    if not plan:
+        raise OfficeError(N_("Say what to change on the chart: where it goes, its size, colors, background, text "
+                             "color, type, title, legend or data labels."))
+    wb_name, sheet_name, name = _str(args, "workbook"), _str(args, "sheet"), _str(args, "chart")
+
+    def work(com: ComLayer) -> dict[str, Any]:
+        app, _ = _get_app(com, EXCEL, start=False)
+        wb, _ = _workbook(app, wb_name, create=False)
+        ws, _ = _sheet(com, wb, sheet_name, create=False)
+        obj = _find_chart(app, ws, name)
+        done, failed = _apply_chart(ws, obj, plan)
+        return {"workbook": wb.Name, "sheet": ws.Name, **_chart_state(obj), "changed": done, "not_changed": failed}
+
+    data = await _job("Excel", work)
+    label = data["chart"] + (f" ({data['title']})" if data["title"] else "")
+    if not data["changed"]:
+        return SkillResult(False, fmt("Nothing on {chart} changed: Excel did not take {failed}. Tell the user it "
+                                      "is not done; don't say it is.", chart=label,
+                                      failed=", ".join(data["not_changed"])), data)
+    summary = fmt("Changed {chart} on {sheet}: {changes}.", chart=label, sheet=data["sheet"],
+                  changes="; ".join(data["changed"]))
+    if data["not_changed"]:
+        summary += " " + fmt("Excel did not take: {failed}. Tell the user those parts are not done.",
+                             failed=", ".join(data["not_changed"]))
+    return SkillResult(True, summary, data)
 
 
 _EXCEL_SAVE_TYPES = ("xlsx", "csv", "pdf")
@@ -2120,13 +2497,51 @@ _add("office.excel_sort",
      _excel_sort, lambda a: f"Sort {a.get('range') or 'the data'} on {_where(a)} by {a.get('column')} "
                             f"({a.get('order') or 'ascending'}).")
 
+_CHART_STYLE_PROPS: dict[str, Any] = {
+    "move_to": {"type": "string", "description": "Where the chart's top-left corner goes: a cell such as H2, or "
+                                                 "\"right of data\" or \"below data\"."},
+    "size": {"type": "string", "enum": list(_CHART_SIZES)},
+    "scale": {"type": "number", "description": "Resize by a factor: 1.5 is half as big again, 0.5 is half."},
+    "width": {"type": "number", "description": "Width in points (480 is medium); alone, the height follows."},
+    "height": {"type": "number", "description": "Height in points (288 is medium); alone, the width follows."},
+    "color": {"type": "string", "description": "One color for every series (bars, line), as #F57C00 or a basic "
+                                               "name such as orange."},
+    "colors": {"type": "array", "items": {"type": "string"},
+               "description": "One color per series in order; for a pie or doughnut, or a chart with one series, "
+                              "one per slice or bar (repeated as needed)."},
+    "background": {"type": "string", "description": "The chart's background color."},
+    "text_color": {"type": "string", "description": "Color of all the chart's text: title, axes, legend."},
+    "legend": {"type": "string", "enum": [*_LEGEND_POSITIONS, "none"]},
+    "data_labels": {"type": "boolean", "description": "Show the values on the bars, points or slices."},
+}
+
 _add("office.excel_chart",
-     "Add a chart of a range next to the data. Default range: the sheet's table or used range.",
+     "Add a chart of a range next to the data, styled in the same call if asked (colors, background, text color, "
+     "legend, data labels, place, size). Default range: the sheet's table or used range. To change a chart that "
+     "is already there, use office.excel_chart_update.",
      {"type": "object", "properties": {
          "type": {"type": "string", "enum": list(CHART_TYPES)}, "range": {"type": "string"},
-         "title": {"type": "string"}, "workbook": _WB_PARAM, "sheet": _SHEET_PARAM}},
+         "title": {"type": "string"}, **_CHART_STYLE_PROPS, "workbook": _WB_PARAM, "sheet": _SHEET_PARAM}},
      _excel_chart, lambda a: f"Add a {a.get('type') or 'column'} chart of {a.get('range') or 'the data'} "
                              f"on {_where(a)}.")
+
+_add("office.excel_chart_update",
+     "Change a chart that is ALREADY in Excel, all in one call: move it (to a cell, or right of / below the "
+     "data), resize it, recolor its bars, lines or slices, set its background and text colors, change its type, "
+     "title, legend or data labels. Each change is read back from Excel, so the result says exactly what changed. "
+     "Default chart: the selected one, else the newest on the sheet. Use this for any change to an existing "
+     "chart; never drag it with the mouse or click through the ribbon.",
+     {"type": "object", "properties": {
+         "chart": {"type": "string", "description": "The chart's name (e.g. Chart 1) or its title. Default: the "
+                                                    "selected chart, else the newest."},
+         "type": {"type": "string", "enum": list(CHART_TYPES)},
+         "title": {"type": "string", "description": "New title; empty removes it."},
+         "show_title": {"type": "boolean"},
+         **_CHART_STYLE_PROPS, "workbook": _WB_PARAM, "sheet": _SHEET_PARAM}},
+     _excel_chart_update,
+     lambda a: "Change " + (a.get("chart") or "the chart") + f" on {_where(a)}: "
+               + (", ".join(k.replace("_", " ") for k in _CHART_STYLE_KEYS if a.get(k) not in (None, "", []))
+                  or "nothing") + ".")
 
 _add("office.excel_save",
      "Save a workbook: no path saves it in place; a path saves as xlsx, csv (one sheet) or pdf.",
@@ -3128,6 +3543,41 @@ def _normalize_slides(args: dict[str, Any]) -> dict[str, Any]:
     return args
 
 
+_CHART_ALIASES = {  # names models reach for, mapped to the chart skills' own
+    "series_color": "color", "bar_color": "color", "bars_color": "color", "line_color": "color", "fill": "color",
+    "fill_color": "color", "colour": "color", "series_colors": "colors", "bar_colors": "colors", "colours": "colors",
+    "palette": "colors", "background_color": "background", "chart_background": "background", "bg": "background",
+    "background_colour": "background", "font_color": "text_color", "text_colour": "text_color",
+    "font_colour": "text_color", "label_color": "text_color", "position": "move_to", "location": "move_to",
+    "move": "move_to", "anchor": "move_to", "cell": "move_to", "chart_type": "type", "kind": "type",
+    "legend_position": "legend", "show_legend": "legend", "labels": "data_labels", "show_data_labels": "data_labels",
+    "name": "chart", "chart_name": "chart",
+}
+
+
+def _normalize_chart(args: dict[str, Any]) -> dict[str, Any]:
+    """Flatten a nested style object and map near-miss names ({"style": {"series_color": "orange"}})."""
+    if not isinstance(args, dict):
+        return args
+    out: dict[str, Any] = {}
+    for key, value in args.items():
+        if key in ("style", "format", "formatting", "styles", "options", "changes", "theme") and isinstance(value, dict):
+            for inner, v in value.items():
+                out.setdefault(_CHART_ALIASES.get(inner, inner), v)
+            continue
+        out.setdefault(_CHART_ALIASES.get(key, key), value)
+    if isinstance(out.get("legend"), bool):
+        out["legend"] = "right" if out["legend"] else "none"
+    if isinstance(out.get("size"), str):
+        out["size"] = {"big": "large", "bigger": "large", "larger": "large", "smaller": "small",
+                       "normal": "medium", "default": "medium"}.get(out["size"].strip().lower(), out["size"].strip().lower())
+    if isinstance(out.get("type"), str):
+        out["type"] = out["type"].strip().lower().replace(" ", "_").replace("-", "_")
+    return out
+
+
+REGISTRY["office.excel_chart"].normalize = _normalize_chart  # type: ignore[attr-defined]
+REGISTRY["office.excel_chart_update"].normalize = _normalize_chart  # type: ignore[attr-defined]
 REGISTRY["office.add_image"].normalize = _normalize_add_image  # type: ignore[attr-defined]
 REGISTRY["office.ppt_new"].normalize = _normalize_slides  # type: ignore[attr-defined]
 REGISTRY["office.ppt_update"].normalize = _normalize_slides  # type: ignore[attr-defined]
