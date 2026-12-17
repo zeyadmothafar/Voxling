@@ -63,7 +63,11 @@ def run_doctor() -> int:
         r.ok("Windows", f"{name}, build {build}")
     else:
         r.fail("Windows", f"build {build}", "Update to Windows 10 version 2004 or later.")
-    r.ok("Python", platform.python_version())
+    _python(r)
+    if not _parts(r):
+        print("\nFix the problem above first: the other checks need those parts.")
+        return 1
+    _install(r)
     settings = load_settings()
     r.ok("Settings folder", str(config_dir()))
     r.ok("Data folder", str(data_dir()))
@@ -202,15 +206,22 @@ def run_doctor() -> int:
 
     print("\nVoice")
 
-    def mic() -> str:
-        from .voice import MicRecorder
+    _portaudio(r)
+    if _mic_blocked_by_privacy():
+        r.fail("Microphone", "Windows privacy settings stop desktop apps from using the microphone",
+               "Open Windows Settings > Privacy & security > Microphone and turn on \"Microphone access\" "
+               "and \"Let desktop apps access your microphone\". Or type your requests.")
+    else:
+        def mic() -> str:
+            from .voice import MicRecorder
 
-        ok, message = MicRecorder.available()
-        if not ok:
-            raise RuntimeError(message)
-        return message
+            ok, message = MicRecorder.available()
+            if not ok:
+                raise RuntimeError(message)
+            return message
 
-    _check(r, "Microphone", mic, "Plug in a microphone, or type your requests.")
+        _check(r, "Microphone", mic, "Plug in a microphone, or choose one in Windows Settings > System > Sound > "
+                                     "Input. You can still type your requests.")
 
     def stt() -> str:
         from .voice import stt_status
@@ -221,7 +232,7 @@ def run_doctor() -> int:
         return message
 
     if secrets is not None:
-        _check(r, "Speech-to-text", stt)
+        _check(r, "Speech-to-text", stt, "Choose how Vayke hears you in Settings > Voice, or type your requests.")
 
     def tts() -> str:
         from .voice import list_voices
@@ -259,6 +270,14 @@ def run_doctor() -> int:
         _check(r, "Live model", live_model, "Open Settings > Your key and paste a Gemini or OpenAI key. "
                                             "Live conversations use Gemini Live or OpenAI Realtime.")
 
+    print("\nApps and updates")
+    _ocr(r)
+    _office(r)
+    if settings.check_updates:
+        r.ok("Updates", "once a day Vayke asks GitHub for the newest version number (not checked now)")
+    else:
+        r.ok("Updates", "the update check is off (Settings > About)")
+
     print()
     if r.failed:
         print(f"{r.failed} problem(s) to fix.")
@@ -272,3 +291,164 @@ async def _check_provider(p) -> tuple[bool, str]:
         return await asyncio.wait_for(p.check(), timeout=30)
     finally:
         await p.aclose()
+
+
+# --------------------------------------------------------------------------- checks with plain fixes
+def _how_to_reinstall() -> str:
+    from .core.frozen import is_frozen
+
+    if is_frozen():
+        return "Reinstall Vayke: download the newest Vayke-Setup from github.com/zeyadmothafar/Vayke/releases."
+    return "In the Vayke folder run:  .venv\\Scripts\\python -m pip install -e ."
+
+
+def _python(r: _Report) -> None:
+    import struct
+
+    from .core.frozen import is_frozen
+
+    version = platform.python_version()
+    if is_frozen():
+        r.ok("Python", f"{version}, built into Vayke")
+        return
+    if sys.version_info < (3, 11):
+        r.fail("Python", f"{version} is too old",
+               "Vayke needs Python 3.11 or newer. Install it from python.org, then make a new environment: "
+               "py -3.11 -m venv .venv")
+    elif struct.calcsize("P") != 8:
+        r.fail("Python", f"{version} is the 32-bit edition",
+               "Vayke needs 64-bit Python. Install \"Windows installer (64-bit)\" from python.org, then make a new "
+               "environment: py -3.11 -m venv .venv")
+    else:
+        r.ok("Python", f"{version}, 64-bit")
+
+
+_REQUIRED = (  # import name, what the user would call it
+    ("PySide6.QtWidgets", "PySide6 (Vayke's windows)"),
+    ("comtypes", "comtypes (talking to Windows apps)"),
+    ("numpy", "numpy"),
+    ("mss", "mss (screen capture)"),
+    ("PIL", "Pillow (pictures)"),
+    ("httpx", "httpx (internet requests)"),
+    ("websockets", "websockets (live conversations)"),
+    ("winrt.runtime", "winrt (Windows voices and text recognition)"),
+)
+
+
+def _parts(r: _Report) -> bool:
+    """Everything Vayke imports at start. False when something is missing (most checks would then fail)."""
+    import importlib
+
+    missing = []
+    for module, label in _REQUIRED:
+        try:
+            importlib.import_module(module)
+        except Exception:
+            missing.append(label)
+    if missing:
+        r.fail("Required parts", "missing: " + ", ".join(missing), _how_to_reinstall())
+        return False
+    r.ok("Required parts", "all present")
+    return True
+
+
+def _install(r: _Report) -> None:
+    """The program's own files: translations, icons and (installed) where it keeps generated code."""
+    from pathlib import Path
+
+    from .core.frozen import comtypes_cache_dir, install_dir
+
+    ui = Path(__file__).resolve().parent / "ui"
+    lost = [name for name in ("locales/strings.json", "locales/ar.json", "assets/vayke-app.ico", "assets/vayke-mark.png")
+            if not (ui / name).is_file()]
+    if lost:
+        r.fail("App files", "missing: " + ", ".join(lost), _how_to_reinstall())
+    else:
+        r.ok("App files", "translations and icons present")
+    where = install_dir()
+    if where is not None:
+        r.ok("Installed in", str(where))
+        r.ok("Windows app code", f"generated in {comtypes_cache_dir()}")
+
+
+def _portaudio(r: _Report) -> None:
+    try:
+        import sounddevice
+
+        r.ok("Sound library", str(sounddevice.get_portaudio_version()[1]))
+    except OSError:
+        r.fail("Sound library", "PortAudio, which Vayke uses for the microphone and speakers, is missing",
+               _how_to_reinstall() if _frozen() else
+               "In the Vayke folder run:  .venv\\Scripts\\python -m pip install --force-reinstall sounddevice")
+    except Exception as exc:
+        r.fail("Sound library", f"sounddevice could not start ({type(exc).__name__})", _how_to_reinstall())
+
+
+def _frozen() -> bool:
+    from .core.frozen import is_frozen
+
+    return is_frozen()
+
+
+_MIC_CONSENT = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone"
+
+
+def _mic_blocked_by_privacy(read=None) -> bool:
+    """True when Windows' privacy settings deny desktop apps the microphone. ``read(subkey)`` returns
+    the "Value" under HKCU\\<_MIC_CONSENT>\\<subkey> (tests pass a fake)."""
+    def registry(subkey: str) -> str | None:
+        import winreg
+
+        path = _MIC_CONSENT + ("\\" + subkey if subkey else "")
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as key:
+                return str(winreg.QueryValueEx(key, "Value")[0])
+        except OSError:
+            return None
+
+    read = read or registry
+    try:
+        return read("") == "Deny" or read("NonPackaged") == "Deny"
+    except Exception:
+        return False
+
+
+def _ocr(r: _Report) -> None:
+    try:
+        from .win import ocr
+
+        if not ocr.available():
+            r.warn("Reading text on screen", "Windows has no text recognition (OCR) language installed",
+                   "Open Windows Settings > Time & Language > Language & region, choose your language > "
+                   "Language options, and add \"Optical character recognition\".")
+            return
+        langs = ocr.installed_languages()
+        r.ok("Reading text on screen", "Windows OCR" + (f" ({', '.join(langs[:6])})" if langs else ""))
+    except Exception as exc:
+        r.warn("Reading text on screen", f"Windows OCR could not start ({type(exc).__name__})",
+               "Vayke still reads what apps expose; update Windows if this keeps happening.")
+
+
+_OFFICE_APPS = (("Excel.Application", "Excel"), ("Word.Application", "Word"),
+                ("PowerPoint.Application", "PowerPoint"), ("Outlook.Application", "Outlook"))
+
+
+def _office(r: _Report, has_progid=None) -> None:
+    """Which Office desktop apps the Office skills can use (registry only; nothing is started)."""
+    def registered(progid: str) -> bool:
+        import winreg
+
+        try:
+            with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, progid + "\\CLSID"):
+                return True
+        except OSError:
+            return False
+
+    has_progid = has_progid or registered
+    found = [name for progid, name in _OFFICE_APPS if has_progid(progid)]
+    if found:
+        r.ok("Microsoft Office", ", ".join(found))
+    else:
+        r.warn("Microsoft Office", "the Office desktop apps are not installed",
+               "Vayke can still work in Office on the web through your browser. To have it make workbooks, "
+               "documents and slides directly, install Microsoft 365 or Office 2016 or later.")

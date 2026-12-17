@@ -105,6 +105,10 @@ class _Api:
         self.CredDeleteW = advapi32.CredDeleteW
         self.CredDeleteW.restype = wt.BOOL
         self.CredDeleteW.argtypes = [wt.LPCWSTR, wt.DWORD, wt.DWORD]
+        self.CredEnumerateW = advapi32.CredEnumerateW
+        self.CredEnumerateW.restype = wt.BOOL
+        self.CredEnumerateW.argtypes = [wt.LPCWSTR, wt.DWORD, ctypes.POINTER(wt.DWORD),
+                                        ctypes.POINTER(ctypes.POINTER(self.PCREDENTIALW))]
         self.CredFree = advapi32.CredFree
         self.CredFree.restype = None
         self.CredFree.argtypes = [ctypes.c_void_p]
@@ -219,6 +223,35 @@ class CredentialStore:
             code = ctypes.get_last_error()
             if code != _ERROR_NOT_FOUND:
                 raise OSError(code, "Windows Credential Manager would not remove the secret (error %d)." % code)
+
+    def targets(self) -> list[str]:
+        """Every generic credential under this prefix, and the app's old prefixes (names only)."""
+        from ctypes import wintypes as wt
+
+        api = _advapi()
+        prefixes = (self._prefix, *(LEGACY_PREFIXES if self._prefix == TARGET_PREFIX else ()))
+        found: list[str] = []
+        for prefix in prefixes:
+            count = wt.DWORD(0)
+            creds = ctypes.POINTER(api.PCREDENTIALW)()
+            if not api.CredEnumerateW(prefix + "*", 0, ctypes.byref(count), ctypes.byref(creds)):
+                continue  # ERROR_NOT_FOUND: none under this prefix
+            try:
+                for i in range(int(count.value)):
+                    cred = creds[i].contents
+                    if cred.Type == _CRED_TYPE_GENERIC and cred.TargetName and cred.TargetName.startswith(prefix):
+                        found.append(str(cred.TargetName))
+            finally:
+                api.CredFree(creds)
+        return found
+
+    def delete_all(self) -> int:
+        """Remove every key Vayke saved (uninstalling without keeping data). Returns how many."""
+        removed = 0
+        for target in self.targets():
+            self._delete_target(target)
+            removed += 1
+        return removed
 
     def __repr__(self) -> str:
         return "<CredentialStore %s*>" % self._prefix

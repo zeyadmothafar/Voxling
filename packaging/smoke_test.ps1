@@ -1,0 +1,194 @@
+<#
+.SYNOPSIS
+  Check a built Vayke without showing anything on screen: the frozen programs, then the installer.
+
+.DESCRIPTION
+  Frozen app (build\dist\Vayke):
+    * vayke-cli.exe --version and Vayke.exe --version
+    * vayke-cli.exe --doctor on a throwaway profile (practice model, no key, no network)
+    * Vayke.exe started headless (Qt offscreen, practice model, practice mode, no spoken replies)
+      on a fresh profile: it must open setup, load the background skills, run the practice
+      request and quit by itself. Run twice to time the first and a later start.
+    * nothing was written into the program folder (comtypes code goes to the profile)
+  Installer (dist\Vayke-Setup-<version>.exe), unless -SkipInstaller:
+    * silent install into a temporary folder: no shortcuts, no start with Windows, no launch
+    * the files and the uninstall entry are there; the installed vayke-cli.exe answers
+    * silent uninstall; then no files, no uninstall entry, no shortcut and no Run value remain
+
+  Every profile and install folder is under -Work (default: %TEMP%\vayke-smoke), deleted at the end.
+  Your own settings, history, keys and any Vayke you run are not touched.
+#>
+[CmdletBinding()]
+param(
+    [string]$Frozen = "",
+    [string]$Setup = "",
+    [string]$Work = "",
+    [switch]$SkipInstaller
+)
+
+$ErrorActionPreference = "Stop"
+Set-StrictMode -Version Latest
+$Root = Split-Path -Parent $PSScriptRoot
+if (-not $Frozen) { $Frozen = Join-Path $Root "build\dist\Vayke" }
+if (-not $Work) { $Work = Join-Path $env:TEMP "vayke-smoke" }
+$AppId = "{5BF65AFF-2721-4C91-B5CE-6EF35D2FCFC8}_is1"
+$UninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$AppId"
+$RunKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+$failures = New-Object System.Collections.Generic.List[string]
+
+function Check([bool]$Ok, [string]$What) {
+    if ($Ok) { Write-Host "  [ ok ] $What" -ForegroundColor Green }
+    else { Write-Host "  [FAIL] $What" -ForegroundColor Red; $failures.Add($What) }
+}
+
+function New-Profile([string]$Name, [hashtable]$Settings) {
+    $dir = Join-Path $Work $Name
+    if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    if ($Settings) { $Settings | ConvertTo-Json | Set-Content -Path (Join-Path $dir "settings.json") -Encoding ASCII }
+    return $dir
+}
+
+function Invoke-Captured([string]$Exe, [string[]]$Arguments, [hashtable]$Env, [int]$TimeoutS = 120) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $Exe
+    $psi.Arguments = ($Arguments | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' '
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    if ($Env) { foreach ($k in $Env.Keys) { $psi.EnvironmentVariables[$k] = $Env[$k] } }
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $out = $p.StandardOutput.ReadToEndAsync()
+    $err = $p.StandardError.ReadToEndAsync()
+    if (-not $p.WaitForExit($TimeoutS * 1000)) { $p.Kill(); throw "$Exe did not finish within $TimeoutS s" }
+    $p.WaitForExit()
+    return [pscustomobject]@{ Code = $p.ExitCode; Out = $out.Result; Err = $err.Result }
+}
+
+function Get-ProgramFiles([string]$Dir) {
+    Get-ChildItem $Dir -Recurse -File | ForEach-Object { $_.FullName.Substring($Dir.Length) } | Sort-Object
+}
+
+New-Item -ItemType Directory -Force -Path $Work | Out-Null
+$Cli = Join-Path $Frozen "vayke-cli.exe"
+$App = Join-Path $Frozen "Vayke.exe"
+$Version = ((Get-Content (Join-Path $Root "pyproject.toml") -Raw) | Select-String '(?m)^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+
+# ===================================================================== frozen app
+Write-Host "`nFrozen app: $Frozen"
+$before = Get-ProgramFiles $Frozen
+$quiet = @{ provider = "demo:"; stt = "off"; tts = "off"; tts_enabled = $false; check_updates = $false;
+            companion_enabled = $false; live_captions = $false }
+
+$r = Invoke-Captured $Cli @("--version")
+Check ($r.Code -eq 0 -and $r.Out.Trim() -eq "Vayke $Version") "vayke-cli.exe --version says 'Vayke $Version' ($($r.Out.Trim()))"
+$r = Invoke-Captured $App @("--version")
+Check ($r.Code -eq 0) "Vayke.exe --version exits cleanly (windowed; output: '$($r.Out.Trim())')"
+
+$home1 = New-Profile "doctor" ($quiet + @{ onboarded = $true })
+$sw = [Diagnostics.Stopwatch]::StartNew()
+$r = Invoke-Captured $Cli @("--doctor") @{ VAYKE_HOME = $home1 } 180
+$sw.Stop()
+Set-Content -Path (Join-Path $Work "doctor.txt") -Value $r.Out -Encoding UTF8
+Write-Host ($r.Out -split "`n" | ForEach-Object { "      $_" } | Out-String)
+$needed = @("Required parts: all present", "App files: translations and icons present",
+            "Accessibility (UI Automation):", "Sound library:", "Safety gate:", "Planner model: demo:",
+            "Windows app code: generated in")
+# Windows voices and OCR languages are part of a desktop Windows, not of a CI server image.
+$desktopOnly = @("Spoken replies:", "Reading text on screen:")
+if (-not $env:CI) { $needed += $desktopOnly }
+foreach ($line in $needed) {
+    Check ($r.Out -match [regex]::Escape("[ ok ] $line")) "doctor: $line"
+}
+$gen = Join-Path $home1 "data\comtypes_gen"
+Check ((Test-Path $gen) -and @(Get-ChildItem $gen -Filter *.py).Count -gt 0) "comtypes wrote its generated code to the profile ($gen)"
+
+$times = @()
+foreach ($run in 1..2) {
+    $profileName = "first-start-$run"
+    # Run 1 is a new user (setup not done yet); both stay silent: no spoken replies, no update check.
+    $home2 = New-Profile $profileName $(if ($run -eq 1) { $quiet } else { $quiet + @{ onboarded = $true } })
+    $t0 = Get-Date
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $r = Invoke-Captured $App @("--provider", "demo:", "--mode", "dry-run", "--ask", "practice", "--exit-when-idle",
+                                "--allow-multiple") @{ VAYKE_HOME = $home2; QT_QPA_PLATFORM = "offscreen"; VAYKE_NO_GPU = "1" } 180
+    $sw.Stop()
+    $log = Get-Content (Join-Path $home2 "data\vayke.log") -Raw -ErrorAction SilentlyContinue
+    if (-not $log) { $log = "" }
+    Set-Content -Path (Join-Path $Work "$profileName.log") -Value $log -Encoding UTF8
+    Check ($r.Code -eq 0) "headless run $run exits by itself with code 0 (code $($r.Code), $([math]::Round($sw.Elapsed.TotalSeconds, 1)) s)"
+    $m = [regex]::Match($log, "background skills: (\d+) loaded")
+    Check ($m.Success -and [int]$m.Groups[1].Value -ge 90) "headless run ${run}: background skills loaded ($(if ($m.Success) { $m.Groups[1].Value } else { 'none' }))"
+    Check (-not ($log -match "skill module \S+ could not be loaded")) "headless run ${run}: every skill module imported"
+    Check ($log -match "Vayke $([regex]::Escape($Version)) started") "headless run ${run}: started"
+    if ($run -eq 1) { Check ($log -match "first start: opening setup") "a fresh profile opens setup first" }
+    Check (-not ($log -match "Traceback")) "headless run ${run}: no Python traceback in the log"
+    # Start time: from launching Vayke.exe to its "started" log line (windows and tray are ready by then).
+    $start = [regex]::Match($log, "(?m)^(\S+ \S+) INFO vayke\.app: Vayke .* started")
+    if ($start.Success) {
+        $ready = [datetime]::ParseExact($start.Groups[1].Value, "yyyy-MM-dd HH:mm:ss,fff", $null)
+        $times += [math]::Round(($ready - $t0).TotalSeconds, 2)
+    }
+}
+Write-Host "  start times (launch to ready): $($times -join ' s, ') s"
+
+$after = Get-ProgramFiles $Frozen
+$added = @(Compare-Object $before $after | Where-Object SideIndicator -eq "=>" | ForEach-Object InputObject)
+Check ($added.Count -eq 0) "nothing was written into the program folder$(if ($added) { ': ' + ($added -join ', ') })"
+
+# ===================================================================== installer
+if (-not $SkipInstaller) {
+    if (-not $Setup) { $Setup = Join-Path $Root "dist\Vayke-Setup-$Version.exe" }
+    Write-Host "`nInstaller: $Setup ($([math]::Round((Get-Item $Setup).Length / 1MB, 1)) MB)"
+    Check (-not (Test-Path $UninstallKey)) "no Vayke installed by Setup before the test"
+    $desktop = [Environment]::GetFolderPath("Desktop")
+    $programs = [Environment]::GetFolderPath("Programs")
+    $links = @((Join-Path $desktop "Vayke.lnk"), (Join-Path $programs "Vayke.lnk"), (Join-Path $programs "Vayke\Vayke.lnk"))
+    $linksBefore = @($links | Where-Object { Test-Path $_ })
+    $runBefore = (Get-ItemProperty $RunKey -Name Vayke -ErrorAction SilentlyContinue)
+    $runBefore = if ($runBefore) { $runBefore.Vayke } else { $null }
+
+    $dir = Join-Path $Work "install\Vayke"
+    if (Test-Path (Split-Path $dir)) { Remove-Item -Recurse -Force (Split-Path $dir) }
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $p = Start-Process -FilePath $Setup -PassThru -Wait -ArgumentList @(
+        "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOICONS", "/MERGETASKS=!desktopicon,!autostart",
+        "/DIR=`"$dir`"", "/LOG=`"$(Join-Path $Work 'setup.log')`"")
+    $sw.Stop()
+    Check ($p.ExitCode -eq 0) "silent install finished (exit $($p.ExitCode), $([math]::Round($sw.Elapsed.TotalSeconds, 1)) s)"
+    foreach ($f in @("Vayke.exe", "vayke-cli.exe", "unins000.exe", "_internal\vayke\ui\locales\ar.json", "_internal\vayke\ui\assets\vayke-app.ico")) {
+        Check (Test-Path (Join-Path $dir $f)) "installed: $f"
+    }
+    $entry = Get-ItemProperty $UninstallKey -ErrorAction SilentlyContinue
+    Check ($null -ne $entry -and $entry.DisplayVersion -eq $Version) "uninstall entry for Vayke $Version"
+    $linksNow = @($links | Where-Object { Test-Path $_ })
+    Check ($linksNow.Count -eq $linksBefore.Count) "no shortcut was made"
+    $runNow = (Get-ItemProperty $RunKey -Name Vayke -ErrorAction SilentlyContinue)
+    Check (($(if ($runNow) { $runNow.Vayke } else { $null })) -eq $runBefore) "start with Windows unchanged"
+    $r = Invoke-Captured (Join-Path $dir "vayke-cli.exe") @("--version")
+    Check ($r.Out.Trim() -eq "Vayke $Version") "the installed vayke-cli.exe answers"
+
+    # The uninstaller copies itself to %TEMP% and returns at once: wait for the entry and files to go.
+    $p = Start-Process -FilePath (Join-Path $dir "unins000.exe") -PassThru -Wait -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART")
+    $deadline = (Get-Date).AddSeconds(90)
+    while ((Get-Date) -lt $deadline -and ((Test-Path $UninstallKey) -or (Test-Path (Join-Path $dir "Vayke.exe")))) { Start-Sleep -Milliseconds 500 }
+    Start-Sleep -Seconds 2
+    Check (-not (Test-Path $UninstallKey)) "uninstall entry removed"
+    $left = @(if (Test-Path $dir) { Get-ChildItem $dir -Recurse -Force })
+    Check ($left.Count -eq 0) "no files left in the install folder$(if ($left) { ': ' + (($left | Select-Object -First 5 | ForEach-Object Name) -join ', ') })"
+    Check (-not (Test-Path $dir)) "install folder removed"
+    $linksNow = @($links | Where-Object { Test-Path $_ })
+    Check ($linksNow.Count -eq $linksBefore.Count) "no shortcut left"
+    $runNow = (Get-ItemProperty $RunKey -Name Vayke -ErrorAction SilentlyContinue)
+    Check (($(if ($runNow) { $runNow.Vayke } else { $null })) -eq $runBefore) "start with Windows left as it was"
+}
+
+Write-Host ""
+if ($failures.Count) {
+    Write-Host "$($failures.Count) check(s) failed. Logs and profiles: $Work" -ForegroundColor Red
+    exit 1
+}
+Remove-Item -Recurse -Force $Work -ErrorAction SilentlyContinue
+Write-Host "All checks passed." -ForegroundColor Green
+exit 0
