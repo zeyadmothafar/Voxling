@@ -579,6 +579,10 @@ class LiveSession:
                 cancelled = bool(self.d.brain.user_took_over()) or cancelled
             except Exception:
                 log.warning("forwarding the takeover to the job failed", exc_info=True)
+        screen = getattr(self.tools, "screen", None)
+        if screen is not None and not screen.done():
+            screen.cancel()  # your input wins: the screen job stops and lets go of the mouse
+            cancelled = True
         return cancelled
 
     # ------------------------------------------------------------------ for LiveTools
@@ -1072,7 +1076,8 @@ class LiveSession:
         since = self._reply_since
         if self._user_speaking() or self._reconnecting or self._speaker_has_audio():
             return
-        if self._busy or self._tool_tasks_running() or self.tools.pending or self.tools.job_running or self.halted:
+        if (self._busy or self._tool_tasks_running() or self.tools.pending or self.tools.job_running
+                or self.tools.screen_running or self.halted):
             self._reply_since = None
             self._unheard_since = None
             return
@@ -1132,7 +1137,8 @@ class LiveSession:
         return (self._running and not self._stopping and self._progress == progress
                 and not self._busy and not self._reconnecting and not self._interrupted
                 and not self._user_speaking() and not self._in_line and not self._tool_tasks_running()
-                and self.tools.pending is None and not self.tools.job_running and not self.halted)
+                and self.tools.pending is None and not self.tools.job_running
+                and not self.tools.screen_running and not self.halted)
 
     def _tool_tasks_running(self) -> bool:
         return any(not t.done() for t in self._tool_tasks.values())
@@ -1336,7 +1342,7 @@ class LiveSession:
         """Something is happening that the model should watch closely."""
         return (
             self._user_speaking() or self._busy > 0 or now - self._last_tool_end < RECENT_TOOL_S
-            or self.tools.job_running
+            or self.tools.job_running or self.tools.screen_running
         )
 
     async def tick(self) -> None:
@@ -1356,7 +1362,8 @@ class LiveSession:
             # the conversation would never count as quiet and would bill until its time limit.
             log.info("live: no end of speech for %.0f s; treating the user as quiet", now - self._activity_at)
             self._activity = False
-        if self._user_speaking() or self._speaker_has_audio() or self._busy or self.tools.job_running:
+        if (self._user_speaking() or self._speaker_has_audio() or self._busy or self.tools.job_running
+                or self.tools.screen_running):
             self._last_activity = now
         self._watch_reply(now)
         self._update_state()

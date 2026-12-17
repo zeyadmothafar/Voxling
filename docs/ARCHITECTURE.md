@@ -82,7 +82,7 @@ screen (change-gated, <= 1 fps) ->            .send_frame
 | Contracts | `brain/live/base.py` | `LiveBackend`, `LiveEvent`, `ToolSpec`, `LiveUsage`, `Microphone`, `Speaker`, `LiveEvents` |
 | Connection | `brain/live/gemini.py` | raw WebSocket; key in a header; reconnects with a resumption handle; sliding context window so a conversation is not capped at two minutes of video |
 | Session | `brain/live/session.py` | pumps, states, captions, the cost guard, tool dispatch |
-| Tools | `brain/live/tools.py`, `resolve.py` | `act`, `look`, `find`, `check`, `say`, `draw`, `confirm`, `task`, `mode`, `skill` (see Background skills) |
+| Tools | `brain/live/tools.py`, `resolve.py` | `act`, `look`, `find`, `check`, `say`, `draw`, `confirm`, `task`, `screen_job` (see The screen worker), `mode`, `skill` (see Background skills) |
 | Audio | `voice/stream.py` | continuous capture and playback, barge-in flush, the echo guard |
 
 Rules that keep it safe and cheap:
@@ -113,6 +113,62 @@ Rules that keep it safe and cheap:
   step of ending has a limit, and the conversation shortcut leaves a
   conversation that does not finish starting or ending within 5 s behind.
   What is stuck stays on its thread; nothing on the brain loop waits for it.
+
+## The screen worker
+
+The live model is made for fast conversation: it sees a small frame about once
+a second and points poorly. Precise or multi-step work inside one window
+(dragging list items, shapes, sliders, dividers, a chart's title; a video's
+timeline; menus that UI Automation does not list) goes to the screen worker
+through the live tool `screen_job` (`op` start / status / stop). It runs as a
+job beside the conversation, like `task`.
+
+```
+screen_job start ──► ScreenWorker (brain/screen_worker.py)
+   loop: Shot (full-resolution picture of the window in front + its accessible controls)
+         ──► computer-use model (brain/computer_use.py) ──► actions
+         ──► Hand / control ──► Executor (gate, kill switch, mode) ──► new Shot, what changed
+   finish ──► done-check (before vs now, the check model) ──► [Vayke] note
+```
+
+- **Model.** `computer_use.make_client`: Google's Interactions API with the
+  `computer_use` tool (`environment: desktop`, Gemini 4 models take it
+  directly) for a Gemini key; OpenAI's Responses API with the `computer` tool
+  (`gpt-6.2-sol`) for an OpenAI key; otherwise the planner model asked for JSON
+  actions. Each request is stateless: the
+  job, a text history of steps and what each changed, the controls, and the
+  newest picture (plus a zoom when asked), so steps stay the same size and cost.
+- **Accessibility first.** The model gets the window's controls with their
+  values and can call `control` (UI Automation patterns: RangeValue/Value,
+  SelectionItem, ExpandCollapse, Invoke, Toggle and Transform move/resize,
+  `win/uia.py` actions `move_to` and `resize`). The gate judges each one as the
+  click or typing it stands for.
+- **A hand.** A drag is a press, a glide in small steps with short pauses that
+  slows near the end, a look part-way (nothing following the pointer is
+  reported), then the release. Each press, move and release is one executor
+  command, so the safety gate, Esc twice, "your input wins" and the front
+  window check apply to every one. In "In the background" the user is asked
+  once for the whole job (`drive_fallback`). The button is always let go when
+  the job ends, fails or is stopped.
+- **Honest results.** After every action the model is told what changed in
+  the window (or that nothing did). A finish with success is checked against
+  the screen; only "yes" is reported as done. Five turns in a row that change
+  nothing end the job as not done. The live model reports only from the final
+  note. Progress lines go to the live model as quiet context.
+- Practice and "Show me how" refuse screen jobs. Esc twice, the user taking
+  over the mouse, or `op stop` cancel it.
+
+## The screen benchmark
+
+`python -m vayke.bench --agent live|worker|live+worker` (package `vayke/bench`)
+runs everyday screen tasks (reorder a list by dragging, a slider, a shape on a
+canvas, a form, a splitter, a drawn menu, a chart title, a video timeline) on
+throwaway Qt windows on a hidden desktop (`CreateDesktopW`; never shown, never
+touched by the real mouse). Screenshots come from `PrintWindow`, and the hand's
+press / move / release stream is posted as window messages that the apps turn
+back into Qt events (`bench/apps.py`, `MessageAdapter`). Each app writes its
+state to a file, so pass or fail never depends on what Vayke claims. Background
+skills are off during a run. The live agents cost money on the saved key.
 
 ## Speed
 

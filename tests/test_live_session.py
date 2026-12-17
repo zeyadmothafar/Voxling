@@ -244,7 +244,7 @@ def test_start_and_stop_lifecycle_is_idempotent():
         await h.session.start()
         assert h.session.running and h.backend.connected
         assert "Vayke" in h.backend.system and "Mode: In the background" in h.backend.system
-        assert {t.name for t in h.backend.tools} == {"act", "look", "find", "check", "say", "draw", "confirm", "task", "mode",
+        assert {t.name for t in h.backend.tools} == {"act", "look", "find", "check", "say", "draw", "confirm", "task", "screen_job", "mode",
                                                     "remember", "camera"}
         assert h.mic.running and h.speaker.started
         assert h.ev.state_names[:2] == ["connecting", "listening"]
