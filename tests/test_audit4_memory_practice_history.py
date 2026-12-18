@@ -300,7 +300,8 @@ def test_a_typed_job_that_finished_is_recorded_as_done_and_an_error_as_failed():
 
     brain.d.make_provider = lambda spec: Broken()
     assert run(brain.run("open it again", "background")).state == "failed"
-    assert [_end_state(r) for r in _runs()] == ["done", "failed"]
+    # By request, not by order: on Windows two runs a few milliseconds apart can share a start time.
+    assert {r[0]["title"]: _end_state(r) for r in _runs()} == {"open the report": "done", "open it again": "failed"}
 
 
 def test_a_typed_job_whose_connection_dropped_is_recorded_as_interrupted():
