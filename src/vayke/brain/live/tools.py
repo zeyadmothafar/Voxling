@@ -234,8 +234,8 @@ _TITLE_WORDS = re.compile(r"title|heading|عنوان|t[ií]tulo|titre|titel", re
 # Excel, Word and PowerPoint in front: their objects change through skills, never by dragging or the ribbon
 OFFICE_WINDOWS = frozenset({"excel", "winword", "powerpnt"})
 OFFICE_HINT = (" Office objects here (charts and their titles, fonts, fills, shapes, column widths, formats) change "
-               "with a skill: the specific office skill when one fits, else office.do; never drag them or click "
-               "through the ribbon for them.")
+               "with a skill: the specific office skill when one fits (sorting rows: office.excel_sort; a total row: office.excel_total_row), else "
+               "office.do; never drag them or click through the ribbon for them.")
 
 
 def skill_spec(names: list[str]) -> ToolSpec:
@@ -1947,6 +1947,9 @@ class LiveTools:
             return ""
         if raw in names:
             return raw
+        dotted = name.strip().replace(":", ".")  # "office:excel_sort": the group, then the skill
+        if dotted in names:
+            return dotted
         if "." not in raw and "_" in raw:
             head, _, tail = raw.partition("_")
             if f"{head}.{tail}" in names:
