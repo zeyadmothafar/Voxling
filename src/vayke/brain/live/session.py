@@ -36,7 +36,7 @@ from typing import Any, Awaitable, Callable
 from ...core.config import Settings
 from ...core.text import N_, fmt, fmt_n
 from ...core.types import Frame, Provider, ProviderError, frame_diff
-from ..memory import LiveHistory, local_command, model_context
+from ..memory import LIVE_SPEC, LiveHistory, allowed, local_command, model_context
 from ...win.capture import CaptureError
 from ..stall import run_blocking, within
 from .base import LiveBackend, LiveEvent, LiveUsage, Microphone, Speaker
@@ -287,6 +287,7 @@ class LiveSession:
         self._job_steps: list[str] = []  # the tool calls made for it, one short line each
         self._job_said = ""  # what the model said while working on it
         self._job_reminders = 0
+        self._job_gave_up_checked = False  # with every reminder used, the request was checked once more
         self._job_screen_checked = False  # the screen was already checked after this request's last claim
         self._last_out_at = 0.0  # when the model last said or did anything
         self._stall_checked = -1  # this quiet spell already has a reminder or a check
@@ -346,8 +347,8 @@ class LiveSession:
                 instruction += ("\nThe camera is off in Settings: you have no camera tool. If the user asks you to "
                                 "look through the camera, tell them they can turn on \"Let Vayke look through the "
                                 "camera\" in Settings > Privacy.")
-            shared = d.settings.memory_enabled and d.settings.memory_cloud
-            recall = shared and d.settings.history_enabled
+            shared = allowed(d.settings, LIVE_SPEC)  # the one privacy gate (memory.allowed)
+            recall = allowed(d.settings, LIVE_SPEC, history=True)
             if shared:
                 engine = str(getattr(d.backend, "name", "") or "gemini").split("-", 1)[0]  # "gemini-live:…", "openai-realtime:…"
                 instruction += await asyncio.to_thread(model_context, d.settings, f"{engine}:live", index=True)
@@ -492,6 +493,10 @@ class LiveSession:
         d = self.d
         self._stopping = True
         self._stop_reason = reason
+        if reason == "abandoned" or (reason == "closed" and self._error):
+            self.record_outcome("failed")  # it got stuck, or an error ended it
+        elif reason == "closed" or self._in_flight():
+            self.record_outcome("interrupted")  # the connection dropped, or it ended with work under way
         log.info("live stopped: reason=%s duration=%.1fs idle=%.1fs speech=%s transcript=%s output=%s "
                  "waiting=%s reconnecting=%s", reason or "stop", self.clock() - self._started_at,
                  self.clock() - self._last_activity, self._heard_speech, bool(self._job_request or self._in_line),
@@ -598,6 +603,17 @@ class LiveSession:
         self._acting_label = label
         if label is not None:  # clearing waits for tool_ended, so the state does not flicker
             self._update_state()
+
+    def record_outcome(self, state: str) -> None:
+        """How the latest request ended, for the run history (``history.END_STATES``)."""
+        self._history.mark(state)
+
+    def _in_flight(self) -> bool:
+        """The latest request is under way: an action or a job runs, a step waits for the user's
+        answer, or the request has had no answer yet."""
+        tools = self.tools
+        return bool(self._busy or self._tool_tasks_running() or tools.pending is not None or tools.job_running
+                    or tools.screen_running or (self._job_request and self._reply_since is not None))
 
     def tool_started(self) -> None:
         self._busy += 1
@@ -897,6 +913,8 @@ class LiveSession:
             self._start_tool(ev)
         elif k == "tool_cancel":
             log.info("live: the service withdrew %d tool call(s)", len(ev.ids))
+            if any(not t.done() for i, t in self._tool_tasks.items() if i in ev.ids):
+                self.record_outcome("interrupted")  # the user spoke over a running action
             for call_id in ev.ids:
                 task = self._tool_tasks.get(call_id)
                 if task is not None and not task.done():
@@ -1083,6 +1101,8 @@ class LiveSession:
         self._interrupted = False
         self._job_request = " ".join(str(request or "").split())
         self._job_steps, self._job_said, self._job_reminders = [], "", 0
+        self._job_gave_up_checked = False
+        self.record_outcome("done")  # a new request: how the last one ended is no longer the end
         self._job_screen_checked = False
         self._last_out_at = self.clock()
         self._reply_since = self._last_out_at
@@ -1144,16 +1164,22 @@ class LiveSession:
         nothing, no tool call and no end of turn, so no turn-end check runs. After STALL_S of total
         quiet, check the job as if the turn had ended."""
         if (self._reply_since is not None or not self._job_request or self.d.decider is None
-                or self._job_reminders >= JOB_REMINDERS
+                or not self._judge_left()
                 or self._stall_checked == self._progress or now - self._last_out_at < STALL_S):
             return
         if not self._can_remind(self._progress) or self._speaker_has_audio():
             return
         self._stall_checked = self._progress
+        self._job_gave_up_checked = self._job_reminders >= JOB_REMINDERS
         log.info("live: the model went quiet mid-request; checking whether the request is finished")
         said = " ".join(self._out_line.split())
         self._spawn(self._judge_unfinished(self._job_request, list(self._job_steps),
                                            " ".join(self._job_said.split()), said, 0, self._progress))
+
+    def _judge_left(self) -> bool:
+        """A reminder is left for this request, or the one check of whether it was left unfinished
+        once they ran out (that check reminds no more: it records that Vayke gave up)."""
+        return self._job_reminders < JOB_REMINDERS or not self._job_gave_up_checked
 
     def _can_remind(self, progress: int) -> bool:
         return (self._running and not self._stopping and self._progress == progress
@@ -1178,10 +1204,11 @@ class LiveSession:
             return
         if self._reply_since is not None:
             return  # an empty turn does not answer the request or warrant a second reminder
-        if not self._job_request or self.d.decider is None or self._job_reminders >= JOB_REMINDERS:
+        if not self._job_request or self.d.decider is None or not self._judge_left():
             return
         if not self._can_remind(self._progress) or (not said and not self._job_steps):
             return
+        self._job_gave_up_checked = self._job_reminders >= JOB_REMINDERS
         self._spawn(self._judge_unfinished(self._job_request, list(self._job_steps),
                                            " ".join(self._job_said.split()), said, tools, self._progress))
 
@@ -1260,6 +1287,11 @@ class LiveSession:
             if unverified and yes_no_verdict((answers or {}).get("claims_done")) == "yes":
                 await self._confirm_on_screen(request, out_before)
             return
+        if self._job_reminders >= JOB_REMINDERS:
+            if request == self._job_request and self._can_remind(out_before):
+                log.info("live: the request is still not finished and every reminder was used; giving up")
+                self.record_outcome("gave_up")
+            return
         # turn_complete may precede the end of buffered speech.
         while self._can_remind(out_before) and self._speaker_has_audio():
             await asyncio.sleep(TICK_S)
@@ -1313,7 +1345,10 @@ class LiveSession:
             return
         while self._can_remind(out_before) and self._speaker_has_audio():
             await asyncio.sleep(TICK_S)
-        if not self._can_remind(out_before) or request != self._job_request or self._job_reminders >= JOB_REMINDERS:
+        if not self._can_remind(out_before) or request != self._job_request:
+            return
+        if self._job_reminders >= JOB_REMINDERS:
+            self.record_outcome("gave_up")  # the screen does not show it done, and no reminder is left
             return
         self._job_reminders += 1
         self._reply_since = self.clock()
@@ -1345,6 +1380,8 @@ class LiveSession:
         if not self._running:
             return
         d = self.d
+        if self._in_flight():
+            self.record_outcome("interrupted")  # Esc twice, Stop, or the user took over
         self.halted = True
         self._progress += 1
         self._reply_since = None
