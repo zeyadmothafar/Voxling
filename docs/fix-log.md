@@ -13,9 +13,28 @@ updated.
 
 ---
 
+## 2026-12-18: Eight session branches merged into main
+Each branch was merged on its own, with the full test suite after each merge; every run passed.
+Where branches touched the same lines, both changes were kept.
+- **Windows installer and the GitHub path.** Status: Pushed, merged in `74736ee`.
+  `Vayke-Setup-0.1.0.exe` (92.7 MB) installs and uninstalls silently with nothing left behind.
+  Still needs: a code-signing certificate, and a first GitHub release (a `v0.1.0` tag makes a
+  draft).
+- **First-run onboarding.** Status: Pushed, merged in `6b838fb`. Seven plain setup steps, "What
+  can I say?" in the tray menu, and one-time tips.
+- **office.do: change anything in an open Office document.** Status: Pushed, merged in `84d8e87`.
+  Gemini writes VBA-like steps, and each step is checked against strict rules before it runs.
+  Chart titles, legends, axis titles and data labels stay with the chart skill; office.do does the
+  rest. Added to the installer's list of skill modules.
+- **Screen worker.** Status: Pushed, merged in `ba93c15`. A computer-use model takes on screen
+  jobs. On eight everyday tasks it passed 8 of 8, against 5 of 8 before (`python -m vayke.bench`).
+- **App connections (MCP).** Status: Pushed, merged in `6399924`. Todoist, Notion,
+  Jira/Confluence, Linear and GitHub. Tested against a stand-in server only. The MCP package is an
+  optional extra (`pip install -e .[connections]`); the installer does not include it yet.
+
 ## 2026-12-17: Second outside audit (Gemini, round 2)
 The audit's claims are checked one by one: each is reproduced with a failing test before it's fixed.
-- **Security bypasses.** Status: Fixed on branch `claude/confident-elion-e654fb`, not merged yet.
+- **Security bypasses.** Status: Pushed, merged in `7402ef5`.
   Each finding has a test that failed first. Covers:
   - commands that slip past the read-only check: Unicode quotes, `%CD%` with `&` in the folder,
     secret reads, multi-line tricks;
@@ -23,14 +42,14 @@ The audit's claims are checked one by one: each is reproduced with a failing tes
   - a Unicode space in link schemes;
   - zip bombs, unzipping secret files, Excel formulas that call out;
   - the order of link checks, and Practice mode resolving network shares.
-- **Privacy leaks.** Status: Fixed on branch `claude/stoic-raman-1a1e2a`, not merged yet. 48 new
+- **Privacy leaks.** Status: Pushed, merged in `782f93e`. 48 new
   tests, each failing on the old code. The camera is now off until the user allows it, and a badge
   shows when it is on. Covers:
   - camera consent and the camera light staying on;
   - OCR reading password fields, admin windows and Vayke's own windows;
   - YouTube summaries spending money without asking and going to Google whatever the provider;
   - screenshots and secrets reaching the wrong provider.
-- **Reliability.** Status: Fixed on branch `claude/zealous-galileo-f734ef`, not merged yet. Two
+- **Reliability.** Status: Pushed, merged in `33c1ee7`. Two
   claims did not hold up as written: a skipped secret on a missing element, and responses queued
   on fatal errors. Paint now stops the moment the user touches the mouse or keyboard. Covers:
   - Paint's unconfirmed clear, missing stop checks and huge shapes;
@@ -39,11 +58,10 @@ The audit's claims are checked one by one: each is reproduced with a failing tes
   - regressions from `9ad09f3` and `f8e8d15`;
   - the emergency-stop race;
   - a list of medium bugs.
-- **Packaged-build blockers.** Status: Fixed on branch `claude/dreamy-faraday-d74649`, not merged
-  yet. The packaged app loads all 99 skills and starts cleanly. The installer itself is not built
-  yet. Skills vanish when packaged, the desktop shortcut fails, and a write goes into the
-  read-only install folder.
-- **Chart and slide bugs.** Status: Fixed, not pushed. All seven were real, and each has a test that
+- **Packaged-build blockers.** Status: Pushed, merged in `74736ee`. Fixed: skills vanished when
+  packaged, the desktop shortcut failed, and a write went into the read-only install folder. The
+  packaged app loads all 99 skills and starts cleanly.
+- **Chart and slide bugs.** Status: Pushed, `e1a1a6f`. All seven were real, and each has a test that
   failed first:
   - a cell address such as `UP2` was read as the direction "up";
   - numbers in a move like `"right 2"` were ignored;
@@ -67,7 +85,7 @@ The audit's claims are checked one by one: each is reproduced with a failing tes
   - It reads each change back and says where the title now is.
 - **Tested:** in a hidden real Excel, the title was centred to within 2 points. With Gemini against a
   stand-in Excel, all 3 runs worked ($0.10).
-- **Status:** Fixed, not pushed.
+- **Status:** Pushed, `e1a1a6f`.
 
 ## 2026-12-17: "Move the chart right" moved it up, then down, then not at all
 - **Seen:** a request to move a chart right moved it up and then down. In a later conversation it
@@ -82,7 +100,7 @@ The audit's claims are checked one by one: each is reproduced with a failing tes
   - A drag that starts on an Excel chart is stopped (Excel's own hit test checks), and Gemini is
     given the exact chart-skill call instead.
   - When Excel is in front, Gemini is told that charts change through the chart skill.
-- **Status:** Fixed, not pushed.
+- **Status:** Pushed, `e1a1a6f`.
 
 ## 2026-12-17: The chart was moved and recoloured "done", but nothing changed
 - **Why:** there was no skill for changing an existing chart. Clicks on the ribbon went through but
