@@ -1739,6 +1739,32 @@ def test_tray_menu_state_and_windows(app, ctx, keep):
     assert all(not w.isVisible() for w in tray.windows()), "quit closes every window"
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="named kernel objects are Windows'")
+def test_starting_vayke_again_opens_the_running_panel(app, ctx, keep):
+    """The wiring app.main uses: a second start sets the event, the waiting thread emits the
+    bridge's signal, and the panel opens on the Qt thread."""
+    from vayke.win import instance
+
+    tray = Tray(ctx)
+    tray.start()
+    for w in tray.windows():
+        keep(w)
+    claim = instance.SingleInstance()
+    assert claim.acquire()
+    try:
+        claim.listen(ctx.bridge.showPanelRequested.emit)
+        assert not tray.panel.isVisible()
+        assert instance.summon_running()
+        deadline = time.monotonic() + 5
+        while not tray.panel.isVisible() and time.monotonic() < deadline:
+            QApplication.processEvents()
+            time.sleep(0.01)
+        assert tray.panel.isVisible()
+    finally:
+        claim.close()
+        tray.stop()
+
+
 def test_tray_toasts_only_for_trouble_while_the_panel_is_closed(app, ctx, keep):
     tray = Tray(ctx)
     tray.start()
