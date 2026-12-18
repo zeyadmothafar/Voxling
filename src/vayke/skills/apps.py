@@ -803,6 +803,85 @@ def _fail(summary: str, error: str, **data: Any) -> SkillResult:
     return SkillResult(False, summary, dict(data), error=error)
 
 
+# --------------------------------------------------------------------------- read-backs (the completion contract)
+# After acting on a window, read its state back through the backend (``SkillResult.verified`` and ``seen``).
+# ``seen`` names the app, never a window title. A read-back that cannot run leaves the result unverified;
+# it never fails the skill.
+
+READ_BACK_S = 0.6  # how long a read-back waits for a window to go away
+_FRAME_SLACK = 8  # pixels a frame may differ from where it was put (borders, rounding)
+
+
+def _app(w: WindowInfo) -> str:
+    return w.app or "the window"
+
+
+def _read_back(result: SkillResult, check: Callable[..., tuple[bool | None, str]], *args: Any) -> SkillResult:
+    try:
+        result.verified, result.seen = check(*args)
+    except Exception as exc:
+        log.info("window read-back failed (%s)", type(exc).__name__)
+        result.verified, result.seen = None, ""
+    return result
+
+
+def _front_check(b: AppsBackend, w: WindowInfo) -> tuple[bool | None, str]:
+    front = b.foreground()
+    if front is not None and front.hwnd == w.hwnd:
+        return True, f"{_app(w)} is the window in front"
+    if front is None:
+        return False, "no app window is in front"
+    return False, f"{front.app or 'another window'} is in front, not {_app(w)}"
+
+
+def _placement_check(b: AppsBackend, w: WindowInfo, state: str) -> tuple[bool | None, str]:
+    now = b.placement(w.hwnd)
+    want = {"minimize": "minimized", "maximize": "maximized"}.get(state)
+    ok = now == want if want else now != "minimized"
+    return ok, f"{_app(w)} reads {now}"
+
+
+def _frame_check(b: AppsBackend, w: WindowInfo, rect: Rect) -> tuple[bool | None, str]:
+    got = b.frame_rect(w.hwnd)
+    if all(abs(a - c) <= _FRAME_SLACK for a, c in zip(got, rect)):
+        return True, f"{_app(w)} sits at {got[0]},{got[1]} ({got[2]}x{got[3]})"
+    return None, ""  # an app may keep a minimum size: not where asked to the pixel, but not plainly unmoved
+
+
+def _frames_check(b: AppsBackend, pairs: list[tuple[WindowInfo, Rect]]) -> tuple[bool | None, str]:
+    seen = []
+    for w, rect in pairs:
+        ok, what = _frame_check(b, w, rect)
+        if not ok:
+            return None, ""
+        seen.append(what)
+    return True, "; ".join(seen)
+
+
+def _display_check(b: AppsBackend, w: WindowInfo, screen: Screen) -> tuple[bool | None, str]:
+    now = screen_of(b.frame_rect(w.hwnd), b.screens())
+    if now is not None and now.id == screen.id:
+        return True, f"{_app(w)} is on display {screen.id}"
+    return False, f"{_app(w)} is on display {now.id if now else '?'}, not {screen.id}"
+
+
+def _topmost_check(b: AppsBackend, w: WindowInfo, on: bool) -> tuple[bool | None, str]:
+    now = b.is_topmost(w.hwnd)
+    return now == on, f"{_app(w)} {'stays' if now else 'does not stay'} on top"
+
+
+def _gone_check(b: AppsBackend, windows: list[WindowInfo]) -> tuple[bool | None, str]:
+    end = time.monotonic() + READ_BACK_S
+    left = list(windows)
+    while True:
+        left = [w for w in left if b.is_window(w.hwnd)]
+        if not left:
+            return True, f"no {_app(windows[0])} window from before is still open"
+        if time.monotonic() >= end:
+            return None, ""  # the process ended; its windows may take a moment longer
+        time.sleep(0.05)
+
+
 def _window_facts(w: WindowInfo, b: AppsBackend | None = None, screens: list[Screen] | None = None) -> dict[str, Any]:
     facts: dict[str, Any] = {"id": w.hwnd, "app": w.app, "title": short_title(w.title)}
     if b is not None:
@@ -1071,10 +1150,12 @@ def _close(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     data = {"app": app, "asked": len(asked), "closed": closed, "still_open": len(still)}
     if not asked:
         return _fail(f"{app} did not accept the request to close.", fmt("{app} did not close.", app=app), **data)
-    if still:
+    if still:  # not "verified False": the app is asking the user about unsaved work, and the user decides
         return SkillResult(True, f"Asked {len(asked)} {app} window(s) to close; {len(still)} still open, probably "
                                  f"asking about unsaved work. The user decides there.", data)
-    return SkillResult(True, f"Closed {closed} {app} window(s).", data)
+    # The windows were looked up again until they were gone: that is the read-back.
+    return SkillResult(True, f"Closed {closed} {app} window(s).", data, verified=True,
+                       seen=f"none of the {closed} {app} window(s) is open any more")
 
 
 def _force_quit_risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
@@ -1106,7 +1187,7 @@ def _force_quit(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     data = {"app": app, "processes": len(pids), "ended": ended}
     if not ended:
         return _fail(f"Windows would not end {app}.", fmt("Windows would not end {app}.", app=app), **data)
-    return SkillResult(True, f"Force quit {app} ({ended} process(es)).", data)
+    return _read_back(SkillResult(True, f"Force quit {app} ({ended} process(es)).", data), _gone_check, b, found)
 
 
 def _switch_to(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -1119,7 +1200,7 @@ def _switch_to(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         return problem
     assert w is not None
     if b.activate(w.hwnd):
-        return SkillResult(True, f"Switched to {_label(w)}.", _window_facts(w))
+        return _read_back(SkillResult(True, f"Switched to {_label(w)}.", _window_facts(w)), _front_check, b, w)
     return _fail(f"Windows did not bring {w.app} to the front.",
                  fmt("Windows did not let Vayke bring {app} to the front.", app=w.app or "the window"))
 
@@ -1171,7 +1252,9 @@ def _show_desktop(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                     restored += 1
             except (OwnWindowError, WindowGoneError, NotRespondingError):
                 continue
-        return SkillResult(True, f"Brought back {restored} window(s).", {"restored": restored})
+        back = [h for h in hwnds if b.is_window(h)]
+        return _read_back(SkillResult(True, f"Brought back {restored} window(s).", {"restored": restored}),
+                          _restored_check, b, back)
     done: list[int] = []
     for w in b.windows():
         if w.own or w.elevated or b.placement(w.hwnd) == "minimized":
@@ -1183,7 +1266,23 @@ def _show_desktop(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             continue
     with _minimised_lock:
         _minimised_by_us[:] = done
-    return SkillResult(True, f"Minimised {len(done)} window(s); the desktop is showing.", {"minimized": len(done)})
+    return _read_back(SkillResult(True, f"Minimised {len(done)} window(s); the desktop is showing.",
+                                  {"minimized": len(done)}), _desktop_check, b)
+
+
+def _desktop_check(b: AppsBackend) -> tuple[bool | None, str]:
+    """Every app window Vayke may act on is minimised now."""
+    up = [w for w in b.windows() if not w.own and not w.elevated and b.placement(w.hwnd) != "minimized"]
+    if up:
+        return False, f"{len(up)} window(s) are still showing ({_app(up[0])} among them)"
+    return True, "every app window reads minimized"
+
+
+def _restored_check(b: AppsBackend, hwnds: list[int]) -> tuple[bool | None, str]:
+    down = [h for h in hwnds if b.placement(h) == "minimized"]
+    if down:
+        return False, f"{len(down)} of {len(hwnds)} window(s) still read minimized"
+    return True, f"{len(hwnds)} window(s) read not minimized"
 
 
 _STATES = ("minimize", "maximize", "restore")
@@ -1200,7 +1299,7 @@ def _window_state(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     assert w is not None
     if b.show(w.hwnd, state):
         done = {"minimize": "Minimised", "maximize": "Maximised", "restore": "Restored"}[state]
-        return SkillResult(True, f"{done} {_label(w)}.", _window_facts(w))
+        return _read_back(SkillResult(True, f"{done} {_label(w)}.", _window_facts(w)), _placement_check, b, w, state)
     return _fail(f"{w.app} did not change.", fmt("{app} did not change.", app=w.app or "The window"))
 
 
@@ -1230,7 +1329,8 @@ def _arrange(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     data = {**_window_facts(w), "position": position, "display": screen.id, "rect": list(rect)}
     if not ok:
         return _fail(f"{w.app} did not move.", fmt("{app} would not move.", app=w.app or "The window"), **data)
-    return SkillResult(True, f"Put {_label(w)} on the {position.replace('_', ' ')} of display {screen.id}.", data)
+    return _read_back(SkillResult(True, f"Put {_label(w)} on the {position.replace('_', ' ')} of display {screen.id}.",
+                                  data), _frame_check, b, w, rect)
 
 
 def _snap_pair(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -1253,14 +1353,15 @@ def _snap_pair(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     screen = pick_screen(screens, args.get("display"), here)
     if screen is None:
         return _bad_display(args.get("display"))
-    ok_left = b.move(left.hwnd, position_rect(screen.work, "left"), raise_window=True)
-    ok_right = b.move(right.hwnd, position_rect(screen.work, "right"), raise_window=True)
+    left_rect, right_rect = position_rect(screen.work, "left"), position_rect(screen.work, "right")
+    ok_left = b.move(left.hwnd, left_rect, raise_window=True)
+    ok_right = b.move(right.hwnd, right_rect, raise_window=True)
     data = {"left": _window_facts(left), "right": _window_facts(right), "display": screen.id}
     if not (ok_left and ok_right):
         stuck = left if not ok_left else right
         return _fail(f"{stuck.app} would not move.", fmt("{app} would not move.", app=stuck.app or "A window"), **data)
-    return SkillResult(True, f"{_label(left)} is on the left and {_label(right)} on the right of display {screen.id}.",
-                       data)
+    return _read_back(SkillResult(True, f"{_label(left)} is on the left and {_label(right)} on the right of display "
+                                  f"{screen.id}.", data), _frames_check, b, [(left, left_rect), (right, right_rect)])
 
 
 def _move_to_display(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -1277,7 +1378,8 @@ def _move_to_display(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         return _bad_display(args.get("display"))
     if here is not None and screen.id == here.id:
         return SkillResult(True, f"{_label(w)} is already on display {screen.id}.", {**_window_facts(w),
-                                                                                     "display": screen.id})
+                                                                                     "display": screen.id},
+                           verified=True, seen=f"{_app(w)} is on display {screen.id}")
     state = b.placement(w.hwnd)
     if state == "maximized":
         rect = position_rect(screen.work, "center")
@@ -1289,7 +1391,8 @@ def _move_to_display(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     data = {**_window_facts(w), "display": screen.id}
     if not ok:
         return _fail(f"{w.app} did not move.", fmt("{app} would not move.", app=w.app or "The window"), **data)
-    return SkillResult(True, f"Moved {_label(w)} to display {screen.id}.", data)
+    return _read_back(SkillResult(True, f"Moved {_label(w)} to display {screen.id}.", data), _display_check, b, w,
+                      screen)
 
 
 def _keep_on_top(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -1301,7 +1404,8 @@ def _keep_on_top(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     assert w is not None
     if b.set_topmost(w.hwnd, on):
         what = "now stays on top of other windows" if on else "no longer stays on top"
-        return SkillResult(True, f"{_label(w)} {what}.", {**_window_facts(w), "on_top": on})
+        return _read_back(SkillResult(True, f"{_label(w)} {what}.", {**_window_facts(w), "on_top": on}),
+                          _topmost_check, b, w, on)
     return _fail(f"{w.app} did not change.", fmt("{app} did not change.", app=w.app or "The window"))
 
 

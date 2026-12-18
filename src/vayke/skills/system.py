@@ -903,6 +903,30 @@ async def _call(fn: Callable[..., Any], *args: Any) -> Any:
     return await asyncio.to_thread(fn, *args)
 
 
+# The completion contract: after a change, read the setting back through the backend's own getter
+# (``SkillResult.verified`` and ``seen``). A read-back that cannot run leaves the result unverified; it never
+# fails the skill. Settings whose getter is slow (brightness: PowerShell/WMI and DDC/CI) or missing stay
+# unverified.
+
+
+async def _read_back(result: SkillResult, check: Callable[..., Awaitable[tuple[bool, str]]]) -> SkillResult:
+    try:
+        result.verified, result.seen = await check()
+    except Exception as exc:  # noqa: BLE001 - a read-back never fails the skill
+        log.info("read-back failed (%s)", type(exc).__name__)
+        result.verified, result.seen = None, ""
+    return result
+
+
+def _volume_check(level: int, muted: bool) -> Callable[[], Awaitable[tuple[bool, str]]]:
+    async def check() -> tuple[bool, str]:
+        now, now_muted = await _call(backend().volume_get)
+        seen = f"volume reads {now}%" + (", muted" if now_muted else "")
+        return abs(int(now) - level) <= 1 and bool(now_muted) == muted, seen  # the scalar rounds to 1 point
+
+    return check
+
+
 def _obj(props: dict[str, Any] | None = None, required: list[str] | None = None) -> dict[str, Any]:
     out: dict[str, Any] = {"type": "object", "properties": props or {}, "additionalProperties": False}
     if required:
@@ -952,8 +976,9 @@ async def _volume_set(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     await _call(b.volume_set, level)
     if muted and level > 0:
         await _call(b.mute_set, False)
-    return _ok(f"Volume is now {level}%" + (" and unmuted." if muted and level > 0 else "."), level=level,
-               muted=bool(muted and level == 0))
+    return await _read_back(_ok(f"Volume is now {level}%" + (" and unmuted." if muted and level > 0 else "."),
+                                level=level, muted=bool(muted and level == 0)),
+                            _volume_check(level, bool(muted and level == 0)))
 
 
 async def _volume_change(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -968,9 +993,11 @@ async def _volume_change(args: dict[str, Any], ctx: SkillContext) -> SkillResult
         await _call(b.mute_set, False)
     if level == old and not unmuted:
         edge = "maximum" if step > 0 else "minimum"
-        return _ok(f"Volume is already at the {edge} ({level}%).", level=level, muted=muted)
-    return _ok(f"Volume is now {level}% (was {old}%)" + (" and unmuted." if unmuted else "."), level=level,
-               muted=bool(muted and not unmuted))
+        return SkillResult(True, f"Volume is already at the {edge} ({level}%).", {"level": level, "muted": muted},
+                           verified=True, seen=f"volume reads {level}%" + (", muted" if muted else ""))
+    return await _read_back(_ok(f"Volume is now {level}% (was {old}%)" + (" and unmuted." if unmuted else "."),
+                                level=level, muted=bool(muted and not unmuted)),
+                            _volume_check(level, bool(muted and not unmuted)))
 
 
 async def _mute(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -978,9 +1005,16 @@ async def _mute(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     b = backend()
     level, muted = await _call(b.volume_get)
     if muted == want:
-        return _ok("Sound is already " + ("muted." if want else "on."), level=level, muted=muted)
+        return SkillResult(True, "Sound is already " + ("muted." if want else "on."), {"level": level, "muted": muted},
+                           verified=True, seen="sound reads " + ("muted" if muted else "on"))
     await _call(b.mute_set, want)
-    return _ok("Sound is muted." if want else f"Sound is on, at {level}%.", level=level, muted=want)
+
+    async def check() -> tuple[bool, str]:
+        _now, now_muted = await _call(b.volume_get)
+        return bool(now_muted) == want, "sound reads " + ("muted" if now_muted else "on")
+
+    return await _read_back(_ok("Sound is muted." if want else f"Sound is on, at {level}%.", level=level, muted=want),
+                            check)
 
 
 # --------------------------------------------------------------------------- brightness
@@ -1050,10 +1084,18 @@ async def _theme_get(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
 async def _dark_mode(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     on = bool(args.get("on", True))
     scope = args.get("scope", "both")
-    await _call(backend().theme_set, on, scope)
+    b = backend()
+    await _call(b.theme_set, on, scope)
     part = {"apps": " for apps", "system": " for the taskbar and Start"}.get(scope, "")
-    return _ok(f"Dark mode is now {'on' if on else 'off'}{part}. Some open apps change only when restarted.",
-               dark_mode=on, scope=scope)
+    fields = {"apps": ["apps_light"], "system": ["system_light"]}.get(scope, ["apps_light", "system_light"])
+
+    async def check() -> tuple[bool, str]:  # the registry values Windows reads (cheap)
+        t = await _call(b.theme_get)
+        return (all(t.get(f) is (not on) for f in fields),
+                f"the setting reads {_theme_words(t.get('apps_light'), t.get('system_light'))}")
+
+    return await _read_back(_ok(f"Dark mode is now {'on' if on else 'off'}{part}. Some open apps change only when "
+                                "restarted.", dark_mode=on, scope=scope), check)
 
 
 # --------------------------------------------------------------------------- radios
@@ -1092,14 +1134,20 @@ def _radio_skill(kind: str) -> Callable[[dict[str, Any], SkillContext], Awaitabl
                 "Windows does not let apps switch {radio} (Settings, Privacy, Radios).", radio=name))
         want = "on" if on else "off"
         if all(r["state"] == want for r in mine):
-            return _ok(f"{name} is already {want}.", on=on)
+            return SkillResult(True, f"{name} is already {want}.", {"on": on}, verified=True,
+                               seen=f"the {name} radio reads {want}")
         if any(r["state"] == "disabled" for r in mine):
             return _fail(fmt("The {radio} adapter is disabled in Device Manager, so it cannot be switched on here.",
                              radio=name))
         after = await _call(b.radios, kind, on)
         now = [r for r in after["radios"] if r["kind"] == kind]
         if now and all(r["state"] == want or r["result"] == "allowed" for r in now):
-            return _ok(f"{name} is now {want}.", on=on)
+            # The radios listed after the switch are the read-back; a radio that accepted the switch but
+            # does not read the new state yet leaves it unconfirmed.
+            res = _ok(f"{name} is now {want}.", on=on)
+            if all(r["state"] == want for r in now):
+                res.verified, res.seen = True, f"the {name} radio reads {want}"
+            return res
         return await _open_instead(kind, fmt(N_("Windows did not switch {radio} on.") if on
                                              else N_("Windows did not switch {radio} off."), radio=name))
 
@@ -1184,9 +1232,18 @@ async def _plan_set(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         return _fail(fmt("There is no power plan called \"{plan}\". The plans are: {names}.", plan=args["plan"],
                          names=names))
     if plan["active"]:
-        return _ok(f"The {plan['name']} power plan is already active.", plan=plan["name"])
+        return SkillResult(True, f"The {plan['name']} power plan is already active.", {"plan": plan["name"]},
+                           verified=True, seen=f"the active plan reads {plan['name']}")
     await _call(b.power_plan_set, plan["guid"])
-    return _ok(f"The power plan is now {plan['name']}.", plan=plan["name"])
+
+    async def check() -> tuple[bool, str]:  # powercfg /list again: fast, no PowerShell
+        active = next((p for p in parse_power_plans(await _call(b.power_plans)) if p["active"]), None)
+        if active is None:
+            return False, "no power plan reads active"
+        same = str(active.get("guid", "")).lower() == str(plan["guid"]).lower()
+        return same, f"the active plan reads {active['name']}"
+
+    return await _read_back(_ok(f"The power plan is now {plan['name']}.", plan=plan["name"]), check)
 
 
 def _power_run(action: str) -> Callable[[dict[str, Any], SkillContext], Awaitable[SkillResult]]:

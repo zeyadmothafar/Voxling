@@ -1339,12 +1339,14 @@ def _not_done(h) -> list[str]:
     return [t for t in h.backend.texts if t.startswith("(Vayke: you said it is done, but the screen does not show")]
 
 
-@pytest.mark.parametrize("screen, last_step", [("no", "act"), ("yes", "act"), ("no", "skill"), ("no", "check")])
+@pytest.mark.parametrize("screen, last_step", [("no", "act"), ("yes", "act"), ("no", "skill"), ("no", "check"),
+                                               ("no", "unread skill")])
 def test_a_done_claim_after_unconfirmed_clicks_is_checked_on_screen(screen, last_step):
     """The user's case: the chart was "moved and recoloured" by dragging and ribbon clicks that did nothing,
     and the model said it was done. The screen is checked once; when it shows the job not done, the model is
-    told to say so and do it another way. A skill after the clicks needs no second look; a check that
-    answered no showed nothing done, so it does not count as one."""
+    told to say so and do it another way. A skill after the clicks proves only its own change (the clicks
+    stay unproven), read back or not; a check that answered no showed nothing done, so it does not count as
+    one. (A job of skills that read themselves back needs no look: see the completion contract tests.)"""
     async def main():
         h = make()
         judge = _DoneClaimDecider()
@@ -1352,8 +1354,12 @@ def test_a_done_claim_after_unconfirmed_clicks_is_checked_on_screen(screen, last
         checks = []
 
         async def call(name, args):
+            if name == "skill" and last_step == "unread skill":
+                return {"ok": True, "status": "done", "skill": "office.excel_chart_update",
+                        "summary": "Changed Chart 1.", "data": {"unconfirmed": "not read back"}}
             if name == "skill":
-                return {"ok": True, "skill": "office.excel_chart_update", "summary": "Changed Chart 1: colors #F57C00."}
+                return {"ok": True, "status": "done", "skill": "office.excel_chart_update",
+                        "summary": "Changed Chart 1: colors #F57C00.", "verified": True, "seen": "fill #F57C00"}
             if name == "check":
                 return {"answer": "no", "why": "still blue"}
             return {"ok": True, "status": "done"}
@@ -1368,17 +1374,14 @@ def test_a_done_claim_after_unconfirmed_clicks_is_checked_on_screen(screen, last
         await say_line(h, "Move the chart down and make it orange")
         await call_tool(h, "act", call_id="a1")
         if last_step != "act":
-            await call_tool(h, last_step, call_id="a2")
+            await call_tool(h, last_step.split()[-1], call_id="a2")
         h.backend.push(LiveEvent("transcript_out", text="Done, the chart is orange now.", final=True))
         h.backend.push(LiveEvent("turn_complete"))
         await until(lambda: judge.asked, timeout=2.0)
         await asyncio.sleep(0.2)
-        if last_step in ("act", "check"):
-            assert judge.asked[0] == ["unfinished", "claims_done"]
-            assert len(checks) == 1 and "make it orange" in checks[0]["question"]
-        else:
-            assert judge.asked[0] == ["unfinished"] and not checks
-        if screen == "no" and last_step in ("act", "check"):
+        assert judge.asked[0] == ["unfinished", "claims_done"]
+        assert len(checks) == 1 and "make it orange" in checks[0]["question"]
+        if screen == "no":
             assert len(_not_done(h)) == 1 and "The chart is still blue." in _not_done(h)[0]
             assert "office.excel_chart_update" in _not_done(h)[0]
             # one look per request: a second "done" is not checked again
@@ -1400,7 +1403,12 @@ def test_unverified_change_reads_the_steps():
     assert unverified_change(["act: ok. done"])
     assert not unverified_change(["look: ok.", "draw: ok. drawn"])  # the overlay changes nothing
     assert not unverified_change(["act: ok. done", "check: ok. answered yes: orange"])
-    assert not unverified_change(["act: ok. done", "skill office.excel_chart_update: ok. Changed Chart 1"])
+    assert not unverified_change(["skill office.excel_chart_update: ok, verified. Changed Chart 1"])
+    assert unverified_change(["act: ok. done", "skill office.excel_chart_update: ok, verified. Changed Chart 1"])
+    assert unverified_change(["act: ok. done", "skill office.excel_chart_update: ok. Changed Chart 1"])  # a read
+    assert unverified_change(["skill office.excel_chart: ok, unverified. Added"])  # a change it did not read back
+    assert not unverified_change(["skill office.excel_chart: ok, unverified. Added", "check: ok. answered yes: there"])
     assert not unverified_change(["act: failed. not found"])
-    assert not unverified_change(["skill office.excel_chart: ok. Added"])
+    assert not unverified_change(["skill files.read: ok. Read 3 lines"])
     assert unverified_change(["check: ok. answered no", "act: ok. clicked"])
+    assert unverified_change(["confirm: ok. clicked Delete"])  # a risky act the user allowed
