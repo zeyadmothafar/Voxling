@@ -26,9 +26,9 @@ jobs:
       contents: write  # to create the draft release
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
           architecture: x64
@@ -55,7 +55,7 @@ jobs:
         shell: pwsh
         run: ./packaging/smoke_test.ps1
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Vayke-Setup
           path: |
