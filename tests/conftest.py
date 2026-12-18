@@ -24,3 +24,13 @@ def _never_drive_the_real_paint(monkeypatch):
     monkeypatch.setattr(draw, "_live_route", no_live_paint)
     monkeypatch.setattr(draw, "_launch_paint", lambda path: False)
     yield
+
+
+@pytest.fixture(autouse=True)
+def _private_spending_ledger(tmp_path_factory):
+    """Paid calls made in tests are booked in a throwaway ledger, never in the user's data folder."""
+    from vayke.core import spending
+
+    old = spending.use_ledger(spending.Ledger(tmp_path_factory.mktemp("spending")))
+    yield
+    spending.use_ledger(old)

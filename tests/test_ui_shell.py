@@ -1121,8 +1121,9 @@ def test_every_setting_is_reachable_from_the_window():
     import inspect
 
     from vayke.ui import settings as settings_module
+    from vayke.ui import spending_page
 
-    source = inspect.getsource(settings_module)
+    source = inspect.getsource(settings_module) + inspect.getsource(spending_page)  # pages built in their own module
     reached_elsewhere = {"onboarded", "disclosure_accepted"}  # the welcome guide, reopened from About
     reached_elsewhere |= {"settings_version"}  # bookkeeping, not a choice
     for f in fields(Settings):
