@@ -1365,6 +1365,35 @@ class SettingsWindow(W.Window):
                "stop; a camera badge by the orb and the camera light show while it's on."),
             self.camera_allowed))
 
+        private_card = self._card(page, tr("Private conversations"))
+        private_card.addWidget(W.label(tr(
+            "A private conversation leaves no trace on this PC: no history, no screenshots and no request text in "
+            "the log, and your memory is neither used nor added to. Turn one on from the shield in the panel, the "
+            "tray menu, or by saying \"private mode\". It ends with the conversation."), "muted", wrap=True))
+        self.private_cloud_line = W.StatusLine()
+        private_card.addWidget(self.private_cloud_line)
+        always_name = tr("Make every conversation private")  # tr: a setting
+        local_name = tr("Keep private conversations on this PC")  # tr: a setting; nothing goes online
+        self.private_always = W.Toggle(name=always_name)
+        self.private_local = W.Toggle(name=local_name)
+        self._rows(
+            private_card,
+            W.setting_row(always_name, tr("Each conversation starts private, and nothing is saved until you turn "
+                                          "this off."), self.private_always),
+            W.setting_row(local_name, tr("Uses only the AI on this PC: no conversation online, no online voice, "
+                                         "pictures, web search or app connections. Hold the shortcut to talk, or "
+                                         "type."), self.private_local),
+        )
+        local_row = QVBoxLayout()  # one above the other: a long translation never runs past the edge
+        local_row.setContentsMargins(0, 0, 0, 0)
+        local_row.setSpacing(4)
+        self.private_local_note = W.label(tr("No AI on this PC is set up yet."), "caption", wrap=True)
+        self.private_setup = W.LinkButton(tr("Set up an AI on this PC"))  # tr: opens the open models guide
+        self.private_setup.setMinimumWidth(1)  # GlassButton elides its text and supplies the full tooltip
+        local_row.addWidget(self.private_local_note)
+        local_row.addWidget(self.private_setup, 0, Qt.AlignmentFlag.AlignLeading)
+        private_card.addLayout(local_row)
+
         memory = self._card(page, tr("Personal memory"))
         memory_name = tr("Use personal memory")
         cloud_name = tr("Let the AI use my memory")
@@ -1435,6 +1464,9 @@ class SettingsWindow(W.Window):
         self.memory_enabled.toggled.connect(self._on_memory_enabled)
         self.memory_cloud.toggled.connect(lambda on: self._set("memory_cloud", bool(on)))
         self.camera_allowed.toggled.connect(lambda on: self._set("camera_allowed", bool(on)))
+        self.private_always.toggled.connect(lambda on: self._set("private_always", bool(on)))
+        self.private_local.toggled.connect(self._on_private_local)
+        self.private_setup.clicked.connect(lambda: self.open_models_guide())
         self.preference_notes.textChanged.connect(self._on_preference_edit)
         self.save_preferences.clicked.connect(self._save_preferences)
         self.clear_preferences.confirmed.connect(self._clear_preferences)
@@ -1460,6 +1492,7 @@ class SettingsWindow(W.Window):
         self.accepted.setText(tr("You accepted this during setup.") if s.disclosure_accepted
                               else tr("Not accepted yet. Setup asks before Vayke starts working."))
         self.camera_allowed.set_checked(bool(getattr(s, "camera_allowed", False)))
+        self._load_private()
         self.memory_enabled.set_checked(s.memory_enabled)
         self.memory_cloud.set_checked(s.memory_cloud)
         self._load_preference_notes()
@@ -1467,11 +1500,31 @@ class SettingsWindow(W.Window):
         self.keep_screenshots.set_checked(s.keep_screenshots)
         self.screenshot_warning.setVisible(s.keep_screenshots)
 
+    def _on_private_local(self, on: bool) -> None:
+        from ..core import private
+
+        self._set("private_local", bool(on))
+        self.private_cloud_line.set("ok" if on else "info", tr(private.LOCAL_LINE if on else private.CLOUD_LINE))
+
+    def _load_private(self) -> None:
+        from ..brain.memory import _local_spec
+        from ..core import private
+
+        s = self.ctx.settings
+        ready = _local_spec(s, s.provider)  # an AI on this PC is the model Vayke uses
+        self.private_always.set_checked(bool(getattr(s, "private_always", False)))
+        self.private_local.set_checked(bool(getattr(s, "private_local", False)) and ready)
+        self.private_local.setEnabled(ready)
+        self.private_local_note.setVisible(not ready)
+        self.private_setup.setVisible(not ready)
+        local = ready and bool(getattr(s, "private_local", False))
+        self.private_cloud_line.set("ok" if local else "info", tr(private.LOCAL_LINE if local else private.CLOUD_LINE))
+
     def _load_preference_notes(self) -> None:
         from ..brain.memory import read_preferences
 
         old_preferences = self._saved_preferences
-        self._saved_preferences = read_preferences()
+        self._saved_preferences = read_preferences(user=True)
         if self.preference_notes.toPlainText() == old_preferences and self._saved_preferences != old_preferences:
             self.preference_notes.setPlainText(self._saved_preferences)
         self._update_preference_actions()
@@ -1501,10 +1554,10 @@ class SettingsWindow(W.Window):
         draft = self.preference_notes.toPlainText().strip()
         if not draft or not self.ctx.settings.memory_enabled:
             return
-        if not save_preferences(draft):
+        if not save_preferences(draft, user=True):
             self.preferences_result.set("error", tr("Preferences could not be saved."))
             return
-        self._saved_preferences = read_preferences()
+        self._saved_preferences = read_preferences(user=True)
         self.preference_notes.setPlainText(self._saved_preferences)
         self.clear_preferences.reset()
         self._update_preference_actions()
@@ -1513,7 +1566,7 @@ class SettingsWindow(W.Window):
     def _clear_preferences(self) -> None:
         from ..brain.memory import save_preferences
 
-        if not save_preferences(""):
+        if not save_preferences("", user=True):
             self.preferences_result.set("error", tr("Preferences could not be cleared."))
             return
         self._saved_preferences = ""

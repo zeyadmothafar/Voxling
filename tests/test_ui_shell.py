@@ -1668,6 +1668,7 @@ def test_tray_menu_state_and_windows(app, ctx, keep):
     assert tray.onboarding is None, "an onboarded user is not interrupted"
     titles = [a.text() for a in tray.menu.actions() if not a.isSeparator()]
     assert titles == ["Start talking", "Mute microphone", "Ask Vayke…", "Finish setting up…", "What can I say?",
+                      "Private conversation", "Private and on this PC only",
                       "How Vayke works: In the background", "Stop", "History", "Settings",
                       "Download the new version of Vayke…", "Quit Vayke"]
     assert not tray.update_action.isVisible(), "the download item shows only when a new version is out"

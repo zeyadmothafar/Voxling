@@ -173,7 +173,10 @@ class GeminiComputerUse:
 
     def _http(self) -> httpx.AsyncClient:
         if self._client is None:
-            self._client = httpx.AsyncClient(timeout=httpx.Timeout(REQUEST_S, connect=10.0))
+            from ..core.private import httpx_guard
+
+            self._client = httpx.AsyncClient(timeout=httpx.Timeout(REQUEST_S, connect=10.0),
+                                             event_hooks={"request": [httpx_guard]})
         return self._client
 
     def body(self, text: str, pictures: list[Picture]) -> dict:
@@ -287,7 +290,10 @@ class OpenAIComputerUse:
 
     def _http(self) -> httpx.AsyncClient:
         if self._client is None:
-            self._client = httpx.AsyncClient(timeout=httpx.Timeout(REQUEST_S, connect=10.0))
+            from ..core.private import httpx_guard
+
+            self._client = httpx.AsyncClient(timeout=httpx.Timeout(REQUEST_S, connect=10.0),
+                                             event_hooks={"request": [httpx_guard]})
         return self._client
 
     def body(self, text: str, pictures: list[Picture]) -> dict:
@@ -473,6 +479,10 @@ def make_client(settings: Any, secrets: Any, make_provider: Any = None) -> Any:
 
     An attribute ``worker_model`` ("vendor:model") on the settings picks one (the benchmark sets it); it is
     not a saved setting."""
+    from ..core import private
+
+    if private.local_only():  # the screen models are online: plan with the user's own model, or nothing
+        return PlannerComputerUse(make_provider, getattr(settings, "provider", "")) if make_provider else None
     vendor, model = split_spec(getattr(settings, "provider", "") or "")
     chosen = (getattr(settings, "worker_model", "") or "").strip()
     if chosen:

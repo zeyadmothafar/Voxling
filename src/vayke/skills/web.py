@@ -259,6 +259,10 @@ def _engine(ctx: SkillContext) -> str:
 
 
 def _search(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    from vayke.core import private
+
+    if private.local_only():  # a search sends the words to a search engine
+        return _fail(private.BLOCKED)
     url, where = search_url(str(args.get("query") or ""), str(args.get("site") or "web"),
                             str(args.get("domain") or ""), _engine(ctx))
     _launch(url, marked(N_("the search")))

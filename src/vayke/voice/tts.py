@@ -794,9 +794,12 @@ class OpenAISynth:
         if self._client is None:
             import httpx
 
+            from ..core.private import httpx_guard_sync
+
             self._client = httpx.Client(
                 transport=self._transport,
                 timeout=httpx.Timeout(connect=5.0, read=20.0, write=10.0, pool=5.0),
+                event_hooks={"request": [httpx_guard_sync]},  # on this PC only: the Windows voice speaks
                 headers={"user-agent": "vayke"},
             )
         return self._client

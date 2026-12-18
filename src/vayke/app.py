@@ -18,12 +18,13 @@ _instance = None  # this Vayke's single-instance claim (vayke.win.instance), kep
 
 def _setup_logging(verbose: bool) -> None:
     from .core.config import log_path
-    from .core.redact import ScrubbingFormatter
+    from .core.private import PrivateLogFormatter
 
     root = logging.getLogger("vayke")
     root.setLevel(logging.DEBUG if verbose else logging.INFO)
-    # Every line, traceback included, is scrubbed of keys and tokens before it is written.
-    fmt = ScrubbingFormatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+    # Every line, traceback included, is scrubbed of keys and tokens before it is written. In private mode
+    # a line keeps only its fixed wording and numbers: no request or transcript text.
+    fmt = PrivateLogFormatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
     try:
         fh = logging.handlers.RotatingFileHandler(log_path(), maxBytes=1_000_000, backupCount=2, encoding="utf-8")
         fh.setFormatter(fmt)

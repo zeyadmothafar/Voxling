@@ -565,6 +565,10 @@ def _usage(payload: dict[str, Any]) -> dict[str, int]:
 
 
 async def _post(url: str, key: str, body: dict[str, Any], timeout: httpx.Timeout) -> tuple[int, bytes]:
+    from vayke.core import private
+
+    if private.local_only():
+        raise Refused(private.BLOCKED)
     content = bytearray()
     try:
         async with new_client() as client:

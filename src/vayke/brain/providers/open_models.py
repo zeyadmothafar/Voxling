@@ -480,7 +480,10 @@ GROQ_FAILED_HINT = N_("Check your key and your internet connection, then check a
 
 def new_client(timeout: httpx.Timeout | None = None) -> httpx.AsyncClient:
     """The HTTP client for one check or download (tests replace this)."""
-    return httpx.AsyncClient(timeout=timeout or _TIMEOUT, follow_redirects=False)
+    from ...core.private import httpx_guard
+
+    return httpx.AsyncClient(timeout=timeout or _TIMEOUT, follow_redirects=False,
+                             event_hooks={"request": [httpx_guard]})
 
 
 @dataclass(frozen=True)
