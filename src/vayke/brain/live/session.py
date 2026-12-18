@@ -41,6 +41,7 @@ from ...win.capture import CaptureError
 from ..stall import run_blocking, within
 from .base import LiveBackend, LiveEvent, LiveUsage, Microphone, Speaker
 from .prompt import system_instruction
+from .workflow_tool import INSTRUCTION as WORKFLOW_INSTRUCTION, workflow_spec
 from .tools import LiveTools, close_camera, tool_specs
 
 log = logging.getLogger("vayke.live")
@@ -365,8 +366,10 @@ class LiveSession:
                                 "approval.")
             if names:
                 log.info("live instruction: %d bytes, %d skills", len(instruction.encode("utf-8")), len(names))
+            instruction += WORKFLOW_INSTRUCTION  # saved workflows (workflow_tool.py)
             await d.backend.connect(instruction, tool_specs(names, recall=recall, remember=shared,
-                                                              camera=bool(getattr(d.settings, "camera_allowed", False))))
+                                                              camera=bool(getattr(d.settings, "camera_allowed", False)))
+                                    + (workflow_spec(),))
         except BaseException as exc:
             if summary is not None:
                 summary.cancel()

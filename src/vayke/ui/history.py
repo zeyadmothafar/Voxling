@@ -268,6 +268,7 @@ class _ListWell(QWidget):
 
 class HistoryWindow(W.Window):
     askAgain = Signal(str)  # put this request back in the ask panel
+    saveAsWorkflow = Signal(dict)  # {"name", "steps"}: open it in Settings > Workflows to check and save
 
     def __init__(self, ctx: AppContext):
         super().__init__(ctx, tr("Vayke history"), (980, 660), (800, 500))
@@ -387,12 +388,17 @@ class HistoryWindow(W.Window):
         actions.setSpacing(6)
         self.again = W.button(tr("Ask this again"), "primary", tr("Puts the request back in the ask panel"))
         self.delete = W.InlineConfirm(tr("Delete"), tr("Delete this run?"), tr("Delete"), tr("Keep"))
+        self.save_workflow = W.button(tr("Save as workflow"), "secondary",  # tr: button in History: keep this request as a workflow to run again by name
+                                      tr("Keeps these steps under a name, to run again"))  # tr: tooltip of "Save as workflow"
         self.tokens = W.label("", "caption")
         actions.addWidget(self.again)
+        actions.addWidget(self.save_workflow)
         actions.addWidget(self.delete)
         # While "Delete this run?" is asked, the question takes the room of "Ask this again".
         self.delete.trigger.clicked.connect(self.again.hide)
+        self.delete.trigger.clicked.connect(self.save_workflow.hide)
         self.delete.cancel.clicked.connect(lambda: self.again.setVisible(self.current_run() is not None))
+        self.delete.cancel.clicked.connect(lambda: self.save_workflow.setVisible(self._can_save(self.current_run())))
         actions.addStretch(1)
         actions.addWidget(self.tokens)
         rl.addLayout(actions)
@@ -431,6 +437,7 @@ class HistoryWindow(W.Window):
         self.clear_all.confirmed.connect(self._clear_all)
         self.delete.confirmed.connect(self._delete_current)
         self.again.clicked.connect(self._ask_again)
+        self.save_workflow.clicked.connect(self._save_as_workflow)
         self.empty_action.clicked.connect(self._empty_action)
         self.empty_ideas.clicked.connect(self.bridge.showExamplesRequested)
         self.bridge.historyChanged.connect(self._history_changed)
@@ -587,6 +594,7 @@ class HistoryWindow(W.Window):
         has = run is not None
         for w in (self.title, self._icon_holder, self.state_text, self.meta, self.steps_heading, self.again, self.delete):
             w.setVisible(has)
+        self.save_workflow.setVisible(self._can_save(run))
         self.delete.reset()
         if not has:
             self._current = None
@@ -626,6 +634,25 @@ class HistoryWindow(W.Window):
         self.tokens.setText("")
         self.tokens.setVisible(False)
         self.detail_scroll.verticalScrollBar().setValue(0)
+
+    @staticmethod
+    def _can_save(run) -> bool:
+        """A run that did its job can be kept as a workflow (not one that failed or was stopped)."""
+        return run is not None and run.state in ("done", "unconfirmed") and bool(run.title)
+
+    def _save_as_workflow(self) -> None:
+        run = self.current_run()
+        if not self._can_save(run):
+            return
+        try:
+            from ..brain.history import read_run
+            from ..brain.workflows import steps_from_run
+
+            steps = [s.label() for s in steps_from_run(read_run(run.path), run.title)]
+        except Exception:
+            steps = [run.title]
+        name = " ".join(run.title.split())
+        self.saveAsWorkflow.emit({"name": name[:40] if len(name) <= 40 else "", "steps": steps or [run.title]})
 
     def _ask_again(self) -> None:
         run = self.current_run()
