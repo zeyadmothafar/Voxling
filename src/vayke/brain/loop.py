@@ -548,7 +548,8 @@ class Brain:
             step.state = "ok" if res.ok else "failed"
             step.via, step.error, step.detail = res.via, res.error, res.detail
             _note_screen_step(ctx, cmd, step, res, instant=True)
-            runlog.event("step", raw=line, ok=res.ok, via=res.via, error=res.error)
+            runlog.event("step", raw=line, ok=res.ok, via=res.via, error=res.error,
+                         **({"unasked": True} if getattr(res, "unasked", False) else {}))
             publish()
             if not res.ok:
                 return Outcome("failed", res.detail or N_("That did not work."))
@@ -982,7 +983,8 @@ class Brain:
             step.state = "ok" if res.ok else "failed"
             step.via, step.error, step.detail = res.via, res.error, res.detail
             _note_screen_step(ctx, cmd, step, res)
-            runlog.event("step", raw=raw, ok=res.ok, via=res.via, error=res.error, detail=res.detail)
+            runlog.event("step", raw=raw, ok=res.ok, via=res.via, error=res.error, detail=res.detail,
+                         **({"unasked": True} if getattr(res, "unasked", False) else {}))
             publish()
             signature.append(raw)
             if self._stop.is_set():
@@ -1307,7 +1309,7 @@ def _note_screen_step(ctx: TurnContext, cmd: Command, step: Step, res: Any, *, i
         return  # a pointer move, a scroll or a focus changes nothing
     if ctx.mode not in ("background", "drive") or getattr(res, "via", "") == "dry-run":
         return
-    ledger.screen(step.text)
+    ledger.screen(step.text, unasked=bool(getattr(res, "unasked", False)))
 
 
 def _rescrub(runlog: RunLog) -> None:

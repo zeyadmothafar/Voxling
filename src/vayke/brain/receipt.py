@@ -5,12 +5,13 @@ lands in the job's ``JobLedger`` (``CURRENT`` names it for the code running the 
 (typed, or a request in a Live conversation) the ledger becomes a receipt: a plain dict the panel shows under
 the last message and the History window shows with the run.
 
-    {"id", "practice", "changed": [{"text", "checked", "undo", "count"}], "not_done": [{"text", "why"}],
+    {"id", "practice", "changed": [{"text", "checked", "undo", "count", "unasked"}], "not_done": [{"text", "why"}],
      "would": [{"text"}], "where": [str], "undo": "ready" | "none", "summary": str, "undo_run": True (an undo)}
 
 * ``changed``: each change in plain words (the skill's own sentence, or the step's text), ``checked`` when a
   read-back or a check of the screen confirmed it (``brain.evidence``), ``undo`` when "Undo that" can put it
-  back (``vayke.brain.undo``). Sent messages, typed text, web actions and commands cannot be undone.
+  back (``vayke.brain.undo``), ``unasked`` when it was done without its usual question because Allow
+  everything was on (``core.allow_all``). Sent messages, typed text, web actions and commands cannot be undone.
 * ``not_done``: what failed, or what safety, a permission or the user refused, with the reason.
 * ``would``: Practice only. In Practice nothing changes, so ``changed`` stays empty.
 * ``where``: files, folders and documents the job made or changed.
@@ -54,6 +55,7 @@ class Entry:
     where: list[str] = field(default_factory=list)
     undo: list[dict[str, Any]] | None = None
     at: float = field(default_factory=time.time)
+    unasked: bool = False  # done without its usual question because Allow everything was on
 
 
 def _where(skill: str, data: Any) -> list[str]:
@@ -94,7 +96,7 @@ class JobLedger:
             self.parent.add(entry)
 
     def skill(self, name: str, what: str, out: dict[str, Any], undo: list[dict[str, Any]] | None,
-              read_only: bool = False) -> None:
+              read_only: bool = False, unasked: bool = False) -> None:
         """A skill call the runner finished (``out`` is its result)."""
         status = str(out.get("status") or "failed")
         if status == "cancelled":
@@ -104,11 +106,14 @@ class JobLedger:
         why = str(out.get("error") or "") if not out.get("ok") else ""
         keep = undo if status == CHANGED and not self.undoing else None
         self.add(Entry(name, " ".join(str(what or name).split())[:200], status, changes, verified, why,
-                       _where(name, out.get("data")) if status == CHANGED else [], keep))
+                       _where(name, out.get("data")) if status == CHANGED else [], keep,
+                       unasked=bool(unasked and status == CHANGED)))
 
-    def screen(self, what: str, ok: bool = True, why: str = "") -> None:
-        """A mouse or keyboard step on the screen (it can't be undone)."""
-        self.add(Entry("", " ".join(str(what or "").split())[:200], CHANGED if ok else "failed", True, None, why))
+    def screen(self, what: str, ok: bool = True, why: str = "", *, unasked: bool = False) -> None:
+        """A mouse or keyboard step on the screen (it can't be undone). ``unasked``: it went through without
+        its usual question because Allow everything was on."""
+        self.add(Entry("", " ".join(str(what or "").split())[:200], CHANGED if ok else "failed", True, None, why,
+                       unasked=bool(unasked and ok)))
 
     def not_done(self, what: str, why: str, *, refused: bool = False) -> None:
         """A step that did not happen; ``refused``: safety, the user's limits (Settings > Apps, the one shared
@@ -159,8 +164,10 @@ def build_receipt(entries: list[Entry], *, receipt_id: str = "", practice: bool 
         if e.status == CHANGED:
             if not e.changes:
                 continue  # a read: nothing changed
-            changed.append({"text": e.what, "checked": bool(e.verified is True or confirmed),
-                            "undo": bool(e.undo)})
+            item = {"text": e.what, "checked": bool(e.verified is True or confirmed), "undo": bool(e.undo)}
+            if e.unasked:
+                item["unasked"] = True  # "Done without asking (Allow everything)"
+            changed.append(item)
             for w in e.where:
                 if w not in where:
                     where.append(w)

@@ -304,6 +304,7 @@ class ActionResult:
     # cancelled | failed
     error: str = ""
     detail: str = ""  # one short human sentence
+    unasked: bool = False  # done without the usual question because Allow everything is on (core.allow_all)
 
 
 @dataclass
@@ -313,6 +314,9 @@ class Verdict:
     decision: Literal["allow", "confirm", "deny"] = "allow"
     reason: str = ""  # one short human sentence, shown to the user
     risk: str = ""  # send | delete | pay | credentials | system | ""
+    # Allow everything (``core.allow_all``) turned a "confirm" into this "allow": the step runs without the
+    # question, and its receipt says so.
+    waived: bool = False
 
 
 class InputBlocked(RuntimeError):

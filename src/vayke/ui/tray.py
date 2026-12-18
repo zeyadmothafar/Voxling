@@ -18,6 +18,7 @@ from PySide6.QtCore import QObject, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QGuiApplication, QIcon
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
+from ..core import allow_all
 from . import i18n, motion, theme
 from . import shell_glass as SG
 from . import shell_live as L
@@ -77,6 +78,7 @@ class Tray(QObject):
         self._muted = False  # the microphone is muted in the conversation (bridge.liveMuted)
         self._private = (False, False)  # a private conversation is on, and stays on this PC (bridge.privateChanged)
         self._guide = None  # the open models guide, when opened from here
+        self._allow_all_dialog: list = []  # the Allow everything warning while it is open
         self._task: dict = {}
         self._confirms: set[str] = set()
         self._error = False
@@ -160,7 +162,7 @@ class Tray(QObject):
         if self.icon is not None:
             self.icon.hide()
         for w in (self.panel, self.onboarding, self.settings_window, self.history_window, self.examples_window,
-                  self.outline):
+                  self.outline, *self._allow_all_dialog):
             if w is not None:
                 w.close()
 
@@ -179,6 +181,8 @@ class Tray(QObject):
             (b.liveState, self._on_live),
             (b.liveMuted, self._on_muted),
             (b.privateChanged, self._on_private),
+            (b.allowAllChanged, lambda _v: self._sync_menu()),
+            (b.allowAllOffered, self.offer_allow_all),
             (b.showOpenModelsRequested, self.show_open_models),
             (b.shareChanged, self._on_share),
             (b.taskChanged, self._on_task),
@@ -226,6 +230,12 @@ class Tray(QObject):
         self.private_local_action.setToolTip(tr("Nothing is saved and nothing goes online. Needs an AI on this PC."))
         self.private_local_action.triggered.connect(
             lambda on: self.bridge.privateRequested.emit("local" if on else "off"))
+        # Allow everything: on only through its warning; a click turns it off at once.
+        self.allow_all_action = menu.addAction(tr(allow_all.NAME))
+        self.allow_all_action.setCheckable(True)
+        self.allow_all_action.setToolTip(tr("Vayke stops asking before risky actions. Money, passwords, personal "
+                                            "data and security still ask."))
+        self.allow_all_action.triggered.connect(self._toggle_allow_all)
         menu.setToolTipsVisible(True)
 
         self.mode_menu = menu.add_submenu(tr("How Vayke works"))
@@ -296,6 +306,10 @@ class Tray(QObject):
         on, local = self._private
         self.private_action.setChecked(on and not local)
         self.private_local_action.setChecked(on and local)
+        allowed = allow_all.active(self.ctx.settings)
+        self.allow_all_action.setChecked(allowed)
+        self.allow_all_action.setText(tr("Allow everything is on: turn it off") if allowed  # tr: menu item while the setting "Allow everything" is on; clicking it turns it off
+                                      else tr(allow_all.NAME))
         latest = self.updates.latest if self.updates is not None else None
         self.update_action.setVisible(latest is not None)
         if latest is not None:
@@ -396,6 +410,25 @@ class Tray(QObject):
     def _on_private(self, on: bool, local: bool) -> None:
         self._private = (bool(on), bool(on and local))
         self._refresh_state()
+
+    def _toggle_allow_all(self, _checked: bool = False) -> None:
+        """The menu item: off at once when it is on; otherwise its warning opens (only that turns it on)."""
+        from .allow_all_dialog import turn_off
+
+        if allow_all.active(self.ctx.settings):
+            turn_off(self.ctx)
+        else:
+            self.offer_allow_all()
+        self._sync_menu()
+
+    def offer_allow_all(self) -> None:
+        """Show the Allow everything warning (from the menu, Settings, or "allow everything" said aloud)."""
+        from .allow_all_dialog import offer
+
+        try:
+            offer(self.ctx, self._allow_all_dialog)
+        except Exception:
+            log.exception("the Allow everything warning could not be shown")
 
     def private_state(self) -> tuple[bool, bool]:
         return self._private

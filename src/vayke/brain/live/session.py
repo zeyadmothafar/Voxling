@@ -49,7 +49,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
-from ...core import private
+from ...core import allow_all, private
 from ...core import spending
 from ...core.config import Settings
 from ...core.text import N_, fmt, fmt_n
@@ -775,7 +775,8 @@ class LiveSession:
             if text.endswith(": done."):
                 what = text[: -len(": done.")]
                 if what and what not in skills_said:
-                    ledger.screen(what)
+                    unasked = getattr(self.tools, "unasked_lines", None)
+                    ledger.screen(what, unasked=bool(unasked is not None and what in unasked))
             elif ": failed. " in text:
                 # Act stops at a line that did not happen: refused by safety or the user's limits (Settings >
                 # Apps, the one shared window), not allowed, or not working. Listed until a later try does it.
@@ -1249,6 +1250,10 @@ class LiveSession:
             if switch is not None:
                 self._private_switch(switch)  # never kept, never a job
                 return
+            said = allow_all.match_phrase(line)
+            if said is not None:
+                self._allow_all_said(said)  # never a job: voice only offers Allow everything
+                return
             self._history.record("heard", line)
             if self._running:
                 self._spawn(self._local_memory(line))
@@ -1292,6 +1297,21 @@ class LiveSession:
             self.note(PRIVATE_ON_NOTE)
         elif what == "off":
             self.note(PRIVATE_OFF_NOTE)
+
+    def _allow_all_said(self, what: str) -> None:
+        """"Allow everything" / "stop asking me" said in the conversation: the controller shows its warning,
+        where only the user can turn it on (never by voice, never by the model). "Ask me first again" turns it off."""
+        hook = getattr(self.d.events, "allow_all", None)
+        if hook is not None:
+            hook(what)
+        if what == "off":
+            self.note("(Vayke: the user asked Vayke to ask before risky actions again; Allow everything is off. "
+                      "Confirm it in a few words.)")
+        else:
+            self.note("(Vayke: the user asked Vayke to stop asking before actions. Vayke showed the Allow everything "
+                      "warning on the screen: only the user can turn it on there, with a tick and a click. You "
+                      "cannot turn it on. Tell them in one short sentence, and that money, passwords, personal data "
+                      "and security still ask.)")
 
     async def _local_memory(self, line: str) -> None:
         # Never pass a model output, screen text, or a tool result to this parser.

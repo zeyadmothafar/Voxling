@@ -18,7 +18,7 @@ from .brain import history as run_history
 from .brain.evidence import UNCONFIRMED_LABEL
 from .brain.loop import Brain, BrainDeps, Outcome
 from .brain.stall import LoopWatchdog, log_stacks, within
-from .core import private
+from .core import allow_all, private
 from .core import spending
 from .core.config import Settings, save_settings
 from .core.text import N_, fmt, join, marked
@@ -159,6 +159,11 @@ class _Events:
         """The user said "private mode" (on, local or off) in the conversation."""
         self.c.loop.call_soon_threadsafe(self.c._set_private, what)
 
+    def allow_all(self, what: str) -> None:
+        """The user said "allow everything" ("offer": the warning opens; it never turns on by voice) or
+        "ask me first again" ("off") in the conversation."""
+        self.c.loop.call_soon_threadsafe(self.c._allow_all_said, what)
+
     def set_mode(self, mode: str) -> None:
         """The user asked, in the conversation, to change how Vayke acts."""
         self.c.on_mode_selected(mode)
@@ -221,6 +226,7 @@ class Controller(QObject):
         # The "may Vayke use the mouse?" answer the last save had: a change forgets session approvals.
         self._drive_fallback_seen = settings.drive_fallback
         self._private_setting_seen = (bool(settings.private_always), bool(settings.private_local))
+        self._allow_all_seen = settings.allow_all  # Allow everything as the last save had it (core.allow_all)
         self._pending_question: tuple[str, str] | None = None  # (original request, question)
         self._question_owner: tuple[str, str] | None = None  # the provider that asked it
         self._memory: list[tuple[str, str]] = []  # recent (request, outcome)
@@ -500,7 +506,8 @@ class Controller(QObject):
     def _make_gate(self):
         from .core.safety import SafetyGate
 
-        return SafetyGate(confirmations=self.settings.confirmations, access=self.access)
+        return SafetyGate(confirmations=self.settings.confirmations, access=self.access,
+                          allow_all=allow_all.active(self.settings))
 
     def _make_tts(self):
         from .voice import make_tts
@@ -765,6 +772,11 @@ class Controller(QObject):
         if switch is not None:
             # "Private mode", "وضع خاص", "modo privado"...: handled here, never sent to a model or kept.
             self._set_private(switch)
+            return
+        said = allow_all.match_phrase(text)
+        if said is not None:
+            # "Allow everything", "stop asking me": only the warning opens; the user turns it on there.
+            self._allow_all_said(said)
             return
         if private.active() and not self.live_running():
             self._private_used = True
@@ -1611,6 +1623,33 @@ class Controller(QObject):
             return
         private.start(local=what == "local")
 
+    def _allow_all_said(self, what: str) -> None:
+        """"offer": show the Allow everything warning (voice never turns it on); "off": turn it off."""
+        if what == "off":
+            if allow_all.active(self.settings):
+                self.settings.allow_all = allow_all.OFF
+                self._apply_allow_all()
+                self.bridge.settingsSaved.emit()  # saved, and every window shows it off
+            self.bridge.bubble.emit(N_("Vayke asks before risky actions again."), 5000)
+            return
+        if allow_all.active(self.settings):
+            self.bridge.bubble.emit(N_("Allow everything is already on. Turn it off from the tray menu."), 6000)
+            return
+        log.info("Allow everything was asked for by voice or text: its warning is shown")
+        self.bridge.allowAllOffered.emit()
+
+    def _apply_allow_all(self) -> None:
+        """The gate follows Allow everything at once (a running task holds the same gate); every window's
+        badge follows it."""
+        s = self.settings
+        gate = getattr(getattr(self.brain, "d", None), "gate", None)
+        if gate is not None and hasattr(gate, "allow_all"):
+            gate.allow_all = allow_all.active(s)
+        if s.allow_all != self._allow_all_seen:
+            log.info("Allow everything: %s", s.allow_all)
+            self._allow_all_seen = s.allow_all
+            self.bridge.allowAllChanged.emit(s.allow_all)
+
     def _apply_private_setting(self, *, quiet: bool = False) -> None:
         s = self.settings
         was_always = private.always()
@@ -1704,10 +1743,12 @@ class Controller(QObject):
                     # Updated in place: a running task and a running conversation hold this same
                     # object, so the change applies to every step that runs after the save.
                     gate.confirmations = bool(s.confirmations)
+                    gate.allow_all = allow_all.active(s)
                 else:
                     self.brain.d.gate = self._make_gate()
             except Exception:
                 log.exception("gate rebuild failed")
+        self._apply_allow_all()
         self._quiet()
         old_tts = self.tts
         fresh = self._try(N_("Spoken replies"), self._make_tts)

@@ -17,6 +17,7 @@ from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QFontMetricsF
 from PySide6.QtWidgets import QHBoxLayout, QPlainTextEdit, QVBoxLayout, QWidget
 
+from ..core import allow_all
 from ..core.config import Settings, data_dir, log_path
 from ..core.types import ProviderInfo
 from . import autostart, i18n, theme
@@ -1163,6 +1164,19 @@ class SettingsWindow(W.Window):
         )
         confirm.insertWidget(1, self.confirm_warning)
 
+        # Allow everything (expert): only the warning dialog turns it on; here and the tray turn it off.
+        expert = self._card(page, tr("For experts"))  # tr: a group of settings on the Safety page for experienced users
+        self.allow_all = W.Toggle(name=tr(allow_all.NAME))
+        self.allow_all_row = W.setting_row(
+            tr(allow_all.NAME),
+            tr("Vayke stops asking before risky actions, and uses your mouse without asking. Money, passwords, "
+               "personal data and security still ask. A warning explains it first."), self.allow_all)
+        self.allow_all_notice = W.InlineNotice("warn", tr("Allow everything is on: Vayke acts without asking first."),
+                                               "", closable=False)
+        self._rows(expert, self.allow_all_row)
+        expert.insertWidget(1, self.allow_all_notice)
+        self._allow_all_dialog: list = []
+
         skills = self._card(page, tr("Background skills"))  # tr: a group of settings: jobs Vayke does directly, without clicking through windows
         self.skills_enabled = W.Toggle(name=tr(SKILLS_NAME))
         self.command_policy = W.Combo()
@@ -1193,6 +1207,7 @@ class SettingsWindow(W.Window):
         self.drive_allowed.toggled.connect(self._on_drive_allowed)
         self.drive_fallback.currentIndexChanged.connect(lambda _i: self._on_fallback(self.drive_fallback.data()))
         self.confirmations.toggled.connect(self._on_confirmations)
+        self.allow_all.toggled.connect(self._on_allow_all)
         self.confirm_timeout.valueChanged.connect(lambda v: self._set("confirm_timeout_s", int(v)))
         self.skills_enabled.toggled.connect(self._on_skills_enabled)
         self.command_policy.currentIndexChanged.connect(lambda _i: self._on_command_policy(self.command_policy.data()))
@@ -1248,6 +1263,15 @@ class SettingsWindow(W.Window):
         self.confirmations.set_checked(s.confirmations)
         self.confirm_warning.setVisible(not s.confirmations)
         self.confirm_timeout.set_value(s.confirm_timeout_s)
+        on = allow_all.active(s)
+        self.allow_all.set_checked(on)
+        self.allow_all_notice.setVisible(on)
+        if on:
+            self.allow_all_notice.set_text(
+                tr("Allow everything is on: Vayke acts without asking first."),
+                tr("Always, also after Vayke restarts. Turn it off here or from the tray menu.")
+                if s.allow_all == allow_all.ALWAYS
+                else tr("Until Vayke closes. Turn it off here or from the tray menu."))
         self.skills_enabled.set_checked(s.skills_enabled)
         policy = s.command_policy if s.command_policy in COMMAND_POLICY_HELP else "ask"
         self.command_policy.blockSignals(True)
@@ -1349,6 +1373,18 @@ class SettingsWindow(W.Window):
     def _on_confirmations(self, on: bool) -> None:
         self.confirm_warning.setVisible(not on)
         self._set("confirmations", bool(on))
+
+    def _on_allow_all(self, on: bool) -> None:
+        """On: the warning opens, and only its "Yes, allow everything" turns it on. Off: off at once."""
+        if self._loading:
+            return
+        from .allow_all_dialog import offer, turn_off
+
+        if on and not allow_all.active(self.ctx.settings):
+            self.allow_all.set_checked(False)  # stays off until the warning is confirmed
+            offer(self.ctx, self._allow_all_dialog)
+        elif not on:
+            turn_off(self.ctx)
 
     def _on_skills_enabled(self, on: bool) -> None:
         self.command_policy.setEnabled(bool(on))
