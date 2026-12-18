@@ -5,7 +5,8 @@ Live request. The History window shows the same list for a run, without the Undo
 can be undone, from the panel or by saying "Undo that").
 
 Rows: what changed (a check mark when a read-back or a check confirmed it, else "not confirmed"; "can't be
-undone" where nothing can put it back), what was not done and why, and where the result is. In Practice it
+undone" where nothing can put it back; "done without asking (Allow everything)" where Allow everything skipped
+its question), what was not done and why, and where the result is. In Practice it
 says what Vayke would have done, and lists nothing as changed. Texts written by the brain in English are shown
 in the interface language where a catalogue entry exists (the skills' own sentences usually have none).
 """
@@ -16,6 +17,7 @@ from typing import Any
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
+from ..core import allow_all
 from . import widgets as W
 from .i18n import tr
 
@@ -143,6 +145,8 @@ class ReceiptView(QWidget):
                 notes = [] if checked else [tr("Not confirmed")]  # tr: a change in a receipt that nothing read back
                 if not item.get("undo") and not undoing:
                     notes.append(tr("Can't be undone"))  # tr: a change in a receipt that Vayke cannot reverse
+                if item.get("unasked"):
+                    notes.append(tr(allow_all.UNASKED))  # done without its usual question (Allow everything)
                 row = _Row("ok" if checked else "info", "ok" if checked else "warn", self._shown(item),
                            "  ·  ".join(notes), "muted")
                 row.setToolTip(tr("Checked") if checked else tr("Not confirmed"))  # tr: a change in a receipt was read back

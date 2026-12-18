@@ -15,6 +15,12 @@ Vayke typed recently; it never calls a model.
 With ``confirmations=False``, and in Dry-run mode (nothing is posted), a
 ``confirm`` becomes ``allow``; the verdict keeps its ``risk`` and ``reason``
 so the UI can still say what would have been asked. ``deny`` always stays.
+
+With ``allow_all`` (Allow everything, ``core.allow_all``) a ``confirm`` becomes an ``allow`` marked
+``waived``, unless the step is in a protected area (money, credentials, personal data leaving the PC,
+security, or unclear): then it asks, whatever ``confirmations`` says, and it also asks before acting in a
+protected window or on a protected control that would otherwise go through without a question. The user's
+own limits (``access``) and every ``deny`` stay as they are.
 """
 from __future__ import annotations
 
@@ -202,6 +208,10 @@ _GLUED_SWITCH = re.compile(
 _CHAINED_SWITCH = re.compile(r"(?<![^\s])(/[a-z?]{1,2}(?::[^\s/]*)?)(?=/[a-z?])")  # "/s/q" -> "/s /q"
 
 _ALLOW = Verdict("allow")
+# Deletes that skip the Recycle Bin: Allow everything still asks before these.
+_DELETES_FOLDER = N_("This command deletes a folder and everything in it.")
+_SHIFT_DELETE = N_("Shift+Delete deletes for good, without the Recycle Bin.")
+_PERMANENT_DELETES = frozenset({_DELETES_FOLDER, _SHIFT_DELETE})
 
 
 # --------------------------------------------------------------------------- text helpers
@@ -327,7 +337,7 @@ def _text_verdict(text: str, action: str) -> Verdict | None:
     if kind:
         return Verdict("deny", fmt(_REFUSALS[action], reason=marked(_DENY_REASONS[kind])), "system")
     if deletes == "confirm":
-        return Verdict("confirm", N_("This command deletes a folder and everything in it."), "delete")
+        return Verdict("confirm", _DELETES_FOLDER, "delete")
     return None
 
 
@@ -597,9 +607,10 @@ class SafetyGate:
     window and the per-app permissions of Settings > Apps. Its refusals always stand, and its "Ask
     first" always asks (it is the user's own rule, so "Ask before risky actions" off does not skip it)."""
 
-    def __init__(self, confirmations: bool = True, access: object | None = None):
+    def __init__(self, confirmations: bool = True, access: object | None = None, allow_all: bool = False):
         self.confirmations = confirmations
         self.access = access
+        self.allow_all = allow_all  # Allow everything is on (core.allow_all): skip all but protected questions
 
     def check(
         self,
@@ -638,13 +649,96 @@ class SafetyGate:
         limit = self._limits(cmd, mode, window, point, target)
         if limit is not None and limit.decision == "deny":
             return limit
-        if verdict.decision == "confirm" and (mode == "dry-run" or not self.confirmations):
+        if self.allow_all and mode in ("background", "drive") and cmd.acts and cmd.verb != "do":
+            verdict = self._allow_all(cmd, verdict, seen, target)
+        elif verdict.decision == "confirm" and (mode == "dry-run" or not self.confirmations):
             verdict = Verdict("allow", verdict.reason, verdict.risk)
         if limit is not None and limit.decision == "confirm" and mode != "dry-run":
             if verdict.decision == "confirm":
                 return Verdict("confirm", join(limit.reason, verdict.reason), verdict.risk or limit.risk)
             return limit
         return verdict
+
+    # ------------------------------------------------------------------ Allow everything
+
+    def _allow_all(self, cmd: Command, verdict: Verdict, seen: _Seen, target: WindowInfo | None) -> Verdict:
+        """Allow everything: an ordinary question is skipped (``waived``); a protected one still asks, and so
+        does acting in a protected place that would otherwise not have asked at all."""
+        if verdict.decision == "confirm":
+            category = self._protected(cmd, verdict, seen, target)
+            if category:
+                return Verdict("confirm", _allow_all.note(category, verdict.reason), verdict.risk or _RISK_OF[category])
+            return Verdict("allow", verdict.reason, verdict.risk, waived=True)
+        category = self._protected_area(cmd, seen, target)
+        if category:
+            return Verdict("confirm", _allow_all.note(category), _RISK_OF[category])
+        return verdict
+
+    def _protected(self, cmd: Command, verdict: Verdict, seen: _Seen, target: WindowInfo | None) -> str:
+        """The protected area of a step the gate would ask about, or "" when Allow everything skips it."""
+        risk = verdict.risk
+        if risk == "pay":
+            return _allow_all.MONEY
+        if risk == "credentials":
+            return _allow_all.CREDENTIALS
+        area = self._protected_area(cmd, seen, target)
+        if area:
+            return area
+        if risk == "delete":
+            # Shift+Delete and delete commands skip the Recycle Bin; the file managers' Delete key does not.
+            return _allow_all.SECURITY if str(verdict.reason) in _PERMANENT_DELETES else ""
+        if risk == "send":
+            # An ordinary message goes; one with card numbers, keys or identity papers in it still asks.
+            return _allow_all.text_category(seen.recent_text + "\n" + (cmd.text or ""))
+        if risk == "system":
+            if cmd.verb == "open" and opens_remote(cmd.text):
+                return _allow_all.CREDENTIALS  # opening a share sends your Windows sign-in to that computer
+            return ""
+        return _allow_all.UNCLEAR
+
+    def _protected_area(self, cmd: Command, seen: _Seen, target: WindowInfo | None) -> str:
+        """The protected area an acting command lands in: the window (a password manager, a banking app, a
+        payment or sign-in page, Windows Security...), the control (a password field, "Pay now", "Upload",
+        "Firewall"), what it types (a card number, a key, identity papers) or what it opens."""
+        verb = cmd.verb
+        if verb == "open":
+            found = _allow_all.open_category(cmd.text)
+            if not found and seen.resolved:
+                kind, value, display = (tuple(str(p or "") for p in seen.resolved) + ("", "", ""))[:3]
+                found = (_allow_all.open_category(value) or _allow_all.open_category(display)
+                         or _allow_all.open_category(seen.link))
+            return found
+        if verb not in _AREA_VERBS:
+            return ""
+        for window in (seen.window, target):
+            found = _allow_all.window_category(window)
+            if found:
+                return found
+        pointer = verb not in ("hold", "release") or cmd.keys == (MOUSE,)
+        element = seen.element
+        if element is not None and pointer:
+            if element.secure:
+                return _allow_all.CREDENTIALS
+            folded = _fold(element.name or "")
+            if element.role in _CONTROL_ROLES or element.role in _FIELD_ROLES or \
+                    len(folded.split()) <= _SHORT_LABEL_WORDS:
+                found = _allow_all.caption_category(element.name or "")
+                if found:
+                    return found
+        if verb in ("click", "double") and cmd.text:
+            found = _allow_all.caption_category(cmd.text)
+            if found:
+                return found
+        if verb == "type":
+            found = _allow_all.text_category(cmd.text)
+            if found == _allow_all.SENSITIVE:
+                # Identity papers or health details typed into Word stay on the PC; into a page, a mail or a
+                # chat they can leave it.
+                window = seen.window
+                leaves = _app(window) in BROWSERS or _is_mail(window) or _is_chat(window)
+                return found if leaves else ""
+            return found
+        return ""
 
     def _limits(self, cmd: Command, mode: str, window: WindowInfo | None, point: tuple[int, int] | None,
                 target: WindowInfo | None) -> Verdict | None:
@@ -793,7 +887,7 @@ class SafetyGate:
             if refused is not None and refused.decision == "deny":
                 return refused  # Enter would run the dangerous line typed so far
         if {"shift", "delete"} <= keys and not keys & {"ctrl", "alt"}:
-            return Verdict("confirm", N_("Shift+Delete deletes for good, without the Recycle Bin."), "delete")
+            return Verdict("confirm", _SHIFT_DELETE, "delete")
         if app in FILE_MANAGERS and ("delete" in keys or {"ctrl", "d"} <= keys):
             return Verdict("confirm", N_("This deletes the selected files or folders."), "delete")
         if "enter" in keys and "shift" not in keys and recent_text.strip():
@@ -814,3 +908,12 @@ class SafetyGate:
 
 _ENTER_STARTS_TOOL = Verdict(
     "confirm", N_("Pressing Enter would start a command shell or a system tool, so Vayke asks first."), "system")
+
+# Allow everything: the verbs that act in a place (a scroll or a pointer move changes nothing), the roles of
+# text fields (their names are read like a button's caption), and the risk a protected question carries.
+_AREA_VERBS = frozenset({"click", "double", "drag", "focus", "type", "press", "hold", "release"})
+_FIELD_ROLES = frozenset({"field", "edit"})
+_RISK_OF = {"money": "pay", "credentials": "credentials", "sensitive": "send", "security": "system",
+            "unclear": "system"}
+
+from . import allow_all as _allow_all  # noqa: E402  (at the end: allow_all reads this module lazily)

@@ -107,6 +107,8 @@ from .overlay_paint import (
     orb_glass_box,
     orb_outer_radius,
     private_badge_box,
+    allow_all_badge_box,
+    paint_allow_all_badge,
     paint_camera_badge,
     paint_ink,
     paint_private_badge,
@@ -218,6 +220,7 @@ class Overlay(QObject):
         self._headless = monitors is not None
         self._animations_override = animations
         self.orb = OrbModel()
+        self.orb.allow_all = getattr(getattr(ctx, "settings", None), "allow_all", "off") in ("session", "always")
         self.captions = CaptionModel()
         self.say = BubbleModel()
         self.ink = InkModel()
@@ -238,6 +241,7 @@ class Overlay(QObject):
         self._mute_place: tuple[int, Box] | None = None  # (display key, local DIPs) while it shows or fades
         self._camera_place: tuple[int, Box] | None = None  # the camera badge (display key, local DIPs) while on
         self._private_place: tuple[int, Box] | None = None  # the private badge (display key, local DIPs) while on
+        self._allow_all_place: tuple[int, Box] | None = None  # the Allow everything badge, while it is on
         self._mute_fade = Tween(0.0)
         self._mute_hover = Tween(0.0)
         self._mute_press = False
@@ -427,6 +431,7 @@ class Overlay(QObject):
             (b.liveMuted, self._on_muted),
             (b.liveCamera, self._on_camera),
             (b.privateChanged, self._on_private),
+            (b.allowAllChanged, self._on_allow_all),
             (b.voiceLevel, self._on_voice),
             (b.caption, self._on_caption),
             (b.pointerTarget, self._on_target),
@@ -871,6 +876,15 @@ class Overlay(QObject):
         if self.orb.set_private(bool(on)):
             self._wake()
 
+    def _on_allow_all(self, value: str) -> None:
+        """Allow everything is on (for this session or always) or off: a lightning bolt rides on the orb."""
+        if self.orb.set_allow_all(value in ("session", "always")):
+            self._wake()
+
+    def allow_all_shown(self) -> bool:
+        """The Allow everything badge is by the orb."""
+        return self._allow_all_place is not None
+
     def private_shown(self) -> bool:
         """The private badge is by the orb."""
         return self._private_place is not None
@@ -1177,6 +1191,13 @@ class Overlay(QObject):
             box = clamp_box(private_badge_box(f, m, rtl=i18n.is_rtl()), inset(m.work_bounds(), 2.0))
             self._private_place = (m.key, snap_box(box, m.dpr))
             avoid(*self._private_place)
+        # The Allow everything badge rides on the lower rim for as long as Vayke acts without asking.
+        self._allow_all_place = None
+        if o.allow_all and f is not None and self._orb_mon is not None:
+            m = self._orb_mon
+            box = clamp_box(allow_all_badge_box(f, m, rtl=i18n.is_rtl()), inset(m.work_bounds(), 2.0))
+            self._allow_all_place = (m.key, snap_box(box, m.dpr))
+            avoid(*self._allow_all_place)
         if self._pill_place is not None and self._pill is not None and self._pill.active:
             avoid(self._pill_place[0].key, self._pill_place[1])
 
@@ -1198,6 +1219,8 @@ class Overlay(QObject):
                 near = [*near, grow(self._camera_place[1], 4.0)]
             if self._private_place is not None and self._private_place[0] == m.key:
                 near = [*near, grow(self._private_place[1], 4.0)]
+            if self._allow_all_place is not None and self._allow_all_place[0] == m.key:
+                near = [*near, grow(self._allow_all_place[1], 4.0)]
             box, _ = place_box(anchor, label_size(block), m.work_bounds(), gap=orb_outer_radius(f) + LABEL_GAP, order=order,
                                avoid=near)
             box = snap_box(box, m.dpr)
@@ -1389,6 +1412,9 @@ class Overlay(QObject):
         pp = self._private_place
         if pp is not None and pp[0] == mon.key and f is not None:
             items["private"] = (grow(pp[1], 3.0), (pp[1], round(f.opacity, 3)))
+        ap = self._allow_all_place
+        if ap is not None and ap[0] == mon.key and f is not None:
+            items["allow_all"] = (grow(ap[1], 3.0), (ap[1], round(f.opacity, 3)))
         for item in self.ink.items:
             box = ink_bounds(item, mon)
             if boxes_overlap(box, area):
@@ -1472,6 +1498,9 @@ class Overlay(QObject):
         pp = self._private_place
         if pp is not None and pp[0] == mon.key and f is not None and wanted(grow(pp[1], 3.0)):
             paint_private_badge(p, pp[1], opacity=f.opacity)
+        ap = self._allow_all_place
+        if ap is not None and ap[0] == mon.key and f is not None and wanted(grow(ap[1], 3.0)):
+            paint_allow_all_badge(p, ap[1], opacity=f.opacity)
         mp = self._mute_place
         if mp is not None and mp[0] == mon.key and wanted(grow(mp[1], MUTE_SHADOW_PAD)):
             paint_mute_button(

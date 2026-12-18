@@ -16,7 +16,11 @@ confirmation, the typed path's pill. The request has the executor's shape:
 ``{"kind": risk kind, "title": describe(args), "detail": reason, "x": None,
 "y": None, "skill": name}``. The setting ``confirmations`` off skips the
 question only for the kinds "files" and "system"; deleting, sending, commands,
-installing, network and privacy always ask.
+installing, network and privacy always ask. Allow everything (``core.allow_all``)
+skips every question except the protected ones (``allow_all.skill_category``:
+money, credentials, personal data or files leaving the PC, security, unclear),
+which ask whatever ``confirmations`` says; a call done without its question is
+marked so in the job's receipt. Settings > Apps "Ask first" always asks.
 
 One INFO line per call: the skill, its risk level, how long, ok or why not.
 Never the arguments or the result.
@@ -24,6 +28,7 @@ Never the arguments or the result.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import hashlib
 import json
 import logging
@@ -48,6 +53,8 @@ CATALOGUE_BUDGET = 6_700  # bytes of skill catalogue in a prompt (room for offic
 MAX_ARGS_TEXT = 20_000  # characters of arguments given as JSON text
 
 Confirm = Callable[[dict], Awaitable[bool]]
+# The calls ``call`` is running skipped their question (Allow everything): its receipt says so.
+_UNASKED: contextvars.ContextVar[list | None] = contextvars.ContextVar("vayke_skill_unasked", default=None)
 
 # The status of a call, for callers (the executor maps it to its error codes) and the model.
 DONE, PRACTICE, INVALID, UNKNOWN, OFF, REFUSED, DENIED, DECLINED, TIMEOUT, FAILED = (
@@ -501,6 +508,8 @@ class SkillRunner:
         level = "-"
         known = isinstance(name, str) and name in self.registry
         out: dict | None = None
+        unasked: list = []
+        token = _UNASKED.set(unasked)
         try:
             out = await self._call(name, args, mode, confirm)
             level = out.get("risk") or "-"
@@ -514,15 +523,16 @@ class SkillRunner:
                 False, "It failed because of a problem inside Vayke.", error=INTERNAL_ERROR))
             return out
         finally:
+            _UNASKED.reset(token)
             undo = self._undo_for.pop(id(out), None) if out is not None else None
-            self._note(name, args, out, undo)
+            self._note(name, args, out, undo, unasked=bool(unasked))
             took = time.perf_counter() - started
             status = (out or {}).get("status", FAILED)
             ok = status in (DONE, PRACTICE)
             log.info("skill %s: risk %s, %.2f s, %s", (out or {}).get("skill", name) if known else "unknown", level, took,
                      "ok" if ok and status == DONE else "ok (practice)" if ok else f"failed ({status})")
 
-    def _note(self, name: Any, args: Any, out: dict | None, undo: list[dict] | None) -> None:
+    def _note(self, name: Any, args: Any, out: dict | None, undo: list[dict] | None, *, unasked: bool = False) -> None:
         """Put a finished call in the receipt of the job it belongs to (``vayke.brain.receipt``)."""
         from ..brain.receipt import CURRENT
 
@@ -534,7 +544,8 @@ class SkillRunner:
             parsed, _error = parse_args_text(args)
             known = self._skill(skill)
             ledger.skill(skill, self.describe(skill, parsed or {}), out, undo,
-                         read_only=bool(getattr(known, "read_only", False)) or skill.startswith("undo."))
+                         read_only=bool(getattr(known, "read_only", False)) or skill.startswith("undo."),
+                         unasked=unasked)
         except Exception:  # noqa: BLE001 - the receipt must never break a call
             log.debug("noting a skill call for the receipt failed", exc_info=True)
 
@@ -660,6 +671,7 @@ class SkillRunner:
         risk = self._risk(skill, args, ctx)
         # The user's own limits (one shared window, Settings > Apps) come before the skill's risk.
         limit = self._limits(name, args, mode)
+        limit_asks = limit.decision == "confirm" and risk.level != "deny"
         if limit.decision == "deny":
             reason = limit.reason or N_("Vayke does not do that.")
             return self._refuse(name, "deny", DENIED, f"Refused, not done: {reason}", reason)
@@ -678,10 +690,20 @@ class SkillRunner:
         if risk.level == "deny":
             reason = risk.reason or N_("Vayke does not do that.")
             return self._refuse(name, "deny", DENIED, f"Refused, not done: {reason}", reason)
-        if risk.level == "confirm" and self._must_ask(risk):
-            answer = await self._ask(skill, name, what, risk, confirm)
-            if answer is not True:
-                return answer
+        if risk.level == "confirm":
+            ask, category = self._question(skill, name, args, risk, limit_asks)
+            if ask:
+                if category:  # Allow everything is on, and this one is protected: say why it still asks
+                    from ..core.allow_all import note
+
+                    risk = Risk("confirm", note(category, risk.reason), risk.kind)
+                answer = await self._ask(skill, name, what, risk, confirm)
+                if answer is not True:
+                    return answer
+            elif self._allow_all():
+                held = _UNASKED.get()
+                if held is not None:
+                    held.append(name)
         # Preparation and user confirmation can take seconds. Don't carry an
         # earlier operating mode or permission through a switch to rehearsal.
         if not self.enabled:
@@ -822,10 +844,30 @@ class SkillRunner:
             log.warning("skill %s: the app permission check failed: %s", name, type(exc).__name__)
             return Verdict("deny", N_("Vayke could not check your app permissions, so it did not do this."))
 
+    def _allow_all(self) -> bool:
+        from ..core.allow_all import active
+
+        return active(self.settings)
+
     def _must_ask(self, risk: Risk) -> bool:
         if self._confirmations():
             return True
         return risk.kind not in SKIPPABLE_KINDS  # "Ask before risky actions" off skips only files and system
+
+    def _question(self, skill: Skill, name: str, args: dict, risk: Risk, limit_asks: bool) -> tuple[bool, str]:
+        """(ask the user?, the protected area that makes Allow everything ask, or "")."""
+        if limit_asks:
+            return True, ""  # Settings > Apps "Ask first" is the user's own rule: it always asks
+        if self._allow_all():
+            from ..core.allow_all import skill_category
+
+            try:
+                category = skill_category(name, args, risk.kind, facts=getattr(skill, "facts", None))
+            except Exception as exc:  # a check that fails asks
+                log.warning("skill %s: the Allow everything check failed: %s", name, type(exc).__name__)
+                category = "unclear"
+            return bool(category), category
+        return self._must_ask(risk), ""
 
     async def _ask(self, skill: Skill, name: str, what: str, risk: Risk, confirm: Confirm | None) -> bool | dict:
         """True on a yes; otherwise the refusal to return."""

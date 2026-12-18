@@ -964,6 +964,14 @@ def _g_shield() -> tuple[QPainterPath, QPainterPath]:
     return s, QPainterPath()
 
 
+def _g_bolt() -> tuple[QPainterPath, QPainterPath]:
+    f = QPainterPath()
+    f.addPolygon(QPolygonF([QPointF(11.6, 2.4), QPointF(4.6, 11.2), QPointF(9.2, 11.2), QPointF(8.4, 17.6),
+                            QPointF(15.4, 8.8), QPointF(10.8, 8.8)]))
+    f.closeSubpath()
+    return QPainterPath(), f
+
+
 def _g_cursor() -> tuple[QPainterPath, QPainterPath]:
     f = QPainterPath()
     f.addPolygon(QPolygonF([QPointF(5.2, 2.8), QPointF(5.2, 16.2), QPointF(8.7, 12.9), QPointF(11.0, 17.6),
@@ -1005,7 +1013,7 @@ _GLYPH_BUILDERS: dict[str, Callable[[], tuple[QPainterPath, QPainterPath]]] = {
     "chevron-left": _mirrored(_g_chevron_right),
     "history": _g_history, "settings": _g_settings, "pin": _g_pin, "eye": _g_eye, "eye-off": _g_eye_off,
     "refresh": _g_refresh, "info": _g_info, "warn": _g_warn, "error": _g_error, "ok": _g_ok,
-    "search": _g_search, "trash": _g_trash, "shield": _g_shield, "cursor": _g_cursor, "dot": _g_dot,
+    "search": _g_search, "trash": _g_trash, "shield": _g_shield, "bolt": _g_bolt, "cursor": _g_cursor, "dot": _g_dot,
     "arrow-right": _g_arrow_right, "arrow-left": _mirrored(_g_arrow_right),
 }
 _glyph_cache: dict[str, tuple[QPainterPath, QPainterPath]] = {}

@@ -86,6 +86,9 @@ CAMERA_RED = QColor(206, 38, 46)  # a recording red: on light and dark glass ali
 PRIVATE_BADGE_D = 20.0
 PRIVATE_INK = QColor(11, 15, 26)  # near-black on the brand orange (5.8:1), never white (3.3:1)
 
+# ----- the Allow everything badge on the orb's rim while Vayke acts without asking (DIPs)
+ALLOW_ALL_BADGE_D = 20.0
+
 
 def label_font() -> QFont:
     return theme.font(9.5, 500)
@@ -943,6 +946,47 @@ def paint_private_badge(p: QPainter, box: Box, *, opacity: float = 1.0) -> None:
     p.restore()
 
 
+def allow_all_badge_box(f: OrbFrame, mon: Monitor, *, rtl: bool = False) -> Box:
+    """Where the Allow everything badge sits: on the orb's lower rim, on the trailing side (the camera and
+    private badges take the upper rim), in local DIPs. It follows the orb wherever it goes."""
+    cx, cy = mon.to_local(f.x, f.y)
+    r = max(6.0, f.radius) * 0.74
+    side = -1.0 if rtl else 1.0
+    d = ALLOW_ALL_BADGE_D
+    return (cx + side * r - d / 2.0, cy + r - d / 2.0, d, d)
+
+
+def bolt_path(c: QPointF, s: float) -> QPainterPath:
+    """A lightning bolt centred on ``c``, ``s`` DIPs per unit (about 12 units tall)."""
+    bolt = QPainterPath(QPointF(c.x() + 1.4 * s, c.y() - 6.2 * s))
+    bolt.lineTo(QPointF(c.x() - 3.9 * s, c.y() + 0.9 * s))
+    bolt.lineTo(QPointF(c.x() - 0.4 * s, c.y() + 0.9 * s))
+    bolt.lineTo(QPointF(c.x() - 1.4 * s, c.y() + 6.2 * s))
+    bolt.lineTo(QPointF(c.x() + 3.9 * s, c.y() - 0.9 * s))
+    bolt.lineTo(QPointF(c.x() + 0.4 * s, c.y() - 0.9 * s))
+    bolt.closeSubpath()
+    return bolt
+
+
+def paint_allow_all_badge(p: QPainter, box: Box, *, opacity: float = 1.0) -> None:
+    """A small orange disc with a dark lightning bolt: Allow everything is on (Vayke acts without asking)."""
+    if opacity <= 0.004:
+        return
+    x, y, w, h = box
+    rect = QRectF(x, y, w, h)
+    s = w / ALLOW_ALL_BADGE_D
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.setOpacity(p.opacity() * opacity)
+    p.setPen(QPen(QColor(255, 255, 255, 235), 1.5))
+    p.setBrush(theme.color(theme.BRAND))
+    p.drawEllipse(rect.adjusted(0.75, 0.75, -0.75, -0.75))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(PRIVATE_INK)
+    p.drawPath(bolt_path(rect.center(), s))
+    p.restore()
+
+
 # --------------------------------------------------------------------------- ink
 
 
@@ -1025,4 +1069,5 @@ __all__ = [
     "TextBlock", "layout_text", "layout_tail", "paint_orb", "paint_orb_still", "orb_bounds", "orb_glass_box", "orb_path", "orb_outer_radius",
     "paint_text_glass", "paint_say", "paint_ink", "ink_bounds", "paint_mic", "paint_mute_button",
     "camera_badge_box", "paint_camera_badge", "private_badge_box", "paint_private_badge",
+    "allow_all_badge_box", "paint_allow_all_badge", "bolt_path",
 ]
