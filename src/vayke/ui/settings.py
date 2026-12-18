@@ -1647,6 +1647,7 @@ class SettingsWindow(W.Window):
         )
         card = self._card(page, tr("On your PC"))
         self.companion = W.Toggle(name=tr("Show the companion"))
+        self.screenshots = W.Toggle(name=tr("Let screenshots show Vayke"))  # tr: Vayke's windows appear in the user's screenshots
         self.autostart = W.Toggle(name=tr("Start with Windows"))
         self.autostart_row = W.setting_row(tr("Start with Windows"), tr("Vayke waits quietly in the tray after you "
                                                                         "sign in."), self.autostart)
@@ -1654,6 +1655,10 @@ class SettingsWindow(W.Window):
             card,
             W.setting_row(tr("Show the companion"), tr("The orb on screen that shows where Vayke is looking "
                                                        "and what it is doing."), self.companion),
+            W.setting_row(tr("Let screenshots show Vayke"),
+                          tr("Vayke's windows and the orb show in your screenshots, recordings and screen sharing. "
+                             "Vayke never sees itself either way. Turn it off to keep Vayke out of every capture; "
+                             "the glass then shows what is behind it more exactly."), self.screenshots),
             self.autostart_row,
         )
         helpcard = self._card(page, tr("Help"))  # tr: a group of settings about getting help
@@ -1677,6 +1682,7 @@ class SettingsWindow(W.Window):
         self.glass.toggled.connect(lambda on: self._set("glass", bool(on)))
         self.motion.changed.connect(self._on_motion)
         self.companion.toggled.connect(lambda on: self._set("companion_enabled", bool(on)))
+        self.screenshots.toggled.connect(self._on_screenshots)
         self.autostart.toggled.connect(self._on_autostart)
 
     def _load_general(self) -> None:
@@ -1693,6 +1699,7 @@ class SettingsWindow(W.Window):
         self.motion.set_value(motion_value)
         self.motion_row.description_label.setText(tr(MOTION_HELP[motion_value]))
         self.companion.set_checked(s.companion_enabled)
+        self.screenshots.set_checked(bool(getattr(s, "screenshots_show_vayke", True)))
         self.tips.set_checked(bool(getattr(s, "tips", True)))
         # The registry is the truth: a reinstall or a cleanup tool may have changed it.
         self.autostart.set_checked(autostart.is_enabled())
@@ -1720,6 +1727,14 @@ class SettingsWindow(W.Window):
         from . import motion
 
         motion.set_preference(value)
+
+    def _on_screenshots(self, on: bool) -> None:
+        if self._loading:
+            return
+        from ..win import capture
+
+        capture.set_own_windows_shown(bool(on))  # every window now; the glass follows on the save
+        self._set("screenshots_show_vayke", bool(on))
 
     def _on_autostart(self, on: bool) -> None:
         if self._loading:

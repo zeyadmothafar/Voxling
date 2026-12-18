@@ -2,8 +2,8 @@
 
 Reading the clipboard asks first (it may hold a password). Screenshots are
 PNG files in Pictures\\Screenshots (or a given path) and/or an image on the
-clipboard; Vayke's own windows are hidden from capture already, so they are
-never in the picture. Nothing logged here contains clipboard text.
+clipboard; Vayke's own windows are left out of every grab Vayke makes
+(``vayke.win.capture.own_windows_hidden``), so they are never in the picture. Nothing logged here contains clipboard text.
 """
 from __future__ import annotations
 
@@ -135,7 +135,7 @@ class WindowsClipboard:
 
 
 class WindowsGrabber:
-    """Screen pixels through ``vayke.win.capture.ScreenCapture`` (Vayke's windows are excluded from capture)."""
+    """Screen pixels through ``vayke.win.capture.ScreenCapture`` (Vayke's windows are left out of its grabs)."""
 
     def __init__(self) -> None:
         from vayke.win.capture import ScreenCapture

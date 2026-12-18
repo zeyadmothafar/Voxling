@@ -136,7 +136,7 @@ class FakeGrabber:
 def fake_capture(monkeypatch):
     FakeGrabber.made = []
     monkeypatch.setattr(win32, "ScreenGrabber", FakeGrabber)
-    monkeypatch.setattr(glass, "hidden_from_capture", lambda w: True)
+    monkeypatch.setattr(glass, "capture_mode", lambda w: "live")
     return FakeGrabber
 
 
@@ -242,15 +242,20 @@ class FakeAffinity:
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows display affinity")
 def test_capture_exclusion_falls_back_to_monitor(app, keep, monkeypatch):
-    """H27: where WDA_EXCLUDEFROMCAPTURE is refused, the window is still kept out as a black box (WDA_MONITOR)."""
+    """H27: with "Let screenshots show Vayke" off, where WDA_EXCLUDEFROMCAPTURE is refused, the window
+    is still kept out as a black box (WDA_MONITOR)."""
     from PySide6.QtGui import QGuiApplication
+
+    from vayke.win import capture
 
     w = _surface(keep)
     monkeypatch.setattr(QGuiApplication, "platformName", staticmethod(lambda: "windows"))
+    monkeypatch.setattr(capture, "_own_shown", False)
     old = FakeAffinity(0, {glass.WDA_MONITOR})
     monkeypatch.setattr(glass, "_affinity_api", lambda: old)
-    assert glass.hidden_from_capture(w) is False, "black in captures: live glass would be black, so frosted"
+    assert glass.hidden_from_capture(w) is False, "black in captures: live glass would be black"
     assert old.calls == [glass.WDA_EXCLUDEFROMCAPTURE, glass.WDA_MONITOR]
+    assert glass.capture_mode(w) == "ambient", "so the glass is made from the screen around the window"
     new = FakeAffinity(0, {glass.WDA_EXCLUDEFROMCAPTURE, glass.WDA_MONITOR})
     monkeypatch.setattr(glass, "_affinity_api", lambda: new)
     assert glass.hidden_from_capture(w) is True and new.calls == [glass.WDA_EXCLUDEFROMCAPTURE]
@@ -288,16 +293,26 @@ def test_overlay_excludes_every_window_even_after_a_failure(monkeypatch):
     from vayke.ui.overlay import Overlay
 
     asked: list = []
-    monkeypatch.setattr(glass, "hidden_from_capture", lambda w: asked.append(w) or w != "a")
+    modes = {"a": "frosted", "b": "live", "c": "live"}
+    monkeypatch.setattr(glass, "capture_mode", lambda w: asked.append(w) or modes[w])
     enabled: list = []
+    ambient: list = []
     fake = SimpleNamespace(
         _ctx=SimpleNamespace(settings=SimpleNamespace(glass=True)), _capture_source=None, _headless=False,
         _native=lambda: True, _windows={"1": "a", "2": "b", "3": "c"},
-        capture=SimpleNamespace(set_enabled=enabled.append), _windows_hidden=True,
+        capture=SimpleNamespace(set_enabled=enabled.append, set_ambient=ambient.append), _windows_hidden=True,
     )
     Overlay._update_capture(fake)
     assert asked == ["a", "b", "c"]
     assert fake._windows_hidden is False and enabled == [False]
+    # In screenshots (the default): glass from around each element, not frosted.
+    modes.update(a="ambient", b="ambient", c="ambient")
+    Overlay._update_capture(fake)
+    assert enabled[-1] is True and ambient[-1] is True
+    # Hidden from capture (the setting is off): live glass under the orb.
+    modes.update(a="live", b="live", c="live")
+    Overlay._update_capture(fake)
+    assert fake._windows_hidden is True and enabled[-1] is True and ambient[-1] is False
 
 
 def test_destroyed_windows_are_unregistered(app):
