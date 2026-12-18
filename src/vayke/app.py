@@ -258,6 +258,18 @@ def main(argv: list[str] | None = None) -> int:
 
     bridge = Bridge()
     controller = Controller(settings, secrets, bridge)
+    # Apps connected through their own MCP servers (Settings > Connections): their tools become
+    # skills. The manager runs on a thread of its own and starts only when something is switched on.
+    connections = None
+    try:
+        from .connections.manager import ConnectionManager, install as install_connections
+
+        connections = ConnectionManager(secrets, translate=i18n.tr)
+        install_connections(connections)
+        if any(connections.config.enabled.values()):
+            connections.start()
+    except Exception:
+        log.exception("connections could not be started")
     try:
         from .ui import motion
 
@@ -298,6 +310,11 @@ def main(argv: list[str] | None = None) -> int:
             except Exception:
                 log.exception("overlay stop failed")
         controller.shutdown()
+        if connections is not None:
+            try:
+                connections.shutdown()  # stops any server programs it started
+            except Exception:
+                log.exception("connections shutdown failed")
 
     # From here on Vayke has background threads, input hooks and audio open.
     # If starting fails part-way, close them before the error ends the process:

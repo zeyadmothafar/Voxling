@@ -34,6 +34,7 @@ PAGES: tuple[tuple[str, str], ...] = (
     ("voice", N_("Voice")),  # tr: settings page name in the side rail
     ("shortcuts", N_("Shortcuts")),  # tr: settings page name in the side rail: keyboard shortcuts
     ("safety", N_("Safety")),  # tr: settings page name in the side rail
+    ("connections", N_("Connections")),  # tr: settings page name in the side rail: apps such as Notion that Vayke works in
     ("privacy", N_("Privacy")),  # tr: settings page name in the side rail
     ("general", N_("General")),  # tr: settings page name in the side rail
     ("advanced", N_("Advanced")),  # tr: settings page name in the side rail
@@ -334,6 +335,7 @@ class SettingsWindow(W.Window):
         builders = {
             "conversation": self._build_conversation, "models": self._build_models, "voice": self._build_voice,
             "shortcuts": self._build_shortcuts, "safety": self._build_safety, "privacy": self._build_privacy,
+            "connections": self._build_connections,
             "general": self._build_general, "advanced": self._build_advanced, "about": self._build_about,
         }
         for key, _title in PAGES:
@@ -437,6 +439,8 @@ class SettingsWindow(W.Window):
             self._refresh_voice_status()
         elif PAGES[row][0] == "privacy":
             self._load_preference_notes()
+        elif PAGES[row][0] == "connections":
+            self.connections.refresh()
 
     # ------------------------------------------------------------------ Conversation
     def _build_conversation(self) -> None:
@@ -1185,6 +1189,14 @@ class SettingsWindow(W.Window):
         self.command_policy.currentIndexChanged.connect(lambda _i: self._on_command_policy(self.command_policy.data()))
         self.pointer_preset.changed.connect(self._on_pointer_preset)
         self.pointer_px.valueChanged.connect(self._on_pointer_px)
+
+    # ------------------------------------------------------------------ Connections
+    def _build_connections(self) -> None:
+        page = self._new_page("connections", tr("Connections"), tr("Let Vayke work directly in apps you use, "
+                                                                   "through each app's own connection."))
+        from .connections_page import ConnectionsPage
+
+        self.connections = ConnectionsPage(self, page)
 
     def _load_safety(self) -> None:
         s = self.ctx.settings
