@@ -278,6 +278,12 @@ class _Controller:
     def live_running(self):
         return False
 
+    def _paid(self, provider_spec=None):
+        return False  # a fake model: costs nothing
+
+    def _spending_blocked(self):
+        return False
+
     def _idle_later(self, delay=4.0):
         pass
 
@@ -578,3 +584,97 @@ def test_live_conversation_offers_the_tool_and_the_rule():
 
     assert "workflow" in T._TOOL_NAMES
     assert "at most once in a conversation" in INSTRUCTION and "never on a schedule" in INSTRUCTION
+
+
+# --------------------------------------------------------------------------- v0.2.0: spending, apps, sharing
+
+
+def _excel_skill(calls):
+    async def save(args, ctx):
+        calls.append(("excel_save", dict(args)))
+        return SkillResult(True, "Saved the workbook.")
+
+    return {"office.excel_save": FunctionSkill(
+        "office.excel_save", "Save a workbook.", {"type": "object", "properties": {}}, save,
+        describe_fn=lambda a: "Save the workbook")}
+
+
+def _gate_with_apps(brain, permissions, layers=()):
+    from vayke.core.safety import SafetyGate
+
+    from .test_access import make_access
+
+    s = brain.d.settings
+    s.app_permissions = dict(permissions)
+    access, _stack = make_access(list(layers), s)
+    brain.d.gate = SafetyGate(confirmations=True, access=access)
+    return access
+
+
+@pytest.mark.parametrize("level", ["block", "ask"])
+def test_settings_apps_permissions_apply_to_workflow_steps(level):
+    calls = []
+    brain, *_r, ev, planner, _ = make([['done "x"']], approve=False, skills=_excel_skill(calls))
+    _gate_with_apps(brain, {"excel": level})
+    wf = wf_of("Save it", "do office.excel_save {}")
+    out = run(WF.WorkflowRun(wf, brain=brain, events=ev, settings=brain.d.settings, mode="background").run())
+    assert out.state == "failed" and calls == []
+    if level == "ask":
+        assert ev.confirms and ev.confirms[0]["kind"] == "app"  # "Ask first" asks; the user said no
+    else:
+        assert ev.confirms == [] and "Settings > Apps" in out.reason
+
+
+def test_one_window_sharing_applies_to_workflow_steps():
+    from vayke.core.access import Layer
+
+    calls = []
+    brain, *_r, ev, planner, _ = make([['done "x"']], skills=_excel_skill(calls))
+    shared = Layer(hwnd=7, pid=7, app="notepad", title="notes - Notepad", rect=(0, 0, 400, 300))
+    access = _gate_with_apps(brain, {}, [shared])
+    access.share(shared)
+    assert access.shared is not None
+    wf = wf_of("Save it", "do office.excel_save {}")
+    out = run(WF.WorkflowRun(wf, brain=brain, events=ev, settings=brain.d.settings, mode="background").run())
+    assert out.state == "failed" and calls == []
+
+
+def test_a_used_up_spending_limit_does_not_start_a_paid_workflow():
+    ctl, c, _brain = _control([['done "x"']])
+    WF.WorkflowStore().add(wf_of("Morning", "Open Outlook"))
+    c._paid = lambda spec=None: True
+    c._spending_blocked = lambda: True
+    assert run(ctl.handle_typed("run morning"))
+    assert c.started == []
+    # skill calls alone cost nothing: they still run
+    WF.WorkflowStore().add(wf_of("Tidy", 'do files.sort_desktop {"by": "type"}'))
+    assert run(ctl.handle_typed("run tidy")) and c.started == [("Tidy", c.settings.mode)]
+
+
+def test_reaching_the_spending_limit_ends_the_workflow_clearly():
+    from vayke.core.spending import Status
+
+    ctl, c, brain = _control([['done "x"']])
+    stopped = []
+    brain.stop = lambda: stopped.append(True)
+
+    class _Watch:
+        def __init__(self):
+            self.items = [Status("warn", "day", 1.0, 0.8), Status("over", "day", 1.0, 1.0)]
+
+        def take(self):
+            return self.items.pop(0) if self.items else None
+
+    hit = []
+    ctl._on_spending(_Watch(), hit)
+    assert hit and stopped == [True] and len(c.bridge.notice.calls) == 2
+
+    # The run that sees it: the step in flight was stopped, and the end says why.
+    brain2, *_r, ev, planner, _ = make([['done "x"']])
+    wf = wf_of("Morning", "Open Outlook", "Open Excel")
+    reasons = iter([False, "your spending limit was reached"])
+    out = run(WF.WorkflowRun(wf, brain=brain2, events=ev, settings=brain2.d.settings, mode="background",
+                             should_stop=lambda: next(reasons, "your spending limit was reached")).run())
+    assert out.state == "interrupted" and out.failed_step == 2
+    assert "spending limit" in out.summary and "step 2 of 2" in out.summary
+    assert ev.tasks[-1]["state"] == "stopped" and "spending limit" in ev.tasks[-1]["summary"]

@@ -137,6 +137,93 @@ def _fail(message: str, data: dict[str, Any] | None = None) -> SkillResult:
     return SkillResult(False, str(message), data or {}, message)
 
 
+# --------------------------------------------------------------------------- read-backs (the completion contract)
+# After a change, a skill looks at the file system again and says what it saw (``SkillResult.verified``
+# and ``seen``): names and counts only, never file contents. A read-back that cannot run leaves the result
+# unverified; it never fails the skill.
+
+
+def _read_back(check: Callable[..., tuple[bool, str]], *args: Any) -> tuple[bool | None, str]:
+    try:
+        return check(*args)
+    except Exception as exc:
+        log.info("read-back %s failed (%s)", getattr(check, "__name__", "?"), type(exc).__name__)
+        return None, ""
+
+
+def _verified(result: SkillResult, check: Callable[..., tuple[bool, str]], *args: Any) -> SkillResult:
+    result.verified, result.seen = _read_back(check, *args)
+    return result
+
+
+def _placed_check(pairs: list[tuple[Path, Path]], moving: bool) -> tuple[bool, str]:
+    """Copy and move: every item is in the target folder (and, for a move, gone from where it was)."""
+    folder = pairs[0][1].parent
+    missing = [dst for src, dst in pairs if not os.path.lexists(dst)
+               or (src.is_file() and not moving and dst.stat().st_size != src.stat().st_size)]
+    if missing:
+        return False, f'"{missing[0].name}" is not (fully) in "{folder}" ({len(missing)} of {len(pairs)} missing)'
+    if moving:
+        left = [src for src, _dst in pairs if os.path.lexists(src)]
+        if left:
+            return False, f'"{left[0].name}" is still in "{left[0].parent}" ({len(left)} of {len(pairs)} left)'
+    if len(pairs) == 1:
+        src, dst = pairs[0]
+        return True, f'"{dst.name}" is now in "{folder}"' + (f', no longer in "{src.parent}"' if moving else "")
+    return True, f'all {len(pairs)} items are now in "{folder}"' + (", none left where they were" if moving else "")
+
+
+def _renamed_check(old: Path, target: Path) -> tuple[bool, str]:
+    if _key(old) == _key(target):  # a change of case only: the folder listing shows the new spelling
+        named = target.name in os.listdir(target.parent)
+    else:
+        named = os.path.lexists(target) and not os.path.lexists(old)
+    if not named:
+        return False, f'"{target.parent}" does not hold "{target.name}" in place of "{old.name}"'
+    return True, f'"{target.name}" is now in "{target.parent}" and "{old.name}" is gone'
+
+
+def _folder_check(path: Path) -> tuple[bool, str]:
+    if path.is_dir():
+        return True, f'the folder "{path}" exists'
+    return False, f'there is no folder "{path}"'
+
+
+def _size_check(path: Path, expected: int, at_least: bool = False) -> tuple[bool, str]:
+    if not path.is_file():
+        return False, f'there is no file "{path}"'
+    size = path.stat().st_size
+    if size < expected if at_least else size != expected:
+        return False, f'"{path.name}" holds {size} bytes, not the {expected} expected'
+    return True, f'"{path.name}" exists in "{path.parent}" with {size} bytes'
+
+
+def _gone_check(paths: list[Path]) -> tuple[bool, str]:
+    still = [p for p in paths if os.path.lexists(p)]
+    if still:
+        return False, f'"{still[0].name}" is still in "{still[0].parent}"'
+    if len(paths) == 1:
+        return True, f'"{paths[0].name}" is no longer in "{paths[0].parent}"'
+    return True, f"none of the {len(paths)} items is still where it was"
+
+
+def _zip_check(target: Path, files: int) -> tuple[bool, str]:
+    if not target.is_file() or not zipfile.is_zipfile(target):
+        return False, f'there is no readable zip file "{target}"'
+    with zipfile.ZipFile(target) as zf:
+        held = sum(1 for i in zf.infolist() if not i.is_dir())
+    if held != files:
+        return False, f'"{target.name}" holds {held} files, not {files}'
+    return True, f'"{target.name}" exists in "{target.parent}" and holds {held} files'
+
+
+def _extracted_check(folder: Path, targets: list[Path]) -> tuple[bool, str]:
+    missing = [t for t in targets if not t.is_file()]
+    if missing:
+        return False, f'{len(missing)} of the {len(targets)} files are not in "{folder}"'
+    return True, f'all {len(targets)} files are now in "{folder}"'
+
+
 def _os_error(exc: OSError, path: Path | None = None) -> str:
     name = str(path) if path is not None else (exc.filename or "the file")
     if isinstance(exc, FileNotFoundError):
@@ -652,7 +739,8 @@ def _skill(name: str, summary: str, params: dict[str, Any], *, risk: Callable | 
         async def do(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             started = time.perf_counter()
             result = await work(fn, args, ctx)
-            log.info("%s: ok=%s in %.2f s", name, result.ok, time.perf_counter() - started)
+            log.info("%s: ok=%s verified=%s in %.2f s", name, result.ok, result.verified,
+                     time.perf_counter() - started)
             return result
 
         register(FunctionSkill(name, summary, params, do, describe, _guarded(risk) if risk else None,
@@ -1051,8 +1139,9 @@ def write_file(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     with open(path, "x", encoding="utf-8", newline="") as f:
         f.write(text)
     verb = "Replaced" if replaced else "Created"
-    return SkillResult(True, f'{verb} "{path}" ({len(text)} characters).',
-                       {"path": str(path), "chars": len(text), "replaced": replaced})
+    return _verified(SkillResult(True, f'{verb} "{path}" ({len(text)} characters).',
+                                 {"path": str(path), "chars": len(text), "replaced": replaced}),
+                     _size_check, path, len(text.encode("utf-8")))
 
 
 def _append_risk(args, ctx):
@@ -1084,6 +1173,7 @@ def append_file(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     if path.is_dir():
         raise Refused(fmt('"{path}" is a folder.', path=str(path)))
     created = not path.exists()
+    before = 0 if created else path.stat().st_size
     if created:
         path.parent.mkdir(parents=True, exist_ok=True)
         encoding = "utf-8"
@@ -1106,8 +1196,10 @@ def append_file(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             text = "\r\n" + text
     with open(path, "a", encoding=encoding, newline="") as f:
         f.write(text)
-    return SkillResult(True, f'{"Created" if created else "Added to"} "{path}" ({len(text)} characters added).',
-                       {"path": str(path), "chars": len(text), "created": created})
+    # Every character takes at least one byte in these encodings: the file grew by at least that much.
+    return _verified(SkillResult(True, f'{"Created" if created else "Added to"} "{path}" ({len(text)} characters '
+                                 'added).', {"path": str(path), "chars": len(text), "created": created}),
+                     _size_check, path, before + len(text), True)
 
 
 # =========================================================================== files.create_folder
@@ -1132,9 +1224,12 @@ def create_folder(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     if path.is_file():
         raise Refused(fmt('"{path}" is already a file.', path=str(path)))
     if path.is_dir():
-        return SkillResult(True, f'The folder "{path}" already exists.', {"path": str(path), "created": False})
+        return _verified(SkillResult(True, f'The folder "{path}" already exists.', {"path": str(path),
+                                                                                  "created": False}),
+                         _folder_check, path)
     path.mkdir(parents=True)
-    return SkillResult(True, f'Created the folder "{path}".', {"path": str(path), "created": True})
+    return _verified(SkillResult(True, f'Created the folder "{path}".', {"path": str(path), "created": True}),
+                     _folder_check, path)
 
 
 # =========================================================================== files.copy / move
@@ -1260,7 +1355,7 @@ def copy(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     if skipped[0]:
         summary += f" Left out {skipped[0]} key, password or link item(s) inside the folders."
         data["left_out"] = skipped[0]
-    return SkillResult(True, summary, data)
+    return _verified(SkillResult(True, summary, data), _placed_check, pairs, False)
 
 
 @_skill(
@@ -1286,8 +1381,9 @@ def move(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     summary = f'Moved {len(pairs)} item{"s" if len(pairs) != 1 else ""} to "{folder}".'
     if replaced:
         summary += f" {len(replaced)} old item{'s' if len(replaced) != 1 else ''} went to the Recycle Bin."
-    return SkillResult(True, summary, {"to_folder": str(folder), "items": len(pairs), "replaced": len(replaced),
-                                       "paths": done[:20]})
+    return _verified(SkillResult(True, summary, {"to_folder": str(folder), "items": len(pairs),
+                                                 "replaced": len(replaced), "paths": done[:20]}),
+                     _placed_check, pairs, True)
 
 
 # =========================================================================== files.rename
@@ -1329,11 +1425,14 @@ def rename(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         raise Refused(fmt('Could not find "{path}".', path=str(path)))
     target = path.with_name(new_name)
     if target.name == path.name:
-        return SkillResult(True, f'"{path.name}" already has that name.', {"path": str(path)})
+        return SkillResult(True, f'"{path.name}" already has that name.', {"path": str(path)}, verified=True,
+                           seen=f'"{path.name}" is in "{path.parent}" with that name')
     if target.exists() and _key(target) != _key(path):
         raise Refused(fmt('"{name}" already exists in that folder.', name=new_name))
     path.rename(target)
-    return SkillResult(True, f'Renamed "{path.name}" to "{new_name}".', {"old_path": str(path), "path": str(target)})
+    return _verified(SkillResult(True, f'Renamed "{path.name}" to "{new_name}".',
+                                 {"old_path": str(path), "path": str(target)}),
+                     _renamed_check, path, target)
 
 
 # =========================================================================== files.delete
@@ -1380,7 +1479,9 @@ def delete(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                             "{n} items could not be moved to the Recycle Bin.", len(still)))
     summary = (f"Moved {len(paths)} item{'s' if len(paths) != 1 else ''} "
                f"({_count_text(n, capped)} files and folders in all) to the Recycle Bin.")
-    return SkillResult(True, summary, {"items": len(paths), "total": n, "paths": [str(p) for p in paths[:20]]})
+    return _verified(SkillResult(True, summary, {"items": len(paths), "total": n,
+                                                 "paths": [str(p) for p in paths[:20]]}),
+                     _gone_check, paths)
 
 
 # =========================================================================== files.zip / unzip
@@ -1501,7 +1602,7 @@ def make_zip(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     if left_out:
         summary += f" Left out {left_out} key, password or link item(s) inside the folders."
         data["left_out"] = left_out
-    return SkillResult(True, summary, data)
+    return _verified(SkillResult(True, summary, data), _zip_check, target, files)
 
 
 def _unzip_target(src: Path, raw: Any, ctx: SkillContext) -> Path:
@@ -1654,7 +1755,8 @@ def unzip(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     summary = f'Extracted {files} files into "{folder}".'
     if clashes:
         summary += f" {len(clashes)} old file{'s' if len(clashes) != 1 else ''} went to the Recycle Bin."
-    return SkillResult(True, summary, {"folder": str(folder), "files": files, "replaced": len(clashes)})
+    return _verified(SkillResult(True, summary, {"folder": str(folder), "files": files, "replaced": len(clashes)}),
+                     _extracted_check, folder, [t for i, t in plan if not i.is_dir()])
 
 
 # =========================================================================== files.open / reveal / properties
@@ -1692,8 +1794,12 @@ def open_path(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         data["foreground"] = _deck_in_front(path)
         log.info("presentation opened: foreground verified=%s", data["foreground"])
         if not data["foreground"]:
+            # Not "verified False": the deck may well be open behind another window, and a failure here
+            # would invite a second launch. It stays unconfirmed, so the model looks at the screen.
             return SkillResult(True, "Windows accepted the open request. The presentation window could not be "
                                "verified in front. Tell the user and do not open it again.", data)
+        return SkillResult(True, f'Opened the {kind} "{path.name or path}".', data, verified=True,
+                           seen=f'the presentation "{path.name}" is in front')
     return SkillResult(True, f'Opened the {kind} "{path.name or path}".', data)
 
 
@@ -1837,7 +1943,8 @@ def sort_desktop(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             "method": state.get("method"), "auto_arrange": bool(state.get("auto_arrange")),
             "align_to_grid": bool(state.get("align_to_grid"))}
     if items == 0:
-        return SkillResult(True, "There are no icons on the desktop to sort.", data)
+        return SkillResult(True, "There are no icons on the desktop to sort.", data, verified=True,
+                           seen="the desktop has no icons")
     icons = f"{items} desktop icon{'' if items == 1 else 's'}"
     if not arranged:  # the icons' places do not show the order: say so, never "done"
         if moved == 0:
@@ -1852,4 +1959,6 @@ def sort_desktop(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         summary = f"Sorted the {icons} {order}; {moved} moved."
     if state.get("method") == "auto_arrange" and not state.get("auto_arrange"):
         summary += " Auto arrange was turned on for a moment to lay them out, then set back to off."
-    return SkillResult(True, summary, data)
+    # ``arranged`` is desktop_view's own read-back: the icons' places, read after the sort, show the order.
+    return SkillResult(True, summary, data, verified=True,
+                       seen=f"the {icons} sit in order {order} ({moved} moved)")

@@ -1120,9 +1120,12 @@ def test_refreshing_settings_does_not_save(app, ctx, keep):
 def test_every_setting_is_reachable_from_the_window():
     import inspect
 
+    from vayke.ui import apps_page
     from vayke.ui import settings as settings_module
+    from vayke.ui import spending_page
 
-    source = inspect.getsource(settings_module)
+    source = (inspect.getsource(settings_module) + inspect.getsource(apps_page)  # pages built in their own module
+              + inspect.getsource(spending_page))
     reached_elsewhere = {"onboarded", "disclosure_accepted"}  # the welcome guide, reopened from About
     reached_elsewhere |= {"settings_version"}  # bookkeeping, not a choice
     for f in fields(Settings):
@@ -1668,7 +1671,7 @@ def test_tray_menu_state_and_windows(app, ctx, keep):
     assert tray.onboarding is None, "an onboarded user is not interrupted"
     titles = [a.text() for a in tray.menu.actions() if not a.isSeparator()]
     assert titles == ["Start talking", "Mute microphone", "Ask Vayke…", "Finish setting up…", "What can I say?",
-                      "How Vayke works: In the background", "Stop", "History", "Settings",
+                      "Share only this window", "How Vayke works: In the background", "Stop", "History", "Settings",
                       "Download the new version of Vayke…", "Quit Vayke"]
     assert not tray.update_action.isVisible(), "the download item shows only when a new version is out"
     assert isinstance(tray.menu, SG.GlassMenu) and isinstance(tray.mode_menu, SG.GlassMenu)

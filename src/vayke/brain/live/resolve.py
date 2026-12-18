@@ -884,7 +884,11 @@ def _decode(jpeg: bytes) -> Any:
 
 def _screen_grabber(capture: Any) -> Callable[[tuple[int, int, int, int], int], Any] | None:
     """A full-resolution grab of a screen rectangle from Vayke's own Windows capture, or None for
-    any other capture backend (test doubles never touch the real screen)."""
+    any other capture backend (test doubles never touch the real screen). A capture limited to what the
+    user shares (``vayke.win.scoped``) gives its own, masked like every frame."""
+    region = getattr(capture, "region_grabber", None)
+    if callable(region):
+        return region()
     try:
         from ...win.capture import ScreenCapture
     except Exception:  # noqa: BLE001

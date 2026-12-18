@@ -846,7 +846,9 @@ async def _run(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     code = res["exit_code"]
     cut = " The output was cut short." if res["stdout_truncated"] or res["stderr_truncated"] else ""
     if code == 0:
-        return SkillResult(True, f"The {name} command finished (exit code 0) in {res['seconds']:g} s.{cut}", data)
+        # The exit code is the command's own report; what it changed is for the model to check (its output).
+        return SkillResult(True, f"The {name} command finished (exit code 0) in {res['seconds']:g} s.{cut}", data,
+                           verified=True, seen="the command exited with code 0")
     return SkillResult(False, f"The {name} command ended with exit code {code}.{cut}", data,
                        error=fmt("The command ended with exit code {code}.", code=code))
 

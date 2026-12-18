@@ -85,6 +85,20 @@ def usage_lines(usage: dict) -> tuple[str, str]:
     return clock(seconds), warning
 
 
+def cost_words(usage: dict) -> str:
+    """The quiet cost line of a ``liveUsage`` payload ("≈ $0.04 so far"), or "" (the practice
+    demo, or no cost reported). Always an estimate: the provider's bill is what counts."""
+    from ..core.spending import money
+
+    if not isinstance(usage, dict) or usage.get("free") or "cost_usd" not in usage:
+        return ""
+    try:
+        cost = float(usage.get("cost_usd") or 0.0)
+    except (TypeError, ValueError):
+        return ""
+    return tr("≈ {amount} so far", amount=money(cost))  # tr: the estimated cost of the conversation so far, under the live button and on the orb; {amount} is money such as $0.04
+
+
 # --------------------------------------------------------------------------- the live button
 
 

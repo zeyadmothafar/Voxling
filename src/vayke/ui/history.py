@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 from . import glass, motion, theme
 from . import shell_glass as SG
 from . import widgets as W
+from ..brain.evidence import CHECKED_LABEL, UNCONFIRMED_LABEL
 from .bridge import AppContext
 from .i18n import N_, tr, tr_n
 
@@ -36,9 +37,12 @@ _STATE_WORDS = {"done": N_("Finished"),  # tr: how a past request ended: it real
                 "failed": N_("Failed"),  # tr: how a past request ended: an error stopped it
                 "gave_up": N_("Gave up"),  # tr: how a past request ended: Vayke stopped trying before it was done
                 "waiting": N_("Waiting for your answer"),
-                "running": N_("Running")}  # tr: a request that still runs
+                "running": N_("Running"),  # tr: a request that still runs
+                # The completion contract (brain.evidence): a change confirmed, or not.
+                "checked": CHECKED_LABEL, "unconfirmed": UNCONFIRMED_LABEL}
 _STATE_GLYPHS = {"done": ("ok", "ok"), "interrupted": ("minus", "muted"), "failed": ("error", "danger"),
-                 "gave_up": ("warn", "warn"), "waiting": ("info", "accent"), "running": ("dot", "accent")}
+                 "gave_up": ("warn", "warn"), "waiting": ("info", "accent"), "running": ("dot", "accent"),
+                 "checked": ("ok", "ok"), "unconfirmed": ("warn", "warn")}
 _TEXT_KEYS = ("text", "describe", "description", "title", "command", "line", "raw", "message", "question")
 # One sentence per kind of note in a run log; {what} is what was said, asked or noted.
 _NOTE_KINDS = {"say": N_("Said: {what}"), "ask": N_("Asked: {what}"),  # tr: a line in a replay of what Vayke did
@@ -175,6 +179,12 @@ def run_meta(run) -> str:
 def state_word(state: str) -> str:
     """How a run ended, as the user reads it."""
     return tr(_STATE_WORDS[state]) if state in _STATE_WORDS else state.capitalize()
+
+
+def shown_state(run) -> str:
+    """The state a run is shown as: "checked" for a done run whose changes were confirmed
+    ("Done ✓ (checked)"); "unconfirmed" ("Finished, not confirmed"); otherwise its end state."""
+    return "checked" if run.state == "done" and getattr(run, "checked", False) else run.state
 
 
 class RunRows(QStyledItemDelegate):
@@ -507,7 +517,7 @@ class HistoryWindow(W.Window):
                 # English words match as well as the words on screen.
                 hay = " ".join((run.title, run.summary, tr(run.summary) if run.summary else "",
                                 W.MODE_LABELS.get(run.mode, run.mode), W.mode_label(run.mode),
-                                _STATE_WORDS.get(run.state, run.state), state_word(run.state))).casefold()
+                                _STATE_WORDS.get(shown_state(run), run.state), state_word(shown_state(run)))).casefold()
                 return all(word in hay for word in query.split())
 
             shown = [r for r in self._runs if hit(r)]
@@ -524,7 +534,7 @@ class HistoryWindow(W.Window):
             item.setData(Qt.ItemDataRole.AccessibleTextRole, run.title)
             item.setData(_TITLE_ROLE, run.title or tr("Untitled request"))
             item.setData(_META_ROLE, run_meta(run))
-            item.setData(_STATE_ROLE, run.state)
+            item.setData(_STATE_ROLE, shown_state(run))
             item.setToolTip(run.title)
             self.list.addItem(item)
         self.list.blockSignals(False)
@@ -608,9 +618,9 @@ class HistoryWindow(W.Window):
         # The request is the user's own words: it reads in its own direction.
         own = Qt.LayoutDirection.RightToLeft if SG.text_is_rtl(self.title.text()) else Qt.LayoutDirection.LeftToRight
         self.title.setLayoutDirection(own)
-        glyph, tone = _STATE_GLYPHS.get(run.state, ("minus", "muted"))
+        glyph, tone = _STATE_GLYPHS.get(shown_state(run), ("minus", "muted"))
         self.state_icon.set(glyph, tone)
-        self.state_text.setText(state_word(run.state))
+        self.state_text.setText(state_word(shown_state(run)))
         bits = [when_text(run.started), W.mode_label(run.mode)]
         if run.duration_s:
             bits.append(W.human_duration(run.duration_s))
