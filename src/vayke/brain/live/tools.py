@@ -528,6 +528,16 @@ def spoken_answer(text: str) -> str | None:
 # --------------------------------------------------------------------------- confirmations
 
 
+# What a parked step's result tells the model to do now: a question nobody says aloud leaves the user in silence
+# (the presentation request: the model talked about something else first and asked 14 s later).
+ASK_NOW = ("Ask the user aloud now, in one short sentence, before saying or doing anything else, then wait for "
+           "their answer.")
+
+
+def _asking(pc: "Pending") -> dict:
+    return {"id": pc.id, "what": pc.what, "why": pc.why, "ask": ASK_NOW}
+
+
 @dataclass
 class Pending:
     """One risky line parked until the user answers."""
@@ -2037,7 +2047,7 @@ class LiveTools:
         pc.continuation = asyncio.ensure_future(self._continue(pc))
         self._continuations.add(pc.continuation)
         pc.continuation.add_done_callback(self._continuations.discard)
-        return {"ok": False, "skill": name, "needs_confirmation": {"id": pc.id, "what": pc.what, "why": pc.why}}
+        return {"ok": False, "skill": name, "needs_confirmation": _asking(pc)}
 
     def _skill_out(self, out: dict) -> dict:
         out = dict(out)
@@ -2227,7 +2237,7 @@ class LiveTools:
                 self._continuations.add(pc.continuation)
                 pc.continuation.add_done_callback(self._continuations.discard)
                 out = await self._outcome(False, list(results))
-                out["needs_confirmation"] = {"id": pc.id, "what": pc.what, "why": pc.why}
+                out["needs_confirmation"] = _asking(pc)
                 return out
             assert res is not None
             self._line_vias.append(res.via or "")
@@ -2429,8 +2439,19 @@ class LiveTools:
                 self.finished.pop(next(iter(self.finished)))
         pc.outcome = out
         if not pc.model_waiting:
-            self.h.note(self._note_for(pc, out))
+            self._tell_outcome(pc, out)
         return out
+
+    def _tell_outcome(self, pc: Pending, out: dict) -> None:
+        """No call is waiting for this step's outcome: tell the model in a note, and count it as one of
+        the request's steps (the job check and the next-step reminder need it)."""
+        self.h.note(self._note_for(pc, out))
+        answered = getattr(self.h, "step_answered", None)
+        if answered is not None and pc.decision.done() and not pc.decision.cancelled() and pc.decision.result():
+            try:
+                answered("skill" if pc.skill else "confirm", dict(out) | ({"skill": pc.skill} if pc.skill else {}))
+            except Exception:  # noqa: BLE001 - the note went out; the bookkeeping never breaks the step
+                log.debug("noting an approved step failed", exc_info=True)
 
     async def _within_answering(self, job: asyncio.Future, limit: float) -> Any:
         """``within(job, limit)``, except that time spent waiting for the user's answer to a second
@@ -2787,6 +2808,12 @@ class LiveTools:
         try:
             return dict(await asyncio.shield(pc.continuation))
         except asyncio.CancelledError:
+            # The service withdrew this confirm call (something interrupted the model's turn) or the
+            # conversation is ending. The step itself goes on: its outcome must still reach the model, as
+            # a note, or the job stalls with the user's yes and its result lost.
+            pc.model_waiting = False
+            if pc.outcome is not None and pc.continuation.done():
+                self._tell_outcome(pc, pc.outcome)
             raise
         except Exception:
             return {"ok": False, "error": "That step could not be finished."}

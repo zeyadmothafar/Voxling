@@ -114,6 +114,11 @@ def conversation_language(settings) -> str:
 
 NUDGE_TEXT = ("(Vayke: use the last tool result. Do only the remaining steps, or report the outcome. "
               "Never repeat a completed action.)")
+# A reminder mid-job that got no answer at all (Gemini Live sometimes lets one pass): sent again, as the
+# next of the request's reminders, instead of leaving the job half done until the user asks again.
+RETRY_TEXT = ("(Vayke: there was no answer to the last note. The user's request: \"{request}\". If it is not "
+              "finished, do the next step now; if it is, tell the user the outcome in one short sentence. "
+              "Never repeat a completed action.)")
 UNFINISHED_TEXT = ("(Vayke: the user's request is not finished yet: \"{request}\". {missing}"
                    "Continue only the missing steps. Never repeat completed actions or open another draft.)")
 NOT_DONE_TEXT = ("(Vayke: you said it is done, but the screen does not show it: \"{request}\". {why}"
@@ -128,6 +133,9 @@ ACTIVITY_STUCK_S = 30.0  # the user 'speaking' this long with no words heard: a 
 STALL_S = 8.0  # mid-request, the model silent this long (no words, no tool, no turn end): check the job
 JOB_REMINDERS = 4  # reminders for one request at most: a model that keeps stopping is left to the user
 FRAGMENT_S = 3.0  # a line finished this soon after the last one may be the rest of the same sentence
+NOISE_S = 15.0  # the local detector says "speaking" but no word was heard this long: noise, for the reminders
+ASK_TEXT = ("(Vayke: a step is waiting for the user's answer: \"{what}\". Ask them now, aloud, in one short "
+            "sentence, and wait for their answer. Do not answer for them.)")
 STOP_STEP_S = 2.0  # each step of stop(): the tools, the running tasks, releasing keys, closing the connection
 LIMIT_GOODBYE_S = 10.0  # at a spending limit, the most the goodbye may take before the conversation ends
 LIMIT_SAY_S = 30.0  # a spending notice waits this long at most for a quiet moment to be said
@@ -336,6 +344,10 @@ class LiveSession:
         self._awaiting = False  # the user stopped; nothing has come back yet
         self._reply_since: float | None = None  # waiting for first output or a reply to a reminder
         self._reply_prompted = False
+        self._prompt_kind = ""  # what the outstanding prompt was: "reply", "nudge" or "job" (a job reminder)
+        self._answer_owed = False  # a step the user approved ended after its call: the model owes the next step
+        self._heard_at = 0.0  # when the service last sent words the user said
+        self._noise_logged = False
         self._unheard_since: float | None = None
         self._heard_speech = False
         self._got_output = False
@@ -1006,6 +1018,8 @@ class LiveSession:
                 self._unheard_since = None
                 self._reply_since = now
                 self._reply_prompted = False
+                self._heard_at = now
+                self._noise_logged = False
             line = " ".join(self._in_line.split())
             if ev.final:
                 self._finish_in()
@@ -1093,6 +1107,7 @@ class LiveSession:
             self._reply_since = None
             self._unheard_since = None
             self._got_output = True
+            self._answer_owed = False
         self._update_state()
 
     def camera_on(self) -> bool:
@@ -1296,6 +1311,9 @@ class LiveSession:
             except Exception:
                 log.warning("sending a tool result failed", exc_info=True)
                 return
+            if isinstance(result.get("needs_confirmation"), dict):
+                self._update_state()  # the question shows on the orb at once
+                self._spawn(self._ask_if_unasked(self.tools.pending, len(self._job_said)))
             if steps is not self._job_steps or self.halted or self._interrupted:
                 return
             # Time spent inside a tool is not model silence. Only the result
@@ -1320,6 +1338,7 @@ class LiveSession:
         self._reply_since = self._last_out_at
         self._unheard_since = None
         self._reply_prompted = False
+        self._answer_owed = False
 
     def _watch_reply(self, now: float) -> None:
         """Recover a missing first answer, including a transcript with no final marker.
@@ -1328,7 +1347,9 @@ class LiveSession:
         and there may be no turn end or decision model. Never replay user text.
         """
         since = self._reply_since
-        if self._user_speaking() or self._reconnecting or self._speaker_has_audio():
+        if self._reconnecting or self._speaker_has_audio():
+            return
+        if self._talking() if since is not None else self._user_speaking():
             return
         if (self._busy or self._tool_tasks_running() or self.tools.pending or self.tools.job_running
                 or self.tools.screen_running or self.halted):
@@ -1346,6 +1367,8 @@ class LiveSession:
             return
         if self._reply_prompted:
             if now - since >= REPLY_GRACE_S:
+                if self._remind_again(now):
+                    return
                 log.warning("live: still no answer after one reminder, returning to listening")
                 self._reply_since = None
                 self._awaiting = False
@@ -1353,7 +1376,8 @@ class LiveSession:
                 self._last_activity = now
                 self.d.events.notice("warn", N_("No answer yet. Check your internet connection and try again."))
             return
-        if now - max(since, self._last_activity) < self.nudge_s:
+        noise = self._user_speaking() and not self._talking()  # the room, not the user: see _talking
+        if now - max(since, self._heard_at if noise else self._last_activity) < self.nudge_s:
             return
         self._finish_in()
         if not self._job_request or self._interrupted:
@@ -1362,9 +1386,29 @@ class LiveSession:
         log.info("live: no initial reply, asking once for an answer")
         self._reply_since = now
         self._reply_prompted = True
+        self._prompt_kind = "reply"
         self._awaiting = True
         self._stall_checked = self._progress
         self._spawn(self._request_reply(self._job_steps))
+
+    def _remind_again(self, now: float) -> bool:
+        """A reminder in the middle of a job (after a tool result, or because the job looked unfinished)
+        went unanswered: no words, no tool call. Send the next one while the request has reminders left,
+        rather than going back to listening with the job half done (the user's folder job stopped after
+        "Create the folder" this way, and only went on when they asked again)."""
+        if (self._prompt_kind not in ("nudge", "job") or not self._job_request
+                or self._job_reminders >= JOB_REMINDERS or not self._can_remind(self._progress)):
+            return False
+        self._job_reminders += 1
+        log.info("live: no answer to the reminder; reminding it again (%d of %d)", self._job_reminders, JOB_REMINDERS)
+        self._reply_since = now
+        self._prompt_kind = "job"
+        self._awaiting = True
+        self._stall_checked = self._progress
+        self._last_activity = now
+        request = self._job_request[:300].replace('"', "'")
+        self._spawn(self._send_text_safe(RETRY_TEXT.format(request=request) + self._language_reminder()))
+        return True
 
     async def _request_reply(self, steps: list[str]) -> None:
         if (self._reply_since is not None and self._reply_prompted and steps is self._job_steps
@@ -1396,7 +1440,7 @@ class LiveSession:
     def _can_remind(self, progress: int) -> bool:
         return (self._running and not self._stopping and self._progress == progress
                 and not self._busy and not self._reconnecting and not self._interrupted
-                and not self._user_speaking() and not self._in_line and not self._tool_tasks_running()
+                and not self._talking() and not self._in_line and not self._tool_tasks_running()
                 and self.tools.pending is None and not self.tools.job_running
                 and not self.tools.screen_running and not self.halted)
 
@@ -1413,6 +1457,11 @@ class LiveSession:
         self._stall_checked = self._progress
         if not self._tool_tasks_running():
             self._publish_receipt()
+        if self._answer_owed and not said and not tools:
+            # The outcome of a step the user approved went to the model as a note, and the turn after
+            # it said and did nothing: without this the job stalls and the silence guard ends the
+            # conversation (the user's Excel-to-Word request ended this way).
+            self._spawn(self._nudge_owed(self._progress))
         if self._interrupted:
             self._interrupted = False
             return
@@ -1522,6 +1571,7 @@ class LiveSession:
                  self._job_reminders, JOB_REMINDERS)
         self._reply_since = self.clock()
         self._reply_prompted = True
+        self._prompt_kind = "job"
         self._awaiting = True
         self._update_state()
         missing = "You said what you would do next but did not call the tool. " if said and not tools else ""
@@ -1586,6 +1636,7 @@ class LiveSession:
         self._job_reminders += 1
         self._reply_since = self.clock()
         self._reply_prompted = True
+        self._prompt_kind = "job"
         self._awaiting = True
         self._update_state()
         why = " ".join(str((result or {}).get("why") or "").split())[:200]
@@ -1605,6 +1656,58 @@ class LiveSession:
         log.info("live: no reply %.0f s after a tool result; reminding the model to carry on", self.nudge_s)
         self._reply_since = self.clock()
         self._reply_prompted = True
+        self._prompt_kind = "nudge"
+        self._awaiting = True
+        self._update_state()
+        await self._send_text_safe(NUDGE_TEXT + self._language_reminder())
+
+    def step_answered(self, name: str, result: dict[str, Any]) -> None:
+        """A step the user approved ended after the call that raised it had already answered (or was
+        withdrawn by the service): its outcome went to the model as a note. It is one of the request's
+        steps all the same, so the job check sees it, and the model owes the next step."""
+        if not self._running or not self._job_request:
+            return
+        try:
+            line = _step_line(LiveEvent("tool_call", name=str(name or "confirm"), args={}), dict(result or {}))
+        except Exception:  # noqa: BLE001 - a step line never breaks the conversation
+            return
+        self._job_steps.append(f"{line} (after the user's yes)"[:220])
+        self._note_evidence()
+        self._answer_owed = True
+        self._last_out_at = self.clock()
+        self._spawn(self._nudge_owed(self._progress))
+
+    async def _ask_if_unasked(self, pc: Any, said_before: int) -> None:
+        """A step waits for the user's yes. Every reminder is off while it waits, so if the model has not
+        asked a question aloud (no "?" in its words) within ``nudge_s``, tell it to ask now, once. Without
+        this a question nobody says can wait in silence until it times out."""
+        if pc is None:
+            return
+        await asyncio.sleep(self.nudge_s)
+        while self._running and self._asked() is pc and (self._speaker_has_audio() or self._talking()):
+            await asyncio.sleep(TICK_S)
+        if not self._running or self._asked() is not pc or self.halted:
+            return
+        words = (self._job_said[said_before:] + " " + self._out_line) if said_before <= len(self._job_said) else ""
+        if "?" in words or "\u061f" in words:  # asked (an Arabic question mark counts)
+            return
+        log.info("live: a step waits for the user's answer and the model has not asked; telling it to ask now")
+        await self._send_text_safe(ASK_TEXT.format(what=str(pc.what or "")[:200].replace('"', "'"))
+                                   + self._language_reminder())
+
+    async def _nudge_owed(self, progress: int) -> None:
+        """The model owes the next step of the job (``step_answered``) and has said and done nothing
+        for ``nudge_s``: remind it once, as after a tool result. A reminder already out is enough."""
+        await asyncio.sleep(self.nudge_s)
+        while self._can_remind(progress) and self._speaker_has_audio():
+            await asyncio.sleep(TICK_S)
+        if not (self._answer_owed and self._reply_since is None and self._can_remind(progress)):
+            return
+        self._answer_owed = False
+        log.info("live: no reply %.0f s after an approved step ended; reminding the model to carry on", self.nudge_s)
+        self._reply_since = self.clock()
+        self._reply_prompted = True
+        self._prompt_kind = "nudge"
         self._awaiting = True
         self._update_state()
         await self._send_text_safe(NUDGE_TEXT + self._language_reminder())
@@ -1658,6 +1761,23 @@ class LiveSession:
             except Exception:
                 speaking = False
         return speaking or self._activity
+
+    def _talking(self) -> bool:
+        """The user is speaking, as far as the reminders and the reply watch go: the service's own voice
+        activity, or the local speech detector, unless it has said "speaking" with no word heard for
+        NOISE_S. Room noise (a fan, a TV) held that detector on and kept every reminder back: the
+        presentation request sat 40 s in silence until the user asked what was happening. (A transcript
+        left without its final marker is not speech: the reply watch finishes it, as before.)"""
+        if self._activity:
+            return True
+        if not self._user_speaking():
+            return False
+        if self.clock() - self._heard_at < NOISE_S:
+            return True
+        if not self._noise_logged:
+            self._noise_logged = True
+            log.info("live: the speech detector hears sound but no words came for %.0f s; not waiting on it", NOISE_S)
+        return False
 
     def _speaker_playing(self) -> bool:
         try:
@@ -1912,11 +2032,22 @@ class LiveSession:
             return "acting", self._acting_label
         if self._speaker_playing():
             return "speaking", ""
+        asked = self._asked()
+        if asked is not None and not self._busy:
+            return "listening", asked.what  # the orb shows the question while it waits for the answer
         if self._busy:
             return "acting", self._acting_label or N_("Working")
         if self._awaiting:
             return "thinking", ""
         return "listening", ""
+
+    def _asked(self) -> Any:
+        """The step waiting for the user's yes or no, if there is one."""
+        pc = getattr(self.tools, "pending", None)
+        decision = getattr(pc, "decision", None)
+        if pc is None or decision is None or decision.done():
+            return None
+        return pc
 
     def _update_state(self) -> None:
         if self._running and not self._stopping:

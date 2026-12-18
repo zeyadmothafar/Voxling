@@ -34,6 +34,8 @@ def live_words(state: str, label: str = "") -> str:
     through ``tr`` so a catalogue entry is used when one exists."""
     label = (label or "").strip()
     if state == "listening":
+        if label:  # a step waits for the user's yes: the question shows until it is answered
+            return tr("Waiting for your OK: {step}", step=tr(label))  # tr: {step} is the step that needs a yes, e.g. Generate 5 images
         return tr("Listening")  # tr: the live button, Vayke waits for you to speak; best under ~22 characters
     if state == "hearing":
         return tr("You're speaking")  # tr: the live button while you talk; best under ~22 characters
