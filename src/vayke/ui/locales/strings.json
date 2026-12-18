@@ -2049,7 +2049,7 @@
   },
   {
     "text": "Use {app}: {action}",
-    "where": "src/vayke/connections/skills.py:112, src/vayke/connections/skills.py:590",
+    "where": "src/vayke/connections/skills.py:112, src/vayke/connections/skills.py:591",
     "note": "a step Vayke takes in a connected app; {app} is an app such as Notion, {action} the name of one of its actions Placeholders {action}, {app} are filled in by Vayke: keep them, you may move them."
   },
   {
@@ -2059,22 +2059,22 @@
   },
   {
     "text": "See what {app} can do",
-    "where": "src/vayke/connections/skills.py:409",
+    "where": "src/vayke/connections/skills.py:410",
     "note": "a step: list a connected app's actions; {app} is an app id such as notion Placeholders {app} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "That app is not connected.",
-    "where": "src/vayke/connections/skills.py:424, src/vayke/connections/skills.py:432",
+    "where": "src/vayke/connections/skills.py:425, src/vayke/connections/skills.py:433",
     "note": "why a step did not work"
   },
   {
     "text": "The step was not valid, so nothing was done.",
-    "where": "src/vayke/connections/skills.py:578",
+    "where": "src/vayke/connections/skills.py:579",
     "note": "why a step did not work"
   },
   {
     "text": "That app has no such action.",
-    "where": "src/vayke/connections/skills.py:584, src/vayke/connections/skills.py:479, src/vayke/connections/skills.py:573, src/vayke/connections/skills.py:597, src/vayke/connections/skills.py:487",
+    "where": "src/vayke/connections/skills.py:585, src/vayke/connections/skills.py:480, src/vayke/connections/skills.py:574, src/vayke/connections/skills.py:598, src/vayke/connections/skills.py:488",
     "note": "why a step did not work"
   },
   {
@@ -4848,7 +4848,7 @@
   },
   {
     "text": "Use {skill}",
-    "where": "src/vayke/skills/runner.py:945",
+    "where": "src/vayke/skills/runner.py:957",
     "note": "a step in the list of what Vayke did; {skill} is a skill name such as files.write Placeholders {skill} are filled in by Vayke: keep them, you may move them."
   },
   {
