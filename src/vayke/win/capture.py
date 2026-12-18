@@ -103,12 +103,68 @@ def nearest_display(displays: list[Display], sx: int, sy: int) -> Display:
     return best
 
 
-def encode_bgrx(raw, width: int, height: int, *, max_edge: int = 1280, quality: int = 70):
+MASK_RGB = (38, 38, 42)  # what a masked part of the screen shows: a flat dark grey
+
+
+def mask_image(img, keep, region, fill=MASK_RGB):
+    """``img`` (PIL, showing the screen-px ``region``) with everything outside the ``keep`` rectangles
+    (screen px) painted ``fill``. ``keep=None`` leaves it as it is; an empty list masks all of it."""
+    if keep is None:
+        return img
+    from PIL import Image
+
+    rx, ry, rw, rh = region
+    sx, sy = img.width / max(1, rw), img.height / max(1, rh)
+    out = Image.new(img.mode, img.size, fill if img.mode != "L" else fill[0])
+    for kx, ky, kw, kh in keep:
+        # Rounded to the nearest pixel, so pieces of one kept area meet without a seam.
+        left, top = max(0, round((kx - rx) * sx)), max(0, round((ky - ry) * sy))
+        right, bottom = min(img.width, round((kx + kw - rx) * sx)), min(img.height, round((ky + kh - ry) * sy))
+        if right > left and bottom > top:
+            out.paste(img.crop((left, top, right, bottom)), (left, top))
+    return out
+
+
+def _thumb(rgb) -> bytes:
+    from PIL import Image
+
+    tw, th = Frame.THUMB_W, Frame.THUMB_H
+    small = rgb
+    factor = min(rgb.width // tw, rgb.height // th)
+    if factor >= 2:
+        small = small.reduce(factor)
+    return small.convert("L").resize((tw, th), Image.BILINEAR).tobytes()
+
+
+def mask_frame(frame: Frame, keep, *, quality: int = 70) -> Frame:
+    """A copy of an encoded frame with everything outside ``keep`` (screen px) masked. For capture
+    backends that cannot mask while they encode (test doubles); ``ScreenCapture.grab`` masks for free."""
+    from PIL import Image
+
+    if keep is None:
+        return frame
+    try:
+        img = Image.open(io.BytesIO(frame.jpeg))
+        img.load()
+        img = img.convert("RGB")
+    except Exception as exc:  # not a picture: send nothing rather than an unmasked frame
+        raise CaptureError("The screen picture could not be masked.") from exc
+    img = mask_image(img, keep, tuple(frame.region))
+    out = io.BytesIO()
+    img.save(out, "JPEG", quality=max(1, min(95, int(quality))))
+    return Frame(jpeg=out.getvalue(), width=frame.width, height=frame.height, region=frame.region,
+                 display_id=frame.display_id, seq=frame.seq, t=frame.t, thumb=_thumb(img))
+
+
+def encode_bgrx(raw, width: int, height: int, *, max_edge: int = 1280, quality: int = 70, keep=None,
+                region=None):
     """BGRX pixels -> (jpeg bytes, frame width, frame height, grayscale thumbnail bytes).
 
     Shrinks with an integer box reduce where the size allows it (cheap, and
     done before the colour conversion), then a bilinear resize for whatever
-    is left. Never enlarges.
+    is left. Never enlarges. ``keep`` (screen px rectangles, with ``region`` the
+    screen px the pixels show): only those parts are shown, the rest is masked
+    before anything is encoded.
     """
     from PIL import Image
 
@@ -126,6 +182,8 @@ def encode_bgrx(raw, width: int, height: int, *, max_edge: int = 1280, quality: 
         rgb = Image.frombuffer("RGB", (width, height), raw, "raw", "BGRX", 0, 1)
     if rgb.size != (fw, fh):
         rgb = rgb.resize((fw, fh), Image.BILINEAR)
+    if keep is not None:
+        rgb = mask_image(rgb, keep, region or (0, 0, width, height))
 
     out = io.BytesIO()
     rgb.save(out, "JPEG", quality=max(1, min(95, int(quality))))
@@ -218,8 +276,10 @@ class ScreenCapture:
         (so the element table can be read for that frame while the screenshot is taken)."""
         return fit_size(display.width, display.height, max_edge)
 
-    def grab(self, display: Display | None = None, *, max_edge: int = 1280, quality: int = 70) -> Frame:
-        """Capture one display (``None`` = the one under the pointer) as a JPEG frame."""
+    def grab(self, display: Display | None = None, *, max_edge: int = 1280, quality: int = 70,
+             keep=None) -> Frame:
+        """Capture one display (``None`` = the one under the pointer) as a JPEG frame. ``keep``: only
+        these screen px rectangles are shown, the rest is masked (``vayke.core.access``)."""
         _api()
         ensure_dpi_aware()
         if display is None:
@@ -231,7 +291,8 @@ class ScreenCapture:
             raise CaptureError(f"Display {display.id} has no area.")
         raw = self._grab_raw(display)
         t = time.monotonic()
-        jpeg, fw, fh, thumb = encode_bgrx(raw, display.width, display.height, max_edge=max_edge, quality=quality)
+        jpeg, fw, fh, thumb = encode_bgrx(raw, display.width, display.height, max_edge=max_edge, quality=quality,
+                                          keep=keep, region=display.rect)
         with self._seq_lock:
             self._seq += 1
             seq = self._seq

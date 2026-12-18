@@ -139,6 +139,9 @@ class LiveDeps:
     fast_spec: Callable[[str], str]
     decider: Callable[[], Any] | None = None  # the decision model for check and the resolver, or None
     secrets: Any = None  # SecretStore, handed to background skills
+    # Share only one window / the whole screen again (the share tool): async (op, window) -> (ok, message).
+    # None: the tool is not offered.
+    share: Callable[[str, str], Awaitable[tuple[bool, str]]] | None = None
     skills: Any = None  # the background skills to offer: None for every registered one; tests pass a dict
     echo: Any = None  # EchoGuard-like or None
     detector: Any = None  # SpeechDetector-like or None
@@ -385,7 +388,8 @@ class LiveSession:
             if names:
                 log.info("live instruction: %d bytes, %d skills", len(instruction.encode("utf-8")), len(names))
             await d.backend.connect(instruction, tool_specs(names, recall=recall, remember=shared,
-                                                              camera=bool(getattr(d.settings, "camera_allowed", False))))
+                                                              camera=bool(getattr(d.settings, "camera_allowed", False)),
+                                                              share=d.share is not None))
         except BaseException as exc:
             if summary is not None:
                 summary.cancel()
@@ -1639,6 +1643,8 @@ class LiveSession:
             raise
         except CaptureError as exc:
             # A locked screen or a Windows security prompt: one line per spell, never a traceback per frame.
+            # The one window the user shares being closed or minimised: no picture goes out (the app
+            # tells the user and the model; see Controller._on_share_changed).
             if not getattr(exc, "repeated", False):
                 log.info("live frame skipped: %s", exc)
             return

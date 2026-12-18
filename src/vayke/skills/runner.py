@@ -34,7 +34,7 @@ import traceback
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
-from ..core.text import N_, fmt
+from ..core.text import N_, fmt, join
 from .base import GROUPS, REGISTRY, Risk, Skill, SkillContext, SkillResult, load_all
 
 log = logging.getLogger("vayke.skills.runner")
@@ -629,6 +629,14 @@ class SkillRunner:
 
         what = self.describe(name, args)
         risk = self._risk(skill, args, ctx)
+        # The user's own limits (one shared window, Settings > Apps) come before the skill's risk.
+        limit = self._limits(name, args, mode)
+        if limit.decision == "deny":
+            reason = limit.reason or N_("Vayke does not do that.")
+            return self._refuse(name, "deny", DENIED, f"Refused, not done: {reason}", reason)
+        if limit.decision == "confirm" and risk.level != "deny":
+            reasons = (limit.reason, risk.reason) if risk.level == "confirm" and risk.reason else (limit.reason,)
+            risk = Risk("confirm", join(*reasons), risk.kind if risk.level == "confirm" else "app")
         if mode == "dry-run":
             note = ""
             if risk.level == "deny":
@@ -771,6 +779,19 @@ class SkillRunner:
         if not isinstance(risk, Risk) or risk.level not in ("safe", "confirm", "deny"):
             return Risk("confirm", N_("Vayke could not tell how risky this is, so it asks first."))
         return risk
+
+    def _limits(self, name: str, args: dict, mode: str) -> Any:
+        """The safety gate's verdict on the user's limits for this skill (allow when there is no gate)."""
+        from ..core.types import Verdict
+
+        check = getattr(self.gate, "check_skill", None)
+        if check is None:
+            return Verdict("allow")
+        try:
+            return check(name, args, mode=mode)
+        except Exception as exc:  # a broken check refuses rather than acting outside the user's limits
+            log.warning("skill %s: the app permission check failed: %s", name, type(exc).__name__)
+            return Verdict("deny", N_("Vayke could not check your app permissions, so it did not do this."))
 
     def _must_ask(self, risk: Risk) -> bool:
         if self._confirmations():
