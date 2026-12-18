@@ -30,6 +30,9 @@ _DWMWA_EXTENDED_FRAME_BOUNDS = 9
 _DWMWA_CLOAKED = 14
 
 _GWL_EXSTYLE = -20
+_GWL_STYLE = -16
+_WS_CAPTION = 0x00C00000
+_WS_POPUP = 0x80000000
 _WS_EX_TOPMOST = 0x00000008
 _WS_EX_TRANSPARENT = 0x00000020
 _WS_EX_TOOLWINDOW = 0x00000080
@@ -747,6 +750,55 @@ class WindowsShell:
             if w > 0 and h > 0 and x <= sx < x + w and y <= sy < y + h:
                 return self._info(L, candidate)
         return None
+
+    def layers(self) -> list:
+        """The visible top-level windows, front first, as ``vayke.core.access.Layer`` (for masking
+        what is not shared). Cloaked windows (other virtual desktops) and click-through layers are left
+        out; the taskbar and notifications are in, so they can be masked like any other window."""
+        L = _api()
+        ensure_dpi_aware()
+        out = []
+        for hwnd in self._top_windows(L):
+            try:
+                if not L.user32.IsWindowVisible(hwnd) or L.user32.IsIconic(hwnd) or self._cloaked(L, hwnd):
+                    continue
+                rect = self._rect(L, hwnd)
+                if rect[2] <= 0 or rect[3] <= 0:
+                    continue
+                out.append(self._layer(L, hwnd, rect, minimised=False))
+            except Exception:  # noqa: BLE001 - a window that went away meanwhile
+                continue
+        return out
+
+    def layer(self, hwnd: int):
+        """One window as a ``Layer`` (minimised ones too), or None when it no longer exists."""
+        L = _api()
+        ensure_dpi_aware()
+        if not hwnd or not L.user32.IsWindow(hwnd):
+            return None
+        minimised = bool(L.user32.IsIconic(hwnd)) or not L.user32.IsWindowVisible(hwnd)
+        return self._layer(L, int(hwnd), self._rect(L, hwnd), minimised=minimised)
+
+    def _layer(self, L: _Libs, hwnd: int, rect: Rect, *, minimised: bool):
+        from vayke.core.access import Layer
+
+        u = L.user32
+        pid_out = wintypes.DWORD(0)
+        u.GetWindowThreadProcessId(hwnd, ctypes.byref(pid_out))
+        pid = int(pid_out.value)
+        app, _elevated = self._process_facts(L, pid)
+        owner = int(u.GetAncestor(hwnd, _GA_ROOTOWNER) or 0)
+        style = int(L.GetWindowLongPtr(hwnd, _GWL_STYLE)) & 0xFFFFFFFF
+        popup = bool(style & _WS_POPUP) and (style & _WS_CAPTION) != _WS_CAPTION
+        length = u.GetWindowTextLengthW(hwnd)
+        title = ""
+        if length > 0:
+            buf = ctypes.create_unicode_buffer(min(length, 512) + 1)
+            u.GetWindowTextW(hwnd, buf, len(buf))
+            title = buf.value
+        return Layer(hwnd=int(hwnd), rect=rect, pid=pid, app=app, title=title,
+                     owner=owner if owner != hwnd else 0, popup=popup, own=self._is_own(L, hwnd),
+                     minimised=minimised)
 
     def window_info(self, hwnd: int) -> WindowInfo | None:
         """Describe any top-level window (``own`` is set for Vayke's)."""

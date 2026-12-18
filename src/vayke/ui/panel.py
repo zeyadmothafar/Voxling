@@ -70,6 +70,9 @@ _STATE_WORDS = {
 }
 
 
+SHARE_ONE = N_("Share only this window: Vayke sees and acts only in the window you were working in")  # tr: tooltip of the eye button in the panel
+
+
 def _lr(left: int, top: int, right: int, bottom: int) -> tuple[int, int, int, int]:
     """Contents margins with the leading side first: Qt does not mirror
     margins, so the two sides swap while the interface reads right to left."""
@@ -735,6 +738,10 @@ class Panel(SG.GlassWindow):
         head.addWidget(self.state_label, 1)
         self.pin = W.IconButton("pin", tr("Keep open"), 34, checkable=True)  # tr: keeps the panel open when you click elsewhere
         self.close_button = W.IconButton("close", tr("Close (Esc)"), 34)
+        # Share only the window the user was working in (Vayke then sees and acts only there), or all again.
+        self.share_button = W.IconButton("eye", tr(SHARE_ONE), 34, checkable=True)
+        self._share: dict = {"shared": False}
+        head.addWidget(self.share_button)
         head.addWidget(self.pin)
         head.addWidget(self.close_button)
         root.addLayout(head)
@@ -913,6 +920,8 @@ class Panel(SG.GlassWindow):
         self.task_card.dismissed.connect(self.clear_task)
         self.task_card.changed.connect(self.schedule_fit)
         self.close_button.clicked.connect(lambda: self.dismiss())
+        self.share_button.clicked.connect(self._share_clicked)
+        b.shareChanged.connect(self._on_share)
         self.history_button.clicked.connect(b.showHistoryRequested)
         self.settings_button.clicked.connect(lambda: b.showSettingsRequested.emit(""))
         self.voice_link.clicked.connect(lambda: b.showSettingsRequested.emit("voice"))
@@ -937,6 +946,29 @@ class Panel(SG.GlassWindow):
         self._heard.setSingleShot(True)
         self._heard.setInterval(5000)
         self._heard.timeout.connect(self._update_hint)
+
+    # ------------------------------------------------------------------ sharing one window
+    def _share_clicked(self) -> None:
+        self.bridge.shareRequested.emit("screen" if self._share.get("shared") else "window")
+        self._show_share()  # the button shows the state it is in until the app answers
+
+    def _on_share(self, state: dict) -> None:
+        self._share = dict(state) if isinstance(state, dict) else {"shared": False}
+        self._show_share()
+
+    def _show_share(self) -> None:
+        shared = bool(self._share.get("shared"))
+        self.share_button.blockSignals(True)
+        self.share_button.setChecked(shared)
+        self.share_button.blockSignals(False)
+        if shared:
+            tip = tr("Vayke sees only {app}. Click to share the whole screen.",  # tr: tooltip of the eye button in the panel while one window is shared; {app} is an app such as Excel
+                     app=str(self._share.get("name") or ""))
+        else:
+            tip = tr(SHARE_ONE)
+        self.share_button.setToolTip(tip)
+        self.share_button.setAccessibleName(tip)
+        self.share_button.update()
 
     # ------------------------------------------------------------------ theme and text that follows settings
     def apply_theme(self) -> None:
