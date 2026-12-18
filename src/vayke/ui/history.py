@@ -30,10 +30,15 @@ from .bridge import AppContext
 from .i18n import N_, tr, tr_n
 
 # English (marked for translation); shown through tr().
-_STATE_WORDS = {"done": N_("Done"), "failed": N_("Did not finish"),  # tr: how a past request ended
-                "stopped": N_("Stopped"), "running": N_("Running")}  # tr: how a past request ended (or that it still runs)
-_STATE_GLYPHS = {"done": ("ok", "ok"), "failed": ("error", "danger"), "stopped": ("minus", "muted"),
-                 "running": ("dot", "accent")}
+# How a run ended (``brain.history.END_STATES``; older records are read into these).
+_STATE_WORDS = {"done": N_("Finished"),  # tr: how a past request ended: it really was done
+                "interrupted": N_("Interrupted"),  # tr: how a past request ended: the user stopped it, or the connection dropped
+                "failed": N_("Failed"),  # tr: how a past request ended: an error stopped it
+                "gave_up": N_("Gave up"),  # tr: how a past request ended: Vayke stopped trying before it was done
+                "waiting": N_("Waiting for your answer"),
+                "running": N_("Running")}  # tr: a request that still runs
+_STATE_GLYPHS = {"done": ("ok", "ok"), "interrupted": ("minus", "muted"), "failed": ("error", "danger"),
+                 "gave_up": ("warn", "warn"), "waiting": ("info", "accent"), "running": ("dot", "accent")}
 _TEXT_KEYS = ("text", "describe", "description", "title", "command", "line", "raw", "message", "question")
 # One sentence per kind of note in a run log; {what} is what was said, asked or noted.
 _NOTE_KINDS = {"say": N_("Said: {what}"), "ask": N_("Asked: {what}"),  # tr: a line in a replay of what Vayke did

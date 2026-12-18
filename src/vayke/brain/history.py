@@ -21,6 +21,17 @@ from typing import Any
 from ..core.config import runs_dir
 from ..core.redact import scrub
 
+# How a run ended, as its "end" row says:
+#   done         the job really completed (a Practice run: the rehearsal did)
+#   interrupted  the user stopped it (Esc, Stop, taking over, talking over a running action) or the
+#                connection dropped
+#   failed       an error ended it
+#   gave_up      Vayke stopped trying: its reminders, checks or steps ran out
+#   waiting      it stopped to ask the user something
+END_STATES = ("done", "interrupted", "failed", "gave_up", "waiting")
+# Older records: "stopped" meant interrupted; a run with no end row was cut off (Vayke closed or crashed).
+_OLD_STATES = {"stopped": "interrupted"}
+
 SHOT_EDGE = 640  # longest side of a kept screenshot
 SHOT_QUALITY = 60
 history_lock = threading.RLock()
@@ -62,7 +73,7 @@ def shots_dir(run_path: Path) -> Path:
 class RunSummary:
     id: str
     title: str
-    state: str  # running | done | failed | stopped
+    state: str  # running, or one of END_STATES
     mode: str
     provider: str
     started: float  # epoch seconds
@@ -157,7 +168,7 @@ def _summarise(path: Path) -> RunSummary | None:
     return RunSummary(
         id=path.stem.rsplit("-", 1)[-1],
         title=str(start.get("title", "")),
-        state=str(end.get("state", "stopped")) if end else "stopped",
+        state=_state(end),
         mode=str(start.get("mode", "")),
         provider=str(start.get("provider", "")),
         started=float(start.get("t", 0.0)),
@@ -168,6 +179,14 @@ def _summarise(path: Path) -> RunSummary | None:
         output_tokens=int(end.get("output_tokens", 0)) if end else 0,
         path=path,
     )
+
+
+def _state(end: dict | None) -> str:
+    """The end state of a run, records written before END_STATES included."""
+    if end is None:
+        return "interrupted"
+    state = str(end.get("state") or "done")  # the oldest conversation records said nothing: they were "done"
+    return _OLD_STATES.get(state, state)
 
 
 def list_runs(limit: int = 200) -> list[RunSummary]:

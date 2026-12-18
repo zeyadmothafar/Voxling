@@ -651,7 +651,7 @@ class Controller(QObject):
         owner = self._provider_owner(provider_spec)
         if time.time() - self._memory_t > 600 or owner != self._memory_owner:
             self._memory.clear()  # earlier requests go only to the provider that handled them
-        remembering = self._memory_on()
+        remembering = self._memory_on(owner[0])
         gen = self._memory_gen
         outcome = Outcome("failed", "")
         try:
@@ -663,7 +663,7 @@ class Controller(QObject):
         if outcome.state == "waiting":
             self._pending_question = (request, outcome.question)
             self._question_owner = owner
-        elif lines is None and remembering and gen == run_history.history_generation and self._memory_on():
+        elif lines is None and remembering and gen == run_history.history_generation and self._memory_on(owner[0]):
             self._memory.append((memory_line(request), memory_line(outcome.summary or outcome.state, first_line=False)))
             self._memory = self._memory[-6:]
             self._memory_t = time.time()
@@ -672,14 +672,17 @@ class Controller(QObject):
         if outcome.state != "waiting":
             self._idle_later(2.5 if outcome.state == "done" else 5.0)
 
-    def _memory_on(self) -> bool:
-        """Whether earlier typed requests may be kept for the next one: only with Settings > Privacy's
-        memory and history on, and never across Clear history (what was cleared is not kept here either)."""
-        s = self.settings
+    def _memory_on(self, spec: str) -> bool:
+        """Whether earlier typed requests may be kept for the next one, which goes to ``spec``: only as
+        Settings > Privacy allows (memory and history on; shared with the model, or a model on this PC),
+        and never across Clear history (what was cleared is not kept here either). The task loop asks
+        again for each turn's model."""
+        from .brain.memory import allowed
+
         if self._memory_gen != run_history.history_generation:
             self._memory.clear()
             self._memory_gen = run_history.history_generation
-        if not (s.memory_enabled and s.history_enabled):
+        if not allowed(self.settings, spec, history=True):
             self._memory.clear()
             return False
         return True

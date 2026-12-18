@@ -231,7 +231,7 @@
   },
   {
     "text": "That did not work.",
-    "where": "src/vayke/brain/executor.py:412, src/vayke/brain/loop.py:438",
+    "where": "src/vayke/brain/executor.py:412, src/vayke/brain/loop.py:447",
     "note": "How a request ended, shown with the task in the panel and in History."
   },
   {
@@ -341,12 +341,12 @@
   },
   {
     "text": "Stopped.",
-    "where": "src/vayke/brain/executor.py:668, src/vayke/brain/loop.py:330, src/vayke/brain/loop.py:419, src/vayke/brain/loop.py:544, src/vayke/brain/loop.py:616, src/vayke/brain/screen_worker.py:65, src/vayke/skills/draw.py:66",
+    "where": "src/vayke/brain/executor.py:668, src/vayke/brain/loop.py:337, src/vayke/brain/loop.py:428, src/vayke/brain/loop.py:553, src/vayke/brain/loop.py:631, src/vayke/brain/screen_worker.py:65, src/vayke/skills/draw.py:66",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Vayke did. How a request ended, shown with the task in the panel and in History."
   },
   {
     "text": "You did not allow this step.",
-    "where": "src/vayke/brain/executor.py:700, src/vayke/brain/executor.py:311, src/vayke/brain/screen_worker.py:496, src/vayke/skills/runner.py:58",
+    "where": "src/vayke/brain/executor.py:700, src/vayke/brain/executor.py:311, src/vayke/brain/screen_worker.py:497, src/vayke/skills/runner.py:58",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Vayke did. why a step did not work"
   },
   {
@@ -399,7 +399,7 @@
   },
   {
     "text": "Check your internet connection and try again.",
-    "where": "src/vayke/brain/live/gemini.py:89, src/vayke/brain/live/openai_realtime.py:167, src/vayke/brain/live/session.py:385, src/vayke/voice/stt.py:270",
+    "where": "src/vayke/brain/live/gemini.py:89, src/vayke/brain/live/openai_realtime.py:167, src/vayke/brain/live/session.py:386, src/vayke/voice/stt.py:270",
     "note": "hint under an error in a conversation Hint under a notice or an error: what the user can do about it."
   },
   {
@@ -704,92 +704,92 @@
   },
   {
     "text": "Vayke could not start the conversation.",
-    "where": "src/vayke/brain/live/session.py:385",
+    "where": "src/vayke/brain/live/session.py:386",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Vayke could not open the microphone or the speakers.",
-    "where": "src/vayke/brain/live/session.py:403",
+    "where": "src/vayke/brain/live/session.py:404",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Check that a microphone is connected and that Windows lets apps use it.",
-    "where": "src/vayke/brain/live/session.py:404",
+    "where": "src/vayke/brain/live/session.py:405",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation was cut off.",
-    "where": "src/vayke/brain/live/session.py:822",
+    "where": "src/vayke/brain/live/session.py:838",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Start it again in a moment.",
-    "where": "src/vayke/brain/live/session.py:822",
+    "where": "src/vayke/brain/live/session.py:838",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation hit a problem.",
-    "where": "src/vayke/brain/live/session.py:922, src/vayke/brain/live/session.py:924",
+    "where": "src/vayke/brain/live/session.py:940, src/vayke/brain/live/session.py:942",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "The camera is on. Vayke sees it instead of your screen.",
-    "where": "src/vayke/brain/live/session.py:955",
+    "where": "src/vayke/brain/live/session.py:973",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Say \"stop the camera\" when you're done.",
-    "where": "src/vayke/brain/live/session.py:956",
+    "where": "src/vayke/brain/live/session.py:974",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The camera stopped sending pictures. Vayke sees your screen again.",
-    "where": "src/vayke/brain/live/session.py:959",
+    "where": "src/vayke/brain/live/session.py:977",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "It may have been unplugged or taken by another app.",
-    "where": "src/vayke/brain/live/session.py:960",
+    "where": "src/vayke/brain/live/session.py:978",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The camera is off. Vayke sees your screen again.",
-    "where": "src/vayke/brain/live/session.py:965",
+    "where": "src/vayke/brain/live/session.py:983",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Could not hear that",
-    "where": "src/vayke/brain/live/session.py:1112, src/vayke/controller.py:1196, src/vayke/controller.py:1203",
+    "where": "src/vayke/brain/live/session.py:1132, src/vayke/controller.py:1199, src/vayke/controller.py:1206",
     "note": "Notice in the panel (and a Windows notification): what happened. Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
     "text": "No answer yet. Check your internet connection and try again.",
-    "where": "src/vayke/brain/live/session.py:1122, src/vayke/ui/widgets.py:3545",
+    "where": "src/vayke/brain/live/session.py:1142, src/vayke/ui/widgets.py:3545",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "The conversation ended after {span} of quiet.",
-    "where": "src/vayke/brain/live/session.py:1467",
+    "where": "src/vayke/brain/live/session.py:1504",
     "note": "Notice in the panel (and a Windows notification): what happened. {span} is a length of time, such as \"a minute\" Placeholders {span} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Start it again whenever you want to talk.",
-    "where": "src/vayke/brain/live/session.py:1468",
+    "where": "src/vayke/brain/live/session.py:1505",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation ended because it reached {span}.",
-    "where": "src/vayke/brain/live/session.py:1474",
+    "where": "src/vayke/brain/live/session.py:1511",
     "note": "Notice in the panel (and a Windows notification): what happened. {span} is the time limit, such as \"20 minutes\" Placeholders {span} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Start a new one whenever you want to keep going.",
-    "where": "src/vayke/brain/live/session.py:1475",
+    "where": "src/vayke/brain/live/session.py:1512",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Working",
-    "where": "src/vayke/brain/live/session.py:1582, src/vayke/ui/panel.py:68, src/vayke/ui/shell_live.py:47",
+    "where": "src/vayke/brain/live/session.py:1619, src/vayke/ui/panel.py:68, src/vayke/ui/shell_live.py:47",
     "note": "a one-word state beside the name Vayke at the top of the panel the live button while Vayke acts on the PC; best under ~22 characters"
   },
   {
@@ -1014,102 +1014,102 @@
   },
   {
     "text": "Saved to your preferences on this PC.",
-    "where": "src/vayke/brain/live/tools.py:1322",
+    "where": "src/vayke/brain/live/tools.py:1326",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Working in the background",
-    "where": "src/vayke/brain/live/tools.py:1981, src/vayke/brain/live/tools.py:2002, src/vayke/brain/live/tools.py:1954",
+    "where": "src/vayke/brain/live/tools.py:1985, src/vayke/brain/live/tools.py:2006, src/vayke/brain/live/tools.py:1958",
     "note": "What Vayke is doing right now in a live conversation, beside the orb: keep it short. what Vayke is doing now, beside the orb in a conversation"
   },
   {
     "text": "Reading the screen",
-    "where": "src/vayke/brain/live/tools.py:2686",
+    "where": "src/vayke/brain/live/tools.py:2696",
     "note": "What Vayke is doing right now in a live conversation, beside the orb: keep it short."
   },
   {
     "text": "Looking for \"{what}\"",
-    "where": "src/vayke/brain/live/tools.py:2767",
+    "where": "src/vayke/brain/live/tools.py:2777",
     "note": "What Vayke is doing right now in a live conversation, beside the orb: keep it short. {what} is the user's or the model's words Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Checking the screen",
-    "where": "src/vayke/brain/live/tools.py:2830, src/vayke/brain/providers/open_models.py:80",
+    "where": "src/vayke/brain/live/tools.py:2840, src/vayke/brain/providers/open_models.py:80",
     "note": "What Vayke is doing right now in a live conversation, beside the orb: keep it short. heading in the open models guide: quick checks that a step worked"
   },
   {
     "text": "Something went wrong.",
-    "where": "src/vayke/brain/loop.py:321",
+    "where": "src/vayke/brain/loop.py:328",
     "note": "How a request ended, shown with the task in the panel and in History."
   },
   {
     "text": "Vayke hit an internal error ({error}).",
-    "where": "src/vayke/brain/loop.py:336",
+    "where": "src/vayke/brain/loop.py:345",
     "note": "How a request ended, shown with the task in the panel and in History. Placeholders {error} are filled in by Vayke: keep them, you may move them. {error} is a technical name or reason, usually in English."
   },
   {
     "text": "The details are in the log file.",
-    "where": "src/vayke/brain/loop.py:337, src/vayke/controller.py:997",
+    "where": "src/vayke/brain/loop.py:346, src/vayke/controller.py:1000",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Waiting for your answer",
-    "where": "src/vayke/brain/loop.py:360",
+    "where": "src/vayke/brain/loop.py:369, src/vayke/ui/history.py:38",
     "note": "Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
     "text": "Stopped",
-    "where": "src/vayke/brain/loop.py:362, src/vayke/controller.py:720, src/vayke/ui/history.py:34",
-    "note": "Short status beside the orb while a request runs: keep it short (about 30 characters). how a past request ended (or that it still runs)"
+    "where": "src/vayke/brain/loop.py:371, src/vayke/controller.py:723",
+    "note": "Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
     "text": "Done.",
-    "where": "src/vayke/brain/loop.py:439, src/vayke/brain/loop.py:654",
+    "where": "src/vayke/brain/loop.py:448, src/vayke/brain/loop.py:669",
     "note": "How a request ended, shown with the task in the panel and in History."
   },
   {
     "text": "I ran out of steps before finishing.",
-    "where": "src/vayke/brain/loop.py:546",
+    "where": "src/vayke/brain/loop.py:555",
     "note": "How a request ended, shown with the task in the panel and in History."
   },
   {
     "text": "That was taking too long, so I stopped.",
-    "where": "src/vayke/brain/loop.py:548",
+    "where": "src/vayke/brain/loop.py:557",
     "note": "How a request ended, shown with the task in the panel and in History."
   },
   {
     "text": "Looking at the screen",
-    "where": "src/vayke/brain/loop.py:553",
+    "where": "src/vayke/brain/loop.py:562",
     "note": "Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
     "text": "Thinking",
-    "where": "src/vayke/brain/loop.py:553, src/vayke/ui/panel.py:67, src/vayke/ui/shell_live.py:41",
+    "where": "src/vayke/brain/loop.py:562, src/vayke/ui/panel.py:67, src/vayke/ui/shell_live.py:41",
     "note": "Short status beside the orb while a request runs: keep it short (about 30 characters). a one-word state beside the name Vayke at the top of the panel the live button; best under ~22 characters"
   },
   {
     "text": "Checking the result",
-    "where": "src/vayke/brain/loop.py:627",
+    "where": "src/vayke/brain/loop.py:642",
     "note": "Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
     "text": "I am not sure it worked. A check of the screen says: {reason}.",
-    "where": "src/vayke/brain/loop.py:640",
+    "where": "src/vayke/brain/loop.py:655",
     "note": "How a request ended, shown with the task in the panel and in History. {reason} is what a quick look at the screen found, in the model's words Placeholders {reason} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "I did not get any steps I could carry out.",
-    "where": "src/vayke/brain/loop.py:661",
+    "where": "src/vayke/brain/loop.py:676",
     "note": "How a request ended, shown with the task in the panel and in History."
   },
   {
     "text": "I got stuck repeating the same step without any effect.",
-    "where": "src/vayke/brain/loop.py:687",
+    "where": "src/vayke/brain/loop.py:702",
     "note": "How a request ended, shown with the task in the panel and in History."
   },
   {
     "text": "Type into the password field",
-    "where": "src/vayke/brain/loop.py:784, src/vayke/brain/loop.py:432, src/vayke/brain/loop.py:836",
+    "where": "src/vayke/brain/loop.py:799, src/vayke/brain/loop.py:441, src/vayke/brain/loop.py:851",
     "note": "a step in the panel's list of what Vayke did"
   },
   {
@@ -1125,12 +1125,16 @@
     "where": "src/vayke/brain/memory.py:88"
   },
   {
+    "text": "Practice: Vayke would have saved that preference. Nothing was saved.",
+    "where": "src/vayke/brain/memory.py:90"
+  },
+  {
     "text": "Preference saved on this PC.",
-    "where": "src/vayke/brain/memory.py:93"
+    "where": "src/vayke/brain/memory.py:95"
   },
   {
     "text": "Could not save that preference. Check for sensitive details or the 2,000 character limit.",
-    "where": "src/vayke/brain/memory.py:94"
+    "where": "src/vayke/brain/memory.py:96"
   },
   {
     "text": "No Anthropic key is saved and no sign-in was found.",
@@ -1611,7 +1615,7 @@
   },
   {
     "text": "Spoken replies",
-    "where": "src/vayke/brain/providers/open_models.py:83, src/vayke/controller.py:357, src/vayke/controller.py:1339, src/vayke/ui/onboarding.py:471, src/vayke/ui/onboarding.py:475, src/vayke/ui/settings.py:845, src/vayke/ui/settings.py:873",
+    "where": "src/vayke/brain/providers/open_models.py:83, src/vayke/controller.py:357, src/vayke/controller.py:1342, src/vayke/ui/onboarding.py:471, src/vayke/ui/onboarding.py:475, src/vayke/ui/settings.py:845, src/vayke/ui/settings.py:873",
     "note": "heading in the open models guide A part of Vayke, in the notice \"{part} is not available (...)\". Switch label. Settings row: a title or its one-line description."
   },
   {
@@ -1835,12 +1839,12 @@
   },
   {
     "text": "Use the mouse and keyboard for this job",
-    "where": "src/vayke/brain/screen_worker.py:461",
+    "where": "src/vayke/brain/screen_worker.py:462",
     "note": "a question's title: may Vayke use the real mouse and keyboard for a whole job on the screen"
   },
   {
     "text": "This job needs the real mouse and keyboard.",
-    "where": "src/vayke/brain/screen_worker.py:462",
+    "where": "src/vayke/brain/screen_worker.py:463",
     "note": "why a step did not work, shown under the step"
   },
   {
@@ -2077,12 +2081,12 @@
   },
   {
     "text": "Vayke could not start its screen and window access.",
-    "where": "src/vayke/controller.py:586, src/vayke/controller.py:888",
+    "where": "src/vayke/controller.py:586, src/vayke/controller.py:891",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Restart Vayke. The log file has details.",
-    "where": "src/vayke/controller.py:587, src/vayke/controller.py:889",
+    "where": "src/vayke/controller.py:587, src/vayke/controller.py:892",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
@@ -2092,152 +2096,152 @@
   },
   {
     "text": "Waiting for you",
-    "where": "src/vayke/controller.py:741",
+    "where": "src/vayke/controller.py:744",
     "note": "Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
     "text": "The conversation stopped responding, so Vayke closed it.",
-    "where": "src/vayke/controller.py:866",
+    "where": "src/vayke/controller.py:869",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Start a new one. If this keeps happening, restart Vayke.",
-    "where": "src/vayke/controller.py:867",
+    "where": "src/vayke/controller.py:870",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Conversations go online, so Vayke does not start one while an AI on this PC is selected.",
-    "where": "src/vayke/controller.py:897",
+    "where": "src/vayke/controller.py:900",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "To talk with Vayke, pick Google or OpenAI in Settings > Your key. Or choose \"Hold to talk\" in Settings > Conversation and speak one request at a time.",
-    "where": "src/vayke/controller.py:898",
+    "where": "src/vayke/controller.py:901",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Before Vayke can listen and look at your screen, it needs you to accept what it sends to the AI service.",
-    "where": "src/vayke/controller.py:906",
+    "where": "src/vayke/controller.py:909",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Finish setup to continue.",
-    "where": "src/vayke/controller.py:907, src/vayke/controller.py:617",
+    "where": "src/vayke/controller.py:910, src/vayke/controller.py:617",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Could not start",
-    "where": "src/vayke/controller.py:983, src/vayke/controller.py:999",
+    "where": "src/vayke/controller.py:986, src/vayke/controller.py:1002",
     "note": "Status of a live conversation, beside the orb and on the live button: keep it short."
   },
   {
     "text": "Check your microphone in Settings > Voice.",
-    "where": "src/vayke/controller.py:993",
+    "where": "src/vayke/controller.py:996",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation could not start ({error}).",
-    "where": "src/vayke/controller.py:996",
+    "where": "src/vayke/controller.py:999",
     "note": "Notice in the panel (and a Windows notification): what happened. Placeholders {error} are filled in by Vayke: keep them, you may move them. {error} is a technical name or reason, usually in English."
   },
   {
     "text": "No microphone was found.",
-    "where": "src/vayke/controller.py:1091",
+    "where": "src/vayke/controller.py:1094",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Plug one in, or type your request instead.",
-    "where": "src/vayke/controller.py:1091",
+    "where": "src/vayke/controller.py:1094",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The microphone could not be opened.",
-    "where": "src/vayke/controller.py:1098",
+    "where": "src/vayke/controller.py:1101",
     "note": "A sentence shown on its own beside another one (a message and its hint)."
   },
   {
     "text": "Speech-to-text could not start.",
-    "where": "src/vayke/controller.py:1169",
+    "where": "src/vayke/controller.py:1172",
     "note": "A sentence shown on its own beside another one (a message and its hint)."
   },
   {
     "text": "Check Settings > Voice.",
-    "where": "src/vayke/controller.py:1170, src/vayke/controller.py:1099",
+    "where": "src/vayke/controller.py:1173, src/vayke/controller.py:1102",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Voice is not set up yet.",
-    "where": "src/vayke/controller.py:1172",
+    "where": "src/vayke/controller.py:1175",
     "note": "a notice"
   },
   {
     "text": "Open Settings > Voice, or type your request.",
-    "where": "src/vayke/controller.py:1179",
+    "where": "src/vayke/controller.py:1182",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Turning speech into text",
-    "where": "src/vayke/controller.py:1184",
+    "where": "src/vayke/controller.py:1187",
     "note": "Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
     "text": "Speech-to-text failed ({error}).",
-    "where": "src/vayke/controller.py:1201",
+    "where": "src/vayke/controller.py:1204",
     "note": "Notice in the panel (and a Windows notification): what happened. Placeholders {error} are filled in by Vayke: keep them, you may move them. {error} is a technical name or reason, usually in English."
   },
   {
     "text": "Try again, or type your request.",
-    "where": "src/vayke/controller.py:1202",
+    "where": "src/vayke/controller.py:1205",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "You took over",
-    "where": "src/vayke/controller.py:1261, src/vayke/controller.py:1252",
+    "where": "src/vayke/controller.py:1264, src/vayke/controller.py:1255",
     "note": "Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
     "text": "Vayke cannot use your mouse until you allow it.",
-    "where": "src/vayke/controller.py:1275",
+    "where": "src/vayke/controller.py:1278",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Turn it on in Settings > Safety.",
-    "where": "src/vayke/controller.py:1275",
+    "where": "src/vayke/controller.py:1278",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Settings could not be saved ({error}).",
-    "where": "src/vayke/controller.py:1319",
+    "where": "src/vayke/controller.py:1322",
     "note": "Notice in the panel (and a Windows notification): what happened. Placeholders {error} are filled in by Vayke: keep them, you may move them. {error} is a technical name or reason, usually in English."
   },
   {
     "text": "That shortcut could not be used ({error}).",
-    "where": "src/vayke/controller.py:1324",
+    "where": "src/vayke/controller.py:1327",
     "note": "Notice in the panel (and a Windows notification): what happened. Placeholders {error} are filled in by Vayke: keep them, you may move them. {error} is a technical name or reason, usually in English."
   },
   {
     "text": "Pick another in Settings > Shortcuts.",
-    "where": "src/vayke/controller.py:1325",
+    "where": "src/vayke/controller.py:1328",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation ended because you picked an AI on this PC. Conversations go through Google.",
-    "where": "src/vayke/controller.py:1355",
+    "where": "src/vayke/controller.py:1358",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "To keep talking, choose \"Hold to talk\" in Settings > Conversation.",
-    "where": "src/vayke/controller.py:1356",
+    "where": "src/vayke/controller.py:1359",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The provider did not answer in time.",
-    "where": "src/vayke/controller.py:1387",
+    "where": "src/vayke/controller.py:1390",
     "note": "the result of checking a key"
   },
   {
     "text": "The check could not run ({error}).",
-    "where": "src/vayke/controller.py:1390",
+    "where": "src/vayke/controller.py:1393",
     "note": "the result of checking a key Placeholders {error} are filled in by Vayke: keep them, you may move them. {error} is a technical name or reason, usually in English."
   },
   {
@@ -4894,7 +4898,7 @@
   },
   {
     "text": "Keep",
-    "where": "src/vayke/ui/connections_page.py:158, src/vayke/ui/connections_page.py:238, src/vayke/ui/history.py:334, src/vayke/ui/history.py:384, src/vayke/ui/settings.py:1426, src/vayke/ui/widgets.py:3326, src/vayke/ui/widgets.py:2632",
+    "where": "src/vayke/ui/connections_page.py:158, src/vayke/ui/connections_page.py:238, src/vayke/ui/history.py:339, src/vayke/ui/history.py:389, src/vayke/ui/settings.py:1426, src/vayke/ui/widgets.py:3326, src/vayke/ui/widgets.py:2632",
     "note": "Inline question with two buttons: keep the buttons short. button / question / confirm button for removing a server of the user's own deletes every past request after asking Keep = do not delete Button label: keep it short. button that cancels a deletion: keep it as it is"
   },
   {
@@ -5141,7 +5145,7 @@
   },
   {
     "text": "What can I say?",
-    "where": "src/vayke/ui/help_window.py:74, src/vayke/ui/help_window.py:83, src/vayke/ui/history.py:415, src/vayke/ui/panel.py:1422, src/vayke/ui/settings.py:1578, src/vayke/ui/tray.py:206",
+    "where": "src/vayke/ui/help_window.py:74, src/vayke/ui/help_window.py:83, src/vayke/ui/history.py:420, src/vayke/ui/panel.py:1422, src/vayke/ui/settings.py:1578, src/vayke/ui/tray.py:206",
     "note": "Link. opens a list of example requests Button label: keep it short. Menu item. menu item; opens a list of example requests"
   },
   {
@@ -5187,284 +5191,294 @@
     "where": "src/vayke/ui/help_window.py:135"
   },
   {
-    "text": "Done",
-    "where": "src/vayke/ui/history.py:33",
-    "note": "how a past request ended"
+    "text": "Finished",
+    "where": "src/vayke/ui/history.py:34",
+    "note": "how a past request ended: it really was done"
   },
   {
-    "text": "Did not finish",
-    "where": "src/vayke/ui/history.py:33",
-    "note": "how a past request ended"
+    "text": "Interrupted",
+    "where": "src/vayke/ui/history.py:35",
+    "note": "how a past request ended: the user stopped it, or the connection dropped"
+  },
+  {
+    "text": "Failed",
+    "where": "src/vayke/ui/history.py:36",
+    "note": "how a past request ended: an error stopped it"
+  },
+  {
+    "text": "Gave up",
+    "where": "src/vayke/ui/history.py:37",
+    "note": "how a past request ended: Vayke stopped trying before it was done"
   },
   {
     "text": "Running",
-    "where": "src/vayke/ui/history.py:34",
-    "note": "how a past request ended (or that it still runs)"
+    "where": "src/vayke/ui/history.py:39",
+    "note": "a request that still runs"
   },
   {
     "text": "Said: {what}",
-    "where": "src/vayke/ui/history.py:39",
+    "where": "src/vayke/ui/history.py:44",
     "note": "a line in a replay of what Vayke did Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Asked: {what}",
-    "where": "src/vayke/ui/history.py:39",
+    "where": "src/vayke/ui/history.py:44",
     "note": "a line in a replay of what Vayke did Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "You answered: {what}",
-    "where": "src/vayke/ui/history.py:40",
+    "where": "src/vayke/ui/history.py:45",
     "note": "a line in a replay of what Vayke did Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Note: {what}",
-    "where": "src/vayke/ui/history.py:40",
+    "where": "src/vayke/ui/history.py:45",
     "note": "a line in a replay of what Vayke did Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Notice: {what}",
-    "where": "src/vayke/ui/history.py:41",
+    "where": "src/vayke/ui/history.py:46",
     "note": "a line in a replay of what Vayke did Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Asked first: {what}",
-    "where": "src/vayke/ui/history.py:41",
+    "where": "src/vayke/ui/history.py:46",
     "note": "a line in a replay of what Vayke did Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Heard: {what}",
-    "where": "src/vayke/ui/history.py:42",
+    "where": "src/vayke/ui/history.py:47",
     "note": "a line in a replay of what Vayke did Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Problem: {what}",
-    "where": "src/vayke/ui/history.py:42",
+    "where": "src/vayke/ui/history.py:47",
     "note": "a line in a replay of what Vayke did Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Looked at the screen: {what}",
-    "where": "src/vayke/ui/history.py:43",
+    "where": "src/vayke/ui/history.py:48",
     "note": "a line in a replay Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Plan: {what}",
-    "where": "src/vayke/ui/history.py:43",
+    "where": "src/vayke/ui/history.py:48",
     "note": "a line in a replay Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Round: {what}",
-    "where": "src/vayke/ui/history.py:44",
+    "where": "src/vayke/ui/history.py:49",
     "note": "a line in a replay of what Vayke did; a round of a conversation Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Jan",
-    "where": "src/vayke/ui/history.py:47",
+    "where": "src/vayke/ui/history.py:52",
     "note": "short month name in a date"
   },
   {
     "text": "Feb",
-    "where": "src/vayke/ui/history.py:47",
+    "where": "src/vayke/ui/history.py:52",
     "note": "short month name in a date"
   },
   {
     "text": "Mar",
-    "where": "src/vayke/ui/history.py:47",
+    "where": "src/vayke/ui/history.py:52",
     "note": "short month name in a date"
   },
   {
     "text": "Apr",
-    "where": "src/vayke/ui/history.py:47",
+    "where": "src/vayke/ui/history.py:52",
     "note": "short month name in a date"
   },
   {
     "text": "May",
-    "where": "src/vayke/ui/history.py:47",
+    "where": "src/vayke/ui/history.py:52",
     "note": "short month name in a date"
   },
   {
     "text": "Jun",
-    "where": "src/vayke/ui/history.py:47",
+    "where": "src/vayke/ui/history.py:52",
     "note": "short month name in a date"
   },
   {
     "text": "Jul",
-    "where": "src/vayke/ui/history.py:48",
+    "where": "src/vayke/ui/history.py:53",
     "note": "short month name in a date"
   },
   {
     "text": "Aug",
-    "where": "src/vayke/ui/history.py:48",
+    "where": "src/vayke/ui/history.py:53",
     "note": "short month name in a date"
   },
   {
     "text": "Sep",
-    "where": "src/vayke/ui/history.py:48",
+    "where": "src/vayke/ui/history.py:53",
     "note": "short month name in a date"
   },
   {
     "text": "Oct",
-    "where": "src/vayke/ui/history.py:48",
+    "where": "src/vayke/ui/history.py:53",
     "note": "short month name in a date"
   },
   {
     "text": "Nov",
-    "where": "src/vayke/ui/history.py:48",
+    "where": "src/vayke/ui/history.py:53",
     "note": "short month name in a date"
   },
   {
     "text": "Dec",
-    "where": "src/vayke/ui/history.py:48",
+    "where": "src/vayke/ui/history.py:53",
     "note": "short month name in a date"
   },
   {
     "text": "Today {time}",
-    "where": "src/vayke/ui/history.py:98",
+    "where": "src/vayke/ui/history.py:103",
     "note": "{time} is a clock time such as 14:02 Placeholders {time} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Yesterday {time}",
-    "where": "src/vayke/ui/history.py:101",
+    "where": "src/vayke/ui/history.py:106",
     "note": "{time} is a clock time such as 09:30 Placeholders {time} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "{day} {month} {time}",
-    "where": "src/vayke/ui/history.py:104",
+    "where": "src/vayke/ui/history.py:109",
     "note": "a date this year such as \"12 Dec 14:02\": order it as your language does Placeholders {day}, {month}, {time} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "{day} {month} {year}",
-    "where": "src/vayke/ui/history.py:106",
+    "where": "src/vayke/ui/history.py:111",
     "note": "an older date such as \"3 Jan 2025\": order it as your language does Placeholders {day}, {month}, {year} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "A step",
-    "where": "src/vayke/ui/history.py:145"
+    "where": "src/vayke/ui/history.py:150"
   },
   {
     "text": "{kind}: {what}",
-    "where": "src/vayke/ui/history.py:155",
+    "where": "src/vayke/ui/history.py:160",
     "note": "{kind} is an internal English word for a kind of note Placeholders {kind}, {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Vayke history",
-    "where": "src/vayke/ui/history.py:268"
+    "where": "src/vayke/ui/history.py:273"
   },
   {
     "text": "History",
-    "where": "src/vayke/ui/history.py:285, src/vayke/ui/panel.py:884, src/vayke/ui/settings.py:1404, src/vayke/ui/tray.py:227",
+    "where": "src/vayke/ui/history.py:290, src/vayke/ui/panel.py:884, src/vayke/ui/settings.py:1404, src/vayke/ui/tray.py:227",
     "note": "the window's heading: past requests Tooltip and accessible name of an icon button. Heading of a group of settings. Menu item."
   },
   {
     "text": "Search requests",
-    "where": "src/vayke/ui/history.py:307, src/vayke/ui/history.py:308",
+    "where": "src/vayke/ui/history.py:312, src/vayke/ui/history.py:313",
     "note": "Placeholder text in an empty field. Accessible name, read aloud by screen readers."
   },
   {
     "text": "Past requests",
-    "where": "src/vayke/ui/history.py:321",
+    "where": "src/vayke/ui/history.py:326",
     "note": "Accessible name, read aloud by screen readers."
   },
   {
     "text": "Clear all",
-    "where": "src/vayke/ui/history.py:333",
+    "where": "src/vayke/ui/history.py:338",
     "note": "Inline question with two buttons: keep the buttons short."
   },
   {
     "text": "Delete every run?",
-    "where": "src/vayke/ui/history.py:333",
+    "where": "src/vayke/ui/history.py:338",
     "note": "Inline question with two buttons: keep the buttons short."
   },
   {
     "text": "Delete all",
-    "where": "src/vayke/ui/history.py:333, src/vayke/ui/settings.py:1425",
+    "where": "src/vayke/ui/history.py:338, src/vayke/ui/settings.py:1425",
     "note": "Inline question with two buttons: keep the buttons short."
   },
   {
     "text": "What Vayke did",
-    "where": "src/vayke/ui/history.py:365"
+    "where": "src/vayke/ui/history.py:370"
   },
   {
     "text": "This run has no recorded steps.",
-    "where": "src/vayke/ui/history.py:369"
+    "where": "src/vayke/ui/history.py:374"
   },
   {
     "text": "Ask this again",
-    "where": "src/vayke/ui/history.py:383",
+    "where": "src/vayke/ui/history.py:388",
     "note": "Button label: keep it short."
   },
   {
     "text": "Puts the request back in the ask panel",
-    "where": "src/vayke/ui/history.py:383",
+    "where": "src/vayke/ui/history.py:388",
     "note": "Tooltip."
   },
   {
     "text": "Delete",
-    "where": "src/vayke/ui/history.py:384, src/vayke/ui/history.py:384, src/vayke/ui/widgets.py:2631",
+    "where": "src/vayke/ui/history.py:389, src/vayke/ui/history.py:389, src/vayke/ui/widgets.py:2631",
     "note": "Inline question with two buttons: keep the buttons short. Button label: keep it short. button that confirms deleting something"
   },
   {
     "text": "Delete this run?",
-    "where": "src/vayke/ui/history.py:384",
+    "where": "src/vayke/ui/history.py:389",
     "note": "Inline question with two buttons: keep the buttons short."
   },
   {
     "text": "Nothing here yet",
-    "where": "src/vayke/ui/history.py:405, src/vayke/ui/history.py:549"
+    "where": "src/vayke/ui/history.py:410, src/vayke/ui/history.py:554"
   },
   {
     "text": "Ask Vayke something",
-    "where": "src/vayke/ui/history.py:413, src/vayke/ui/history.py:552",
+    "where": "src/vayke/ui/history.py:418, src/vayke/ui/history.py:557",
     "note": "Button label: keep it short."
   },
   {
     "text": "{shown} of {total}",
-    "where": "src/vayke/ui/history.py:523",
+    "where": "src/vayke/ui/history.py:528",
     "note": "how many past requests match a search, e.g. \"3 of 40\" Placeholders {shown}, {total} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "{n} request",
-    "where": "src/vayke/ui/history.py:526",
+    "where": "src/vayke/ui/history.py:531",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} request'; plural: '{n} requests'. Placeholders {n} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "{n} requests",
-    "where": "src/vayke/ui/history.py:526",
+    "where": "src/vayke/ui/history.py:531",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} request'; plural: '{n} requests'. Placeholders {n} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "No request matches “{query}”.",
-    "where": "src/vayke/ui/history.py:528",
+    "where": "src/vayke/ui/history.py:533",
     "note": "{query} is what the user typed in the search Placeholders {query} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Requests you make show up here, with what Vayke did step by step. They are kept only on this PC.",
-    "where": "src/vayke/ui/history.py:550"
-  },
-  {
-    "text": "History is off",
     "where": "src/vayke/ui/history.py:555"
   },
   {
+    "text": "History is off",
+    "where": "src/vayke/ui/history.py:560"
+  },
+  {
     "text": "Turn it on to keep a list of what you asked and what Vayke did. It stays on this PC.",
-    "where": "src/vayke/ui/history.py:556"
+    "where": "src/vayke/ui/history.py:561"
   },
   {
     "text": "Open Settings > Privacy",
-    "where": "src/vayke/ui/history.py:558",
+    "where": "src/vayke/ui/history.py:563",
     "note": "a button; Settings > Privacy is a page"
   },
   {
     "text": "Untitled request",
-    "where": "src/vayke/ui/history.py:594, src/vayke/ui/history.py:513"
+    "where": "src/vayke/ui/history.py:599, src/vayke/ui/history.py:518"
   },
   {
     "text": "{n} step",
-    "where": "src/vayke/ui/history.py:605",
+    "where": "src/vayke/ui/history.py:610",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} step'; plural: '{n} steps'. Placeholders {n} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "{n} steps",
-    "where": "src/vayke/ui/history.py:605",
+    "where": "src/vayke/ui/history.py:610",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} step'; plural: '{n} steps'. Placeholders {n} are filled in by Vayke: keep them, you may move them."
   },
   {
