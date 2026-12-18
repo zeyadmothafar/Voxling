@@ -231,7 +231,7 @@
   },
   {
     "text": "That did not work.",
-    "where": "src/vayke/brain/executor.py:412, src/vayke/brain/loop.py:438",
+    "where": "src/vayke/brain/executor.py:412, src/vayke/brain/loop.py:454",
     "note": "How a request ended, shown with the task in the panel and in History."
   },
   {
@@ -341,7 +341,7 @@
   },
   {
     "text": "Stopped.",
-    "where": "src/vayke/brain/executor.py:668, src/vayke/brain/loop.py:330, src/vayke/brain/loop.py:419, src/vayke/brain/loop.py:544, src/vayke/brain/loop.py:616, src/vayke/brain/screen_worker.py:65, src/vayke/skills/draw.py:66",
+    "where": "src/vayke/brain/executor.py:668, src/vayke/brain/loop.py:330, src/vayke/brain/loop.py:427, src/vayke/brain/loop.py:456, src/vayke/brain/loop.py:562, src/vayke/brain/loop.py:634, src/vayke/brain/screen_worker.py:65, src/vayke/skills/draw.py:66",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Vayke did. How a request ended, shown with the task in the panel and in History."
   },
   {
@@ -1064,52 +1064,52 @@
   },
   {
     "text": "Done.",
-    "where": "src/vayke/brain/loop.py:439, src/vayke/brain/loop.py:654",
+    "where": "src/vayke/brain/loop.py:457, src/vayke/brain/loop.py:672",
     "note": "How a request ended, shown with the task in the panel and in History."
   },
   {
     "text": "I ran out of steps before finishing.",
-    "where": "src/vayke/brain/loop.py:546",
+    "where": "src/vayke/brain/loop.py:564",
     "note": "How a request ended, shown with the task in the panel and in History."
   },
   {
     "text": "That was taking too long, so I stopped.",
-    "where": "src/vayke/brain/loop.py:548",
+    "where": "src/vayke/brain/loop.py:566",
     "note": "How a request ended, shown with the task in the panel and in History."
   },
   {
     "text": "Looking at the screen",
-    "where": "src/vayke/brain/loop.py:553",
+    "where": "src/vayke/brain/loop.py:571",
     "note": "Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
     "text": "Thinking",
-    "where": "src/vayke/brain/loop.py:553, src/vayke/ui/panel.py:67, src/vayke/ui/shell_live.py:41",
+    "where": "src/vayke/brain/loop.py:571, src/vayke/ui/panel.py:67, src/vayke/ui/shell_live.py:41",
     "note": "Short status beside the orb while a request runs: keep it short (about 30 characters). a one-word state beside the name Vayke at the top of the panel the live button; best under ~22 characters"
   },
   {
     "text": "Checking the result",
-    "where": "src/vayke/brain/loop.py:627",
+    "where": "src/vayke/brain/loop.py:645",
     "note": "Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
     "text": "I am not sure it worked. A check of the screen says: {reason}.",
-    "where": "src/vayke/brain/loop.py:640",
+    "where": "src/vayke/brain/loop.py:658",
     "note": "How a request ended, shown with the task in the panel and in History. {reason} is what a quick look at the screen found, in the model's words Placeholders {reason} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "I did not get any steps I could carry out.",
-    "where": "src/vayke/brain/loop.py:661",
+    "where": "src/vayke/brain/loop.py:679",
     "note": "How a request ended, shown with the task in the panel and in History."
   },
   {
     "text": "I got stuck repeating the same step without any effect.",
-    "where": "src/vayke/brain/loop.py:687",
+    "where": "src/vayke/brain/loop.py:705",
     "note": "How a request ended, shown with the task in the panel and in History."
   },
   {
     "text": "Type into the password field",
-    "where": "src/vayke/brain/loop.py:784, src/vayke/brain/loop.py:432, src/vayke/brain/loop.py:836",
+    "where": "src/vayke/brain/loop.py:802, src/vayke/brain/loop.py:448, src/vayke/brain/loop.py:854",
     "note": "a step in the panel's list of what Vayke did"
   },
   {
@@ -2239,6 +2239,198 @@
     "text": "The check could not run ({error}).",
     "where": "src/vayke/controller.py:1390",
     "note": "the result of checking a key Placeholders {error} are filled in by Vayke: keep them, you may move them. {error} is a technical name or reason, usually in English."
+  },
+  {
+    "text": "Page down",
+    "where": "src/vayke/core/instant.py:648"
+  },
+  {
+    "text": "Page up",
+    "where": "src/vayke/core/instant.py:649"
+  },
+  {
+    "text": "Go to the top",
+    "where": "src/vayke/core/instant.py:650"
+  },
+  {
+    "text": "Go to the bottom",
+    "where": "src/vayke/core/instant.py:651"
+  },
+  {
+    "text": "Next tab",
+    "where": "src/vayke/core/instant.py:652"
+  },
+  {
+    "text": "Previous tab",
+    "where": "src/vayke/core/instant.py:653"
+  },
+  {
+    "text": "New tab",
+    "where": "src/vayke/core/instant.py:654"
+  },
+  {
+    "text": "Close the tab",
+    "where": "src/vayke/core/instant.py:655"
+  },
+  {
+    "text": "Reopen the closed tab",
+    "where": "src/vayke/core/instant.py:656"
+  },
+  {
+    "text": "Zoom in",
+    "where": "src/vayke/core/instant.py:657"
+  },
+  {
+    "text": "Zoom out",
+    "where": "src/vayke/core/instant.py:658"
+  },
+  {
+    "text": "Reset the zoom",
+    "where": "src/vayke/core/instant.py:659"
+  },
+  {
+    "text": "Copy",
+    "where": "src/vayke/core/instant.py:660"
+  },
+  {
+    "text": "Paste",
+    "where": "src/vayke/core/instant.py:661"
+  },
+  {
+    "text": "Cut",
+    "where": "src/vayke/core/instant.py:662"
+  },
+  {
+    "text": "Undo",
+    "where": "src/vayke/core/instant.py:663"
+  },
+  {
+    "text": "Redo",
+    "where": "src/vayke/core/instant.py:664"
+  },
+  {
+    "text": "Select all",
+    "where": "src/vayke/core/instant.py:665"
+  },
+  {
+    "text": "Save",
+    "where": "src/vayke/core/instant.py:666, src/vayke/ui/widgets.py:3305",
+    "note": "Button label: keep it short."
+  },
+  {
+    "text": "Find on the page",
+    "where": "src/vayke/core/instant.py:667"
+  },
+  {
+    "text": "Refresh the page",
+    "where": "src/vayke/core/instant.py:668"
+  },
+  {
+    "text": "Go back",
+    "where": "src/vayke/core/instant.py:669"
+  },
+  {
+    "text": "Go forward",
+    "where": "src/vayke/core/instant.py:670"
+  },
+  {
+    "text": "New window",
+    "where": "src/vayke/core/instant.py:671"
+  },
+  {
+    "text": "Close the window",
+    "where": "src/vayke/core/instant.py:672"
+  },
+  {
+    "text": "Minimize the window",
+    "where": "src/vayke/core/instant.py:673"
+  },
+  {
+    "text": "Maximize the window",
+    "where": "src/vayke/core/instant.py:674"
+  },
+  {
+    "text": "Show the desktop",
+    "where": "src/vayke/core/instant.py:675"
+  },
+  {
+    "text": "Switch windows",
+    "where": "src/vayke/core/instant.py:676"
+  },
+  {
+    "text": "Take a screenshot",
+    "where": "src/vayke/core/instant.py:677"
+  },
+  {
+    "text": "Lock the computer",
+    "where": "src/vayke/core/instant.py:678"
+  },
+  {
+    "text": "Open the Start menu",
+    "where": "src/vayke/core/instant.py:679"
+  },
+  {
+    "text": "Turn the volume up",
+    "where": "src/vayke/core/instant.py:680"
+  },
+  {
+    "text": "Turn the volume down",
+    "where": "src/vayke/core/instant.py:681"
+  },
+  {
+    "text": "Mute or unmute the sound",
+    "where": "src/vayke/core/instant.py:682"
+  },
+  {
+    "text": "Click",
+    "where": "src/vayke/core/instant.py:683"
+  },
+  {
+    "text": "Double-click",
+    "where": "src/vayke/core/instant.py:684"
+  },
+  {
+    "text": "Right-click",
+    "where": "src/vayke/core/instant.py:685"
+  },
+  {
+    "text": "Middle-click",
+    "where": "src/vayke/core/instant.py:686"
+  },
+  {
+    "text": "Triple-click",
+    "where": "src/vayke/core/instant.py:687"
+  },
+  {
+    "text": "Scroll down",
+    "where": "src/vayke/core/instant.py:704"
+  },
+  {
+    "text": "Scroll up",
+    "where": "src/vayke/core/instant.py:704"
+  },
+  {
+    "text": "Scroll right",
+    "where": "src/vayke/core/instant.py:706"
+  },
+  {
+    "text": "Scroll left",
+    "where": "src/vayke/core/instant.py:706"
+  },
+  {
+    "text": "Type \"{text}\"",
+    "where": "src/vayke/core/instant.py:708",
+    "note": "{text} is what is typed, as written Placeholders {text} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "Open \"{name}\"",
+    "where": "src/vayke/core/instant.py:710",
+    "note": "{name} is an app, folder or address Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
+  },
+  {
+    "text": "Press {keys}",
+    "where": "src/vayke/core/instant.py:712",
+    "note": "{keys} is a key or shortcut, e.g. Ctrl+S Placeholders {keys} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "it looks like a command that erases files or a whole drive",
@@ -8527,11 +8719,6 @@
     "text": "Show the key",
     "where": "src/vayke/ui/widgets.py:3303, src/vayke/ui/widgets.py:3472",
     "note": "Tooltip and accessible name of an icon button."
-  },
-  {
-    "text": "Save",
-    "where": "src/vayke/ui/widgets.py:3305",
-    "note": "Button label: keep it short."
   },
   {
     "text": "Saved",
