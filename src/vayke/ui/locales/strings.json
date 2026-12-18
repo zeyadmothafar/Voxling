@@ -409,7 +409,7 @@
   },
   {
     "text": "Check your internet connection and try again.",
-    "where": "src/vayke/brain/live/gemini.py:89, src/vayke/brain/live/openai_realtime.py:167, src/vayke/brain/live/session.py:444, src/vayke/voice/stt.py:273",
+    "where": "src/vayke/brain/live/gemini.py:89, src/vayke/brain/live/openai_realtime.py:167, src/vayke/brain/live/session.py:449, src/vayke/voice/stt.py:273",
     "note": "hint under an error in a conversation Hint under a notice or an error: what the user can do about it."
   },
   {
@@ -694,357 +694,357 @@
   },
   {
     "text": "a minute",
-    "where": "src/vayke/brain/live/session.py:201",
+    "where": "src/vayke/brain/live/session.py:204",
     "note": "a length of time inside a sentence A count: one of two forms (one / many); {n} is the number. Singular: 'a minute'; plural: '{n} minutes'."
   },
   {
     "text": "{n} minutes",
-    "where": "src/vayke/brain/live/session.py:201",
+    "where": "src/vayke/brain/live/session.py:204",
     "note": "a length of time inside a sentence A count: one of two forms (one / many); {n} is the number. Singular: 'a minute'; plural: '{n} minutes'. Placeholders {n} are filled in by Vayke: keep them, you may move them. {n} is a number."
   },
   {
     "text": "{n} second",
-    "where": "src/vayke/brain/live/session.py:204",
+    "where": "src/vayke/brain/live/session.py:207",
     "note": "a length of time inside a sentence A count: one of two forms (one / many); {n} is the number. Singular: '{n} second'; plural: '{n} seconds'. Placeholders {n} are filled in by Vayke: keep them, you may move them. {n} is a number."
   },
   {
     "text": "{n} seconds",
-    "where": "src/vayke/brain/live/session.py:204, src/vayke/brain/live/session.py:203",
+    "where": "src/vayke/brain/live/session.py:207, src/vayke/brain/live/session.py:206",
     "note": "a length of time inside a sentence A count: one of two forms (one / many); {n} is the number. Singular: '{n} second'; plural: '{n} seconds'. Placeholders {n} are filled in by Vayke: keep them, you may move them. {n} is a number."
   },
   {
     "text": "Vayke could not start the conversation.",
-    "where": "src/vayke/brain/live/session.py:444",
+    "where": "src/vayke/brain/live/session.py:449",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Vayke could not open the microphone or the speakers.",
-    "where": "src/vayke/brain/live/session.py:462",
+    "where": "src/vayke/brain/live/session.py:467",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Check that a microphone is connected and that Windows lets apps use it.",
-    "where": "src/vayke/brain/live/session.py:463",
+    "where": "src/vayke/brain/live/session.py:468",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation was cut off.",
-    "where": "src/vayke/brain/live/session.py:980",
+    "where": "src/vayke/brain/live/session.py:985",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Start it again in a moment.",
-    "where": "src/vayke/brain/live/session.py:980",
+    "where": "src/vayke/brain/live/session.py:985",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation hit a problem.",
-    "where": "src/vayke/brain/live/session.py:1085, src/vayke/brain/live/session.py:1087",
+    "where": "src/vayke/brain/live/session.py:1092, src/vayke/brain/live/session.py:1094",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "The camera is on. Vayke sees it instead of your screen.",
-    "where": "src/vayke/brain/live/session.py:1121",
+    "where": "src/vayke/brain/live/session.py:1128",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Say \"stop the camera\" when you're done.",
-    "where": "src/vayke/brain/live/session.py:1122",
+    "where": "src/vayke/brain/live/session.py:1129",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The camera stopped sending pictures. Vayke sees your screen again.",
-    "where": "src/vayke/brain/live/session.py:1125",
+    "where": "src/vayke/brain/live/session.py:1132",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "It may have been unplugged or taken by another app.",
-    "where": "src/vayke/brain/live/session.py:1126",
+    "where": "src/vayke/brain/live/session.py:1133",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The camera is off. Vayke sees your screen again.",
-    "where": "src/vayke/brain/live/session.py:1131",
+    "where": "src/vayke/brain/live/session.py:1138",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Could not hear that",
-    "where": "src/vayke/brain/live/session.py:1323, src/vayke/controller.py:1475, src/vayke/controller.py:1482",
+    "where": "src/vayke/brain/live/session.py:1335, src/vayke/controller.py:1475, src/vayke/controller.py:1482",
     "note": "Notice in the panel (and a Windows notification): what happened. Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
     "text": "No answer yet. Check your internet connection and try again.",
-    "where": "src/vayke/brain/live/session.py:1335, src/vayke/ui/widgets.py:3545",
+    "where": "src/vayke/brain/live/session.py:1347, src/vayke/ui/widgets.py:3545",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "The conversation ended after {span} of quiet.",
-    "where": "src/vayke/brain/live/session.py:1784",
+    "where": "src/vayke/brain/live/session.py:1831",
     "note": "Notice in the panel (and a Windows notification): what happened. {span} is a length of time, such as \"a minute\" Placeholders {span} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Start it again whenever you want to talk.",
-    "where": "src/vayke/brain/live/session.py:1785",
+    "where": "src/vayke/brain/live/session.py:1832",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation ended because it reached {span}.",
-    "where": "src/vayke/brain/live/session.py:1791",
+    "where": "src/vayke/brain/live/session.py:1838",
     "note": "Notice in the panel (and a Windows notification): what happened. {span} is the time limit, such as \"20 minutes\" Placeholders {span} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Start a new one whenever you want to keep going.",
-    "where": "src/vayke/brain/live/session.py:1792",
+    "where": "src/vayke/brain/live/session.py:1839",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Working",
-    "where": "src/vayke/brain/live/session.py:1958, src/vayke/ui/panel.py:73, src/vayke/ui/shell_live.py:47",
+    "where": "src/vayke/brain/live/session.py:2008, src/vayke/ui/panel.py:73, src/vayke/ui/shell_live.py:49",
     "note": "a one-word state beside the name Vayke at the top of the panel the live button while Vayke acts on the PC; best under ~22 characters"
   },
   {
     "text": "Clicking",
-    "where": "src/vayke/brain/live/tools.py:590",
+    "where": "src/vayke/brain/live/tools.py:600",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Clicking {what}",
-    "where": "src/vayke/brain/live/tools.py:590",
+    "where": "src/vayke/brain/live/tools.py:600",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Double-clicking",
-    "where": "src/vayke/brain/live/tools.py:591",
+    "where": "src/vayke/brain/live/tools.py:601",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Double-clicking {what}",
-    "where": "src/vayke/brain/live/tools.py:591",
+    "where": "src/vayke/brain/live/tools.py:601",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Right-clicking",
-    "where": "src/vayke/brain/live/tools.py:592",
+    "where": "src/vayke/brain/live/tools.py:602",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Right-clicking {what}",
-    "where": "src/vayke/brain/live/tools.py:592",
+    "where": "src/vayke/brain/live/tools.py:602",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Middle-clicking",
-    "where": "src/vayke/brain/live/tools.py:593",
+    "where": "src/vayke/brain/live/tools.py:603",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Middle-clicking {what}",
-    "where": "src/vayke/brain/live/tools.py:593",
+    "where": "src/vayke/brain/live/tools.py:603",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Triple-clicking",
-    "where": "src/vayke/brain/live/tools.py:594",
+    "where": "src/vayke/brain/live/tools.py:604",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Triple-clicking {what}",
-    "where": "src/vayke/brain/live/tools.py:594",
+    "where": "src/vayke/brain/live/tools.py:604",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Typing",
-    "where": "src/vayke/brain/live/tools.py:595",
+    "where": "src/vayke/brain/live/tools.py:605",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Typing {what}",
-    "where": "src/vayke/brain/live/tools.py:595",
+    "where": "src/vayke/brain/live/tools.py:605",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Pasting",
-    "where": "src/vayke/brain/live/tools.py:596",
+    "where": "src/vayke/brain/live/tools.py:606",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Pasting {what}",
-    "where": "src/vayke/brain/live/tools.py:596",
+    "where": "src/vayke/brain/live/tools.py:606",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Pressing",
-    "where": "src/vayke/brain/live/tools.py:597",
+    "where": "src/vayke/brain/live/tools.py:607",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Pressing {what}",
-    "where": "src/vayke/brain/live/tools.py:597",
+    "where": "src/vayke/brain/live/tools.py:607",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Scrolling",
-    "where": "src/vayke/brain/live/tools.py:598",
+    "where": "src/vayke/brain/live/tools.py:608",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Scrolling {what}",
-    "where": "src/vayke/brain/live/tools.py:598",
+    "where": "src/vayke/brain/live/tools.py:608",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Opening",
-    "where": "src/vayke/brain/live/tools.py:599",
+    "where": "src/vayke/brain/live/tools.py:609",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Opening {what}",
-    "where": "src/vayke/brain/live/tools.py:599",
+    "where": "src/vayke/brain/live/tools.py:609",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Moving",
-    "where": "src/vayke/brain/live/tools.py:600",
+    "where": "src/vayke/brain/live/tools.py:610",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Moving {what}",
-    "where": "src/vayke/brain/live/tools.py:600",
+    "where": "src/vayke/brain/live/tools.py:610",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Focusing",
-    "where": "src/vayke/brain/live/tools.py:601",
+    "where": "src/vayke/brain/live/tools.py:611",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Focusing {what}",
-    "where": "src/vayke/brain/live/tools.py:601",
+    "where": "src/vayke/brain/live/tools.py:611",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Dragging",
-    "where": "src/vayke/brain/live/tools.py:602",
+    "where": "src/vayke/brain/live/tools.py:612",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Dragging {what}",
-    "where": "src/vayke/brain/live/tools.py:602",
+    "where": "src/vayke/brain/live/tools.py:612",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Waiting",
-    "where": "src/vayke/brain/live/tools.py:603",
+    "where": "src/vayke/brain/live/tools.py:613",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Waiting {what}",
-    "where": "src/vayke/brain/live/tools.py:603",
+    "where": "src/vayke/brain/live/tools.py:613",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Showing",
-    "where": "src/vayke/brain/live/tools.py:604",
+    "where": "src/vayke/brain/live/tools.py:614",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Showing {what}",
-    "where": "src/vayke/brain/live/tools.py:604",
+    "where": "src/vayke/brain/live/tools.py:614",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Holding",
-    "where": "src/vayke/brain/live/tools.py:605",
+    "where": "src/vayke/brain/live/tools.py:615",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Holding {what}",
-    "where": "src/vayke/brain/live/tools.py:605",
+    "where": "src/vayke/brain/live/tools.py:615",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Releasing",
-    "where": "src/vayke/brain/live/tools.py:606",
+    "where": "src/vayke/brain/live/tools.py:616",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Releasing {what}",
-    "where": "src/vayke/brain/live/tools.py:606",
+    "where": "src/vayke/brain/live/tools.py:616",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Pointing",
-    "where": "src/vayke/brain/live/tools.py:607",
+    "where": "src/vayke/brain/live/tools.py:617",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Pointing {what}",
-    "where": "src/vayke/brain/live/tools.py:607",
+    "where": "src/vayke/brain/live/tools.py:617",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Circling",
-    "where": "src/vayke/brain/live/tools.py:608",
+    "where": "src/vayke/brain/live/tools.py:618",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Circling {what}",
-    "where": "src/vayke/brain/live/tools.py:608",
+    "where": "src/vayke/brain/live/tools.py:618",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Highlighting",
-    "where": "src/vayke/brain/live/tools.py:609",
+    "where": "src/vayke/brain/live/tools.py:619",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Highlighting {what}",
-    "where": "src/vayke/brain/live/tools.py:609",
+    "where": "src/vayke/brain/live/tools.py:619",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Drawing",
-    "where": "src/vayke/brain/live/tools.py:610",
+    "where": "src/vayke/brain/live/tools.py:620",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Drawing {what}",
-    "where": "src/vayke/brain/live/tools.py:610",
+    "where": "src/vayke/brain/live/tools.py:620",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Clearing",
-    "where": "src/vayke/brain/live/tools.py:611",
+    "where": "src/vayke/brain/live/tools.py:621",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Clearing {what}",
-    "where": "src/vayke/brain/live/tools.py:611",
+    "where": "src/vayke/brain/live/tools.py:621",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Saved to your preferences on this PC.",
-    "where": "src/vayke/brain/live/tools.py:1351",
+    "where": "src/vayke/brain/live/tools.py:1361",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Working in the background",
-    "where": "src/vayke/brain/live/tools.py:2011, src/vayke/brain/live/tools.py:2032, src/vayke/brain/live/tools.py:1984",
+    "where": "src/vayke/brain/live/tools.py:2021, src/vayke/brain/live/tools.py:2042, src/vayke/brain/live/tools.py:1994",
     "note": "What Vayke is doing right now in a live conversation, beside the orb: keep it short. what Vayke is doing now, beside the orb in a conversation"
   },
   {
     "text": "Reading the screen",
-    "where": "src/vayke/brain/live/tools.py:2752",
+    "where": "src/vayke/brain/live/tools.py:2762",
     "note": "What Vayke is doing right now in a live conversation, beside the orb: keep it short."
   },
   {
     "text": "Looking for \"{what}\"",
-    "where": "src/vayke/brain/live/tools.py:2833",
+    "where": "src/vayke/brain/live/tools.py:2843",
     "note": "What Vayke is doing right now in a live conversation, beside the orb: keep it short. {what} is the user's or the model's words Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Checking the screen",
-    "where": "src/vayke/brain/live/tools.py:2896, src/vayke/brain/providers/open_models.py:80",
+    "where": "src/vayke/brain/live/tools.py:2906, src/vayke/brain/providers/open_models.py:80",
     "note": "What Vayke is doing right now in a live conversation, beside the orb: keep it short. heading in the open models guide: quick checks that a step worked"
   },
   {
@@ -1109,7 +1109,7 @@
   },
   {
     "text": "Thinking",
-    "where": "src/vayke/brain/loop.py:677, src/vayke/ui/panel.py:72, src/vayke/ui/shell_live.py:41",
+    "where": "src/vayke/brain/loop.py:677, src/vayke/ui/panel.py:72, src/vayke/ui/shell_live.py:43",
     "note": "Short status beside the orb while a request runs: keep it short (about 30 characters). a one-word state beside the name Vayke at the top of the panel the live button; best under ~22 characters"
   },
   {
@@ -6899,7 +6899,7 @@
   },
   {
     "text": "Listening",
-    "where": "src/vayke/ui/onboarding.py:974, src/vayke/ui/panel.py:71, src/vayke/ui/shell_live.py:37",
+    "where": "src/vayke/ui/onboarding.py:974, src/vayke/ui/panel.py:71, src/vayke/ui/shell_live.py:39",
     "note": "shown on the button while the microphone is checked a one-word state beside the name Vayke at the top of the panel the live button, Vayke waits for you to speak; best under ~22 characters"
   },
   {
@@ -7166,17 +7166,17 @@
   },
   {
     "text": "Unmute microphone",
-    "where": "src/vayke/ui/overlay_hit.py:135, src/vayke/ui/shell_live.py:406",
+    "where": "src/vayke/ui/overlay_hit.py:135, src/vayke/ui/shell_live.py:408",
     "note": "Accessible name, read aloud by screen readers. the small button beside the orb (and a menu item) while the microphone is muted in a conversation"
   },
   {
     "text": "Mute microphone",
-    "where": "src/vayke/ui/overlay_hit.py:137, src/vayke/ui/shell_live.py:407",
+    "where": "src/vayke/ui/overlay_hit.py:137, src/vayke/ui/shell_live.py:409",
     "note": "Accessible name, read aloud by screen readers. the small button beside the orb (and a menu item) during a conversation; Vayke stops hearing you until you unmute"
   },
   {
     "text": "Vayke does not hear you while the microphone is muted.",
-    "where": "src/vayke/ui/overlay_hit.py:138, src/vayke/ui/shell_live.py:440",
+    "where": "src/vayke/ui/overlay_hit.py:138, src/vayke/ui/shell_live.py:442",
     "note": "Accessible description, read aloud by screen readers. Read by screen readers for the mute button beside the orb Tooltip."
   },
   {
@@ -7563,7 +7563,7 @@
   },
   {
     "text": "Conversation",
-    "where": "src/vayke/ui/settings.py:32, src/vayke/ui/settings.py:456, src/vayke/ui/shell_live.py:517",
+    "where": "src/vayke/ui/settings.py:32, src/vayke/ui/settings.py:456, src/vayke/ui/shell_live.py:519",
     "note": "settings page name in the side rail Page title or the lead sentence under it. Accessible name, read aloud by screen readers. accessible name of the live captions (what you and Vayke said)"
   },
   {
@@ -9146,68 +9146,73 @@
     "note": "label above the outline of the one window Vayke sees; {app} is an app such as Excel Placeholders {app} are filled in by Vayke: keep them, you may move them."
   },
   {
+    "text": "Waiting for your OK: {step}",
+    "where": "src/vayke/ui/shell_live.py:38",
+    "note": "{step} is the step that needs a yes, e.g. Generate 5 images Placeholders {step} are filled in by Vayke: keep them, you may move them."
+  },
+  {
     "text": "You're speaking",
-    "where": "src/vayke/ui/shell_live.py:39",
+    "where": "src/vayke/ui/shell_live.py:41",
     "note": "the live button while you talk; best under ~22 characters"
   },
   {
     "text": "Speaking",
-    "where": "src/vayke/ui/shell_live.py:43",
+    "where": "src/vayke/ui/shell_live.py:45",
     "note": "the live button while Vayke talks; best under ~22 characters"
   },
   {
     "text": "Working: {task}",
-    "where": "src/vayke/ui/shell_live.py:46",
+    "where": "src/vayke/ui/shell_live.py:48",
     "note": "{task} is the step Vayke is doing, e.g. Clicking \"Send\" Placeholders {task} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Starting",
-    "where": "src/vayke/ui/shell_live.py:49",
+    "where": "src/vayke/ui/shell_live.py:51",
     "note": "the live button while a conversation starts; best under ~22 characters"
   },
   {
     "text": "Reconnecting",
-    "where": "src/vayke/ui/shell_live.py:51",
+    "where": "src/vayke/ui/shell_live.py:53",
     "note": "the live button while the connection comes back"
   },
   {
     "text": "The conversation could not start. Click to try again.",
-    "where": "src/vayke/ui/shell_live.py:53",
+    "where": "src/vayke/ui/shell_live.py:55",
     "note": "the live button after a failure (wraps over up to three short lines)"
   },
   {
     "text": "Start talking",
-    "where": "src/vayke/ui/shell_live.py:54, src/vayke/ui/shell_live.py:186, src/vayke/ui/tray.py:203, src/vayke/ui/tray.py:293",
+    "where": "src/vayke/ui/shell_live.py:56, src/vayke/ui/shell_live.py:188, src/vayke/ui/tray.py:203, src/vayke/ui/tray.py:293",
     "note": "the live button before a conversation (a verb: start one); best under ~22 characters Menu item. starts a live conversation"
   },
   {
     "text": "Ending in {n} s unless you speak",
-    "where": "src/vayke/ui/shell_live.py:83, src/vayke/ui/shell_live.py:83",
+    "where": "src/vayke/ui/shell_live.py:85, src/vayke/ui/shell_live.py:85",
     "note": "{n} is whole seconds, \"s\" the short unit; one line under the live button A count: one of two forms (one / many); {n} is the number. Singular: 'Ending in {n} s unless you speak'; plural: 'Ending in {n} s unless you speak'. Placeholders {n} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "≈ {amount} so far",
-    "where": "src/vayke/ui/shell_live.py:99",
+    "where": "src/vayke/ui/shell_live.py:101",
     "note": "the estimated cost of the conversation so far, under the live button and on the orb; {amount} is money such as $0.04 Placeholders {amount} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "End conversation",
-    "where": "src/vayke/ui/shell_live.py:183, src/vayke/ui/tray.py:291",
+    "where": "src/vayke/ui/shell_live.py:185, src/vayke/ui/tray.py:291",
     "note": "accessible name of the live button while a conversation is on menu item; ends the live conversation"
   },
   {
     "text": "End the conversation",
-    "where": "src/vayke/ui/shell_live.py:184",
+    "where": "src/vayke/ui/shell_live.py:186",
     "note": "tooltip of the live button"
   },
   {
     "text": "Start a conversation. Talk freely; it ends after a quiet minute.",
-    "where": "src/vayke/ui/shell_live.py:187",
+    "where": "src/vayke/ui/shell_live.py:189",
     "note": "tooltip of the live button"
   },
   {
     "text": "End@@ends the conversation",
-    "where": "src/vayke/ui/shell_live.py:248",
+    "where": "src/vayke/ui/shell_live.py:250",
     "note": "a small pill in the live button that ends the conversation; keep it short (not the End key)"
   },
   {

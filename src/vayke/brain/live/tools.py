@@ -509,6 +509,16 @@ def spoken_answer(text: str) -> str | None:
 # --------------------------------------------------------------------------- confirmations
 
 
+# What a parked step's result tells the model to do now: a question nobody says aloud leaves the user in silence
+# (the presentation request: the model talked about something else first and asked 14 s later).
+ASK_NOW = ("Ask the user aloud now, in one short sentence, before saying or doing anything else, then wait for "
+           "their answer.")
+
+
+def _asking(pc: "Pending") -> dict:
+    return {"id": pc.id, "what": pc.what, "why": pc.why, "ask": ASK_NOW}
+
+
 @dataclass
 class Pending:
     """One risky line parked until the user answers."""
@@ -2013,7 +2023,7 @@ class LiveTools:
         pc.continuation = asyncio.ensure_future(self._continue(pc))
         self._continuations.add(pc.continuation)
         pc.continuation.add_done_callback(self._continuations.discard)
-        return {"ok": False, "skill": name, "needs_confirmation": {"id": pc.id, "what": pc.what, "why": pc.why}}
+        return {"ok": False, "skill": name, "needs_confirmation": _asking(pc)}
 
     def _skill_out(self, out: dict) -> dict:
         out = dict(out)
@@ -2203,7 +2213,7 @@ class LiveTools:
                 self._continuations.add(pc.continuation)
                 pc.continuation.add_done_callback(self._continuations.discard)
                 out = await self._outcome(False, list(results))
-                out["needs_confirmation"] = {"id": pc.id, "what": pc.what, "why": pc.why}
+                out["needs_confirmation"] = _asking(pc)
                 return out
             assert res is not None
             self._line_vias.append(res.via or "")
