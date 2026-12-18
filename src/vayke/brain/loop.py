@@ -43,6 +43,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from ..core import spending
 from ..core.config import Settings
 from ..core.types import (
     ChatMessage,
@@ -60,6 +61,7 @@ from ..core.types import (
 from ..core.text import N_, fmt
 from ..skills.runner import DraftTracker
 from .executor import BrainEvents, Executor, TurnContext
+from .evidence import CHECKED_LABEL, UNCONFIRMED_LABEL, Proof, skill_verdict
 from .history import RunLog
 from .prompt import Step, Turn, parse_verdict, system_prompt, user_message, verify_messages
 
@@ -96,6 +98,13 @@ class Outcome:
     usage: Usage = field(default_factory=Usage)
     steps: int = 0
     ended: str = ""  # how the run history records it, when ``state`` does not say (history.END_STATES)
+    # state "done" only: what proves it (brain.evidence). True: it changed something and a read-back or a check
+    # confirmed every change. A done without proof of its changes has ended="unconfirmed".
+    checked: bool = False
+
+    @property
+    def unconfirmed(self) -> bool:
+        return self.state == "done" and self.ended == "unconfirmed"
 
     def history_state(self) -> str:
         """How the run history records this outcome (``history.END_STATES``)."""
@@ -273,14 +282,16 @@ class Brain:
         """
         s = self.d.settings
         stop = asyncio.Event()
-        ctx = TurnContext(mode=mode, should_stop=stop.is_set)
+        ctx = TurnContext(mode=mode, should_stop=stop.is_set, proof=Proof())
         me = _Run(self, stop, ctx, setting=s.mode)
         self._runs.append(me)
         token = _RUN.set(me)
+        kind = spending.set_kind_token("task")  # its model calls are booked as a task, even inside a conversation
         try:
             return await self._run(me, request, mode, lines=lines, earlier=earlier, provider_spec=provider_spec,
                                    speed=speed, drafts=drafts)
         finally:
+            spending.reset_kind(kind)
             _RUN.reset(token)
             if me in self._runs:
                 self._runs.remove(me)
@@ -356,15 +367,17 @@ class Brain:
                 st.state = "skipped"
         publish(outcome.state, outcome.summary or outcome.question)
         runlog.close(outcome.history_state(), outcome.summary or outcome.question,
-                     outcome.usage.input_tokens, outcome.usage.output_tokens)
+                     outcome.usage.input_tokens, outcome.usage.output_tokens, checked=outcome.checked)
         if me.secret_typed:
             try:
                 await asyncio.to_thread(_rescrub, runlog)
             except asyncio.CancelledError:
                 pass  # stopped meanwhile: the scrub still finishes in its thread, and the end below must run
         ev = self.d.events
-        if outcome.state == "done":
-            ev.state("done", outcome.summary[:80])
+        if outcome.unconfirmed:
+            ev.state("paused", UNCONFIRMED_LABEL)  # never the green check without proof
+        elif outcome.state == "done":
+            ev.state("done", CHECKED_LABEL if outcome.checked else outcome.summary[:80])
         elif outcome.state == "waiting":
             ev.state("paused", N_("Waiting for your answer"))
         elif outcome.state == "stopped":
@@ -415,6 +428,7 @@ class Brain:
 
     async def _run_instant(self, lines, ctx, steps, executor, publish, runlog) -> Outcome:
         from ..core.commands import parse_line
+        from ..core.instant import describe_instant
 
         ctx.user_directed = True
         self.d.events.state("working", "")
@@ -423,17 +437,34 @@ class Brain:
             ctx.frame = await asyncio.to_thread(self._grab, ctx.window, self.d.settings.max_edge)
         except Exception:
             ctx.frame = None
+        # The same line several times in a row ("volume up" is five key presses) is one step.
+        runs: list[tuple[str, int]] = []
         for line in lines:
+            if runs and runs[-1][0] == line:
+                runs[-1] = (line, runs[-1][1] + 1)
+            else:
+                runs.append((line, 1))
+        for line, times in runs:
             if self._stop.is_set():
                 return Outcome("stopped", N_("Stopped."))
             try:
                 cmd = parse_line(line)
             except CommandError as exc:
                 return Outcome("failed", str(exc))
-            step = Step(text=self._describe(cmd, None), raw=line, state="running")
+            # In the user's language: what they asked for, not the key that does it.
+            step = Step(text=describe_instant(line) or self._describe(cmd, None), raw=line, state="running")
             steps.append(step)
             publish()
-            res = await executor.run(cmd, ctx)
+            stopped = False
+            for done in range(times):
+                if done and self._stop.is_set():
+                    stopped = True
+                    break
+                ctx.skill_out = None
+                res = await executor.run(cmd, ctx)
+                _record_proof(ctx, cmd, res, skill_out=ctx.skill_out, literal=True)
+                if not res.ok:
+                    break
             if cmd.verb == "type" and ctx.secure_target:
                 # It landed in a password field: never keep what was typed (a short one is not scrubbed).
                 self._secret_typed()
@@ -445,7 +476,15 @@ class Brain:
             publish()
             if not res.ok:
                 return Outcome("failed", res.detail or N_("That did not work."))
-        return Outcome("done", steps[-1].text if steps else N_("Done."))
+            if stopped:
+                return Outcome("stopped", N_("Stopped."))
+        said = steps[-1].text if steps else N_("Done.")
+        proof = ctx.proof
+        if proof is not None and not proof.complete:
+            # A skill changed something and did not read it back: say so, never a plain "done".
+            return Outcome("done", fmt("{done} I could not confirm that it worked.", done=said),  # tr: {done} is what Vayke did, such as "Set the volume to 40%."
+                           ended="unconfirmed")
+        return Outcome("done", said, checked=bool(proof is not None and proof.checked))
 
     # ------------------------------------------------------------------ choosing the model
 
@@ -634,7 +673,12 @@ class Brain:
                     ev.say(result.text)
                     return Outcome("waiting", question=result.text, usage=usage)
                 if result.kind == "done":
-                    needs_check = s.verify_done and ctx.acted and mode in ("background", "drive")
+                    # The completion contract (brain.evidence): a change that no read-back confirmed is checked
+                    # on the screen. A job whose every change read itself back needs no screenshot check.
+                    proof: Proof = ctx.proof
+                    unproven = mode in ("background", "drive") and not proof.complete
+                    needs_check = s.verify_done and unproven
+                    unsure = unproven and not needs_check  # the check is turned off: nothing can confirm it
                     if needs_check:
                         # Every done is checked, up to MAX_CHECKS times. Success is never announced
                         # while the latest check says the task is not finished.
@@ -648,8 +692,12 @@ class Brain:
                                                         frame=early.frame if early is not None else None)
                         timing["check"] = time.perf_counter() - checked - timing["settle"]
                         self._log_turn(turn_i, result, tstats, timing, planner, turn_started,
-                                       verdict="yes" if ok else "no")
-                        if not ok:
+                                       verdict={True: "yes", False: "no"}.get(ok, "unsure"))
+                        if ok is True:
+                            proof.confirmed()
+                        elif ok is None:
+                            unsure = True  # the check could not tell: done is not confirmed
+                        else:
                             left = (reason or "the screen does not show the result yet").rstrip(".")
                             if checks >= MAX_CHECKS:
                                 return Outcome("failed", fmt("I am not sure it worked. A check of the screen says: {reason}.",  # tr: {reason} is what a quick look at the screen found, in the model's words
@@ -664,9 +712,14 @@ class Brain:
                     else:
                         self._log_turn(turn_i, result, tstats, timing, planner, turn_started)
                     early = None
+                    if unsure:
+                        # Never a plain "done" without proof: what was done, and that it is not confirmed.
+                        line = fmt("{done} I could not confirm that it worked.", done=result.text or N_("Done."))  # tr: {done} is what Vayke did, such as "Moved the chart."
+                        ev.say(line)
+                        return Outcome("done", line, usage=usage, ended="unconfirmed")
                     if not said and result.text:
                         ev.say(result.text)
-                    return Outcome("done", result.text or N_("Done."), usage=usage)
+                    return Outcome("done", result.text or N_("Done."), usage=usage, checked=proof.checked)
 
                 # ---- the turn ended without done: prepare the next one
                 if result.produced == 0:
@@ -829,6 +882,7 @@ class Brain:
             ran_at = time.perf_counter()
             ctx.skill_out = None
             res = await executor.run(cmd, ctx)
+            _record_proof(ctx, cmd, res, skill_out=ctx.skill_out if skill else None, literal=False)
             if skill and ctx.skill_out is not None:
                 from ..skills.runner import short_result
 
@@ -1063,8 +1117,9 @@ class Brain:
         return _Obs(frame, table, window, "early")
 
     async def _verify(self, request: str, claimed: str, steps: list[Step], spec: str, usage: Usage, *,
-                      frame: Frame | None = None) -> tuple[bool, str]:
-        """Ask the quick model whether the screen shows the task done. Errors count as yes.
+                      frame: Frame | None = None) -> tuple[bool | None, str]:
+        """Ask the quick model whether the screen shows the task done: True, False, or None when the check
+        failed or could not tell (that confirms nothing: ``brain.evidence``).
 
         ``frame``: a screenshot taken once the screen had settled after the last step (the settle's
         early read), so none needs taking again."""
@@ -1086,8 +1141,8 @@ class Brain:
             usage.add(provider.last_usage)
             return parse_verdict(reply)
         except Exception:
-            log.warning("verification failed; accepting done", exc_info=True)
-            return True, ""
+            log.warning("verification failed; the result is not confirmed", exc_info=True)
+            return None, ""
         finally:
             if provider is not None:
                 try:
@@ -1132,6 +1187,23 @@ class Brain:
             return False, ""  # the caller says "the screen does not show the result yet"
         log.info("decision model unsure whether the task is done; asking the chat model")
         return None
+
+
+def _record_proof(ctx: TurnContext, cmd: Command, res: Any, *, skill_out: dict | None, literal: bool) -> None:
+    """Add one step that ran to the job's evidence (``brain.evidence``).
+
+    A skill's change counts as proven when it read itself back. A mouse or keyboard step the model chose is a
+    change only a check can confirm; one the user typed as an instant line is the input they asked for, so it
+    needs no proof of its own. Practice and "Show me how" change nothing."""
+    proof = ctx.proof
+    if proof is None or ctx.mode not in ("background", "drive"):
+        return
+    if cmd.verb == "do":
+        verdict = skill_verdict(skill_out)  # a read-back that saw no change counts, even on a failed step
+        if verdict is not None:
+            proof.change(verdict)
+    elif cmd.acts and not literal and getattr(res, "ok", False):
+        proof.change(False)
 
 
 def _rescrub(runlog: RunLog) -> None:

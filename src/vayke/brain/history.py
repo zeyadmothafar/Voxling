@@ -22,13 +22,16 @@ from ..core.config import runs_dir
 from ..core.redact import scrub
 
 # How a run ended, as its "end" row says:
-#   done         the job really completed (a Practice run: the rehearsal did)
+#   done         the job really completed (a Practice run: the rehearsal did). When it changed something, the
+#                end row also says ``checked``: a read-back or a check of the screen confirmed it
+#                (``brain.evidence``); "done" rows without it changed nothing, or predate the check
+#   unconfirmed  Vayke did the steps and said it finished, but nothing could confirm that it worked
 #   interrupted  the user stopped it (Esc, Stop, taking over, talking over a running action) or the
 #                connection dropped
 #   failed       an error ended it
 #   gave_up      Vayke stopped trying: its reminders, checks or steps ran out
 #   waiting      it stopped to ask the user something
-END_STATES = ("done", "interrupted", "failed", "gave_up", "waiting")
+END_STATES = ("done", "unconfirmed", "interrupted", "failed", "gave_up", "waiting")
 # Older records: "stopped" meant interrupted; a run with no end row was cut off (Vayke closed or crashed).
 _OLD_STATES = {"stopped": "interrupted"}
 
@@ -83,6 +86,7 @@ class RunSummary:
     input_tokens: int
     output_tokens: int
     path: Path
+    checked: bool = False  # state "done" after a change that a read-back or a check confirmed
 
 
 class RunLog:
@@ -144,9 +148,12 @@ class RunLog:
         with history_lock:
             delete_run(self.path)
 
-    def close(self, state: str, summary: str = "", input_tokens: int = 0, output_tokens: int = 0) -> None:
+    def close(self, state: str, summary: str = "", input_tokens: int = 0, output_tokens: int = 0, *,
+              checked: bool = False) -> None:
+        """``checked``: the run changed something, and a read-back or a check confirmed it (``brain.evidence``)."""
         if self._closed:
             return
+        extra = {"checked": True} if checked and state == "done" else {}
         self.event(
             "end",
             state=state,
@@ -154,6 +161,7 @@ class RunLog:
             duration_s=round(time.time() - self.started, 2),
             input_tokens=input_tokens,
             output_tokens=output_tokens,
+            **extra,
         )
         self._closed = True
 
@@ -197,6 +205,7 @@ def _summarise(path: Path) -> RunSummary | None:
         input_tokens=int(end.get("input_tokens", 0)) if end else 0,
         output_tokens=int(end.get("output_tokens", 0)) if end else 0,
         path=path,
+        checked=bool(end and end.get("checked") is True and _state(end) == "done"),
     )
 
 

@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import io
+import logging
 import math
 import ntpath
 import os
@@ -41,6 +42,8 @@ from vayke.core.text import N_
 from .base import SAFE, FunctionSkill, Risk, SkillContext, SkillResult, register
 from .files import Refused, _check_name, _fail, _resolve
 from .images import _BAD_PATH, _MAX_PIXELS, _SAVE_ERROR, _check_destination, _Generation, _save
+
+log = logging.getLogger("vayke.skills.draw")
 
 MAX_SHAPES = 200
 MAX_POINTS = 500  # per shape
@@ -2812,6 +2815,35 @@ _PASTE = ('To put it into the Paint window that is already open, bring Paint to 
           'picture is larger), still selected, so it can be dragged into place.')
 
 
+def _picture_check(path: Path, size: tuple[int, int], asked: int, drawn: int, live: Any, choice: str,
+                   opened: bool, copied: bool) -> tuple[bool | None, str]:
+    """The completion contract's read-back of a picture: the saved PNG (it is there, a picture of the right
+    size), how many of the shapes asked for were drawn, and where it is shown as far as the skill knows
+    (the live route's own count of steps done). False when the picture is missing or has fewer shapes than
+    were asked for; None when it is saved but could not be shown where it was asked to be."""
+    if not path.is_file():
+        return False, f'the picture file "{path}" is not there'
+    with Image.open(path) as saved:
+        if saved.size != tuple(size):
+            return False, f'"{path.name}" is {saved.size[0]}x{saved.size[1]} pixels, not {size[0]}x{size[1]}'
+    if drawn < asked:
+        return False, (f"drew {drawn} of {asked} shapes ({asked - drawn} skipped); "
+                       f'"{path.name}" holds only those')
+    saved_text = f'all {asked} shapes drawn and saved in "{path.name}"'
+    if live is not None and live.ok:
+        if live.ops and live.done < live.ops:
+            return False, f"Paint drew only {live.done} of {live.ops} steps of the picture"
+        return True, f"{saved_text}; Paint finished all {live.done} drawing steps"
+    if choice == "paint_live" or choice == "paint":
+        if opened:
+            return True, f"{saved_text}; opened in Paint"
+        return None, f"{saved_text}; not shown in Paint"
+    if choice == "clipboard":
+        return (True, f"{saved_text}; put on the clipboard") if copied else (None,
+                                                                             f"{saved_text}; not on the clipboard")
+    return True, saved_text
+
+
 async def draw_picture(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     try:
         path, create = args.get("_destination") or await asyncio.to_thread(plan_destination, args, ctx)
@@ -2866,7 +2898,14 @@ async def draw_picture(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         summary += f" {len(skipped)} shape{'s were' if len(skipped) != 1 else ' was'} skipped (see data.skipped)."
     if live is not None and live.stopped:  # stopped part way (the user took over): not done
         return SkillResult(False, summary, data, _STOPPED)
-    return SkillResult(True, summary, data)
+    result = SkillResult(True, summary, data)
+    asked = len(args["shapes"]) if isinstance(args.get("shapes"), list) else drawn
+    try:
+        result.verified, result.seen = await asyncio.to_thread(
+            _picture_check, path, (img.width, img.height), asked, drawn, live, choice, opened, copied)
+    except Exception as exc:  # noqa: BLE001 - a read-back never fails the skill
+        log.info("picture read-back failed (%s)", type(exc).__name__)
+    return result
 
 
 _COLOUR_HELP = 'A colour name ("red", "dark gray", "sky blue") or #RRGGBB.'

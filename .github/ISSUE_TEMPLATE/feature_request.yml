@@ -1,0 +1,33 @@
+name: Feature request
+description: An idea for something Vayke could do, or do better.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to do?
+      description: Describe the job or the problem in your own words, not the solution yet.
+      placeholder: I often move files from Downloads into folders by type, and it takes many clicks.
+    validations:
+      required: true
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: What would you say to Vayke, and what should happen?
+      placeholder: I say "tidy my Downloads folder" and Vayke shows me the plan, then moves the files when I say yes.
+    validations:
+      required: true
+
+  - type: textarea
+    id: safety
+    attributes:
+      label: Anything Vayke should ask first?
+      description: Should any step need your yes, such as sending, deleting or paying?
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Apps involved, languages, other tools that already do this.

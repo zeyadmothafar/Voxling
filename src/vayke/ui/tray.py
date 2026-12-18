@@ -83,6 +83,8 @@ class Tray(QObject):
         self._state = "idle"
         self._frame = 0
         self._mode = ctx.settings.mode if ctx.settings.mode in W.MODE_ORDER else "background"
+        self._share: dict = {"shared": False}  # what Vayke sees: the whole screen or one window
+        self.outline = None  # the soft outline around the shared window (vayke.ui.share_outline)
         self._last_toast = 0.0
         self._last_toast_kind = ""  # "update" when the last balloon offered a new version
         self.updates = None  # ui.updates.UpdateChecker, set in start()
@@ -157,7 +159,8 @@ class Tray(QObject):
                 pass
         if self.icon is not None:
             self.icon.hide()
-        for w in (self.panel, self.onboarding, self.settings_window, self.history_window, self.examples_window):
+        for w in (self.panel, self.onboarding, self.settings_window, self.history_window, self.examples_window,
+                  self.outline):
             if w is not None:
                 w.close()
 
@@ -177,6 +180,7 @@ class Tray(QObject):
             (b.liveMuted, self._on_muted),
             (b.privateChanged, self._on_private),
             (b.showOpenModelsRequested, self.show_open_models),
+            (b.shareChanged, self._on_share),
             (b.taskChanged, self._on_task),
             (b.confirmRequested, self._on_confirm),
             (b.confirmResolved, self._on_confirm_resolved),
@@ -209,6 +213,8 @@ class Tray(QObject):
         self.setup_action.triggered.connect(self.show_onboarding)
         self.examples_action = menu.addAction(tr("What can I say?"))  # tr: menu item; opens a list of example requests
         self.examples_action.triggered.connect(self.show_examples)
+        self.share_action = menu.addAction(tr("Share only this window"))  # tr: menu item: Vayke then sees and acts only in the window the user was working in
+        self.share_action.triggered.connect(self._toggle_share)
         menu.addSeparator()
         # A private conversation: nothing is saved and no memory is used; the second one also stays on this PC.
         self.private_action = menu.addAction(tr("Private conversation"))  # tr: menu item; turns private mode on or off
@@ -273,6 +279,13 @@ class Tray(QObject):
         else:
             self.stop_action.setText(tr("Stop"))  # tr: menu item; stops what Vayke is doing
         self.setup_action.setVisible(not self.ctx.settings.onboarded)
+        share = getattr(self, "share_action", None)
+        if share is not None:
+            if self._share.get("shared"):
+                share.setText(tr("Sharing only {app}: share the whole screen",  # tr: menu item while Vayke sees one window; {app} is an app such as Excel
+                                 app=str(self._share.get("name") or "")))
+            else:
+                share.setText(tr("Share only this window"))  # tr: menu item: Vayke then sees and acts only in the window the user was working in
         self.live_action.setVisible(self.ctx.settings.interaction != "push" and not self._private[1])
         if L.is_on(self._live):
             self.live_action.setText(tr("End conversation"))  # tr: menu item; ends the live conversation
@@ -512,6 +525,22 @@ class Tray(QObject):
         if state == "error":
             self._error = not self._panel_open()
         self._refresh_state()
+
+    def _toggle_share(self) -> None:
+        self.bridge.shareRequested.emit("screen" if self._share.get("shared") else "window")
+
+    def _on_share(self, state: dict) -> None:
+        self._share = dict(state) if isinstance(state, dict) else {"shared": False}
+        self._sync_menu()
+        try:
+            if self.outline is None and self._share.get("shared"):
+                from .share_outline import ShareOutline
+
+                self.outline = ShareOutline(self.ctx)
+            if self.outline is not None:
+                self.outline.set_state(self._share)
+        except Exception:
+            log.warning("the outline of the shared window could not be shown", exc_info=True)
 
     def _on_muted(self, muted: bool) -> None:
         self._muted = bool(muted) and L.is_on(self._live)

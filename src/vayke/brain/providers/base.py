@@ -746,28 +746,33 @@ class HttpProvider:
         self.last_stop_reason = ""
         prepared = prepare(messages, max_images=self.max_images)
         transient_left, adapt_left = 1, 4
-        while True:
-            yielded = False
-            inner = self._stream_once(prepared, max_tokens, effort)
-            try:
-                async for delta in inner:
-                    if delta:
-                        yielded = True
-                        yield delta
-                return
-            except ProviderError as err:
-                if yielded:
-                    raise  # the caller already acted on the text: never replay
-                if adapt_left > 0 and self._adapt(err):
-                    adapt_left -= 1
-                    continue
-                if transient_left > 0 and is_transient(err):
-                    transient_left -= 1
-                    await asyncio.sleep(retry_delay(err))
-                    continue
-                raise
-            finally:
-                await inner.aclose()  # closes the HTTP response now, not at GC time
+        try:
+            while True:
+                yielded = False
+                inner = self._stream_once(prepared, max_tokens, effort)
+                try:
+                    async for delta in inner:
+                        if delta:
+                            yielded = True
+                            yield delta
+                    return
+                except ProviderError as err:
+                    if yielded:
+                        raise  # the caller already acted on the text: never replay
+                    if adapt_left > 0 and self._adapt(err):
+                        adapt_left -= 1
+                        continue
+                    if transient_left > 0 and is_transient(err):
+                        transient_left -= 1
+                        await asyncio.sleep(retry_delay(err))
+                        continue
+                    raise
+                finally:
+                    await inner.aclose()  # closes the HTTP response now, not at GC time
+        finally:
+            from ..prices import book_call
+
+            book_call(self)  # what the call cost goes into the spending ledger, once per request
 
     def _stream_once(self, prepared: Prepared, max_tokens: int, effort: str) -> AsyncIterator[str]:
         raise NotImplementedError

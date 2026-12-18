@@ -215,11 +215,14 @@ def verify_messages(request: str, claimed: str, steps: list[Step], frame: Frame)
     ]
 
 
-def parse_verdict(reply: str) -> tuple[bool, str]:
-    """`yes: …` / `no: …` -> (complete, reason). Anything unclear counts as complete."""
+def parse_verdict(reply: str) -> tuple[bool | None, str]:
+    """`yes: …` / `no: …` -> (complete, reason). Anything unclear is None: it confirms nothing
+    (``brain.evidence``)."""
     line = next((ln.strip() for ln in reply.splitlines() if ln.strip()), "")
     low = line.lower().lstrip("`*- ")
+    reason = line.split(":", 1)[1].strip() if ":" in line else ""
     if low.startswith("no"):
-        reason = line.split(":", 1)[1].strip() if ":" in line else ""
         return False, reason or "the screen does not show the result"
-    return True, line.split(":", 1)[1].strip() if ":" in line else ""
+    if low.startswith("yes"):
+        return True, reason
+    return None, reason

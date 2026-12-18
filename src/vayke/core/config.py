@@ -142,6 +142,13 @@ class Settings:
     # Once a day, ask GitHub for the newest release's version number (nothing else is sent) and offer it.
     check_updates: bool = True
 
+    # spending: what Vayke may spend at the AI services (estimates; vayke.core.spending). 0 = no limit.
+    # At 80% of a limit Vayke says so once; at the limit it ends the conversation or task and starts
+    # no new paid one until the limit is raised or the period (the day, the month) is over.
+    spend_limit_conversation: float = 1.0
+    spend_limit_day: float = 0.0
+    spend_limit_month: float = 0.0
+
     # history
     history_enabled: bool = True
     memory_enabled: bool = True
@@ -151,6 +158,11 @@ class Settings:
     # this PC (only with an AI on this PC; nothing goes online).
     private_always: bool = False
     private_local: bool = False
+
+    # apps (Settings > Apps, vayke.core.access): program name -> "allow" | "ask" | "block" | "hide".
+    # Only levels that differ from the default are kept (password managers and banking apps start at "ask").
+    app_permissions: dict = field(default_factory=dict)
+    apps_used: dict = field(default_factory=dict)  # program name -> its name for people: the apps Vayke acted in
 
     def vendor(self) -> str:
         return self.provider.split(":", 1)[0]
@@ -168,6 +180,7 @@ def settings_path() -> Path:
 
 SETTINGS_VERSION = 3  # 2: drive_fallback gained "session", the new default. 3: the camera is off by default
 COMMAND_POLICIES: tuple[str, ...] = ("ask", "quiet")
+APP_LEVELS: tuple[str, ...] = ("allow", "ask", "block", "hide")  # core.access.LEVELS
 LEGACY_APP_NAMES: tuple[str, ...] = ("Amrak",)  # what the app was called before
 
 # The values a choice setting may hold. Kept here (not imported from the UI or brain modules, which
@@ -202,6 +215,9 @@ BOUNDS: dict[str, tuple[float, float]] = {
     "tts_rate": (0.5, 2.0),
     "live_silence_end_s": (10, 600),
     "live_max_minutes": (1, 120),
+    "spend_limit_conversation": (0, 10000),
+    "spend_limit_day": (0, 10000),
+    "spend_limit_month": (0, 10000),
 }
 
 
@@ -263,6 +279,9 @@ def load_settings(path: Path | None = None) -> Settings:
     for name, allowed in CHOICES.items():
         if getattr(s, name) not in allowed:
             setattr(s, name, getattr(Settings, name))  # an unknown value never loosens anything
+    s.app_permissions = {k: v for k, v in s.app_permissions.items()
+                         if v in APP_LEVELS and k.strip() and len(k) <= 60}  # an unknown level is dropped
+    s.apps_used = {k: v[:60] for k, v in list(s.apps_used.items())[:200] if k.strip() and len(k) <= 60}
     if not _UI_LANGUAGE.fullmatch(s.ui_language or ""):
         s.ui_language = Settings.ui_language
     if s.settings_version < 2 and s.drive_fallback == "ask":

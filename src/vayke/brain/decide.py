@@ -267,7 +267,24 @@ class _HttpDecider:
             raise ProviderError(fmt("{service} sent an answer Vayke could not read.", service=self.service),  # tr: {service} is a company or program name
                                 retryable=True) from None
         log.info("decision: %d question(s) in %.0f ms (%s)", len(questions), self.last_ms, self.name)
+        if not self.local:
+            self._book(payload, jpeg, context, questions)
         return out
+
+    def _book(self, payload: Any, jpeg: bytes | None, context: str, questions: Sequence[Question]) -> None:
+        """The call goes into the spending ledger: the tokens the service reports, else an estimate."""
+        from ..core import spending
+        from ..core.types import Usage
+        from .prices import text_cost
+
+        usage = payload.get("usage") if isinstance(payload, dict) else None
+        usage = usage if isinstance(usage, dict) else {}
+        tokens_in = int(_num(usage.get("input_tokens") or usage.get("prompt_tokens") or usage.get("total_input_tokens")))
+        tokens_out = int(_num(usage.get("output_tokens") or usage.get("completion_tokens")))
+        if tokens_in <= 0:  # about 4 characters a token, and a low-resolution screenshot
+            tokens_in = len(context or "") // 4 + sum(len(q.text) // 4 + 20 for q in questions) + (300 if jpeg else 0)
+        spending.record("check", self.name, text_cost(self.model, Usage(tokens_in, tokens_out)),
+                        tokens_in=tokens_in, tokens_out=tokens_out)
 
     def _raise_for(self, status: int) -> None:
         log.warning("decision model %s refused the request (HTTP %s)", self.name, status)

@@ -1298,17 +1298,42 @@ async def _do(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     if reads:
         parts.append(f"{reads} value{'s' if reads != 1 else ''} read (in data.steps)")
     done = "; ".join(parts) or "nothing ran"
+    verified, seen = _read_back(sets, calls, unheld)
     if error:
         summary = (f"Step {failed} of {total} failed in {label}: {_clip(error, 300)}. Steps before it ran and stay "
                    f"done ({done}); the steps after it did not run. Tell the user what is not done; don't say it "
                    "is done.")
-        return SkillResult(False, summary, data, error=NOT_ALL_DONE)
+        return SkillResult(False, summary, data, error=NOT_ALL_DONE, verified=False if unheld else None,
+                           seen=seen if sets else "")
     if unheld:
         which = ", ".join(str(e["step"]) for e in unheld)
         summary = (f"Ran all {total} steps in {label}, but {label} did not take step {which}: it reads back "
                    f"differently (see now in data.steps). Tell the user that part is not done; don't say it is.")
-        return SkillResult(False, summary, data, error=NOT_HELD)
-    return SkillResult(True, f"Ran all {total} steps in {label}: {done}.", data)
+        return SkillResult(False, summary, data, error=NOT_HELD, verified=False, seen=seen)
+    return SkillResult(True, f"Ran all {total} steps in {label}: {done}.", data, verified=verified, seen=seen)
+
+
+def _read_back(sets: list[dict[str, Any]], calls: list[dict[str, Any]],
+               unheld: list[dict[str, Any]]) -> tuple[bool | None, str]:
+    """The completion contract (``vayke.brain.evidence``) from the steps' own read-backs: verified only when
+    every set read back as set and no method call (which nothing reads back) changed something unseen."""
+    def said(e: dict[str, Any]) -> str:
+        return f"step {e['step']} {_clip(str(e['set']), 50)} now reads {office._excerpt(e.get('now'), 30)!r}"
+
+    if unheld:
+        return False, "; ".join(said(e) for e in unheld[:3])
+    held = [e for e in sets if e.get("held") is True]
+    unread = len(sets) - len(held)
+    if not sets and not calls:
+        return True, "only reads ran; nothing was changed"
+    seen = f"{len(held)} of {len(sets)} settings read back as set" if sets else ""
+    if held:
+        seen += ": " + "; ".join(said(e) for e in held[:2])
+    if unread:
+        seen += f"; {unread} could not be read back"
+    if calls:
+        seen += f"; {len(calls)} method call{'s' if len(calls) != 1 else ''} not read back"
+    return (None if unread or calls else True), seen.strip("; ")[:300]
 
 
 def _fit(data: dict[str, Any]) -> dict[str, Any]:

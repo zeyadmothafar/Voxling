@@ -17,6 +17,11 @@ The cost guard: a conversation costs money while it is open, so it ends by
 itself after ``settings.live_silence_end_s`` of quiet (nobody spoke, no tool
 ran, no job ran) and after ``settings.live_max_minutes`` in any case.
 
+Spending limits (``vayke.core.spending``): every turn's cost goes into the local ledger, and so do
+the checks, screen work and pictures made during the conversation. At 80% of a limit (this
+conversation, today, this month) Vayke says so once; at the limit it says goodbye in one sentence
+and ends the conversation (``LIMIT_GOODBYE_S`` at most).
+
 Ending never hangs: every step of ``stop`` has a time limit, and whatever is
 still stuck after it is left behind.
 """
@@ -34,9 +39,11 @@ from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
 from ...core import private
+from ...core import spending
 from ...core.config import Settings
 from ...core.text import N_, fmt, fmt_n
 from ...core.types import Frame, Provider, ProviderError, frame_diff
+from ..evidence import CHECKED_LABEL, UNCONFIRMED_LABEL, skill_verdict
 from ..memory import LIVE_SPEC, LiveHistory, allowed, local_command, model_context
 from ...win.capture import CaptureError
 from ..stall import run_blocking, within
@@ -112,10 +119,17 @@ NOT_DONE_TEXT = ("(Vayke: you said it is done, but the screen does not show it: 
                  "sentence that it is not done yet, then do it another way: a skill if one fits (for example "
                  "office.excel_chart_update for a chart, office.do for anything else in Office), else look at the screen first. Never say it is done "
                  "until a result or a check shows it.)")
+UNCONFIRMED_TEXT = ("(Vayke: you said it is done, but nothing could confirm it: the screen does not show it clearly "
+                    "and no result read the change back. Tell the user in one short sentence what you did and that "
+                    "you could not confirm it worked. Do not repeat the steps.)")
 ACTIVITY_STUCK_S = 30.0  # the user 'speaking' this long with no words heard: a lost end-of-speech signal
 STALL_S = 8.0  # mid-request, the model silent this long (no words, no tool, no turn end): check the job
 JOB_REMINDERS = 4  # reminders for one request at most: a model that keeps stopping is left to the user
 STOP_STEP_S = 2.0  # each step of stop(): the tools, the running tasks, releasing keys, closing the connection
+LIMIT_GOODBYE_S = 10.0  # at a spending limit, the most the goodbye may take before the conversation ends
+LIMIT_SAY_S = 30.0  # a spending notice waits this long at most for a quiet moment to be said
+_LIMIT_RESULT = {"ok": False, "error": "The user's spending limit is reached, so nothing more runs. "
+                                       "Say goodbye in one short sentence; the conversation is ending."}
 
 
 @dataclass
@@ -136,6 +150,9 @@ class LiveDeps:
     fast_spec: Callable[[str], str]
     decider: Callable[[], Any] | None = None  # the decision model for check and the resolver, or None
     secrets: Any = None  # SecretStore, handed to background skills
+    # Share only one window / the whole screen again (the share tool): async (op, window) -> (ok, message).
+    # None: the tool is not offered.
+    share: Callable[[str, str], Awaitable[tuple[bool, str]]] | None = None
     skills: Any = None  # the background skills to offer: None for every registered one; tests pass a dict
     echo: Any = None  # EchoGuard-like or None
     detector: Any = None  # SpeechDetector-like or None
@@ -218,6 +235,10 @@ def _step_line(ev: LiveEvent, result: dict[str, Any]) -> str:
     elif name == "skill" and args.get("name"):
         name = f"skill {args.get('name')}"
     ok = "ok" if result.get("ok", "error" not in result) else "failed"
+    if result.get("skill"):
+        # The completion contract (brain.evidence): whether the skill read its change back (a failed one whose
+        # read-back saw no change, or that ran out of time, leaves the change unproven too).
+        ok += {True: ", verified", False: ", unverified"}.get(skill_verdict(result), "")
     what = str(result.get("summary") or result.get("error") or result.get("status") or "")
     if name == "check" and result.get("answer"):
         what = f"answered {result['answer']}: {result.get('why') or ''}"
@@ -225,17 +246,28 @@ def _step_line(ev: LiveEvent, result: dict[str, Any]) -> str:
 
 
 def unverified_change(steps: list[str]) -> bool:
-    """The request's last mouse or keyboard step went through and nothing after it showed that the clicks
-    and keys did what they were meant to: only a check that saw it done does (one that failed or answered
-    no or unsure shows nothing), or a skill, which reports what it changed itself. ``draw`` only marks
-    the overlay, so it changes nothing that needs verifying."""
-    last_act = last_check = -1
-    for i, line in enumerate(steps):
-        if line.startswith("act: ok"):
-            last_act = i
-        elif line.startswith("check: ok. answered yes") or (line.startswith("skill ") and ": ok." in line):
-            last_check = i
-    return last_act > last_check
+    """The completion contract (``brain.evidence``): the request changed something that nothing confirmed.
+
+    A mouse or keyboard step that went through (``act``, or one ``confirm`` let run), or a skill that changed
+    something without reading it back, stays unproven until a check sees the request done (one that failed or
+    answered no or unsure shows nothing). A skill that read its own change back proves that change.
+    ``draw`` only marks the overlay, so it changes nothing that needs verifying."""
+    open_change = False
+    for line in steps:
+        if line.startswith(("act: ok", "confirm: ok")) or (line.startswith("skill ") and ", unverified." in line):
+            open_change = True
+        elif line.startswith("check: ok. answered yes"):
+            open_change = False
+    return open_change
+
+
+def proven_change(steps: list[str]) -> bool:
+    """Something changed, and every change has evidence: a skill's read-back or a check that saw it done."""
+    if unverified_change(steps):
+        return False
+    acted = any(line.startswith(("act: ok", "confirm: ok")) or ", unverified." in line for line in steps)
+    return any(": ok, verified." in line for line in steps) or (
+        acted and any(line.startswith("check: ok. answered yes") for line in steps))
 
 
 class LiveSession:
@@ -311,6 +343,15 @@ class LiveSession:
         self._watch_task: asyncio.Future | None = None
         self._last_watch = -1e9
         self._screen_dirty = False  # a changed frame went out since the last screen check
+        # spending: the watch on the limits, a notice waiting to be said, and the goodbye at a limit
+        self._free = str(getattr(deps.backend, "name", "") or "").startswith("demo-")  # the practice demo costs nothing
+        self._spend: spending.Watch | None = None
+        self._spend_say: tuple[str, float] | None = None  # (what to tell the model, give up after)
+        self._limit: spending.Status | None = None  # the limit that ends this conversation
+        self._limit_end_at: float | None = None
+        self._limit_said = False
+        self._limit_heard = False  # some of the goodbye arrived
+        self._limit_done = False  # the conversation is being ended for the limit
 
     # ------------------------------------------------------------------ public
 
@@ -369,7 +410,8 @@ class LiveSession:
             if names:
                 log.info("live instruction: %d bytes, %d skills", len(instruction.encode("utf-8")), len(names))
             await d.backend.connect(instruction, tool_specs(names, recall=recall, remember=shared,
-                                                              camera=bool(getattr(d.settings, "camera_allowed", False))))
+                                                              camera=bool(getattr(d.settings, "camera_allowed", False)),
+                                                              share=d.share is not None))
         except BaseException as exc:
             if summary is not None:
                 summary.cancel()
@@ -411,6 +453,11 @@ class LiveSession:
         self._started_at = now
         self._last_activity = now
         self._last_frame_try = -1e9
+        if not self._free:
+            # Calls made from the conversation's own tasks (checks, the resolver) are booked as checks;
+            # the screen worker, typed jobs and pictures mark their own.
+            spending.set_kind("check")
+            self._spend = spending.Watch(d.settings, conversation=True, own=self._usage.cost_usd)
         self._last_frame = None
         self._last_watch = -1e9
         self._running = True
@@ -543,6 +590,8 @@ class LiveSession:
                 await self._stop_step(asyncio.to_thread(self._history.save), "saving conversation history")
             self._report_usage(self.clock(), None)
         finally:
+            if self._spend is not None:
+                self._spend.close()
             self._release_pointer()
             self._set_state("off")
             self._stopping = False
@@ -607,9 +656,34 @@ class LiveSession:
         if label is not None:  # clearing waits for tool_ended, so the state does not flicker
             self._update_state()
 
-    def record_outcome(self, state: str) -> None:
-        """How the latest request ended, for the run history (``history.END_STATES``)."""
-        self._history.mark(state)
+    def record_outcome(self, state: str, *, checked: bool = False) -> None:
+        """How the latest request ended, for the run history (``history.END_STATES``); ``checked``: it
+        changed something and a read-back or a check confirmed it (``brain.evidence``)."""
+        self._history.mark(state, checked=checked)
+
+    def _note_evidence(self) -> None:
+        """After a tool result: the request ends "done" only while every change it made has evidence, else
+        "unconfirmed" (``brain.evidence``). How it was interrupted, failed or given up on is kept."""
+        if self._history.outcome not in ("done", "unconfirmed"):
+            return
+        if getattr(self.d.settings, "mode", "background") not in ("background", "drive"):
+            return  # Practice and "Show me how" change nothing: a rehearsal that ran is done
+        steps = self._job_steps
+        if unverified_change(steps):
+            self.record_outcome("unconfirmed")
+        else:
+            self.record_outcome("done", checked=proven_change(steps))
+
+    def _show_end(self, checked: bool) -> None:
+        """The orb's word for a request the model said is done: "Done ✓ (checked)" or "Finished, not
+        confirmed" (never the green check without proof)."""
+        state = getattr(self.d.events, "state", None)
+        if state is None:
+            return
+        try:
+            state("done", CHECKED_LABEL) if checked else state("paused", UNCONFIRMED_LABEL)
+        except Exception:
+            log.debug("live: showing how the request ended failed", exc_info=True)
 
     def _in_flight(self) -> bool:
         """The latest request is under way: an action or a job runs, a step waits for the user's
@@ -925,12 +999,15 @@ class LiveSession:
                     task.cancel()
         elif k == "turn_complete":
             self._model_turn_open = False
+            if self._limit_end_at is not None and self._limit_heard:
+                self._limit_said = True  # the goodbye was said: end once it has been heard
             self._finish_out()
             self._awaiting = self._reply_since is not None
             self._turn_ended()
         elif k == "usage":
             if ev.usage is not None:
                 self._usage.add(ev.usage)
+                self._book(ev.usage)
         elif k == "reconnecting":
             self._model_turn_open = False
             self._activity = False
@@ -943,6 +1020,8 @@ class LiveSession:
             d.events.notice("error", ev.text or N_("The conversation hit a problem."), ev.hint)
             if not ev.retryable:
                 self._error = ev.text or N_("The conversation hit a problem.")
+        if self._limit_end_at is not None and ((k == "audio" and ev.audio) or (k == "transcript_out" and ev.text.strip())):
+            self._limit_heard = True
         if k == "tool_call" or (k == "audio" and ev.audio) or (k == "transcript_out" and ev.text.strip()):
             self._reply_since = None
             self._unheard_since = None
@@ -1090,7 +1169,10 @@ class LiveSession:
         steps = self._job_steps
         self.tool_started()
         try:
-            result = await self.tools.call(ev.name, ev.args if isinstance(ev.args, dict) else {})
+            if self._limit_end_at is not None:
+                result = dict(_LIMIT_RESULT)  # ending at a spending limit: nothing more runs or costs
+            else:
+                result = await self.tools.call(ev.name, ev.args if isinstance(ev.args, dict) else {})
         except asyncio.CancelledError:
             if ev.call_id in self._service_cancelled or not self._running:
                 return  # the service withdrew the call, or the conversation is over: no answer
@@ -1107,6 +1189,8 @@ class LiveSession:
             self.tool_ended()
         if self._running and result is not None:
             steps.append(_step_line(ev, result))
+            if steps is self._job_steps:
+                self._note_evidence()
             try:
                 await self.d.backend.send_tool_result(ev.call_id, ev.name, result)
             except Exception:
@@ -1293,7 +1377,8 @@ class LiveSession:
         )
         questions = [q]
         unverified = unverified_change(steps) and not self._job_screen_checked
-        if unverified:
+        proven = proven_change(steps)
+        if unverified or proven:
             questions.append(Question(
                 key="claims_done", kind="yes_no",
                 text="Did the assistant tell the user that the request is done (or that the change was made)?",
@@ -1309,8 +1394,11 @@ class LiveSession:
         verdict = yes_no_verdict((answers or {}).get("unfinished"))
         log.info("live: request check after a turn: %s", "unfinished" if verdict == "yes" else verdict or "no answer")
         if verdict != "yes":
-            if unverified and yes_no_verdict((answers or {}).get("claims_done")) == "yes":
-                await self._confirm_on_screen(request, out_before)
+            if yes_no_verdict((answers or {}).get("claims_done")) == "yes" and request == self._job_request:
+                if unverified:
+                    await self._confirm_on_screen(request, out_before)
+                elif proven:
+                    self._show_end(True)  # every change read itself back: no screen check needed
             return
         if self._job_reminders >= JOB_REMINDERS:
             if request == self._job_request and self._can_remind(out_before):
@@ -1343,6 +1431,7 @@ class LiveSession:
             return
         self._job_screen_checked = True
         question = {"question": f"Does the screen show this request done: {request[:300]}?", "compare": True}
+        started = time.perf_counter()
         self.tool_started()
         # Like a tool call: it takes the tools' lock (an act the model starts meanwhile waits for it)
         # and Esc twice cancels it.
@@ -1365,8 +1454,22 @@ class LiveSession:
         if self.halted:
             return
         answer = (result or {}).get("answer")
-        log.info("live: screen check after unconfirmed clicks: %s", answer or "no answer")
+        log.info("live: screen check after an unconfirmed done: %s in %.2f s", answer or "no answer",
+                 time.perf_counter() - started)
+        if request != self._job_request:
+            return
+        if answer == "yes":
+            self._job_steps.append(f"check: ok. answered yes: {(result or {}).get('why') or ''}"[:200])
+            self._note_evidence()
+            self._show_end(True)
+            return
         if answer != "no":
+            # Unsure, or the check failed: the change stays unconfirmed, and the user hears so.
+            self._show_end(False)
+            while self._can_remind(out_before) and self._speaker_has_audio():
+                await asyncio.sleep(TICK_S)
+            if self._can_remind(out_before) and request == self._job_request:
+                await self._send_text_safe(UNCONFIRMED_TEXT + self._language_reminder())
             return
         while self._can_remind(out_before) and self._speaker_has_audio():
             await asyncio.sleep(TICK_S)
@@ -1523,7 +1626,12 @@ class LiveSession:
         silence_left = max(0, int(math.ceil(left))) if not waiting and left <= SILENCE_WARN_S else None
         if now - self._last_usage_report >= 1.0:
             self._report_usage(now, silence_left)
-        if left <= 0:
+            self._watch_spending(now)
+        self._say_spending(now)
+        if self._limit_end_at is not None:  # ending at a spending limit: nothing else ends it twice
+            if not self._limit_done and (now >= self._limit_end_at or (self._limit_said and not self._speaker_has_audio())):
+                self._end_for_limit()
+        elif left <= 0:
             d.events.notice(
                 "info",
                 fmt("The conversation ended after {span} of quiet.", span=_span(s.live_silence_end_s)),  # tr: {span} is a length of time, such as "a minute"
@@ -1544,13 +1652,70 @@ class LiveSession:
 
     def _report_usage(self, now: float, silence_left: int | None) -> None:
         self._last_usage_report = now
-        self.d.events.live_usage(
-            {
-                "seconds": int(max(0.0, now - self._started_at)),
-                "cost_usd": round(self._usage.cost_usd(), 4),
-                "silence_left_s": silence_left,
-            }
-        )
+        info: dict[str, Any] = {"seconds": int(max(0.0, now - self._started_at)), "silence_left_s": silence_left}
+        if self._free:
+            info["cost_usd"] = 0.0
+            info["free"] = True
+        else:
+            side = self._spend.side_spent() if self._spend is not None else 0.0
+            info["cost_usd"] = round(self._usage.cost_usd() + side, 4)  # the turns, and checks, screen work, pictures
+            info["estimate"] = True
+        self.d.events.live_usage(info)
+
+    # ------------------------------------------------------------------ spending
+
+    def _book(self, usage: LiveUsage) -> None:
+        """One turn's tokens go into the spending ledger (not the practice demo's)."""
+        if self._free:
+            return
+        tokens_in = usage.in_text + usage.in_audio + usage.in_image + usage.cached_text + usage.cached_audio + usage.cached_image
+        spending.record("conversation", str(getattr(self.d.backend, "name", "") or "live"), usage.cost_usd(),
+                        tokens_in=tokens_in, tokens_out=usage.out_text + usage.out_audio)
+
+    def _watch_spending(self, now: float) -> None:
+        """Act once on a limit at 80% (say so) and at 100% (say goodbye, then end)."""
+        watch = self._spend
+        if watch is None or self._limit_end_at is not None:
+            return
+        watch.check()
+        while (status := watch.take()) is not None:
+            if status.level == "over":
+                self._begin_limit_end(status, now)
+                return
+            message, hint = spending.words(status, ending=False)
+            self.d.events.notice("info", message, hint)
+            self._spend_say = (f"[Vayke] Spending notice for the user: {message} Tell them this in one short, calm "
+                               "sentence, then carry on with what you were doing.", now + LIMIT_SAY_S)
+
+    def _say_spending(self, now: float) -> None:
+        """Have the model say a spending notice aloud at the next quiet moment (or drop it)."""
+        if self._spend_say is None or self._limit_end_at is not None:
+            return
+        text, until = self._spend_say
+        if now > until:
+            self._spend_say = None
+        elif self.context_ok():
+            self._spend_say = None
+            self.note(text)
+
+    def _begin_limit_end(self, status: spending.Status, now: float) -> None:
+        log.info("live: the %s spending limit is reached; ending the conversation", status.period)
+        self._limit = status
+        self._spend_say = None
+        self._stop_actions_now()  # running tools and jobs stop: nothing more costs money
+        self._limit_end_at = now + LIMIT_GOODBYE_S
+        self._limit_said = self._limit_heard = False
+        message, _hint = spending.words(status, ending=True)
+        self.note(f"[Vayke] {message} Say goodbye to the user in one short, friendly sentence: tell them you are "
+                  "ending the conversation because it reached their spending limit, and that they can change "
+                  "the limit in Settings. Do not call any tool.")
+
+    def _end_for_limit(self) -> None:
+        status = self._limit or spending.Status("over", "conversation")
+        self._limit_done = True
+        message, hint = spending.words(status, ending=True)
+        self.d.events.notice("info", message, hint)
+        self._running_stop("spending_limit")
 
     async def _watch_screen(self, changed: bool) -> None:
         try:
@@ -1599,6 +1764,8 @@ class LiveSession:
             raise
         except CaptureError as exc:
             # A locked screen or a Windows security prompt: one line per spell, never a traceback per frame.
+            # The one window the user shares being closed or minimised: no picture goes out (the app
+            # tells the user and the model; see Controller._on_share_changed).
             if not getattr(exc, "repeated", False):
                 log.info("live frame skipped: %s", exc)
             return

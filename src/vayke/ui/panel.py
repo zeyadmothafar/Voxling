@@ -73,6 +73,9 @@ _STATE_WORDS = {
 }
 
 
+SHARE_ONE = N_("Share only this window: Vayke sees and acts only in the window you were working in")  # tr: tooltip of the eye button in the panel
+
+
 def _lr(left: int, top: int, right: int, bottom: int) -> tuple[int, int, int, int]:
     """Contents margins with the leading side first: Qt does not mirror
     margins, so the two sides swap while the interface reads right to left."""
@@ -797,6 +800,10 @@ class Panel(SG.GlassWindow):
         self.pin = W.IconButton("pin", tr("Keep open"), 34, checkable=True)  # tr: keeps the panel open when you click elsewhere
         self.close_button = W.IconButton("close", tr("Close (Esc)"), 34)
         head.addWidget(self.private_button)
+        # Share only the window the user was working in (Vayke then sees and acts only there), or all again.
+        self.share_button = W.IconButton("eye", tr(SHARE_ONE), 34, checkable=True)
+        self._share: dict = {"shared": False}
+        head.addWidget(self.share_button)
         head.addWidget(self.pin)
         head.addWidget(self.close_button)
         root.addLayout(head)
@@ -816,6 +823,12 @@ class Panel(SG.GlassWindow):
         self.mute_row.setVisible(False)
         root.addWidget(self.mute_row)
         root.addWidget(self.mic)
+        # While a conversation is on: what it has cost so far (an estimate), quiet, under the button.
+        self.cost_line = W.label("", "caption")
+        self.cost_line.setContentsMargins(6, 0, 6, 0)
+        self.cost_line.setToolTip(tr("An estimate from the service's public prices. Your bill from the service is what counts."))  # tr: tooltip of the cost line under the live button
+        self.cost_line.setVisible(False)
+        root.addWidget(self.cost_line)
         self.usage_line = W.label("", "caption", wrap=True)
         self.usage_line.setContentsMargins(6, 0, 6, 0)
         self.usage_line.setVisible(False)
@@ -976,6 +989,8 @@ class Panel(SG.GlassWindow):
         self.task_card.dismissed.connect(self.clear_task)
         self.task_card.changed.connect(self.schedule_fit)
         self.close_button.clicked.connect(lambda: self.dismiss())
+        self.share_button.clicked.connect(self._share_clicked)
+        b.shareChanged.connect(self._on_share)
         self.history_button.clicked.connect(b.showHistoryRequested)
         self.settings_button.clicked.connect(lambda: b.showSettingsRequested.emit(""))
         self.voice_link.clicked.connect(lambda: b.showSettingsRequested.emit("voice"))
@@ -1001,6 +1016,29 @@ class Panel(SG.GlassWindow):
         self._heard.setSingleShot(True)
         self._heard.setInterval(5000)
         self._heard.timeout.connect(self._update_hint)
+
+    # ------------------------------------------------------------------ sharing one window
+    def _share_clicked(self) -> None:
+        self.bridge.shareRequested.emit("screen" if self._share.get("shared") else "window")
+        self._show_share()  # the button shows the state it is in until the app answers
+
+    def _on_share(self, state: dict) -> None:
+        self._share = dict(state) if isinstance(state, dict) else {"shared": False}
+        self._show_share()
+
+    def _show_share(self) -> None:
+        shared = bool(self._share.get("shared"))
+        self.share_button.blockSignals(True)
+        self.share_button.setChecked(shared)
+        self.share_button.blockSignals(False)
+        if shared:
+            tip = tr("Vayke sees only {app}. Click to share the whole screen.",  # tr: tooltip of the eye button in the panel while one window is shared; {app} is an app such as Excel
+                     app=str(self._share.get("name") or ""))
+        else:
+            tip = tr(SHARE_ONE)
+        self.share_button.setToolTip(tip)
+        self.share_button.setAccessibleName(tip)
+        self.share_button.update()
 
     # ------------------------------------------------------------------ theme and text that follows settings
     def apply_theme(self) -> None:
@@ -1210,6 +1248,8 @@ class Panel(SG.GlassWindow):
         self.live.set_state(self._live, self._live_label)
         if not L.is_on(self._live):
             self.usage_line.setVisible(False)
+            self.cost_line.setVisible(False)
+            self.cost_line.setText("")
             self._muted = False  # a conversation that ends takes its mute with it
         self._sync_mute()
         self._update_state_label()
@@ -1251,6 +1291,12 @@ class Panel(SG.GlassWindow):
             return
         elapsed, warning = L.usage_lines(usage)
         self.live.set_elapsed(elapsed)
+        cost = L.cost_words(usage)
+        cost_shown = bool(cost) and L.is_on(self._live)
+        if cost_shown != (not self.cost_line.isHidden()) or self.cost_line.text() != cost:
+            self.cost_line.setText(cost)
+            self.cost_line.setVisible(cost_shown)
+            self.schedule_fit()
         shown = bool(warning) and L.is_on(self._live)
         if shown != (not self.usage_line.isHidden()) or self.usage_line.text() != warning:
             self.usage_line.setText(warning)

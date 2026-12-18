@@ -250,8 +250,17 @@ def skill_spec(names: list[str]) -> ToolSpec:
     )
 
 
+SHARE_SPEC = ToolSpec(
+    "share", "Limit what you see and where you act to one window, only when the user asks for it in their own words "
+    "(\"only look at Excel\", \"just this window\"): op window, with window the app or a word of its title (\"\" for "
+    "the window in front). Everything else on the screen turns grey and you cannot act there. op screen shares the "
+    "whole screen again, also only when the user asks.",
+    {"type": "object", "properties": {"op": {"type": "string", "enum": ["window", "screen"]},
+                                      "window": {"type": "string"}}, "required": ["op"]})
+
+
 def tool_specs(skill_names: list[str] | None = None, *, recall: bool = False,
-               remember: bool = False, camera: bool = False) -> tuple[ToolSpec, ...]:
+               remember: bool = False, camera: bool = False, share: bool = False) -> tuple[ToolSpec, ...]:
     """Every tool for a conversation: ``TOOL_SPECS``, plus ``skill`` when there are skills to offer."""
     specs = TOOL_SPECS + ((skill_spec(skill_names),) if skill_names else ())
     if recall:
@@ -266,6 +275,8 @@ def tool_specs(skill_names: list[str] | None = None, *, recall: bool = False,
             "until you turn it off. Only when the user asks you to look at something in front of them, at them, or "
             "through the camera; turn it off when that's done or they ask.",
             {"type": "object", "properties": {"on": {"type": "boolean"}}, "required": ["on"]}),)
+    if share:
+        specs += (SHARE_SPEC,)
     if remember:
         specs += (ToolSpec(
             "remember", "Save a lasting preference the user just stated about themselves or how they like things "
@@ -275,7 +286,7 @@ def tool_specs(skill_names: list[str] | None = None, *, recall: bool = False,
     return specs
 
 
-_TOOL_NAMES = frozenset(t.name for t in TOOL_SPECS) | {SKILL_TOOL, "recall", "remember", "camera"}
+_TOOL_NAMES = frozenset(t.name for t in TOOL_SPECS) | {SKILL_TOOL, "recall", "remember", "camera", "share"}
 
 
 def _quiet_outcome(task: asyncio.Future) -> None:
@@ -1303,6 +1314,8 @@ class LiveTools:
     async def _call(self, name: str, args: dict) -> dict:
         if name == "camera":
             return await self.camera(args if isinstance(args, dict) else {})
+        if name == "share":
+            return await self.share(args if isinstance(args, dict) else {})
         if name == "remember":
             from ..memory import LIVE_SPEC, allowed, practicing, remember_from_user
 
@@ -2558,6 +2571,19 @@ class LiveTools:
             except BaseException:
                 pass
 
+    async def share(self, args: dict) -> dict:
+        """Share only one window, or the whole screen again (the app's own ``share``; see core.access)."""
+        run = getattr(self.h.deps, "share", None)
+        if run is None:
+            return {"ok": False, "error": "Sharing one window is not available here."}
+        op = str(args.get("op") or "").strip().lower()
+        if op not in ("window", "screen"):
+            return {"error": 'op must be "window" or "screen".'}
+        ok, message = await run(op, str(args.get("window") or "")[:80])
+        self.forget_table()  # what Vayke may read changed
+        self.forget_told()
+        return {"ok": bool(ok), ("note" if ok else "error"): str(message)}
+
     async def camera(self, args: dict) -> dict:
         """The webcam instead of the screen, only as the user just asked; off whenever they like."""
         on = bool(args.get("on"))
@@ -3151,9 +3177,13 @@ class LiveTools:
             return
         state = getattr(outcome, "state", "failed")
         ended = getattr(outcome, "history_state", None)
-        self._ended(ended() if callable(ended) else ("interrupted" if state == "stopped" else state))
+        self._ended(ended() if callable(ended) else ("interrupted" if state == "stopped" else state),
+                    checked=bool(getattr(outcome, "checked", False)))
         summary = (getattr(outcome, "summary", "") or "").strip()
-        if state == "done":
+        if getattr(outcome, "unconfirmed", False):
+            note = (f"[Vayke] The job finished, but nothing could confirm that it worked: {summary} Tell the user "
+                    "what was done and that it is not confirmed; never say it is done.")
+        elif state == "done":
             note = f"[Vayke] The job finished: {summary or 'done.'}"
         elif state == "waiting":
             note = f"[Vayke] The job stopped to ask the user: {getattr(outcome, 'question', '') or summary}"
@@ -3164,11 +3194,15 @@ class LiveTools:
         self.job_last = note.removeprefix("[Vayke] ")
         self.h.note(note)
 
-    def _ended(self, state: str) -> None:
-        """How a job of the latest request ended, for the run history (``history.END_STATES``)."""
+    def _ended(self, state: str, *, checked: bool = False) -> None:
+        """How a job of the latest request ended, for the run history (``history.END_STATES``); ``checked``:
+        a read-back or a check confirmed what it changed (``brain.evidence``)."""
         record = getattr(self.h, "record_outcome", None)
         if record is not None:
-            record(state)
+            if checked:
+                record(state, checked=True)
+            else:
+                record(state)
 
     # ------------------------------------------------------------------ the screen worker
 
@@ -3259,8 +3293,9 @@ class LiveTools:
         self.screen_cost += cost_usd(out.model, out.usage)
         self.screen_steps = out.steps
         summary = (out.summary or "").strip()
+        # The worker ends "done" only after its own check of the screen said yes (checked="yes").
         self._ended(getattr(out, "ended", "") or {"done": "done", "stopped": "interrupted", "declined": "interrupted"}.get(
-            out.state, "failed"))
+            out.state, "failed"), checked=out.state == "done" and getattr(out, "checked", "") == "yes")
         if out.state == "done":
             note = f"[Vayke] The screen job is done, and Vayke checked the screen: {summary}"
         elif out.state == "stopped":

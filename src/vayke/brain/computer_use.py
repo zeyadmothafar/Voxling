@@ -39,12 +39,6 @@ GEMINI_URL = "https://generativelanguage.googleapis.com/v1/interactions"
 OPENAI_URL = "https://api.openai.com/v1/responses"
 GEMINI_MODEL = "gemini-4-hydrogen"  # the default Gemini model; it takes the computer_use tool directly
 OPENAI_MODEL = "gpt-6.2-sol"
-# USD per million tokens (input, output), for the cost the benchmark reports.
-PRICES = {
-    "gemini-4-carbon": (4.0, 20.0), "gemini-4-neon": (3.0, 15.0), "gemini-4-hydrogen": (1.5, 7.5),
-    "gemini-3.8-flash": (0.75, 3.75), "gemini-3.5-flash-lite": (0.30, 2.5), "gemini-3.5-flash": (0.5, 3.0),
-    "gpt-6.2-sol": (2.0, 10.0), "gpt-6.1-sol": (2.0, 10.0),
-}
 REQUEST_S = 60.0
 
 # The custom functions every backend offers next to its screen actions.
@@ -106,8 +100,18 @@ def _b64(data: bytes) -> str:
 
 
 def cost_usd(model: str, usage: Usage) -> float:
-    pin, pout = PRICES.get(model, (1.5, 7.5))
-    return (usage.input_tokens * pin + usage.output_tokens * pout) / 1e6
+    """An estimate in USD, from the price table every part of Vayke uses (``vayke.brain.prices``)."""
+    from .prices import text_cost
+
+    return text_cost(model, usage)
+
+
+def _book(vendor: str, model: str, usage: Usage) -> None:
+    """One step of the screen worker goes into the spending ledger (``vayke.core.spending``)."""
+    from ..core import spending
+
+    spending.record("screen", f"{vendor}:{model}", cost_usd(model, usage),
+                    tokens_in=usage.input_tokens, tokens_out=usage.output_tokens)
 
 
 def _control_params() -> dict:
@@ -211,7 +215,9 @@ class GeminiComputerUse:
             r = await self._http().post(GEMINI_URL, headers={"x-goog-api-key": self.key}, json=body)
         if r.status_code != 200:
             raise ComputerUseError(f"Google refused the request ({r.status_code}): {_short_error(r)}")
-        return self.parse(r.json(), pictures[0] if pictures else None)
+        turn = self.parse(r.json(), pictures[0] if pictures else None)
+        _book("gemini", self.model, turn.usage)
+        return turn
 
     def parse(self, data: dict, pic: Picture | None) -> Turn:
         turn = Turn()
@@ -317,7 +323,9 @@ class OpenAIComputerUse:
             raise ComputerUseError(f"OpenAI did not answer ({type(exc).__name__}).") from exc
         if r.status_code != 200:
             raise ComputerUseError(f"OpenAI refused the request ({r.status_code}): {_short_error(r)}")
-        return self.parse(r.json())
+        turn = self.parse(r.json())
+        _book("openai", self.model, turn.usage)
+        return turn
 
     def parse(self, data: dict) -> Turn:
         turn = Turn()

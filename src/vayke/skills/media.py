@@ -11,15 +11,23 @@ installed, else through Windows PowerShell's WinRT bridge (hidden). The same
 read lets "play" and "pause" do nothing when the music is already in that
 state, instead of toggling it the wrong way.
 
+After a key, the same read checks that it worked (the completion contract,
+``SkillResult.verified``): play and pause read the playback status, next and
+previous whether the title changed, polling for at most ``READ_BACK_S``. Only
+the fast WinRT read is used for that; through PowerShell (seconds per read) the
+result stays unverified.
+
 Every Windows call goes through ``MediaBackend``; tests swap it with
 ``set_backend(fake)`` so no real key is pressed. Track titles are returned to
 the model but never logged.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import subprocess
+import time
 from typing import Any, Awaitable, Callable
 
 from ..core.text import N_
@@ -29,6 +37,8 @@ from .system import BackendError, PowerShellError, _call, _fail, _obj, _ok, add,
 log = logging.getLogger("vayke.skills.media")
 
 KEYS = {"play_pause": "playpause", "next": "nexttrack", "previous": "prevtrack", "stop": "mediastop"}
+READ_BACK_S = 0.6  # how long a key's read-back polls "what's playing" at most
+READ_BACK_STEP_S = 0.15
 _STATUS = {0: "closed", 1: "opened", 2: "changing", 3: "stopped", 4: "playing", 5: "paused"}
 
 _PS_NOW_PLAYING = r"""
@@ -68,6 +78,15 @@ def app_name(aumid: str) -> str:
 
 class MediaBackend:
     """Every Windows call the media skills make. Tests replace it with a fake (``set_backend``)."""
+
+    @property
+    def quick_read(self) -> bool:
+        """Can ``now_playing`` answer in well under a second (Python WinRT, not PowerShell)?"""
+        try:
+            import winrt.windows.media.control  # noqa: F401 - optional package
+        except ImportError:
+            return False
+        return True
 
     def press(self, action: str) -> None:
         from ..core.types import InputEvent
@@ -168,22 +187,97 @@ async def _press(action: str) -> None:
         raise BackendError(N_("Windows did not accept the media key.")) from None
 
 
+_STILL = ("paused", "stopped", "closed", "none")  # a status where nothing plays
+
+
+def _verdict(action: str, before: dict[str, Any] | None, after: dict[str, Any] | None) -> bool | None:
+    """What one read after the key says: True it worked, False it plainly did not, None cannot tell (yet)."""
+    status = after["status"] if after else "none"
+    if action == "play":
+        return True if status == "playing" else False if status in _STILL else None
+    if action in ("pause", "stop"):
+        return True if status in _STILL else False if status == "playing" else None
+    if action == "play_pause":
+        was = before["status"] if before else ""
+        if was == "playing":
+            return True if status in _STILL else False if status == "playing" else None
+        if was in ("paused", "stopped"):
+            return True if status == "playing" else False if status in _STILL else None
+        return None
+    # next / previous: a new title shows it worked. The same title proves nothing: "previous" restarts the
+    # track a few seconds in, and a browser takes a while to load the next video.
+    if before and after and (after.get("title"), after.get("artist")) != (before.get("title"), before.get("artist")):
+        return True
+    return None
+
+
+def _seen(after: dict[str, Any] | None) -> str:
+    if not after:
+        return "no app is playing media"
+    return f"playback reads {after['status']}" + (", with another title" if after.get("title") else "")
+
+
+async def _read_after(action: str, before: dict[str, Any] | None) -> tuple[bool | None, str]:
+    """Poll what's playing for at most ``READ_BACK_S`` until the key shows. Never raises."""
+    until = time.monotonic() + READ_BACK_S
+    verdict: bool | None = None
+    after: dict[str, Any] | None = None
+    while True:
+        await asyncio.sleep(READ_BACK_STEP_S)
+        got = await _status()
+        if got is False:  # Windows could not be asked
+            return None, ""
+        after = got
+        verdict = _verdict(action, before, after)
+        if verdict is True or time.monotonic() >= until:
+            break
+    if verdict is None:
+        return None, ""
+    seen = _seen(after)
+    if action in ("next", "previous") or after is None:
+        return verdict, seen
+    return verdict, f"playback reads {after['status']}"
+
+
+def _quick() -> bool:
+    try:
+        return bool(getattr(backend(), "quick_read", True))
+    except Exception:
+        return False
+
+
+async def _verified(result: SkillResult, action: str, before: dict[str, Any] | None) -> SkillResult:
+    try:
+        result.verified, result.seen = await _read_after(action, before)
+    except Exception as exc:  # a read-back never fails the skill
+        log.debug("media read-back failed (%s)", type(exc).__name__)
+        result.verified, result.seen = None, ""
+    return result
+
+
 def _key_skill(action: str) -> Callable[[dict[str, Any], SkillContext], Awaitable[SkillResult]]:
     async def run(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         if action in ("play", "pause"):
             info = await _status()
             if isinstance(info, dict):
                 if action == "play" and info["status"] == "playing":
-                    return _ok(f"Already playing {describe_track(info)}.", status="playing")
+                    return SkillResult(True, f"Already playing {describe_track(info)}.", {"status": "playing"},
+                                       verified=True, seen="playback reads playing")
                 if action == "pause" and info["status"] in ("paused", "stopped", "closed"):
-                    return _ok("Nothing is playing; it is already paused.", status=info["status"])
+                    return SkillResult(True, "Nothing is playing; it is already paused.", {"status": info["status"]},
+                                       verified=True, seen=f"playback reads {info['status']}")
             elif info is None and action == "pause":
-                return _ok("Nothing is playing.", status="none")
+                return SkillResult(True, "Nothing is playing.", {"status": "none"}, verified=True,
+                                   seen="no app is playing media")
             await _press("play_pause")
-            return _ok("Pressed Play." if action == "play" else "Paused.", key="play_pause")
+            res = _ok("Pressed Play." if action == "play" else "Paused.", key="play_pause")
+            return await _verified(res, action, info) if info is not False and _quick() else res
+        quick = _quick()
+        before = await _status() if quick else False
         await _press(action)
-        return _ok({"play_pause": "Pressed Play/Pause.", "next": "Skipped to the next track.",
-                    "previous": "Went back to the previous track.", "stop": "Stopped playback."}[action], key=action)
+        res = _ok({"play_pause": "Pressed Play/Pause.", "next": "Skipped to the next track.",
+                   "previous": "Went back to the previous track.", "stop": "Stopped playback."}[action], key=action)
+        return await _verified(res, action, before) if before is not False else res
 
     return run
 

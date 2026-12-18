@@ -27,7 +27,7 @@ from typing import Iterable
 
 from .commands import MOUSE
 from .keys import base_modifier
-from .text import N_, fmt, marked
+from .text import N_, fmt, join, marked
 from .types import MODES, Command, Element, Verdict, WindowInfo
 
 # --------------------------------------------------------------------------- data
@@ -591,10 +591,15 @@ class _Seen:
 
 
 class SafetyGate:
-    """Decides what happens to one command. Stateless apart from ``confirmations``."""
+    """Decides what happens to one command. Stateless apart from ``confirmations`` and ``access``.
 
-    def __init__(self, confirmations: bool = True):
+    ``access`` (``vayke.core.access.Access``) is the user's limits on where Vayke acts: the one shared
+    window and the per-app permissions of Settings > Apps. Its refusals always stand, and its "Ask
+    first" always asks (it is the user's own rule, so "Ask before risky actions" off does not skip it)."""
+
+    def __init__(self, confirmations: bool = True, access: object | None = None):
         self.confirmations = confirmations
+        self.access = access
 
     def check(
         self,
@@ -607,6 +612,8 @@ class SafetyGate:
         held: Iterable[str] = (),
         resolved: tuple[str, ...] | None = None,
         link: str = "",
+        point: tuple[int, int] | None = None,
+        target: WindowInfo | None = None,
     ) -> Verdict:
         """The verdict for ``cmd``.
 
@@ -619,13 +626,45 @@ class SafetyGate:
         ``hold win`` then ``press r`` is Win+R. For ``open``, ``resolved`` is
         what the shell found for the target (``(kind, value, display)``) and
         ``link`` the program a shortcut it found starts: the gate judges what
-        would really start, not only the words.
+        would really start, not only the words. ``point`` is the screen point a pointer verb lands
+        on and ``target`` the window under it, for the user's limits (``access``).
         """
         seen = _Seen(element, window, recent_text or "",
                      frozenset(base_modifier(k) or k for k in (held or ()) if k != MOUSE),
                      tuple(resolved) if resolved else None, link or "")
         verdict = self._assess(cmd, mode, seen)
+        if verdict.decision == "deny":
+            return verdict
+        limit = self._limits(cmd, mode, window, point, target)
+        if limit is not None and limit.decision == "deny":
+            return limit
         if verdict.decision == "confirm" and (mode == "dry-run" or not self.confirmations):
+            verdict = Verdict("allow", verdict.reason, verdict.risk)
+        if limit is not None and limit.decision == "confirm" and mode != "dry-run":
+            if verdict.decision == "confirm":
+                return Verdict("confirm", join(limit.reason, verdict.reason), verdict.risk or limit.risk)
+            return limit
+        return verdict
+
+    def _limits(self, cmd: Command, mode: str, window: WindowInfo | None, point: tuple[int, int] | None,
+                target: WindowInfo | None) -> Verdict | None:
+        """The user's own limits (one shared window, Settings > Apps) for an acting command."""
+        access = self.access
+        if access is None or not cmd.acts or cmd.verb in ("do", "move") or mode not in MODES or mode == "guide":
+            return None
+        return access.judge_command(cmd.verb, window=window, point=point, target=target, text=cmd.text)  # type: ignore[attr-defined]
+
+    def check_skill(self, name: str, args: object, *, mode: str = "background") -> Verdict:
+        """The user's limits for one background skill call (the skill runner asks this before the
+        skill's own risk): refused outside the shared window or in a blocked app, asked first in an
+        app set to "Ask first"."""
+        access = self.access
+        if access is None or mode == "guide":
+            return _ALLOW
+        verdict = access.judge_skill(name, args)  # type: ignore[attr-defined]
+        if verdict is None:
+            return _ALLOW
+        if verdict.decision == "confirm" and mode == "dry-run":
             return Verdict("allow", verdict.reason, verdict.risk)
         return verdict
 
