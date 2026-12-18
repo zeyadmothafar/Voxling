@@ -310,8 +310,8 @@ def test_at_80_percent_vayke_says_so_once(book):
     run(main())
 
 
-def test_at_100_percent_the_conversation_says_goodbye_and_ends(book):
-    from tests.test_live_session import call_tool, run, until
+def test_at_100_percent_the_conversation_says_goodbye_and_ends_when_the_user_keeps_the_limit(book):
+    from tests.test_live_session import call_tool, run, say_line, until
 
     async def main():
         h = _live(spend_limit_conversation=0.10)
@@ -319,6 +319,9 @@ def test_at_100_percent_the_conversation_says_goodbye_and_ends(book):
         h.backend.push(_usage(0.12))
         await until(lambda: h.session.usage.in_audio > 0)
         await h.session.tick()
+        assert h.session.running, "it asks first"
+        await until(lambda: any("Raise it by $0.10 and keep going?" in t for t in h.backend.texts))
+        await say_line(h, "No, thanks.")
         assert h.session.running, "it says goodbye first"
         await until(lambda: any("spending limit" in t for t in h.backend.texts))
         refused = await call_tool(h, "look", call_id="late")

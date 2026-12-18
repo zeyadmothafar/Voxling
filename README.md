@@ -221,9 +221,12 @@ a small line shows an estimate of the cost so far.
 
 In **Settings > Spending** you see today's and this month's costs and set
 limits per conversation ($1.00 by default), per day and per month. At 80% of
-a limit Vayke tells you. At the limit it ends the conversation or task and
-starts nothing paid until you raise the limit or the period ends. Models on
-your own PC cost nothing.
+a limit Vayke tells you. At a conversation's limit it asks, aloud and by the
+orb, whether to raise it (it doubles, by $5 at most) and keep going; say yes,
+or the conversation ends politely. That raise is for that conversation only.
+At a daily or monthly limit it ends the conversation or task and starts
+nothing paid until you raise the limit in Settings or the period ends. Models
+on your own PC cost nothing.
 
 These are estimates. Your provider's bill is the final word.
 

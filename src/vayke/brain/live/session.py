@@ -3,7 +3,7 @@
 ::
 
     mic (audio thread) ─call_soon_threadsafe─> bounded queue ─> echo guard ─> backend.send_audio
-                                                                   └─> speech detector (state only)
+                                                                   └─> speech detector (state, barge-in)
     backend.events() ─> audio ─> speaker.play          interrupted ─> speaker.flush
                      ─> transcripts ─> captions        tool_call ─> LiveTools (one at a time)
     ticker (20 Hz) ─> voice levels, live state, change-gated frames, usage, the cost guard
@@ -19,8 +19,19 @@ ran, no job ran) and after ``settings.live_max_minutes`` in any case.
 
 Spending limits (``vayke.core.spending``): every turn's cost goes into the local ledger, and so do
 the checks, screen work and pictures made during the conversation. At 80% of a limit (this
-conversation, today, this month) Vayke says so once; at the limit it says goodbye in one sentence
-and ends the conversation (``LIMIT_GOODBYE_S`` at most).
+conversation, today, this month) Vayke says so once. At this conversation's limit nothing more runs
+and Vayke asks, aloud and on the pill by the orb, whether to raise it (``spending.raise_step``) and
+keep going: a yes (spoken, or the pill's button) raises it for this conversation only; a no, or no
+answer within the confirmation time, ends it as at a day's or a month's limit, which can't be raised
+by voice: Vayke says goodbye in one sentence and ends the conversation (``LIMIT_GOODBYE_S`` at most).
+
+Barge-in: the service sends audio much faster than it is spoken, so a long answer (after a search,
+a tool, with the camera on) can be whole in the speaker's queue while the service already counts the
+turn as finished; it then has nothing to interrupt when the user talks over it. So Vayke stops its own
+voice too, the moment it hears the user over it: the echo guard opening while the speaker still has
+audio (the user is clearly louder than Vayke's echo), the speech detector hearing speech start, or the
+service saying the user started speaking. The rest of an answer still arriving is dropped until the
+service ends or interrupts that turn.
 
 Ending never hangs: every step of ``stop`` has a time limit, and whatever is
 still stuck after it is left behind.
@@ -49,7 +60,7 @@ from ..receipt import JobLedger
 from ...win.capture import CaptureError
 from ..stall import run_blocking, within
 from .base import LiveBackend, LiveEvent, LiveUsage, Microphone, Speaker
-from .prompt import system_instruction
+from .prompt import language_name, spoken_language, system_instruction
 from .workflow_tool import INSTRUCTION as WORKFLOW_INSTRUCTION, workflow_spec
 from .tools import LiveTools, close_camera, tool_specs
 
@@ -99,15 +110,20 @@ def frame_is_black(frame) -> bool:
 
 
 def conversation_language(settings) -> str:
-    """The language a conversation speaks: the speech language if one is set, else Vayke's own language."""
+    """The language a conversation is pinned to: the speech language chosen in Settings > Voice, or ""
+    for Auto, when it follows the language the user speaks (never Vayke's display language: someone
+    who speaks Arabic to an English Vayke gets answers in Arabic)."""
     spoken = (getattr(settings, "language", "") or "").strip()
-    if spoken and spoken.lower() != "auto":
-        return spoken
+    return spoken if spoken and spoken.lower() != "auto" else ""
+
+
+def display_language(settings) -> str:
+    """Vayke's own display language: the conversation's fallback until the user's language can be told."""
     try:
         from ...ui.i18n import resolve
 
         app = resolve(getattr(settings, "ui_language", "system"))
-    except Exception:  # noqa: BLE001 - no Qt here: let the user's speech decide
+    except Exception:  # noqa: BLE001 - no Qt here
         return ""
     return app if app and not app.startswith("xx") else ""
 
@@ -132,6 +148,13 @@ LIMIT_GOODBYE_S = 10.0  # at a spending limit, the most the goodbye may take bef
 LIMIT_SAY_S = 30.0  # a spending notice waits this long at most for a quiet moment to be said
 _LIMIT_RESULT = {"ok": False, "error": "The user's spending limit is reached, so nothing more runs. "
                                        "Say goodbye in one short sentence; the conversation is ending."}
+_LIMIT_ASK_RESULT = {"ok": False, "error": "This conversation reached the user's spending limit, so nothing runs "
+                                           "until they agree to raise it. Ask them, and wait for their answer."}
+LIMIT_ASK_SPOKEN_S = 10.0  # added to the confirmation time: the question is said aloud before it can be answered
+# Spoken answers to "raise it and keep going?" that mean yes, besides a plain yes (tools.spoken_answer).
+_KEEP_GOING = ("keep going", "go on", "carry on", "continue", "raise it", "raise the limit", "sigue", "continúa",
+               "vas-y", "doorgaan", "ga door", "كمل", "كملي", "كمّل", "استمر", "زود", "زوده", "زودها",
+               "ارفعه", "ارفعها", "خلينا نكمل", "نكمل")
 
 
 @dataclass
@@ -280,7 +303,8 @@ class LiveSession:
         self._preroll: collections.deque[bytes] = collections.deque(maxlen=8)  # about 320 ms of lead-in
         self.deps = deps
         self.d = deps
-        self._language = ""  # the conversation's language code, set at start
+        self._language = ""  # the language code chosen in Settings > Voice ("" for Auto), set at start
+        self._spoken = ""  # the language the user's own lines are in, as far as they show it
         self._screen_black = False  # the last frame was all black (protected or exclusive full-screen)
         self._cancel_why = "stop"  # why running tools were cancelled: "stop" (Esc twice) or "takeover"
         self._camera = None  # a CameraSource while the user has the camera on; frames come from it
@@ -314,6 +338,7 @@ class LiveSession:
         self._last_tool_end = -1e9
         self._progress = 0  # changes invalidate pending reminders, even for identical requests
         self._interrupted = False
+        self._drop_audio = False  # the user talked over this answer: its remaining audio is not played
         self.nudge_s = NUDGE_S  # tests shorten it
         self._turn_said = ""  # what the model said in its current turn
         self._turn_tools = 0  # tool calls in its current turn
@@ -356,6 +381,10 @@ class LiveSession:
         self._limit_said = False
         self._limit_heard = False  # some of the goodbye arrived
         self._limit_done = False  # the conversation is being ended for the limit
+        self._limit_ask: tuple[spending.Status, float] | None = None  # (the limit reached, the raise offered)
+        self._limit_ask_until = 0.0
+        self._limit_pill: asyncio.Future | None = None
+        self._limit_request = ""  # the request that was running when the question went up
 
     # ------------------------------------------------------------------ public
 
@@ -390,7 +419,8 @@ class LiveSession:
             self._language = conversation_language(d.settings)
             searches = bool(getattr(d.backend, "web_search", False))  # Gemini's Google Search; OpenAI Realtime has none
             instruction = system_instruction(d.settings.mode, self._language, catalogue,
-                                             getattr(d.settings, "arabic_dialect", "match"), web_search=searches)
+                                             getattr(d.settings, "arabic_dialect", "match"), web_search=searches,
+                                             fallback="" if self._language else display_language(d.settings))
             if not getattr(d.settings, "camera_allowed", False):
                 instruction += ("\nThe camera is off in Settings: you have no camera tool. If the user asks you to "
                                 "look through the camera, tell them they can turn on \"Let Vayke look through the "
@@ -765,9 +795,10 @@ class LiveSession:
         self._update_state()
 
     def note(self, text: str) -> None:
-        """Tell the model something from Vayke itself (a job ended, a step was answered)."""
+        """Tell the model something from Vayke itself (a job ended, a step was answered). The notes are
+        English: each one reminds the model to keep speaking the user's language."""
         if self._running:
-            self._spawn(self._send_text_safe(text))
+            self._spawn(self._send_text_safe(text + self._language_reminder()))
 
     def context_ok(self) -> bool:
         """Quiet context can go out now: the model is not answering, about to answer or acting.
@@ -911,6 +942,8 @@ class LiveSession:
                     else:
                         playing, level = echo_reference()
                     out = d.echo.process(pcm, playing, level)
+                    if getattr(d.echo, "heard_user", False) is True:  # this chunk opened it for the user's voice
+                        self._barge_in("the echo guard heard the user over Vayke")
                 except Exception:
                     log.warning("echo guard failed", exc_info=True)
                     out = pcm
@@ -923,6 +956,7 @@ class LiveSession:
                     log.warning("speech detector failed", exc_info=True)
                     change = None
                 if change == "start":
+                    self._barge_in("the user started speaking")
                     self._heard_speech = True
                     self._unheard_since = self.clock()
                     self._awaiting = False
@@ -984,7 +1018,7 @@ class LiveSession:
             self._progress += 1
             self._last_out_at = now
         if k == "audio":
-            if ev.audio:
+            if ev.audio and not self._drop_audio:
                 d.speaker.play(ev.audio)
             self._finish_in()
             self._awaiting = False
@@ -1023,6 +1057,8 @@ class LiveSession:
                     self._out_shown = done
                     d.events.caption("vayke", done, False)
         elif k == "activity":
+            if ev.active:
+                self._barge_in("the service heard the user")
             self._activity = bool(ev.active)
             self._activity_at = now
             self._heard_speech |= self._activity
@@ -1033,6 +1069,7 @@ class LiveSession:
             self._last_activity = now
             self._awaiting = not ev.active
         elif k == "interrupted":
+            self._drop_audio = False  # what comes next is a new answer
             self._reply_since = None
             self._interrupted = True
             self._stall_checked = self._progress
@@ -1057,6 +1094,7 @@ class LiveSession:
                     task.cancel()
         elif k == "turn_complete":
             self._model_turn_open = False
+            self._drop_audio = False
             if self._limit_end_at is not None and self._limit_heard:
                 self._limit_said = True  # the goodbye was said: end once it has been heard
             self._finish_out()
@@ -1068,6 +1106,7 @@ class LiveSession:
                 self._book(ev.usage)
         elif k == "reconnecting":
             self._model_turn_open = False
+            self._drop_audio = False
             self._activity = False
             self._reconnecting = True
         elif k == "ready":
@@ -1084,6 +1123,25 @@ class LiveSession:
             self._reply_since = None
             self._unheard_since = None
             self._got_output = True
+        self._update_state()
+
+    def _barge_in(self, why: str) -> None:
+        """The user started talking while Vayke's voice still plays: stop it now.
+
+        The service interrupts an answer it is still making, but one it has finished sending sits whole
+        in the speaker's queue (the service sends audio faster than it is spoken) and would play to its
+        end. When the answer is still arriving, the rest of it is dropped until the service ends or
+        interrupts it."""
+        if not self._running or self.muted or not self._speaker_has_audio():
+            return
+        try:
+            self.d.speaker.flush()
+        except Exception:
+            log.warning("stopping the speaker failed", exc_info=True)
+        if self._model_turn_open:
+            self._drop_audio = True
+        log.info("live: %s; Vayke's voice stopped", why)
+        self._finish_out()
         self._update_state()
 
     def camera_on(self) -> bool:
@@ -1122,20 +1180,47 @@ class LiveSession:
             log.info("live: camera off")
             self.d.events.notice("info", N_("The camera is off. Vayke sees your screen again."), "")
 
+    def reply_language(self) -> str:
+        """The name of the language Vayke answers in ("Arabic"), or "" when it can't be named here.
+
+        The one chosen in Settings > Voice; with Auto, the one the user's own lines are in. A line
+        heard as English is not trusted to name it: the service's transcript of other speech can come
+        out in English, and naming English then would pull the answer out of the user's language."""
+        if getattr(self, "_language", ""):
+            return language_name(self._language)
+        spoken = getattr(self, "_spoken", "")
+        return language_name(spoken) if spoken and spoken != "en" else ""
+
+    def _note_spoken(self, line: str) -> None:
+        found = spoken_language(line)
+        if found:
+            self._spoken = found
+
     def _language_reminder(self) -> str:
         """Appended to Vayke's own notes: they're English, and a model reading them drifts into English."""
-        from .prompt import LANGUAGE_NAMES
-
-        name = LANGUAGE_NAMES.get((getattr(self, "_language", "") or "").split("-")[0].lower(), "")
-        if not name or name == "English":  # the notes are English already: nothing to drift from
+        name = self.reply_language()
+        if not name or name == "English":  # unnamed, the system instruction's rule stands alone; English: nothing to drift from
             return ""
         return f" (Keep speaking {name}, or the language the user switched to.)"
+
+    def _tag_language(self, result: dict[str, Any]) -> dict[str, Any]:
+        """A tool result says which language to answer in: its text is English, and a model reading
+        out an English result (a video summary, a search) switches to English mid-answer."""
+        name = self.reply_language()
+        if name and name != "English" and isinstance(result, dict) and "answer_in" not in result:
+            result["answer_in"] = (f"{name}: tell the user about this in {name}, in your own words, even "
+                                   "though it is written in English (unless they asked for another language).")
+        return result
 
     def _finish_in(self) -> None:
         line = " ".join(self._in_line.split())
         self._in_line = ""
         if line:
             self.d.events.caption("you", line, True)
+            self._note_spoken(line)
+            if self._limit_ask is not None and self._limit_reply(line):
+                self._history.record("heard", line)
+                return  # the answer to the limit question, not a new request
             switch = private.match_phrase(line)
             if switch is not None:
                 self._private_switch(switch)  # never kept, never a job
@@ -1196,7 +1281,11 @@ class LiveSession:
             return
         self._finish_in()
         self.d.events.caption("you", text, True)
+        self._note_spoken(text)
         self._history.record("heard", text)
+        if self._limit_ask is not None and self._limit_reply(text):
+            self._spawn(self._send_text_safe(text))
+            return
         self.tools.on_user_line(text)
         self._new_job(text)
         self._awaiting = True
@@ -1235,6 +1324,8 @@ class LiveSession:
             try:
                 if self._limit_end_at is not None:
                     result = dict(_LIMIT_RESULT)  # ending at a spending limit: nothing more runs or costs
+                elif self._limit_ask is not None:
+                    result = dict(_LIMIT_ASK_RESULT)  # nothing runs past the limit until the user says yes
                 else:
                     result = await self.tools.call(ev.name, ev.args if isinstance(ev.args, dict) else {})
             finally:
@@ -1263,7 +1354,7 @@ class LiveSession:
             if steps is self._job_steps:
                 self._note_evidence()
             try:
-                await self.d.backend.send_tool_result(ev.call_id, ev.name, result)
+                await self.d.backend.send_tool_result(ev.call_id, ev.name, self._tag_language(result))
             except Exception:
                 log.warning("sending a tool result failed", exc_info=True)
                 return
@@ -1579,7 +1670,7 @@ class LiveSession:
         self._update_state()
         await self._send_text_safe(NUDGE_TEXT + self._language_reminder())
 
-    def _stop_actions_now(self) -> None:
+    def _stop_actions_now(self, *, camera: bool = True) -> None:
         if not self._running:
             return
         d = self.d
@@ -1596,7 +1687,7 @@ class LiveSession:
         for task in list(self._tool_tasks.values()):
             if not task.done():
                 task.cancel()
-        if self._camera is not None:  # stop everything includes the camera
+        if camera and self._camera is not None:  # stop everything includes the camera
             self._spawn(self.set_camera(None))
         try:
             d.speaker.flush()
@@ -1693,6 +1784,7 @@ class LiveSession:
         # Waiting for an answer or for a confirmation is work, not idle
         # listening. Keep the hard maximum even during recovery.
         waiting = (self._reply_since is not None or self.tools.pending is not None or self._reconnecting
+                   or self._limit_ask is not None
                    or (self._model_turn_open and now - self._last_out_at < STALL_S + REPLY_GRACE_S))
         if waiting:
             self._last_activity = now  # the quiet spell starts when the wait ends, not before it
@@ -1703,6 +1795,8 @@ class LiveSession:
             self._report_usage(now, silence_left)
             self._watch_spending(now)
         self._say_spending(now)
+        if self._limit_ask is not None and now >= self._limit_ask_until:
+            self._answer_limit(False, "timeout")  # no answer: it ends as before
         if self._limit_end_at is not None:  # ending at a spending limit: nothing else ends it twice
             if not self._limit_done and (now >= self._limit_end_at or (self._limit_said and not self._speaker_has_audio())):
                 self._end_for_limit()
@@ -1750,12 +1844,15 @@ class LiveSession:
     def _watch_spending(self, now: float) -> None:
         """Act once on a limit at 80% (say so) and at 100% (say goodbye, then end)."""
         watch = self._spend
-        if watch is None or self._limit_end_at is not None:
+        if watch is None or self._limit_end_at is not None or self._limit_ask is not None:
             return
         watch.check()
         while (status := watch.take()) is not None:
             if status.level == "over":
-                self._begin_limit_end(status, now)
+                if status.period == "conversation" and spending.raise_step(status.limit) > 0:
+                    self._ask_limit(status, now)
+                else:
+                    self._begin_limit_end(status, now)
                 return
             message, hint = spending.words(status, ending=False)
             self.d.events.notice("info", message, hint)
@@ -1764,7 +1861,7 @@ class LiveSession:
 
     def _say_spending(self, now: float) -> None:
         """Have the model say a spending notice aloud at the next quiet moment (or drop it)."""
-        if self._spend_say is None or self._limit_end_at is not None:
+        if self._spend_say is None or self._limit_end_at is not None or self._limit_ask is not None:
             return
         text, until = self._spend_say
         if now > until:
@@ -1781,9 +1878,80 @@ class LiveSession:
         self._limit_end_at = now + LIMIT_GOODBYE_S
         self._limit_said = self._limit_heard = False
         message, _hint = spending.words(status, ending=True)
+        where = ("that they can change the limit in Settings > Spending" if status.period == "conversation" else
+                 "that a daily or monthly limit can't be raised in a conversation, and that they can change it in "
+                 "Settings > Spending")
         self.note(f"[Vayke] {message} Say goodbye to the user in one short, friendly sentence: tell them you are "
-                  "ending the conversation because it reached their spending limit, and that they can change "
-                  "the limit in Settings. Do not call any tool.")
+                  f"ending the conversation because it reached their spending limit, and {where}. Do not call any "
+                  "tool.")
+
+    # The conversation's own limit: ask before ending
+
+    def _ask_limit(self, status: spending.Status, now: float) -> None:
+        """At this conversation's limit: stop what runs, and ask aloud and on the orb whether to raise it."""
+        step = spending.raise_step(status.limit)
+        log.info("live: the conversation spending limit is reached; asking whether to raise it")
+        self._limit_ask = (status, step)
+        wait = float(getattr(self.d.settings, "confirm_timeout_s", 30) or 30)
+        self._limit_ask_until = now + max(5.0, wait) + LIMIT_ASK_SPOKEN_S
+        self._spend_say = None
+        self._limit_request = self._job_request  # stopping forgets it; a yes carries on with it
+        # Nothing more runs or costs until the user says yes. The camera stays: a yes goes on with it.
+        self._stop_actions_now(camera=False)
+        question, detail = spending.raise_words(status, step)
+        self.note(f"[Vayke] {question} Ask the user this in one short question, in their language: \"{question} "
+                  f"{detail}\" Then wait for their answer: Vayke hears their yes or no itself. Do not call any tool, "
+                  "and never answer for them.")
+        confirm = getattr(self.d.events, "confirm", None)
+        if callable(confirm):
+            self._limit_pill = self._spawn(self._limit_on_orb(confirm, question, detail))
+
+    async def _limit_on_orb(self, confirm: Callable[[dict], Awaitable[Any]], question: str, detail: str) -> None:
+        try:
+            approved = await confirm({"kind": "limit", "title": question, "detail": detail})
+        except asyncio.CancelledError:
+            raise  # answered aloud: the controller hides the pill
+        except Exception:
+            log.warning("showing the spending question failed", exc_info=True)
+            return
+        self._answer_limit(bool(approved), "click")  # "Not now", or the pill's own time ran out
+
+    def _limit_reply(self, line: str) -> bool:
+        """A line the user said while Vayke asks about the limit: True when it answered it."""
+        from .tools import _fold_arabic, spoken_answer
+
+        answer = spoken_answer(line)
+        if answer is None and not line.strip().endswith(("?", "\u061f")):
+            folded = " " + " ".join(re.split(r"[^\w']+", _fold_arabic(line))) + " "
+            if len(folded.split()) <= 12 and any(f" {_fold_arabic(p)} " in folded for p in _KEEP_GOING):
+                answer = "yes"
+        if answer is None:
+            return False
+        self._answer_limit(answer == "yes", "voice")
+        return True
+
+    def _answer_limit(self, yes: bool, how: str) -> None:
+        ask, self._limit_ask = self._limit_ask, None
+        if ask is None:
+            return
+        pill, self._limit_pill = self._limit_pill, None
+        if pill is not None and not pill.done():
+            pill.cancel()
+        status, step = ask
+        if not yes or self._spend is None or not self._running:
+            log.info("live: the conversation spending limit stays (%s)", how)
+            self._begin_limit_end(status, self.clock())
+            return
+        limit = round(status.limit + step, 2)
+        self._spend.raise_conversation(limit)
+        log.info("live: the user raised this conversation's spending limit (%s)", how)
+        message, hint = spending.raised_words(limit)
+        self.d.events.notice("info", message, hint)
+        request = " ".join((self._limit_request or self._job_request).split())[:300].replace('"', "'")
+        self._limit_request = ""
+        self.note(f"[Vayke] The user said yes: {message} Say so in a few words, then carry on with what you were "
+                  "doing" + (f" (their request: \"{request}\")" if request else "") + ". Never repeat a completed "
+                  "action.")
 
     def _end_for_limit(self) -> None:
         status = self._limit or spending.Status("over", "conversation")

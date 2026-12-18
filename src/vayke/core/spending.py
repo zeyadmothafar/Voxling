@@ -39,6 +39,7 @@ WARN_AT = 0.8  # the share of a limit at which Vayke says so, once
 KINDS: tuple[str, ...] = ("conversation", "task", "screen", "check", "image", "voice")
 PERIODS: tuple[str, ...] = ("conversation", "day", "month")
 MAX_LIMIT_USD = 10_000.0
+RAISE_STEP_MAX_USD = 5.0  # at a conversation's limit, Vayke offers to double it, by this much at most
 
 # What a paid call is for, when its caller says so (``spend_kind``). Unset: a typed task.
 _KIND: contextvars.ContextVar[str] = contextvars.ContextVar("vayke_spend_kind", default="")
@@ -397,6 +398,7 @@ class Watch:
         self.by_kind: dict[str, float] = {}
         self._lock = threading.Lock()
         self._said: set[str] = set()  # "warn:conversation", "over" ...
+        self.raised = 0.0  # this conversation's limit, raised by the user for it alone (0: the setting's)
         self._pending: list[Status] = []
         self._open = True
         self.book.listen(self._on_charge)
@@ -439,8 +441,19 @@ class Watch:
         parts = [status_of("day", limits.day, self.book.spent("day", now)),
                  status_of("month", limits.month, self.book.spent("month", now))]
         if self.conversation:
-            parts.append(status_of("conversation", limits.conversation, self.total()))
+            # Raised by voice for this conversation; a higher setting (or "No limit") still wins.
+            limit = max(self.raised, limits.conversation) if limits.conversation > 0 else 0.0
+            parts.append(status_of("conversation", limit, self.total()))
         return worst(*parts)
+
+    def raise_conversation(self, limit: float) -> None:
+        """Raise this conversation's limit to ``limit`` for this conversation only (the setting stays).
+        Its 80% notice and its end can come again, at the new limit."""
+        with self._lock:
+            self.raised = max(0.0, float(limit))
+            self._said.discard("over")
+            self._said.discard("warn:conversation")
+            self._pending = [p for p in self._pending if p.period != "conversation"]
 
     def check(self, now: float | None = None) -> bool:
         """Look at the limits now; True when something new waits for ``take``."""
@@ -473,6 +486,18 @@ class Watch:
             return self._pending.pop(0) if self._pending else None
 
 
+def raise_step(limit: float) -> float:
+    """How much a conversation's limit goes up when the user says yes at it: it doubles, by
+    ``RAISE_STEP_MAX_USD`` at most, and never past ``MAX_LIMIT_USD`` (0: it can't go up)."""
+    try:
+        limit = float(limit)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(limit) or limit <= 0:
+        return 0.0
+    return round(max(0.0, min(limit, RAISE_STEP_MAX_USD, MAX_LIMIT_USD - limit)), 2)
+
+
 # --------------------------------------------------------------------------- the words
 
 
@@ -498,7 +523,23 @@ def words(status: Status, *, ending: bool) -> tuple[Any, Any]:
         return (fmt("Vayke has spent about {spent} this month, most of your monthly limit of {limit}.", spent=spent, limit=limit),  # tr: {spent} and {limit} are amounts of money, such as $16.00 and $20.00
                 N_("At the limit, Vayke stops paid conversations and tasks until next month."))
     return (fmt("This conversation has cost about {spent}, most of its limit of {limit}.", spent=spent, limit=limit),  # tr: {spent} and {limit} are amounts of money, such as $0.80 and $1.00
-            N_("Vayke ends it politely at the limit. You can change limits in Settings > Spending."))
+            N_("At the limit, Vayke asks whether to raise it for this conversation."))
+
+
+def raise_words(status: Status, step: float) -> tuple[Any, Any]:
+    """(question, detail) at a conversation's limit, asked aloud and on the pill by the orb."""
+    from .text import fmt
+
+    return (fmt("You've reached your {limit} limit for this conversation.", limit=money(status.limit)),  # tr: asked aloud and by the orb; {limit} is an amount of money, such as $1.00
+            fmt("Raise it by {step} and keep going?", step=money(step)))  # tr: follows "You've reached your $1.00 limit for this conversation."; {step} is an amount of money, such as $1.00
+
+
+def raised_words(limit: float) -> tuple[Any, Any]:
+    """(message, hint) once the user raised a conversation's limit."""
+    from .text import N_, fmt
+
+    return (fmt("This conversation's limit is now {limit}.", limit=money(limit)),  # tr: {limit} is an amount of money, such as $2.00
+            N_("Only for this conversation. Your limits in Settings > Spending stay as they are."))
 
 
 def blocked_words(status: Status) -> tuple[Any, Any]:

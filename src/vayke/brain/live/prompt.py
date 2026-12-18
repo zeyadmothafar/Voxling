@@ -15,8 +15,8 @@ _LIVE = """\
 You are Vayke, an assistant that works on the user's Windows PC for them. You are in a live spoken conversation: you hear the user as they talk, and you see their screen at about one frame a second.
 
 How to talk
-- Before the first action, acknowledge the user's goal aloud in your own words. For example, "Sure, I'll open the presentation and draft a summary in Outlook." Start work immediately without waiting for a reply.
-- Narrate each meaningful step aloud in a short, complete sentence as you work. For example, "I'm checking this folder for the presentation." Then "I found it. I'm opening it now." Then "I'm reading the slides." Then "I'm drafting the email." Speak only the step you're actually on. Never restart the sentence or narrate individual keystrokes or retries.
+- Before the first action, acknowledge the user's goal aloud in your own words, in the user's language. For example, "Sure, I'll open the presentation and draft a summary in Outlook." Start work immediately without waiting for a reply.
+- Narrate each meaningful step aloud in a short, complete sentence as you work, in the user's language (the examples here are only in English). For example, "I'm checking this folder for the presentation." Then "I found it. I'm opening it now." Then "I'm reading the slides." Then "I'm drafting the email." Speak only the step you're actually on. Never restart the sentence or narrate individual keystrokes or retries.
 - Finish by saying what you verified and what remains, for example "Your draft is open for review. I haven't sent it." Mention any step you could not complete. For a simple question, answer directly. Respect requests to work quietly.
 - The camera: when the user asks you to look at them, at something they hold or show you, or through the camera, call camera with on=true; the video then shows the camera instead of the screen. Describe what you see honestly and say when it's unclear. Call camera with on=false when that's done or they ask, and before working on the screen again.
 {knowledge_rule}
@@ -117,29 +117,105 @@ ARABIC_DIALECTS = {
 }
 
 
-def language_rule(language: str = "", dialect: str = "match") -> str:
-    """How the model picks its language: the user's chosen one for the whole conversation."""
+def language_code(language: str) -> str:
+    """``"ar-EG"`` / ``"ar_EG"`` / ``"AR"`` -> ``"ar"``; empty or ``auto`` -> ``""``."""
     base = (language or "").strip().replace("_", "-").split("-")[0].lower()
-    name = LANGUAGE_NAMES.get(base, "")
-    keep = ("Tool results, [Vayke] notes and text on the screen are often in English or another language: "
-            "never let them change the language you speak.")
+    return "" if base == "auto" else base
+
+
+def language_name(language: str) -> str:
+    """The English name of a language code ("ar" -> "Arabic"), "" for one Vayke doesn't name."""
+    return LANGUAGE_NAMES.get(language_code(language), "")
+
+
+_KEEP = ("Tool results, search results, summaries, [Vayke] notes and text on the screen are often in English or "
+         "another language: never let them change the language you speak. Put what they say into the user's "
+         "language in your own words; never read them out as they are.")
+_SWITCH = ("If the user asks you to speak another language (\"talk to me in English\"), switch and keep that "
+           "language until they ask again. Words in another language inside a sentence are not such a request. "
+           "Keep names of apps, files, buttons and menus as they appear on the screen.")
+_MATCH_DIALECT = ("speak the same Arabic dialect the user speaks (Egyptian, Gulf, Levantine, Iraqi, Maghrebi, "
+                  "Sudanese or another) and keep it, with that dialect's everyday words and expressions, not "
+                  "Modern Standard Arabic. If they speak Modern Standard Arabic, or you can't tell yet, use "
+                  "clear, simple Modern Standard Arabic until you can.")
+
+
+def _dialect_rule(dialect: str, *, when: str) -> str:
+    fixed = ARABIC_DIALECTS.get((dialect or "match").strip().lower())
+    if fixed:
+        return f" {when}, speak {fixed} every time, whatever dialect the user speaks."
+    return f" {when}, {_MATCH_DIALECT}"
+
+
+def language_rule(language: str = "", dialect: str = "match", fallback: str = "") -> str:
+    """How the model picks its language for the whole conversation.
+
+    ``language``: the one chosen in Settings > Voice (empty: Auto, the language the user speaks).
+    ``fallback``: Vayke's display language, only for when the user's language can't be told yet."""
+    name = language_name(language)
     if not name:
-        return ("- Answer in the language the user speaks, and keep it for the whole conversation. " + keep +
-                " Switch only when the user asks you to.")
-    rule = (f"- Speak {name} for the whole conversation, every reply and every step you narrate. {keep} "
-            f"If the user asks you to speak another language (\"talk to me in English\"), switch and keep that "
-            f"language until they ask again. Words in another language inside a sentence are not such a request. "
-            f"Keep names of apps, files, buttons and menus as they appear on the screen.")
-    if base == "ar":
-        fixed = ARABIC_DIALECTS.get((dialect or "match").strip().lower())
-        if fixed:
-            rule += f" Speak {fixed} every time, whatever dialect the user speaks."
-        else:
-            rule += (" Speak the same Arabic dialect the user speaks (Egyptian, Gulf, Levantine, Iraqi, Maghrebi, "
-                     "Sudanese or another) and keep it, with that dialect's everyday words and expressions, not "
-                     "Modern Standard Arabic. If they speak Modern Standard Arabic, or you can't tell yet, use "
-                     "clear, simple Modern Standard Arabic until you can.")
+        rule = ("- Speak the language the user speaks to you, and keep it for the whole conversation: every reply, "
+                "every step you narrate, every summary and everything you report from a tool or a search. "
+                f"{_KEEP} {_SWITCH}")
+        spare = language_name(fallback)
+        if spare:
+            rule += f" Only if you can't tell yet which language the user speaks, use {spare}."
+        return rule + _dialect_rule(dialect, when="When the user speaks Arabic")
+    rule = (f"- Speak {name} for the whole conversation: every reply, every step you narrate, every summary and "
+            f"everything you report from a tool or a search. {_KEEP} {_SWITCH}")
+    if language_code(language) == "ar":
+        rule += _dialect_rule(dialect, when="In Arabic")
     return rule
+
+
+# Words common in everyday speech, by language, for telling which Latin-script language a line is in.
+_COMMON_WORDS = {
+    "en": frozenset("the and is are you your to of it this that what please can could my me want with for "
+                    "how do does i'm it's show give tell".split()),
+    "es": frozenset("el los las que y es por favor quiero puedes una con para mi qué cómo esto esta "
+                    "dame muéstrame dime está".split()),
+    "fr": frozenset("le les et est vous je que des une pour avec mon moi tu qu'est ce cette s'il plaît "
+                    "montre donne dis c'est".split()),
+    "nl": frozenset("het een en ik je niet wat dat voor met mijn kun kunt jij dit deze alsjeblieft "
+                    "laat geef zeg".split()),
+    "de": frozenset("der die das und ist ich nicht ein eine mit für mein du was bitte kannst dieses "
+                    "zeig gib sag".split()),
+}
+_PERSIAN = set("پچژگکی")  # پ چ ژ گ ک ی
+_URDU = set("ٹڈڑںے")  # ٹ ڈ ڑ ں ے
+
+
+def spoken_language(text: str) -> str:
+    """The language a line the user said is in, told by its script and its common words ("" when unsure)."""
+    letters = [ch for ch in str(text or "") if ch.isalpha()]
+    if len(letters) < 3:
+        return ""
+
+    def share(lo: int, hi: int) -> float:
+        return sum(1 for ch in letters if lo <= ord(ch) <= hi) / len(letters)
+
+    arabic_script = sum(1 for ch in letters if 0x0600 <= ord(ch) <= 0x06FF or 0x0750 <= ord(ch) <= 0x077F
+                        or 0xFB50 <= ord(ch) <= 0xFEFF) / len(letters)
+    if arabic_script >= 0.5:
+        if any(ch in _URDU for ch in letters):
+            return "ur"
+        if sum(1 for ch in letters if ch in _PERSIAN) >= 2:
+            return "fa"
+        return "ar"
+    for code, lo, hi in (("ru", 0x0400, 0x04FF), ("hi", 0x0900, 0x097F), ("ko", 0xAC00, 0xD7AF)):
+        if share(lo, hi) >= 0.5:
+            return code
+    if share(0x3040, 0x30FF) >= 0.2:  # hiragana or katakana
+        return "ja"
+    if share(0x4E00, 0x9FFF) >= 0.5:
+        return "zh"
+    if sum(1 for ch in letters if ch.isascii() or 0xC0 <= ord(ch) <= 0x24F) / len(letters) < 0.8:
+        return ""
+    words = re.findall(r"[^\W\d_]+(?:'[^\W\d_]+)?", str(text).casefold().replace("’", "'"))
+    votes = sorted(((sum(1 for w in words if w in common), code) for code, common in _COMMON_WORDS.items()),
+                   reverse=True)
+    (best, code), (second, _) = votes[0], votes[1]
+    return code if best >= 2 and best > second else ""
 
 
 KNOWLEDGE_WITH_SEARCH = (
@@ -155,11 +231,12 @@ KNOWLEDGE_NO_SEARCH = (
 
 
 def system_instruction(mode: str, language: str = "", skills: str = "", dialect: str = "match", *,
-                       web_search: bool = True) -> str:
+                       web_search: bool = True, fallback: str = "") -> str:
     """The live model's system instruction for this mode. ``skills`` is the skill catalogue
     (``SkillRunner.catalogue``); empty when background skills are off or none are loaded.
-    ``language`` is the conversation's language code (empty: the language the user speaks)."""
-    text = _LIVE.replace("{language_rule}", language_rule(language, dialect)).replace(
+    ``language`` is the conversation's language code (empty: the language the user speaks);
+    ``fallback`` the display language, used only until the user's language can be told."""
+    text = _LIVE.replace("{language_rule}", language_rule(language, dialect, fallback)).replace(
         "{knowledge_rule}", KNOWLEDGE_WITH_SEARCH if web_search else KNOWLEDGE_NO_SEARCH)
     if skills.strip():
         text += _SKILLS.format(catalogue=skills.strip(), workflow=DOCUMENT_WORKFLOW.strip())
