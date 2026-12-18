@@ -45,6 +45,7 @@ from vayke.core.text import N_, fmt, fmt_n, join, marked
 from vayke.core.ziplimit import SUPPORTED as ZIP_SUPPORTED, ZipLimitError, iter_member
 
 from .base import AmbiguousFileName, FunctionSkill, Risk, SkillContext, SkillResult, UnsafePath, is_vayke_data, register
+from .undo import stamp, step
 
 log = logging.getLogger("vayke.skills.files")
 
@@ -154,6 +155,54 @@ def _read_back(check: Callable[..., tuple[bool, str]], *args: Any) -> tuple[bool
 def _verified(result: SkillResult, check: Callable[..., tuple[bool, str]], *args: Any) -> SkillResult:
     result.verified, result.seen = _read_back(check, *args)
     return result
+
+
+# --------------------------------------------------------------------------- undo (vayke.skills.undo)
+
+
+def _undoable(result: SkillResult, steps: list[dict[str, Any]]) -> SkillResult:
+    """Attach how to put the change back; never to a change its own read-back did not see."""
+    if result.ok and result.verified is not False and steps:
+        result.undo = steps
+    return result
+
+
+def _stamps(paths: list[Path]) -> list[list[int] | None]:
+    out: list[list[int] | None] = []
+    for p in paths:
+        try:
+            out.append(stamp(p))
+        except OSError:
+            out.append(None)
+    return out
+
+
+def _chunks(items: list[str], n: int) -> list[list[str]]:
+    return [items[i:i + n] for i in range(0, len(items), n)] or [[]]
+
+
+def _missing_folders(folder: Path) -> list[str]:
+    """``folder`` and its parents that do not exist yet, innermost first (what a mkdir would create)."""
+    out: list[str] = []
+    p = folder
+    while not p.exists() and p.parent != p and len(out) < 20:
+        out.append(str(p))
+        p = p.parent
+    return out
+
+
+def _created_undo(paths: list[Path], replaced: list[Path], since: float, made: list[str]) -> list[dict[str, Any]]:
+    """New items go to the Recycle Bin while unchanged; what they replaced comes back; new folders go."""
+    steps: list[dict[str, Any]] = []
+    for part in _chunks([str(p) for p in paths], PATHS_MAX):
+        if part:
+            stamps = _stamps([Path(x) for x in part])
+            steps.append(step("undo.recycle_created", paths=part, stamps=stamps))
+    if replaced:
+        steps.append(step("undo.restore_recycled", paths=[str(p) for p in replaced], since=since, until=time.time()))
+    if made:
+        steps.append(step("undo.remove_folder", paths=made))
+    return steps
 
 
 def _placed_check(pairs: list[tuple[Path, Path]], moving: bool) -> tuple[bool, str]:
@@ -1130,18 +1179,21 @@ def write_file(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     if path.is_dir():
         raise Refused(fmt('"{path}" is a folder.', path=str(path)))
     replaced = False
+    since = time.time()
     if path.exists():
         if not args.get("overwrite"):
             raise Refused(fmt('"{path}" already exists. Ask to overwrite it, or pick another name.', path=str(path)))
         recycle([path])
         replaced = True
+    made = _missing_folders(path.parent)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "x", encoding="utf-8", newline="") as f:
         f.write(text)
     verb = "Replaced" if replaced else "Created"
-    return _verified(SkillResult(True, f'{verb} "{path}" ({len(text)} characters).',
-                                 {"path": str(path), "chars": len(text), "replaced": replaced}),
-                     _size_check, path, len(text.encode("utf-8")))
+    result = _verified(SkillResult(True, f'{verb} "{path}" ({len(text)} characters).',
+                                   {"path": str(path), "chars": len(text), "replaced": replaced}),
+                       _size_check, path, len(text.encode("utf-8")))
+    return _undoable(result, _created_undo([path], [path] if replaced else [], since, made))
 
 
 def _append_risk(args, ctx):
@@ -1174,6 +1226,7 @@ def append_file(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         raise Refused(fmt('"{path}" is a folder.', path=str(path)))
     created = not path.exists()
     before = 0 if created else path.stat().st_size
+    made = _missing_folders(path.parent) if created else []
     if created:
         path.parent.mkdir(parents=True, exist_ok=True)
         encoding = "utf-8"
@@ -1197,9 +1250,12 @@ def append_file(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     with open(path, "a", encoding=encoding, newline="") as f:
         f.write(text)
     # Every character takes at least one byte in these encodings: the file grew by at least that much.
-    return _verified(SkillResult(True, f'{"Created" if created else "Added to"} "{path}" ({len(text)} characters '
-                                 'added).', {"path": str(path), "chars": len(text), "created": created}),
-                     _size_check, path, before + len(text), True)
+    result = _verified(SkillResult(True, f'{"Created" if created else "Added to"} "{path}" ({len(text)} characters '
+                                   'added).', {"path": str(path), "chars": len(text), "created": created}),
+                       _size_check, path, before + len(text), True)
+    if created:
+        return _undoable(result, _created_undo([path], [], 0.0, made))
+    return _undoable(result, [step("undo.truncate", path=str(path), size=before, expect=stamp(path))])
 
 
 # =========================================================================== files.create_folder
@@ -1227,9 +1283,11 @@ def create_folder(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         return _verified(SkillResult(True, f'The folder "{path}" already exists.', {"path": str(path),
                                                                                   "created": False}),
                          _folder_check, path)
+    made = _missing_folders(path)
     path.mkdir(parents=True)
-    return _verified(SkillResult(True, f'Created the folder "{path}".', {"path": str(path), "created": True}),
-                     _folder_check, path)
+    result = _verified(SkillResult(True, f'Created the folder "{path}".', {"path": str(path), "created": True}),
+                       _folder_check, path)
+    return _undoable(result, [step("undo.remove_folder", paths=made)] if made else [])
 
 
 # =========================================================================== files.copy / move
@@ -1338,8 +1396,10 @@ def copy(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     sources = _paths(ctx, args.get("paths"))
     folder = _resolve(ctx, args.get("to_folder"))
     pairs = _check_transfer(sources, folder, ctx, moving=False, overwrite=bool(args.get("overwrite")))
+    made = _missing_folders(folder)
     folder.mkdir(parents=True, exist_ok=True)
     replaced = [dst for _src, dst in pairs if dst.exists()]
+    since = time.time()
     recycle(replaced)
     files = 0
     skipped = [0]
@@ -1355,7 +1415,8 @@ def copy(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     if skipped[0]:
         summary += f" Left out {skipped[0]} key, password or link item(s) inside the folders."
         data["left_out"] = skipped[0]
-    return _verified(SkillResult(True, summary, data), _placed_check, pairs, False)
+    result = _verified(SkillResult(True, summary, data), _placed_check, pairs, False)
+    return _undoable(result, _created_undo([dst for _src, dst in pairs], replaced, since, made))
 
 
 @_skill(
@@ -1371,8 +1432,10 @@ def move(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     sources = _paths(ctx, args.get("paths"))
     folder = _resolve(ctx, args.get("to_folder"))
     pairs = _check_transfer(sources, folder, ctx, moving=True, overwrite=bool(args.get("overwrite")))
+    made = _missing_folders(folder)
     folder.mkdir(parents=True, exist_ok=True)
     replaced = [dst for _src, dst in pairs if dst.exists()]
+    since = time.time()
     recycle(replaced)
     done: list[str] = []
     for src, dst in pairs:
@@ -1381,9 +1444,19 @@ def move(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     summary = f'Moved {len(pairs)} item{"s" if len(pairs) != 1 else ""} to "{folder}".'
     if replaced:
         summary += f" {len(replaced)} old item{'s' if len(replaced) != 1 else ''} went to the Recycle Bin."
-    return _verified(SkillResult(True, summary, {"to_folder": str(folder), "items": len(pairs),
-                                                 "replaced": len(replaced), "paths": done[:20]}),
-                     _placed_check, pairs, True)
+    result = _verified(SkillResult(True, summary, {"to_folder": str(folder), "items": len(pairs),
+                                                   "replaced": len(replaced), "paths": done[:20]}),
+                       _placed_check, pairs, True)
+    back: dict[str, list[str]] = {}  # each item back to the folder it came from
+    for src, dst in pairs:
+        back.setdefault(str(src.parent), []).append(str(dst))
+    steps = [step("files.move", paths=part, to_folder=parent)
+             for parent, items in back.items() for part in _chunks(items, PATHS_MAX)]
+    if replaced:
+        steps.append(step("undo.restore_recycled", paths=[str(p) for p in replaced], since=since, until=time.time()))
+    if made:
+        steps.append(step("undo.remove_folder", paths=made))
+    return _undoable(result, steps)
 
 
 # =========================================================================== files.rename
@@ -1430,9 +1503,10 @@ def rename(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     if target.exists() and _key(target) != _key(path):
         raise Refused(fmt('"{name}" already exists in that folder.', name=new_name))
     path.rename(target)
-    return _verified(SkillResult(True, f'Renamed "{path.name}" to "{new_name}".',
-                                 {"old_path": str(path), "path": str(target)}),
-                     _renamed_check, path, target)
+    result = _verified(SkillResult(True, f'Renamed "{path.name}" to "{new_name}".',
+                                   {"old_path": str(path), "path": str(target)}),
+                       _renamed_check, path, target)
+    return _undoable(result, [step("files.rename", path=str(target), new_name=path.name)])
 
 
 # =========================================================================== files.delete
@@ -1472,6 +1546,7 @@ def delete(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     if missing:
         raise Refused(fmt('Could not find "{path}".', path=str(missing[0])))
     n, capped = count_items(paths, cap=1_000_000, time_s=5.0)
+    since = time.time()
     recycle(paths)
     still = [p for p in paths if os.path.lexists(p)]
     if still:
@@ -1479,9 +1554,10 @@ def delete(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                             "{n} items could not be moved to the Recycle Bin.", len(still)))
     summary = (f"Moved {len(paths)} item{'s' if len(paths) != 1 else ''} "
                f"({_count_text(n, capped)} files and folders in all) to the Recycle Bin.")
-    return _verified(SkillResult(True, summary, {"items": len(paths), "total": n,
-                                                 "paths": [str(p) for p in paths[:20]]}),
-                     _gone_check, paths)
+    result = _verified(SkillResult(True, summary, {"items": len(paths), "total": n,
+                                                   "paths": [str(p) for p in paths[:20]]}),
+                       _gone_check, paths)
+    return _undoable(result, [step("undo.restore_recycled", paths=[str(p) for p in paths], since=since, until=time.time())])
 
 
 # =========================================================================== files.zip / unzip
@@ -1580,8 +1656,11 @@ def make_zip(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     arcnames = [a for _p, a in entries]
     if len(set(a.lower() for a in arcnames)) != len(arcnames):
         raise Refused(N_("Two of the items have the same name, so they cannot go into one zip file."))
+    made = _missing_folders(target.parent)
     target.parent.mkdir(parents=True, exist_ok=True)
     files = 0
+    since = time.time()
+    replaced = target.exists()
     try:
         with zipfile.ZipFile(partial, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as zf:
             for full, arcname in entries:
@@ -1602,7 +1681,8 @@ def make_zip(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     if left_out:
         summary += f" Left out {left_out} key, password or link item(s) inside the folders."
         data["left_out"] = left_out
-    return _verified(SkillResult(True, summary, data), _zip_check, target, files)
+    result = _verified(SkillResult(True, summary, data), _zip_check, target, files)
+    return _undoable(result, _created_undo([target], [target] if replaced else [], since, made))
 
 
 def _unzip_target(src: Path, raw: Any, ctx: SkillContext) -> Path:
@@ -1730,6 +1810,7 @@ def unzip(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                                 len(clashes), folder=str(folder)))
         if any(t.is_dir() for i, t in plan if not i.is_dir()):
             raise Refused(N_("A file in the zip has the same name as a folder that is already there."))
+        new_folder = _missing_folders(folder)
         recycle(clashes)
         folder.mkdir(parents=True, exist_ok=True)
         zone = _zone_of(src)
@@ -1755,8 +1836,12 @@ def unzip(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     summary = f'Extracted {files} files into "{folder}".'
     if clashes:
         summary += f" {len(clashes)} old file{'s' if len(clashes) != 1 else ''} went to the Recycle Bin."
-    return _verified(SkillResult(True, summary, {"folder": str(folder), "files": files, "replaced": len(clashes)}),
-                     _extracted_check, folder, [t for i, t in plan if not i.is_dir()])
+    result = _verified(SkillResult(True, summary, {"folder": str(folder), "files": files,
+                                                   "replaced": len(clashes)}),
+                       _extracted_check, folder, [t for i, t in plan if not i.is_dir()])
+    if new_folder:  # extracted into a new folder: it goes to the Recycle Bin while unchanged
+        return _undoable(result, _created_undo([folder], [], 0.0, new_folder[1:]))
+    return result  # files mixed into a folder that was there: not put back
 
 
 # =========================================================================== files.open / reveal / properties
@@ -1960,5 +2045,8 @@ def sort_desktop(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     if state.get("method") == "auto_arrange" and not state.get("auto_arrange"):
         summary += " Auto arrange was turned on for a moment to lay them out, then set back to off."
     # ``arranged`` is desktop_view's own read-back: the icons' places, read after the sort, show the order.
-    return SkillResult(True, summary, data, verified=True,
-                       seen=f"the {icons} sit in order {order} ({moved} moved)")
+    result = SkillResult(True, summary, data, verified=True, seen=f"the {icons} sit in order {order} ({moved} moved)")
+    before = state.get("positions_before")
+    if moved and isinstance(before, list) and before:
+        result.undo = [step("undo.desktop_icons", positions=before, sort=list(state.get("sort_before") or []))]
+    return result

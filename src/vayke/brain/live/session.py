@@ -44,6 +44,7 @@ from ...core.text import N_, fmt, fmt_n
 from ...core.types import Frame, Provider, ProviderError, frame_diff
 from ..evidence import CHECKED_LABEL, UNCONFIRMED_LABEL, skill_verdict
 from ..memory import LIVE_SPEC, LiveHistory, allowed, local_command, model_context
+from ..receipt import JobLedger
 from ...win.capture import CaptureError
 from ..stall import run_blocking, within
 from .base import LiveBackend, LiveEvent, LiveUsage, Microphone, Speaker
@@ -316,6 +317,8 @@ class LiveSession:
         self._turn_tools = 0  # tool calls in its current turn
         self._out_shown = ""  # the whole sentences of the model's current line already captioned
         self._job_request = ""  # the user's latest request: what the model is working on
+        self._ledger = JobLedger()  # what the latest request changed, for its receipt (brain.receipt)
+        self._receipt_shown = ""  # the receipt last shown, so an unchanged one is not sent again
         self._job_steps: list[str] = []  # the tool calls made for it, one short line each
         self._job_said = ""  # what the model said while working on it
         self._job_reminders = 0
@@ -583,6 +586,7 @@ class LiveSession:
             await self._stop_step(d.backend.close(), "closing the live backend")
             self._finish_in()
             self._finish_out()
+            self._publish_receipt()
             if self._history.lines:
                 await self._stop_step(asyncio.to_thread(self._history.save), "saving conversation history")
             self._report_usage(self.clock(), None)
@@ -670,6 +674,57 @@ class LiveSession:
             self.record_outcome("unconfirmed")
         else:
             self.record_outcome("done", checked=proven_change(steps))
+
+    def _publish_receipt(self) -> None:
+        """Show the latest request's receipt (panel and History) and keep how to undo it (``brain.undo``).
+
+        Live speaks at most one short sentence about a job; the receipt holds the detail."""
+        from ..receipt import has_content
+        from ..undo import JOURNAL
+
+        ledger = self._ledger
+        if not ledger.entries:
+            return
+        mode = getattr(self.d.settings, "mode", "background")
+        try:
+            receipt = ledger.receipt(practice=mode == "dry-run",
+                                     confirmed=self._history.outcome == "done" and self._history.checked)
+            if mode in ("background", "drive"):
+                JOURNAL.record(ledger)
+        except Exception:  # noqa: BLE001 - a receipt must never break the conversation
+            log.warning("live: building the receipt failed", exc_info=True)
+            return
+        if not has_content(receipt):
+            return
+        shown = repr(sorted((k, repr(v)) for k, v in receipt.items()))
+        if shown == self._receipt_shown:
+            return
+        self._receipt_shown = shown
+        self._history.receipt(receipt)
+        show = getattr(self.d.events, "receipt", None)
+        if show is not None:
+            try:
+                show(receipt)
+            except Exception:
+                log.debug("live: showing the receipt failed", exc_info=True)
+
+    def _note_screen_steps(self, ledger: JobLedger, name: str, result: dict[str, Any], before: int) -> None:
+        """Mouse and keyboard steps an act call did: changes on the screen that cannot be undone."""
+        if name not in ("act", "confirm") or getattr(self.d.settings, "mode", "") not in ("background", "drive"):
+            return
+        skills_said = {e.what for e in ledger.entries[before:] if e.skill}  # do lines: already there as skills
+        for line in result.get("results") or []:
+            text = str(line)
+            if text.endswith(": done."):
+                what = text[: -len(": done.")]
+                if what and what not in skills_said:
+                    ledger.screen(what)
+            elif ": failed. " in text:
+                # Act stops at a line that did not happen: refused by safety or the user's limits (Settings >
+                # Apps, the one shared window), not allowed, or not working. Listed until a later try does it.
+                what, _sep, why = text.partition(": failed. ")
+                if what and what not in skills_said:
+                    ledger.not_done(what, why.strip())
 
     def _show_end(self, checked: bool) -> None:
         """The orb's word for a request the model said is done: "Done ✓ (checked)" or "Finished, not
@@ -1140,14 +1195,22 @@ class LiveSession:
         task.add_done_callback(done)
 
     async def _run_tool(self, ev: LiveEvent) -> None:
+        from ..receipt import CURRENT as LEDGER
+
         result: dict[str, Any] | None = None
         steps = self._job_steps
+        ledger = self._ledger
+        before = len(ledger.entries)
+        token = LEDGER.set(ledger)  # what the tool does goes in this request's receipt
         self.tool_started()
         try:
-            if self._limit_end_at is not None:
-                result = dict(_LIMIT_RESULT)  # ending at a spending limit: nothing more runs or costs
-            else:
-                result = await self.tools.call(ev.name, ev.args if isinstance(ev.args, dict) else {})
+            try:
+                if self._limit_end_at is not None:
+                    result = dict(_LIMIT_RESULT)  # ending at a spending limit: nothing more runs or costs
+                else:
+                    result = await self.tools.call(ev.name, ev.args if isinstance(ev.args, dict) else {})
+            finally:
+                LEDGER.reset(token)
         except asyncio.CancelledError:
             if ev.call_id in self._service_cancelled or not self._running:
                 return  # the service withdrew the call, or the conversation is over: no answer
@@ -1162,6 +1225,11 @@ class LiveSession:
             result = {"ok": False, "error": "That did not work because of a problem inside Vayke."}
         finally:
             self.tool_ended()
+        if result is not None:
+            try:
+                self._note_screen_steps(ledger, str(ev.name or ""), result, before)
+            except Exception:  # noqa: BLE001
+                log.debug("live: noting screen steps failed", exc_info=True)
         if self._running and result is not None:
             steps.append(_step_line(ev, result))
             if steps is self._job_steps:
@@ -1181,6 +1249,8 @@ class LiveSession:
             self._spawn(self._nudge_if_silent(self._progress))
 
     def _new_job(self, request: str) -> None:
+        self._publish_receipt()  # the last request's, as it ended
+        self._ledger = JobLedger()
         self._progress += 1
         self._interrupted = False
         self._job_request = " ".join(str(request or "").split())
@@ -1283,6 +1353,8 @@ class LiveSession:
         said, tools = " ".join(self._turn_said.split()), self._turn_tools
         self._turn_said, self._turn_tools = "", 0
         self._stall_checked = self._progress
+        if not self._tool_tasks_running():
+            self._publish_receipt()
         if self._interrupted:
             self._interrupted = False
             return

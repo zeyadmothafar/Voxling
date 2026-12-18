@@ -52,14 +52,17 @@ src/vayke/
     __init__.py mic.py stt.py tts.py                       voice
   brain/
     history.py memory.py prompt.py loop.py executor.py     lead
+    receipt.py undo.py   what a job changed; "Undo that"   lead
     providers/   model adapters and the catalogue          providers
   skills/
     base.py runner.py   the skill contract and the runner  lead
+    undo.py      the undo-only steps (Recycle Bin, windows, Office copies)   lead
     files.py office.py images.py system.py apps.py media.py clipboard.py web.py command.py   one module per group
   ui/
     bridge.py theme.py                                     lead (the UI contract: read both)
     overlay.py (+ helpers it needs)                        overlay
     tray.py panel.py onboarding.py first_run.py help_window.py settings.py history.py widgets.py assets/   shell-ui
+    receipt_view.py   a job's receipt, in the panel and History                   shell-ui
 tests/           each owner writes tests for their own files
 ```
 
