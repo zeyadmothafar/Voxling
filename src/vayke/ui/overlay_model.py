@@ -21,6 +21,7 @@ import math
 from dataclasses import dataclass, fields
 from typing import NamedTuple
 
+from ..brain.evidence import CHECKED_LABEL, UNCONFIRMED_LABEL
 from . import theme
 from .bridge import COMPANION_STATES, LIVE_STATES
 from .overlay_geometry import Box, Flight, Point, Tween, clamp, ease_out, ease_out_cubic, lerp
@@ -215,6 +216,10 @@ SIGNS: dict[str, str] = {"paused": "pause", "error": "error", "done": "check"}
 
 # States whose label is worth reading beside the orb (the rest speak by shape).
 LABELLED_STATES = ("error", "paused", "reconnecting")
+# The completion contract (brain.evidence): a finished job says whether it was checked. "Done ✓ (checked)"
+# is read beside the green check; "Finished, not confirmed" shows in amber with "!", never the check.
+DONE_CHECKED = CHECKED_LABEL
+NOT_CONFIRMED = UNCONFIRMED_LABEL
 
 
 def resolve_state(live: str, task: str) -> str:
@@ -359,6 +364,8 @@ class OrbModel:
             return self.target_label
         if self.state in LABELLED_STATES:
             return self.task_label if self.task in ("paused", "error") and self.task_label else (self.live_label or self.task_label)
+        if self.state == "done" and self.task == "done" and self.task_label == DONE_CHECKED:
+            return self.task_label
         return ""
 
     # ----- events -----------------------------------------------------------
@@ -627,6 +634,8 @@ class OrbModel:
             speed = math.hypot(*self.vel)
             stretch = 1.0 + FLIGHT_STRETCH * clamp(speed / FLIGHT_SPEED_FULL, 0.0, 1.0)
         sign = SIGNS.get(self.state, "")
+        if self.state == "paused" and self.task == "paused" and self.task_label == NOT_CONFIRMED:
+            sign = "error"  # "!": look at what was done, nothing is waiting
         sign_t = 1.0 if not self.animate else ease_out_cubic((now - self.state_t0) / SIGN_MS)
         x, y = self.position(now)
         muted = self.mute.value(now) if self.live != "off" else 0.0

@@ -1672,7 +1672,9 @@ class SettingsWindow(W.Window):
             W.setting_row(tr("Longest reply"), tr("About how many words Vayke may write each time it decides what to "
                                                   "do. Larger allows longer plans and costs more."), self.max_tokens),
             W.setting_row(tr("Double-check before saying done"), tr("Looks at the screen once more before reporting "
-                                                                    "success."), self.verify_done),
+                                                                    "success. When it is off, a change that nothing "
+                                                                    "read back is reported as finished, not confirmed."),
+                          self.verify_done),
         )
         screen = self._card(page, tr("What Vayke sees"))
         self.max_edge = W.Stepper(640, 2560, 1280, 160, tr(" px"))  # tr: unit after a number of pixels; keep the leading space

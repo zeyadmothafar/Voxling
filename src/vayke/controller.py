@@ -15,6 +15,7 @@ from typing import Any
 from PySide6.QtCore import QObject, Slot
 
 from .brain import history as run_history
+from .brain.evidence import UNCONFIRMED_LABEL
 from .brain.loop import Brain, BrainDeps, Outcome
 from .brain.stall import LoopWatchdog, log_stacks, within
 from .core.config import Settings, save_settings
@@ -87,7 +88,7 @@ class _Events:
         self.c.bridge.companionState.emit(state, label)
         # An ending (done, stopped, failed) is shown for a moment, then the orb goes back to rest,
         # or to the conversation's own state: it must not stay orange after the job is over.
-        if state in ("done", "error") or (state == "paused" and label in ("Stopped", "You took over")):
+        if state in ("done", "error") or (state == "paused" and label in ("Stopped", "You took over", UNCONFIRMED_LABEL)):
             self.c.loop.call_soon_threadsafe(self.c._idle_later, 3.0)
 
     def target(self, x: int, y: int, label: str) -> None:
