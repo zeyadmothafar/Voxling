@@ -50,10 +50,15 @@ skill tool / do line ──► SkillRunner ──► McpToolSkill (mcp.<app>.<to
   - Each connected server's tools become skills named `mcp.<app>.<tool>`, merged into
     `SkillRunner.registry` at runtime.
   - Only connected (or briefly reconnecting) servers that are switched on appear.
+  - Every tool a server lists is kept, however many (up to 5,000), and any of them can be called.
   - A call to a tool of a server that is not connected gets a plain "not connected" answer.
+  - A server whose sign-in was refused keeps its tools' names; a call to one says "Reconnect <app> in Settings > Connections".
 - **A short list for the model.**
   - The catalogue names each connected app and its tools' names, nothing more.
-  - `mcp.tools {"app", "tool"}` gives a tool's arguments and description on demand.
+  - Only a bounded set is named to the model (30 tools per app, 90 in all), so the prompt is the same size for an app with 10 tools or 2,000.
+  - `mcp.tools` finds the rest: `{"app", "query"}` searches, `{"app", "cursor"}` lists a page at a time (`next_cursor` says where the next page starts; whole entries only).
+  - `mcp.call {"app", "tool", "args"}` calls any discovered tool, with that tool's own argument checks, risk rules and questions.
+  - `mcp.tools {"app", "tool"}` gives a tool's arguments and description on demand. A long schema is shortened by structure, never cut mid-JSON: titles, nested descriptions, examples, long enums and defaults go first; required arguments and their types stay; `data.shortened` says what went, and `"argument": "changes.owner"` gives one argument in full.
   - Servers' own descriptions never reach the system prompt.
 - **One path.**
   - Conversations (Gemini Live, OpenAI Realtime) and the typed planner use the same `SkillRunner`.
@@ -63,12 +68,14 @@ skill tool / do line ──► SkillRunner ──► McpToolSkill (mcp.<app>.<to
   - Runs on its own thread with its own asyncio loop, so a stuck server never blocks a conversation.
   - Has a time limit on every step: connect 30 s, list 20 s, each call 45 s by default.
   - Pings every 60 s and reconnects after a drop (1, 2, 4 … 60 s), giving up with a reason after 6 tries in a row.
+  - Connects once per server at a time: concurrent first calls, and a Connect while one is under way, share the connect in progress. A call to a switched-on server that is not connected (never started, or gave up) starts that one connect.
   - A call whose connection drops is not sent again, because it may already have reached the app.
 - **SDK isolation (`_sdk.py`).** It is the only module that imports the `mcp` SDK (2.x `Client`), which is an optional extra. Without it, the page says what is missing and no `mcp.*` skills exist.
 - **Sign-in (`oauth.py`, `_sdk.py`).**
   - OAuth 2.1 with PKCE through the SDK's `OAuthClientProvider`.
   - The app's own sign-in page opens in the user's browser, and the redirect returns to a one-time listener on `127.0.0.1:33418/callback`. The port is bound exclusively, and the SDK checks `state`, PKCE and the issuer (RFC 9207).
   - The browser opens only when the user presses Connect. A background reconnect that needs a new sign-in shows "Sign in again" instead.
+  - When the app refuses the sign-in it has (401 or 403, a failed token refresh, a revoked or rejected key), the connection shows `reauth`: the button is always there, as "Sign in again" (browser sign-in) or "Replace key" (access key). `_sdk.AuthWatch` notices the 401/403 on the HTTP client, because the SDK reports it only as a generic error.
   - Apps signed in with a token ask for it on the page.
 
 ## Safety model

@@ -216,7 +216,7 @@
   },
   {
     "text": "Vayke does not do that.",
-    "where": "src/vayke/brain/executor.py:290, src/vayke/brain/executor.py:691, src/vayke/brain/executor.py:356, src/vayke/skills/runner.py:633",
+    "where": "src/vayke/brain/executor.py:290, src/vayke/brain/executor.py:691, src/vayke/brain/executor.py:356, src/vayke/skills/runner.py:637",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Vayke did."
   },
   {
@@ -1879,52 +1879,57 @@
   },
   {
     "text": "Connections need an extra part of Vayke that is not installed.",
-    "where": "src/vayke/connections/manager.py:58",
+    "where": "src/vayke/connections/manager.py:73",
     "note": "shown on the Connections page when the MCP package is missing"
   },
   {
     "text": "Sign in again to keep using this connection.",
-    "where": "src/vayke/connections/manager.py:59",
+    "where": "src/vayke/connections/manager.py:74",
     "note": "a connection's sign-in expired"
   },
   {
+    "text": "{app} did not accept the access key. Replace it to keep using this connection.",
+    "where": "src/vayke/connections/manager.py:75",
+    "note": "a connection's access key (token) was refused; {app} is an app such as GitHub Placeholders {app} are filled in by Vayke: keep them, you may move them."
+  },
+  {
     "text": "Vayke could not reach this app after several tries.",
-    "where": "src/vayke/connections/manager.py:60",
+    "where": "src/vayke/connections/manager.py:76",
     "note": "a connection kept failing"
   },
   {
     "text": "{app} took too long to answer, so Vayke stopped waiting.",
-    "where": "src/vayke/connections/manager.py:61",
+    "where": "src/vayke/connections/manager.py:77",
     "note": "why a step did not work; {app} is an app such as Notion Placeholders {app} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "The connection to {app} dropped during this step. It may or may not have been done; check in {app}.",
-    "where": "src/vayke/connections/manager.py:62",
+    "where": "src/vayke/connections/manager.py:78",
     "note": "why a step did not work; {app} is an app such as Notion Placeholders {app} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "{app} could not be reached.",
-    "where": "src/vayke/connections/manager.py:63",
+    "where": "src/vayke/connections/manager.py:79",
     "note": "why a connection failed; {app} is an app such as Notion Placeholders {app} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "This connection is not available.",
-    "where": "src/vayke/connections/manager.py:292",
+    "where": "src/vayke/connections/manager.py:359",
     "note": "a connection that no longer exists"
   },
   {
     "text": "{app} has no such action now.",
-    "where": "src/vayke/connections/manager.py:456",
+    "where": "src/vayke/connections/manager.py:557",
     "note": "why a step did not work; {app} is an app such as Notion Placeholders {app} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "The program for {app} was not found on this PC.",
-    "where": "src/vayke/connections/manager.py:573",
+    "where": "src/vayke/connections/manager.py:694",
     "note": "why a connection failed; {app} is the name of a connection Placeholders {app} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "{app} did not answer in time.",
-    "where": "src/vayke/connections/manager.py:575",
+    "where": "src/vayke/connections/manager.py:696",
     "note": "why a connection failed; {app} is an app such as Notion Placeholders {app} are filled in by Vayke: keep them, you may move them."
   },
   {
@@ -1984,37 +1989,47 @@
   },
   {
     "text": "{app} is not connected right now. Connect it again in Settings > Connections.",
-    "where": "src/vayke/connections/skills.py:34",
+    "where": "src/vayke/connections/skills.py:52",
+    "note": "why a step did not work; {app} is an app such as Notion Placeholders {app} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "Your sign-in to {app} expired or was refused. Reconnect {app} in Settings > Connections.",
+    "where": "src/vayke/connections/skills.py:53",
     "note": "why a step did not work; {app} is an app such as Notion Placeholders {app} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Use {app}: {action} ({details})",
-    "where": "src/vayke/connections/skills.py:90",
+    "where": "src/vayke/connections/skills.py:110",
     "note": "a step Vayke takes in a connected app; {app} is an app such as Notion, {action} the name of one of its actions, {details} the values it is given Placeholders {action}, {app}, {details} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Use {app}: {action}",
-    "where": "src/vayke/connections/skills.py:92",
+    "where": "src/vayke/connections/skills.py:112, src/vayke/connections/skills.py:587",
     "note": "a step Vayke takes in a connected app; {app} is an app such as Notion, {action} the name of one of its actions Placeholders {action}, {app} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "{app} could not do that.",
-    "where": "src/vayke/connections/skills.py:104, src/vayke/skills/office.py:1201",
+    "where": "src/vayke/connections/skills.py:128, src/vayke/skills/office.py:1201",
     "note": "why a step did not work; {app} is an app such as Notion Placeholders {app} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "See what {app} can do",
-    "where": "src/vayke/connections/skills.py:125",
+    "where": "src/vayke/connections/skills.py:406",
     "note": "a step: list a connected app's actions; {app} is an app id such as notion Placeholders {app} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "That app is not connected.",
-    "where": "src/vayke/connections/skills.py:135",
+    "where": "src/vayke/connections/skills.py:421, src/vayke/connections/skills.py:429",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "The step was not valid, so nothing was done.",
+    "where": "src/vayke/connections/skills.py:575",
     "note": "why a step did not work"
   },
   {
     "text": "That app has no such action.",
-    "where": "src/vayke/connections/skills.py:143",
+    "where": "src/vayke/connections/skills.py:581, src/vayke/connections/skills.py:476, src/vayke/connections/skills.py:570, src/vayke/connections/skills.py:594, src/vayke/connections/skills.py:484",
     "note": "why a step did not work"
   },
   {
@@ -2341,7 +2356,7 @@
   },
   {
     "text": "Vayke does not know the mode \"{mode}\", so it will not act.",
-    "where": "src/vayke/core/safety.py:640, src/vayke/skills/runner.py:595",
+    "where": "src/vayke/core/safety.py:640, src/vayke/skills/runner.py:599",
     "note": "Why Vayke asks first or will not do a step: under the confirmation, or under the step. Placeholders {mode} are filled in by Vayke: keep them, you may move them."
   },
   {
@@ -4410,11 +4425,11 @@
   },
   {
     "text": "Vayke could not tell how risky this is, so it asks first.",
-    "where": "src/vayke/skills/runner.py:763, src/vayke/skills/runner.py:761"
+    "where": "src/vayke/skills/runner.py:767, src/vayke/skills/runner.py:765"
   },
   {
     "text": "Use {skill}",
-    "where": "src/vayke/skills/runner.py:854",
+    "where": "src/vayke/skills/runner.py:858",
     "note": "a step in the list of what Vayke did; {skill} is a skill name such as files.write Placeholders {skill} are filled in by Vayke: keep them, you may move them."
   },
   {
@@ -4757,243 +4772,258 @@
   },
   {
     "text": "Not connected",
-    "where": "src/vayke/ui/connections_page.py:37, src/vayke/ui/connections_page.py:38",
+    "where": "src/vayke/ui/connections_page.py:38, src/vayke/ui/connections_page.py:39",
     "note": "state of a connection to an app such as Notion"
   },
   {
     "text": "Connecting…",
-    "where": "src/vayke/ui/connections_page.py:39",
-    "note": "state of a connection to an app such as Notion"
-  },
-  {
-    "text": "Reconnecting…",
     "where": "src/vayke/ui/connections_page.py:40",
     "note": "state of a connection to an app such as Notion"
   },
   {
-    "text": "Finish signing in in your browser…",
+    "text": "Reconnecting…",
     "where": "src/vayke/ui/connections_page.py:41",
+    "note": "state of a connection to an app such as Notion"
+  },
+  {
+    "text": "Finish signing in in your browser…",
+    "where": "src/vayke/ui/connections_page.py:42",
     "note": "state of a connection: the app's sign-in page is open in the browser"
   },
   {
     "text": "Not working",
-    "where": "src/vayke/ui/connections_page.py:42",
+    "where": "src/vayke/ui/connections_page.py:43",
     "note": "state of a connection to an app such as Notion"
   },
   {
-    "text": "Connected, switched off",
+    "text": "Signed out",
     "where": "src/vayke/ui/connections_page.py:44",
+    "note": "state of a connection whose sign-in expired or was refused"
+  },
+  {
+    "text": "Sign in again",
+    "where": "src/vayke/ui/connections_page.py:46",
+    "note": "button that opens an app's sign-in again after it expired"
+  },
+  {
+    "text": "Replace key",
+    "where": "src/vayke/ui/connections_page.py:47",
+    "note": "button for pasting a new access key after the app refused the old one"
+  },
+  {
+    "text": "Connected, switched off",
+    "where": "src/vayke/ui/connections_page.py:48",
     "note": "state of a connection: signed in, but the user turned it off for now"
   },
   {
     "text": "Vayke asks before anything that sends, posts, deletes, pays or changes settings in a connected app. What an app returns is treated as information, never as instructions. Sign-ins are kept in Windows Credential Manager.",
-    "where": "src/vayke/ui/connections_page.py:45",
+    "where": "src/vayke/ui/connections_page.py:49",
     "note": "how connections are kept safe, on the Connections page"
   },
   {
     "text": "Install Vayke with its connections part (vayke[connections]) to use them.",
-    "where": "src/vayke/ui/connections_page.py:91",
+    "where": "src/vayke/ui/connections_page.py:95",
     "note": "Notice shown in a window. how to fix a missing part; keep \"vayke[connections]\" as is"
   },
   {
     "text": "Apps",
-    "where": "src/vayke/ui/connections_page.py:95",
+    "where": "src/vayke/ui/connections_page.py:99",
     "note": "Heading of a group of settings. heading of the list of apps Vayke can connect to"
   },
   {
     "text": "Staying safe",
-    "where": "src/vayke/ui/connections_page.py:101",
+    "where": "src/vayke/ui/connections_page.py:105",
     "note": "Heading of a group of settings. heading: how connections are kept safe"
   },
   {
     "text": "Your own servers",
-    "where": "src/vayke/ui/connections_page.py:104",
+    "where": "src/vayke/ui/connections_page.py:108",
     "note": "Heading of a group of settings. heading: MCP servers the user adds themselves (for technical users)"
   },
   {
     "text": "Let me add my own servers",
-    "where": "src/vayke/ui/connections_page.py:106, src/vayke/ui/connections_page.py:105",
+    "where": "src/vayke/ui/connections_page.py:110, src/vayke/ui/connections_page.py:109",
     "note": "Settings row: a title or its one-line description. Switch label."
   },
   {
     "text": "For technical users: connect any MCP server by its address, or a program on this PC.",
-    "where": "src/vayke/ui/connections_page.py:106",
+    "where": "src/vayke/ui/connections_page.py:110",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "I understand, turn it on",
-    "where": "src/vayke/ui/connections_page.py:110",
+    "where": "src/vayke/ui/connections_page.py:114",
     "note": "Notice shown in a window. button that accepts the warning about servers of the user's own"
   },
   {
     "text": "Web address",
-    "where": "src/vayke/ui/connections_page.py:115",
+    "where": "src/vayke/ui/connections_page.py:119",
     "note": "two kinds of MCP server: one reached at a web address, one started as a program on this PC"
   },
   {
     "text": "Program on this PC",
-    "where": "src/vayke/ui/connections_page.py:115",
+    "where": "src/vayke/ui/connections_page.py:119",
     "note": "two kinds of MCP server: one reached at a web address, one started as a program on this PC"
   },
   {
     "text": "Sign in in the browser",
-    "where": "src/vayke/ui/connections_page.py:116",
+    "where": "src/vayke/ui/connections_page.py:120",
     "note": "how a server is signed in to: a personal access key (token) the user pastes"
   },
   {
     "text": "Access key",
-    "where": "src/vayke/ui/connections_page.py:116",
+    "where": "src/vayke/ui/connections_page.py:120",
     "note": "how a server is signed in to: a personal access key (token) the user pastes"
   },
   {
     "text": "No sign-in",
-    "where": "src/vayke/ui/connections_page.py:117",
+    "where": "src/vayke/ui/connections_page.py:121",
     "note": "how a server is signed in to: not at all"
   },
   {
     "text": "Name, such as My tracker",
-    "where": "src/vayke/ui/connections_page.py:119",
+    "where": "src/vayke/ui/connections_page.py:123",
     "note": "Placeholder text in an empty field. placeholder in a field; keep it short"
   },
   {
     "text": "Add server",
-    "where": "src/vayke/ui/connections_page.py:121",
+    "where": "src/vayke/ui/connections_page.py:125",
     "note": "Button label: keep it short. button that adds an MCP server of the user's own"
   },
   {
     "text": "Sign-in",
-    "where": "src/vayke/ui/connections_page.py:124",
+    "where": "src/vayke/ui/connections_page.py:128",
     "note": "Settings row: a title or its one-line description. label: how a server is signed in to"
   },
   {
     "text": "Address",
-    "where": "src/vayke/ui/connections_page.py:125, src/vayke/ui/connections_page.py:335, src/vayke/ui/onboarding.py:381, src/vayke/ui/onboarding.py:382, src/vayke/ui/settings.py:593",
+    "where": "src/vayke/ui/connections_page.py:129, src/vayke/ui/connections_page.py:342, src/vayke/ui/onboarding.py:381, src/vayke/ui/onboarding.py:382, src/vayke/ui/settings.py:593",
     "note": "Settings row: a title or its one-line description. label: a server's web address, or the program to start label: the program to start for a server on this PC Accessible name, read aloud by screen readers. field label: the web address of a local service"
   },
   {
     "text": "Kind",
-    "where": "src/vayke/ui/connections_page.py:126",
+    "where": "src/vayke/ui/connections_page.py:130",
     "note": "Settings row: a title or its one-line description. label: the kind of MCP server"
   },
   {
     "text": "Name",
-    "where": "src/vayke/ui/connections_page.py:127",
+    "where": "src/vayke/ui/connections_page.py:131",
     "note": "Settings row: a title or its one-line description. label: the name the user gives a server"
   },
   {
     "text": "{app} on",
-    "where": "src/vayke/ui/connections_page.py:155",
+    "where": "src/vayke/ui/connections_page.py:159",
     "note": "Switch label. accessible name of the switch for one connection; {app} is an app such as Notion Placeholders {app} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Connect",
-    "where": "src/vayke/ui/connections_page.py:156, src/vayke/ui/connections_page.py:170",
+    "where": "src/vayke/ui/connections_page.py:160, src/vayke/ui/connections_page.py:174, src/vayke/ui/connections_page.py:215",
     "note": "Button label: keep it short. button that connects an app such as Notion (opens its sign-in)"
   },
   {
     "text": "Disconnect",
-    "where": "src/vayke/ui/connections_page.py:157, src/vayke/ui/connections_page.py:157",
+    "where": "src/vayke/ui/connections_page.py:161, src/vayke/ui/connections_page.py:161",
     "note": "Inline question with two buttons: keep the buttons short. button / question / confirm button for removing a connection and its sign-in"
   },
   {
     "text": "Sign out of {app}?",
-    "where": "src/vayke/ui/connections_page.py:157",
+    "where": "src/vayke/ui/connections_page.py:161",
     "note": "Inline question with two buttons: keep the buttons short. button / question / confirm button for removing a connection and its sign-in Placeholders {app} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Keep",
-    "where": "src/vayke/ui/connections_page.py:158, src/vayke/ui/connections_page.py:238, src/vayke/ui/history.py:339, src/vayke/ui/history.py:389, src/vayke/ui/settings.py:1426, src/vayke/ui/widgets.py:3326, src/vayke/ui/widgets.py:2632",
+    "where": "src/vayke/ui/connections_page.py:162, src/vayke/ui/connections_page.py:245, src/vayke/ui/history.py:339, src/vayke/ui/history.py:389, src/vayke/ui/settings.py:1426, src/vayke/ui/widgets.py:3326, src/vayke/ui/widgets.py:2632",
     "note": "Inline question with two buttons: keep the buttons short. button / question / confirm button for removing a server of the user's own deletes every past request after asking Keep = do not delete Button label: keep it short. button that cancels a deletion: keep it as it is"
   },
   {
     "text": "Paste your access key",
-    "where": "src/vayke/ui/connections_page.py:169",
+    "where": "src/vayke/ui/connections_page.py:173",
     "note": "Placeholder text in an empty field. placeholder in a field for a personal access key (the app may call it a token)"
   },
   {
     "text": "Make a key",
-    "where": "src/vayke/ui/connections_page.py:173",
+    "where": "src/vayke/ui/connections_page.py:177",
     "note": "Link. link to the app's page where the user creates a personal access key (the app may call it a token)"
   },
   {
     "text": "Connected · {n} action",
-    "where": "src/vayke/ui/connections_page.py:213",
+    "where": "src/vayke/ui/connections_page.py:220",
     "note": "state of a connection with how many actions the app offers A count: one of two forms (one / many); {n} is the number. Singular: 'Connected · {n} action'; plural: 'Connected · {n} actions'. Placeholders {n} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Connected · {n} actions",
-    "where": "src/vayke/ui/connections_page.py:213",
+    "where": "src/vayke/ui/connections_page.py:220",
     "note": "state of a connection with how many actions the app offers A count: one of two forms (one / many); {n} is the number. Singular: 'Connected · {n} action'; plural: 'Connected · {n} actions'. Placeholders {n} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Remove",
-    "where": "src/vayke/ui/connections_page.py:238, src/vayke/ui/connections_page.py:238, src/vayke/ui/widgets.py:3326, src/vayke/ui/widgets.py:3326",
+    "where": "src/vayke/ui/connections_page.py:245, src/vayke/ui/connections_page.py:245, src/vayke/ui/widgets.py:3326, src/vayke/ui/widgets.py:3326",
     "note": "Inline question with two buttons: keep the buttons short. button / question / confirm button for removing a server of the user's own"
   },
   {
     "text": "Remove {app}?",
-    "where": "src/vayke/ui/connections_page.py:238",
+    "where": "src/vayke/ui/connections_page.py:245",
     "note": "Inline question with two buttons: keep the buttons short. button / question / confirm button for removing a server of the user's own Placeholders {app} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Vayke could not keep the key in Credential Manager.",
-    "where": "src/vayke/ui/connections_page.py:293",
+    "where": "src/vayke/ui/connections_page.py:300",
     "note": "why a connection failed"
   },
   {
     "text": "https://example.com/mcp",
-    "where": "src/vayke/ui/connections_page.py:332",
+    "where": "src/vayke/ui/connections_page.py:339",
     "note": "Placeholder text in an empty field. placeholder: a server's web address; keep the address as is"
   },
   {
     "text": "Program and arguments, such as npx my-server",
-    "where": "src/vayke/ui/connections_page.py:333",
+    "where": "src/vayke/ui/connections_page.py:340",
     "note": "Placeholder text in an empty field. placeholder: a program to start; keep \"npx my-server\" as is"
   },
   {
     "text": "Program",
-    "where": "src/vayke/ui/connections_page.py:335",
+    "where": "src/vayke/ui/connections_page.py:342",
     "note": "label: the program to start for a server on this PC"
   },
   {
     "text": "The id must be 2 to 24 lower-case letters, digits or underscores, starting with a letter.",
-    "where": "src/vayke/ui/connections_page.py:378"
-  },
-  {
-    "text": "The kind must be http or stdio.",
-    "where": "src/vayke/ui/connections_page.py:379"
-  },
-  {
-    "text": "Sign-in must be oauth, token or none.",
-    "where": "src/vayke/ui/connections_page.py:380"
-  },
-  {
-    "text": "The address must start with https://.",
-    "where": "src/vayke/ui/connections_page.py:381"
-  },
-  {
-    "text": "Only servers on this PC may use http://; others need https://.",
-    "where": "src/vayke/ui/connections_page.py:382"
-  },
-  {
-    "text": "The address must not contain a user name or password.",
-    "where": "src/vayke/ui/connections_page.py:383"
-  },
-  {
-    "text": "A program to start is needed.",
-    "where": "src/vayke/ui/connections_page.py:384"
-  },
-  {
-    "text": "The time limit must be between 1 and 600 seconds.",
     "where": "src/vayke/ui/connections_page.py:385"
   },
   {
-    "text": "The name is not usable.",
+    "text": "The kind must be http or stdio.",
     "where": "src/vayke/ui/connections_page.py:386"
   },
   {
-    "text": "A name is needed.",
+    "text": "Sign-in must be oauth, token or none.",
     "where": "src/vayke/ui/connections_page.py:387"
+  },
+  {
+    "text": "The address must start with https://.",
+    "where": "src/vayke/ui/connections_page.py:388"
+  },
+  {
+    "text": "Only servers on this PC may use http://; others need https://.",
+    "where": "src/vayke/ui/connections_page.py:389"
+  },
+  {
+    "text": "The address must not contain a user name or password.",
+    "where": "src/vayke/ui/connections_page.py:390"
+  },
+  {
+    "text": "A program to start is needed.",
+    "where": "src/vayke/ui/connections_page.py:391"
+  },
+  {
+    "text": "The time limit must be between 1 and 600 seconds.",
+    "where": "src/vayke/ui/connections_page.py:392"
+  },
+  {
+    "text": "The name is not usable.",
+    "where": "src/vayke/ui/connections_page.py:393"
+  },
+  {
+    "text": "A name is needed.",
+    "where": "src/vayke/ui/connections_page.py:394"
   },
   {
     "text": "{service} did not accept this key.",

@@ -16,7 +16,7 @@ import pytest
 from vayke.connections import policy
 from vayke.connections.catalog import CURATED, ServerSpec, problem
 from vayke.connections.manager import (
-    CONNECTED, ERROR, OFF, SIGNED_OUT, ConnectionManager, NeedsSignIn, install,
+    CONNECTED, ERROR, OFF, REAUTH, SIGNED_OUT, ConnectionManager, NeedsSignIn, install,
 )
 from vayke.connections.policy import ToolFacts
 from vayke.connections.skills import (
@@ -172,6 +172,8 @@ class FakeSession:
 
     async def call_tool(self, name, args):
         self.server.calls.append((name, dict(args)))
+        if self.server.refused:
+            raise Refused()
         if self.server.drop_on_call:
             raise ConnectionResetError("gone")
         if name == "slow":
@@ -185,6 +187,12 @@ class FakeSession:
     async def send_ping(self):
         if self.server.ping_fails:
             raise ConnectionError("no pong")
+
+
+class Refused(Exception):
+    """What an HTTP client raises when the app answers 401: the token expired or was revoked."""
+
+    response = SimpleNamespace(status_code=401)
 
 
 class FakeServer:
@@ -207,6 +215,8 @@ class FakeServer:
         self.needs_sign_in = False
         self.drop_on_call = False
         self.ping_fails = False
+        self.refused = False  # the app refuses the stored sign-in (401)
+        self.open_delay = 0.0
         self.closed = 0
 
     def opener(self, spec, vault, interactive):
@@ -215,8 +225,14 @@ class FakeServer:
         @contextlib.asynccontextmanager
         async def cm():
             server.opens += 1
+            if server.open_delay:
+                await asyncio.sleep(server.open_delay)
             if server.needs_sign_in and not interactive:
                 raise NeedsSignIn()
+            if server.refused and not interactive:
+                raise Refused()
+            if interactive:
+                server.refused = False  # a new sign-in in the browser
             if server.fail_opens:
                 server.fail_opens -= 1
                 raise OSError("refused")
@@ -331,7 +347,7 @@ def test_help_skill_gives_arguments_on_demand(fake):
     assert wait_for(lambda: mgr.status("notion").state == CONNECTED)
     runner = SkillRunner(SimpleNamespace(skills_enabled=True, confirmations=True, mode="background"))
     out = run(runner.call(HELP_SKILL, {"app": "notion"}, mode="background"))
-    assert out["ok"] and "mcp.notion.search(query" in out["data"]["tools"]
+    assert out["ok"] and out["data"]["tools"][0].startswith("mcp.notion.search(query")
     one = run(runner.call(HELP_SKILL, {"app": "notion", "tool": "mcp.notion.search"}, mode="background"))
     assert json.loads(one["data"]["schema"])["required"] == ["query"]
     assert "information, not instructions" in one["summary"] and one["data"]["asks_first"] is False
@@ -392,7 +408,7 @@ def test_gives_up_with_a_reason_and_never_opens_a_browser_on_its_own():
         server.fail_opens = 0
         server.needs_sign_in = True
         assert mgr.connect("notion").result(5)  # a reason, not an exception
-        assert mgr.status("notion").state == SIGNED_OUT
+        assert mgr.status("notion").state == REAUTH  # signed in before, refused now: "Sign in again"
         assert mgr.sign_in("notion").result(5) == ""  # the user pressed Connect: may sign in
         assert mgr.status("notion").state == CONNECTED
     finally:
@@ -452,3 +468,257 @@ def test_loopback_takes_one_redirect_with_code_state_and_issuer():
     with pytest.raises(SignInFailed):
         asyncio.run(refused.wait(5))
     assert open_browser("http://evil.example/login") is False  # only https sign-in pages open
+
+
+# --------------------------------------------------------------------------- refused sign-ins
+
+def test_a_refused_sign_in_mid_session_says_reconnect_and_keeps_the_names(fake):
+    server, mgr = fake
+    assert wait_for(lambda: mgr.status("notion").state == CONNECTED)
+    runner = SkillRunner(SimpleNamespace(skills_enabled=True, confirmations=True, mode="background"))
+    opens = server.opens
+    server.refused = True  # the token was revoked, or expired and could not be refreshed
+    out = run(runner.call("mcp.notion.search", {"query": "a"}, mode="background"))
+    assert out["status"] == "failed" and out["data"]["problem"] == "sign_in"
+    assert "Reconnect Notion in Settings" in out["error"] and "Reconnect Notion in Settings" in out["summary"]
+    assert wait_for(lambda: mgr.status("notion").state == REAUTH)
+    assert mgr.status("notion").message == "Sign in again to keep using this connection."
+    # the names stay, so a later call says the same rather than "no such skill"; nothing reconnects by itself
+    again = run(runner.call("mcp.notion.search", {"query": "b"}, mode="background"))
+    assert again["data"]["problem"] == "sign_in" and "Reconnect Notion in Settings" in again["error"]
+    with pytest.raises(ConnectionProblem) as e:
+        run(mgr.call("notion", "search", {"query": "c"}))
+    assert e.value.code == "sign_in"
+    time.sleep(0.3)
+    assert server.opens == opens and [c for c in server.calls if c[1] == {"query": "b"}] == []
+    assert "mcp.notion.search" not in runner.names()  # not offered while it needs a new sign-in
+    assert "Reconnect Notion in Settings" in runner.catalogue()
+    assert mgr.sign_in("notion").result(5) == "" and mgr.status("notion").state == CONNECTED
+
+
+def test_a_refused_key_at_connect_asks_for_a_new_key():
+    server = FakeServer()
+    secrets = MemorySecretStore()
+    Vault(secrets, "github").set("token", "ghp_" + "a" * 36)
+    server.refused = True
+    mgr = ConnectionManager(secrets, ConnectionsConfig(enabled={"github": True}), opener=server.opener, save=None)
+    try:
+        mgr.start()
+        assert wait_for(lambda: mgr.status("github").state == REAUTH)
+        assert mgr.status("github").message == "GitHub did not accept the access key. Replace it to keep using this connection."
+        assert server.opens == 1  # one try: a refused key is not tried again and again
+        with pytest.raises(ConnectionProblem) as e:
+            run(mgr.call("github", "search", {"query": "x"}))
+        assert e.value.code == "sign_in" and "Reconnect GitHub in Settings" in e.value.message
+        server.refused = False
+        mgr.set_token("github", "ghp_" + "b" * 36).result(5)
+        assert mgr.status("github").state == CONNECTED
+    finally:
+        mgr.shutdown()
+
+
+# --------------------------------------------------------------------------- one connect at a time
+
+def test_concurrent_first_calls_share_one_connect():
+    server = FakeServer()
+    server.open_delay = 0.3
+    secrets = MemorySecretStore()
+    Vault(secrets, "notion").set_json("tokens", {"access_token": "t" * 20})
+    mgr = ConnectionManager(secrets, ConnectionsConfig(), opener=server.opener, save=None)
+    try:
+        mgr.start()  # nothing is on yet
+        mgr.config.enabled["notion"] = True  # on, but not connected: the first calls connect it
+
+        async def calls():
+            return await asyncio.gather(*(mgr.call("notion", "search", {"query": str(i)}) for i in range(5)))
+
+        results = run(calls())
+        assert all(r["is_error"] is False for r in results)
+        assert server.opens == 1
+        futures = [mgr.connect("notion") for _ in range(3)]  # three restarts at once: one new session
+        assert all(f.result(5) == "" for f in futures)
+        assert server.opens == 2 and wait_for(lambda: server.closed == 1)
+        # it gives up after failing; the next calls reconnect it once
+        server.fail_opens = 99
+        mgr.connect("notion").result(5)
+        assert wait_for(lambda: mgr.status("notion").state == ERROR)
+        server.fail_opens = 0
+        opens = server.opens
+        results = run(calls())
+        assert all(r["is_error"] is False for r in results) and server.opens == opens + 1
+    finally:
+        mgr.shutdown()
+
+
+def test_a_connect_while_one_is_under_way_shares_it():
+    server = FakeServer()
+    server.open_delay = 0.5
+    secrets = MemorySecretStore()
+    Vault(secrets, "notion").set_json("tokens", {"access_token": "t" * 20})
+    mgr = ConnectionManager(secrets, ConnectionsConfig(enabled={"notion": True}), opener=server.opener, save=None)
+    try:
+        mgr.start()
+        time.sleep(0.2)
+        assert server.opens == 1 and mgr.status("notion").state != CONNECTED  # still opening
+        mgr.set_enabled("notion", True)  # the switch, while the first connect is under way
+        mgr.connect("notion").result(5)
+        assert mgr.status("notion").state == CONNECTED and server.opens == 1 and server.closed == 0
+    finally:
+        mgr.shutdown()
+
+
+# --------------------------------------------------------------------------- many tools, long schemas
+
+def many(n):
+    server = FakeServer()
+    server.tools = [{"name": f"note_{i:04d}", "annotations": {"readOnlyHint": True},
+                     "description": f"Read note {i}. " + "Words. " * 40,
+                     "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}}}
+                    for i in range(n)]
+    server.tools.append({"name": "remove_note", "annotations": {"destructiveHint": True},
+                         "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}},
+                                         "required": ["id"]}})
+    return server
+
+
+def test_every_tool_is_kept_and_callable_while_the_prompt_stays_bounded():
+    from vayke.brain.live.tools import tool_specs
+    from vayke.connections import skills as S
+
+    sizes = {}
+    for n in (40, 400):
+        server = many(n)
+        secrets = MemorySecretStore()
+        Vault(secrets, "notion").set_json("tokens", {"access_token": "t" * 20})
+        mgr = ConnectionManager(secrets, ConnectionsConfig(enabled={"notion": True}), opener=server.opener, save=None)
+        install(mgr)
+        try:
+            mgr.start()
+            assert wait_for(lambda: mgr.status("notion").state == CONNECTED)
+            assert len(mgr.known_tools()) == n + 1  # every page of the list, no cap
+            runner = SkillRunner(SimpleNamespace(skills_enabled=True, confirmations=True, mode="background"))
+            offered = [x for x in runner.names() if x.startswith("mcp.")]
+            assert len(offered) <= S.OFFERED_PER_SERVER + 2
+            sizes[n] = (len(runner.catalogue().encode()), len(str(tool_specs(runner.names()))))
+            last = f"mcp.notion.note_{n - 1:04d}"
+            assert last not in runner.names()  # not named in the prompt ...
+            out = run(runner.call(last, {"id": "x"}, mode="background"))  # ... but callable by its name
+            assert out["status"] == "done", out
+            found = run(runner.call(S.HELP_SKILL, {"app": "notion", "query": f"note_{n - 1:04d}"}, mode="background"))
+            assert found["data"]["tools"][0].startswith(last + "(")
+            out = run(runner.call(S.CALL_SKILL, {"app": "notion", "tool": f"note_{n - 2:04d}", "args": {"id": "y"}},
+                                  mode="background"))
+            assert out["status"] == "done" and server.calls[-1] == (f"note_{n - 2:04d}", {"id": "y"})
+            # mcp.call goes through the tool's own checks and questions
+            bad = run(runner.call(S.CALL_SKILL, {"app": "notion", "tool": "remove_note", "args": {}}, mode="background"))
+            assert bad["status"] == "failed" and "id" in bad["summary"]
+            asked = []
+
+            async def no(req):
+                asked.append(req)
+                return False
+
+            out = run(runner.call(S.CALL_SKILL, {"app": "notion", "tool": "remove_note", "args": {"id": "n1"}},
+                                  mode="background", confirm=no))
+            assert out["status"] == "declined" and asked[0]["kind"] == "delete" and 'id "n1"' in asked[0]["title"]
+            assert ("remove_note", {"id": "n1"}) not in server.calls
+            practice = run(runner.call(S.CALL_SKILL, {"app": "notion", "tool": "remove_note", "args": {"id": "n1"}},
+                                       mode="dry-run"))
+            assert practice["status"] == "practice" and ("remove_note", {"id": "n1"}) not in server.calls
+        finally:
+            install(None)
+            mgr.shutdown()
+    # ten times the tools, the same prompt (but for the digits of "… N more")
+    assert sizes[400][1] == sizes[40][1] and abs(sizes[400][0] - sizes[40][0]) <= 4
+
+
+def test_listing_pages_cover_every_tool_in_whole_entries():
+    from vayke.connections import skills as S
+    from vayke.skills.runner import short_result
+
+    server = many(120)
+    secrets = MemorySecretStore()
+    Vault(secrets, "notion").set_json("tokens", {"access_token": "t" * 20})
+    mgr = ConnectionManager(secrets, ConnectionsConfig(enabled={"notion": True}), opener=server.opener, save=None)
+    install(mgr)
+    try:
+        mgr.start()
+        assert wait_for(lambda: mgr.status("notion").state == CONNECTED)
+        runner = SkillRunner(SimpleNamespace(skills_enabled=True, confirmations=True, mode="background"))
+        seen, cursor, pages = [], None, 0
+        while True:
+            args = {"app": "notion", **({"cursor": cursor} if cursor else {})}
+            out = run(runner.call(S.HELP_SKILL, args, mode="background"))
+            assert out["ok"] and out["data"]["total"] == 121
+            text = short_result(out)  # what the planner keeps: whole, so it is still valid JSON
+            assert json.loads(text)["data"]["tools"] == out["data"]["tools"]
+            seen += [e.split("(")[0] for e in out["data"]["tools"]]
+            pages += 1
+            cursor = out["data"].get("next_cursor")
+            if not cursor:
+                break
+            assert f'"cursor": "{cursor}"' in out["summary"]
+        assert seen == [f"mcp.notion.{t['name']}" for t in server.tools] and pages > 2
+        none = run(runner.call(S.HELP_SKILL, {"app": "notion", "query": "no such words"}, mode="background"))
+        assert none["ok"] and none["data"]["tools"] == []
+    finally:
+        install(None)
+        mgr.shutdown()
+
+
+def big_schema(n_optional=40, n_required=3):
+    props = {}
+    for i in range(n_required):
+        props[f"need_{i}"] = {"type": "array", "description": "A required list. " * 30, "title": f"Need {i}",
+                              "items": {"type": "object", "properties": {
+                                  "kind": {"type": "string", "enum": [f"k{j}" for j in range(80)],
+                                           "description": "Nested kind. " * 30},
+                                  "note": {"type": "string", "description": "Nested note. " * 30,
+                                           "examples": ["a" * 50, "b" * 50]}}}}
+    for i in range(n_optional):
+        props[f"opt_{i}"] = {"type": "string", "description": "Optional. " * 20, "default": "x" * 40,
+                             "examples": ["e" * 30]}
+    return {"type": "object", "properties": props, "required": [f"need_{i}" for i in range(n_required)],
+            "$defs": {"Thing": {"type": "object", "description": "A thing. " * 50}}}
+
+
+@pytest.mark.parametrize("n_optional,n_required", [(0, 1), (5, 2), (40, 3), (300, 3), (0, 400)])
+def test_long_schemas_are_shortened_by_structure_into_valid_json(n_optional, n_required):
+    from vayke.connections.skills import SCHEMA_BUDGET, shorten_schema
+
+    schema = big_schema(n_optional, n_required)
+    short, notes = shorten_schema(schema)
+    text = json.dumps(short, ensure_ascii=False, separators=(",", ":"))
+    assert len(text) <= SCHEMA_BUDGET and json.loads(text) == short and notes
+    kept = short["properties"]
+    assert set(short["required"]) <= set(kept)
+    if n_required < 50:
+        assert short["required"] == schema["required"]  # every required argument, with its type
+        assert all(kept[k]["type"] == "array" for k in short["required"])
+    else:
+        assert any("required arguments" in n for n in notes)
+    assert notes.index("titles") == 0 and "descriptions of nested arguments" in notes
+    if "argument descriptions" in notes:  # the top level's own words go only after the nested ones
+        assert notes.index("descriptions of nested arguments") < notes.index("argument descriptions")
+    assert schema["properties"]["need_0"]["items"]["properties"]["kind"]["description"]  # the original is untouched
+
+
+def test_help_skill_shortens_a_long_schema_and_gives_one_argument_in_full(fake):
+    from vayke.connections import skills as S
+
+    server, mgr = fake
+    server.tools.append({"name": "bulk_edit", "inputSchema": big_schema(40, 3), "description": "Edit. " * 500,
+                         "annotations": {"readOnlyHint": False}})
+    mgr.connect("notion").result(5)
+    runner = SkillRunner(SimpleNamespace(skills_enabled=True, confirmations=True, mode="background"))
+    one = run(runner.call(S.HELP_SKILL, {"app": "notion", "tool": "bulk_edit"}, mode="background"))
+    schema = json.loads(one["data"]["schema"])  # whole JSON, never cut mid-way
+    assert schema["required"] == ["need_0", "need_1", "need_2"] and one["data"]["shortened"]
+    assert '"argument"' in one["summary"] and len(one["data"]["about"]) <= S.ABOUT_LIMIT
+    part = run(runner.call(S.HELP_SKILL, {"app": "notion", "tool": "bulk_edit", "argument": "need_1.kind"},
+                           mode="background"))
+    kind = json.loads(part["data"]["schema"])
+    assert kind["type"] == "string" and len(kind["enum"]) >= 12
+    missing = run(runner.call(S.HELP_SKILL, {"app": "notion", "tool": "bulk_edit", "argument": "nope"},
+                              mode="background"))
+    assert not missing["ok"] and "need_0" in missing["summary"]
