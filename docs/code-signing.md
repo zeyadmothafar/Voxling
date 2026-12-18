@@ -77,7 +77,7 @@ add it to `.github/workflows/release.yml` when the account exists.
 Check a signed file:
 
 ```powershell
-Get-AuthenticodeSignature dist\Vayke-Setup-0.1.0.exe | Format-List Status, SignerCertificate
+Get-AuthenticodeSignature dist\Vayke-Setup-0.4.0.exe | Format-List Status, SignerCertificate
 ```
 
 ## Until then

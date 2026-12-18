@@ -13,6 +13,24 @@ updated.
 
 ---
 
+## 2026-12-18: v0.4.0 (v0.3.0, Google Calendar and Tasks, is skipped for now)
+v0.3.0 needs a Google Cloud sign-in app registered and verified by the maintainer, so it waits.
+Each branch passed the full suite on its own with v0.2.0 merged in; the merged main passed again.
+- **Receipts and undo.** Status: Pushed, merged in `1e85cbc`. Every job ends with a receipt (what
+  changed, checked or not; what was not done and why; where the result is). "Undo that" reverses
+  the last job's file, desktop-layout, settings, window and Office changes; Office changes are
+  restored from a copy taken just before, after asking. Tested with stand-ins only: not yet on a
+  real desktop, Recycle Bin or Office document.
+- **Reusable voice workflows.** Status: Pushed, merged in `be9910c`. Save a job or a description
+  as a named workflow, run or rehearse it by voice in five languages, edit it in Settings >
+  Workflows. Every step keeps the safety checks, per-app permissions and spending limits; nothing
+  runs on a schedule.
+- **Private conversation mode.** Status: Pushed, merged in `a9b30a9`. No history, memory, request
+  text in logs or saved pictures; everything is forgotten when the conversation ends; "on this
+  PC only" refuses every online service. Merged with undo in `86c876e`: ending a private
+  conversation also clears its undo and the Office copies kept for it.
+- **Version 0.4.0.** The version number, the changelog and the README now describe 0.4.0.
+
 ## 2026-12-18: v0.2.0, from the outside audit's roadmap
 Each branch passed the full suite on its own, was merged one at a time, and the merged main passed
 the full suite again. Where two branches changed the same lines, both changes were kept.

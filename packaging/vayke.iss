@@ -1,6 +1,6 @@
 ﻿; (Saved as UTF-8 with a byte order mark: Inno Setup needs it for the translated messages.)
 ; Inno Setup script for Vayke-Setup-<version>.exe. Build it with packaging\build.ps1, which passes:
-;   /DAppVersion=0.1.0  /DSourceDir=<the PyInstaller folder>  /DOutputDir=<where Setup goes>
+;   /DAppVersion=0.4.0  /DSourceDir=<the PyInstaller folder>  /DOutputDir=<where Setup goes>
 ; and, when a certificate is configured, /DSignSetup plus /Svaykesign=... (see docs/code-signing.md).
 ;
 ; Per user, no administrator rights: Vayke goes to %LOCALAPPDATA%\Programs\Vayke. The user's settings,

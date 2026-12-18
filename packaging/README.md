@@ -68,7 +68,7 @@ and OpenCV.
   unpack about 290 MB to `%TEMP%` at every start, and antivirus software scans
   it each time.
 - **Size.** The folder is about 268 MB; Inno Setup's LZMA2 compression makes the
-  download about 88 MB (`Vayke-Setup-0.1.0.exe`), and a silent install takes about 10-20 s.
+  download about 88 MB (`Vayke-Setup-0.4.0.exe`), and a silent install takes about 10-20 s.
   Unused Qt modules are left out (`vayke.spec`), and so is OpenCV's FFmpeg plugin (41 MB, for
   video files and streams): the camera opens through DirectShow, built into `cv2.pyd`. App
   connections (the MCP SDK, with pywin32, cryptography and starlette) add about 16 MB.
