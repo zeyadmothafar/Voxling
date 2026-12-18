@@ -131,3 +131,24 @@ def _never_the_real_undo(monkeypatch, tmp_path):
     JOURNAL.clear()
     yield
     JOURNAL.clear()
+
+
+@pytest.fixture(autouse=True)
+def _never_touch_the_real_browsers(monkeypatch):
+    """No test reads the real browser list, starts a browser, saves the real settings file, reads the real
+    YouTube tabs or moves real media. Tests of browser choice and web mail set their own stand-ins on top."""
+    from vayke.skills import browsers, video, webmail
+
+    monkeypatch.setattr(browsers, "INSTALLED", lambda: [])
+    monkeypatch.setattr(browsers, "DEFAULT", lambda: "")
+    monkeypatch.setattr(browsers, "MAIL_HANDLER", lambda: "Outlook.URL.mailto.15")
+    monkeypatch.setattr(browsers, "WINDOWS", lambda: [])
+    monkeypatch.setattr(browsers, "LAUNCH", lambda b, url: pytest.fail("a test started a real browser"))
+    monkeypatch.setattr(browsers, "SAVE", lambda settings: None)
+    monkeypatch.setattr(video, "SEEK", lambda app, title, seconds: None)
+    monkeypatch.setattr(video, "SELECT_TAB", lambda hwnd: ("none", ""))
+    monkeypatch.setattr(video, "ACTIVATE", lambda hwnd: pytest.fail("a test brought a real window to the front"))
+    monkeypatch.setattr(webmail, "MAIL_UI", lambda: pytest.fail("a test drove a real browser window"))
+    browsers.forget_session_choice()
+    yield
+    browsers.forget_session_choice()

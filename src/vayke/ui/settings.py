@@ -1646,6 +1646,9 @@ class SettingsWindow(W.Window):
             self.motion_row,
         )
         card = self._card(page, tr("On your PC"))
+        self.web_browser = W.Combo()
+        self.web_browser.setMinimumWidth(240)
+        self.web_browser.setAccessibleName(tr("Browser for web tasks"))
         self.companion = W.Toggle(name=tr("Show the companion"))
         self.autostart = W.Toggle(name=tr("Start with Windows"))
         self.autostart_row = W.setting_row(tr("Start with Windows"), tr("Vayke waits quietly in the tray after you "
@@ -1655,6 +1658,8 @@ class SettingsWindow(W.Window):
             W.setting_row(tr("Show the companion"), tr("The orb on screen that shows where Vayke is looking "
                                                        "and what it is doing."), self.companion),
             self.autostart_row,
+            W.setting_row(tr("Browser for web tasks"), tr("Where Vayke opens pages, Gmail and YouTube when you "
+                                                          "don't name a browser."), self.web_browser),
         )
         helpcard = self._card(page, tr("Help"))  # tr: a group of settings about getting help
         self.tips = W.Toggle(name=tr("Show tips"))
@@ -1678,6 +1683,7 @@ class SettingsWindow(W.Window):
         self.motion.changed.connect(self._on_motion)
         self.companion.toggled.connect(lambda on: self._set("companion_enabled", bool(on)))
         self.autostart.toggled.connect(self._on_autostart)
+        self.web_browser.currentIndexChanged.connect(lambda _i: self._on_web_browser())
 
     def _load_general(self) -> None:
         s = self.ctx.settings
@@ -1693,6 +1699,7 @@ class SettingsWindow(W.Window):
         self.motion.set_value(motion_value)
         self.motion_row.description_label.setText(tr(MOTION_HELP[motion_value]))
         self.companion.set_checked(s.companion_enabled)
+        self._load_web_browser()
         self.tips.set_checked(bool(getattr(s, "tips", True)))
         # The registry is the truth: a reinstall or a cleanup tool may have changed it.
         self.autostart.set_checked(autostart.is_enabled())
@@ -1706,6 +1713,26 @@ class SettingsWindow(W.Window):
         self._set("ui_language", value)
         # Emits i18n.languageChanged: the tray rebuilds every window afterwards (not from here).
         i18n.apply_settings(self.ctx.settings)
+
+    def _load_web_browser(self) -> None:
+        from ..skills import browsers
+
+        current = str(getattr(self.ctx.settings, "web_browser", "") or "")
+        items = [("", tr("Windows default"))]  # tr: use the browser Windows opens links with
+        items += [(b.key, b.label) for b in browsers.installed()]
+        if current and all(key != current for key, _label in items):
+            items.append((current, browsers.label_of(current)))  # saved, but not found now: still shown
+        self.web_browser.blockSignals(True)
+        self.web_browser.set_items(items)
+        self.web_browser.setCurrentIndex(max(0, self.web_browser.findData(current)))
+        self.web_browser.blockSignals(False)
+
+    def _on_web_browser(self) -> None:
+        if self._loading:
+            return
+        value = self.web_browser.data() or ""
+        if value != getattr(self.ctx.settings, "web_browser", ""):
+            self._set("web_browser", value)
 
     def _on_theme(self, value: str) -> None:
         if self._loading:
