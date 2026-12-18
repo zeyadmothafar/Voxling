@@ -224,6 +224,13 @@ class Controller(QObject):
         self._own_windows: list[int] = []
         self._activity = 0
         self._last_esc_notice = 0.0
+        # Where Vayke may look and act: one shared window, and Settings > Apps (vayke.core.access).
+        from .core import access as _access
+
+        self.access = _access.Access(settings)
+        _access.install(self.access)
+        self.access.subscribe(self._on_share_changed)
+        self.access.on_used(self._on_app_used)
 
         b = bridge
         b.submitRequested.connect(self.on_submit)
@@ -239,6 +246,7 @@ class Controller(QObject):
         b.speakTestRequested.connect(self.on_speak_test)
         b.liveToggleRequested.connect(self.on_live_toggle)
         b.muteToggleRequested.connect(self.on_mute_toggle)
+        b.shareRequested.connect(self.on_share_requested)
 
     # ------------------------------------------------------------------ lifecycle
 
@@ -351,10 +359,101 @@ class Controller(QObject):
             except Exception:
                 log.debug("the apps skills could not share the window shell", exc_info=True)
         self.elements = self._try(N_("Accessibility (UI Automation)"), elements)
+        self._limit_backends()
         self.input = self._try(N_("Mouse and keyboard control"), input_backend)
         self.monitor = self._try(N_("The stop shortcut and hold-to-talk"), monitor)
         self.recorder = self._try(N_("The microphone"), recorder)
         self.tts = self._try(N_("Spoken replies"), self._make_tts)
+
+    def _limit_backends(self) -> None:
+        """Wrap capture, UI Automation and the window in front so every path that sees the screen sees
+        only what the user shares (``vayke.win.scoped``)."""
+        raw = self.shell
+        if raw is not None:
+            self.access.attach(layers=getattr(raw, "layers", None), window=getattr(raw, "layer", None))
+        try:
+            from .win.scoped import wrap
+
+            self.capture, self.shell, self.elements = wrap(self.access, self.capture, raw, self.elements)
+        except Exception:
+            log.exception("the screen could not be limited to a shared window")
+
+    # ------------------------------------------------------------------ sharing one window
+
+    @Slot(str)
+    def on_share_requested(self, op: str) -> None:
+        """From the tray menu or the panel: "window" shares only the window in front, "screen" all of it."""
+        self._go(self._share_and_say(op if op in ("window", "screen") else "screen", ""))
+
+    async def _share_and_say(self, op: str, who: str) -> None:
+        ok, message = await self.share(op, who)
+        self.bridge.notice.emit("info" if ok else "warn", message, "")
+
+    async def share(self, op: str, who: str = "") -> tuple[bool, str]:
+        """Share only one window (``who``: an app or a word of its title, "" = the window in front) or
+        the whole screen again. (done, a sentence for the user)."""
+        from .core.access import app_key, pick_window
+
+        a = self.access
+        if op == "screen":
+            if a.unshare():
+                return True, N_("Vayke can see the whole screen again.")
+            return True, N_("Vayke already sees the whole screen.")
+        raw = getattr(self.shell, "unscoped", self.shell)
+        if raw is None:
+            return False, N_("Vayke could not start its screen and window access.")
+        window = None
+        try:
+            if who.strip():
+                layers = await asyncio.to_thread(getattr(raw, "layers", lambda: []))
+                window = pick_window(who, layers, a.known_apps())
+                if window is None:
+                    return False, fmt('Vayke could not find a window for "{name}". Open it first.', name=who[:40])
+            else:
+                window = await asyncio.to_thread(raw.foreground)
+        except Exception:
+            log.warning("finding the window to share failed", exc_info=True)
+            return False, N_("Vayke could not find that window.")
+        if window is not None and not getattr(window, "app", "") and getattr(raw, "window_info", None):
+            window = await asyncio.to_thread(raw.window_info, window.hwnd) or window
+        problem = a.share(window)
+        if problem:
+            return False, problem
+        shared = a.shared
+        name = shared.name if shared else app_key(getattr(window, "app", ""))
+        return True, fmt("Vayke now sees only {app}, and acts only there. Say \"share the whole screen\" to widen it.",
+                         app=name)
+
+    def _on_share_changed(self, state: dict) -> None:
+        """Any thread: show what is shared, and tell a running conversation."""
+        self.bridge.shareChanged.emit(dict(state))
+        name = str(state.get("name") or "")
+        if state.get("shared") and state.get("gone"):
+            self.bridge.notice.emit("info", fmt("{app} is closed or minimised, so Vayke is not sending any picture "
+                                                "of the screen.", app=name),
+                                    N_('Open it again, or say "share the whole screen".'))
+            note = (f"[Vayke] The shared window ({name}) is closed or minimised: no picture of the screen is sent "
+                    "and you cannot act until it is back or the user shares the whole screen. Tell the user if it "
+                    "matters.")
+        elif state.get("shared"):
+            note = (f"[Vayke] The user now shares only {name}: you see only that window (the rest of the screen is "
+                    "grey) and you can act only in it. For anything elsewhere, ask them to say \"share the whole "
+                    "screen\".")
+        else:
+            note = "[Vayke] The user shares the whole screen again."
+        live = self.live
+        if live is not None:
+            try:
+                self.loop.call_soon_threadsafe(live.note, note)
+            except RuntimeError:
+                pass
+
+    def _on_app_used(self, _app: str, _name: str) -> None:
+        """Vayke acted in an app for the first time: Settings > Apps lists it from now on."""
+        try:
+            self.loop.call_soon_threadsafe(self._save_settings_quietly)
+        except RuntimeError:
+            self._save_settings_quietly()
 
     async def _load_skills(self) -> None:
         """Import the background skill modules once, off the brain loop, so the first request or
@@ -370,7 +469,7 @@ class Controller(QObject):
     def _make_gate(self):
         from .core.safety import SafetyGate
 
-        return SafetyGate(confirmations=self.settings.confirmations)
+        return SafetyGate(confirmations=self.settings.confirmations, access=self.access)
 
     def _make_tts(self):
         from .voice import make_tts
@@ -586,6 +685,20 @@ class Controller(QObject):
                 "error", N_("Vayke could not start its screen and window access."),
                 N_("Restart Vayke. The log file has details."),
             )
+            return
+        try:
+            from .core.access import match_share
+
+            share = match_share(text)
+        except Exception:
+            log.exception("the share matcher failed")
+            share = None
+        if share is not None:
+            # "Only look at Excel" / "share the whole screen": done here, no model needed.
+            ok, message = await self.share(*share)
+            self.bridge.bubble.emit(message, 8000)
+            if not self.live_running():
+                self.speak(message)
             return
         if self.live_running():
             self.live.send_text(text)  # typed while talking: part of the same conversation
@@ -945,6 +1058,7 @@ class Controller(QObject):
                     secrets=self.secrets,
                     echo=echo,
                     detector=detector,
+                    share=self.share,
                 )
             )
             ending = self._ending

@@ -148,6 +148,11 @@ class Settings:
     memory_cloud: bool = True  # the model in use may read the preferences and history index
     keep_screenshots: bool = False  # run logs never store frames unless this is on
 
+    # apps (Settings > Apps, vayke.core.access): program name -> "allow" | "ask" | "block" | "hide".
+    # Only levels that differ from the default are kept (password managers and banking apps start at "ask").
+    app_permissions: dict = field(default_factory=dict)
+    apps_used: dict = field(default_factory=dict)  # program name -> its name for people: the apps Vayke acted in
+
     def vendor(self) -> str:
         return self.provider.split(":", 1)[0]
 
@@ -164,6 +169,7 @@ def settings_path() -> Path:
 
 SETTINGS_VERSION = 3  # 2: drive_fallback gained "session", the new default. 3: the camera is off by default
 COMMAND_POLICIES: tuple[str, ...] = ("ask", "quiet")
+APP_LEVELS: tuple[str, ...] = ("allow", "ask", "block", "hide")  # core.access.LEVELS
 LEGACY_APP_NAMES: tuple[str, ...] = ("Amrak",)  # what the app was called before
 
 # The values a choice setting may hold. Kept here (not imported from the UI or brain modules, which
@@ -259,6 +265,9 @@ def load_settings(path: Path | None = None) -> Settings:
     for name, allowed in CHOICES.items():
         if getattr(s, name) not in allowed:
             setattr(s, name, getattr(Settings, name))  # an unknown value never loosens anything
+    s.app_permissions = {k: v for k, v in s.app_permissions.items()
+                         if v in APP_LEVELS and k.strip() and len(k) <= 60}  # an unknown level is dropped
+    s.apps_used = {k: v[:60] for k, v in list(s.apps_used.items())[:200] if k.strip() and len(k) <= 60}
     if not _UI_LANGUAGE.fullmatch(s.ui_language or ""):
         s.ui_language = Settings.ui_language
     if s.settings_version < 2 and s.drive_fallback == "ask":
