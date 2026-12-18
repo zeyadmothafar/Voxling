@@ -1,21 +1,27 @@
 """The YouTube video in front: jump to a time in the same tab, or have Gemini watch and summarize it.
 
-* ``web.video_time`` never acts itself. It reads the address of the video in the browser window in
-  front (or takes ``url``), and returns the same video with ``t=<seconds>s`` plus the ``act`` lines
-  that load it in the same tab (ctrl+l, paste, enter). YouTube has no key that jumps to an exact
-  time, so pressing keys is never the way to "go to minute 10".
+* ``web.video_time`` works on the tab that already plays the video, never a new one. It first asks
+  Windows' media controls (the same ones as the volume flyout) to move that tab's player to the time,
+  and reads the position back: the tab is not even reloaded. When the browser does not take that, it
+  returns the same video with ``t=<seconds>s`` plus the ``act`` lines that load it in the same tab
+  (ctrl+l, paste, enter), after bringing that tab's window to the front. YouTube has no key that jumps
+  to an exact time, so pressing keys is never the way to "go to minute 10".
 * ``web.video_summary`` sends the public YouTube link to Gemini (``generateContent`` with a
   ``fileData`` part), using the user's saved Gemini key: Gemini watches the video itself. No
   browser tab is opened and the page is never read.
 
-Where the video in front is found: the active tab's address bar of Chrome, Edge, Brave, Opera or
-Firefox, read through UI Automation (``vayke.win.uia``). Browsers show it without ``https://``
-and some drop ``www.``; the full address is rebuilt from the video id. Nothing here logs an
-address, a title or a summary.
+Where the video is found (``find_video``): the active tab's address bar of the browser window in front
+(Chrome, Edge, Brave, Opera or Firefox), read through UI Automation (``vayke.win.uia``); else the active
+tab of another browser window whose title says YouTube (Vayke's own window may be in front while the
+user talks); else, for a jump, the one tab named "... - YouTube" in a browser's tab strip, which is
+selected. Browsers show the address without ``https://`` and some drop ``www.``; the full address is
+rebuilt from the video id. No tab is ever opened or closed here. Nothing here logs an address, a title
+or a summary.
 """
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
 import re
@@ -32,6 +38,7 @@ from vayke.brain.providers.gemini_provider import DEFAULT_BASE_URL as GEMINI_URL
 from vayke.core.commands import quote
 from vayke.core.text import N_, fmt, marked
 
+from . import browsers
 from .base import FunctionSkill, Risk, SkillContext, SkillResult, register
 from .web import URL_MAX, Refused, _fail
 
@@ -254,6 +261,9 @@ NO_BROWSER = N_("There is no Chrome, Edge, Brave, Opera or Firefox window in fro
 CANT_READ = N_("Vayke could not read the address of the browser tab in front. Give the video's address instead.")
 NOT_YOUTUBE = N_("The browser tab in front is not a YouTube video. Open the video first, or give its address.")
 NOT_A_VIDEO_URL = N_("That is not the address of a YouTube video.")
+SEVERAL_TABS = N_("More than one YouTube tab is open. Bring the one with the video to the front.")
+NOT_IN_FRONT = N_("Vayke could not bring the browser window with the video to the front.")
+PAST_THE_END = N_("The video is only {length} long.")
 
 
 def _foreground() -> Any:
@@ -269,9 +279,44 @@ def _elements(hwnd: int) -> list[Any]:
         return list(uia.snapshot(None, hwnd, limit=200).elements)
 
 
+_YOUTUBE_TITLE = re.compile(r"\bYouTube\b", re.I)
+
+
+def _windows() -> list[Any]:
+    """Visible top-level windows, front first (``hwnd``, ``app``, ``title``)."""
+    return list(browsers.WINDOWS())
+
+
+def _select_youtube_tab(hwnd: int) -> tuple[str, str]:
+    """Select the one tab named like a YouTube page in browser window ``hwnd``: ("selected", its name),
+    ("several", "") or ("none", "")."""
+    from vayke.win.uia import UIAElements
+
+    with UIAElements() as uia:
+        tabs = [e for e in uia.snapshot(None, hwnd, limit=300).elements
+                if e.role == "tab" and _YOUTUBE_TITLE.search(e.name or "")]
+        if not tabs:
+            return "none", ""
+        if len(tabs) > 1:
+            return "several", ""
+        for action in ("select", "invoke"):
+            if uia.act(tabs[0], action).ok:
+                return "selected", tabs[0].name
+    return "none", ""
+
+
+def _activate(hwnd: int) -> bool:
+    from vayke.win.shell import WindowsShell
+
+    return WindowsShell(warm_index=False).activate(hwnd)
+
+
 # Tests replace these; they are looked up at call time.
 FOREGROUND: Callable[[], Any] = _foreground
 ELEMENTS: Callable[[int], list[Any]] = _elements
+WINDOWS: Callable[[], list[Any]] = _windows
+SELECT_TAB: Callable[[int], tuple[str, str]] = _select_youtube_tab
+ACTIVATE: Callable[[int], bool] = _activate
 
 
 def _address_fields(elements: Iterable[Any]) -> list[Any]:
@@ -295,19 +340,60 @@ def video_from_elements(elements: Iterable[Any]) -> Video | None:
     return None
 
 
-def video_in_front() -> Video:
-    """The YouTube video in the active tab of the browser window in front, or raise ``Refused``."""
+@dataclass(frozen=True)
+class Tab:
+    """The browser tab that plays the video: its window, and the title the window shows for it."""
+    video: Video
+    hwnd: int = 0
+    app: str = ""
+    title: str = ""
+    front: bool = False
+
+
+def find_video(*, switch: bool = False) -> Tab:
+    """The tab already showing a YouTube video, or raise ``Refused``. The window in front first; then the
+    active tab of other browser windows titled YouTube; with ``switch``, then the one YouTube tab in a
+    browser's tab strip, selected. Never opens or closes a tab."""
     window = FOREGROUND()
     app = str(getattr(window, "app", "") or "").lower()
-    if window is None or app not in BROWSERS:
-        raise Refused(NO_BROWSER)
-    elements = ELEMENTS(int(window.hwnd))
-    found = video_from_elements(elements)
-    if found is not None:
-        return found
-    if any(_ADDRESS_NAME.search(str(getattr(e, "name", "") or "")) for e in _address_fields(elements)):
-        raise Refused(NOT_YOUTUBE)
-    raise Refused(CANT_READ)
+    front = int(window.hwnd) if window is not None and app in BROWSERS else 0
+    problem = NO_BROWSER
+    if front:
+        elements = ELEMENTS(front)
+        found = video_from_elements(elements)
+        if found is not None:
+            return Tab(found, front, app, str(getattr(window, "title", "") or ""), True)
+        named = any(_ADDRESS_NAME.search(str(getattr(e, "name", "") or "")) for e in _address_fields(elements))
+        problem = NOT_YOUTUBE if named else CANT_READ
+    try:
+        others = [w for w in WINDOWS() if str(getattr(w, "app", "") or "").lower() in BROWSERS
+                  and int(w.hwnd) != front and not getattr(w, "minimised", False)]
+    except Exception:  # noqa: BLE001 - no window list: only the window in front counts
+        log.debug("could not list the browser windows", exc_info=True)
+        others = []
+    for w in others:
+        title = str(getattr(w, "title", "") or "")
+        if _YOUTUBE_TITLE.search(title):
+            found = video_from_elements(ELEMENTS(int(w.hwnd)))
+            if found is not None:
+                return Tab(found, int(w.hwnd), str(w.app).lower(), title, False)
+    if switch:
+        candidates = ([(front, app, True)] if front else []) + [(int(w.hwnd), str(w.app).lower(), False)
+                                                                for w in others]
+        for hwnd, browser, is_front in candidates:
+            state, name = SELECT_TAB(hwnd)
+            if state == "several":
+                raise Refused(SEVERAL_TABS)
+            if state == "selected":
+                found = video_from_elements(ELEMENTS(hwnd))
+                if found is not None:
+                    return Tab(found, hwnd, browser, name, is_front)
+    raise Refused(problem)
+
+
+def video_in_front() -> Video:
+    """The YouTube video the user has open (see ``find_video``), or raise ``Refused``."""
+    return find_video().video
 
 
 def _video(args: dict[str, Any]) -> Video:
@@ -318,6 +404,95 @@ def _video(args: dict[str, Any]) -> Video:
             raise Refused(NOT_A_VIDEO_URL)
         return found
     return video_in_front()
+
+
+# =========================================================================== seeking in place
+
+# Windows' media controls (SMTC): the browser tab that plays the video registers a media session, and
+# YouTube lets it seek. The session is matched by the browser's app id and the video's title, which the
+# tab's title contains. The title travels to PowerShell as base64, so nothing in it can become code.
+_PS_SEEK = r"""
+$want = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__TITLE__')).ToLower()
+$apps = @(__APPS__)
+$ticks = [long]__TICKS__
+$null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime]
+$mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
+$hits = @()
+foreach ($s in $mgr.GetSessions()) {
+  $id = ([string]$s.SourceAppUserModelId).ToLower()
+  $mine = $false
+  foreach ($a in $apps) { if ($id.Contains($a)) { $mine = $true } }
+  if (-not $mine) { continue }
+  $t = ''
+  try { $p = Await ($s.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties]); $t = ([string]$p.Title).ToLower() } catch { }
+  $hits += ,(New-Object psobject -Property @{ s = $s; t = $t })
+}
+$pick = @($hits | Where-Object { $_.t -and $want.Contains($_.t) })
+if ($pick.Count -ne 1) { return [pscustomobject]@{ state = 'none'; count = $pick.Count } }
+$s = $pick[0].s
+$tl = $s.GetTimelineProperties()
+$end = $tl.EndTime.TotalSeconds
+if (-not $s.GetPlaybackInfo().Controls.IsPlaybackPositionEnabled) { return [pscustomobject]@{ state = 'cannot'; end = $end } }
+if ($end -gt 0 -and ($ticks / 10000000) -gt $end) { return [pscustomobject]@{ state = 'past_end'; end = $end } }
+$ok = Await ($s.TryChangePlaybackPositionAsync($ticks)) ([bool])
+Start-Sleep -Milliseconds 800
+$tl = $s.GetTimelineProperties()
+$age = ([DateTimeOffset]::Now - $tl.LastUpdatedTime).TotalSeconds
+$playing = ([string]$s.GetPlaybackInfo().PlaybackStatus) -eq 'Playing'
+[pscustomobject]@{ state = 'tried'; accepted = [bool]$ok; position = $tl.Position.TotalSeconds; age = $age; playing = $playing; end = $end }
+"""
+_SESSION_IDS = {"chrome": ("chrome",), "msedge": ("msedge", "edge"), "brave": ("brave",), "opera": ("opera",),
+                "firefox": ("firefox", "308046b0af4a39cb")}
+SEEK_TOLERANCE_S = 5.0
+
+
+def _seek_windows(app: str, title: str, seconds: int) -> dict[str, Any] | None:
+    from .system import PowerShellError, powershell_json
+
+    ids = _SESSION_IDS.get(app)
+    if not ids or not title.strip():
+        return None
+    script = (_PS_SEEK.replace("__TITLE__", base64.b64encode(title.encode("utf-8")).decode("ascii"))
+              .replace("__APPS__", ", ".join(f"'{i}'" for i in ids))
+              .replace("__TICKS__", str(int(seconds) * 10_000_000)))
+    try:
+        data = powershell_json(script, winrt=True, timeout=15.0)
+    except (PowerShellError, OSError, ValueError) as exc:
+        log.debug("media seek failed (%s)", type(exc).__name__)
+        return None
+    except Exception as exc:  # noqa: BLE001 - a timeout or anything else: reload the tab instead
+        log.debug("media seek failed (%s)", type(exc).__name__)
+        return None
+    return data if isinstance(data, dict) else None
+
+
+SEEK: Callable[[str, str, int], dict[str, Any] | None] = _seek_windows
+
+
+def seek_outcome(result: dict[str, Any] | None, seconds: int) -> tuple[str, float]:
+    """("moved", position) when the player now reads about ``seconds``; ("past_end", length); or
+    ("no", 0) when it did not move or cannot be told (the tab is then reloaded at the time instead)."""
+    if not isinstance(result, dict):
+        return "no", 0.0
+    state = str(result.get("state") or "")
+    try:
+        end = float(result.get("end") or 0)
+    except (TypeError, ValueError):
+        end = 0.0
+    if state == "past_end" and end > 0:
+        return "past_end", end
+    if state != "tried" or result.get("accepted") is not True:
+        return "no", 0.0
+    try:
+        position = float(result.get("position") or 0)
+        age = float(result.get("age") or 0)
+    except (TypeError, ValueError):
+        return "no", 0.0
+    if result.get("playing") is True and 0 <= age <= 30:
+        position += age  # the position Windows holds is from its last update
+    if abs(position - seconds) <= SEEK_TOLERANCE_S:
+        return "moved", position
+    return "no", 0.0
 
 
 # =========================================================================== web.video_time
@@ -342,16 +517,36 @@ def _video_time(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     when = parse_time(args.get("at"))
     if when.relative:
         return _relative(when)
-    video = _video(args)
+    tab: Tab | None = None
+    if str(args.get("url") or "").strip():
+        video = _video(args)
+    else:
+        tab = find_video(switch=True)
+        video = tab.video
     url = video.at(when.seconds)
     shown = clock(when.seconds)
+    data: dict[str, Any] = {"url": url, "seconds": when.seconds, "time": shown}
+    where = "the same tab"
+    if tab is not None:
+        outcome, value = seek_outcome(SEEK(tab.app, tab.title, when.seconds), when.seconds)
+        if outcome == "past_end":
+            raise Refused(fmt(PAST_THE_END, length=clock(int(value))))
+        if outcome == "moved":
+            return SkillResult(True, f"Moved the video to {shown} in the tab that was already playing it; the tab "
+                               "was not reloaded and no other tab was opened. Nothing else to do for this.",
+                               {**data, "moved": True}, verified=True,
+                               seen=f"the player reads about {clock(int(value))}")
+        if not tab.front and not ACTIVATE(tab.hwnd):
+            raise Refused(NOT_IN_FRONT)
+        name = browsers.label_of(tab.app)
+        where = f"the {name} tab that already shows it" + ("" if tab.front else " (its window is now in front)")
     lines = ["press ctrl+l", f"paste {quote(url)}", "press enter"]
     return SkillResult(
         True,
-        f"Not moved yet. Run data.lines with act now (one call) to load the video at {shown} in the same tab, "
+        f"Not moved yet. Run data.lines with act now (one call) to load the video at {shown} in {where}, "
         f"then confirm with check that the player shows about {shown} (move @\"the video\" if the time is "
-        "hidden). Never say it is done before that, and never open a new tab or press other keys for this.",
-        {"url": url, "seconds": when.seconds, "time": shown, "lines": lines})
+        "hidden). Never say it is done before that. Never open a new tab, close a tab, or press other keys for "
+        "this.", {**data, "lines": lines})
 
 
 def _do_time(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -385,8 +580,9 @@ def _normalize_time(args: dict[str, Any]) -> dict[str, Any]:
 
 _TIME = FunctionSkill(
     "web.video_time",
-    "Jump the YouTube video in front to a time, such as minute 10: returns the act lines that reload it at that "
-    "time in the same tab, instead of pressing player keys, searching the web or reopening the video.",
+    "Jump the YouTube video the user has open to a time, such as minute 10, in the tab already playing it (moved "
+    "in place, or act lines that reload that same tab), instead of pressing player keys, searching the web or "
+    "reopening the video.",
     {"type": "object", "properties": {
         "at": {"type": "string", "minLength": 1, "maxLength": 60,
                "description": 'Where to jump: "10:00", "1:02:03", "600" (seconds), "10m" or "minute 10".'},

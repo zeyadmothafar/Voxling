@@ -952,6 +952,36 @@ class WindowsShell:
             return ActionResult(ok=False, via="shell", error="failed", detail=f"Windows could not open {display}: {reason}")
         return ActionResult(ok=True, via="shell", detail=f"Opened {display}")
 
+    def open_in(self, program: str, url: str, *, activate: bool = True) -> ActionResult:
+        """Open a web address in one particular browser (its program's full path): the browser the user
+        chose, not whichever one Windows would pick. The address reaches it as one quoted argument."""
+        link = launch_link(url)
+        if not re.match(r"^https?://", link, re.I):
+            return ActionResult(ok=False, via="shell", error="refused", detail="Only web addresses open in a browser.")
+        name = os.path.basename(program)
+        try:
+            L = _api()
+            if activate:
+                self._claim_last_input()
+                L.user32.AllowSetForegroundWindow(0xFFFFFFFF)  # ASFW_ANY
+            info = _SHELLEXECUTEINFOW()
+            info.cbSize = ctypes.sizeof(info)
+            info.fMask = _SEE_MASK_NOASYNC | _SEE_MASK_FLAG_NO_UI
+            info.lpVerb = "open"
+            info.lpFile = program
+            info.lpParameters = '"' + link + '"'
+            info.lpDirectory = os.path.expanduser("~")
+            info.nShow = _SW_SHOWNORMAL if activate else _SW_SHOWNOACTIVATE
+            with _Com():
+                ok = L.shell32.ShellExecuteExW(ctypes.byref(info))
+                err = ctypes.get_last_error()
+            if not ok:
+                raise ctypes.WinError(err or 1)
+        except OSError as exc:
+            reason = (exc.strerror or str(exc)).strip().rstrip(".")
+            return ActionResult(ok=False, via="shell", error="failed", detail=f"Windows could not start {name}: {reason}")
+        return ActionResult(ok=True, via="shell", detail=f"Opened the page in {name}")
+
     def shortcut_target(self, lnk: str) -> str:
         """The program a .lnk shortcut starts ("" when there is none, such as a Store app's)."""
         if sys.platform != "win32" or not str(lnk).lower().endswith(".lnk"):
