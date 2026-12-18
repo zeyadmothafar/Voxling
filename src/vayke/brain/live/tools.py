@@ -201,6 +201,11 @@ SKILL_TOOL = "skill"
 # A drag line that names a chart, in the languages Vayke speaks
 _CHART_WORDS = re.compile(r"chart|graph|plot|diagram|مخطط|رسم\s*بياني|gr[aá]fic|graphique|grafiek", re.I)
 _TITLE_WORDS = re.compile(r"title|heading|عنوان|t[ií]tulo|titre|titel", re.I)  # a drag of a chart's title
+# Excel, Word and PowerPoint in front: their objects change through skills, never by dragging or the ribbon
+OFFICE_WINDOWS = frozenset({"excel", "winword", "powerpnt"})
+OFFICE_HINT = (" Office objects here (charts and their titles, fonts, fills, shapes, column widths, formats) change "
+               "with a skill: the specific office skill when one fits, else office.do; never drag them or click "
+               "through the ribbon for them.")
 
 
 def skill_spec(names: list[str]) -> ToolSpec:
@@ -726,7 +731,10 @@ def screen_summary(obs: Observation) -> str:
                  "shift_rows move it from where it is; for the parts inside it, title_position moves the title: "
                  "center, middle, left, right; title_size and title_bold style it; x_axis_title, y_axis_title and "
                  "data_label_position); never drag it.")
-    return head + " " + controls_text(obs)
+    text = head + " " + controls_text(obs)
+    if obs.window is not None and obs.window.app.casefold() in OFFICE_WINDOWS:
+        text += OFFICE_HINT
+    return text
 
 
 def controls_text(obs: Observation) -> str:
