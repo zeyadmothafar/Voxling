@@ -191,6 +191,12 @@ _WEB_URL = re.compile(r"^\s*(https?://[^\s\"'<>\\]+|mailto:[^\s\"'<>\\]+)\s*$", 
 _CONNECTION = re.compile(r"\b(OLEDB|ODBC|URL|TEXT|FINDER|DSN|Provider|Data Source)\s*[;=]", re.IGNORECASE)
 _HOME_PATH = re.compile(r"^\s*~[\\/]|%[A-Za-z_]+%")
 
+# Sorting rows in Excel is office.excel_sort: it leaves totals and the header where they are and reads the new
+# order back. A Sort step here would sort whatever range the model guessed, unchecked.
+_EXCEL_SORT_NAMES = frozenset({"sort", "sortspecial", "sortfields"})
+SORT_HINT = ("sorting is not done with office.do: call office.excel_sort with the column (its header, its letter, "
+             "or its place such as 2 for the second column) and the order")
+
 NOT_USABLE = N_("Vayke cannot use those Office steps.")  # tr: the user's request was turned into steps Vayke refuses
 NOT_ALL_DONE = N_("Office did not do every step, so Vayke stopped at the one that failed.")
 NOT_HELD = N_("Office did not take every change.")
@@ -542,6 +548,8 @@ def check(app: Any, raw_steps: Any) -> Checked:
                     raise StepError(f"a path must start at one of: {_roots_text(app)} (not {root.name})")
                 for i, seg in enumerate(path.segs):
                     low = seg.name.casefold()
+                    if app == "excel" and low in _EXCEL_SORT_NAMES:
+                        raise StepError(SORT_HINT)
                     if low in DENIED_NAMES:
                         raise StepError(f"{seg.name} is not allowed: it could run code, reach outside the document, "
                                         "or change protection or Office itself")
