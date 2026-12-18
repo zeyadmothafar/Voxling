@@ -887,10 +887,22 @@ def short_result(out: dict, limit: int | None = None) -> str:
     if limit is None and out.get("skill") not in ("office.ppt_read", "office.word_read"):
         limit = 1500
     keep = {k: v for k, v in out.items() if k in ("ok", "summary", "data", "error", "verified", "seen")}
-    try:
-        text = json.dumps(keep, ensure_ascii=False, separators=(",", ":"), default=str)
-    except (TypeError, ValueError):
-        text = str(keep.get("summary", ""))
+
+    def dump(d: dict) -> str:
+        try:
+            return json.dumps(d, ensure_ascii=False, separators=(",", ":"), default=str)
+        except (TypeError, ValueError):
+            return str(d.get("summary", ""))
+
+    text = dump(keep)
+    if limit is not None and len(text) > limit and "seen" in keep:
+        # The read-back is evidence, not the answer: shorten it first, then drop it, so a result
+        # that was built to fit (such as a connected app's shortened schema) stays whole JSON.
+        keep["seen"] = str(keep["seen"])[:160]
+        text = dump(keep)
+        if len(text) > limit:
+            del keep["seen"]
+            text = dump(keep)
     return text if limit is None or len(text) <= limit else text[: limit - 1] + "…"
 
 
