@@ -386,6 +386,10 @@ class FakeDoc:
             @property
             def Find(self):
                 def execute(find, case, whole, wild, sounds, forms, forward, wrap, fmt_, repl, mode):
+                    if mode == 0:  # wdReplaceNone: only a search (the skill reading its replace back)
+                        text = find.replace("^^", "^")
+                        return any((text in p[0]) if case else (text.casefold() in p[0].casefold())
+                                   for p in doc.paras)
                     doc.find_calls.append((find, case, whole, repl, mode))
                     for p in doc.paras:
                         p[0] = p[0].replace(find.replace("^^", "^"), repl.replace("^^", "^"))

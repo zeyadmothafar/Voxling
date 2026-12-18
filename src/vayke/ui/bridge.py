@@ -41,6 +41,12 @@ delta), and ``final`` marks the end of that line.
 usage (``liveUsage``)::
 
     {"seconds": 84, "cost_usd": 0.07, "silence_left_s": 41}   # silence_left_s: None while not counting down
+
+share (``shareChanged``): what Vayke may see (``vayke.core.access.Access.state``)::
+
+    {"shared": False}                                       # the whole screen
+    {"shared": True, "hwnd": 1234, "app": "excel", "name": "Excel", "title": "Book1 - Excel",
+     "gone": False}                                         # gone: closed or minimised, nothing is sent
 """
 from __future__ import annotations
 
@@ -86,6 +92,7 @@ class Bridge(QObject):
     liveMuted = Signal(bool)  # the microphone is muted (True) or listening (False) in the conversation
     liveCamera = Signal(bool)  # the conversation sees the webcam (True) or the screen (False): the badge by the orb
     privateChanged = Signal(bool, bool)  # a private conversation is on, and it stays on this PC (core.private)
+    shareChanged = Signal(dict)  # see module docstring: one window shared, or the whole screen
 
     # ----- UI -> controller -------------------------------------------------
     submitRequested = Signal(str)  # the user typed a request
@@ -96,6 +103,7 @@ class Bridge(QObject):
     muteToggleRequested = Signal()  # mute or unmute the microphone in the conversation
     privateRequested = Signal(str)  # "on", "local" (on this PC only), "off" or "toggle" (core.private)
     showOpenModelsRequested = Signal()  # open the open models guide (to set up an AI on this PC)
+    shareRequested = Signal(str)  # "window" (share only the window in front) or "screen" (the whole screen)
     talkPressed = Signal()  # hold-to-talk began (hotkey or mic button)
     talkReleased = Signal()  # hold-to-talk ended
     keyCheckRequested = Signal(str, str, str)  # vendor, model, key ("" = use the saved key)

@@ -655,3 +655,127 @@ def test_the_panel_tray_and_orb_show_it(tmp_path):
         assert not rig.overlay.private_shown()
     finally:
         rig.close()
+
+
+# =========================================================================== what v0.2.0 added
+
+
+def test_checked_and_unconfirmed_endings_write_no_history():
+    """Verified completion's end states ("done" and checked, "unconfirmed") go through the run log too."""
+    from tests import test_verified_completion as vc
+
+    before = lived_in()
+    private.start()
+    brain, *_ = vc._typed([["do office.excel_chart_update {}"], ['done "Moved the chart."']],
+                          vc._registry(vc._skill("office.excel_chart_update", vc.READ_BACK)))
+    brain.d.settings.history_enabled = True
+    out = run(brain.run(f"move the {SECRET} chart down", "background"))
+    assert out.state == "done" and out.checked
+    brain2, *_ = vc._typed([["click #1"], ['done "Searched."']], {}, verify="unsure")
+    brain2.d.settings.history_enabled = True
+    assert run(brain2.run(f"search {SECRET}", "background")).history_state() == "unconfirmed"
+    assert snapshot() == before and SECRET not in disk_text()
+
+
+def test_the_spending_ledger_keeps_amounts_only():
+    """Spending limits keep working in a private conversation, so its paid calls are still counted; a ledger
+    row holds the time, the kind of call, the model and the amount, never what was said."""
+    import json
+
+    from vayke.core import spending
+
+    book = spending.Ledger(Path(os.environ["VAYKE_HOME"]) / "spending")
+    old = spending.use_ledger(book)
+    try:
+        private.start()
+        brain, *_ = make_brain([['done "Opened it"']], mode_settings=dict(history_enabled=True))
+
+        async def main():
+            with spending.spend_kind("task"):
+                spending.record(None, "gemini:gemini-4-hydrogen", 0.012, tokens_in=900, tokens_out=40)
+            return await brain.run(f"open {SECRET}", "background")
+
+        assert run(main()).state == "done"
+        rows = [json.loads(line) for p in book.folder.glob("*.jsonl") for line in p.read_text("utf-8").splitlines()]
+        assert rows and all(set(r) <= {"t", "k", "m", "usd", "in", "out", "est"} for r in rows)
+        assert SECRET not in disk_text()
+        assert book.spent("day") > 0, "the daily limit still sees it"
+    finally:
+        spending.use_ledger(old)
+
+
+def test_the_cost_line_still_shows_in_a_private_conversation():
+    from PySide6.QtWidgets import QApplication
+
+    from vayke.ui import i18n
+    from vayke.ui.bridge import AppContext, Bridge
+    from vayke.ui.panel import Panel
+    from tests.test_ui_shell import MemSecrets
+
+    app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
+    if app.platformName() != "offscreen":
+        pytest.skip("only on Qt's offscreen platform")
+    i18n.set_language("en")
+    before = snapshot()
+    ctx = AppContext(settings=Settings(theme="light", onboarded=True, disclosure_accepted=True),
+                     secrets=MemSecrets(), bridge=Bridge(), register_window=lambda hwnd: None)
+    panel = Panel(ctx)
+    try:
+        ctx.bridge.privateChanged.emit(True, False)
+        ctx.bridge.liveState.emit("listening", "")
+        ctx.bridge.liveUsage.emit({"seconds": 84, "cost_usd": 0.07, "silence_left_s": None})
+        assert not panel.cost_line.isHidden() and "$0.07" in panel.cost_line.text()
+        ctx.bridge.liveState.emit("off", "")
+        assert panel.cost_line.isHidden()
+    finally:
+        panel.close()
+        panel.deleteLater()
+    after = {k: v for k, v in snapshot().items() if k != "ui_state.json"}  # tip counters, never a request
+    assert after == before
+
+
+def test_on_this_pc_only_the_quick_check_runs_on_this_pc(monkeypatch):
+    """The done check and the decision model: never an online one, even when Settings name one."""
+    from vayke.brain import decide
+    from vayke.brain import providers
+    from vayke.brain.loop import Brain, BrainDeps
+    from vayke.core.safety import SafetyGate
+    from tests.test_brain_loop import FakeCapture, FakeElements, FakeInput, FakeMonitor, FakeShell, ScriptProvider
+
+    async def main():
+        c, _ = make_controller(provider=LOCAL, fast_provider="gemini:gemini-4-flash", decider="google",
+                               verify_done=True, settle_timeout_ms=300)
+        c.secrets.set("gemini", "mock-key")
+        planner = ScriptProvider([["click #1"], ['done "Searched."']])
+        checker = ScriptProvider([["yes: the results show"]])
+        asked: list[str] = []
+
+        def fake_make_provider(spec, settings, secrets):
+            asked.append(spec)
+            return planner if len(asked) == 1 else checker
+
+        monkeypatch.setattr(providers, "make_provider", fake_make_provider)
+        monkeypatch.setattr(decide, "decision_backend",
+                            lambda *a, **k: (_ for _ in ()).throw(AssertionError("no online decision model")))
+        brain = Brain(BrainDeps(settings=c.settings, capture=FakeCapture(), elements=FakeElements(), shell=FakeShell(),
+                                input_backend=FakeInput(), monitor=FakeMonitor(), gate=SafetyGate(confirmations=False),
+                                events=c.events, make_provider=c._make_provider, fast_spec=c._fast_spec,
+                                decider=c._decider, skills={}))
+        _local_only()
+        out = await brain.run("search the notes", "background")
+        assert asked and all(spec == LOCAL for spec in asked), asked
+        assert checker.calls == 1 and out.checked
+
+    run(main())
+
+
+def test_apps_vayke_acted_in_are_not_added_to_settings_in_a_private_conversation():
+    from vayke.core.access import Access
+
+    s = Settings()
+    access = Access(s)
+    access.note_used("notepad.exe", "Notepad")
+    assert "notepad" in " ".join(s.apps_used)
+    private.start()
+    access.note_used("excel.exe", "Excel")
+    assert not any("excel" in k for k in s.apps_used), s.apps_used

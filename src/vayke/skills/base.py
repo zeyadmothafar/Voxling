@@ -86,6 +86,12 @@ class SkillResult:
     summary: str  # one or two short English sentences for the model: what happened, or what went wrong
     data: dict[str, Any] = field(default_factory=dict)  # small structured facts (paths, counts, values); no secrets
     error: str = ""  # a plain sentence for the user when ok is False (wrap with N_()/fmt())
+    # The completion contract (``vayke.brain.evidence``). A skill that changes something says whether it read
+    # the change back afterwards: True, it looked and saw it (``seen`` says what); False, it looked and the
+    # change is not there (the runner reports the call as failed); None, it did not look. Read-only skills
+    # leave it None.
+    verified: bool | None = None
+    seen: str = ""  # what the read-back saw, in short English for the model ("B2 now reads 42"); no secrets
 
     def for_model(self) -> dict[str, Any]:
         out: dict[str, Any] = {"ok": self.ok, "summary": self.summary}
@@ -93,6 +99,10 @@ class SkillResult:
             out["data"] = self.data
         if self.error and not self.ok:
             out["error"] = str(self.error)
+        if self.verified is not None:
+            out["verified"] = self.verified
+        if self.seen:
+            out["seen"] = self.seen
         return out
 
 
@@ -339,6 +349,7 @@ class FunctionSkill:
     describe_fn: Callable[[dict[str, Any]], str] | None = None
     risk_fn: Callable[[dict[str, Any], SkillContext], Risk] | None = None
     prepare_fn: Callable[[dict[str, Any], SkillContext], Awaitable[dict[str, Any] | SkillResult]] | None = None
+    read_only: bool = False  # it changes nothing, so it needs no read-back (see also brain.evidence.READ_ONLY_SKILLS)
 
     @property
     def group(self) -> str:

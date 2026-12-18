@@ -361,6 +361,7 @@ def _is_value(text: str) -> bool:
 
     names |= {s.name for s in CURATED if s.name != "Jira and Confluence"}  # apps Vayke connects to
     return (t in names or re.fullmatch(r"[\d\s:.,%+×/-]+", t) is not None
+            or re.fullmatch(r"<? ?\$[\d,.]+", t) is not None  # amounts of money, such as $0.04
             or re.match(r"https?://", t) is not None
             or re.fullmatch(r"[a-z0-9][a-z0-9.\-]*", t) is not None  # model ids
             or t.startswith("Test voice") or t == "Open my Downloads folder")  # system voices, the user's request
