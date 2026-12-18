@@ -273,10 +273,34 @@ def _extracted_check(folder: Path, targets: list[Path]) -> tuple[bool, str]:
     return True, f'all {len(targets)} files are now in "{folder}"'
 
 
+_PROFILE_PATH = re.compile(r"^([A-Za-z]:)\\users\\([^\\]+)(?:\\(.*))?$", re.IGNORECASE)
+
+
+def _not_found(path: Path, message: str) -> str:
+    """``message``, unless ``path`` is in a user profile this PC does not have ("C:\\Users\\Sam\\Downloads\\x.xlsx"
+    when the user's profile has another name: the live model guesses the name from how the user calls
+    themselves). Then the model is told so, and how to name the user's own folder, so its next call works
+    instead of searching or listing "another user's folder" (which asks the user first)."""
+    m = _PROFILE_PATH.match(str(path))
+    if m is None:
+        return message
+    profile = f"{m.group(1)}\\Users\\{m.group(2)}"
+    try:
+        if Path(profile).exists():
+            return message
+    except OSError:
+        return message
+    first, _, tail = (m.group(3) or "").partition("\\")
+    known = next((k for k in KNOWN_FOLDERS if k.lower() == first.lower()), None)
+    example = (known + ("\\" + tail if tail else "")) if known else "Downloads\\" + (path.name or "")
+    return fmt('Could not find "{path}": there is no user folder "{profile}" on this PC. Use the user\'s own '
+               'folder instead, such as "{example}".', path=str(path), profile=profile, example=example)
+
+
 def _os_error(exc: OSError, path: Path | None = None) -> str:
     name = str(path) if path is not None else (exc.filename or "the file")
     if isinstance(exc, FileNotFoundError):
-        return fmt('Could not find "{path}".', path=name)
+        return _not_found(Path(name), fmt('Could not find "{path}".', path=name))
     if isinstance(exc, PermissionError):
         return fmt('Windows did not allow access to "{path}". It may be open in another app or protected.', path=name)
     if isinstance(exc, FileExistsError):
@@ -649,7 +673,7 @@ def _reveal_windows(path: Path) -> None:
     try:
         pidl = shell32.ILCreateFromPathW(str(path))
         if not pidl:
-            raise Refused(fmt('Could not find "{path}".', path=str(path)))
+            raise Refused(_not_found(path, fmt('Could not find "{path}".', path=str(path))))
         try:
             hr = shell32.SHOpenFolderAndSelectItems(pidl, 0, None, 0)
         finally:
@@ -849,7 +873,7 @@ def list_folder(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     if in_secret_folder(folder):
         raise Refused(_SECRET_FOLDER_ERROR)
     if not folder.exists():
-        raise Refused(fmt('Could not find the folder "{path}".', path=str(folder)))
+        raise Refused(_not_found(folder, fmt('Could not find the folder "{path}".', path=str(folder))))
     if not folder.is_dir():
         raise Refused(fmt('"{path}" is a file, not a folder.', path=str(folder)))
     limit = max(1, min(int(args.get("limit") or 100), LIST_LIMIT_MAX))
@@ -994,7 +1018,7 @@ def find(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     if in_secret_folder(root):
         raise Refused(N_("Vayke cannot search a folder used to store passwords or credentials."))
     if not root.is_dir():
-        raise Refused(fmt('Could not find the folder "{path}".', path=str(root)))
+        raise Refused(_not_found(root, fmt('Could not find the folder "{path}".', path=str(root))))
     kind = args.get("kind") or "any"
     if text and kind == "folder":
         raise Refused(N_("Folders do not contain text; search for files instead."))
@@ -1115,7 +1139,7 @@ def read_file(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         raise Refused(fmt('Vayke will not read "{path}" because it looks like a key or password store.',
                           path=str(path)))
     if not path.exists():
-        raise Refused(fmt('Could not find "{path}".', path=str(path)))
+        raise Refused(_not_found(path, fmt('Could not find "{path}".', path=str(path))))
     if path.is_dir():
         raise Refused(fmt('"{path}" is a folder; list it instead of reading it.', path=str(path)))
     ext = _ext(path)
@@ -1345,7 +1369,7 @@ def _check_transfer(sources: list[Path], folder: Path, ctx: SkillContext, *, mov
             if denied:
                 raise Refused(denied.reason)
         if not src.exists():
-            raise Refused(fmt('Could not find "{path}".', path=str(src)))
+            raise Refused(_not_found(src, fmt('Could not find "{path}".', path=str(src))))
         if _key(dst.name) in names:
             raise Refused(fmt('Two of the items are called "{name}".', name=src.name))
         names.add(_key(dst.name))
@@ -1495,7 +1519,7 @@ def rename(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         raise Refused(denied.reason)
     new_name = _check_name(str(args.get("new_name") or ""))
     if not path.exists():
-        raise Refused(fmt('Could not find "{path}".', path=str(path)))
+        raise Refused(_not_found(path, fmt('Could not find "{path}".', path=str(path))))
     target = path.with_name(new_name)
     if target.name == path.name:
         return SkillResult(True, f'"{path.name}" already has that name.', {"path": str(path)}, verified=True,
@@ -1544,7 +1568,7 @@ def delete(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             raise Refused(denied.reason)
     missing = [p for p in paths if not os.path.lexists(p)]
     if missing:
-        raise Refused(fmt('Could not find "{path}".', path=str(missing[0])))
+        raise Refused(_not_found(missing[0], fmt('Could not find "{path}".', path=str(missing[0]))))
     n, capped = count_items(paths, cap=1_000_000, time_s=5.0)
     since = time.time()
     recycle(paths)
@@ -1608,7 +1632,7 @@ def make_zip(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     sources = _paths(ctx, args.get("paths"))
     for src in sources:
         if not src.exists():
-            raise Refused(fmt('Could not find "{path}".', path=str(src)))
+            raise Refused(_not_found(src, fmt('Could not find "{path}".', path=str(src))))
     target = _zip_target(sources, args.get("to"), ctx)
     denied = _deny_write(target, ctx)
     if denied:
@@ -1770,7 +1794,7 @@ def safe_member_target(folder: Path, name: str) -> Path | None:
 def unzip(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     src = _resolve(ctx, args.get("path"))
     if not src.is_file():
-        raise Refused(fmt('Could not find the zip file "{path}".', path=str(src)))
+        raise Refused(_not_found(src, fmt('Could not find the zip file "{path}".', path=str(src))))
     if is_secret_file(src):  # again here: the risk check may have been skipped
         raise Refused(fmt('Vayke will not read "{path}" because it looks like a key or password store.',
                           path=str(src)))
@@ -1869,7 +1893,7 @@ def _open_risk(args, ctx):
 def open_path(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     path = _existing(ctx, args.get("path"))
     if not path.exists():
-        raise Refused(fmt('Could not find "{path}". Search for it with files.find.', path=str(path)))
+        raise Refused(_not_found(path, fmt('Could not find "{path}". Search for it with files.find.', path=str(path))))
     ok, detail = OPENER(path)
     if not ok:
         raise Refused(fmt('Could not open "{name}": {detail}', name=path.name, detail=detail or "unknown error"))
@@ -1897,7 +1921,7 @@ def open_path(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
 def reveal(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     path = _existing(ctx, args.get("path"))
     if not path.exists():
-        raise Refused(fmt('Could not find "{path}".', path=str(path)))
+        raise Refused(_not_found(path, fmt('Could not find "{path}".', path=str(path))))
     REVEALER(path)
     return SkillResult(True, f'Showed "{path.name or path}" in File Explorer.', {"path": str(path)})
 
@@ -1938,7 +1962,7 @@ def _folder_totals(folder: Path, time_s: float = 2.0, cap: int = 200_000) -> tup
 def properties(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     path = _existing(ctx, args.get("path"))
     if not os.path.lexists(path):
-        raise Refused(fmt('Could not find "{path}".', path=str(path)))
+        raise Refused(_not_found(path, fmt('Could not find "{path}".', path=str(path))))
     st = path.stat()
     attrs = getattr(st, "st_file_attributes", 0)
     is_dir = path.is_dir()
