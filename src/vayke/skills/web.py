@@ -1,9 +1,15 @@
-"""Web pages, searches and new emails in the user's default apps.
+"""Web pages, searches and new emails in the user's browser and mail app.
 
 Only ``http`` and ``https`` addresses are opened; every other scheme
 (``file:``, ``javascript:``, ``ms-settings:``, ...) is refused. A new email is
 only opened in the default mail app through ``mailto:`` with the fields filled
-in; nothing is ever sent.
+in; nothing is ever sent. When Windows has no mail app set for ``mailto:``, no
+link is opened at all: Windows would show its "How do you want to open this?"
+picker, and choosing in it is the user's call, not Vayke's.
+
+Which browser a page opens in follows ``vayke.skills.browsers``: the one the
+user named, else their "Browser for web tasks", else the Windows default; a
+site that needs the user's own session asks when that is not clear.
 """
 from __future__ import annotations
 
@@ -17,6 +23,7 @@ from urllib.parse import quote, quote_plus, urlsplit
 
 from vayke.core.text import N_, fmt, marked
 
+from . import browsers
 from .base import REGISTRY, FunctionSkill, Risk, SkillContext, SkillResult, register
 
 log = logging.getLogger("vayke.skills.web")
@@ -67,14 +74,63 @@ class Refused(Exception):
         self.message = message
 
 
+class AskBrowser(Exception):
+    """Nothing was opened: the user must say which browser (several are installed, none clearly signed in)."""
+
+    def __init__(self, summary: str, error: str, options: list[str]):
+        super().__init__(summary)
+        self.summary, self.error, self.options = summary, error, options
+
+    def result(self) -> SkillResult:
+        return SkillResult(False, self.summary, {"ask_browser": True, "browsers": self.options}, self.error)
+
+
 def _fail(message: str) -> SkillResult:
     return SkillResult(False, str(message), {}, message)
+
+
+BROWSER_PARAMS: dict[str, Any] = {
+    "browser": {"type": "string", "maxLength": 40,
+                "description": 'Only a browser the user named, e.g. "Chrome" or "Edge". Leave it out otherwise.'},
+    "remember": {"type": "boolean",
+                 "description": "true when the user just told you which browser to use, to keep it for web tasks."},
+}
+
+
+def pick_browser(args: dict[str, Any], ctx: SkillContext, url: str, skill: str) -> browsers.Choice:
+    """The browser for ``url`` (raises ``Refused`` or ``AskBrowser``); saves it when the user said which."""
+    host = urlsplit(url).hostname or ""
+    site = browsers.signed_in_site(host)
+    try:
+        choice = browsers.choose(ctx.settings, str(args.get("browser") or ""), signed_in=site[1] if site else "")
+    except browsers.NotInstalled as exc:
+        raise Refused(exc.message) from None
+    if choice.how == "ask":
+        summary, error = browsers.ask_text(skill, site[0] if site else host, choice.options)
+        raise AskBrowser(summary, error, [b.label for b in choice.options])
+    if args.get("remember") is True and choice.how == "named" and choice.browser is not None:
+        choice.how = "named, " + browsers.remember(ctx.settings, choice.browser)
+    return choice
+
+
+def opened_in(choice: browsers.Choice | None) -> str:
+    """" in Brave (the browser the user named)" for a result's summary; never silent about the browser."""
+    if choice is None or choice.browser is None:
+        return " in the default browser"
+    text = f" in {choice.where()}"
+    if choice.how.endswith("saved"):
+        text += f"; {choice.browser.label} is now saved as the browser for web tasks"
+    elif choice.how.endswith("session"):
+        text += f"; {choice.browser.label} is used for web tasks until this private conversation ends"
+    return text
 
 
 def _skill(name: str, summary: str, params: dict[str, Any], fn, *, risk=None, describe=None) -> None:
     async def do(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         try:
             result = await asyncio.to_thread(fn, args, ctx)
+        except AskBrowser as exc:
+            result = exc.result()
         except Refused as exc:
             result = _fail(exc.message)
         except Exception:
@@ -86,8 +142,11 @@ def _skill(name: str, summary: str, params: dict[str, Any], fn, *, risk=None, de
     register(FunctionSkill(name, summary, params, do, describe, risk))
 
 
-def _launch(url: str, what: str) -> None:
-    ok, detail = OPENER(url)
+def _launch(url: str, what: str, choice: browsers.Choice | None = None) -> None:
+    if choice is not None and choice.browser is not None:
+        ok, detail = browsers.launch(choice.browser, url)
+    else:
+        ok, detail = OPENER(url)
     if not ok:
         raise Refused(fmt("Could not open {what}: {detail}", what=what, detail=detail or "unknown error"))
 
@@ -176,17 +235,23 @@ def _open_risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
 
 def _open(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     url = normalize_url(str(args.get("url") or ""))
-    _launch(url, marked(N_("the page")))
+    choice = pick_browser(args, ctx, url, "web.open")
+    _launch(url, marked(N_("the page")), choice)
     host = urlsplit(url).hostname or url
-    return SkillResult(True, f"Opened {host} in the default browser.", {"url": url})
+    data: dict[str, Any] = {"url": url}
+    if choice.browser is not None:
+        data["browser"] = choice.browser.label
+    return SkillResult(True, f"Opened {host}{opened_in(choice)}.", data)
 
 
 _skill(
     "web.open",
-    "Open a web page (http or https address, or a bare domain like example.com) in the default browser.",
+    "Open a web page (http or https address, or a bare domain like example.com) in the user's browser: the one "
+    "they named, else their browser for web tasks, else the Windows default.",
     {"type": "object", "properties": {
         "url": {"type": "string", "minLength": 1, "maxLength": URL_MAX,
-                "description": 'e.g. "https://example.com/page" or "example.com".'}},
+                "description": 'e.g. "https://example.com/page" or "example.com".'},
+        **BROWSER_PARAMS},
      "required": ["url"], "additionalProperties": False},
     _open,
     risk=_open_risk,
@@ -206,12 +271,15 @@ def _calendar(args: dict, ctx: SkillContext) -> SkillResult:
         return SkillResult(False, f"{exc} Nothing was opened.")
     if len(url) > URL_MAX:
         raise Refused(N_("That web address is too long."))
-    _launch(url, marked(N_("the page")))
+    choice = pick_browser(args, ctx, url, "web.calendar")
+    _launch(url, marked(N_("the page")), choice)
     when = f"{data['date']} at {data['start']} ({data['timezone']})"
+    if choice.browser is not None:
+        data = {**data, "browser": choice.browser.label}
     if data["action"] == "edit":
-        return SkillResult(True, f"Opened Calendar day view. Find the existing event, open Edit, change its "
+        return SkillResult(True, f"Opened Calendar day view{opened_in(choice)}. Find the existing event, open Edit, change its "
                            f"START to {when} and preserve its duration. Never create a copy. Nothing saved yet.", data)
-    return SkillResult(True, f"Opened an unsaved Google Calendar editor for {when}. Verify date, start time and "
+    return SkillResult(True, f"Opened an unsaved Google Calendar editor for {when}{opened_in(choice)}. Verify date, start time and "
                        "zone before saving. Check the saved event on the calendar before reporting success.", data)
 
 
@@ -222,7 +290,7 @@ _skill(
         "date": {"type": "string"}, "start": {"type": "string"},
         "title": {"type": "string", "maxLength": 200},
         "duration": {"type": "integer", "minimum": 1, "maximum": 1440},
-        "timezone": {"type": "string"}},
+        "timezone": {"type": "string"}, **BROWSER_PARAMS},
      "required": ["action", "date", "start"], "additionalProperties": False},
     _calendar, describe=lambda a: f"Open Google Calendar for {a.get('date')} at {a.get('start')}.",
 )
@@ -265,20 +333,22 @@ def _search(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         return _fail(private.BLOCKED)
     url, where = search_url(str(args.get("query") or ""), str(args.get("site") or "web"),
                             str(args.get("domain") or ""), _engine(ctx))
-    _launch(url, marked(N_("the search")))
-    return SkillResult(True, f'Searched {where} for "{args.get("query")}" in the default browser.',
+    choice = pick_browser(args, ctx, url, "web.search")
+    _launch(url, marked(N_("the search")), choice)
+    return SkillResult(True, f'Searched {where} for "{args.get("query")}"{opened_in(choice)}.',
                        {"url": url, "site": args.get("site") or "web"})
 
 
 _skill(
     "web.search",
-    "Search in the default browser: the web, images, news, YouTube, Google Maps, Wikipedia, Amazon, GitHub, Stack "
+    "Search in the user's browser: the web, images, news, YouTube, Google Maps, Wikipedia, Amazon, GitHub, Stack "
     "Overflow or Reddit, or the web limited to one website (domain).",
     {"type": "object", "properties": {
         "query": {"type": "string", "minLength": 1, "maxLength": QUERY_MAX},
         "site": {"type": "string", "enum": list(SEARCH_SITES), "default": "web"},
         "domain": {"type": "string", "maxLength": 253,
                    "description": 'Only results from this website, e.g. "bbc.co.uk" (uses the web search).'},
+        **BROWSER_PARAMS,
     }, "required": ["query"], "additionalProperties": False},
     _search,
     describe=lambda a: f'Search {a.get("domain") or SEARCH_SITES.get(a.get("site") or "web", ("the web",))[0]} '
@@ -326,8 +396,26 @@ def mailto_url(args: dict[str, Any]) -> str:
     return url
 
 
+NO_MAIL_APP = N_("Windows has no email app set for new emails, so Vayke opened nothing. Say which to use: Gmail or "
+                 "Outlook on the web in your browser, or Outlook on this PC.")
+
+
+def _has_mail_app() -> bool:
+    """Is a mail app set for ``mailto:``? When Windows cannot say, the link is opened as before."""
+    try:
+        return bool(browsers.MAIL_HANDLER())
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def _email(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     url = mailto_url(args)
+    if not _has_mail_app():
+        # Windows would show "How do you want to open this?": choosing an app there is the user's decision.
+        return SkillResult(False, "Nothing was opened: Windows has no mail app set for new emails, so it would ask "
+                           "which app to use. Never choose one in that picker. Ask the user which they mean: "
+                           "web.mail_draft (Gmail or Outlook on the web) or office.outlook_draft (Outlook on this PC).",
+                           {"mail_app": False}, NO_MAIL_APP)
     _launch(url, marked(N_("a new email")))
     to = _addresses(args.get("to"), "to")
     return SkillResult(True, "Opened a new email in the default mail app"
