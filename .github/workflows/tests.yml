@@ -1,0 +1,89 @@
+# Runs Vayke's whole test suite on Windows: on every push to main, on every pull request, by hand,
+# and from release.yml before any installer is built (a failure here stops the release).
+#
+# Tests that need something a GitHub runner does not have skip themselves and say why (the log
+# lists every skip, `-rs`): real Office (Excel, Word, PowerPoint), a sound output device, the real
+# Recycle Bin (VAYKE_REAL_RECYCLE), and, if the runner has no interactive desktop, the tests that
+# show real windows or read the screen. The microphone and the camera are always fakes in tests.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch: {}
+  workflow_call:
+    inputs:
+      os:
+        description: Windows image to test on (release.yml passes the one it builds on)
+        type: string
+        default: windows-latest
+
+permissions:
+  contents: read
+
+concurrency:
+  # A newer push to the same pull request replaces the run still going; main and releases always finish.
+  # Called from release.yml, github.workflow is the release's name: never the same queue as a plain run.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  pytest:
+    name: pytest (${{ matrix.part }})
+    runs-on: ${{ inputs.os || 'windows-latest' }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        # The suite is split in two halves that run side by side. Every test file is in exactly one:
+        # "windows" takes the Qt window tests (tests/test_ui_*.py, test_audit2_ui.py,
+        # test_connections_ui.py), "rest" takes every other file, new ones included.
+        part: [windows, rest]
+    env:
+      QT_QPA_PLATFORM: offscreen  # Qt windows are drawn off screen, never shown
+      PYTHONIOENCODING: utf-8     # test names and messages in Arabic reach the log intact
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: x64
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install Vayke with its test and connection extras
+        shell: pwsh
+        run: python -m pip install --disable-pip-version-check -e ".[dev,connections]"
+
+      - name: Check the translations
+        if: matrix.part == 'windows'
+        shell: pwsh
+        run: python -m vayke.ui.i18n --check --strict
+
+      - name: Run the tests
+        shell: pwsh
+        run: |
+          # Settings, history and logs of the run go to a throwaway folder, never the runner's profile.
+          $env:VAYKE_HOME = Join-Path $env:RUNNER_TEMP "vayke-home"
+          New-Item -ItemType Directory -Force $env:VAYKE_HOME | Out-Null
+          # The two halves come from one list, so no file can fall between them. Both keep the
+          # alphabetical order of a full local run: some window tests are sensitive to what the
+          # files before them left behind, so the order they pass in locally is the order here.
+          $windows = @(@(Get-ChildItem tests -Filter "test_ui_*.py" | ForEach-Object { "tests/$($_.Name)" }) +
+                       @("tests/test_audit2_ui.py", "tests/test_connections_ui.py") | Sort-Object)
+          if ("${{ matrix.part }}" -eq "windows") { $paths = $windows }
+          else { $paths = @("tests") + @($windows | ForEach-Object { "--ignore=$_" }) }
+          # -rs lists every skipped test with its reason; a test stuck for ten minutes dumps its stacks.
+          python -m pytest -p no:cacheprovider -rs --durations=25 -o faulthandler_timeout=600 `
+            --junitxml=test-results.xml @paths
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-${{ matrix.part }}-${{ inputs.os || 'windows-latest' }}
+          path: test-results.xml
+          if-no-files-found: ignore

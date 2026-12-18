@@ -27,7 +27,13 @@ Setup. `build\` and `dist\` are ignored by git: never commit what they hold.
 
 Pushing a tag such as `v0.2.0` runs the same two scripts on GitHub Actions
 (`.github/workflows/release.yml`) and attaches the installer to a **draft**
-release. Nothing is published until someone presses Publish.
+release. Nothing is published until someone presses Publish. Nothing is built
+either unless Vayke's whole test suite and the translation check pass first
+(`.github/workflows/tests.yml`, the same checks every push to `main` and every
+pull request get), on the Windows image the installer is built on. Tests that
+need what a GitHub runner lacks (Office, a sound device, the real Recycle Bin,
+an interactive desktop if there is none) skip and say why in the log;
+`VAYKE_TESTS_NO_DESKTOP=1` skips the real-window tests on purpose.
 
 ## What is in it
 

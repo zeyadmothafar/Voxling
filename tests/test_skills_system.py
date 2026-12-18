@@ -728,6 +728,7 @@ real = pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
 
 
 @real
+@pytest.mark.audio_output
 def test_real_read_volume():
     level, muted = system.SystemBackend().volume_get()
     assert 0 <= level <= 100
@@ -764,6 +765,7 @@ def test_real_read_theme():
 
 
 @real
+@pytest.mark.desktop
 def test_real_read_system_summary_and_displays():
     s = system.SystemBackend().system_summary()
     assert s["ram_total_bytes"] > 0 and s["uptime_seconds"] >= 0
