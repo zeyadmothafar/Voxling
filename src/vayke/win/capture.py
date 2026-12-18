@@ -2,8 +2,25 @@
 
 Everything is in physical virtual-screen pixels ("screen px" in
 ``vayke.core.types``). Capture goes through GDI (``mss``), which honours
-``SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)``: Vayke's own windows are
-simply not in the frames.
+``SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)``.
+
+Vayke's own windows are never in the pictures Vayke takes, but they are in the
+user's own screenshots (Snipping Tool, Win+Shift+S, PrintScreen, recordings):
+
+* By default ("Let screenshots show Vayke", ``set_own_windows_shown(True)``)
+  the windows are capturable like any other. Every grab of Vayke's own
+  (``ScreenCapture._grab_raw``: frames for the model, the resolver's crops, the
+  screenshot skill) runs inside ``own_windows_hidden()``, which excludes the
+  windows of this process that are showing for just the length of that grab
+  (about 17 ms for a small area, 30-40 ms for a whole display) and puts them
+  back. Measured on Windows 10 22H2: honoured by the very next BitBlt every
+  time, 0.04 ms a call, from any thread, even while the UI thread is busy.
+* With the setting off, every window is excluded all the time, as before
+  (hidden from screen sharing too); ``own_windows_hidden()`` then finds them
+  excluded already and changes nothing.
+
+Before Windows 10 2004 there is no ``WDA_EXCLUDEFROMCAPTURE``: the fallback is
+``WDA_MONITOR``, which shows the window as a black box in captures.
 """
 from __future__ import annotations
 
@@ -73,6 +90,165 @@ def _api():
         u.GetSystemMetrics.restype = ctypes.c_int
         _user32 = u
     return _user32
+
+
+# --------------------------------------------------------------------------- Vayke's own windows
+
+WDA_NONE = 0x00
+WDA_MONITOR = 0x01
+WDA_EXCLUDEFROMCAPTURE = 0x11  # Windows 10 2004+
+
+_own_shown = True  # "Let screenshots show Vayke" (core.config.Settings.screenshots_show_vayke)
+_own_lock = threading.Lock()
+_own_depth = 0  # grabs in progress inside own_windows_hidden()
+_own_changed: dict[int, int] = {}  # hwnd -> the affinity to put back when the last grab ends
+_affinity = None
+
+
+def _affinity_api():
+    """user32's window and affinity calls, prototyped once (HWNDs are pointer-sized)."""
+    global _affinity
+    if _affinity is None:
+        u = ctypes.WinDLL("user32", use_last_error=True)
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        u.vayke_enum_windows_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        u.EnumWindows.argtypes = [u.vayke_enum_windows_proc, wintypes.LPARAM]
+        u.EnumWindows.restype = wintypes.BOOL
+        u.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        u.GetWindowThreadProcessId.restype = wintypes.DWORD
+        u.IsWindowVisible.argtypes = [wintypes.HWND]
+        u.IsWindowVisible.restype = wintypes.BOOL
+        u.GetWindowDisplayAffinity.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        u.GetWindowDisplayAffinity.restype = wintypes.BOOL
+        u.SetWindowDisplayAffinity.argtypes = [wintypes.HWND, wintypes.DWORD]
+        u.SetWindowDisplayAffinity.restype = wintypes.BOOL
+        k.GetCurrentProcessId.restype = wintypes.DWORD
+        u.vayke_pid = int(k.GetCurrentProcessId())
+        _affinity = u
+    return _affinity
+
+
+def own_windows_shown() -> bool:
+    """Do Vayke's windows show in screenshots (the user's, not Vayke's own)?"""
+    return _own_shown
+
+
+def _process_windows(u, visible_only: bool) -> list[int]:
+    """This process's top-level windows (menus, tooltips and dialogs included)."""
+    found: list[int] = []
+    pid = wintypes.DWORD(0)
+
+    def each(hwnd, _lparam):
+        try:
+            u.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value == u.vayke_pid and (not visible_only or u.IsWindowVisible(hwnd)):
+                found.append(int(hwnd))
+        except Exception:  # noqa: BLE001 - never let an exception cross the C callback
+            pass
+        return True
+
+    u.EnumWindows(u.vayke_enum_windows_proc(each), 0)
+    return found
+
+
+def _get_affinity(u, hwnd: int) -> int | None:
+    value = wintypes.DWORD(0)
+    if not u.GetWindowDisplayAffinity(hwnd, ctypes.byref(value)):
+        return None
+    return int(value.value)
+
+
+def _exclude(u, hwnd: int) -> int | None:
+    """Exclude one window from capture: the affinity it now has, or None."""
+    if u.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE):
+        return WDA_EXCLUDEFROMCAPTURE
+    if u.SetWindowDisplayAffinity(hwnd, WDA_MONITOR):  # before Windows 10 2004: a black box
+        return WDA_MONITOR
+    return None
+
+
+def apply_own_affinity(hwnd: int, api=None) -> int | None:
+    """Give one of Vayke's windows the affinity the setting asks for; the affinity it now has
+    (``WDA_NONE``, ``WDA_EXCLUDEFROMCAPTURE`` or ``WDA_MONITOR``), or None when it cannot be read.
+    ``api``: a stand-in for user32 (tests)."""
+    if sys.platform != "win32" or not hwnd:
+        return None
+    u = api if api is not None else _affinity_api()
+    with _own_lock:
+        current = _get_affinity(u, hwnd)
+        if hwnd in _own_changed:
+            # Excluded for a grab in progress: it gets the setting's value when the grab ends, and
+            # that is the answer (a glass window must not take a moment's exclusion for "hidden").
+            _own_changed[hwnd] = WDA_NONE if _own_shown else WDA_EXCLUDEFROMCAPTURE
+            return _own_changed[hwnd]
+        if _own_shown:
+            if current == WDA_NONE:
+                return WDA_NONE
+            return WDA_NONE if u.SetWindowDisplayAffinity(hwnd, WDA_NONE) else current
+        if current in (WDA_EXCLUDEFROMCAPTURE, WDA_MONITOR):
+            return current
+        result = _exclude(u, hwnd)
+        if result is None:
+            log.warning("could not hide window %#x from capture (error %s)", hwnd, ctypes.get_last_error())
+        return result
+
+
+def set_own_windows_shown(shown: bool) -> None:
+    """Apply "Let screenshots show Vayke" to every window this process has, open or not."""
+    global _own_shown
+    _own_shown = bool(shown)
+    if sys.platform != "win32":
+        return
+    try:
+        for hwnd in _process_windows(_affinity_api(), visible_only=False):
+            apply_own_affinity(hwnd)
+    except Exception:  # noqa: BLE001
+        log.debug("could not apply the screenshot setting to every window", exc_info=True)
+
+
+class _OwnWindowsHidden:
+    """``with own_windows_hidden():`` Vayke's showing windows are left out of a grab made inside it.
+
+    Nests and overlaps across threads: the first grab to start hides them, the
+    last to end puts them back. Windows that were already excluded (the
+    setting is off) are left alone. A window that opens during the grab is not
+    in the list; it is one frame and it is Vayke's to show.
+    """
+
+    def __enter__(self) -> "_OwnWindowsHidden":
+        global _own_depth
+        if sys.platform != "win32":
+            return self
+        try:
+            u = _affinity_api()
+            with _own_lock:
+                _own_depth += 1
+                if _own_depth == 1:
+                    for hwnd in _process_windows(u, visible_only=True):
+                        if _get_affinity(u, hwnd) == WDA_NONE and _exclude(u, hwnd) is not None:
+                            _own_changed[hwnd] = WDA_NONE
+        except Exception:  # noqa: BLE001 - a grab must still happen; the worst is Vayke in its own picture
+            log.debug("could not hide Vayke's windows for a grab", exc_info=True)
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        global _own_depth
+        if sys.platform != "win32":
+            return
+        try:
+            u = _affinity_api()
+            with _own_lock:
+                _own_depth = max(0, _own_depth - 1)
+                if _own_depth == 0:
+                    for hwnd, value in _own_changed.items():
+                        u.SetWindowDisplayAffinity(hwnd, value)
+                    _own_changed.clear()
+        except Exception:  # noqa: BLE001
+            log.debug("could not show Vayke's windows again after a grab", exc_info=True)
+
+
+def own_windows_hidden() -> _OwnWindowsHidden:
+    return _OwnWindowsHidden()
 
 
 # --------------------------------------------------------------------------- pure helpers
@@ -374,7 +550,9 @@ class ScreenCapture:
         last: Exception | None = None
         for attempt in (0, 1):
             try:
-                shot = self._session().grab(region)
+                session = self._session()
+                with own_windows_hidden():  # Vayke never sees itself; the user's screenshots still do
+                    shot = session.grab(region)
                 raw = shot.raw
             except CaptureError:
                 raise

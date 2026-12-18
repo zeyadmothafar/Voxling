@@ -808,13 +808,18 @@ class Overlay(QObject):
         if not self._native() or self._headless or not self._windows:
             self.capture.set_enabled(False)
             return
-        # Every window, not up to the first that fails: all() would stop there and
-        # leave the windows after it in screenshots.
-        hidden = [glass.hidden_from_capture(w) for w in self._windows.values()]
-        self._windows_hidden = all(hidden)
-        if want and not self._windows_hidden:
-            log.info("the overlay cannot be hidden from capture: its glass is frosted")
-        self.capture.set_enabled(want and self._windows_hidden)
+        # Every window, not up to the first that fails: the setting ("Let screenshots
+        # show Vayke") must reach each of them.
+        modes = [glass.capture_mode(w) for w in self._windows.values()]
+        for spot in (getattr(self, "_hit", None), getattr(self, "_mute", None), getattr(self, "_pill", None)):
+            if spot is not None:
+                glass.capture_mode(spot)
+        self._windows_hidden = all(m == "live" for m in modes)
+        possible = all(m != "frosted" for m in modes)
+        # Live under the orb when every window is hidden from capture; otherwise only the screen
+        # around each element is captured, so the user's screenshots keep the orb.
+        self.capture.set_ambient(not self._windows_hidden)
+        self.capture.set_enabled(want and possible)
 
     # ------------------------------------------------------------------ bridge slots
 
@@ -1007,7 +1012,7 @@ class Overlay(QObject):
                 if self._native():
                     win32.ensure_ex_style(hwnd, win32.PILL_EX_STYLE)
                 self._register(self._pill, hwnd)
-                self._pill_hidden = self._native() and glass.hidden_from_capture(self._pill)
+                self._pill_hidden = self._native() and glass.capture_mode(self._pill) != "frosted"
         self._pill.animate = self._animate
         self._pill_request = dict(request)
         self._pill.present(self._pill_request, self._clock())

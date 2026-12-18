@@ -135,6 +135,9 @@ class Settings:
     settings_version: int = 0  # set on save; see SETTINGS_VERSION
     ui_language: str = "system"  # the language of Vayke's own screens: system | en | ar | es | fr | nl
     glass: bool = True  # see-through glass surfaces (off = frosted, for slow PCs)
+    # Vayke's windows and the orb show in the user's screenshots and screen sharing (Vayke's own
+    # pictures never show them). Off: hidden from all capture, as before 0.4.1.
+    screenshots_show_vayke: bool = True
     motion: str = "system"  # system | on | off: animation, following Windows by default
     tips: bool = True  # a short tip the first time something new happens (each once)
     companion_enabled: bool = True
