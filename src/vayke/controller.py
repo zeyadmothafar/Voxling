@@ -18,6 +18,7 @@ from .brain import history as run_history
 from .brain.evidence import UNCONFIRMED_LABEL
 from .brain.loop import Brain, BrainDeps, Outcome
 from .brain.stall import LoopWatchdog, log_stacks, within
+from .core import spending
 from .core.config import Settings, save_settings
 from .core.text import N_, fmt, join, marked
 from .core.types import ProviderError, SecretStore
@@ -639,6 +640,37 @@ class Controller(QObject):
                 return False
         return False
 
+    def _paid(self, provider_spec: str | None = None) -> bool:
+        """Whether a task with this model costs money (not the demo, not a model on this PC or network)."""
+        from .brain.providers.catalog import self_hosted
+
+        return not self_hosted((provider_spec or self.settings.provider or "").strip(), self.settings)
+
+    def _spending_blocked(self) -> bool:
+        """The day or month spending limit is used up: say so and return True (nothing paid starts)."""
+        try:
+            status = spending.blocked(self.settings)
+        except Exception:
+            log.warning("checking the spending limits failed", exc_info=True)
+            return False
+        if status is None:
+            return False
+        message, hint = spending.blocked_words(status)
+        self.bridge.notice.emit("warn", message, hint)
+        return True
+
+    def _on_task_spending(self, watch: "spending.Watch") -> None:
+        """A typed task reached 80% of a limit (say so) or the limit (stop it). On the brain's loop."""
+        while (status := watch.take()) is not None:
+            if status.level == "over":
+                message, hint = spending.words(status, ending=True)
+                self.bridge.notice.emit("info", message, hint)
+                if self.brain is not None:
+                    self.brain.stop()
+                return
+            message, hint = spending.words(status, ending=False)
+            self.bridge.notice.emit("info", message, hint)
+
     def busy(self) -> bool:
         return self._task is not None and not self._task.done()
 
@@ -732,6 +764,8 @@ class Controller(QObject):
                 )
                 self.bridge.showOnboardingRequested.emit()
                 return
+            if self._paid() and self._spending_blocked():
+                return
         await self._start_task(request, s.mode, lines, gen=gen)
 
     async def _start_task(self, request: str, mode: str, lines: list[str] | None, provider_spec: str | None = None,
@@ -768,11 +802,24 @@ class Controller(QObject):
         remembering = self._memory_on(owner[0])
         gen = self._memory_gen
         outcome = Outcome("failed", "")
+        watch = None
+        if lines is None and self._paid(provider_spec):
+            loop = asyncio.get_running_loop()
+            box: list = []
+
+            def heard() -> None:  # any thread: act on the brain's loop
+                if box:
+                    loop.call_soon_threadsafe(self._on_task_spending, box[0])
+
+            watch = spending.Watch(self.settings, conversation=False, notify=heard)
+            box.append(watch)
         try:
             outcome = await self.brain.run(
                 request, mode, lines=lines, earlier=list(self._memory), provider_spec=provider_spec
             )
         finally:
+            if watch is not None:
+                watch.close()
             self.bridge.busyChanged.emit(False)
         if outcome.state == "waiting":
             self._pending_question = (request, outcome.question)
@@ -1024,6 +1071,9 @@ class Controller(QObject):
                 N_("Finish setup to continue."),
             )
             self.bridge.showOnboardingRequested.emit()
+            return
+        if s.vendor() not in OFFLINE_VENDORS and self._spending_blocked():
+            self.bridge.liveState.emit("off", "")
             return
         if self.busy():
             self._emergency_stop(False)

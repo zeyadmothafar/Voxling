@@ -229,6 +229,7 @@ class Overlay(QObject):
         self._windows_hidden = True  # every overlay window is hidden from capture
         self._pill: ConfirmPill | None = None
         self._hit = None  # the orb's click spot (OrbHitSpot), real windows only
+        self.cost = ""  # the conversation's cost so far, the orb's quiet detail ("" when none)
         self._hit_rect: tuple[int, int, int, int] | None = None
         self._mute = None  # the mute button's click spot (MuteSpot): made when it first shows, real windows only
         self._mute_rect: tuple[int, int, int, int] | None = None
@@ -419,6 +420,7 @@ class Overlay(QObject):
         return (
             (b.companionState, self._on_state),
             (b.liveState, self._on_live),
+            (b.liveUsage, self._on_usage),
             (b.liveMuted, self._on_muted),
             (b.liveCamera, self._on_camera),
             (b.voiceLevel, self._on_voice),
@@ -827,7 +829,19 @@ class Overlay(QObject):
         self._update_home()
         self._wake()
 
+    def _on_usage(self, usage: dict) -> None:
+        """The conversation's cost so far, as the orb's quiet detail (its tooltip and screen-reader words)."""
+        from .shell_live import cost_words
+
+        self.cost = cost_words(usage) if self.orb.live not in ("off", "error") else ""
+        if self._hit is not None:
+            self._hit.set_cost(self.cost)
+
     def _on_live(self, state: str, label: str) -> None:
+        if str(state) in ("off", "error"):
+            self.cost = ""
+            if self._hit is not None:
+                self._hit.set_cost("")
         self._refresh_environment()
         if not self.orb.set_live(str(state), str(label or ""), self._clock()):
             return

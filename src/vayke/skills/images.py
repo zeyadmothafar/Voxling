@@ -248,6 +248,7 @@ async def _request(prompt: str, ratio: str, provider: str, key: str) -> str:
         raise Refused(N_("Vayke lost its connection to the image service. Check before requesting another image.")) from None
     if not 200 <= status < 300:
         raise _error(status, bytes(content), provider)
+    _book(provider, model)
     try:
         payload = json.loads(content)
     except ValueError:
@@ -255,6 +256,14 @@ async def _request(prompt: str, ratio: str, provider: str, key: str) -> str:
     if not isinstance(payload, dict):
         raise Refused(_NO_IMAGE)
     return _output(payload, provider)
+
+
+def _book(provider: str, model: str) -> None:
+    """One generated picture goes into the spending ledger (an estimate per image)."""
+    from ..brain.prices import image_cost
+    from ..core import spending
+
+    spending.record("image", f"{provider}:{model}", image_cost(model))
 
 
 def _save(encoded: str, plan: _Generation, ctx: SkillContext, path: Path | None = None) -> tuple[int, int]:
