@@ -165,6 +165,10 @@ def test_packaging_files_agree():
     from vayke import app
 
     assert f"AppMutex={app._MUTEX_NAME}" in iss
+    # App connections ship in the installed app: the MCP SDK is installed and bundled.
+    assert '"[connections]"' in build and 'collect_submodules("mcp.client")' in spec
+    # OpenCV's FFmpeg plugin (video files, 41 MB) is left out; the camera uses DirectShow.
+    assert "opencv_videoio_ffmpeg" in spec
     # Per user, no administrator, into %LOCALAPPDATA%\Programs\Vayke.
     assert "PrivilegesRequired=lowest" in iss and r"{localappdata}\Programs\Vayke" in iss
     # Start with Windows: the same value name and command line the app writes, so the switch agrees.
@@ -367,6 +371,119 @@ def test_doctor_missing_parts_says_how_to_reinstall(capsys, monkeypatch):
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     doctor._parts(doctor._Report())
     assert "Vayke-Setup" in capsys.readouterr().out
+
+
+def test_doctor_shows_voice_input_off_as_off_not_failed(capsys):
+    from vayke import doctor
+    from vayke.core.config import Settings
+
+    for value in ("off", " Off ", "none", "disabled"):
+        r = doctor._Report()
+        doctor._speech_to_text(r, Settings(stt=value), secrets=None)
+        out = capsys.readouterr().out
+        assert "[ off] Speech-to-text" in out and "Settings > Voice" in out
+        assert r.failed == 0 and r.warned == 0, "a switch the user turned off is not a problem"
+    r = doctor._Report()
+    from vayke.win.credentials import MemorySecretStore
+
+    doctor._speech_to_text(r, Settings(stt="gemini"), secrets=MemorySecretStore())  # no Google key saved
+    out = capsys.readouterr().out
+    assert r.failed == 1 and "[FAIL] Speech-to-text" in out, "a voice setting that cannot work still fails"
+
+
+def test_doctor_reports_app_connections(capsys, monkeypatch):
+    from vayke import connections, doctor
+
+    monkeypatch.setattr(connections, "sdk_available", lambda: False)
+    r = doctor._Report()
+    doctor._connections(r)
+    out = capsys.readouterr().out
+    assert r.failed == 0 and "[ off] App connections" in out and "[connections]" in out
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    r = doctor._Report()
+    doctor._connections(r)
+    out = capsys.readouterr().out
+    assert r.failed == 1 and "Vayke-Setup" in out, "the installed app ships connections: missing is a fault"
+
+
+def test_doctor_camera_line_opens_no_camera(capsys, monkeypatch):
+    from vayke import doctor
+    from vayke.win import camera
+
+    monkeypatch.setattr(camera, "list_cameras", lambda: [(0, "Front"), (1, "Back")])
+    monkeypatch.setattr(camera.CameraSource, "open", lambda self: pytest.fail("the doctor never opens a camera"))
+    r = doctor._Report()
+    doctor._camera(r)
+    out = capsys.readouterr().out
+    assert r.failed == 0 and "[ ok ] Camera: 2 camera(s) found, none opened" in out
+
+    def missing():
+        raise camera.CameraError(camera.NO_OPENCV)
+
+    monkeypatch.setattr(camera, "_load_cv2", missing)
+    r = doctor._Report()
+    doctor._camera(r)
+    assert r.failed == 1 and "[FAIL] Camera" in capsys.readouterr().out
+
+
+# --------------------------------------------------------------------------- one Vayke at a time
+
+
+def test_single_instance_names_follow_vayke_home(monkeypatch, tmp_path):
+    from vayke.win import instance
+
+    monkeypatch.delenv("VAYKE_HOME", raising=False)
+    assert instance.mutex_name() == instance.MUTEX_NAME == r"Local\VaykeSingleInstance"
+    assert instance.event_name() == r"Local\VaykeShowPanel"
+    monkeypatch.setenv("VAYKE_HOME", str(tmp_path / "a"))
+    a = (instance.mutex_name(), instance.event_name())
+    monkeypatch.setenv("VAYKE_HOME", str(tmp_path / "b"))
+    b = (instance.mutex_name(), instance.event_name())
+    assert a != b and all(name.startswith("Local\\Vayke") for name in a + b)
+    assert instance.MUTEX_NAME not in (a[0], b[0]), "a test profile never meets the Vayke the user runs"
+
+
+@windows_only
+def test_second_start_reaches_the_running_vayke(monkeypatch, tmp_path):
+    import threading
+
+    from vayke.win import instance
+
+    monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
+    assert instance.summon_running() is False, "nothing to reach before a Vayke runs"
+    first = instance.SingleInstance()
+    assert first.acquire() is True
+    summoned = threading.Event()
+    calls = []
+    try:
+        # a second start before the first is listening is kept, not lost
+        assert instance.summon_running() is True
+        second = instance.SingleInstance()
+        assert second.acquire() is False, "the second start sees the first"
+        second.close()
+        first.listen(lambda: (calls.append(1), summoned.set()))
+        assert summoned.wait(5)
+        summoned.clear()
+        assert instance.summon_running() is True
+        assert summoned.wait(5) and len(calls) == 2
+    finally:
+        first.close()
+    assert first._thread is None
+
+
+def test_app_shows_the_running_vayke_on_a_second_start(monkeypatch, capsys):
+    from vayke import app
+
+    monkeypatch.setattr(app, "_setup_logging", lambda verbose: None)
+    monkeypatch.setattr(app, "_already_running", lambda: True)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr("vayke.core.frozen.prepare_comtypes", lambda: None)
+    monkeypatch.setattr("vayke.win.instance.summon_running", lambda: True)
+    assert app.main([]) == 0
+    assert "its panel is open now" in capsys.readouterr().out
+    monkeypatch.setattr("vayke.win.instance.summon_running", lambda: False)
+    assert app.main([]) == 0
+    assert "system tray" in capsys.readouterr().out
 
 
 # --------------------------------------------------------------------------- removing the user's data
