@@ -34,7 +34,7 @@ import traceback
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
-from ..core.text import N_, fmt
+from ..core.text import N_, fmt, join
 from .base import GROUPS, REGISTRY, Risk, Skill, SkillContext, SkillResult, load_all
 
 log = logging.getLogger("vayke.skills.runner")
@@ -61,6 +61,11 @@ NO_WAY_TO_ASK = N_("This step needs your yes, and Vayke had no way to ask.")  # 
 INTERNAL_ERROR = N_("That did not work because of a problem inside Vayke.")  # tr: why a step did not work
 TIMEOUT_ERROR = N_("That took too long, so Vayke stopped waiting for it.")  # tr: why a step did not work
 BAD_ARGS_ERROR = N_("Vayke could not do that as it was asked.")  # tr: why a step did not work
+NOT_CHANGED_ERROR = N_("Vayke checked afterwards, and the change was not there.")  # tr: why a step did not work: the skill said it worked, but reading the result back showed nothing changed
+# For the model, with a change that was not read back (``vayke.brain.evidence``).
+UNCONFIRMED_HINT = ("Vayke did not read this change back. Before telling the user it is done, confirm it on the "
+                    "screen (the check tool, where there is one); if you cannot, say what you did and that you "
+                    "could not confirm it.")
 
 
 # --------------------------------------------------------------------------- argument checking
@@ -624,6 +629,14 @@ class SkillRunner:
 
         what = self.describe(name, args)
         risk = self._risk(skill, args, ctx)
+        # The user's own limits (one shared window, Settings > Apps) come before the skill's risk.
+        limit = self._limits(name, args, mode)
+        if limit.decision == "deny":
+            reason = limit.reason or N_("Vayke does not do that.")
+            return self._refuse(name, "deny", DENIED, f"Refused, not done: {reason}", reason)
+        if limit.decision == "confirm" and risk.level != "deny":
+            reasons = (limit.reason, risk.reason) if risk.level == "confirm" and risk.reason else (limit.reason,)
+            risk = Risk("confirm", join(*reasons), risk.kind if risk.level == "confirm" else "app")
         if mode == "dry-run":
             note = ""
             if risk.level == "deny":
@@ -767,6 +780,19 @@ class SkillRunner:
             return Risk("confirm", N_("Vayke could not tell how risky this is, so it asks first."))
         return risk
 
+    def _limits(self, name: str, args: dict, mode: str) -> Any:
+        """The safety gate's verdict on the user's limits for this skill (allow when there is no gate)."""
+        from ..core.types import Verdict
+
+        check = getattr(self.gate, "check_skill", None)
+        if check is None:
+            return Verdict("allow")
+        try:
+            return check(name, args, mode=mode)
+        except Exception as exc:  # a broken check refuses rather than acting outside the user's limits
+            log.warning("skill %s: the app permission check failed: %s", name, type(exc).__name__)
+            return Verdict("deny", N_("Vayke could not check your app permissions, so it did not do this."))
+
     def _must_ask(self, risk: Risk) -> bool:
         if self._confirmations():
             return True
@@ -813,7 +839,30 @@ class SkillRunner:
         if not isinstance(res, SkillResult):
             log.warning("skill %s returned %s instead of a SkillResult", name, type(res).__name__)
             return self._refuse(name, level, FAILED, "It failed because of a problem inside Vayke.", INTERNAL_ERROR)
+        res = _held_to_contract(skill, name, res)
         return self._result(name, level, DONE if res.ok else FAILED, res)
+
+
+def _held_to_contract(skill: Skill, name: str, res: SkillResult) -> SkillResult:
+    """The completion contract (``vayke.brain.evidence``) applied to one result.
+
+    A skill that says it worked while its own read-back did not see the change did not work: it is a
+    failure, never a success the model may announce. A change no read-back confirmed says so, so the model
+    checks before it says done (or says it could not confirm it)."""
+    from ..brain.evidence import skill_changes
+
+    if not res.ok or not skill_changes(name) or getattr(skill, "read_only", False) is True:
+        return res
+    if res.verified is False:
+        log.info("skill %s said it worked, but its read-back did not see the change", name)
+        seen = f" Read back: {res.seen}." if res.seen else ""
+        return SkillResult(False, f"Not done: Vayke read it back and the change is not there.{seen} {res.summary}",
+                           res.data, error=NOT_CHANGED_ERROR, verified=False, seen=res.seen)
+    if res.verified is None:
+        data = dict(res.data)
+        data["unconfirmed"] = UNCONFIRMED_HINT
+        return SkillResult(res.ok, res.summary, data, res.error, verified=None, seen=res.seen)
+    return res
 
 
 def _connected_skills() -> dict[str, Skill]:
@@ -837,7 +886,7 @@ def short_result(out: dict, limit: int | None = None) -> str:
     """
     if limit is None and out.get("skill") not in ("office.ppt_read", "office.word_read"):
         limit = 1500
-    keep = {k: v for k, v in out.items() if k in ("ok", "summary", "data", "error")}
+    keep = {k: v for k, v in out.items() if k in ("ok", "summary", "data", "error", "verified", "seen")}
     try:
         text = json.dumps(keep, ensure_ascii=False, separators=(",", ":"), default=str)
     except (TypeError, ValueError):

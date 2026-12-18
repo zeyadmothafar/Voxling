@@ -83,6 +83,14 @@ class WindowsClipboard:
         finally:
             self._u.CloseClipboard()
 
+    def has_image(self) -> bool:
+        """Is there a picture (CF_DIB) on the clipboard? A read-back after ``set_image``."""
+        self._open()
+        try:
+            return bool(self._u.IsClipboardFormatAvailable(_CF_DIB))
+        finally:
+            self._u.CloseClipboard()
+
     def _put(self, fmt_id: int, data: bytes) -> None:
         handle = self._k.GlobalAlloc(_GMEM_MOVEABLE, len(data))
         if not handle:
@@ -181,7 +189,7 @@ def _skill(name: str, summary: str, params: dict[str, Any], fn, *, risk=None, de
         except Exception:
             log.exception("skill %s failed", name)
             result = _fail(N_("Something went wrong with the clipboard or the screenshot."))
-        log.info("%s: ok=%s", name, result.ok)
+        log.info("%s: ok=%s verified=%s", name, result.ok, result.verified)
         return result
 
     register(FunctionSkill(name, summary, params, do, describe, risk))
@@ -219,9 +227,18 @@ def _set(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         raise Refused(N_("There is no text to put on the clipboard."))
     if len(text) > SET_MAX_CHARS:
         raise Refused(fmt("The text is too long (more than {n} characters).", n=SET_MAX_CHARS))
-    CLIPBOARD().set_text(text)
-    return SkillResult(True, f"Put {len(text)} characters on the clipboard; the user can paste them with Ctrl+V.",
-                       {"chars": len(text)})
+    board = CLIPBOARD()
+    board.set_text(text)
+    result = SkillResult(True, f"Put {len(text)} characters on the clipboard; the user can paste them with Ctrl+V.",
+                         {"chars": len(text)})
+    try:  # the completion contract: read the text back (compared here, never logged or returned)
+        now = board.get_text() or ""
+        result.verified = now == text
+        result.seen = (f"the clipboard holds those {len(now)} characters" if result.verified else
+                       f"the clipboard holds {len(now)} characters of other text")
+    except Exception as exc:  # another app may hold the clipboard: unverified, never a failure
+        log.info("clipboard read-back failed (%s)", type(exc).__name__)
+    return result
 
 
 _skill(
@@ -331,11 +348,40 @@ def _screenshot(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         image.save(path, "PNG")
         data["path"] = str(path)
         done.append(f'saved it as "{path}"')
+    board = None
     if copy:
-        CLIPBOARD().set_image(image)
+        board = CLIPBOARD()
+        board.set_image(image)
         data["copied"] = True
         done.append("put it on the clipboard")
-    return SkillResult(True, f"Took a screenshot of {what} ({width}x{height}) and {' and '.join(done)}.", data)
+    result = SkillResult(True, f"Took a screenshot of {what} ({width}x{height}) and {' and '.join(done)}.", data)
+    try:
+        result.verified, result.seen = _shot_check(path, (width, height), board)
+    except Exception as exc:  # a read-back never fails the skill
+        log.info("screenshot read-back failed (%s)", type(exc).__name__)
+    return result
+
+
+def _shot_check(path: Path | None, size: tuple[int, int], board: Any) -> tuple[bool | None, str]:
+    """The completion contract: the PNG is there and is a picture of that size; the clipboard holds a picture."""
+    from PIL import Image
+
+    seen: list[str] = []
+    if path is not None:
+        if not path.is_file():
+            return False, f'there is no file "{path}"'
+        with Image.open(path) as saved:
+            if saved.size != tuple(size):
+                return False, f'"{path.name}" is {saved.size[0]}x{saved.size[1]}, not {size[0]}x{size[1]}'
+        seen.append(f'"{path.name}" is a {size[0]}x{size[1]} picture in "{path.parent}"')
+    if board is not None:
+        has_image = getattr(board, "has_image", None)
+        if not callable(has_image):
+            return None, ""  # this clipboard cannot be asked whether it holds a picture
+        if not has_image():
+            return False, "the clipboard holds no picture"
+        seen.append("the clipboard holds a picture")
+    return True, "; ".join(seen)
 
 
 _skill(

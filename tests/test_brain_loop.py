@@ -195,7 +195,7 @@ def make(turns, *, mode_settings=None, approve=True, verify=None, on_turn=None, 
     s = Settings()
     s.history_enabled = False
     s.settle_timeout_ms = 300
-    s.verify_done = verify is not None
+    s.verify_done = True  # the completion contract: a change nobody confirmed is never a plain done
     for k, v in (mode_settings or {}).items():
         setattr(s, k, v)
     cap, shell, els, inp, ev = FakeCapture(), FakeShell(), FakeElements(), FakeInput(), Events(approve)
@@ -574,6 +574,7 @@ def make_speed(scripts, *, speed="balanced", refuse=None, effort="low"):
     brain, cap, shell, els, inp, ev, _planner, _checker = make([['done "unused"']])
     brain.d.settings.planner_speed = speed
     brain.d.settings.effort = effort
+    brain.d.settings.verify_done = False  # these are about which model plans; the done check is tested apart
     provs = SpecProviders(scripts, refuse)
     brain.d.fast_spec = lambda spec: "gemini:quick"
     seen_efforts: list[tuple[str, str]] = []  # (spec, effort) of every planner call, in order

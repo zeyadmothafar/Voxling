@@ -154,6 +154,8 @@ class WorkflowControl:
                       N_("Finish setup to continue."))
             c.bridge.showOnboardingRequested.emit()
             return
+        if self._paid(wf) and c._spending_blocked():
+            return  # the day or month limit is used up: nothing paid starts (the notice says so)
         missing = WF.missing_values(wf, values)
         if missing:
             var = missing[0]
@@ -167,6 +169,23 @@ class WorkflowControl:
         await c._start_task(wf.name, mode, None, gen=gen,
                             job=lambda m: self._run(wf, m, values or {}, start_at))
 
+    def _paid(self, wf: WF.Workflow) -> bool:
+        """A workflow whose requests go to a paid model (skill calls alone cost nothing)."""
+        return any(s.kind == "request" for s in wf.steps) and self.c._paid()
+
+    def _on_spending(self, watch: Any, hit: list) -> None:
+        """80% of a limit: say so. The limit: say so, stop the step in flight, and end the workflow."""
+        from .core import spending
+
+        while (status := watch.take()) is not None:
+            message, hint = spending.words(status, ending=status.level == "over")
+            self._say("info", message, hint)
+            if status.level == "over":
+                hit.append(status)
+                if self.c.brain is not None:
+                    self.c.brain.stop()
+                return
+
     async def _ask_continue(self, n: int, step: str, why: str) -> bool:
         return await self.c._confirm({
             "kind": "workflow",
@@ -178,12 +197,33 @@ class WorkflowControl:
         c = self.c
         c.bridge.busyChanged.emit(True)
         out = None
+        hit: list = []  # the spending limit reached while it ran
+        watch = None
+        if self._paid(wf):
+            from .core import spending
+
+            loop = asyncio.get_running_loop()
+            box: list = []
+
+            def heard() -> None:  # any thread: act on the brain's loop
+                if box:
+                    loop.call_soon_threadsafe(self._on_spending, box[0], hit)
+
+            watch = spending.Watch(c.settings, conversation=False, notify=heard)
+            box.append(watch)
+
+        def stop_why() -> Any:
+            return N_("your spending limit was reached") if hit else False  # tr: why a workflow stopped
+
         try:
             run = WF.WorkflowRun(wf, brain=c.brain, events=c.events, settings=c.settings, mode=mode,
-                                 values=values, start_at=start_at, ask_continue=self._ask_continue)
+                                 values=values, start_at=start_at, ask_continue=self._ask_continue,
+                                 should_stop=stop_why)
             out = await run.run()
             log.info("workflow ended: %s (%d steps)", out.state, len(wf.steps))
         finally:
+            if watch is not None:
+                watch.close()
             c.bridge.busyChanged.emit(False)
             c.bridge.historyChanged.emit()
         if out is not None and out.state != WF.END_DONE and out.summary:

@@ -89,11 +89,20 @@ class OrbHitSpot(_ClickSpot):
     def __init__(self) -> None:
         super().__init__(HIT_DIAMETER)
         self.setAccessibleName("Vayke")  # the brand on its own: not translated
+        self.cost = ""  # during a conversation: what it has cost so far ("≈ $0.04 so far"), shown on hover
         self.retranslate()
 
     def retranslate(self) -> None:
         """Re-read the words screen readers hear (the Overlay calls this when the language changes)."""
-        self.setAccessibleDescription(tr("Click to start or end a conversation. Right-click to type instead."))  # tr: Read by screen readers for Vayke's resting orb on the desktop.
+        how = tr("Click to start or end a conversation. Right-click to type instead.")  # tr: Read by screen readers for Vayke's resting orb on the desktop.
+        self.setAccessibleDescription(f"{how} {self.cost}".strip())
+        self.setToolTip(self.cost)
+
+    def set_cost(self, text: str) -> None:
+        """The orb's quiet detail during a conversation: its cost so far ("" hides it)."""
+        if text != self.cost:
+            self.cost = text
+            self.retranslate()
 
     def _released(self, button: Qt.MouseButton) -> None:
         if button == Qt.MouseButton.LeftButton:

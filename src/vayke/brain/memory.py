@@ -341,12 +341,14 @@ class LiveHistory:
         self.generation = history.history_generation
         self.started = time.time()
         self.mode = ""  # the last mode it was held in outside Practice; "" while all of it was Practice
-        self.outcome = "done"  # how its latest request ended: done | interrupted | failed | gave_up
+        self.outcome = "done"  # how its latest request ended (history.END_STATES)
+        self.checked = False  # it changed something, and a read-back or a check confirmed it
 
-    def mark(self, outcome: str) -> None:
-        """How the latest request ended (``history.END_STATES``)."""
+    def mark(self, outcome: str, *, checked: bool = False) -> None:
+        """How the latest request ended (``history.END_STATES``); ``checked`` as ``RunLog.close`` says."""
         if outcome in history.END_STATES:
             self.outcome = outcome
+            self.checked = bool(checked) and outcome == "done"
 
     def enabled(self) -> bool:
         return self.settings.memory_enabled and self.settings.history_enabled
@@ -375,5 +377,5 @@ class LiveHistory:
             log = history.RunLog(title[:200], self.mode or "dry-run", self.engine, started=self.started)
             for kind, line, stamp in self.lines:
                 log.event(kind, text=line, t=stamp)
-            log.close(self.outcome, summary[:350])
+            log.close(self.outcome, summary[:350], checked=self.checked)
             self.lines.clear()

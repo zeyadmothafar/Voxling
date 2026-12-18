@@ -1,0 +1,98 @@
+name: Bug report
+description: Something in Vayke does not work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting this. Please do not include API keys, passwords or private screenshots.
+        For a security problem, do not open an issue: see SECURITY.md instead.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What did you ask Vayke to do, what did it do, and what did you expect?
+      placeholder: I said "make a chart of column B" in Excel. Vayke said done, but no chart appeared.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The steps, one per line, so someone else can make it happen again.
+      placeholder: |
+        1. Open Excel with a sheet of numbers
+        2. Press Ctrl + Win and say "make a chart of column B"
+        3. ...
+    validations:
+      required: true
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      description: Which mode was Vayke in? (In the panel, under "How Vayke works".)
+      options:
+        - Practice
+        - Show me how
+        - In the background
+        - Use my mouse
+        - Not sure
+    validations:
+      required: true
+
+  - type: dropdown
+    id: how
+    attributes:
+      label: How did you ask?
+      options:
+        - Live conversation (talking)
+        - Hold to talk
+        - Typed request
+        - Quick command
+        - Not sure
+    validations:
+      required: true
+
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      description: Press Win + R, type winver and press Enter. For example "Windows 10 22H2" or "Windows 11 24H2".
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install
+    attributes:
+      label: How do you run Vayke?
+      options:
+        - The Windows download (installer)
+        - From source
+    validations:
+      required: true
+
+  - type: input
+    id: model
+    attributes:
+      label: Service and model
+      description: From Settings > Your key, for example "gemini:gemini-4-hydrogen". Never paste the key itself.
+
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of vayke --doctor
+      description: |
+        From source: `.venv\Scripts\vayke --doctor`
+        With the download: `& "$env:LOCALAPPDATA\Programs\Vayke\vayke-cli.exe" --doctor`
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Screenshots (with nothing private on them), the app you were working in, or the log lines around the problem.

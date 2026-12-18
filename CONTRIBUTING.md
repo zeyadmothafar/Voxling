@@ -5,30 +5,126 @@ is "safe first, then useful".
 
 ## Set up
 
-You need Windows 10 (version 2004 or later) or Windows 11, and Python 3.11+.
+You need Windows 10 (version 2004 or later) or Windows 11, 64-bit
+[Python 3.11](https://www.python.org/downloads/windows/) and
+[Git](https://git-scm.com/download/win). Run these in PowerShell, one at a
+time.
+
+1. Fork the repository on GitHub, then clone your fork:
+
+   ```powershell
+   git clone https://github.com/<your-account>/Vayke.git
+   ```
+
+   ```powershell
+   cd Vayke
+   ```
+
+2. Make a virtual environment:
+
+   ```powershell
+   py -3.11 -m venv .venv
+   ```
+
+3. Install Vayke with the test tools:
+
+   ```powershell
+   .venv\Scripts\python -m pip install -e ".[dev]"
+   ```
+
+4. Add app connections (the `mcp` SDK). The connection tests that need it
+   skip without it, and CI installs it:
+
+   ```powershell
+   .venv\Scripts\python -m pip install -e ".[connections]"
+   ```
+
+   Optional: speech-to-text on your own PC.
+
+   ```powershell
+   .venv\Scripts\python -m pip install -e ".[local-voice]"
+   ```
+
+5. Check your PC:
+
+   ```powershell
+   .venv\Scripts\vayke --doctor
+   ```
+
+Run the app from source with `.venv\Scripts\vayke`. Add `--verbose` to see
+the log in the console.
+
+## Run the tests
+
+Draw Qt windows off screen, so tests never show a window:
 
 ```powershell
-git clone <your fork>
-cd vayke
-python -m venv .venv
-.venv\Scripts\python.exe -m pip install -e ".[dev]"
-.venv\Scripts\python.exe -m pytest
-.venv\Scripts\python.exe -m vayke --doctor
+$env:QT_QPA_PLATFORM = "offscreen"
 ```
 
-Run the app from source with `.venv\Scripts\python.exe -m vayke`. Add
-`--verbose` to see the log in the console.
+Then run the whole suite:
+
+```powershell
+.venv\Scripts\python -m pytest
+```
+
+Or one file:
+
+```powershell
+.venv\Scripts\python -m pytest tests\test_instant.py
+```
+
+Some tests need parts of a real PC: real Office, a sound output device, an
+interactive desktop, or the real Recycle Bin (`VAYKE_REAL_RECYCLE`). Where a
+part is missing, the test skips and says why. Set `VAYKE_TESTS_NO_DESKTOP=1`
+to skip the tests that show real windows or read the screen.
+
+GitHub runs the same suite on Windows for every push to `main` and every pull
+request (`.github/workflows/tests.yml`), and again before any installer is
+built.
+
+## Translations
+
+Every sentence a user can read goes through `tr(...)` (or `N_(...)` for
+module constants). The English sentence is the key. See the top of
+`src/vayke/ui/i18n.py` for the details.
+
+When you add or change user-facing text:
+
+1. Rewrite the string list and add the new keys to every language:
+
+   ```powershell
+   .venv\Scripts\python -m vayke.ui.i18n --extract
+   ```
+
+2. Translate the new keys in `src/vayke/ui/locales/ar.json`, `es.json`,
+   `fr.json` and `nl.json`. If you cannot, say so in the pull request and
+   someone will help.
+
+3. Check that nothing is missing. CI runs this and fails on any gap:
+
+   ```powershell
+   .venv\Scripts\python -m vayke.ui.i18n --check --strict
+   ```
+
+A `# tr: <note>` comment on the line of the call gives translators context,
+such as "a button" or a length limit.
 
 ## How the code is organised
 
-Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) first. In short:
+Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) first. In short, under
+`src/vayke/`:
 
 - `core/` is pure logic with no Windows calls: the command grammar, the safety
-  gate, instant commands. It is the easiest place to start.
+  gate, quick commands, settings. It is the easiest place to start.
 - `win/` is the Windows layer: capture, UI Automation, input, hooks.
-- `brain/` is the task loop, the executor and the model adapters.
+- `brain/` is the task loop, live conversations, the screen worker and the
+  model adapters.
+- `skills/` are the background jobs: files, Office, system, media, web.
+- `connections/` are app connections through MCP
+  (see [docs/connections.md](docs/connections.md)).
 - `voice/` is the microphone, speech-to-text and spoken replies.
-- `ui/` is the tray, panel, windows and the on-screen companion.
+- `ui/` is the tray, panel, settings, the orb and the translations.
 
 ## Rules that keep this safe to run
 
@@ -41,21 +137,30 @@ Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) first. In short:
    hook, and that hook is the kill switch.
 4. **Never read, log or send a password field or an API key.**
 5. **No telemetry and no new network destinations** without a setting the user
-   turns on and a line in the README's "What leaves your computer".
+   turns on and a line in the README's "What leaves your PC".
 6. **No new dependency without a reason** in the pull request. This program
    injects input; every package it loads is part of its attack surface.
 
 ## Pull requests
 
 - One change per pull request, with tests.
-- Say how you tested it, and on which Windows version.
+- Say how you tested it, and on which Windows version. The pull request
+  template lists the checks.
 - If you used an AI assistant, say so, and make sure you ran the result on a
   real machine.
 - User-facing text is plain and short: say what happened and what to do next.
+- Add a line under "Unreleased" in [CHANGELOG.md](CHANGELOG.md) for anything a
+  user would notice.
+
+## Reporting bugs
+
+Open an issue with the bug report form. It asks for the output of
+`vayke --doctor`, your Windows version, the mode and the steps. Security
+problems go through [SECURITY.md](SECURITY.md), never a public issue.
 
 ## Good first areas
 
 - More apps and folders for `open "..."`.
-- Instant commands in other languages.
+- Quick commands in more languages (`src/vayke/core/instant_phrases.py`).
 - Safety-gate word lists for more Windows display languages.
 - UI Automation quirks of specific apps (with a note on what you observed).

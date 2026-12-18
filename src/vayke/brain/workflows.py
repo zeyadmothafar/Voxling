@@ -1091,7 +1091,9 @@ class WorkflowRun:
                  values: dict[str, str] | None = None, start_at: int = 1,
                  ask_continue: Callable[[int, str, str], Awaitable[bool]] | None = None,
                  connected: Callable[[str], bool] | None = None, history: bool = True, drafts: Any = None,
-                 task_id: str = "", should_stop: Callable[[], bool] | None = None) -> None:
+                 task_id: str = "", should_stop: Callable[[], Any] | None = None) -> None:
+        """``should_stop()``: checked before each step and when a step was stopped; truthy ends the run.
+        A string is the reason shown (such as the spending limit)."""
         self.wf = wf
         self.brain = brain
         self.events = events
@@ -1150,6 +1152,9 @@ class WorkflowRun:
             STEP_VIEW.reset(token)
         return _step_end(outcome)
 
+    def _stopped(self, n: int, total: int, why_stop: Any, practice: bool, why: str = "") -> WorkflowOutcome:
+        return _stopped_outcome(n, total, why_stop, practice, why)
+
     async def run(self) -> WorkflowOutcome:
         from .history import RunLog
 
@@ -1170,8 +1175,9 @@ class WorkflowRun:
                 if n < self.start_at:
                     continue
                 report = self.reports[i]
-                if self.should_stop():  # Esc twice between two steps
-                    out = WorkflowOutcome(END_INTERRUPTED, N_("Stopped."), n, "", practice=practice)
+                why_stop = self.should_stop()
+                if why_stop:  # Esc twice between two steps, or a spending limit
+                    out = self._stopped(n, total, why_stop, practice)
                     break
                 step = filled(raw, self.values)
                 if step.only_if.startswith("connected:") and not self.connected(step.only_if.split(":", 1)[1]):
@@ -1194,7 +1200,7 @@ class WorkflowRun:
                 if ok:
                     continue
                 if end == END_INTERRUPTED:
-                    out = WorkflowOutcome(END_INTERRUPTED, N_("Stopped."), n, why, practice=practice)
+                    out = self._stopped(n, total, self.should_stop() or True, practice, why)
                     break
                 more = n < total
                 if more and self.ask_continue is not None:
@@ -1237,6 +1243,14 @@ class WorkflowRun:
         except Exception:
             pass
         return out
+
+
+def _stopped_outcome(n: int, total: int, why_stop: Any, practice: bool, why: str = "") -> WorkflowOutcome:
+    if isinstance(why_stop, str) and why_stop:
+        summary = fmt("Stopped at step {n} of {total}: {why}",  # tr: a workflow was stopped before or during a step; {why} is the reason
+                      n=n, total=total, why=why_stop.strip().rstrip(".") + ".")
+        return WorkflowOutcome(END_INTERRUPTED, summary, n, why_stop, practice=practice)
+    return WorkflowOutcome(END_INTERRUPTED, N_("Stopped."), n, why, practice=practice)
 
 
 def stopped_at(n: int, total: int, text: str, why: str) -> str:

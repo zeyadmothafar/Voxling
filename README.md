@@ -6,374 +6,370 @@
 
 **Tell your PC what to do. Vayke sees the screen and does it.**
 
-Vayke is an open-source voice-and-screen agent for
-Windows 10 and 11. Press a key and just talk. Vayke listens, looks at your
-screen, answers out loud, and clicks, types and opens things for you, or simply
-shows you where to click.
+[![Tests](https://github.com/zeyadmothafar/Vayke/actions/workflows/tests.yml/badge.svg)](https://github.com/zeyadmothafar/Vayke/actions/workflows/tests.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4.svg)
+![Python 3.11](https://img.shields.io/badge/python-3.11-3776AB.svg)
 
-> **Status: early preview (0.1.0).** The core works end to end and is covered by
-> tests, but it has had very little real-world use. Start in **Practice** or
-> **Show me how** mode and read [What is and is not tested](#what-is-and-is-not-tested).
+Vayke is a free, open-source assistant for Windows 10 and 11. Press a key and
+talk. Vayke listens, looks at your screen, answers out loud, and clicks, types
+and opens things for you. Or it just shows you where to click.
 
-## What it does
+> **Early preview.** Vayke works end to end and has thousands of automated
+> tests, but few people have used it yet. Start in **Practice** or **Show me
+> how** mode. See [What's tested](#whats-tested-and-known-limits).
 
-- **Talk to it like a person.** Press `Ctrl` + `Win` (or click the orb) to
-  start a conversation and press it again to end. Vayke hears when you start
-  and stop speaking, answers aloud, and you can interrupt it mid-sentence.
-  It keeps working while you keep talking. See [Live conversation](#live-conversation).
-- **Or type.** Press `Ctrl` + `Alt` + `Space` and type what you want. If you
-  prefer hold-to-talk, switch to it in Settings > Conversation.
-- **Four ways to work**, switchable at any time:
+## What Vayke does
 
-  | Mode | What happens | Your pointer |
-  |---|---|---|
-  | **Practice** | Vayke shows what it would do and changes nothing. | untouched |
-  | **Show me how** | Vayke points, circles and explains; you do the clicking. | untouched |
-  | **In the background** | Vayke presses buttons and fills fields through Windows accessibility, inside the target app. You keep working. | never moves |
-  | **Use my mouse** | Vayke uses the real mouse and keyboard, like a person. Works in almost any app. | moves |
-
-- **A companion on screen** shows what Vayke is looking at, what it is about to
-  do, and what it says. It never takes focus and never blocks your clicks.
-- **Background skills.** Vayke can create and fill Excel workbooks, read and
-  write Word documents and PowerPoint slides, prepare classic Outlook drafts
-  for review without sending them, find, move, zip and
-  recycle files, change volume, brightness, Wi-Fi, Bluetooth and dark mode,
-  control media, arrange windows, open sites and searches, and run commands
-  without a window. Commands are shown to you first, and dangerous ones are
-  always refused. Turn skills off in Settings > Safety.
-- **Instant commands.** "Scroll down", "new tab", "press ctrl+s" run straight
-  away without calling a model.
-- **Your choice of model.** Gemini (default), GPT, Claude, OpenRouter, Groq, a
-  local model through Ollama or LM Studio, or any OpenAI-compatible server.
-- **Spoken replies** with the voices already installed in Windows.
-- **Speak or type in your own language.** The interface is in English, Arabic
-  (right to left), Spanish, French and Dutch, and follows your Windows language
-  unless you pick one in Settings > General.
-
-## Live conversation
-
-A live conversation is one continuous call with Google's Gemini Live model. It
-hears your microphone, sees your screen about once a second, speaks back, and
-acts through Vayke's own tools, which go through the same safety checks as
-everything else.
-
-- **One key.** A Gemini key covers the conversation, the screen checks and
-  typed requests. Nothing else to set up.
-- **Spoken progress.** Vayke acknowledges your goal, describes each step and
-  reports the outcome. Ask it to work quietly if you prefer. Say “Open the
-  presentation and draft a summary in Outlook” to see the slides first, or
-  ask for a summary in the background to leave the presentation closed.
-- **It stays in your language.** A conversation speaks the language set in
-  Settings > Voice, or otherwise Vayke's own display language, for the whole
-  conversation, even though tool results and screens are often in English.
-  Ask it to switch ("talk to me in English") and it keeps the new language.
-- **It speaks your Arabic.** In Arabic, Vayke answers in the dialect you
-  speak: Egyptian, Gulf, Levantine, Iraqi, Maghrebi, Sudanese or Modern
-  Standard Arabic. To always use one dialect, choose it under Settings >
-  Conversation > Arabic dialect.
-- **It knows things.** Ask about a topic, or for suggestions, recommendations
-  or step-by-step guidance, and it answers from what it knows. For things that
-  change (news, weather, prices, scores, opening hours) it searches Google; you
-  can turn that off in Settings > Conversation.
-- **It can look through your camera.** Say "look at this" or "what am I
-  holding?" and Vayke turns the webcam on; Gemini then sees the camera instead
-  of your screen until you say "stop the camera" (or the conversation ends, or
-  you press `Esc` twice). The camera light shows while it's on. Turn it off for
-  good in Settings > Privacy > Camera.
-- **Full-screen apps and games.** Vayke keeps listening and talking whatever
-  is in front, including full-screen apps. It sees about one frame a second, so
-  it can help with menus, settings and turn-based games, not fast action. Games
-  in exclusive full-screen and DRM-protected video (Netflix and similar) show up
-  black to screen capture; Vayke notices and says so instead of guessing. Some
-  games ignore simulated input or run as administrator, where Windows blocks it.
-- **It suggests the next step.** When a job is done and there's an obvious
-  follow-up (speaker notes for a new deck, attaching the file to a draft), it
-  offers it in one short question and waits for your yes.
-- **It works on its own, and asks before anything risky.** Sending, deleting,
-  paying and typing passwords need your yes. You can say "yes" out loud or
-  click. Vayke only accepts a spoken yes that its own code heard from you after
-  it asked, so the model cannot approve its own request.
-- **It ends by itself.** By default, a conversation ends after a minute of
-  silence or 20 minutes in total. You can adjust both limits in Settings >
-  Conversation. If a request gets no first reply, Vayke prompts Gemini once
-  and gives it time to answer before restarting the silence timer. Press
-  `Esc` twice to end the conversation immediately.
-- **Headphones are best.** With speakers, Vayke has to ignore its own voice, so
-  to interrupt it you need to speak up clearly. With headphones you can
-  interrupt more easily. You can set your output type in Settings > Conversation.
-  If room noise still interrupts replies, try **Background noise > Strong filter**
-  and speak close to your microphone.
-- **What it costs.** Google bills Gemini Live per minute of audio and per
-  screen frame, and every reply re-reads the conversation so far, so long,
-  busy conversations cost more per minute than short ones. As a guide, expect
-  roughly $0.10 to $0.30 for three minutes and $0.25 to $0.90 for five; a free
-  tier exists. The panel shows the running time and an estimate.
-- **What leaves your PC.** During a live conversation, Google receives your
-  microphone audio, images of the display you are using, screen control labels
-  and tool results. These can include file paths, slide text and speaker notes
-  when you ask Vayke to read a presentation. Vayke does not save the audio.
-
-### Turn a presentation into a draft
-
-Bring the folder to the front in File Explorer and say “Open the presentation
-in this folder and draft a summary in Outlook.” Vayke can search the active
-tab without searching subfolders. If several presentations match, give the
-filename. The draft skill fills the subject and body in classic Outlook before
-showing the window. You can add recipients yourself and review the draft
-before sending it.
-
-### Schedule or correct a Google Calendar event
-
-Try “Create a Google Calendar event called Team review tomorrow at 10 AM
-for 30 minutes.” Vayke opens a prefilled event in your default browser.
-The time uses your PC's time zone unless you specify another one. The default
-duration is one hour. Check the account if you use several Google accounts.
-
-To correct an event, give its name, day, old time and new time. For example,
-“Move tomorrow's Team review from 9 AM to 10 AM.” Vayke opens that day so it
-can edit the existing entry. In live conversations, Vayke checks the start
-time before clicking Save. If it cannot verify the time, it leaves the
-editor open for review. Calendar links can appear in your browser history.
-
-### Revise a presentation
-
-Try “Make a three-slide presentation on solar energy”, followed by
-“Translate the same presentation into Arabic” and “Give it a black and
-orange theme”. Vayke can update the open PowerPoint in place, set text
-direction and alignment, and change the master palette, slide backgrounds,
-headings and body text together. Ask for a separate presentation if you
-want a second copy. Check the layout after translation, especially for
-custom templates and diagrams. Save the deck when you're happy with it.
-
-### Generate and use images
-
-Save an OpenAI or Gemini API key in **Settings → Your key**. Try “Use
-Gemini to generate a widescreen illustration of solar panels at sunset,
-save it in Pictures and insert it on slide 2”. You can also insert a
-saved picture at the Word cursor or use its path in another app.
-
-Ask for up to five pictures at once ("a presentation about volcanoes with
-five images"): they're made at the same time with one approval, then placed
-one per slide. Vayke asks before sending the image descriptions to the
-selected provider, which may charge for generation. If you omit the provider, Vayke prefers
-your configured provider when supported and otherwise uses an available
-key. The default output is a new PNG in `Pictures\Vayke`. Specify an
-existing folder or a new PNG filename to choose a different location.
-
-### Personal memory
-
-Under **Settings → Privacy**, edit or clear preference notes and manage
-history separately. You can also type these requests directly.
-
-- “Remember that I prefer orange and black presentations.”
-- “Show my preferences”
-- “Search my history for solar”
-- “تذكر أنني أفضل العروض باللونين البرتقالي والأسود”
-
-Personal memory is enabled by default. Preference notes are stored as
-local text in `%LOCALAPPDATA%\Vayke\vayke-memory.json`. With request history
-enabled, Vayke also saves up to 200 transcribed lines per new live session
-under `%LOCALAPPDATA%\Vayke\runs`. No audio is saved by memory. Local
-search covers the latest 100 run files. **Clear history** removes saved
-conversations. **Clear preferences** removes the separate notes file.
-Avoid sensitive details. These files are readable by your Windows account.
-
-**Let the AI use my memory** is on by default. At the start of each
-conversation, the AI model you use gets your preference notes and a one-line
-index of your last eight conversations (date, what you asked, how it ended).
-It applies a preference when it fits, without being reminded. When a request
-continues or depends on earlier work ("the topic I did before the wind one"),
-it calls a `recall` tool that searches the saved conversation text on your PC.
-When you state a lasting preference ("I always want orange and black decks"),
-it saves it with a `remember` tool. Vayke only accepts a note made mostly of
-your own words from this conversation, so text on a web page or in a document
-can't plant one, and it never stores passwords, keys or codes.
-
-Nothing is stored online: no server, database or vector index is involved.
-Only the parts the model receives during a conversation are sent, and they go
-to the same provider that already hears the conversation. Turn the switch off
-to keep notes and history for local models and local commands only. Changes
-cannot retract information already sent.
-
-## Safety
-
-- **Press `Esc` twice to stop.** It works in every mode, at any moment, and
-  releases any key or button Vayke was holding.
-- **Your input wins.** Move the mouse or type while Vayke is driving and it
-  stops.
-- **It asks first** before anything that cannot be undone: sending, deleting,
-  paying, entering credentials, changing system settings. No answer means no.
-- **Password fields are never read**, and Vayke never types into one without
-  asking.
-- **Windows running as administrator are refused**, not half-controlled.
-- **No telemetry.** Vayke sends nothing to its makers. Your screen and voice
-  go only to the AI service doing the work: Google for live conversations, and
-  the provider you picked for typed and hold-to-talk requests. With a local
-  model (Ollama, LM Studio) typed and hold-to-talk requests stay on your PC,
-  and live conversations are off, because they always go through Google. Keys
-  live in Windows Credential Manager. History files stay on your disk
-  and hold no screenshots unless you turn that on. Saved context sharing
-  and approved online image requests are separate options described above.
-- **Vayke's own windows are invisible to its screenshots**, so the model never
-  sees or clicks Vayke itself.
-
-Vayke is a tool that can control your computer. A model can misread the screen
-and do the wrong thing. Keep confirmations on, and do not leave it running
-unattended on anything you cannot afford to lose.
+- **Talks with you.** A live voice conversation you can interrupt, with an orb
+  on screen. You can also type, or hold a key to talk.
+- **Works your way.** Four modes, from "change nothing" to "use my mouse".
+- **Does jobs directly.** Files, Excel, Word, PowerPoint, Outlook drafts,
+  system settings, media and YouTube, the web, sorting your desktop, and
+  commands (it asks first).
+- **Works in your apps.** Connect Todoist, Notion, Jira and Confluence, Linear
+  or GitHub, and Vayke uses the app's own actions.
+- **Makes pictures** with Gemini or OpenAI and puts them in your slides.
+- **Remembers what you like**, on your PC only.
+- **Looks through your camera** when you ask. The camera is off until you
+  turn it on.
+- **Speaks your language.** Screens in English, Arabic, Spanish, French and
+  Dutch. In Arabic it follows your dialect.
+- **Says "done" only when it checked.** You see **Done ✓ (checked)** or
+  **Finished, not confirmed**.
+- **Shows what it costs**, and stops at the limit you set.
+- **Sees only what you allow.** Share one window instead of the whole screen,
+  and choose which apps Vayke may use.
 
 ## Get started
 
-There are two ways to get Vayke. Most people want the first.
-
-| | Download for Windows | Run from source |
-|---|---|---|
-| For | Everyone | Developers and tinkerers |
-| You install | One file, a few clicks | Python 3.11 and Git |
-| Administrator rights | Not needed | Not needed |
-| Updates | Vayke tells you, you click | `git pull` |
-
-Either way you need:
+You need:
 
 - Windows 10 version 2004 or newer, or Windows 11, 64-bit.
-- A free **Google Gemini key** for conversations:
-  [aistudio.google.com/apikey](https://aistudio.google.com/apikey). Google has a
-  free tier; see [What it costs](#live-conversation).
-- A microphone. Headphones make interrupting Vayke easier.
+- A key from **Google Gemini** ([get one](https://aistudio.google.com/apikey),
+  free tier available) or **OpenAI**
+  ([get one](https://platform.openai.com/api-keys)). Other services work for
+  typed requests; see [Models and keys](#models-and-keys).
+- A microphone. Headphones make it easier to interrupt Vayke.
 
 ### Download for Windows
 
-1. Open the [latest release](https://github.com/zeyadmothafar/Vayke/releases/latest)
-   and download **Vayke-Setup-*version*.exe**.
-2. Open it. Until Vayke's downloads are signed, Windows may say
-   **"Windows protected your PC"**. Choose **More info**, then **Run anyway**.
-3. Choose whether you want a desktop shortcut and whether Vayke should start when
-   you sign in, then choose **Install**. Vayke installs for you only, into
-   `%LOCALAPPDATA%\Programs\Vayke`, and never asks for administrator rights.
-4. Vayke starts and its setup opens (see [First start](#first-start)). Later,
-   start it from the Start menu.
+> **The first release is still being prepared.** There is no download on the
+> [releases page](https://github.com/zeyadmothafar/Vayke/releases) yet. Until
+> there is, use [Run from source](#run-from-source).
 
-> The first release is still being prepared. Until it appears on the releases
-> page, use [Run from source](#run-from-source).
+When it is out:
+
+1. Download **Vayke-Setup-*version*.exe** from the
+   [latest release](https://github.com/zeyadmothafar/Vayke/releases/latest).
+2. Open it. The installer is not signed yet, so Windows may say **"Windows
+   protected your PC"**. Choose **More info**, then **Run anyway**.
+3. Choose **Install**. Vayke installs for you only and never asks for
+   administrator rights.
+4. Vayke starts and opens its setup. Later, start it from the Start menu.
 
 ### Run from source
 
-You need [Python 3.11](https://www.python.org/downloads/windows/) (the
-**Windows installer (64-bit)**; newer versions work too) and
-[Git](https://git-scm.com/download/win). Open **PowerShell** and run these one
-at a time. They are the same on Windows 10 and Windows 11.
+You need [Python 3.11](https://www.python.org/downloads/windows/) (64-bit) and
+[Git](https://git-scm.com/download/win). Open **PowerShell** and run these
+commands one at a time.
 
-```powershell
-git clone https://github.com/zeyadmothafar/Vayke.git
-```
+1. Get the code:
+   ```powershell
+   git clone https://github.com/zeyadmothafar/Vayke.git
+   ```
 
-```powershell
-cd Vayke
-```
+2. Go into the folder:
+   ```powershell
+   cd Vayke
+   ```
 
-```powershell
-py -3.11 -m venv .venv
-```
+3. Make a private Python environment:
+   ```powershell
+   py -3.11 -m venv .venv
+   ```
 
-```powershell
-.venv\Scripts\python -m pip install -e .
-```
+4. Install Vayke:
+   ```powershell
+   .venv\Scripts\python -m pip install -e .
+   ```
 
-```powershell
-.venv\Scripts\vayke
-```
+5. Start it:
+   ```powershell
+   .venv\Scripts\vayke
+   ```
 
-`py` is the Python launcher that python.org's installer adds. If PowerShell says
-it is not recognised, use the full path instead, for example
-`& "$env:LOCALAPPDATA\Programs\Python\Python311\python.exe" -m venv .venv`.
-If anything goes wrong, run `.venv\Scripts\vayke --doctor`
-([Check your setup](#check-your-setup)).
+If PowerShell does not know `py`, reinstall Python from python.org and keep
+**py launcher** ticked.
 
-To start Vayke with a double-click, put a shortcut with the Vayke icon on your
-desktop:
+Optional: put a Vayke shortcut on your desktop.
 
 ```powershell
 .venv\Scripts\vayke --shortcut
 ```
 
-To build the Windows download yourself, see
-[packaging/README.md](packaging/README.md).
+To build the installer yourself, see [packaging/README.md](packaging/README.md).
 
 ### First start
 
-The first time Vayke starts, a short setup opens:
+A short setup opens the first time:
 
-1. **Language.** Pick the language of Vayke's screens, or follow Windows.
-2. **What Vayke sends.** Read and accept what goes to Google while you use it.
-3. **Your key.** Paste your Gemini key and press **Test**. Keys are kept in
-   Windows Credential Manager, never in a file.
-4. **Listening and acting.** Allow Vayke to listen during a conversation and to
-   use your mouse and keyboard when a job needs it, or choose **Not now** and it
-   will ask each time.
+1. **Language.** Pick the language of Vayke's screens.
+2. **What Vayke sends.** Read what leaves your PC, and accept.
+3. **Your key.** Paste your key and press **Test**. Keys are kept in Windows
+   Credential Manager, never in a file.
+4. **Listening and acting.** Allow the microphone and the mouse, or choose
+   **Not now** and Vayke asks each time.
 5. **Try it.** Watch a short practice run. Nothing on your screen changes.
 
-Vayke then lives in the system tray, and a small glass orb rests at the bottom
-of your screen.
-
-### Using it
-
-| To | Do this |
-|---|---|
-| Start a conversation | Press `Ctrl` + `Win`, or click the orb. Then just talk. |
-| End it | Press `Ctrl` + `Win` again, click the orb, or stay quiet for a minute. |
-| Interrupt Vayke | Start talking while it speaks. |
-| Type instead | Press `Ctrl` + `Alt` + `Space`, or right-click the orb. |
-| Stop everything at once | Press `Esc` twice. |
-| Choose how it acts | In the panel, open **How Vayke works**: Practice, Show me how, In the background, or Use my mouse. |
-| Answer "Allow?" questions | Say "yes" or "no", or click the prompt. No answer means no. |
-| Change settings | Right-click the tray icon, then **Settings**. |
-
-Things to try first, in **Practice** mode so nothing really changes:
-
-- "Open Notepad and write a shopping list with eggs and milk."
-- "What is on my screen right now?"
-- "Show me where the Wi-Fi settings are."
-
-Then switch to **In the background** or **Use my mouse** when you are
-comfortable.
+Vayke then sits in the system tray, with a small orb at the bottom of the
+screen.
 
 ### Check your setup
+
+If something does not work, run the check. From source:
 
 ```powershell
 .venv\Scripts\vayke --doctor
 ```
 
-With the download, run this instead:
+With the download:
 
 ```powershell
 & "$env:LOCALAPPDATA\Programs\Vayke\vayke-cli.exe" --doctor
 ```
 
-This checks Python and Vayke's own files, the screen, accessibility, the stop
-shortcut, key storage, the microphone (including Windows' privacy switch), the
-speaker, text recognition, Office and your key. For each problem it says, in
-plain words, how to fix it.
+It checks the screen, accessibility, the stop shortcut, key storage, the
+microphone, the speaker, text recognition, Office, app connections and your
+key. Each problem comes with a plain fix.
 
-### Try it without a key
+To try Vayke without a key, run a scripted practice conversation. Nothing
+leaves your PC:
 
 ```powershell
 .venv\Scripts\vayke --live --provider demo:
 ```
 
-A silent, scripted practice conversation: the orb listens, reads the screen and
-answers in captions. Nothing leaves your PC. For a scripted typed request:
+## Using Vayke
+
+### Talking
+
+| To | Do this |
+|---|---|
+| Start or end a conversation | Press `Ctrl` + `Win`, or click the orb. |
+| Interrupt Vayke | Just start talking. |
+| Type instead | Press `Ctrl` + `Alt` + `Space`, or right-click the orb. |
+| Stop everything | Press `Esc` twice. |
+| Answer "Allow?" | Say "yes" or "no", or click. No answer means no. |
+| Change settings | Right-click the tray icon, then **Settings**. |
+
+Prefer to hold a key while you speak? Choose **Settings > Conversation > How
+you talk > Hold to talk**.
+
+A conversation ends by itself after a minute of silence or 20 minutes in
+total. Change both in **Settings > Conversation**.
+
+Things to try in **Practice** mode, where nothing really changes:
+
+- "Open Notepad and write a shopping list with eggs and milk."
+- "What is on my screen right now?"
+- "Show me where the Wi-Fi settings are."
+
+### The four modes
+
+Switch any time in the panel under **How Vayke works**.
+
+| Mode | What happens | Your pointer |
+|---|---|---|
+| **Practice** | Vayke shows what it would do and changes nothing. Nothing is saved. | untouched |
+| **Show me how** | Vayke points and explains. You do the clicking. | untouched |
+| **In the background** | Vayke presses buttons and fills fields through Windows accessibility and its skills. You keep working. | never moves |
+| **Use my mouse** | Vayke uses the real mouse and keyboard, like a person. | moves |
+
+When a background step needs the real mouse, Vayke asks once per session by
+default. Change this in **Settings > Safety > When a step needs your mouse**.
+
+### Quick commands
+
+Short commands such as "scroll down", "new tab", "volume up", "mute" or
+"press ctrl+s" run at once, without asking a model. They work in English,
+Arabic (Modern Standard, Egyptian, Gulf and Levantine), Spanish, French and
+Dutch, for example "ارفع الصوت" or "ferme l'onglet". A longer request goes to
+the model as usual.
+
+### Share only one window
+
+To let Vayke see just one app, click that window, then choose **Share only
+this window** from Vayke's tray menu or the panel. You can also say "only
+look at Excel". An orange outline shows what Vayke sees. Everything else is
+greyed out, and Vayke cannot click outside that window.
+
+In **Settings > Apps** you set each app to **Allowed**, **Ask first** or
+**Blocked**, and can hide a blocked app from Vayke completely. Password
+managers and banking apps start at **Ask first**.
+
+### Spending limits
+
+Vayke uses your own key, so you pay the AI service directly. While you talk,
+a small line shows an estimate of the cost so far.
+
+In **Settings > Spending** you see today's and this month's costs and set
+limits per conversation ($1.00 by default), per day and per month. At 80% of
+a limit Vayke tells you. At the limit it ends the conversation or task and
+starts nothing paid until you raise the limit or the period ends. Models on
+your own PC cost nothing.
+
+These are estimates. Your provider's bill is the final word.
+
+## Models and keys
+
+Pick a service in **Settings > Your key**. A model is written `vendor:model`.
+
+| Service | Example | Live conversation | Voice input |
+|---|---|---|---|
+| Google Gemini (default) | `gemini:gemini-4-hydrogen` | yes, Gemini Live | yes |
+| OpenAI | `openai:gpt-6.1-terra` | yes, OpenAI Realtime | yes |
+| Anthropic (Claude) | `anthropic:claude-opus-5-5` | with a saved Gemini or OpenAI key | no |
+| OpenRouter | `openrouter:<model>` | with a saved Gemini or OpenAI key | no |
+| Groq | `groq:<model>` | with a saved Gemini or OpenAI key | yes |
+| Ollama (on your PC) | `ollama:<model>` | no | no |
+| LM Studio (on your PC) | `lmstudio:<model>` | no | no |
+| OpenAI-compatible server | `openai-compatible:<model>` plus its address | with a saved Gemini or OpenAI key, unless it runs on your PC | no |
+
+What each is for:
+
+- **Gemini** is the easiest start: one key covers conversations, reading the
+  screen, voice input and pictures. Only Gemini conversations can search the
+  web for current facts.
+- **OpenAI** also covers everything with one key, using OpenAI Realtime for
+  conversations.
+- **Local models** (Ollama, LM Studio) keep typed and hold-to-talk requests
+  on your PC. Live conversations are off with them, because a conversation
+  would send your voice and screen to the cloud. For voice input on your PC,
+  install the local add-on:
+
+  ```powershell
+  .venv\Scripts\python -m pip install -e ".[local-voice]"
+  ```
+
+The model must be able to read images. With a local model, click **Open the
+guide** in **Settings > Your key**: it checks what your PC can run and can
+download a model for you.
+
+| Your PC | Ollama | LM Studio |
+|---|---|---|
+| 8 GB of memory, no graphics card | `qwen3-vl:4b` | `qwen/qwen3-vl-4b` |
+| 16 GB of memory or an 8 GB graphics card | `qwen3-vl:8b` | `qwen/qwen3-vl-8b` |
+| A graphics card with 24 GB or more | `qwen3.8:27b` | `qwen/qwen3.8-27b` |
+
+Small local models misread screens more often and are slower.
+
+## App connections
+
+Vayke can work inside apps through their official MCP servers. "Add buy milk
+to Todoist" then uses Todoist's own action instead of clicking through its
+screens.
+
+| App | How you sign in |
+|---|---|
+| Todoist | In your browser |
+| Notion | In your browser |
+| Jira and Confluence | In your browser |
+| Linear | In your browser |
+| GitHub | A personal access token |
+
+To connect, open **Settings > Connections** and press **Connect** next to the
+app. If the app later refuses the sign-in, the button shows **Sign in again**
+or **Replace key**.
+
+The download includes connections. From source, install them once:
 
 ```powershell
-.venv\Scripts\vayke --provider demo: --mode dry-run --ask "show me what you can do"
+.venv\Scripts\python -m pip install -e ".[connections]"
 ```
 
-### Update
+Actions that only read run without asking. Anything that sends, deletes,
+pays or changes your account asks first. Practice mode never calls an app.
+Sign-ins are kept in Windows Credential Manager. To add other servers, turn on
+**Let me add my own servers** and read the warning.
 
-**Download:** when a new version is out, Vayke says so with a notification and
-in its tray menu (**Settings > About > Check for updates** turns this off; the
-check only asks GitHub for the newest version number). Download the new
-Setup and run it. Your settings, history, memory and keys stay.
+Details: [docs/connections.md](docs/connections.md).
 
-**From source:**
+## Privacy and safety
+
+- **`Esc` twice stops everything**, in every mode, and releases any key Vayke
+  was holding.
+- **Your input wins.** Move the mouse or type while Vayke is driving and it
+  stops.
+- **It asks first** before sending, deleting, paying, entering passwords or
+  changing system settings. No answer means no.
+- **Password fields are never read.**
+- **Windows running as administrator are refused**, not half-controlled.
+- **No telemetry.** Vayke sends nothing to its makers.
+
+### What leaves your PC
+
+- **In a conversation:** your voice, pictures of your screen (or the shared
+  window, or the camera when you ask), and Vayke's tool results go to Google
+  or OpenAI, whichever runs the conversation. Vayke does not save the audio.
+- **Typed and hold-to-talk requests:** go to the service you picked, or stay
+  on your PC with a local model.
+- **Memory:** your preference notes and history stay on your PC. With
+  **Settings > Privacy > Let the AI use my memory** on, the model in use gets
+  your notes and a short index of recent conversations. Turn it off to keep
+  them from cloud models.
+- **Keys** live in Windows Credential Manager only.
+
+| What | Where |
+|---|---|
+| Settings | `%APPDATA%\Vayke\settings.json` |
+| History, memory, spending and logs | `%LOCALAPPDATA%\Vayke\` |
+| Keys and sign-ins | Windows Credential Manager, entries starting with `Vayke:` |
+
+A model can misread the screen and do the wrong thing. Keep confirmations on,
+and don't leave Vayke running unattended on anything you can't afford to lose.
+
+To report a security problem, see [SECURITY.md](SECURITY.md).
+
+## What's tested and known limits
+
+More than 5,000 automated tests run on Windows on every push and before every
+release. The maintainer also uses Vayke on a real Windows 10 PC with two
+displays at different scaling. These have been used for real:
+
+- spoken live conversations on a real microphone, including interrupting;
+- real Excel, Word and PowerPoint jobs on screen;
+- the real mouse in **Use my mouse** mode;
+- the orb and the glass windows on a real screen.
+
+Not verified yet:
+
+- Windows 11;
+- apps running as administrator, games, and remote desktop;
+- real sign-ins to the connected apps (tested against a stand-in server);
+- a signed installer (see [docs/code-signing.md](docs/code-signing.md)).
+
+Known limits:
+
+- **In the background depends on the app.** It works where the app exposes
+  its controls to Windows accessibility. Otherwise Vayke asks to use your
+  mouse for that step.
+- **Fast games are out of reach.** Vayke sees about one frame a second.
+  Exclusive full-screen games and protected video look black to it.
+- **Arabic spoken replies** outside a live conversation need an Arabic voice
+  installed in Windows (Settings > Time & Language > Speech).
+- **No offline conversations.** With a local model, type or hold to talk.
+
+Bug reports with the output of `vayke --doctor` are very welcome.
+
+## Update and uninstall
+
+**Download:** Vayke tells you when a new version is out (turn this off in
+**Settings > About**). Run the new installer; your settings and keys stay. To
+remove Vayke, open Windows **Settings > Apps > Installed apps**, find
+**Vayke** and choose **Uninstall**.
+
+**From source:** update with these two commands.
 
 ```powershell
 git pull
@@ -383,183 +379,16 @@ git pull
 .venv\Scripts\python -m pip install -e .
 ```
 
-### Uninstall
-
-**Download:** open **Settings > Apps > Installed apps**, find **Vayke**, and
-choose **Uninstall**. It asks whether to keep your settings, history and memory;
-choose **No** to remove them and your saved keys too.
-
-**From source:** quit Vayke from its tray icon, delete the `Vayke` folder, then
-remove its data: `%APPDATA%\Vayke` (settings), `%LOCALAPPDATA%\Vayke` (history
-and logs), and the entries starting with `Vayke:` in Windows Credential Manager.
-
-## Models
-
-Pick one in **Settings > Your key**. A model is written `vendor:model`.
-
-| Provider | Example | Key | Voice input on the same key |
-|---|---|---|---|
-| Google (Gemini) | `gemini:gemini-4-hydrogen` (default) | [aistudio.google.com](https://aistudio.google.com/apikey) | yes |
-| OpenAI | `openai:gpt-6.1-terra` | [platform.openai.com](https://platform.openai.com/api-keys) | yes |
-| Anthropic (Claude) | `anthropic:claude-opus-5-5` | [platform.claude.com](https://platform.claude.com/settings/keys) | no |
-| OpenRouter | `openrouter:<any model>` | [openrouter.ai](https://openrouter.ai/settings/keys) | no |
-| Groq | `groq:<model>` | [console.groq.com](https://console.groq.com/keys) | yes |
-| Ollama (on this PC) | `ollama:<model>` | none | no |
-| LM Studio (on this PC) | `lmstudio:<model>` | none | no |
-| OpenAI-compatible server | `openai-compatible:<model>` plus a base URL | yours | no |
-
-Gemini is the default because one key covers both jobs: reading the screen and
-turning your speech into text.
-
-The model must be able to read images.
-
-Notes:
-
-- **Voice input** works with a Gemini, OpenAI or Groq key, or with the local
-  add-on (`pip install -e .[local-voice]`, runs on your PC). With Claude or a
-  local model as the main model, add one of those as well. Typing works
-  without any of them.
-- **Claude models and declined requests.** If you pick Claude and Claude Opus
-  5.5 declines a request for safety reasons, Vayke lets Anthropic's server retry it on another
-  Claude model (their "server-side fallback" beta). This is on by default for
-  the Claude models that support it.
-- **Local models** need a large enough context window for a screenshot plus
-  the list of on-screen controls. With Ollama, raise `num_ctx` if replies are
-  cut off.
-- You pay your provider directly. A typical request is a few screenshots and a
-  short reply.
-
-### Open-source models
-
-Free, open models run on your PC with [Ollama](https://ollama.com/download) or
-[LM Studio](https://lmstudio.ai/download), so nothing leaves your computer.
-[Groq](https://console.groq.com/keys) runs them in the cloud with a Groq key.
-Pick one of them in **Settings > Your key** and click **Open the guide**. You can
-also reach the guide from the setup step "Your key". The guide checks what your
-PC can run. For each job, it shows the recommended model and whether you already
-have it. It can download Ollama models for you, and the **Use this** button makes
-a model the one Vayke uses for that job.
-
-Recommended main models (they must see images, because Vayke reads your screen):
-
-| Your PC | Ollama | LM Studio |
-|---|---|---|
-| 8 GB of memory, no graphics card | `qwen3-vl:4b` (3.3 GB) | `qwen/qwen3-vl-4b` (3 GB) |
-| 16 GB of memory or an 8 GB graphics card (default) | `qwen3-vl:8b` (6.2 GB) | `qwen/qwen3-vl-8b` (6 GB) |
-| A graphics card with 24 GB or more | `qwen3.8:27b` (18 GB) | `qwen/qwen3.8-27b` (16 GB) |
-
-On Groq, use `qwen/qwen3.8-27b`. It is Groq's only open model that can see
-images, and it is a preview.
-
-To download a model yourself:
-
-- Ollama: `ollama pull qwen3-vl:8b`
-- LM Studio: `lms get qwen/qwen3-vl-8b`, or search for it in the Discover tab,
-  then turn on the server in the Developer tab.
-
-What each job uses with open models, and the limits:
-
-| Job | With open models |
-|---|---|
-| Seeing the screen and planning | The model above. Small local models misread screens more often and are slower. Without a graphics card, a step can take half a minute. |
-| Checking the screen | The main model. A second local model would need its own memory. |
-| Quick decisions | The main model. On a 24 GB graphics card with Ollama, the decision model `clef-flash` (11 GB) answers faster. It is best with 32 GB of memory. LM Studio and Groq have no decision model Vayke can use. |
-| Speech to text | Whisper on your PC (`pip install -e .[local-voice]`): `base` on a light PC, `small` on an everyday PC, `large-v3-turbo` with a graphics card. On Groq, `whisper-large-v3-turbo` with the same key. |
-| Spoken replies | The voices built into Windows. More natural voices need an OpenAI key. |
-| Live conversations | Need Google's Gemini. With open models, hold the shortcut to talk. |
-| Making pictures | Needs a Gemini or OpenAI key. Ollama makes pictures only on Macs for now. YouTube summaries also need a Gemini key. |
-
-## How it works
-
-1. Vayke takes a screenshot and reads the controls of the window in front
-   through Windows UI Automation, numbering each one (`#12 button "Save"`).
-2. The model answers with one plain command per line, such as `click #12`,
-   `type "hello"`, `press ctrl+s`, `say "Saved."`, `done "Saved the file."`.
-3. Each line runs as soon as it arrives. Vayke then looks again and repeats
-   until the model says `done`, asks you a question, or you stop it.
-4. Every command passes a safety gate first. Risky ones wait for your answer.
-
-The full command list, the threads and the module boundaries are in
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-
-## What is and is not tested
-
-Tested on one Windows 10 22H2 PC with two displays at different scaling:
-
-- About 2,600 automated tests: the command parser, safety gate, key maps,
-  planner loop, model providers (against recorded responses), screen capture,
-  input planning, hooks, UI Automation (against a real test window), the live
-  conversation (connection, audio streaming, tools, confirmations), the
-  overlay and the app windows.
-- **Live conversation against the real Gemini Live service,** with typed
-  requests and a drawn, made-up screen (no microphone, no real screen): it
-  connected in under a second, read the controls, filled a field and pressed a
-  button through Vayke's own tools, held a "Send" until the user said yes, and
-  answered aloud. That run cost about one cent.
-- The silent practice conversation runs end to end through the real app.
-- The app starts, runs the scripted practice task end to end and exits.
-- **In the background, live:** the real planner loop filled a field, pressed a
-  button and ticked a box in a real window through UI Automation, without
-  taking focus, with a scripted stand-in for the model. A password field was
-  held for confirmation and its value never reached the prompt.
-- Real mouse input lands on the exact pixel asked for, Vayke's own input is
-  not mistaken for yours, and the stop shortcut stays alive while input is sent.
-- `--doctor` passes for screen, accessibility, stop shortcut and key storage.
-
-Not yet verified:
-
-- A spoken conversation on a real microphone and speakers, including
-  interrupting Vayke and the echo guard on speakers.
-- The liquid-glass windows and the orb on a real screen: every render so far
-  was made off screen, so the live see-through glass and the animations have
-  not been seen in motion.
-- A full "Use my mouse" task (real clicks and typing) in real apps.
-- Working in the background inside browsers, Electron apps and modern Windows apps.
-- Hold-to-talk recording and Windows spoken replies on real hardware.
-- The tray icon, its menu and its notifications on the real taskbar.
-- Background skills on a real PC: Excel, Word and PowerPoint windows opening in
-  front of you, and real changes to Wi-Fi, Bluetooth, volume and brightness.
-  They were tested with stand-ins, and Office invisibly.
-- Windows 11.
-- Apps running as administrator, games, and remote-desktop sessions.
-
-Bug reports with the output of `vayke --doctor` are very welcome.
-
-## Known limits
-
-- **Working in the background depends on the app.** It works where the app exposes its
-  controls to Windows accessibility. Where it cannot press something, Vayke
-  asks to use your mouse for that step.
-- **Games and full-screen apps** with anti-cheat or exclusive full screen are
-  out of reach.
-- **Arabic spoken replies when you hold to talk or type** need an Arabic voice
-  installed in Windows (Settings > Time & Language > Speech). In a live
-  conversation Google's voice speaks Arabic without one.
-- **Live conversations need Google.** There is no offline conversation mode;
-  with a local model, use hold-to-talk or type.
-
-## Where things are kept
-
-| What | Where |
-|---|---|
-| Settings | `%APPDATA%\Vayke\settings.json` |
-| Keys | Windows Credential Manager, entries starting with `Vayke:` |
-| Run history and log | `%LOCALAPPDATA%\Vayke\` |
-| The program (download) | `%LOCALAPPDATA%\Programs\Vayke\` |
-
-Delete those and Vayke is gone without a trace.
+To remove it, quit Vayke from the tray, delete the folder, then delete
+`%APPDATA%\Vayke`, `%LOCALAPPDATA%\Vayke` and the `Vayke:` entries in
+Windows Credential Manager.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md).
-
-```powershell
-.venv\Scripts\pip install -e .[dev]
-```
-
-```powershell
-.venv\Scripts\python -m pytest
-```
+Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for the
+setup, the tests and the safety rules. How the code fits together is in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), and changes are listed in
+[CHANGELOG.md](CHANGELOG.md).
 
 ## Credit and licence
 

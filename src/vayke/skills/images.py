@@ -248,6 +248,7 @@ async def _request(prompt: str, ratio: str, provider: str, key: str) -> str:
         raise Refused(N_("Vayke lost its connection to the image service. Check before requesting another image.")) from None
     if not 200 <= status < 300:
         raise _error(status, bytes(content), provider)
+    _book(provider, model)
     try:
         payload = json.loads(content)
     except ValueError:
@@ -255,6 +256,14 @@ async def _request(prompt: str, ratio: str, provider: str, key: str) -> str:
     if not isinstance(payload, dict):
         raise Refused(_NO_IMAGE)
     return _output(payload, provider)
+
+
+def _book(provider: str, model: str) -> None:
+    """One generated picture goes into the spending ledger (an estimate per image)."""
+    from ..brain.prices import image_cost
+    from ..core import spending
+
+    spending.record("image", f"{provider}:{model}", image_cost(model))
 
 
 def _save(encoded: str, plan: _Generation, ctx: SkillContext, path: Path | None = None) -> tuple[int, int]:
@@ -291,6 +300,29 @@ def _save(encoded: str, plan: _Generation, ctx: SkillContext, path: Path | None 
         if temp is not None:
             temp.unlink(missing_ok=True)
     return width, height
+
+
+def _saved_check(paths: list[str], sizes: list[tuple[int, int]], asked: int) -> tuple[bool | None, str]:
+    """The completion contract: every saved file is there and opens as a picture of the size received."""
+    for raw, size in zip(paths, sizes):
+        path = Path(raw)
+        if not path.is_file():
+            return False, f'there is no file "{path}"'
+        with Image.open(path) as saved:
+            if saved.size != tuple(size):
+                return False, f'"{path.name}" does not open as the {size[0]}x{size[1]} picture that was saved'
+    where = f'"{Path(paths[0]).name}" in "{Path(paths[0]).parent}"' if len(paths) == 1 else f"all {len(paths)} files"
+    if len(paths) < asked:  # the others failed to generate (said in the summary): what is saved is there
+        return None, f"{len(paths)} of the {asked} images asked for are saved and open as pictures"
+    return True, f"{where} open{'s' if len(paths) == 1 else ''} as {'a picture' if len(paths) == 1 else 'pictures'}"
+
+
+def _verified(result: SkillResult, paths: list[str], sizes: list[tuple[int, int]], asked: int) -> SkillResult:
+    try:
+        result.verified, result.seen = _saved_check(paths, sizes, asked)
+    except Exception:  # noqa: BLE001 - a read-back never fails the skill
+        result.verified, result.seen = None, ""
+    return result
 
 
 async def generate(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -343,12 +375,14 @@ async def generate(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         except Exception:  # noqa: BLE001 - the picture is saved either way
             data["opened"] = False
     if len(plan.prompts) == 1:
-        return SkillResult(True, f'Generated one image with {label} and saved it as "{saved[0]}".', data)
+        return await asyncio.to_thread(
+            _verified, SkillResult(True, f'Generated one image with {label} and saved it as "{saved[0]}".', data),
+            saved, sizes, 1)
     summary = f"Generated {len(saved)} of {len(plan.prompts)} images with {label}. Their paths are in data.paths, in order."
     if problems:
         data["failed"] = len(problems)
         summary += f" {len(problems)} failed: {problems[0]}"
-    return SkillResult(True, summary, data)
+    return await asyncio.to_thread(_verified, SkillResult(True, summary, data), saved, sizes, len(plan.prompts))
 
 
 _RATIOS = {"1:1": 1.0, "3:2": 1.5, "2:3": 2 / 3, "16:9": 16 / 9, "9:16": 9 / 16}
