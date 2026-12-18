@@ -351,6 +351,46 @@ Details: [docs/connections.md](docs/connections.md).
 - **Windows running as administrator are refused**, not half-controlled.
 - **No telemetry.** Vayke sends nothing to its makers.
 
+### Allow everything (expert)
+
+**Settings > Safety > Allow everything (expert)** makes Vayke stop asking
+before ordinary risky actions. Only its warning turns it on: you tick "I
+understand", wait a few seconds and press **Yes, allow everything**. Saying
+"allow everything" or "stop asking me" only opens that warning. You choose
+**Until Vayke closes** (the default) or **Always**. While it's on, a lightning
+bolt sits on the orb and an **Allow everything** tag at the top of the panel.
+Turn it off from the tray menu, in Settings, or by saying "ask me first
+again".
+
+While it's on, Vayke doesn't ask before using your mouse and keyboard,
+clicking and typing, running commands, the Run dialog and shells, deleting
+(to the Recycle Bin), closing apps, changing Windows settings, sending
+ordinary messages and emails, or editing Office documents. It doesn't ask to
+use your mouse either. Each of those steps is marked **Done without asking
+(Allow everything)** in its receipt and in History.
+
+It still asks every time before:
+
+- **money:** paying, ordering, checkout and payment pages, card and bank
+  numbers, wallets and crypto, subscriptions, billing and invoices, banking
+  apps;
+- **passwords and codes:** password fields, PINs, one-time codes, keys and
+  tokens, password managers, sign-in pages, and network shares (opening one
+  sends your Windows sign-in);
+- **personal data leaving your PC:** messages or forms with ID, passport,
+  health or bank details, uploads, attachments and sharing, and data or files
+  sent to an online service;
+- **security:** Windows Security, antivirus and the firewall, user accounts and
+  administrator rights, erasing for good (commands and Shift+Delete skip the
+  Recycle Bin), formatting and encrypting drives;
+- anything it can't place.
+
+`Esc` twice, your own mouse and keyboard, **Blocked** and **Ask first** apps,
+sharing one window, Practice, spending limits and the refusal of
+administrator windows all work as before. Detection is by window titles,
+button and field names, typed text and command lines, so it can miss
+something that's labelled in an unusual way. Use it only while you watch.
+
 ### What leaves your PC
 
 - **In a conversation:** your voice, pictures of your screen (or the shared
@@ -370,8 +410,9 @@ Details: [docs/connections.md](docs/connections.md).
 | History, memory, spending and logs | `%LOCALAPPDATA%\Vayke\` |
 | Keys and sign-ins | Windows Credential Manager, entries starting with `Vayke:` |
 
-A model can misread the screen and do the wrong thing. Keep confirmations on,
-and don't leave Vayke running unattended on anything you can't afford to lose.
+A model can misread the screen and do the wrong thing. Keep confirmations on
+(and Allow everything off), and don't leave Vayke running unattended on
+anything you can't afford to lose.
 
 To report a security problem, see [SECURITY.md](SECURITY.md).
 

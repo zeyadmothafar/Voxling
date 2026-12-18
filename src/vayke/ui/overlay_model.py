@@ -321,6 +321,7 @@ class OrbModel:
         self.muted = False  # the user muted the microphone in the conversation (bridge.liveMuted)
         self.camera = False  # the conversation sees the webcam (bridge.liveCamera): a badge shows by the orb
         self.private = False  # a private conversation is on (bridge.privateChanged): a shield shows by the orb
+        self.allow_all = False  # Allow everything is on (bridge.allowAllChanged): a lightning bolt shows by the orb
         self.mute = Tween(0.0)  # how much of the muted look shows
         self.state_t0 = 0.0
         self.task_t0 = 0.0
@@ -391,6 +392,15 @@ class OrbModel:
         if on == self.private:
             return False
         self.private = on
+        self.dirty = True
+        return True
+
+    def set_allow_all(self, on: bool) -> bool:
+        """Allow everything turned on or off. True when that changed anything."""
+        on = bool(on)
+        if on == self.allow_all:
+            return False
+        self.allow_all = on
         self.dirty = True
         return True
 

@@ -36,7 +36,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QSizePolicy, QVBoxLayout, QWidget
 
-from ..core import private
+from ..core import allow_all, private
 from . import glass, i18n, motion, theme
 from . import shell_glass as SG
 from . import shell_live as L
@@ -407,18 +407,22 @@ class _AskBox(QFrame):
         SG.paint_focus_ring(p, body, r, self._focus.value)
 
 
-class PrivateChip(QWidget):
+class PrivateChip(QWidget):  # noqa: D101 - AllowAllChip below shares its look
     """"Private" with a small shield, in Vayke orange, at the top of the panel while a private
     conversation is on. ``local``: it also stays on this PC."""
 
     H = 24
+    GLYPH = "shield"
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self._local = False
         self.setFixedHeight(self.H)
-        self.setAccessibleName(tr("Private conversation"))
+        self.setAccessibleName(self.accessible_name())
         self._fit()
+
+    def accessible_name(self) -> str:
+        return tr("Private conversation")
 
     def text(self) -> str:
         if self._local:
@@ -433,7 +437,10 @@ class PrivateChip(QWidget):
     def _fit(self) -> None:
         width = QFontMetricsF(theme.font(9.5, 600)).horizontalAdvance(self.text())
         self.setFixedWidth(int(math.ceil(width)) + 10 + 14 + 6 + 10)
-        self.setToolTip(tr(private.LOCAL_LINE if self._local else private.CLOUD_LINE))
+        self.setToolTip(self.tip())
+
+    def tip(self) -> str:
+        return tr(private.LOCAL_LINE if self._local else private.CLOUD_LINE)
 
     def paintEvent(self, _event) -> None:  # noqa: N802
         p = QPainter(self)
@@ -450,13 +457,40 @@ class PrivateChip(QWidget):
         rtl = self.isRightToLeft()
         g = 14.0
         gx = body.right() - 9 - g if rtl else body.left() + 9
-        W.paint_glyph(p, "shield", QRectF(gx, body.center().y() - g / 2, g, g), accent, 1.6)
+        W.paint_glyph(p, self.GLYPH, QRectF(gx, body.center().y() - g / 2, g, g), accent, 1.6)
         p.setPen(accent)
         p.setFont(theme.font(9.5, 600))
         text = QRectF(body.left() + 10, body.top(), body.width() - 20 - g - 6, body.height())
         if not rtl:
             text.moveLeft(gx + g + 6)
         p.drawText(text, int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeading), self.text())
+
+
+class AllowAllChip(PrivateChip):
+    """"Allow everything" with a lightning bolt, in Vayke orange, at the top of the panel while Vayke acts
+    without asking first (``core.allow_all``). A click opens Settings > Safety, where it is turned off."""
+
+    GLYPH = "bolt"
+    clicked = Signal()
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def accessible_name(self) -> str:
+        return tr("Allow everything is on")  # tr: read aloud by screen readers: the setting "Allow everything" is on
+
+    def text(self) -> str:
+        return tr("Allow everything")  # tr: a short tag at the top of the panel: the setting "Allow everything" is on; Vayke acts without asking
+
+    def tip(self) -> str:
+        return tr("Vayke acts without asking first. Money, passwords, personal data and security still ask. "
+                  "Click to turn it off in Settings > Safety, or use the tray menu.")
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.clicked.emit()
+        super().mouseReleaseEvent(event)
 
 
 class _ElidingLabel(QLabel):
@@ -810,6 +844,9 @@ class Panel(SG.GlassWindow):
         self.private_chip = PrivateChip()
         self.private_chip.setVisible(False)
         head.addWidget(self.private_chip, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.allow_all_chip = AllowAllChip()
+        self.allow_all_chip.setVisible(False)
+        head.addWidget(self.allow_all_chip, 0, Qt.AlignmentFlag.AlignVCenter)
         self.state_label = _ElidingLabel("", "caption")  # one word; a longer one ends in "…" (full text as tooltip)
         head.addWidget(self.state_label, 1)
         self.private_button = W.IconButton("shield", tr("Private conversation: nothing is saved"), 34, checkable=True)  # tr: tooltip of the shield button that turns private mode on or off
@@ -1032,6 +1069,8 @@ class Panel(SG.GlassWindow):
         b.caption.connect(self._on_caption)
         b.liveUsage.connect(self._on_usage)
         b.privateChanged.connect(self._on_private)
+        b.allowAllChanged.connect(self._on_allow_all)
+        self.allow_all_chip.clicked.connect(lambda: b.showSettingsRequested.emit("safety"))
         b.settingsChanged.connect(self._on_settings)
         b.settingsSaved.connect(self._on_settings)
 
@@ -1099,6 +1138,7 @@ class Panel(SG.GlassWindow):
         self.private_chip.setVisible(on)
         self.private_chip.set_local(local)
         self.private_button.setChecked(on)
+        self.allow_all_chip.setVisible(allow_all.active(s))
         usable, sentence = W.stt_status_safe(s, self.ctx.secrets)
         self._voice_note = "" if (usable is not False or not push) else sentence
         self.privacy.setToolTip(sentence if usable else "")
@@ -1200,6 +1240,13 @@ class Panel(SG.GlassWindow):
     def _private_clicked(self) -> None:
         self.private_button.setChecked(self._private[0])  # the look follows bridge.privateChanged
         self.bridge.privateRequested.emit("toggle")
+
+    def _on_allow_all(self, _value: str) -> None:
+        """Allow everything turned on or off: the bolt tag at the top follows (the setting is the truth)."""
+        self.allow_all_chip.setVisible(allow_all.active(self.ctx.settings))
+
+    def allow_all_shown(self) -> bool:
+        return not self.allow_all_chip.isHidden()
 
     def _on_private(self, on: bool, local: bool) -> None:
         was = self._private[0]

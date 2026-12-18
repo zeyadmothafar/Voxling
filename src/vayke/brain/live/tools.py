@@ -1219,6 +1219,8 @@ class LiveTools:
         self.cur_ctx: TurnContext | None = None
         self._running_cmd: asyncio.Future | None = None  # the executor run of the command now going
         self.act_results: list[str] = []  # the running act's finished lines
+        # Act lines done without their question because Allow everything was on (the session's receipt marks them)
+        self.unasked_lines: set[str] = set()
         self.recent_text = ""
         self._hwnd = 0
         self._seq = 0
@@ -2211,6 +2213,8 @@ class LiveTools:
                 _kind(res.error)
                 results.append(_failed(label, res))
                 return await self._outcome(False, results)
+            if getattr(res, "unasked", False):
+                self.unasked_lines.add(label)  # done without its question (Allow everything): the receipt says so
         results.append(f"{label}: done.")
         return None
 
