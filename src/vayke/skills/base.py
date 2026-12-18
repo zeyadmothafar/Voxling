@@ -92,6 +92,10 @@ class SkillResult:
     # leave it None.
     verified: bool | None = None
     seen: str = ""  # what the read-back saw, in short English for the model ("B2 now reads 42"); no secrets
+    # How to reverse this change exactly (``vayke.brain.undo``): the skill calls that put things back, in the
+    # order they run, each ``{"skill": name, "args": {...}}``. None: it cannot be undone (or changed nothing).
+    # Never sent to the model and never written to the history: it may hold paths and window handles.
+    undo: list[dict[str, Any]] | None = None
 
     def for_model(self) -> dict[str, Any]:
         out: dict[str, Any] = {"ok": self.ok, "summary": self.summary}
@@ -395,7 +399,7 @@ SKILL_MODULES: tuple[str, ...] = (
     "apps", "calendar_event", "clipboard", "command", "draw", "files", "images",
     "media", "office", "office_model", "system", "video", "web",
 )
-NOT_SKILL_MODULES: tuple[str, ...] = ("base", "runner")  # the machinery, not skills
+NOT_SKILL_MODULES: tuple[str, ...] = ("base", "runner", "undo")  # the machinery, not skills
 
 _loaded = False
 _load_lock = threading.Lock()

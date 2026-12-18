@@ -62,6 +62,8 @@ from ..skills.runner import DraftTracker
 from .executor import BrainEvents, Executor, TurnContext
 from .evidence import CHECKED_LABEL, UNCONFIRMED_LABEL, Proof, skill_verdict
 from .history import RunLog
+from .receipt import CANNOT_UNDO, NOT_TRIED, has_content
+from .undo import ALREADY_UNDONE, CANNOT_UNDO_ANY, NOTHING_TO_UNDO, UNDONE
 from .prompt import Step, Turn, parse_verdict, system_prompt, user_message, verify_messages
 
 log = logging.getLogger("vayke.brain")
@@ -100,6 +102,7 @@ class Outcome:
     # state "done" only: what proves it (brain.evidence). True: it changed something and a read-back or a check
     # confirmed every change. A done without proof of its changes has ended="unconfirmed".
     checked: bool = False
+    receipt: dict | None = None  # what the job changed, did not do, and where (brain.receipt)
 
     @property
     def unconfirmed(self) -> bool:
@@ -274,10 +277,12 @@ class Brain:
         provider_spec: str | None = None,
         speed: str | None = None,
         drafts: DraftTracker | None = None,
+        undo: bool = False,
     ) -> Outcome:
         """Run one task to the end. ``lines`` are instant commands (no model).
 
         ``speed`` ("fast", "balanced", "careful") overrides ``settings.planner_speed`` for this task.
+        ``undo``: put back what the last job changed (``brain.undo``); ``request`` is only its title.
         """
         s = self.d.settings
         stop = asyncio.Event()
@@ -287,14 +292,34 @@ class Brain:
         token = _RUN.set(me)
         try:
             return await self._run(me, request, mode, lines=lines, earlier=earlier, provider_spec=provider_spec,
-                                   speed=speed, drafts=drafts)
+                                   speed=speed, drafts=drafts, undo=undo)
         finally:
             _RUN.reset(token)
             if me in self._runs:
                 self._runs.remove(me)
 
     async def _run(self, me: _Run, request: str, mode: str, *, lines, earlier, provider_spec, speed,
-                   drafts) -> Outcome:
+                   drafts, undo: bool = False) -> Outcome:
+        from ..skills.undo import UNDOING
+        from .receipt import CURRENT as LEDGER, JobLedger
+        from .undo import JOURNAL
+
+        # The job's receipt: a job a Live request delegated also reports to that request's (an undo never does:
+        # it is its own run, and is never itself undone).
+        parent = None if undo else LEDGER.get()
+        ledger = JobLedger(parent=parent, undoing=undo)
+        ledger_token = LEDGER.set(ledger)
+        undo_token = UNDOING.set(undo)
+        try:
+            return await self._run_job(me, request, mode, lines=lines, earlier=earlier, provider_spec=provider_spec,
+                                       speed=speed, drafts=drafts, undo=undo, ledger=ledger, top=parent is None,
+                                       journal=JOURNAL)
+        finally:
+            UNDOING.reset(undo_token)
+            LEDGER.reset(ledger_token)
+
+    async def _run_job(self, me: _Run, request: str, mode: str, *, lines, earlier, provider_spec, speed,
+                       drafts, undo: bool, ledger: Any, top: bool, journal: Any) -> Outcome:
         s = self.d.settings
         ctx = me.ctx
         self._task_seq += 1
@@ -302,7 +327,12 @@ class Brain:
         spec = provider_spec or s.provider
         started = time.time()
         steps: list[Step] = []
-        runlog = RunLog(request, mode, "instant" if lines is not None else spec, enabled=s.history_enabled)
+        undoing = journal.take() if undo else None
+        if undo:
+            lines = undoing.lines() if undoing is not None and not undoing.undone else []
+        receipt: dict | None = None
+        runlog = RunLog(request, mode, "undo" if undo else "instant" if lines is not None else spec,
+                        enabled=s.history_enabled)
         executor = Executor(
             settings=s,
             capture=self.d.capture,
@@ -320,22 +350,25 @@ class Brain:
         self._ctx = ctx  # the latest run's (kept for callers that look at it)
 
         def publish(state: str = "running", summary: str = "") -> None:
-            self.d.events.task(
-                {
-                    "id": task_id,
-                    "title": request.strip().splitlines()[0][:120] if request.strip() else "Task",
-                    "mode": ctx.mode,  # the user may have switched mid-task
-                    "state": state,
-                    "steps": [{"text": st.text, "state": st.state, "detail": st.detail} for st in steps],
-                    "summary": summary,
-                    "started": started,
-                }
-            )
+            view = {
+                "id": task_id,
+                "title": request.strip().splitlines()[0][:120] if request.strip() else "Task",
+                "mode": ctx.mode,  # the user may have switched mid-task
+                "state": state,
+                "steps": [{"text": st.text, "state": st.state, "detail": st.detail} for st in steps],
+                "summary": summary,
+                "started": started,
+            }
+            if receipt is not None:
+                view["receipt"] = receipt
+            self.d.events.task(view)
 
         publish()
         outcome = Outcome("failed", N_("Something went wrong."))
         try:
-            if lines is not None:
+            if undo and not lines:
+                outcome = self._nothing_to_undo(undoing, ledger)
+            elif lines is not None:
                 outcome = await self._run_instant(lines, ctx, steps, executor, publish, runlog)
             else:
                 outcome = await self._run_planned(
@@ -362,6 +395,24 @@ class Brain:
         for st in steps:
             if st.state in ("running", "pending"):
                 st.state = "skipped"
+        if undo and undoing is not None and lines:
+            done = sum(1 for st in steps if st.state == "ok")
+            for line in lines[len(steps):]:
+                ledger.not_done(self._describe_line(line), NOT_TRIED)  # after a step that did not work
+            for what in undoing.cannot:
+                ledger.not_done(what, CANNOT_UNDO)
+            if ctx.mode in ("background", "drive"):
+                journal.finished(undoing, done)
+            if outcome.state == "done" and ctx.mode in ("background", "drive"):
+                outcome.summary = UNDONE if not outcome.unconfirmed else outcome.summary
+        receipt = ledger.receipt(practice=ctx.mode == "dry-run" or mode == "dry-run", confirmed=outcome.checked)
+        if not undo and top and ctx.mode in ("background", "drive"):
+            journal.record(ledger)
+        if not has_content(receipt):
+            receipt = None
+        outcome.receipt = receipt
+        if receipt is not None:
+            runlog.event("receipt", **receipt)
         publish(outcome.state, outcome.summary or outcome.question)
         runlog.close(outcome.history_state(), outcome.summary or outcome.question,
                      outcome.usage.input_tokens, outcome.usage.output_tokens, checked=outcome.checked)
@@ -384,6 +435,25 @@ class Brain:
         if ctx.mode != "guide" or outcome.state != "done":
             ev.release()
         return outcome
+
+    def _describe_line(self, line: str) -> str:
+        from ..core.commands import parse_line
+
+        try:
+            return self._describe(parse_line(line), None)
+        except Exception:  # noqa: BLE001
+            return line[:80]
+
+    @staticmethod
+    def _nothing_to_undo(job: Any, ledger: Any) -> Outcome:
+        """"Undo that" with nothing it can put back: say why, and list what cannot be undone."""
+        if job is None:
+            return Outcome("done", NOTHING_TO_UNDO)
+        if job.undone:
+            return Outcome("done", ALREADY_UNDONE)
+        for what in job.cannot:
+            ledger.not_done(what, CANNOT_UNDO)
+        return Outcome("failed", CANNOT_UNDO_ANY, ended="gave_up")
 
     def user_took_over(self, kind: str = "") -> bool:
         """The user touched the mouse or keyboard (``kind`` as the input hooks name it: key,
@@ -453,6 +523,7 @@ class Brain:
                 step.raw, step.text = line, N_("Type into the password field")
             step.state = "ok" if res.ok else "failed"
             step.via, step.error, step.detail = res.via, res.error, res.detail
+            _note_screen_step(ctx, cmd, step, res)
             runlog.event("step", raw=line, ok=res.ok, via=res.via, error=res.error)
             publish()
             if not res.ok:
@@ -884,6 +955,7 @@ class Brain:
                 step.raw, step.text = raw, N_("Type into the password field")
             step.state = "ok" if res.ok else "failed"
             step.via, step.error, step.detail = res.via, res.error, res.detail
+            _note_screen_step(ctx, cmd, step, res)
             runlog.event("step", raw=raw, ok=res.ok, via=res.via, error=res.error, detail=res.detail)
             publish()
             signature.append(raw)
@@ -1183,6 +1255,22 @@ def _record_proof(ctx: TurnContext, cmd: Command, res: Any, *, skill_out: dict |
             proof.change(verdict)
     elif cmd.acts and not literal and getattr(res, "ok", False):
         proof.change(False)
+
+
+_CHANGING_VERBS = frozenset({"click", "double", "drag", "type", "press", "open"})
+
+
+def _note_screen_step(ctx: TurnContext, cmd: Command, step: Step, res: Any) -> None:
+    """A mouse or keyboard step that went through goes in the job's receipt (``brain.receipt``): a change on the
+    screen, which cannot be undone. Skills note themselves; Practice and "Show me how" change nothing."""
+    from .receipt import CURRENT
+
+    ledger = CURRENT.get()
+    if ledger is None or cmd.verb not in _CHANGING_VERBS or not getattr(res, "ok", False):
+        return  # a pointer move, a scroll or a focus changes nothing; a skill notes itself
+    if ctx.mode not in ("background", "drive") or getattr(res, "via", "") == "dry-run":
+        return
+    ledger.screen(step.text)
 
 
 def _rescrub(runlog: RunLog) -> None:

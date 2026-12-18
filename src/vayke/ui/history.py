@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 from . import glass, motion, theme
 from . import shell_glass as SG
 from . import widgets as W
+from .receipt_view import ReceiptView
 from ..brain.evidence import CHECKED_LABEL, UNCONFIRMED_LABEL
 from .bridge import AppContext
 from .i18n import N_, tr, tr_n
@@ -129,7 +130,7 @@ def steps_from_rows(rows: list[dict]) -> list[dict]:
     out: list[dict] = []
     for r in rows:
         kind = str(r.get("kind", ""))
-        if kind in ("start", "end", ""):
+        if kind in ("start", "end", "receipt", ""):
             continue
         text = ""
         for key in _TEXT_KEYS:
@@ -166,6 +167,17 @@ def steps_from_rows(rows: list[dict]) -> list[dict]:
             out.append({"text": line, "state": "failed" if kind == "error" else "note",
                         "detail": "", "when": when})
     return out
+
+
+def receipts_from_rows(rows: list[dict]) -> list[dict]:
+    """The receipts a run log holds (``vayke.brain.receipt``), in order; a newer one of a request replaces it."""
+    out: dict[str, dict] = {}
+    for r in rows:
+        if r.get("kind") == "receipt" and isinstance(r.get("changed", []), list):
+            key = str(r.get("id") or len(out))
+            out.pop(key, None)
+            out[key] = r
+    return list(out.values())
 
 
 def run_meta(run) -> str:
@@ -376,6 +388,15 @@ class HistoryWindow(W.Window):
         dl.addLayout(status)
         self.summary = W.label("", wrap=True, selectable=True)
         dl.addWidget(self.summary)
+        # The run's receipt: what it changed, did not do, and where (one per request in a conversation).
+        self.receipts_box = QVBoxLayout()
+        self.receipts_box.setContentsMargins(0, 0, 0, 0)
+        self.receipts_box.setSpacing(10)
+        self._receipts_holder = QWidget()
+        self._receipts_holder.setLayout(self.receipts_box)
+        self._receipts_holder.setVisible(False)
+        self.receipt_views: list[ReceiptView] = []
+        dl.addWidget(self._receipts_holder)
         dl.addSpacing(14)
         self.steps_heading = W.label(tr("What Vayke did"), "section")
         dl.addWidget(self.steps_heading)
@@ -600,6 +621,7 @@ class HistoryWindow(W.Window):
         self.delete.reset()
         if not has:
             self._current = None
+            self._show_receipts([])
             self.summary.setVisible(False)
             self.steps.set_steps([])
             self.no_steps.setVisible(False)
@@ -628,6 +650,7 @@ class HistoryWindow(W.Window):
             rows = read_run(run.path)
         except Exception:
             rows = []
+        self._show_receipts(receipts_from_rows(rows))
         steps = steps_from_rows(rows)
         self.steps.set_steps(steps)
         self.steps.setVisible(bool(steps))
@@ -636,6 +659,18 @@ class HistoryWindow(W.Window):
         self.tokens.setText("")
         self.tokens.setVisible(False)
         self.detail_scroll.verticalScrollBar().setValue(0)
+
+    def _show_receipts(self, receipts: list[dict]) -> None:
+        for view in self.receipt_views:
+            view.setParent(None)
+            view.deleteLater()
+        self.receipt_views = []
+        for receipt in receipts:
+            view = ReceiptView(undo=False)  # only the last job can be undone, from the panel or by voice
+            view.set_receipt(receipt)
+            self.receipts_box.addWidget(view)
+            self.receipt_views.append(view)
+        self._receipts_holder.setVisible(bool(self.receipt_views))
 
     def _ask_again(self) -> None:
         run = self.current_run()

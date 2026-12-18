@@ -343,12 +343,23 @@ class LiveHistory:
         self.mode = ""  # the last mode it was held in outside Practice; "" while all of it was Practice
         self.outcome = "done"  # how its latest request ended (history.END_STATES)
         self.checked = False  # it changed something, and a read-back or a check confirmed it
+        self.receipts: dict[str, dict] = {}  # each request's receipt (brain.receipt), by its id, in order
 
     def mark(self, outcome: str, *, checked: bool = False) -> None:
         """How the latest request ended (``history.END_STATES``); ``checked`` as ``RunLog.close`` says."""
         if outcome in history.END_STATES:
             self.outcome = outcome
             self.checked = bool(checked) and outcome == "done"
+
+    def receipt(self, receipt: dict) -> None:
+        """A request's receipt, kept with the conversation's run (the newest one for each request)."""
+        if self.generation != history.history_generation:
+            self.receipts.clear()
+        if isinstance(receipt, dict) and receipt.get("id"):
+            self.receipts.pop(str(receipt["id"]), None)
+            self.receipts[str(receipt["id"])] = dict(receipt)
+            while len(self.receipts) > 50:
+                self.receipts.pop(next(iter(self.receipts)))
 
     def enabled(self) -> bool:
         return self.settings.memory_enabled and self.settings.history_enabled
@@ -377,5 +388,8 @@ class LiveHistory:
             log = history.RunLog(title[:200], self.mode or "dry-run", self.engine, started=self.started)
             for kind, line, stamp in self.lines:
                 log.event(kind, text=line, t=stamp)
+            for receipt in self.receipts.values():
+                log.event("receipt", **receipt)
             log.close(self.outcome, summary[:350], checked=self.checked)
             self.lines.clear()
+            self.receipts.clear()

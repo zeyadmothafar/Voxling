@@ -196,6 +196,16 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         blocking=False,
     ),
     ToolSpec(
+        "undo",
+        "Undo the last job: puts back what Vayke's last job changed (files moved, copied, renamed or deleted, "
+        "settings, windows, Office documents), newest change first, asking the user where needed. Call it when "
+        "the user says undo that, take it back, put it back (in any language), with no arguments. It runs while "
+        "you keep talking; a note says what was put back and what cannot be undone (sent messages, typed text, "
+        "web actions, commands).",
+        {"type": "object", "properties": {"what": {"type": "string", "description": "Optional: the user's words."}}},
+        blocking=False,
+    ),
+    ToolSpec(
         "screen_job",
         "Hand a precise or multi-step job inside one app window to Vayke's screen worker: it sees the window in "
         "full detail, uses exact accessibility controls or the mouse like a hand, and checks the result itself. "
@@ -1343,7 +1353,7 @@ class LiveTools:
         handler = {
             "act": self.act, "look": self.look, "find": self.find, "check": self.check, "say": self.say,
             "draw": self.draw, "confirm": self.confirm, "task": self.task, "mode": self.mode,
-            SKILL_TOOL: self.skill, "screen_job": self.screen_job,
+            SKILL_TOOL: self.skill, "screen_job": self.screen_job, "undo": self.undo,
         }.get(name)
         if handler is None:
             # Gemini sometimes calls a background skill by its own name ("files.open",
@@ -1364,7 +1374,8 @@ class LiveTools:
             return {"error": "The arguments must be an object."}
         out: dict | None = None
         try:
-            if name in ("confirm", "mode", "screen_job") or (name == "task" and args.get("op") in ("status", "stop")):
+            if name in ("confirm", "mode", "screen_job", "undo") or (
+                    name == "task" and args.get("op") in ("status", "stop")):
                 out = await handler(args)
                 return out
             limit = self._limit(name, args)
@@ -3131,10 +3142,26 @@ class LiveTools:
             return {"stopped": True}
         raise ValueError('op must be "delegate", "status" or "stop".')
 
-    async def _job(self, text: str) -> None:
+    async def undo(self, args: dict) -> dict:
+        """"Undo that": the last job's changes go back as a job of their own (``brain.undo``)."""
+        if self.job_running or self.screen_running:
+            return {"started": False, "error": "Another job is still running. Wait for it, or stop it first."}
+        if getattr(self.h.deps, "brain", None) is None:
+            return {"started": False, "error": "Undo is not available now."}
+        await self.drop_pending("moved_on")
+        self.job_text = "Undo that"
+        self.job_started = self.h.clock()
+        self.job_last = ""
+        self.job = asyncio.ensure_future(self._job("Undo that", undo=True))
+        return {"started": True}
+
+    async def _job(self, text: str, *, undo: bool = False) -> None:
         brain = self.h.deps.brain
         try:
-            outcome = await brain.run(text, self.settings.mode, drafts=self.skills.drafts)
+            if undo:
+                outcome = await brain.run(text, self.settings.mode, undo=True)
+            else:
+                outcome = await brain.run(text, self.settings.mode, drafts=self.skills.drafts)
         except asyncio.CancelledError:
             try:
                 brain.stop()
@@ -3154,6 +3181,10 @@ class LiveTools:
         self._ended(ended() if callable(ended) else ("interrupted" if state == "stopped" else state),
                     checked=bool(getattr(outcome, "checked", False)))
         summary = (getattr(outcome, "summary", "") or "").strip()
+        receipt = getattr(outcome, "receipt", None)
+        if isinstance(receipt, dict) and receipt.get("summary"):
+            # The receipt on screen lists every change: one short sentence is enough.
+            summary = f"{summary} Receipt on screen: {receipt['summary']} Say at most one short sentence about it."
         if getattr(outcome, "unconfirmed", False):
             note = (f"[Vayke] The job finished, but nothing could confirm that it worked: {summary} Tell the user "
                     "what was done and that it is not confirmed; never say it is done.")
