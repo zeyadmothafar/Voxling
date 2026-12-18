@@ -186,6 +186,7 @@ def test_saying_private_mode_in_a_conversation_keeps_all_of_it_off_the_disk():
         await h.session.start()
         try:
             await say_line(h, f"open {SECRET}")
+            h.clock.advance(5)  # a sentence of its own, not the rest of the last one
             await say_line(h, "modo privado")
             await until(private.active)
             await until(lambda: any("private mode" in t for t in h.backend.texts))  # the model is told
