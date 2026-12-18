@@ -30,7 +30,17 @@ Where branches touched the same lines, both changes were kept.
   jobs. On eight everyday tasks it passed 8 of 8, against 5 of 8 before (`python -m vayke.bench`).
 - **App connections (MCP).** Status: Pushed, merged in `6399924`. Todoist, Notion,
   Jira/Confluence, Linear and GitHub. Tested against a stand-in server only. The MCP package is an
-  optional extra (`pip install -e .[connections]`); the installer does not include it yet.
+  optional extra (`pip install -e .[connections]`). The installer includes it since `8611056`.
+- **Installer follow-ups.** Status: Pushed, merged in `8611056` (branch commit `8300c40`).
+  - App connections ship in the installed app; the doctor shows "App connections: available".
+  - Starting Vayke while it runs opens the running copy's panel and quits. Setup still finds a
+    running Vayke by the same mutex name.
+  - The doctor shows voice input turned off in Settings as "off", not as a failure, and reports
+    cameras (counted, never opened) and app connections.
+  - OpenCV's FFmpeg plugin (41 MB, video files only) is left out; the camera uses DirectShow,
+    built into `cv2.pyd`. Download 92.7 MB to 87.6 MB, installed 291 MB to 267.5 MB.
+  - Setup refuses to install while any Vayke runs, including one started from source; the smoke
+    test now says so up front.
 
 ## 2026-12-17: Second outside audit (Gemini, round 2)
 The audit's claims are checked one by one: each is reproduced with a failing test before it's fixed.
