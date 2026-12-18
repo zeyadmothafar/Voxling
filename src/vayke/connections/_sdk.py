@@ -12,6 +12,10 @@ Sign-in:
   background reconnect that would need the browser raises ``NeedsSignIn`` instead.
   The redirect comes back to a one-time listener on 127.0.0.1 (``oauth.Loopback``).
 * ``token``: a personal access token from Credential Manager, sent as a bearer token.
+* A refused sign-in (the server answers 401 or 403: an expired or revoked token, a
+  failed refresh, a rejected key) is noticed by ``AuthWatch`` on the HTTP client,
+  because the SDK reports such an answer only as a generic error. Opening then
+  raises ``NeedsSignIn``; during a session the manager reads ``session.auth_watch``.
 * stdio servers get the SDK's small default environment (no keys from Vayke's own
   environment), no console window, and their error output goes nowhere (it may hold
   private data).
@@ -85,8 +89,35 @@ class VaultTokenStorage:
                                 client_info.model_dump(mode="json", exclude_none=True))
 
 
+class AuthWatch:
+    """Whether the app's server refused the sign-in: its last answer was 401 or 403 (a later
+    success, as after the SDK refreshed a token by itself, clears it)."""
+
+    def __init__(self) -> None:
+        self.refused = False
+
+    async def on_response(self, response: Any) -> None:
+        status = getattr(response, "status_code", 0)
+        if status in (401, 403):
+            self.refused = True
+        elif 200 <= status < 400:
+            self.refused = False
+
+
+class Session:
+    """The entered ``mcp.Client``, with the ``AuthWatch`` of its HTTP client (None for stdio)."""
+
+    def __init__(self, client: Any, auth_watch: AuthWatch | None) -> None:
+        self._client = client
+        self.auth_watch = auth_watch
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._client, name)
+
+
 def _oauth(spec: ServerSpec, vault: Vault, *, interactive: bool, translate: Callable[[str], str],
-           on_signing_in: Callable[[], None] | None, stack: contextlib.AsyncExitStack) -> Any:
+           on_signing_in: Callable[[], None] | None, stack: contextlib.AsyncExitStack,
+           watch: AuthWatch | None = None) -> Any:
     from mcp.client.auth import OAuthClientProvider
     from mcp.shared.auth import AuthorizationCodeResult, OAuthClientMetadata
 
@@ -109,6 +140,8 @@ def _oauth(spec: ServerSpec, vault: Vault, *, interactive: bool, translate: Call
 
     async def redirect_handler(url: str) -> None:
         if loopback is None:
+            if watch is not None:
+                watch.refused = True  # the token was refused and could not be refreshed without the user
             raise NeedsSignIn()  # a background reconnect never opens the browser
         if on_signing_in is not None:
             on_signing_in()
@@ -133,6 +166,7 @@ async def open_session(spec: ServerSpec, vault: Vault, *, interactive: bool, tra
     from mcp import Client
 
     async with contextlib.AsyncExitStack() as stack:
+        watch: AuthWatch | None = None
         if spec.transport == "stdio":
             from mcp import StdioServerParameters
             from mcp.client.stdio import stdio_client
@@ -145,6 +179,7 @@ async def open_session(spec: ServerSpec, vault: Vault, *, interactive: bool, tra
             from mcp.client.streamable_http import streamable_http_client
 
             headers: dict[str, str] = {"User-Agent": f"Vayke/{__version__}"}
+            watch = AuthWatch()
             auth = None
             if spec.auth == "token":
                 token = await asyncio.to_thread(vault.get, "token")
@@ -154,13 +189,21 @@ async def open_session(spec: ServerSpec, vault: Vault, *, interactive: bool, tra
                 headers["Authorization"] = f"Bearer {token}"
             elif spec.auth == "oauth":
                 auth = _oauth(spec, vault, interactive=interactive, translate=translate,
-                              on_signing_in=on_signing_in, stack=stack)
+                              on_signing_in=on_signing_in, stack=stack, watch=watch)
             http = await stack.enter_async_context(httpx2.AsyncClient(
-                headers=headers, auth=auth, timeout=httpx2.Timeout(CONNECT_TIMEOUT_S, read=300.0)))
+                headers=headers, auth=auth, timeout=httpx2.Timeout(CONNECT_TIMEOUT_S, read=300.0),
+                event_hooks={"response": [watch.on_response]}))
             transport = streamable_http_client(spec.url, http_client=http)
         client = Client(transport, client_info=_client_info(), raise_exceptions=False)
         limit = CONNECT_TIMEOUT_S + (SIGN_IN_TIMEOUT_S if interactive and spec.auth == "oauth" else 0)
         # asyncio.timeout, not wait_for: the SDK's task groups must be entered and left in this same task
-        async with asyncio.timeout(limit):
-            await stack.enter_async_context(client)
-        yield client
+        try:
+            async with asyncio.timeout(limit):
+                await stack.enter_async_context(client)
+        except NeedsSignIn:
+            raise
+        except Exception as exc:
+            if watch is not None and watch.refused:
+                raise NeedsSignIn() from exc  # 401/403: the sign-in was refused, not a broken server
+            raise
+        yield Session(client, watch)

@@ -426,7 +426,11 @@ class SkillRunner:
         return bool(getattr(self.settings, "skills_enabled", True))
 
     def names(self) -> list[str]:
-        return sorted(self.registry) if self.enabled else []
+        """The skills named to the model. A connected app's tools beyond a bounded few are left out
+        (``offered`` False) but stay callable: mcp.tools finds them, mcp.call runs them."""
+        if not self.enabled:
+            return []
+        return sorted(n for n, s in self.registry.items() if getattr(s, "offered", True))
 
     def catalogue(self, budget: int = CATALOGUE_BUDGET) -> str:
         """Built-in skills by group, then the apps connected through their own MCP servers
