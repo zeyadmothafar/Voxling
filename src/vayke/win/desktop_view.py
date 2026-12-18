@@ -54,6 +54,7 @@ SVGIO_ALLVIEW = 0x2
 FWF_AUTOARRANGE = 0x1
 FWF_SNAPTOGRID = 0x4
 FWF_NOICONS = 0x1000
+SVSI_POSITIONITEM = 0x80  # SelectAndPositionItems: only place the items, select nothing
 PID_FILE_ATTRIBUTES = 13  # PKEY_FileAttributes, FMTID_Storage
 FILE_ATTRIBUTE_DIRECTORY = 0x10
 
@@ -605,6 +606,18 @@ class ComDesktop:
             return None  # the item went away meanwhile
         return int(pt.x), int(pt.y)
 
+    def place(self, pairs: list[tuple[Icon, tuple[int, int]]]) -> None:
+        """Put icons at view positions (``GetItemPosition``'s coordinates), selecting nothing."""
+        from ctypes.wintypes import POINT
+
+        n = len(pairs)
+        if not n:
+            return
+        pidls = (ctypes.c_void_p * n)(*[icon.handle for icon, _pt in pairs])
+        points = (POINT * n)(*[POINT(int(x), int(y)) for _icon, (x, y) in pairs])
+        self.fv.SelectAndPositionItems(n, ctypes.cast(pidls, ctypes.c_void_p), ctypes.cast(points, ctypes.c_void_p),
+                                       SVSI_POSITIONITEM)
+
     def close(self) -> None:
         for pidl in self._pidls:
             self._ole32.CoTaskMemFree(pidl)
@@ -777,8 +790,49 @@ def sort_desktop(by: str = "name", descending: bool = False, timeout_s: float = 
         moved = sum(1 for ident, pt in now.items() if ident in start and start[ident] != pt)
         after.update(by=by, descending=bool(descending), sort_before=before["sort"], arranged=ok,
                      already_in_order=already, moved=moved, method=method,
-                     compared=in_order(visual_order(icons, now, spacing), descending)[1])
+                     compared=in_order(visual_order(icons, now, spacing), descending)[1],
+                     # where each icon was, for "Undo that" (in memory only: an icon's ID holds its name)
+                     positions_before=[[bytes(ident).hex(), int(x), int(y)] for ident, (x, y) in start.items()
+                                       if isinstance(ident, (bytes, bytearray))])
         log.info("desktop sort: %d icons, %d moved, arranged=%s by %s", after["items"], moved, ok, method or "-")
         return after
+
+    return _with_desktop(job, timeout_s)
+
+
+def restore_desktop(positions: list[Any], sort: list[Any], timeout_s: float = SORT_TIMEOUT_S) -> dict[str, Any]:
+    """Undo a sort: the sort column as it was, then each icon back at its old place (``positions``:
+    ``[[ident hex, x, y], ...]`` as ``sort_desktop`` returned them in ``positions_before``).
+
+    With auto-arrange on, Explorer places the icons by the sort itself, so only the sort comes back.
+    Returns ``placed`` (icons put back), ``total`` and ``in_place`` (their places read back)."""
+    want: dict[bytes, tuple[int, int]] = {}
+    for item in positions:
+        try:
+            want[bytes.fromhex(str(item[0]))] = (int(item[1]), int(item[2]))
+        except (ValueError, TypeError, IndexError):
+            continue
+
+    def job(desk: Any) -> dict[str, Any]:
+        state = _read_state(desk)
+        if not state["icons_shown"]:
+            raise DesktopViewError(ICONS_HIDDEN)
+        old = next((c for c in sort if isinstance(c, dict) and c.get("by") in SORT_BY), None)
+        if old is not None:
+            desk.set_sort(str(old["by"]), bool(old.get("descending")))
+        icons = [i for i in desk.icons("name") if i.ident in want]
+        if state["auto_arrange"]:
+            return {"placed": 0, "total": 0 if old is not None else len(want), "in_place": old is not None,
+                    "auto_arrange": True}
+        desk.place([(i, want[i.ident]) for i in icons])
+        deadline = _clock() + SETTLE_S
+        while True:
+            now = _positions(desk, icons)
+            back = sum(1 for i in icons if now.get(i.ident) == want[i.ident])
+            if back == len(icons) or _clock() >= deadline:
+                break
+            _sleep(POLL_S)
+        log.info("desktop undo: %d of %d icons back in place", back, len(want))
+        return {"placed": back, "total": len(want), "in_place": back == len(icons) and len(icons) > 0}
 
     return _with_desktop(job, timeout_s)

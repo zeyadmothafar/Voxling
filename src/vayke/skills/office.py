@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import contextvars
 import ctypes
 import datetime as _dt
 import decimal
@@ -1326,8 +1327,11 @@ def _data_region(ws: Any, raw_range: str | None) -> tuple[int, int, int, int]:
 
 async def _job(label: str, fn: Callable[[ComLayer], Any], timeout: float = CALL_TIMEOUT_S) -> Any:
     com = com_layer()
+    snap = _SNAPSHOT.get()  # a skill that changes an open document: its copy for "Undo that", taken first
 
     def work() -> Any:
+        if snap is not None and snap.get("want") and "taken" not in snap:
+            snap["taken"] = _snapshot_now(com, *snap["want"])
         try:
             return fn(com)
         except OfficeError:
@@ -1341,15 +1345,170 @@ async def _job(label: str, fn: Callable[[ComLayer], Any], timeout: float = CALL_
 def _guard(name: str, do: Callable[[dict[str, Any], SkillContext], Any]):
     async def run(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         t0 = time.perf_counter()
+        # The copy is taken inside the skill's first COM job, after its own checks of the arguments and files:
+        # a call refused before it reaches the app never touches it.
+        holder: dict[str, Any] = {"want": _edit_target(name, args)}
+        token = _SNAPSHOT.set(holder)
         try:
             result = await do(args, ctx)
         except OfficeError as exc:
             log.info("%s failed after %.0f ms", name, (time.perf_counter() - t0) * 1000)
+            _drop_snapshot(holder.get("taken"))
             return SkillResult(False, summary=str(exc.message), error=exc.message)
+        finally:
+            _SNAPSHOT.reset(token)
         log.info("%s done in %.0f ms", name, (time.perf_counter() - t0) * 1000)
+        _attach_snapshot(result, holder.get("taken"))
         return result
 
     return run
+
+
+# --------------------------------------------------------------------------- undo: a copy from before
+#
+# "Undo that" for a change to a document the user has open (``vayke.skills.undo``). The apps' own undo is not
+# used: Excel's Application.Undo only reverses the user's last action in the window, never a change made
+# through COM; PowerPoint has no undo in its object model; Word's Document.Undo walks one stack shared with
+# the user's own typing, so it cannot tell Vayke's steps from theirs. Instead, before the change, a copy of the
+# document is kept (Excel and PowerPoint: SaveCopyAs, which also holds unsaved edits; Word: the file on disk,
+# only while the document has no unsaved edits). Putting it back closes the document without saving, sends
+# the saved file to the Recycle Bin, puts the copy in its place and opens it again, after the user's yes.
+# A document never saved to a file has no place to be put back in, so its change cannot be undone.
+
+# Skills that change an open document: the app, and the argument that names the document.
+_EDITS: dict[str, tuple[str, str]] = {
+    "office.excel_fill": (EXCEL, "workbook"), "office.excel_formula_column": (EXCEL, "workbook"),
+    "office.excel_table": (EXCEL, "workbook"), "office.excel_sort": (EXCEL, "workbook"),
+    "office.excel_chart": (EXCEL, "workbook"), "office.excel_chart_update": (EXCEL, "workbook"),
+    "office.word_append": (WORD, "document"), "office.word_replace": (WORD, "document"),
+    "office.ppt_update": (POWERPOINT, "presentation"),
+}
+_APP_IDS = {"excel": EXCEL, "word": WORD, "powerpoint": POWERPOINT}
+
+
+def _edit_target(name: str, args: dict[str, Any]) -> tuple[str, str | None] | None:
+    """``(app, document name or None for the active one)`` a skill call will change, or None."""
+    if name in _EDITS:
+        progid, key = _EDITS[name]
+        if key == "workbook" and args.get("new_workbook"):
+            return None  # a new workbook: nothing of the user's changes
+        return progid, _str(args, key)
+    if name == "office.add_image":
+        if args.get("app") == "powerpoint":
+            return POWERPOINT, _str(args, "presentation")
+        return WORD, _str(args, "document")
+    if name == "office.do":
+        progid = _APP_IDS.get(str(args.get("app") or "").casefold())
+        return (progid, None) if progid else None
+    return None
+
+
+def _target_doc(app: Any, progid: str, name: str | None) -> Any:
+    if progid == EXCEL:
+        return _workbook(app, name, create=False)[0]
+    if progid == WORD:
+        return _document(app, name)
+    return _presentation(app, name)
+
+
+_SNAPSHOT: "contextvars.ContextVar[dict[str, Any] | None]" = contextvars.ContextVar("vayke_office_snapshot",
+                                                                                     default=None)
+
+
+def _snapshot_now(com: ComLayer, progid: str, doc_name: str | None) -> dict[str, Any] | None:
+    """A copy of the document a call is about to change, for "Undo that"; None when there can be none. Runs on
+    the COM thread, before the skill's own work, and never fails it."""
+    try:
+        return _snapshot_work(com, progid, doc_name)
+    except Exception as exc:  # noqa: BLE001 - without a copy the change simply cannot be undone
+        log.info("no copy for undo (%s)", type(exc).__name__)
+        return None
+
+
+def _snapshot_work(com: ComLayer, progid: str, doc_name: str | None) -> dict[str, Any] | None:
+    app = com.active(progid)  # never starts the app: a document that is not open is not the user's change
+    if app is None:
+        return None
+    doc = _target_doc(app, progid, doc_name)
+    full = str(doc.FullName or "")
+    path = Path(full)
+    if not full or not path.is_absolute() or not path.is_file():
+        return None
+    from .undo import undo_dir
+
+    copy = undo_dir() / f"{os.urandom(8).hex()}{path.suffix.lower()}"
+    if progid == WORD:
+        if not bool(doc.Saved):
+            return None  # Word cannot copy unsaved edits without changing the document's own file
+        shutil.copy2(path, copy)
+    else:
+        doc.SaveCopyAs(str(copy))
+    if not copy.is_file():
+        return None
+    return {"app": _LABELS[progid], "path": full, "snapshot": str(copy)}
+
+
+def _drop_snapshot(snap: dict[str, Any] | None) -> None:
+    if snap:
+        try:
+            os.remove(snap["snapshot"])
+        except OSError:
+            pass
+
+
+def _attach_snapshot(result: SkillResult, snap: dict[str, Any] | None) -> None:
+    if not snap:
+        return
+    data = result.data if isinstance(result.data, dict) else {}
+    if result.ok and result.verified is not False and not data.get("new_workbook"):
+        from .undo import step
+
+        result.undo = [step("undo.office_restore", **snap)]
+    else:
+        _drop_snapshot(snap)
+
+
+def _same_file(a: str, b: str) -> bool:
+    return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
+
+
+async def restore_snapshot(app_label: str, path: Path, snapshot: Path) -> dict[str, Any]:
+    """Put the copy kept before a change back in place of the document at ``path`` (see above)."""
+    progid = {label: pid for pid, label in _LABELS.items()}.get(app_label)
+    if progid not in (EXCEL, WORD, POWERPOINT):
+        raise OfficeError(N_("Vayke does not know that app."))
+
+    def work(com: ComLayer) -> dict[str, Any]:
+        from .files import recycle
+
+        app, _started = _get_app(com, progid, start=True)
+        docs = app.Workbooks if progid == EXCEL else app.Documents if progid == WORD else app.Presentations
+        for doc in list(docs):
+            if _same_file(str(doc.FullName or ""), str(path)):
+                if progid == EXCEL:
+                    doc.Close(False)
+                elif progid == WORD:
+                    doc.Close(0)  # wdDoNotSaveChanges
+                else:
+                    doc.Saved = True
+                    doc.Close()
+                break
+        if path.exists():
+            recycle([path])  # the version saved on disk stays in the Recycle Bin
+        shutil.copy2(snapshot, path)
+        opened = docs.Open(str(path))
+        if progid == EXCEL:
+            _show_excel(com, app, opened)
+        elif progid == WORD:
+            _show_word(com, app, opened)
+        return {"name": str(opened.Name), "open": _same_file(str(opened.FullName or ""), str(path))}
+
+    data = await _job(app_label, work, FILE_TIMEOUT_S)
+    try:
+        os.remove(snapshot)
+    except OSError:
+        pass
+    return data
 
 
 # --------------------------------------------------------------------------- reading a change back

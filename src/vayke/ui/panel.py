@@ -37,6 +37,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QSize
 from . import glass, i18n, motion, theme
 from . import shell_glass as SG
 from . import shell_live as L
+from .receipt_view import ReceiptCard, ReceiptView
 from . import widgets as W
 from .bridge import AppContext
 from .help_window import FIRST_THINGS, TipBook, first_success_pending, mark_first_success
@@ -57,6 +58,7 @@ ORB_PANEL_GAP = 16
 ORB_CLEARANCE = ORB_BOTTOM_GAP + ORB_SIZE + ORB_PANEL_GAP
 MAX_ASK_LINES = 4
 MAX_STEPS_HEIGHT = 208
+MAX_RECEIPT_HEIGHT = MAX_STEPS_HEIGHT  # a finished job's receipt, in the steps' place: the panel never grows for it
 ESC_TIP_TIMES = 3  # how many finished tasks show the "Esc twice" reminder
 
 _SETTINGS_PAGE = re.compile(r"Settings\s*(?:>|›|→|/|:)\s*(Your key|[A-Za-z]+)", re.IGNORECASE)
@@ -444,6 +446,7 @@ class _ElidingLabel(QLabel):
 
 class TaskCard(W.GlassCard):
     stopClicked = Signal()
+    undoClicked = Signal()  # the Undo button of the job's receipt
     dismissed = Signal()
     changed = Signal()  # the content (and so the height) changed
 
@@ -488,12 +491,18 @@ class TaskCard(W.GlassCard):
         holder_lay = QVBoxLayout(holder)
         holder_lay.setContentsMargins(*_lr(0, 4, 8, 4))  # room on the scroll bar's side
         holder_lay.addWidget(self.steps)
+        # When the job is over, what it changed, did not do, and where (vayke.brain.receipt) takes the steps'
+        # place: the same plain account, compact; the steps stay in History.
+        self.receipt = ReceiptView()
+        self.receipt.undoClicked.connect(self.undoClicked)
+        holder_lay.addWidget(self.receipt)
         self.scroll = W.scroll_area(holder)
         self._holder = holder
-        lay.addWidget(self.scroll)
-
+        # The message comes first, then the steps or the receipt under it.
         self.summary = W.label("", wrap=True, selectable=True)
         lay.addWidget(self.summary)
+        lay.addWidget(self.scroll)
+        lay.addWidget(self.receipt.footer)  # Undo stays in sight while the receipt scrolls
 
         stop_row = QHBoxLayout()
         stop_row.setContentsMargins(0, 6, 0, 0)
@@ -551,8 +560,10 @@ class TaskCard(W.GlassCard):
         _own_direction(self.summary, summary)
         self.summary.setText(summary)
         self.summary.setVisible(bool(summary))
+        self.receipt.set_receipt(task.get("receipt") if not active else None)
+        self.steps.setVisible(self.receipt.isHidden())
         self.esc_tip.setVisible(not active and self.show_esc_tip)
-        self.scroll.setVisible(bool(self.steps.rows))
+        self.scroll.setVisible(bool(self.steps.rows) or not self.receipt.isHidden())
         self._update_status()
         if active and self.isVisible():
             self._clock.start()
@@ -639,20 +650,25 @@ class TaskCard(W.GlassCard):
         W.set_tone(self.status, tone)
 
     def fit_steps(self) -> None:
-        """Size the step area to its rows, up to a limit; it scrolls beyond that."""
-        if not self.steps.rows:
+        """Size the step area (or the receipt in its place) to its rows, up to a limit; it scrolls beyond that."""
+        receipt = not self.receipt.isHidden()
+        if not self.steps.rows and not receipt:
             return
+        limit = MAX_RECEIPT_HEIGHT if receipt else MAX_STEPS_HEIGHT
         W.settle_layouts(self._holder)
         inner = max(120, self.width() - 30)  # the card's content width
         need = self._holder.heightForWidth(inner)
-        if need > MAX_STEPS_HEIGHT:
+        if need > limit:
             need = self._holder.heightForWidth(inner - 12)  # room for the scroll bar
         if need <= 0:
             need = self._holder.sizeHint().height()
         self._holder.setFixedHeight(need)
-        self.scroll.setFixedHeight(min(MAX_STEPS_HEIGHT, need))
+        self.scroll.setFixedHeight(min(limit, need))
 
     def _reveal_running(self) -> None:
+        if not self.receipt.isHidden():
+            self.scroll.verticalScrollBar().setValue(0)  # a receipt reads from the top
+            return
         row = self.steps.running_row() or (self.steps.rows[-1] if self.steps.rows else None)
         if row is not None:
             self.scroll.ensureWidgetVisible(row, 0, 24)
@@ -777,6 +793,10 @@ class Panel(SG.GlassWindow):
         self.captions.setContentsMargins(4, 0, 4, 0)
         self.captions.setVisible(False)
         root.addWidget(self.captions)
+
+        # the receipt of the latest request in a conversation (a typed job's is in its task card)
+        self.live_receipt = ReceiptCard()
+        root.addWidget(self.live_receipt)
 
         # notices
         self.notice_box = QVBoxLayout()
@@ -941,6 +961,9 @@ class Panel(SG.GlassWindow):
         b.transcript.connect(self._on_transcript)
         b.companionState.connect(self._on_companion)
         b.liveState.connect(self._on_live_state)
+        b.receiptReady.connect(self._on_receipt)
+        self.task_card.undoClicked.connect(self._undo)
+        self.live_receipt.undoClicked.connect(self._undo)
         b.liveMuted.connect(self._on_muted)
         b.voiceLevel.connect(self._on_voice_level)
         b.caption.connect(self._on_caption)
@@ -1349,6 +1372,7 @@ class Panel(SG.GlassWindow):
         state = str(task.get("state", ""))
         if new and state in ("running", "waiting"):
             self._clear_notices()
+            self.live_receipt.setVisible(False)  # a newer job: the conversation's last receipt is not the latest
         finished = state in ("done", "failed", "stopped")
         tid = str(task.get("id", ""))
         self.task_card.show_esc_tip = finished and (
@@ -1366,6 +1390,19 @@ class Panel(SG.GlassWindow):
             self.show_tip("failed")
         self._update_examples()
         self.schedule_fit()
+
+    def _on_receipt(self, receipt: dict) -> None:
+        """A request in the conversation ended: its receipt goes under the last message."""
+        if not isinstance(receipt, dict):
+            return
+        self.live_receipt.set_receipt(receipt)
+        self.schedule_fit()
+
+    def _undo(self) -> None:
+        """The receipt's Undo button: the last job's changes go back (each step through the normal checks)."""
+        self.task_card.receipt.mark_undoing()
+        self.live_receipt.view.mark_undoing()
+        self.bridge.undoRequested.emit(tr("Undo that"))  # tr: the title of the run that undoes the last job
 
     def clear_task(self) -> None:
         self.task_card.task = {}
