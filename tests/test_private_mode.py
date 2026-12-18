@@ -779,3 +779,27 @@ def test_apps_vayke_acted_in_are_not_added_to_settings_in_a_private_conversation
     private.start()
     access.note_used("excel.exe", "Excel")
     assert not any("excel" in k for k in s.apps_used), s.apps_used
+
+
+def test_ending_a_private_conversation_forgets_its_undo_and_deletes_the_office_copies(tmp_path):
+    """Undo info of a private job stays in memory only; when the conversation ends it goes, with the
+    Office copy kept on disk to restore it."""
+    from vayke.brain import undo as U
+
+    snap = tmp_path / "snapshot.xlsx"
+    snap.write_bytes(b"copy")
+    journal = U.JOURNAL
+    old = journal.last
+    try:
+        journal.last = U.JobUndo("job-1", [U.UndoStep("undo.office_restore",
+                                                      {"app": "Excel", "path": str(tmp_path / "book.xlsx"),
+                                                       "snapshot": str(snap)}, "Changed the chart")], [])
+        from vayke.controller import Controller
+
+        Controller._forget_private(type("C", (), {"_memory": [], "_memory_owner": None,
+                                                 "_pending_question": None, "_question_owner": None,
+                                                 "_instant_state": None, "_private_used": True})())
+        assert journal.last is None
+        assert not snap.exists()
+    finally:
+        journal.last = old
