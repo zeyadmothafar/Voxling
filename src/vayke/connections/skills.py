@@ -386,6 +386,7 @@ class McpHelpSkill:
     one tool's arguments in full (or one argument of it)."""
 
     name = HELP_SKILL
+    read_only = True  # it lists and describes an app's tools and changes nothing, so it needs no read-back
     group = "mcp"
     offered = True
     summary = ("Find a connected app's tools: search them by words, or list them a page at a time (cursor); "

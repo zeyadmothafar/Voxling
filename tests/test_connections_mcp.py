@@ -103,9 +103,17 @@ def test_time_limit_and_crash_then_reconnect(stdio_notes):
     assert e.value.code == "timeout"
     with pytest.raises(ConnectionProblem):
         asyncio.run(mgr.call("notes", "crash", {}, timeout_s=5))
-    # the program ended: the manager notices, starts it again and its tools come back
-    assert wait_for(lambda: mgr.status("notes").state == M.CONNECTED and
-                    asyncio.run(mgr.call("notes", "search", {"query": "milk"}))["is_error"] is False, 30)
+    # the program ended: the manager notices, starts it again and its tools come back. Until it has
+    # noticed, the old connection can still read as connected and a call on it drops: try again.
+    def works_again() -> bool:
+        if mgr.status("notes").state != M.CONNECTED:
+            return False
+        try:
+            return asyncio.run(mgr.call("notes", "search", {"query": "milk"}))["is_error"] is False
+        except ConnectionProblem:
+            return False
+
+    assert wait_for(works_again, 30)
 
 
 def test_missing_program_fails_plainly():
