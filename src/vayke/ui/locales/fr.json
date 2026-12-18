@@ -1153,6 +1153,7 @@
   "The clipboard may hold a password or other private text.": "Le Presse-papiers contient peut-être un mot de passe ou un autre texte privé.",
   "The command ended with exit code {code}.": "La commande s’est terminée avec le code de sortie {code}.",
   "The command took longer than {seconds} seconds, so Vayke stopped it.": "La commande a duré plus de {seconds} secondes, donc Vayke l’a arrêtée.",
+  "The command was stopped before it finished.": "La commande a été arrêtée avant de se terminer.",
   "The connection to Google dropped.": "La connexion à Google a été coupée.",
   "The connection to Google was lost.": "La connexion à Google a été perdue.",
   "The connection to OpenAI dropped.": "La connexion à OpenAI a été coupée.",

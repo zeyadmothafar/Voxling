@@ -708,18 +708,16 @@ def test_powershell_json_failure(monkeypatch):
 def test_run_hidden_never_shows_a_console(monkeypatch):
     seen: dict = {}
 
-    class Done:
-        returncode, stdout, stderr = 0, b"ok", b""
-
     def fake_run(args, **kw):
         seen.update(kw)
-        return Done()
+        return 0, b"ok", b""
 
-    monkeypatch.setattr(system.subprocess, "run", fake_run)
+    monkeypatch.setattr(system, "run_in_job", fake_run)
+    if sys.platform != "win32":
+        pytest.skip("needs Windows")
     assert system.run_hidden(["x"], timeout=3)[1] == "ok"
     assert seen["timeout"] == 3 and seen["stdin"] is system.subprocess.DEVNULL
-    if sys.platform == "win32":
-        assert seen["creationflags"] & system.CREATE_NO_WINDOW
+    assert seen["creationflags"] & system.CREATE_NO_WINDOW
 
 
 # --------------------------------------------------------------------------- real, read-only
