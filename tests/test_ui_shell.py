@@ -1551,7 +1551,7 @@ def test_history_lists_searches_and_replays(app, ctx, keep):
     assert hist.pages.currentIndex() == 0
     assert [r.title for r in hist.runs()] == ["Turn on dark mode", "Open my Downloads folder and sort by date"]
     assert hist.count.text() == "2 requests"
-    assert hist.title.text() == "Turn on dark mode" and hist.state_text.text() == "Done"
+    assert hist.title.text() == "Turn on dark mode" and hist.state_text.text() == "Finished"
     assert "Use my mouse" in hist.meta.text() and "1 step" in hist.meta.text()
     assert "Drive" not in hist.meta.text()
     assert hist.summary.text() == "Dark mode is on."
@@ -1559,7 +1559,7 @@ def test_history_lists_searches_and_replays(app, ctx, keep):
 
     hist.list.setCurrentRow(1)
     assert hist.title.text() == "Open my Downloads folder and sort by date"
-    assert hist.state_text.text() == "Did not finish"
+    assert hist.state_text.text() == "Failed"
     assert hist.steps.states() == ["ok", "failed", "note"]
     assert hist.steps.texts() == ["Open “Downloads”", "Click “Sort”", "Said: I could not find Sort."]
     assert hist.steps.rows[1].detail.text() == "The button was not there."
