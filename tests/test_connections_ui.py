@@ -102,3 +102,55 @@ def test_own_servers_need_the_warning_first(app, window):
     assert [s.id for s in mgr.config.own] == ["my_tracker"] and "my_tracker" in page._rows
     page.allow_own.click()  # off again: own servers leave the list
     assert not mgr.config.allow_own and "my_tracker" not in page._rows
+
+
+def _refuse_now(mgr, server, sid):
+    """The app stops accepting the stored sign-in, and a call finds out."""
+    import asyncio
+
+    from vayke.connections.skills import ConnectionProblem
+
+    server.refused = True
+    with pytest.raises(ConnectionProblem) as e:
+        asyncio.run(mgr.call(sid, "search", {"query": "x"}))
+    assert e.value.code == "sign_in"
+
+
+def test_an_expired_sign_in_shows_sign_in_again(app, window):
+    win, mgr, server = window
+    page = win.connections
+    row = page._rows["notion"]
+    row["connect"].click()
+    assert settle(app, lambda: mgr.status("notion").state == M.CONNECTED)
+    Vault(mgr.secrets, "notion").set_json("tokens", {"access_token": "x" * 20})  # what a real sign-in leaves
+    page.refresh()
+    assert settle(app, lambda: row["connect"].isHidden())
+    _refuse_now(mgr, server, "notion")
+    assert settle(app, lambda: mgr.status("notion").state == M.REAUTH and not row["connect"].isHidden())
+    assert row["connect"].text() == "Sign in again" and row["connect"].isEnabled()
+    assert "Sign in again to keep using this connection" in row["state"].text()
+    assert not row["disconnect"].isHidden()  # signing out stays possible too
+    row["connect"].click()  # opens the sign-in again (the stand-in accepts it at once)
+    assert settle(app, lambda: mgr.status("notion").state == M.CONNECTED and row["connect"].isHidden())
+    assert row["connect"].text() == "Connect"
+
+
+def test_a_refused_key_shows_replace_key(app, window):
+    win, mgr, server = window
+    page = win.connections
+    row = page._rows["github"]
+    row["connect"].click()
+    row["field"].setText("ghp_" + "a" * 36)
+    page._save_token("github")
+    assert settle(app, lambda: mgr.status("github").state == M.CONNECTED and row["connect"].isHidden())
+    _refuse_now(mgr, server, "github")
+    assert settle(app, lambda: mgr.status("github").state == M.REAUTH and not row["connect"].isHidden())
+    assert row["connect"].text() == "Replace key"
+    assert "did not accept the access key" in row["state"].text()
+    row["connect"].click()
+    assert not row["token"].isHidden()
+    server.refused = False
+    row["field"].setText("ghp_" + "b" * 36)
+    page._save_token("github")
+    assert settle(app, lambda: mgr.status("github").state == M.CONNECTED and row["connect"].isHidden())
+    assert mgr.secrets.get("mcp/github/token") == "ghp_" + "b" * 36
