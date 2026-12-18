@@ -1,5 +1,7 @@
 # Builds the Windows download when a version tag is pushed (for example v0.2.0) and drafts a release
 # with it. Nothing is published until a maintainer reviews the draft and presses "Publish".
+# Nothing is built at all unless Vayke's whole test suite (tests.yml) passes first, on the same
+# Windows image the installer is built on.
 name: Windows installer
 
 on:
@@ -8,11 +10,20 @@ on:
   workflow_dispatch: {}
 
 permissions:
-  contents: write  # to create the draft release
+  contents: read
 
 jobs:
+  tests:
+    # The same checks as every push and pull request: the full suite and the translation check.
+    uses: ./.github/workflows/tests.yml
+    with:
+      os: windows-2022
+
   build:
+    needs: tests  # a failed or cancelled test run means no installer and no draft release
     runs-on: windows-2022
+    permissions:
+      contents: write  # to create the draft release
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -32,15 +43,6 @@ jobs:
       - name: Install Inno Setup
         shell: pwsh
         run: choco install innosetup --no-progress -y
-
-      - name: Run the tests
-        shell: pwsh
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: |
-          python -m pip install --disable-pip-version-check -e ".[dev]"
-          python -m vayke.ui.i18n --check --strict
-          python -m pytest -p no:cacheprovider -q tests/test_packaging.py tests/test_ui_i18n.py
 
       - name: Build
         shell: pwsh

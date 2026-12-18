@@ -237,6 +237,7 @@ def test_dpi_awareness_gives_physical_pixels():
 
 
 @windows_only
+@pytest.mark.desktop
 def test_displays_are_listed_primary_first():
     cap = ScreenCapture()
     ds = cap.displays()
@@ -260,6 +261,7 @@ def test_monitor_scale_of_bad_handle_is_one():
 
 
 @windows_only
+@pytest.mark.desktop
 def test_cursor_position_is_on_or_near_a_display():
     cap = ScreenCapture()
     x, y = cap.cursor_pos()
@@ -268,6 +270,7 @@ def test_cursor_position_is_on_or_near_a_display():
 
 
 @windows_only
+@pytest.mark.desktop
 def test_grab_fills_every_frame_field():
     cap = ScreenCapture()
     before = time.monotonic()
@@ -294,6 +297,7 @@ def test_grab_fills_every_frame_field():
 
 
 @windows_only
+@pytest.mark.desktop
 def test_frame_size_predicts_the_grab_without_capturing():
     cap = ScreenCapture()
     for d in cap.displays():
@@ -303,6 +307,7 @@ def test_frame_size_predicts_the_grab_without_capturing():
 
 
 @windows_only
+@pytest.mark.desktop
 def test_grab_is_thread_safe():
     cap = ScreenCapture()
     display = cap.displays()[0]
@@ -328,6 +333,7 @@ def test_grab_is_thread_safe():
 
 
 @windows_only
+@pytest.mark.desktop
 def test_buffers_of_finished_threads_are_freed():
     cap = ScreenCapture()
     display = cap.displays()[0]
@@ -342,6 +348,7 @@ def test_buffers_of_finished_threads_are_freed():
 
 
 @windows_only
+@pytest.mark.desktop
 def test_excluded_window_is_absent_from_frames():
     """SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE) must be honoured by the capture method."""
     from vayke.win.shell import WDA_EXCLUDEFROMCAPTURE, exclude_from_capture

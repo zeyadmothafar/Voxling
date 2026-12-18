@@ -413,6 +413,7 @@ def test_live_foreground_is_a_real_window_and_never_ours():
 
 
 @windows_only
+@pytest.mark.desktop
 def test_live_own_windows_are_skipped(monkeypatch):
     from vayke.win import dpi
     from vayke.win.capture import ScreenCapture
