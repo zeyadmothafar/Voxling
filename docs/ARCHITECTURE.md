@@ -108,6 +108,21 @@ Rules that keep it safe and cheap:
 - Gemini detects speech and interruptions. The local `SpeechDetector` drives
   the interface and gates microphone audio when Strong filter is on. In speaker
   mode, `EchoGuard` uses recent output levels to reject delayed playback.
+- Barge-in is also local: the service sends audio faster than it is spoken, so
+  a finished answer can sit whole in the speaker's queue with nothing left for
+  the service to interrupt. When `EchoGuard` opens for the user's voice
+  (`heard_user`), the `SpeechDetector` hears speech start, or the service
+  reports activity, while the speaker still has audio, the session flushes it
+  and drops the rest of an answer still arriving until the service ends or
+  interrupts that turn.
+- The conversation speaks the language chosen in Settings > Voice, or with
+  Auto the language the user speaks (the display language only until that can
+  be told). Tool results then carry `answer_in`, Vayke's notes a reminder, and
+  skills with a `language` argument (the video summary) get it filled in.
+- At the conversation's spending limit nothing more runs and Vayke asks, aloud
+  and on the pill (`kind: "limit"`), whether to raise it for this conversation
+  (`spending.raise_step`); a no or no answer ends it. Day and month limits end
+  it and change only in Settings > Spending.
 - A tool result arms one silence reminder. Model output, a new request, an
   interruption or Stop invalidates it. Mid-sentence stall checks and turn-end
   checks do not also issue reminders for the same silence.

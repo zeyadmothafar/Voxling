@@ -691,7 +691,8 @@ _SUMMARY = FunctionSkill(
     "opening a tab; use it instead of searching the web or reopening the video.",
     {"type": "object", "properties": {
         "language": {"type": "string", "maxLength": 40,
-                     "description": 'The language the user speaks, e.g. "Arabic" or "English".'},
+                     "description": 'The language the user speaks to you, e.g. "Arabic" or "English": the summary '
+                                    'is written in it. Default: the language of the conversation.'},
         "focus": {"type": "string", "maxLength": 200,
                   "description": 'What the user wants from it, e.g. "key points" or "the recipe steps".'},
         "url": {"type": "string", "minLength": 1, "maxLength": URL_MAX,
