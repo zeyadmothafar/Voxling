@@ -9,11 +9,11 @@ import sys
 import threading
 
 from . import __version__
+from .win.instance import MUTEX_NAME as _MUTEX_NAME  # noqa: F401  (Setup's AppMutex names it)
 
 log = logging.getLogger("vayke.app")
 
-_MUTEX_NAME = "Local\\VaykeSingleInstance"
-_mutex_handle = None  # keep the handle alive for the life of the process
+_instance = None  # this Vayke's single-instance claim (vayke.win.instance), kept for the process's life
 
 
 def _setup_logging(verbose: bool) -> None:
@@ -37,18 +37,33 @@ def _setup_logging(verbose: bool) -> None:
 
 
 def _already_running() -> bool:
-    """True when another Vayke holds the single-instance mutex."""
-    global _mutex_handle
+    """True when another Vayke holds the single-instance claim; otherwise this one takes it."""
+    global _instance
     if sys.platform != "win32":
         return False
-    import ctypes
-    from ctypes import wintypes
+    from .win.instance import SingleInstance
 
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
-    kernel32.CreateMutexW.restype = wintypes.HANDLE
-    _mutex_handle = kernel32.CreateMutexW(None, False, _MUTEX_NAME)
-    return ctypes.get_last_error() == 183  # ERROR_ALREADY_EXISTS
+    claim = SingleInstance()
+    if not claim.acquire():
+        return True
+    _instance = claim
+    return False
+
+
+def _show_running() -> None:
+    """A second start: bring the running Vayke's panel up instead of starting another copy."""
+    try:
+        from .win.instance import summon_running
+
+        shown = summon_running()
+    except Exception:
+        log.warning("could not reach the running Vayke", exc_info=True)
+        shown = False
+    if shown:
+        log.info("Vayke is already running: asked it to show its panel")
+        print("Vayke is already running: its panel is open now.")
+    else:
+        print("Vayke is already running. Look for its icon in the system tray.")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -207,7 +222,7 @@ def main(argv: list[str] | None = None) -> int:
         print("Vayke runs on Windows 10 and Windows 11.")
         return 2
     if not args.allow_multiple and _already_running():
-        print("Vayke is already running. Look for its icon in the system tray.")
+        _show_running()
         return 0
 
     try:
@@ -304,6 +319,8 @@ def main(argv: list[str] | None = None) -> int:
         log.exception("the tray could not be created")
 
     def shutdown() -> None:
+        if _instance is not None:
+            _instance.close()
         if overlay is not None:
             try:
                 overlay.stop()
@@ -330,6 +347,10 @@ def main(argv: list[str] | None = None) -> int:
                 log.exception("could not link the panel to the orb")
         if tray is not None:
             tray.start()
+            if _instance is not None:
+                # Starting Vayke again opens this one's panel. The wait runs on a thread of its own;
+                # the bridge's signal carries the request over to the Qt thread.
+                _instance.listen(bridge.showPanelRequested.emit)
         elif not args.ask:
             print("Vayke could not create its tray icon. See the log file for details.")
             shutdown()

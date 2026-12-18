@@ -4,7 +4,8 @@
 
 .DESCRIPTION
   1. Makes a clean virtual environment in build\venv (Python 3.11, 64-bit) and installs Vayke
-     and the pinned build tools (packaging\requirements-build.txt) into it.
+     with its "connections" extra (the MCP SDK) and the pinned build tools
+     (packaging\requirements-build.txt) into it.
   2. Freezes Vayke with PyInstaller (packaging\vayke.spec) into build\dist\Vayke:
      Vayke.exe (no console) and vayke-cli.exe (console) sharing one _internal folder.
   3. Signs both programs when a signing command is configured (docs\code-signing.md).
@@ -83,7 +84,9 @@ if ($info -ne "True") { throw "Vayke builds with 64-bit Python 3.11 or newer. Pa
 Invoke-Checked $VenvPython @("-m", "pip", "install", "--disable-pip-version-check", "--quiet", "-r", (Join-Path $PSScriptRoot "requirements-build.txt"))
 # A regular (not editable) install, so the build sees exactly what a user would get.
 Invoke-Checked $VenvPython @("-m", "pip", "install", "--disable-pip-version-check", "--quiet", "--force-reinstall", "--no-deps", $Root)
-Invoke-Checked $VenvPython @("-m", "pip", "install", "--disable-pip-version-check", "--quiet", $Root)
+# With the "connections" extra: the MCP SDK that App connections (Settings > Connections) run on.
+Invoke-Checked $VenvPython @("-m", "pip", "install", "--disable-pip-version-check", "--quiet", ($Root + "[connections]"))
+Invoke-Checked $VenvPython @("-c", "import mcp, mcp.client.streamable_http, mcp.client.stdio, mcp.client.auth")
 
 # ---------------------------------------------------------------- PyInstaller
 Step "Freezing with PyInstaller"

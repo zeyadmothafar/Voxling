@@ -9,6 +9,9 @@
     * Vayke.exe started headless (Qt offscreen, practice model, practice mode, no spoken replies)
       on a fresh profile: it must open setup, load the background skills, run the practice
       request and quit by itself. Run twice to time the first and a later start.
+    * Vayke.exe started again while a headless Vayke runs on a test profile: the second quits and
+      the first shows its panel (offscreen: nothing appears on screen)
+    * App connections (the MCP SDK) and the camera's OpenCV load; OpenCV's FFmpeg plugin is left out
     * nothing was written into the program folder (comtypes code goes to the profile)
   Installer (dist\Vayke-Setup-<version>.exe), unless -SkipInstaller:
     * silent install into a temporary folder: no shortcuts, no start with Windows, no launch
@@ -66,6 +69,26 @@ function Invoke-Captured([string]$Exe, [string[]]$Arguments, [hashtable]$Env, [i
     return [pscustomobject]@{ Code = $p.ExitCode; Out = $out.Result; Err = $err.Result }
 }
 
+function Start-Hidden([string]$Exe, [string[]]$Arguments, [hashtable]$Env) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $Exe
+    $psi.Arguments = ($Arguments | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' '
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    if ($Env) { foreach ($k in $Env.Keys) { $psi.EnvironmentVariables[$k] = $Env[$k] } }
+    return [System.Diagnostics.Process]::Start($psi)
+}
+
+function Wait-Log([string]$Path, [string]$Pattern, [int]$TimeoutS) {
+    $deadline = (Get-Date).AddSeconds($TimeoutS)
+    while ((Get-Date) -lt $deadline) {
+        $text = Get-Content $Path -Raw -ErrorAction SilentlyContinue
+        if ($text -and $text -match $Pattern) { return $true }
+        Start-Sleep -Milliseconds 250
+    }
+    return $false
+}
+
 function Get-ProgramFiles([string]$Dir) {
     Get-ChildItem $Dir -Recurse -File | ForEach-Object { $_.FullName.Substring($Dir.Length) } | Sort-Object
 }
@@ -93,14 +116,19 @@ $sw.Stop()
 Set-Content -Path (Join-Path $Work "doctor.txt") -Value $r.Out -Encoding UTF8
 Write-Host ($r.Out -split "`n" | ForEach-Object { "      $_" } | Out-String)
 $needed = @("Required parts: all present", "App files: translations and icons present",
-            "Accessibility (UI Automation):", "Sound library:", "Safety gate:", "Planner model: demo:",
-            "Windows app code: generated in")
+            "Accessibility (UI Automation):", "Sound library:", "Safety gate:", "Service and key: trying Vayke without a key",
+            "Windows app code: generated in", "App connections: available (MCP ", "Camera:")
 # Windows voices and OCR languages are part of a desktop Windows, not of a CI server image.
 $desktopOnly = @("Spoken replies:", "Reading text on screen:")
 if (-not $env:CI) { $needed += $desktopOnly }
 foreach ($line in $needed) {
     Check ($r.Out -match [regex]::Escape("[ ok ] $line")) "doctor: $line"
 }
+# The profile turns voice input off: that is the user's choice, shown as "off", never as a failure.
+Check ($r.Out -match [regex]::Escape("[ off] Speech-to-text")) "doctor: voice input turned off shows as off"
+Check (-not ($r.Out -match [regex]::Escape("[FAIL] Speech-to-text"))) "doctor: voice input turned off is not a failure"
+$ffmpeg = @(Get-ChildItem $Frozen -Recurse -File -Filter "opencv_videoio_ffmpeg*")
+Check ($ffmpeg.Count -eq 0) "OpenCV's FFmpeg plugin is left out (the camera uses DirectShow)"
 $gen = Join-Path $home1 "data\comtypes_gen"
 Check ((Test-Path $gen) -and @(Get-ChildItem $gen -Filter *.py).Count -gt 0) "comtypes wrote its generated code to the profile ($gen)"
 
@@ -133,6 +161,27 @@ foreach ($run in 1..2) {
 }
 Write-Host "  start times (launch to ready): $($times -join ' s, ') s"
 
+# Second start: Vayke.exe started again while it runs shows the running one's panel and quits.
+# Both runs use a test profile (VAYKE_HOME), so they never reach a Vayke you are running yourself.
+$home3 = New-Profile "second-start" ($quiet + @{ onboarded = $true })
+$headless = @{ VAYKE_HOME = $home3; QT_QPA_PLATFORM = "offscreen"; VAYKE_NO_GPU = "1" }
+$log3 = Join-Path $home3 "data\vayke.log"
+$first = Start-Hidden $App @("--provider", "demo:", "--mode", "dry-run") $headless
+try {
+    Check (Wait-Log $log3 "Vayke \S+ started" 90) "second start: the first Vayke started"
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $r = Invoke-Captured $App @() $headless 30
+    $sw.Stop()
+    Check ($r.Code -eq 0) "second start: the second Vayke.exe quits by itself (code $($r.Code), $([math]::Round($sw.Elapsed.TotalSeconds, 2)) s)"
+    Check (Wait-Log $log3 "second start: showing the panel" 10) "second start: the running Vayke shows its panel"
+    Check (-not $first.HasExited) "second start: the first Vayke keeps running"
+} finally {
+    if (-not $first.HasExited) { $first.Kill(); $first.WaitForExit(10000) | Out-Null }
+}
+$log = Get-Content $log3 -Raw -ErrorAction SilentlyContinue
+Set-Content -Path (Join-Path $Work "second-start.log") -Value $log -Encoding UTF8
+Check (-not ($log -match "Traceback")) "second start: no Python traceback in the log"
+
 $after = Get-ProgramFiles $Frozen
 $added = @(Compare-Object $before $after | Where-Object SideIndicator -eq "=>" | ForEach-Object InputObject)
 Check ($added.Count -eq 0) "nothing was written into the program folder$(if ($added) { ': ' + ($added -join ', ') })"
@@ -140,6 +189,16 @@ Check ($added.Count -eq 0) "nothing was written into the program folder$(if ($ad
 # ===================================================================== installer
 if (-not $SkipInstaller) {
     if (-not $Setup) { $Setup = Join-Path $Root "dist\Vayke-Setup-$Version.exe" }
+    # Setup will not install while a Vayke runs (AppMutex in vayke.iss); run silently it just gives up.
+    # Any Vayke counts, also one started from source, so say so instead of failing every check below.
+    $running = $null
+    if ([System.Threading.Mutex]::TryOpenExisting("Local\VaykeSingleInstance", [ref]$running)) {
+        $running.Dispose()
+        Check $false "no Vayke running (Setup refuses to install while one runs: quit it from its tray icon, or pass -SkipInstaller)"
+        Write-Host ""
+        Write-Host "$($failures.Count) check(s) failed. Logs and profiles: $Work" -ForegroundColor Red
+        exit 1
+    }
     Write-Host "`nInstaller: $Setup ($([math]::Round((Get-Item $Setup).Length / 1MB, 1)) MB)"
     Check (-not (Test-Path $UninstallKey)) "no Vayke installed by Setup before the test"
     $desktop = [Environment]::GetFolderPath("Desktop")
