@@ -220,7 +220,10 @@ def test_bad_shapes_and_colours_are_skipped_and_reported(tmp_path):
               {"type": "line", "points": [[400, 400], [600, 400]], "color": "not-a-colour", "width": 8},
               {"type": "text", "center": [500, 500]}]
     result = call(runner(tmp_path), {"shapes": shapes, "width": 1000, "height": 1000, "open_in": "none"})
-    img = picture(result)
+    # Fewer shapes drawn than asked for: the read-back says so, and the runner reports the call as not done
+    # (the completion contract), while the picture of what could be drawn is still saved.
+    assert not result["ok"] and result["verified"] is False and result["seen"].startswith("drew 2 of 6 shapes")
+    img = picture({**result, "ok": True})
     data = result["data"]
     assert data["shapes_drawn"] == 2
     assert [s["index"] for s in data["skipped"]] == [0, 1, 3, 5]
@@ -507,7 +510,9 @@ def test_object_names_and_arguments_are_normalised():
 def test_unknown_types_list_the_objects(tmp_path):
     result = call(runner(tmp_path), {"shapes": [{"type": "spaceship", "box": [0, 0, 10, 10]},
                                                 {"type": "car", "box": [100, 100, 500, 400]}], "open_in": "none"})
-    assert result["ok"] and result["data"]["shapes_drawn"] == 1
+    # One of the two shapes could not be drawn: not done (the completion contract), and the reason lists
+    # the objects that can be drawn, so the next try can use one.
+    assert not result["ok"] and result["verified"] is False and result["data"]["shapes_drawn"] == 1
     reason = result["data"]["skipped"][0]["reason"]
     assert "unknown type 'spaceship'" in reason and "car" in reason and "traffic_light" in reason
 

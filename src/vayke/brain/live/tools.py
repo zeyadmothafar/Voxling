@@ -3151,9 +3151,13 @@ class LiveTools:
             return
         state = getattr(outcome, "state", "failed")
         ended = getattr(outcome, "history_state", None)
-        self._ended(ended() if callable(ended) else ("interrupted" if state == "stopped" else state))
+        self._ended(ended() if callable(ended) else ("interrupted" if state == "stopped" else state),
+                    checked=bool(getattr(outcome, "checked", False)))
         summary = (getattr(outcome, "summary", "") or "").strip()
-        if state == "done":
+        if getattr(outcome, "unconfirmed", False):
+            note = (f"[Vayke] The job finished, but nothing could confirm that it worked: {summary} Tell the user "
+                    "what was done and that it is not confirmed; never say it is done.")
+        elif state == "done":
             note = f"[Vayke] The job finished: {summary or 'done.'}"
         elif state == "waiting":
             note = f"[Vayke] The job stopped to ask the user: {getattr(outcome, 'question', '') or summary}"
@@ -3164,11 +3168,15 @@ class LiveTools:
         self.job_last = note.removeprefix("[Vayke] ")
         self.h.note(note)
 
-    def _ended(self, state: str) -> None:
-        """How a job of the latest request ended, for the run history (``history.END_STATES``)."""
+    def _ended(self, state: str, *, checked: bool = False) -> None:
+        """How a job of the latest request ended, for the run history (``history.END_STATES``); ``checked``:
+        a read-back or a check confirmed what it changed (``brain.evidence``)."""
         record = getattr(self.h, "record_outcome", None)
         if record is not None:
-            record(state)
+            if checked:
+                record(state, checked=True)
+            else:
+                record(state)
 
     # ------------------------------------------------------------------ the screen worker
 
@@ -3259,8 +3267,9 @@ class LiveTools:
         self.screen_cost += cost_usd(out.model, out.usage)
         self.screen_steps = out.steps
         summary = (out.summary or "").strip()
+        # The worker ends "done" only after its own check of the screen said yes (checked="yes").
         self._ended(getattr(out, "ended", "") or {"done": "done", "stopped": "interrupted", "declined": "interrupted"}.get(
-            out.state, "failed"))
+            out.state, "failed"), checked=out.state == "done" and getattr(out, "checked", "") == "yes")
         if out.state == "done":
             note = f"[Vayke] The screen job is done, and Vayke checked the screen: {summary}"
         elif out.state == "stopped":

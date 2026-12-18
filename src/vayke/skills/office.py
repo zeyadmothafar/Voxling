@@ -1352,6 +1352,63 @@ def _guard(name: str, do: Callable[[dict[str, Any], SkillContext], Any]):
     return run
 
 
+# --------------------------------------------------------------------------- reading a change back
+#
+# The completion contract (``vayke.brain.evidence``): a skill that changes a document says whether it read the
+# change back. Each read-back runs on the COM thread right after the change, with a few property reads (never
+# the whole document again), and goes into the job's result under _READ_BACK; the skill turns it into
+# ``SkillResult.verified`` and ``seen``. A read-back that fails is no evidence either way (verified None).
+
+_READ_BACK = "_read_back"
+_SEEN_MAX = 300  # characters of ``seen``
+_EXCERPT = 40  # characters of document text in ``seen``; never more than 60
+
+
+def _excerpt(value: Any, n: int = _EXCERPT) -> str:
+    """A short, one-line excerpt of a value for ``seen``."""
+    if isinstance(value, float) and value.is_integer() and abs(value) < 1e15:
+        value = int(value)
+    text = " ".join(str("" if value is None else value).replace("\x07", " ").replace("\x0b", " ").split())
+    n = min(n, 60)
+    return text if len(text) <= n else text[: n - 1] + "…"
+
+
+def _look(name: str, read: Callable[[], tuple[bool | None, str]]) -> tuple[bool | None, str]:
+    """``(verified, seen)`` from one read-back; ``(None, "")`` when the read-back itself fails."""
+    try:
+        verified, seen = read()
+    except Exception as exc:  # noqa: BLE001 - the change stands; only the evidence is missing
+        log.info("%s: the read-back failed (%s)", name, type(exc).__name__)
+        return None, ""
+    seen = " ".join(str(seen or "").split())
+    return verified, seen if len(seen) <= _SEEN_MAX else seen[: _SEEN_MAX - 1] + "…"
+
+
+def _peek(read: Callable[[], Any]) -> Any:
+    """A value read before a change, to compare with after it; None when it cannot be read."""
+    try:
+        return read()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _read_back(data: dict[str, Any]) -> dict[str, Any]:
+    """The read-back a job left in its result, as ``SkillResult`` keywords (and out of the model's data)."""
+    verified, seen = data.pop(_READ_BACK, (None, ""))
+    return {"verified": verified, "seen": seen}
+
+
+def _file_written(path: Path, since: float) -> tuple[bool, str]:
+    """A saved file is there, and was written by this save (not left from before)."""
+    try:
+        st = path.stat()
+    except OSError:
+        return False, f"{path.name} is not on disk"
+    fresh = st.st_mtime >= since - 2.0
+    when = "written just now" if fresh else "not written by this save (it is older)"
+    return fresh, f"{path.name} is on disk ({st.st_size:,} bytes), {when}"
+
+
 def _strict(schema: Any) -> Any:
     """Every object schema refuses keys it does not list (``additionalProperties: false``)."""
     if isinstance(schema, dict):
@@ -1662,6 +1719,49 @@ def _write_plan(com: ComLayer, ws: Any, plan: _FillPlan) -> None:
         rng.Columns.AutoFit()
 
 
+_XL_ERRORS = range(-2146826288, -2146826245)  # how Value2 reads #NULL! .. #N/A through pywin32
+
+
+def _cell_holds(wanted: Any, got: Any) -> bool | None:
+    """Does a cell read back as the value written? None when Excel stores it its own way (a formula, a date,
+    text Excel reads as a number) and the two cannot be compared."""
+    if got is None or got == "":
+        return False
+    if isinstance(wanted, bool):
+        return isinstance(got, bool) and got == wanted
+    if isinstance(wanted, (int, float)):
+        if isinstance(got, (int, float)) and not isinstance(got, bool):
+            return abs(float(got) - float(wanted)) <= 1e-9 * max(1.0, abs(float(wanted)))
+        return None
+    if isinstance(wanted, str):
+        if wanted.startswith("'"):  # kept as text: Excel shows it without the quote
+            return str(got) in (wanted[1:], wanted)
+        if wanted[:1] in _FORMULA_START or not isinstance(got, str):
+            return None
+        return got == wanted
+    return None
+
+
+def _fill_seen(app: Any, ws: Any, plan: _FillPlan) -> tuple[bool | None, str]:
+    """Read a fill back: how many of its cells hold something, and its first and last values."""
+    cells = [(plan.top + i, plan.left + j, v) for i, row in enumerate(plan.rows) for j, v in enumerate(row)
+             if v is not None and v != ""]
+    filled = _filled(app, ws.Range(plan.address))
+    seen = f"{plan.address} on {ws.Name} has {filled} filled cell{'s' if filled != 1 else ''}"
+    if not cells:
+        return filled == 0, seen
+    verified: bool | None = filled >= len(cells)
+    samples = [cells[0]] if len(cells) == 1 else [cells[0], cells[-1]]
+    for r, c, wanted in samples:
+        got = ws.Range(cell_address(r, c)).Value2
+        seen += f"; {cell_address(r, c)} reads {_excerpt(got, 24)!r}" if got is not None else \
+            f"; {cell_address(r, c)} is empty"
+        holds = _cell_holds(wanted, got)
+        if holds is False:
+            verified = False
+    return verified, seen
+
+
 async def _excel_new(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     sheet = _str(args, "sheet")
     if sheet:
@@ -1680,13 +1780,28 @@ async def _excel_new(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             _write_plan(com, ws, plan)
             out.update(range=plan.address, rows=plan.nrows, columns=plan.ncols)
         _show_excel(com, app, wb)
+
+        def read() -> tuple[bool | None, str]:
+            name = str(wb.Name)
+            is_open = any(str(b.Name) == name for b in app.Workbooks)
+            verified: bool | None = is_open and (not sheet or str(ws.Name) == sheet)
+            seen = f"{name} is open in Excel with sheet {ws.Name}" if is_open else f"{name} is not open in Excel"
+            if plan is not None:
+                filled, fill_seen = _fill_seen(app, ws, plan)
+                verified = False if (verified is False or filled is False) else (verified and filled)
+                seen += "; " + fill_seen
+            return verified, seen
+
+        out[_READ_BACK] = _look("office.excel_new", read)
         out["ms"] = round((time.perf_counter() - t0) * 1000)
         return out
 
     data = await _job("Excel", work)
+    back = _read_back(data)
     if plan is None:
-        return SkillResult(True, f"Created {data['workbook']} with sheet {data['sheet']} in Excel.", data)
-    return SkillResult(True, f"Created {data['workbook']} and filled {data['range']} on {data['sheet']}.", data)
+        return SkillResult(True, f"Created {data['workbook']} with sheet {data['sheet']} in Excel.", data, **back)
+    return SkillResult(True, f"Created {data['workbook']} and filled {data['range']} on {data['sheet']}.", data,
+                       **back)
 
 
 _EXCEL_OPEN_TYPES = ("xlsx", "xlsm", "xls", "xlsb", "csv", "txt", "ods", "xltx")
@@ -1696,17 +1811,24 @@ async def _excel_open(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     path = await asyncio.to_thread(_source_file, args.get("path", ""), ctx, _EXCEL_OPEN_TYPES, "Excel")
     untrusted = await asyncio.to_thread(_from_internet, path)
 
+    def opened(wb: Any, where: str) -> tuple[bool | None, str]:
+        """The workbook Excel has open is this file."""
+        same = _same_file(str(wb.FullName), path)
+        return same, (f"{wb.Name} is open in Excel{where}" if same else f"Excel's open workbook is not {path.name}")
+
     def work(com: ComLayer) -> dict[str, Any]:
         app, _ = _get_app(com, EXCEL, start=True)
         for wb in app.Workbooks:
             if _same_file(wb.FullName, path):
                 _show_excel(com, app, wb)
-                return {"workbook": wb.Name, "already_open": True, "sheets": [s.Name for s in wb.Worksheets][:50]}
+                return {"workbook": wb.Name, "already_open": True, "sheets": [s.Name for s in wb.Worksheets][:50],
+                        _READ_BACK: _look("office.excel_open", lambda: opened(wb, ""))}
         if untrusted:
             window = _open_protected(com, app, path, "Excel")
             wb = window.Workbook
             return {"workbook": wb.Name, "already_open": False, "protected_view": True,
-                    "sheets": [s.Name for s in wb.Worksheets][:50]}
+                    "sheets": [s.Name for s in wb.Worksheets][:50],
+                    _READ_BACK: _look("office.excel_open", lambda: opened(wb, " in Protected View"))}
         previous = app.AutomationSecurity
         app.AutomationSecurity = _MSO_FORCE_DISABLE  # macros in the file never run
         try:
@@ -1714,12 +1836,19 @@ async def _excel_open(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         finally:
             app.AutomationSecurity = previous
         _show_excel(com, app, wb)
-        return {"workbook": wb.Name, "already_open": False, "sheets": [s.Name for s in wb.Worksheets][:50]}
+
+        def read() -> tuple[bool | None, str]:
+            listed = any(_same_file(str(b.FullName), path) for b in app.Workbooks)
+            return (opened(wb, "") if listed else (False, f"{path.name} is not among Excel's open workbooks"))
+
+        return {"workbook": wb.Name, "already_open": False, "sheets": [s.Name for s in wb.Worksheets][:50],
+                _READ_BACK: _look("office.excel_open", read)}
 
     data = await _job("Excel", work, FILE_TIMEOUT_S)
+    back = _read_back(data)
     verb = "was already open" if data["already_open"] else "is open"
     return SkillResult(True, f"{data['workbook']} {verb} in Excel ({len(data['sheets'])} sheets)."
-                       + _PROTECTED_NOTE * bool(data.get("protected_view")), data)
+                       + _PROTECTED_NOTE * bool(data.get("protected_view")), data, **back)
 
 
 async def _excel_fill(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -1755,10 +1884,12 @@ async def _excel_fill(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             _show_excel(com, app, wb)
         return {"workbook": wb.Name, "sheet": ws.Name, "range": address, "rows": plan.nrows, "columns": plan.ncols,
                 "new_workbook": wb_created, "new_sheet": sheet_created,
+                _READ_BACK: _look("office.excel_fill", lambda: _fill_seen(app, ws, plan)),
                 "ms": round((time.perf_counter() - t0) * 1000)}
 
     data = await _job("Excel", work)
-    return SkillResult(True, f"Filled {data['range']} on {data['sheet']} of {data['workbook']}.", data)
+    back = _read_back(data)
+    return SkillResult(True, f"Filled {data['range']} on {data['sheet']} of {data['workbook']}.", data, **back)
 
 
 async def _excel_read(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -1827,12 +1958,29 @@ async def _excel_formula_column(args: dict[str, Any], ctx: SkillContext) -> Skil
             except Exception:  # noqa: BLE001 - cosmetic
                 pass
         target.Columns.AutoFit()
-        return {"workbook": wb.Name, "sheet": ws.Name, "column": letter,
-                "range": f"{letter}{header_row + 1}:{letter}{last_row}", "rows": last_row - header_row}
+        body = f"{letter}{header_row + 1}:{letter}{last_row}"
+
+        def read() -> tuple[bool | None, str]:
+            rows = last_row - header_row
+            head_now = ws.Range(f"{letter}{header_row}").Value2
+            filled = _filled(app, ws.Range(body))
+            verified: bool | None = _cell_holds(header, head_now) is not False and filled == rows
+            seen = (f"{letter}{header_row} reads {_excerpt(head_now, 24)!r}; {filled} of {rows} cells in {body} "
+                    "hold a value")
+            first = ws.Range(f"{letter}{header_row + 1}").Formula
+            if isinstance(first, str):
+                seen += f"; {letter}{header_row + 1} holds {_excerpt(first, 40)!r}"
+                if not first.startswith("="):
+                    verified = False
+            return verified, seen
+
+        return {"workbook": wb.Name, "sheet": ws.Name, "column": letter, "range": body, "rows": last_row - header_row,
+                _READ_BACK: _look("office.excel_formula_column", read)}
 
     data = await _job("Excel", work)
+    back = _read_back(data)
     return SkillResult(True, f"Added column {data['column']} with a formula in {data['range']} "
-                             f"on {data['sheet']} of {data['workbook']}.", data)
+                             f"on {data['sheet']} of {data['workbook']}.", data, **back)
 
 
 def _formula_column_risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
@@ -1867,10 +2015,31 @@ async def _excel_table(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             table.TableStyle = style
         if name:
             table.Name = name
-        return {"workbook": wb.Name, "sheet": ws.Name, "range": address, "table": table.Name}
+
+        def read() -> tuple[bool | None, str]:
+            tables = ws.ListObjects
+            names = [str(tables.Item(i).Name) for i in range(1, int(tables.Count) + 1)]
+            if str(table.Name) not in names:
+                return False, f"{ws.Name} has no table called {table.Name}"
+            t_top, t_left, t_rows, t_cols = _bounds(table.Range)
+            # Without a header row Excel adds one above the data, so the table is one row longer.
+            verified = (t_top, t_left, t_cols) == (top, left, ncols) and t_rows in (nrows, nrows + 1)
+            seen = f"table {table.Name} on {ws.Name} covers {range_address(t_top, t_left, t_rows, t_cols)}"
+            if name and str(table.Name) != name:
+                verified = False
+            if style:
+                now = table.TableStyle
+                now = str(getattr(now, "Name", now) or "")
+                seen += f" in style {now or 'none'}"
+                verified = verified and now.casefold() == style.casefold()
+            return verified, seen
+
+        return {"workbook": wb.Name, "sheet": ws.Name, "range": address, "table": table.Name,
+                _READ_BACK: _look("office.excel_table", read)}
 
     data = await _job("Excel", work)
-    return SkillResult(True, f"Made {data['range']} on {data['sheet']} a table ({data['table']}).", data)
+    back = _read_back(data)
+    return SkillResult(True, f"Made {data['range']} on {data['sheet']} a table ({data['table']}).", data, **back)
 
 
 async def _excel_sort(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -1915,12 +2084,61 @@ async def _excel_sort(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         sort.Header = _XL_YES if has_header else _XL_NO
         sort.MatchCase = False
         sort.Apply()
+        key = range_address(top + body, col, min(nrows - body, _SORT_READ_ROWS), 1)
         return {"workbook": wb.Name, "sheet": ws.Name, "range": range_address(top, left, nrows, ncols),
-                "column": col_letters(col), "rows": nrows - body, "descending": descending}
+                "column": col_letters(col), "rows": nrows - body, "descending": descending,
+                _READ_BACK: _look("office.excel_sort", lambda: _sort_seen(ws, key, col_letters(col), descending))}
 
     data = await _job("Excel", work)
+    back = _read_back(data)
     order = "descending" if data["descending"] else "ascending"
-    return SkillResult(True, f"Sorted {data['range']} on {data['sheet']} by column {data['column']} ({order}).", data)
+    return SkillResult(True, f"Sorted {data['range']} on {data['sheet']} by column {data['column']} ({order}).", data,
+                       **back)
+
+
+_SORT_READ_ROWS = 20000  # a sort is read back over its first rows at most (one call)
+
+
+def _sort_rank(v: Any) -> int:
+    """Excel's sort order across kinds: numbers, text, true/false, errors (blanks always last)."""
+    if isinstance(v, bool):
+        return 2
+    if isinstance(v, int) and v in _XL_ERRORS:
+        return 3
+    if isinstance(v, (int, float)):
+        return 0
+    if isinstance(v, str):
+        return 1
+    return 3
+
+
+def _sort_seen(ws: Any, key: str, letter: str, descending: bool) -> tuple[bool | None, str]:
+    """Read a sort back: its key column runs in order. Numbers and kinds are checked exactly; text only
+    loosely (Excel sorts text by the user's language), so text out of order is uncertain, not a failure."""
+    values = [row[0] for row in _as_2d(ws.Range(key).Value2)]
+    filled = [v for v in values if v is not None and v != ""]
+    order = "descending" if descending else "ascending"
+    if not filled:
+        return True, f"column {letter} of the sorted rows is empty"
+    seen = f"column {letter} now runs from {_excerpt(filled[0], 20)!r} to {_excerpt(filled[-1], 20)!r} ({order})"
+    blank = next((i for i, v in enumerate(values) if v is None or v == ""), len(values))
+    verified: bool | None = True
+    if any(v is not None and v != "" for v in values[blank:]):
+        verified = None  # a blank between values: a formula that shows nothing, sorted as text
+    step = -1 if descending else 1
+    for a, b in zip(filled, filled[1:]):
+        ra, rb = _sort_rank(a), _sort_rank(b)
+        if ra != rb:
+            if (rb - ra) * step < 0:
+                return False, seen + f"; {_excerpt(a, 20)!r} comes before {_excerpt(b, 20)!r}"
+            continue
+        if ra == 0 and (float(b) - float(a)) * step < 0:
+            return False, seen + f"; {_excerpt(a, 20)!r} comes before {_excerpt(b, 20)!r}"
+        if ra == 1:
+            ka, kb = (re.sub(r"['\-]", "", s).casefold() for s in (a, b))
+            if (kb < ka) if not descending else (kb > ka):
+                verified = None
+    return verified, seen
 
 
 async def _excel_chart(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -1961,9 +2179,27 @@ async def _excel_chart(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                "title": state.get("title", "")}
         if state.get("title_at"):
             out["title_at"] = state["title_at"]
+
+        def read() -> tuple[bool | None, str]:
+            obj_name = str(chart.Parent.Name)
+            if obj_name not in [str(o.Name) for o in _chart_objects(ws)]:
+                return False, f"{ws.Name} has no chart called {obj_name}"
+            now_title = _chart_title(chart)
+            seen = f"{obj_name} is on {ws.Name}" + (f" at {state['cells']}" if state.get("cells") else "")
+            seen += f", title {_excerpt(now_title)!r}" if now_title else ", no title"
+            verified: bool | None = True
+            if (title and now_title != title) or int(chart.ChartType) != CHART_TYPES[kind]:
+                verified = None  # the chart is there, but not all of it as asked: no duplicate from a retry
+            if failed:
+                verified = None
+                seen += "; not taken: " + ", ".join(str(f) for f in failed)
+            return verified, seen
+
+        out[_READ_BACK] = _look("office.excel_chart", read)
         return out
 
     data = await _job("Excel", work)
+    back = _read_back(data)
     summary = f"Added a {data['type']} chart of {data['range']} on {data['sheet']} ({data['chart']})."
     if data.get("cells"):
         summary += " " + fmt("It covers {cells}.", cells=data["cells"])
@@ -1974,7 +2210,7 @@ async def _excel_chart(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     if data["not_changed"]:
         summary += " " + fmt("Excel did not take: {failed}. Tell the user those parts are not done.",
                              failed=", ".join(str(c) for c in data["not_changed"]))
-    return SkillResult(True, summary, data)
+    return SkillResult(True, summary, data, **back)
 
 
 def color_code(raw: Any, what: str) -> int:
@@ -2299,8 +2535,11 @@ def _chart_left(ws: Any, obj: Any, cell_left: float) -> float:
     return float(last.Left) + float(last.Width) - cell_left - float(obj.Width)
 
 
-def _apply_chart(ws: Any, obj: Any, plan: dict[str, Any]) -> tuple[list[str], list[str]]:
-    """Make each change, then read it back: what holds is done, what does not is failed."""
+def _apply_chart(ws: Any, obj: Any, plan: dict[str, Any],
+                 placed: dict[str, str] | None = None) -> tuple[list[str], list[str]]:
+    """Make each change, then read it back: what holds is done, what does not is failed. ``placed`` gets the
+    labels of the move (``move``) and the resize (``size``), for a caller that compares before and after."""
+    placed = {} if placed is None else placed
     chart = obj.Chart
     done: list[str] = []
     failed: list[str] = []
@@ -2383,8 +2622,8 @@ def _apply_chart(ws: Any, obj: Any, plan: dict[str, Any]) -> tuple[list[str], li
 
         def resize() -> None:
             obj.Width, obj.Height = width, height
-        step(fmt("size {width} x {height} points", width=round(width), height=round(height)), resize,
-             lambda: _near(obj.Width, width) and _near(obj.Height, height))
+        placed["size"] = fmt("size {width} x {height} points", width=round(width), height=round(height))
+        step(placed["size"], resize, lambda: _near(obj.Width, width) and _near(obj.Height, height))
     if "shift" in plan:
         d_rows, d_cols = plan["shift"]  # as the user sees it: positive columns go right
         flip = -1 if _right_to_left(ws) else 1  # column A on the right: going right means fewer columns
@@ -2412,8 +2651,8 @@ def _apply_chart(ws: Any, obj: Any, plan: dict[str, Any]) -> tuple[list[str], li
         if not d_rows and not d_cols:
             failed.append(N_("a move: it is already at the sheet's edge"))
         else:
-            step(fmt("moved {how}", how=", ".join(str(part) for part in parts)), shift_chart,
-                 lambda: _near(obj.Left, x) and _near(obj.Top, y))
+            placed["move"] = fmt("moved {how}", how=", ".join(str(part) for part in parts))
+            step(placed["move"], shift_chart, lambda: _near(obj.Left, x) and _near(obj.Top, y))
     if "move_to" in plan:
         where = plan["move_to"]
         if where in ("right", "below"):
@@ -2434,6 +2673,7 @@ def _apply_chart(ws: Any, obj: Any, plan: dict[str, Any]) -> tuple[list[str], li
 
         def move() -> None:
             obj.Left, obj.Top = x, y
+        placed["move"] = label
         step(label, move, lambda: _near(obj.Left, x) and _near(obj.Top, y))
     if "colors" in plan:
         colors = plan["colors"]
@@ -2605,6 +2845,12 @@ def _title_where(chart: Any) -> str:
     return f"{down} {across}"
 
 
+def _chart_box(obj: Any) -> tuple[float, float, float, float]:
+    """Where a chart object is and how big, in points: left, top, width, height."""
+    return (round(float(obj.Left), 1), round(float(obj.Top), 1), round(float(obj.Width), 1),
+            round(float(obj.Height), 1))
+
+
 def _chart_state(obj: Any) -> dict[str, Any]:
     chart = obj.Chart
     out: dict[str, Any] = {"chart": str(obj.Name), "title": _chart_title(chart),
@@ -2682,15 +2928,53 @@ async def _excel_chart_update(args: dict[str, Any], ctx: SkillContext) -> SkillR
         wb, _ = _workbook(app, wb_name, create=False)
         ws, _ = _sheet(com, wb, sheet_name, create=False)
         obj = _find_chart(app, ws, name)
-        done, failed = _apply_chart(ws, obj, plan)
-        return {"workbook": wb.Name, "sheet": ws.Name, **_chart_state(obj), "changed": done, "not_changed": failed}
+        before = _peek(lambda: _chart_box(obj))
+        placed: dict[str, str] = {}
+        done, failed = _apply_chart(ws, obj, plan, placed)
+        after = _peek(lambda: _chart_box(obj))
+        if before is not None and after is not None:
+            # Each step reads itself back against where it meant to put the chart. That target can be where
+            # the chart already is (hidden columns, a cell it is on), so a move or a resize is also compared
+            # with before: a chart that did not move was not moved, whatever the step read back.
+            moved = abs(after[0] - before[0]) >= 0.5 or abs(after[1] - before[1]) >= 0.5
+            sized = abs(after[2] - before[2]) >= 0.5 or abs(after[3] - before[3]) >= 0.5
+            for key, changed, why in (("move", moved, "the chart did not move"),
+                                      ("size", sized, "the chart's size did not change")):
+                label = placed.get(key)
+                if label is not None and label in done and not changed:
+                    done.remove(label)
+                    failed.append(fmt("{change} (read back, {why})", change=label, why=why))
+        state = _chart_state(obj)
+
+        def read() -> tuple[bool | None, str]:
+            seen = f"{state['chart']} at {state.get('cells') or 'its place'}"
+            if after is not None:
+                seen += f": left {after[0]:g}, top {after[1]:g}, {after[2]:g} x {after[3]:g} points"
+                if before is not None and before != after:
+                    seen += f" (before: left {before[0]:g}, top {before[1]:g}, {before[2]:g} x {before[3]:g})"
+                elif before is not None:
+                    seen += " (not moved or resized)"
+            if state.get("title"):
+                seen += f"; title {_excerpt(state['title'])!r}"
+            if not done:  # every step read itself back, and none holds
+                return False, seen
+            if (before is None or after is None) and any(placed.get(k) in done for k in ("move", "size")):
+                return None, seen  # a move or resize not compared with before: no evidence either way
+            if failed:  # part of it holds: what does not, the summary says
+                return None, seen + "; not taken: " + ", ".join(str(f) for f in failed)
+            return True, seen
+
+        verdict = _look("office.excel_chart_update", read)
+        return {"workbook": wb.Name, "sheet": ws.Name, **state, "changed": done, "not_changed": failed,
+                _READ_BACK: verdict}
 
     data = await _job("Excel", work)
+    back = _read_back(data)
     label = data["chart"] + (f" ({data['title']})" if data["title"] else "")
     if not data["changed"]:
         return SkillResult(False, fmt("Nothing on {chart} changed: Excel did not take {failed}. Tell the user it "
                                       "is not done; don't say it is.", chart=label,
-                                      failed=", ".join(data["not_changed"])), data)
+                                      failed=", ".join(data["not_changed"])), data, **back)
     summary = fmt("Changed {chart} on {sheet}: {changes}.", chart=label, sheet=data["sheet"],
                   changes="; ".join(str(c) for c in data["changed"]))
     if data.get("cells"):
@@ -2700,7 +2984,7 @@ async def _excel_chart_update(args: dict[str, Any], ctx: SkillContext) -> SkillR
     if data["not_changed"]:
         summary += " " + fmt("Excel did not take: {failed}. Tell the user those parts are not done.",
                              failed=", ".join(str(c) for c in data["not_changed"]))
-    return SkillResult(True, summary, data)
+    return SkillResult(True, summary, data, **back)
 
 
 _EXCEL_SAVE_TYPES = ("xlsx", "csv", "pdf")
@@ -2716,11 +3000,13 @@ async def _excel_save(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     def work(com: ComLayer) -> dict[str, Any]:
         app, _ = _get_app(com, EXCEL, start=False)
         wb, _ = _workbook(app, wb_name, create=False)
+        since = time.time()
         if target is None:
             if not wb.Path:
                 raise OfficeError(fmt("{name} has never been saved. Give a path to save it to.", name=wb.Name))
             wb.Save()
-            return {"workbook": wb.Name, "path": str(wb.FullName), "format": "same"}
+            return {"workbook": wb.Name, "path": str(wb.FullName), "format": "same",
+                    _READ_BACK: _look("office.excel_save", lambda: _saved_in_place(wb, "Excel"))}
         path, kind = target
         alerts = app.DisplayAlerts
         app.DisplayAlerts = False  # the yes for replacing a file was asked before this ran
@@ -2752,12 +3038,45 @@ async def _excel_save(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                     app.ScreenUpdating = updating
         finally:
             app.DisplayAlerts = alerts
-        return {"workbook": wb.Name, "path": str(path), "format": kind}
+        # A copy (CSV, PDF) leaves the workbook as it was; Save As makes the workbook that file.
+        return {"workbook": wb.Name, "path": str(path), "format": kind,
+                _READ_BACK: _look("office.excel_save", lambda: _saved_as(wb, path, since, kind == "xlsx"))}
 
     data = await _job("Excel", work, FILE_TIMEOUT_S)
+    back = _read_back(data)
     if data["format"] == "same":
-        return SkillResult(True, f"Saved {data['workbook']}.", data)
-    return SkillResult(True, f"Saved {data['workbook']} as {data['format'].upper()} to {data['path']}.", data)
+        return SkillResult(True, f"Saved {data['workbook']}.", data, **back)
+    return SkillResult(True, f"Saved {data['workbook']} as {data['format'].upper()} to {data['path']}.", data,
+                       **back)
+
+
+def _saved_in_place(doc: Any, label: str) -> tuple[bool | None, str]:
+    """Read a save back: the app has no unsaved changes, and the file is on disk."""
+    full = str(doc.FullName)
+    saved = bool(doc.Saved)
+    if _is_url(full):  # a OneDrive or SharePoint file: the app's own word is all there is to read
+        on_disk, seen = True, f"{doc.Name} is saved to the cloud"
+    else:
+        on_disk, seen = _file_written(Path(full), 0.0)
+        seen = seen.replace(", written just now", "")
+    seen += "; " + (f"{label} reports no unsaved changes" if saved else f"{label} still reports unsaved changes")
+    return saved and on_disk, seen
+
+
+def _saved_as(doc: Any, path: Path, since: float, becomes: bool) -> tuple[bool | None, str]:
+    """Read a save to a file back: the file was written now, and (``becomes``) the document is that file."""
+    verified, seen = _file_written(path, since)
+    if becomes:
+        full = str(doc.FullName)
+        # In a OneDrive folder the document's name becomes a web address: then its file name is what matches.
+        same = str(doc.Name).casefold() == path.name.casefold() if _is_url(full) else _same_file(full, path)
+        seen += f"; the open document is now {doc.Name}"
+        verified = verified and same
+    return verified, seen
+
+
+def _is_url(name: str) -> bool:
+    return name.lower().startswith(("http://", "https://"))
 
 
 async def _excel_list(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -3056,8 +3375,9 @@ def _word_style(name: Any) -> int | str | None:
     return _WORD_STYLES.get(key, str(name).strip())
 
 
-def _word_write(doc: Any, paras: list[tuple[int | str | None, str]]) -> int:
-    """Write paragraphs at the end of a document in one text call, then set styles. Returns the count."""
+def _word_write(doc: Any, paras: list[tuple[int | str | None, str]]) -> tuple[int, int]:
+    """Write paragraphs at the end of a document in one text call, then set styles. Returns the count and the
+    number of the first paragraph written."""
     text = "\r".join(t for _, t in paras)
     content = doc.Content
     if int(content.End) <= 1:  # an empty document
@@ -3074,7 +3394,18 @@ def _word_write(doc: Any, paras: list[tuple[int | str | None, str]]) -> int:
                 doc.Paragraphs.Item(first + i).Style = style
             except Exception:  # noqa: BLE001 - an unknown style name: leave the paragraph Normal
                 log.debug("a Word style was not found")
-    return len(paras)
+    return len(paras), first
+
+
+def _word_written(doc: Any, paras: list[tuple[int | str | None, str]], first: int) -> tuple[bool | None, str]:
+    """Read a write back: the document has the paragraphs, and its last one reads as written."""
+    count = int(doc.Paragraphs.Count)
+    wanted = first - 1 + len(paras)
+    last = str(doc.Paragraphs.Last.Range.Text)
+    clean = lambda t: " ".join(t.replace("\r", " ").replace("\x07", " ").replace("\x0b", " ").split())  # noqa: E731
+    verified = count >= wanted and clean(last) == clean(paras[-1][1])
+    return verified, (f"{doc.Name} has {count} paragraph{'s' if count != 1 else ''}; the last reads "
+                      f"{_excerpt(last)!r}")
 
 
 def _document(app: Any, name: str | None) -> Any:
@@ -3114,12 +3445,15 @@ async def _word_new(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     def work(com: ComLayer) -> dict[str, Any]:
         app, _ = _get_app(com, WORD, start=True)
         doc = app.Documents.Add()
-        n = _word_write(doc, paras)
+        n, first = _word_write(doc, paras)
         _show_word(com, app, doc)
-        return {"document": doc.Name, "paragraphs": n}
+        return {"document": doc.Name, "paragraphs": n,
+                _READ_BACK: _look("office.word_new", lambda: _word_written(doc, paras, first))}
 
     data = await _job("Word", work)
-    return SkillResult(True, f"Created {data['document']} in Word with {data['paragraphs']} paragraphs.", data)
+    back = _read_back(data)
+    return SkillResult(True, f"Created {data['document']} in Word with {data['paragraphs']} paragraphs.", data,
+                       **back)
 
 
 _WORD_OPEN_TYPES = ("docx", "doc", "docm", "rtf", "txt", "odt", "dotx")
@@ -3129,15 +3463,22 @@ async def _word_open(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     path = await asyncio.to_thread(_source_file, args.get("path", ""), ctx, _WORD_OPEN_TYPES, "Word")
     untrusted = await asyncio.to_thread(_from_internet, path)
 
+    def opened(doc: Any, where: str) -> tuple[bool | None, str]:
+        """The document Word has open is this file."""
+        same = _same_file(str(doc.FullName), path)
+        return same, (f"{doc.Name} is open in Word{where}" if same else f"Word's open document is not {path.name}")
+
     def work(com: ComLayer) -> dict[str, Any]:
         app, _ = _get_app(com, WORD, start=True)
         for doc in app.Documents:
             if _same_file(doc.FullName, path):
                 _show_word(com, app, doc)
-                return {"document": doc.Name, "already_open": True}
+                return {"document": doc.Name, "already_open": True,
+                        _READ_BACK: _look("office.word_open", lambda: opened(doc, ""))}
         if untrusted:
             window = _open_protected(com, app, path, "Word")
-            return {"document": window.Document.Name, "already_open": False, "protected_view": True}
+            return {"document": window.Document.Name, "already_open": False, "protected_view": True,
+                    _READ_BACK: _look("office.word_open", lambda: opened(window.Document, " in Protected View"))}
         previous = app.AutomationSecurity
         app.AutomationSecurity = _MSO_FORCE_DISABLE
         try:
@@ -3145,12 +3486,18 @@ async def _word_open(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         finally:
             app.AutomationSecurity = previous
         _show_word(com, app, doc)
-        return {"document": doc.Name, "already_open": False}
+
+        def read() -> tuple[bool | None, str]:
+            listed = any(_same_file(str(d.FullName), path) for d in app.Documents)
+            return opened(doc, "") if listed else (False, f"{path.name} is not among Word's open documents")
+
+        return {"document": doc.Name, "already_open": False, _READ_BACK: _look("office.word_open", read)}
 
     data = await _job("Word", work, FILE_TIMEOUT_S)
+    back = _read_back(data)
     verb = "was already open" if data["already_open"] else "is open"
     return SkillResult(True, f"{data['document']} {verb} in Word." + _PROTECTED_NOTE * bool(data.get("protected_view")),
-                       data)
+                       data, **back)
 
 
 async def _word_append(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -3160,11 +3507,14 @@ async def _word_append(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     def work(com: ComLayer) -> dict[str, Any]:
         app, _ = _get_app(com, WORD, start=False)
         doc = _document(app, name)
-        n = _word_write(doc, paras)
-        return {"document": doc.Name, "paragraphs": n}
+        n, first = _word_write(doc, paras)
+        return {"document": doc.Name, "paragraphs": n,
+                _READ_BACK: _look("office.word_append", lambda: _word_written(doc, paras, first))}
 
     data = await _job("Word", work)
-    return SkillResult(True, f"Added {data['paragraphs']} paragraphs to the end of {data['document']}.", data)
+    back = _read_back(data)
+    return SkillResult(True, f"Added {data['paragraphs']} paragraphs to the end of {data['document']}.", data,
+                       **back)
 
 
 def _count_matches(text: str, find: str, match_case: bool, whole_word: bool) -> int:
@@ -3198,13 +3548,35 @@ async def _word_replace(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             # Wrap (stop), Format, ReplaceWith, Replace (all). "^" is Word's escape character.
             finder.Execute(find.replace("^", "^^"), match_case, whole_word, False, False, False, True, 0, False,
                            replacement.replace("^", "^^"), 2)
-        return {"document": doc.Name, "replaced": count}
+
+        def read() -> tuple[bool | None, str]:
+            if not count:  # the text was counted just now: there was nothing to replace
+                return True, f"{_excerpt(find)!r} is not in {doc.Name}; nothing to replace"
+            if _count_matches(replacement, find, match_case, whole_word):
+                # The new text holds the old (cat -> cats): the new text is what to find.
+                there = _word_has(doc, replacement, match_case, False)
+                return there, f"{_excerpt(replacement)!r} is {'now' if there else 'not'} found in {doc.Name}"
+            gone = not _word_has(doc, find, match_case, whole_word)
+            return gone, f"{_excerpt(find)!r} is {'no longer' if gone else 'still'} found in {doc.Name}"
+
+        return {"document": doc.Name, "replaced": count, _READ_BACK: _look("office.word_replace", read)}
 
     data = await _job("Word", work)
+    back = _read_back(data)
     n = data["replaced"]
     if not n:
-        return SkillResult(True, f"Found no matches in {data['document']}; nothing changed.", data)
-    return SkillResult(True, f"Replaced {n} match{'es' if n != 1 else ''} in {data['document']}.", data)
+        return SkillResult(True, f"Found no matches in {data['document']}; nothing changed.", data, **back)
+    return SkillResult(True, f"Replaced {n} match{'es' if n != 1 else ''} in {data['document']}.", data, **back)
+
+
+def _word_has(doc: Any, text: str, match_case: bool, whole_word: bool) -> bool:
+    """Word's own search of the document for a text, without reading the document out (and without replacing)."""
+    finder = doc.Content.Find
+    finder.ClearFormatting()
+    # FindText, MatchCase, MatchWholeWord, MatchWildcards, MatchSoundsLike, MatchAllWordForms, Forward,
+    # Wrap (stop), Format, ReplaceWith, Replace (none).
+    return bool(finder.Execute(text.replace("^", "^^"), match_case, whole_word, False, False, False, True, 0, False,
+                               "", 0))
 
 
 _WORD_SAVE_TYPES = ("docx", "pdf")
@@ -3220,11 +3592,13 @@ async def _word_save(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     def work(com: ComLayer) -> dict[str, Any]:
         app, _ = _get_app(com, WORD, start=False)
         doc = _document(app, name)
+        since = time.time()
         if target is None:
             if not doc.Path:
                 raise OfficeError(fmt("{name} has never been saved. Give a path to save it to.", name=doc.Name))
             doc.Save()
-            return {"document": doc.Name, "path": str(doc.FullName), "format": "same"}
+            return {"document": doc.Name, "path": str(doc.FullName), "format": "same",
+                    _READ_BACK: _look("office.word_save", lambda: _saved_in_place(doc, "Word"))}
         path, kind = target
         alerts = app.DisplayAlerts
         app.DisplayAlerts = _WD_ALERTS_NONE
@@ -3238,12 +3612,14 @@ async def _word_save(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                     doc.SaveAs(str(path), _WD_FORMAT_DOCX)
         finally:
             app.DisplayAlerts = alerts
-        return {"document": doc.Name, "path": str(path), "format": kind}
+        return {"document": doc.Name, "path": str(path), "format": kind,
+                _READ_BACK: _look("office.word_save", lambda: _saved_as(doc, path, since, kind == "docx"))}
 
     data = await _job("Word", work, FILE_TIMEOUT_S)
+    back = _read_back(data)
     if data["format"] == "same":
-        return SkillResult(True, f"Saved {data['document']}.", data)
-    return SkillResult(True, f"Saved the document as {data['format'].upper()} to {data['path']}.", data)
+        return SkillResult(True, f"Saved {data['document']}.", data, **back)
+    return SkillResult(True, f"Saved the document as {data['format'].upper()} to {data['path']}.", data, **back)
 
 
 _PARAS_PARAM = {"type": "array", "description": "Paragraphs in order. style: Title, Subtitle, Heading 1-4, Normal, "
@@ -3705,11 +4081,53 @@ async def _ppt_new(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                 com.front(int(app.HWND))
             except Exception:  # noqa: BLE001
                 pass
-        return {"presentation": pres.Name, "slides": len(slides), "images": images}
+        return {"presentation": pres.Name, "slides": len(slides), "images": images,
+                _READ_BACK: _look("office.ppt_new", lambda: _deck_seen(pres, len(slides), slides))}
 
     data = await _job("PowerPoint", work)
+    back = _read_back(data)
     return SkillResult(True, f"Created {data['presentation']} in PowerPoint with {data['slides']} slides"
-                       + (f" and {_count(images, 'picture')}." if images else "."), data)
+                       + (f" and {_count(images, 'picture')}." if images else "."), data, **back)
+
+
+def _ppt_clean(text: Any) -> str:
+    return " ".join(str(text or "").replace("\r", " ").replace("\n", " ").replace("\x0b", " ").split())
+
+
+def _slide_seen(slide: Any, content: dict[str, Any]) -> tuple[bool, str]:
+    """Read one written slide back: each text it was given, in the shape that holds it, and its picture."""
+    wanted = {role: content[role] for role in _PP_TEXT_ROLES if role in content}
+    found: dict[str, str] = {}
+    if wanted:
+        for shape in slide.Shapes:
+            if shape.HasTextFrame == _MSO_TRUE and (role := _ppt_text_role(shape)) in wanted and role not in found:
+                found[role] = str(shape.TextFrame.TextRange.Text)
+    for role, text in wanted.items():
+        if _ppt_clean(found.get(role, "")) != _ppt_clean(text):
+            return False, f"its {role} reads {_excerpt(found.get(role, ''), 30)!r}"
+    if "image" in content and not any(getattr(s, "Name", "") == _PP_IMAGE_NAME for s in slide.Shapes):
+        return False, "it has no picture from Vayke"
+    if "title" in found:
+        return True, f"its title reads {_excerpt(found['title'], 30)!r}"
+    return True, ""
+
+
+def _deck_seen(pres: Any, count: int, slides: dict[int, dict[str, Any]]) -> tuple[bool | None, str]:
+    """Read a deck back: its slide count and each slide that was written."""
+    now = int(pres.Slides.Count)
+    seen = f"{pres.Name} has {now} slide{'s' if now != 1 else ''}"
+    verified = now == count
+    notes = []
+    for number, content in sorted(slides.items()):
+        if number > now:
+            continue
+        holds, said = _slide_seen(pres.Slides.Item(number), content)
+        if not holds:
+            verified = False
+            notes.append(f"slide {number}: {said}")
+        elif said and len(notes) < 2:
+            notes.append(f"slide {number}: {said}")
+    return verified, "; ".join([seen, *notes[:4]])
 
 
 def _count(n: int, noun: str) -> str:
@@ -3782,9 +4200,29 @@ async def _ppt_update(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             out["images"] = images
         if laid_out:
             out["pictures_laid_out"] = sorted(set(laid_out))
+
+        def read() -> tuple[bool | None, str]:
+            verified: bool | None
+            verified, seen = _deck_seen(pres, target, {n: c for n, c in edits.items() if n <= target})
+            if rtl is not None:
+                holds = _deck_rtl(pres) == bool(rtl)
+                seen += f"; text runs {'right to left' if _deck_rtl(pres) else 'left to right'}"
+                verified = verified and holds
+            if theme:
+                scheme = pres.Designs.Item(1).SlideMaster.Theme.ThemeColorScheme
+                wrong = [role for role, color in theme.items()
+                         if int(scheme.Colors(_THEME_COLORS[role]).RGB) != color]
+                seen += f"; theme colours {'not ' + ', '.join(wrong) if wrong else 'as given'}"
+                verified = verified and not wrong
+            if verified and laid_out and not edits:  # pictures moved, which this does not read back
+                verified = None
+            return verified, seen
+
+        out[_READ_BACK] = _look("office.ppt_update", read)
         return out
 
     data = await _job("PowerPoint", work)
+    back = _read_back(data)
     # Say exactly what changed: "Updated" with nothing changed let the model tell the user a job was done.
     changes = []
     if data["slides_updated"]:
@@ -3808,7 +4246,7 @@ async def _ppt_update(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         return SkillResult(False, f"Nothing in {data['presentation']} changed.{hint} Tell the user; don't say it's done.",
                            data)
     return SkillResult(True, f"Updated {data['presentation']}: {'; '.join(changes)}. It has {data['slides']} slides.",
-                       data)
+                       data, **back)
 
 
 def _ppt_update_risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
@@ -3834,11 +4272,13 @@ async def _ppt_save(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     def work(com: ComLayer) -> dict[str, Any]:
         app, _ = _get_app(com, POWERPOINT, start=False)
         pres = _presentation(app, name)
+        since = time.time()
         if target is None:
             if not pres.Path:
                 raise OfficeError(fmt("{name} has never been saved. Give a path to save it to.", name=pres.Name))
             pres.Save()
-            return {"presentation": pres.Name, "path": str(pres.FullName), "format": "same"}
+            return {"presentation": pres.Name, "path": str(pres.FullName), "format": "same",
+                    _READ_BACK: _look("office.ppt_save", lambda: _saved_in_place(pres, "PowerPoint"))}
         path, kind = target
         alerts = app.DisplayAlerts
         app.DisplayAlerts = _PP_ALERTS_NONE
@@ -3846,12 +4286,15 @@ async def _ppt_save(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             pres.SaveAs(str(path), _PP_SAVE_PDF if kind == "pdf" else _PP_SAVE_PPTX)
         finally:
             app.DisplayAlerts = alerts
-        return {"presentation": pres.Name, "path": str(path), "format": kind}
+        return {"presentation": pres.Name, "path": str(path), "format": kind,
+                _READ_BACK: _look("office.ppt_save", lambda: _saved_as(pres, path, since, kind == "pptx"))}
 
     data = await _job("PowerPoint", work, FILE_TIMEOUT_S)
+    back = _read_back(data)
     if data["format"] == "same":
-        return SkillResult(True, f"Saved {data['presentation']}.", data)
-    return SkillResult(True, f"Saved the presentation as {data['format'].upper()} to {data['path']}.", data)
+        return SkillResult(True, f"Saved {data['presentation']}.", data, **back)
+    return SkillResult(True, f"Saved the presentation as {data['format'].upper()} to {data['path']}.", data,
+                       **back)
 
 
 _PPT_SLIDE_NUMBER = {"type": "integer", "minimum": 1}
@@ -3959,6 +4402,7 @@ def _insert_ppt_image(com: ComLayer, path: Path, args: dict[str, Any]) -> dict[s
     pres = _presentation(app, _str(args, "presentation"))
     slide = _ppt_image_slide(app, pres, args.get("slide"))
     _ppt_undo_entry(app)
+    before = _peek(lambda: int(slide.Shapes.Count))
     width, height = pres.PageSetup.SlideWidth, pres.PageSetup.SlideHeight
     picture = slide.Shapes.AddPicture(str(path), _MSO_FALSE, _MSO_TRUE, 0, 0, -1, -1)
     picture.LockAspectRatio = _MSO_TRUE
@@ -3969,7 +4413,17 @@ def _insert_ppt_image(com: ComLayer, path: Path, args: dict[str, Any]) -> dict[s
     picture.Top = (height - picture.Height) / 2
     if "alt_text" in args:
         picture.AlternativeText = args["alt_text"]
-    return {"presentation": pres.Name, "slide": slide.SlideIndex, "path": str(path)}
+
+    def read() -> tuple[bool | None, str]:
+        if before is None:
+            return None, ""
+        now = int(slide.Shapes.Count)
+        seen = (f"slide {slide.SlideIndex} now has {now} shapes (was {before}); the picture is "
+                f"{float(picture.Width):g} x {float(picture.Height):g} points")
+        return now == before + 1, seen
+
+    return {"presentation": pres.Name, "slide": slide.SlideIndex, "path": str(path),
+            _READ_BACK: _look("office.add_image", read)}
 
 
 def _insert_word_image(com: ComLayer, path: Path, args: dict[str, Any]) -> dict[str, Any]:
@@ -3980,10 +4434,18 @@ def _insert_word_image(com: ComLayer, path: Path, args: dict[str, Any]) -> dict[
         insertion.Collapse(_WD_COLLAPSE_END)
     except Exception:  # noqa: BLE001 - a document may be open without an editable window
         raise OfficeError(N_("Place the cursor where the picture should go in Word.")) from None
+    before = _peek(lambda: int(doc.InlineShapes.Count))
     picture = doc.InlineShapes.AddPicture(str(path), False, True, insertion)
     if "alt_text" in args:
         picture.AlternativeText = args["alt_text"]
-    return {"document": doc.Name, "path": str(path)}
+
+    def read() -> tuple[bool | None, str]:
+        if before is None:
+            return None, ""
+        now = int(doc.InlineShapes.Count)
+        return now == before + 1, f"{doc.Name} now has {now} pictures in its text (was {before})"
+
+    return {"document": doc.Name, "path": str(path), _READ_BACK: _look("office.add_image", read)}
 
 
 async def _add_image(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -3995,9 +4457,12 @@ async def _add_image(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     await asyncio.to_thread(_check_image, path)
     if args["app"] == "powerpoint":
         data = await _job("PowerPoint", lambda com: _insert_ppt_image(com, path, args))
-        return SkillResult(True, f"Added {path.name} to slide {data['slide']} of {data['presentation']}.", data)
+        back = _read_back(data)
+        return SkillResult(True, f"Added {path.name} to slide {data['slide']} of {data['presentation']}.", data,
+                           **back)
     data = await _job("Word", lambda com: _insert_word_image(com, path, args))
-    return SkillResult(True, f"Added {path.name} to {data['document']}.", data)
+    back = _read_back(data)
+    return SkillResult(True, f"Added {path.name} to {data['document']}.", data, **back)
 
 
 _add("office.add_image",
@@ -4216,8 +4681,17 @@ async def _outlook_draft(args: dict[str, Any], ctx: SkillContext) -> SkillResult
             log.warning("Outlook draft display failed: %s", type(exc).__name__)
             return unverified
         data = {"to": len(to), "cc": len(cc), "bcc": len(bcc), "attachments": len(files)}
+
+        def read() -> tuple[bool | None, str]:
+            # Only what Outlook's security prompt never guards: not the recipients, not the body.
+            sent, now_subject, attached = bool(mail.Sent), str(mail.Subject or ""), int(mail.Attachments.Count)
+            seen = (f"the draft is {'sent' if sent else 'not sent'}; its subject reads {_excerpt(now_subject)!r}; "
+                    f"{attached} attachment{'s' if attached != 1 else ''}")
+            return not sent and now_subject.strip() == subject.strip() and attached == len(files), seen
+
+        verified, seen = _look("office.outlook_draft", read)
         return SkillResult(True, "The draft email is open in Outlook for the user to review. It has not been sent.",
-                           data)
+                           data, verified=verified, seen=seen)
 
     try:
         return await _job("Outlook", work)
