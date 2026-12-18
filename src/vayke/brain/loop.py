@@ -95,6 +95,13 @@ class Outcome:
     question: str = ""  # set when state == "waiting": what the planner asked the user
     usage: Usage = field(default_factory=Usage)
     steps: int = 0
+    ended: str = ""  # how the run history records it, when ``state`` does not say (history.END_STATES)
+
+    def history_state(self) -> str:
+        """How the run history records this outcome (``history.END_STATES``)."""
+        if self.ended:
+            return self.ended
+        return "interrupted" if self.state == "stopped" else self.state
 
 
 @dataclass
@@ -329,7 +336,9 @@ class Brain:
         except asyncio.CancelledError:
             outcome = Outcome("stopped", N_("Stopped."))
         except ProviderError as exc:
-            outcome = Outcome("failed", str(exc))
+            # A connection that dropped mid-reply cut the job off; any other provider error failed it.
+            dropped = getattr(exc, "kind", "") == "stream"
+            outcome = Outcome("failed", str(exc), ended="interrupted" if dropped else "")
             self.d.events.notice("error", str(exc), exc.hint)
         except Exception as exc:  # never let a bug leave the UI stuck on "running"
             log.exception("task crashed")
@@ -346,7 +355,7 @@ class Brain:
             if st.state in ("running", "pending"):
                 st.state = "skipped"
         publish(outcome.state, outcome.summary or outcome.question)
-        runlog.close(outcome.state, outcome.summary or outcome.question,
+        runlog.close(outcome.history_state(), outcome.summary or outcome.question,
                      outcome.usage.input_tokens, outcome.usage.output_tokens)
         if me.secret_typed:
             try:
@@ -525,9 +534,9 @@ class Brain:
         t0 = time.monotonic()
         max_turns = min(s.max_turns, 4) if mode == "dry-run" else s.max_turns
         skills = self._skill_catalogue()
-        from .memory import allowed, model_context
+        from .memory import _local_spec, allowed, model_context
 
-        personal: str | None = None
+        personal: dict[bool, str] = {}  # what the model may know about the user, for a local / an online model
         turn_i = 0
         empty_turns = 0
         repeats = 0
@@ -543,9 +552,9 @@ class Brain:
                 if self._stop.is_set():
                     return Outcome("stopped", N_("Stopped."), usage=usage)
                 if turn_i >= max_turns:
-                    return Outcome("failed", N_("I ran out of steps before finishing."), usage=usage)
+                    return Outcome("failed", N_("I ran out of steps before finishing."), usage=usage, ended="gave_up")
                 if time.monotonic() - t0 > s.max_seconds:
-                    return Outcome("failed", N_("That was taking too long, so I stopped."), usage=usage)
+                    return Outcome("failed", N_("That was taking too long, so I stopped."), usage=usage, ended="gave_up")
                 turn_i += 1
                 was, mode = mode, self._follow_setting(ctx)
                 if mode == "dry-run" and was != "dry-run":
@@ -584,16 +593,22 @@ class Brain:
                     provider = planner.provider
                     context = []
                     if allowed(s, planner.spec):
-                        if personal is None:
-                            personal = await asyncio.to_thread(model_context, s, planner.spec, request)
-                        if personal and allowed(s, planner.spec):
-                            context = [personal]
+                        # Excerpts of conversations held with a model on this PC never go to an
+                        # online one, so each kind gets its own.
+                        local = _local_spec(s, planner.spec)
+                        if local not in personal:
+                            personal[local] = await asyncio.to_thread(model_context, s, planner.spec, request)
+                        if personal[local] and allowed(s, planner.spec):
+                            context = [personal[local]]
+                    # Earlier requests go only to a model the privacy settings let see them: asked for
+                    # this turn's model, as a fast cloud model may plan for a model on this PC.
+                    shared_earlier = earlier if earlier and allowed(s, planner.spec, history=True) else []
                     system = ChatMessage(role="system",
                                          text=system_prompt(mode, provider.coordinate_space, GRAMMAR_HELP,
                                                             skills=skills))
                     turn = Turn(
                         request=request, frame=frame, table=table, window=window, steps=steps,
-                        notes=turn_notes + context, earlier=earlier, coordinate_space=provider.coordinate_space,
+                        notes=turn_notes + context, earlier=shared_earlier, coordinate_space=provider.coordinate_space,
                     )
                     try:
                         result = await self._run_turn(provider, [system, user_message(turn)], ctx, steps,
@@ -638,7 +653,7 @@ class Brain:
                             left = (reason or "the screen does not show the result yet").rstrip(".")
                             if checks >= MAX_CHECKS:
                                 return Outcome("failed", fmt("I am not sure it worked. A check of the screen says: {reason}.",  # tr: {reason} is what a quick look at the screen found, in the model's words
-                                                             reason=left), usage=usage)
+                                                             reason=left), usage=usage, ended="gave_up")
                             notes.append(
                                 "You wrote done, but a check of the screen says the task is not complete: "
                                 f"{left}. Continue the task, and write done only when the new screenshot shows "
@@ -658,7 +673,7 @@ class Brain:
                     self._log_turn(turn_i, result, tstats, timing, planner, turn_started)
                     empty_turns += 1
                     if empty_turns >= 2:
-                        return Outcome("failed", N_("I did not get any steps I could carry out."), usage=usage)
+                        return Outcome("failed", N_("I did not get any steps I could carry out."), usage=usage, ended="gave_up")
                     notes.append("Your last reply contained no commands. Reply with command lines only.")
                     await self._hand_over(planner, "empty reply")
                     continue
@@ -684,7 +699,7 @@ class Brain:
                     if frame_diff(frame, fresh) < 1.0:
                         repeats += 1
                         if repeats >= 2:
-                            return Outcome("failed", N_("I got stuck repeating the same step without any effect."), usage=usage)
+                            return Outcome("failed", N_("I got stuck repeating the same step without any effect."), usage=usage, ended="gave_up")
                         notes.append(
                             "Your last commands were the same as the time before and the screen did not "
                             "change. Try a different approach."

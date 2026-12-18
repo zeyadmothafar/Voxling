@@ -90,6 +90,7 @@ class WorkerOutcome:
     usage: Usage = field(default_factory=Usage)
     model: str = ""
     steps: list[str] = field(default_factory=list)  # what was done and what came of it (may quote typed text)
+    ended: str = ""  # "gave_up" when Vayke stopped trying (out of steps or time, nothing changing)
 
     @property
     def ok(self) -> bool:
@@ -644,7 +645,7 @@ class ScreenWorker:
             if self.stopping():
                 return WorkerOutcome(state="stopped", summary="The screen job was stopped.", turns=turn_no)
             if self.clock() - started > self.max_seconds:
-                return WorkerOutcome(state="failed", turns=turn_no,
+                return WorkerOutcome(state="failed", turns=turn_no, ended="gave_up",
                                      summary="The screen job took too long, so Vayke stopped it before it was done.")
             controls, ids = self.controls(shot)
             pictures = [shot.picture()] + ([zoom] if zoom is not None else [])
@@ -732,10 +733,10 @@ class ScreenWorker:
             if any(a.name not in (FINISH, ZOOM) for a in turn.actions):
                 stale = 0 if changed_now else stale + 1
             if stale >= STALE_END:
-                return WorkerOutcome(state="failed", turns=turn_no,
+                return WorkerOutcome(state="failed", turns=turn_no, ended="gave_up",
                                      summary=f"Nothing on the screen changed in the last {stale} steps, so Vayke "
                                              "stopped without finishing the job.")
-        return WorkerOutcome(state="failed", turns=self.max_turns,
+        return WorkerOutcome(state="failed", turns=self.max_turns, ended="gave_up",
                              summary="Vayke ran out of steps before the screen job was done.")
 
     async def _settle(self) -> None:

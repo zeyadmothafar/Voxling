@@ -86,6 +86,8 @@ def local_command(text: str, settings) -> str | None:
     if lookup or recap:
         hits = recall(lookup[1] if lookup else text) if settings.history_enabled else []
         return "\n".join(hits)[:650] or N_("No matching conversations in local history.")
+    if practicing(settings):
+        return N_("Practice: Vayke would have saved that preference. Nothing was saved.")
     note = match[1].strip()
     with _lock:
         existing = read_preferences().splitlines()
@@ -282,9 +284,24 @@ def _local_spec(settings, spec: str) -> bool:
         return False
 
 
-def allowed(settings, spec: str) -> bool:
-    """Check the actual planner for each turn, including fast-provider handovers."""
+LIVE_SPEC = "live:"  # a live conversation: always an online service
+
+
+def practicing(settings) -> bool:
+    """Practice mode: nothing is saved for good (preferences, settings, files, images)."""
+    return getattr(settings, "mode", "") == "dry-run"
+
+
+def allowed(settings, spec: str, *, history: bool = False) -> bool:
+    """The one privacy gate: may the model ``spec`` be told what Vayke keeps about the user?
+
+    Preferences need Settings > Privacy's memory on, and either "Share it with the model" on or a
+    model that runs on this PC. ``history``: earlier requests and past conversations too, which also
+    need the history on. Ask it for the model of each request (a fast cloud model can plan a turn for
+    a local one); a live conversation is ``LIVE_SPEC``."""
     if not settings.memory_enabled:
+        return False
+    if history and not settings.history_enabled:
         return False
     if settings.memory_cloud:
         return True
@@ -323,6 +340,13 @@ class LiveHistory:
         self.lines: deque[tuple[str, str, float]] = deque(maxlen=200)
         self.generation = history.history_generation
         self.started = time.time()
+        self.mode = ""  # the last mode it was held in outside Practice; "" while all of it was Practice
+        self.outcome = "done"  # how its latest request ended: done | interrupted | failed | gave_up
+
+    def mark(self, outcome: str) -> None:
+        """How the latest request ended (``history.END_STATES``)."""
+        if outcome in history.END_STATES:
+            self.outcome = outcome
 
     def enabled(self) -> bool:
         return self.settings.memory_enabled and self.settings.history_enabled
@@ -332,8 +356,11 @@ class LiveHistory:
             self.lines.clear()
             self.generation = history.history_generation
             self.started = time.time()
+            self.mode = ""
         if self.enabled() and line and _safe(line) and not _remember.match(line):
             self.lines.append((who, line[:1500], round(time.time(), 3)))
+            if not practicing(self.settings):
+                self.mode = self.settings.mode  # a line said outside Practice: it may have acted for real
 
     def save(self) -> None:
         with history.history_lock:
@@ -344,8 +371,9 @@ class LiveHistory:
                 self.lines.clear()
                 return
             summary = next((s for k, s, _ in reversed(self.lines) if k == "say"), "")
-            log = history.RunLog(title[:200], self.settings.mode, self.engine, started=self.started)
+            # A conversation held only in Practice is recorded as Practice, whatever the mode is as it ends.
+            log = history.RunLog(title[:200], self.mode or "dry-run", self.engine, started=self.started)
             for kind, line, stamp in self.lines:
                 log.event(kind, text=line, t=stamp)
-            log.close("done", summary[:350])
+            log.close(self.outcome, summary[:350])
             self.lines.clear()
