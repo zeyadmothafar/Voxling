@@ -1153,6 +1153,7 @@
   "The clipboard may hold a password or other private text.": "El Portapapeles puede contener una contraseña u otro texto privado.",
   "The command ended with exit code {code}.": "El comando terminó con el código de salida {code}.",
   "The command took longer than {seconds} seconds, so Vayke stopped it.": "El comando tardó más de {seconds} segundos, así que Vayke lo detuvo.",
+  "The command was stopped before it finished.": "El comando se detuvo antes de terminar.",
   "The connection to Google dropped.": "Se cortó la conexión con Google.",
   "The connection to Google was lost.": "Se perdió la conexión con Google.",
   "The connection to OpenAI dropped.": "Se cortó la conexión con OpenAI.",

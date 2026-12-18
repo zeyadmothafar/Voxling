@@ -1153,6 +1153,7 @@
   "The clipboard may hold a password or other private text.": "Het klembord bevat misschien een wachtwoord of andere privétekst.",
   "The command ended with exit code {code}.": "De opdracht is gestopt met afsluitcode {code}.",
   "The command took longer than {seconds} seconds, so Vayke stopped it.": "De opdracht duurde langer dan {seconds} seconden, dus Vayke heeft hem gestopt.",
+  "The command was stopped before it finished.": "De opdracht is gestopt voordat hij klaar was.",
   "The connection to Google dropped.": "De verbinding met Google is weggevallen.",
   "The connection to Google was lost.": "De verbinding met Google is verbroken.",
   "The connection to OpenAI dropped.": "De verbinding met OpenAI viel weg.",
