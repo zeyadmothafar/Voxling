@@ -24,7 +24,7 @@ from typing import Any, AsyncIterator, Mapping
 
 import httpx
 
-from ...core.text import fmt
+from ...core.text import N_, fmt
 from ...core.types import ProviderError, Usage
 from .base import (
     HINT_BLOCKED,
@@ -135,6 +135,15 @@ class GeminiProvider(HttpProvider):
         if status == 400 and ("API_KEY_INVALID" in text or "API key not valid" in text):
             # Gemini answers a bad key with 400, not 401.
             return make_error(fmt("{service} rejected the key.", service=LABEL), status=401, hint=HINT_KEY, code="API_KEY_INVALID")
+        lowered = text.lower()
+        if status == 400 and ("enable billing" in lowered or "free tier is not available" in lowered):
+            # The free tier is not offered in this country: the key works once billing is on.
+            return make_error(fmt("{service} needs billing turned on for this key here.", service=LABEL), status=402,
+                              hint=N_("Turn on billing for the key in Google AI Studio, or pick another service in "
+                                      "Settings > Your key."), code="billing_required")
+        if status == 400 and "location is not supported" in lowered:
+            return make_error(fmt("{service} does not offer this in your country yet.", service=LABEL), status=400,
+                              hint=N_("Pick another service in Settings > Your key."), code="unsupported_location")
         return error_from_status(self.label, status, body, model=self.model, headers=headers)
 
     # -- streaming
