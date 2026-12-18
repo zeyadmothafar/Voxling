@@ -1379,6 +1379,7 @@ def _guard(name: str, do: Callable[[dict[str, Any], SkillContext], Any]):
 _EDITS: dict[str, tuple[str, str]] = {
     "office.excel_fill": (EXCEL, "workbook"), "office.excel_formula_column": (EXCEL, "workbook"),
     "office.excel_table": (EXCEL, "workbook"), "office.excel_sort": (EXCEL, "workbook"),
+    "office.excel_total_row": (EXCEL, "workbook"),
     "office.excel_chart": (EXCEL, "workbook"), "office.excel_chart_update": (EXCEL, "workbook"),
     "office.word_append": (WORD, "document"), "office.word_replace": (WORD, "document"),
     "office.ppt_update": (POWERPOINT, "presentation"),
@@ -1460,7 +1461,7 @@ def _attach_snapshot(result: SkillResult, snap: dict[str, Any] | None) -> None:
     if not snap:
         return
     data = result.data if isinstance(result.data, dict) else {}
-    if result.ok and result.verified is not False and not data.get("new_workbook"):
+    if result.ok and result.verified is not False and not data.get("new_workbook") and not data.get("unchanged"):
         from .undo import step
 
         result.undo = [step("undo.office_restore", **snap)]
@@ -2201,14 +2202,286 @@ async def _excel_table(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     return SkillResult(True, f"Made {data['range']} on {data['sheet']} a table ({data['table']}).", data, **back)
 
 
+# --------------------------------------------------------------------------- sorting
+#
+# "Sort by the second column": rows of a table, or of the block of data the sheet starts with, are put in order
+# by one to three columns, through Excel's own sort (numbers, dates and text keep their type and format; a
+# formula that only uses its own row moves with it). What the sort works on is decided here, not by the model:
+# - the table (ListObject) the selection is in, else the sheet's first table: sorted by the table's own sort,
+#   which keeps its header and its totals row;
+# - else the block of data at the top of the sheet (Excel's current region: up to the first empty row and
+#   column). A title alone above the header is left out, and so are totals under the data: bottom rows whose
+#   formulas add up the rows above them. Sorting those along (the used range, before) moved the sums into the
+#   data and Excel worked them out again, so the column came out of order and the job failed.
+# The read-back checks the header row is where it was, every row is still whole (the same rows, only in
+# another order), and the key columns now run in order.
+
+_SORT_MAX_KEYS = 3
+_SORT_READ_ROWS = 20000  # a sort is read back over its first rows at most (one call)
+_SORT_CHECK_CELLS = 200_000  # whole rows are compared before and after up to this many cells
+_SORT_SCAN = 100  # rows and columns read to find where the data starts
+_SORT_TOTALS = 5  # bottom rows looked at for totals
+_XL_TOP_TO_BOTTOM = 1
+_ORDINALS = {
+    "first": 1, "1st": 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3, "fourth": 4, "4th": 4, "fifth": 5,
+    "5th": 5, "sixth": 6, "6th": 6, "seventh": 7, "7th": 7, "eighth": 8, "8th": 8, "ninth": 9, "9th": 9,
+    "tenth": 10, "10th": 10,
+}
+_A1_REF = re.compile(r"(?<![A-Za-z0-9_.!$:'\]@\[])\$?([A-Za-z]{1,3})\$?(\d{1,7})(?::\$?([A-Za-z]{1,3})\$?(\d{1,7}))?"
+                     r"(?![A-Za-z0-9_(!])")
+_COL_REF = re.compile(r"(?<![A-Za-z0-9_.!$:'\]@\[])\$?([A-Za-z]{1,3}):\$?([A-Za-z]{1,3})(?![A-Za-z0-9_(!])")
+_ROW_REF = re.compile(r"(?<![A-Za-z0-9_.!$:'\]@\[])\$?(\d{1,7}):\$?(\d{1,7})(?![A-Za-z0-9_(!])")
+_QUOTED = re.compile(r'"[^"]*"')
+# Functions whose result depends on where the cell is (a column of them cannot be sorted by), and functions
+# that change on every calculation (left out when the rows are compared before and after).
+_POSITIONAL = re.compile(r"(?<![A-Za-z0-9_.])(ROW|COLUMN|OFFSET|INDIRECT|SEQUENCE)\s*\(", re.I)
+_VOLATILE = re.compile(r"(?<![A-Za-z0-9_.])(RAND|RANDBETWEEN|RANDARRAY|NOW|TODAY|CELL|INFO)\s*\(", re.I)
+
+
+def _formula_refs(formula: str) -> list[tuple[int, int, int, int]]:
+    """``(top, left, bottom, right)`` of every cell or range a formula names on its own sheet."""
+    text = _QUOTED.sub('""', formula)
+    out: list[tuple[int, int, int, int]] = []
+    for m in _COL_REF.finditer(text):
+        try:
+            a, b = col_number(m.group(1)), col_number(m.group(2))
+        except OfficeError:
+            continue
+        out.append((1, min(a, b), MAX_ROWS, max(a, b)))
+    for m in _ROW_REF.finditer(text):
+        a, b = int(m.group(1)), int(m.group(2))
+        out.append((min(a, b), 1, max(a, b), MAX_COLS))
+    for m in _A1_REF.finditer(text):
+        try:
+            c1, r1 = col_number(m.group(1)), int(m.group(2))
+            c2, r2 = (col_number(m.group(3)), int(m.group(4))) if m.group(3) else (c1, r1)
+        except OfficeError:
+            continue  # a name such as LOG10 or TAX2024, not a cell
+        out.append((min(r1, r2), min(c1, c2), max(r1, r2), max(c1, c2)))
+    return out
+
+
+def _uses_other_rows(formula: Any, row: int, rows: tuple[int, int], cols: tuple[int, int]) -> bool:
+    """A formula in ``row`` uses cells of other rows within ``rows`` and ``cols`` (a sum, a running total)."""
+    if not (isinstance(formula, str) and formula.startswith("=")):
+        return False
+    for top, left, bottom, right in _formula_refs(formula):
+        if right < cols[0] or left > cols[1] or bottom < rows[0] or top > rows[1]:
+            continue
+        if not top == bottom == row:
+            return True
+    return False
+
+
+def _sort_column(spec: Any, heads: list[Any] | None, left: int, ncols: int) -> int:
+    """The sheet column a key names: header text, a column letter, or a place in the data (2, "2nd", "second")."""
+    text = " ".join(str(spec if spec is not None else "").split())
+    if not text:
+        raise OfficeError(N_("Say which column to sort by: its header, its letter, or its place (2 for the second "
+                             "column)."))
+    key = text.casefold()
+    for i, h in enumerate(heads or []):
+        if h is not None and " ".join(str(h).split()).casefold() == key:
+            return left + i
+    bare = re.sub(r"^(?:the\s+)?(?:col(?:umn)?\.?\s*)?", "", key).strip()
+    bare = re.sub(r"\s*col(?:umn)?$", "", bare).strip()
+    place = int(bare) if bare.isdigit() else _ORDINALS.get(bare)
+    if bare in ("last",):
+        place = ncols
+    if place is not None:
+        if not 1 <= place <= ncols:
+            raise OfficeError(fmt_n("The data has only {n} column.", "The data has only {n} columns.", ncols, n=ncols))
+        return left + place - 1
+    try:
+        col = col_number(bare)
+    except OfficeError:
+        raise OfficeError(fmt("No column is called {column}.", column=text)) from None
+    if not left <= col < left + ncols:
+        raise OfficeError(fmt("Column {column} is outside the data ({range}).",
+                              column=col_letters(col), range=f"{col_letters(left)}:{col_letters(left + ncols - 1)}"))
+    return col
+
+
+def _sort_keys(args: dict[str, Any]) -> list[tuple[Any, bool]]:
+    """``[(column, descending)]``: the column, then ``then_by``."""
+    def desc(order: Any) -> bool:
+        return str(order or "ascending").strip().lower().startswith(("desc", "z", "high", "large", "new"))
+
+    keys = [(args.get("column"), desc(args.get("order")))]
+    for extra in args.get("then_by") or []:
+        if isinstance(extra, dict):
+            keys.append((extra.get("column"), desc(extra.get("order"))))
+        else:
+            keys.append((extra, False))
+    if len(keys) > _SORT_MAX_KEYS:
+        raise OfficeError(fmt("Sort by at most {n} columns at once.", n=_SORT_MAX_KEYS))
+    if any(c is None or not str(c).strip() for c, _ in keys):
+        raise OfficeError(N_("Say which column to sort by: its header, its letter, or its place (2 for the second "
+                             "column)."))
+    return keys
+
+
+def _active_table(app: Any, ws: Any) -> Any:
+    """The table the selection is in on this sheet, else the sheet's first table, else None."""
+    tables = ws.ListObjects
+    if not int(tables.Count):
+        return None
+    try:
+        cell = app.ActiveCell
+        if cell is not None and str(cell.Worksheet.Name) == str(ws.Name):
+            r, c = int(cell.Row), int(cell.Column)
+            for i in range(1, int(tables.Count) + 1):
+                top, left, nrows, ncols = _bounds(tables.Item(i).Range)
+                if top <= r < top + nrows and left <= c < left + ncols:
+                    return tables.Item(i)
+    except Exception:  # noqa: BLE001 - no selection (a chart sheet, a hidden window): the first table
+        pass
+    return tables.Item(1)
+
+
+def _row_filled(row: tuple) -> int:
+    return sum(1 for v in row if v is not None and v != "")
+
+
+def _data_block(ws: Any) -> tuple[int, int, int, int]:
+    """The block of data the sheet starts with: Excel's current region around its first filled cell, past a
+    title or a note standing alone above it (a block of fewer than three rows)."""
+    u_top, u_left, u_rows, u_cols = _bounds(ws.UsedRange)
+    rows, cols = min(u_rows, _SORT_SCAN), min(u_cols, _SORT_SCAN)
+    grid = _as_2d(ws.Range(range_address(u_top, u_left, rows, cols)).Value2)
+    starts = [(u_top + i, u_left + next(j for j, v in enumerate(row) if v is not None and v != ""))
+              for i, row in enumerate(grid) if _row_filled(row)]
+    if not starts:
+        raise OfficeError(N_("The sheet is empty."))
+    best = None
+    below = 0
+    for r, c in starts:
+        if r <= below:
+            continue
+        block = _bounds(ws.Range(cell_address(r, c)).CurrentRegion)
+        best = best or block
+        if block[2] >= 3:
+            best = block
+            break
+        below = block[0] + block[2] - 1
+    top, left, nrows, ncols = best
+    if nrows >= 3 and ncols >= 2:  # a title on its own row, right above the header: not part of the data
+        first_two = _as_2d(ws.Range(range_address(top, left, 2, ncols)).Value2)
+        if _row_filled(first_two[0]) == 1 and _row_filled(first_two[1]) >= 2:
+            top, nrows = top + 1, nrows - 1
+    return top, left, nrows, ncols
+
+
+_TOTAL_WORDS = frozenset({"total", "totals", "grand total", "subtotal", "sum", "totaal", "gesamt", "somme", "suma",
+                          "totale", "المجموع", "الإجمالي", "المجموع الكلي", "الاجمالي"})
+
+
+def _is_total_label(row: tuple) -> bool:
+    first = next((v for v in row if v not in (None, "")), None)
+    return isinstance(first, str) and first.strip().rstrip(":").strip().casefold() in _TOTAL_WORDS
+
+
+def _totals_under(ws: Any, top: int, left: int, nrows: int, ncols: int, body: int) -> int:
+    """How many rows at the bottom of a block are totals: their formulas use the rows above them, or they start
+    with a label such as "Total"."""
+    scan = min(_SORT_TOTALS, nrows - body - 2)  # at least two rows stay to sort
+    if scan <= 0:
+        return 0
+    first = top + nrows - scan
+    formulas = _as_2d(ws.Range(range_address(first, left, scan, ncols)).Formula)
+    cut = 0
+    for i in reversed(range(scan)):
+        r = first + i
+        if any(_uses_other_rows(f, r, (top + body, r - 1), (left, left + ncols - 1)) for f in formulas[i]) or (
+                _is_total_label(formulas[i])):
+            cut += 1
+        else:
+            break
+    return cut
+
+
+def _cell_key(v: Any) -> Any:
+    if isinstance(v, float) and v.is_integer():
+        return int(v)
+    return v
+
+
+def _key_cmp(a: Any, b: Any, descending: bool) -> int | None:
+    """Where Excel puts ``a`` against ``b`` on one key: -1 before, 0 a tie, 1 after; None when unsure (text is
+    ordered by the user's language, and a formula showing nothing sorts as text). Blanks go last either way."""
+    if a is None or b is None:
+        return 0 if a is b else (1 if a is None else -1)
+    if a == "" or b == "":
+        return 0 if a == b else None
+    ra, rb = _sort_rank(a), _sort_rank(b)
+    step = -1 if descending else 1
+    if ra != rb:
+        return step * (-1 if ra < rb else 1)
+    if ra == 0:
+        x, y = float(a), float(b)
+    elif ra == 1:
+        x, y = (re.sub(r"['\-]", "", s).casefold() for s in (a, b))
+    elif ra == 2:
+        x, y = bool(a), bool(b)
+    else:
+        return 0
+    if x == y:
+        return 0
+    order = step * (-1 if x < y else 1)
+    return None if ra == 1 and order > 0 else order
+
+
+def _sort_seen(ws: Any, body: str, header: str | None, before: dict[str, Any], keys: list[tuple[int, bool]],
+               letters: str, filtered: bool) -> tuple[bool | None, str]:
+    """Read a sort back: the header row is where it was, the rows are the same rows, the keys run in order."""
+    order = ", ".join(f"{col_letters(c)} {'descending' if d else 'ascending'}" for c, d in keys)
+    left = before["left"]
+    if header is not None and before.get("header") is not None:
+        if _as_2d(ws.Range(header).Value2)[0] != before["header"]:
+            return False, f"the header row ({header}) is not what it was"
+    if before.get("rows") is not None:
+        rows = [tuple(r) for r in _as_2d(ws.Range(body).Value2)]
+        keep = [i for i in range(len(rows[0]) if rows else 0) if left + i not in before["moving"]]
+
+        def whole(rs: list[tuple]) -> collections.Counter:
+            return collections.Counter(tuple(_cell_key(r[i]) for i in keep) for r in rs)
+
+        if whole(rows) != whole(before["rows"]):
+            return False, f"the rows of {body} changed while sorting, not only their order"
+        values = [[r[c - left] for c, _ in keys] for r in rows]
+        same = rows == before["rows"]
+    else:  # a very large sort: its key columns, over their first rows
+        top = int(ws.Range(body).Row)
+        n = min(int(ws.Range(body).Rows.Count), _SORT_READ_ROWS)
+        cols = [_as_2d(ws.Range(range_address(top, c, n, 1)).Value2) for c, _ in keys]
+        values = [[col[i][0] for col in cols] for i in range(n)]
+        same = False
+    seen = f"{len(values)} rows of {body} are whole and run by {letters} ({order})"
+    if values:
+        seen += f", from {_excerpt(values[0][0], 20)!r} to {_excerpt(values[-1][0], 20)!r}"
+    if same:
+        seen += "; they were already in that order"
+    verified: bool | None = True
+    for a, b in zip(values, values[1:]):
+        for k, (_, descending) in enumerate(keys):
+            c = _key_cmp(a[k], b[k], descending)
+            if c == 0:
+                continue
+            if c is None:
+                verified = None
+            elif c > 0:
+                if filtered:  # a filter on the sheet: Excel sorts only the rows it shows
+                    return None, seen + "; a filter hides some rows"
+                return False, seen + f"; {_excerpt(a[k], 20)!r} comes before {_excerpt(b[k], 20)!r}"
+            break
+    return verified, seen
+
+
 async def _excel_sort(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
-    column = _str(args, "column")
-    if not column:
-        raise OfficeError(N_("Say which column to sort by: its letter or its header."))
+    wanted = _sort_keys(args)
     raw = _str(args, "range")
     if raw:
         parse_range(raw)
-    descending = str(args.get("order", "ascending")).lower().startswith("desc")
     has_header = args.get("has_header", True)
     wb_name, sheet_name = _str(args, "workbook"), _str(args, "sheet")
 
@@ -2216,46 +2489,305 @@ async def _excel_sort(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         app, _ = _get_app(com, EXCEL, start=False)
         wb, _ = _workbook(app, wb_name, create=False)
         ws, _ = _sheet(com, wb, sheet_name, create=False)
-        top, left, nrows, ncols = _data_region(ws, raw)
-        col = None
-        if has_header:
-            heads = _as_2d(ws.Range(range_address(top, left, 1, ncols)).Value2)[0]
-            for i, h in enumerate(heads):
-                if isinstance(h, str) and h.strip().casefold() == column.casefold():
-                    col = left + i
-                    break
-        if col is None:
-            try:
-                col = col_number(column)
-            except OfficeError:
-                raise OfficeError(fmt("No column is called {column}.", column=column)) from None
-        if not left <= col < left + ncols:
-            raise OfficeError(fmt("Column {column} is outside the data ({range}).",
-                                  column=col_letters(col), range=range_address(top, left, nrows, ncols)))
-        body = 1 if has_header else 0
-        if nrows - body < 2:
+        table = None if raw else _active_table(app, ws)
+        left_out = ""
+        if table is not None:
+            header = bool(table.ShowHeaders)
+            data = table.DataBodyRange
+            if data is None:
+                raise OfficeError(N_("There is nothing to sort."))
+            b_top, left, b_rows, ncols = _bounds(data)
+            top, nrows = b_top - header, b_rows + header
+        else:
+            header = bool(has_header)
+            top, left, nrows, ncols = parse_range(raw) if raw else _data_block(ws)
+            if not raw:
+                cut = _totals_under(ws, top, left, nrows, ncols, int(header))
+                if cut:
+                    left_out = range_address(top + nrows - cut, left, cut, ncols)
+                    nrows -= cut
+        body_top, body_rows = top + header, nrows - header
+        if body_rows < 2:
             raise OfficeError(N_("There is nothing to sort."))
-        sort = ws.Sort
+        heads = list(_as_2d(ws.Range(range_address(top, left, 1, ncols)).Value2)[0]) if header else None
+        keys = [(_sort_column(c, heads, left, ncols), d) for c, d in wanted]
+        body = range_address(body_top, left, body_rows, ncols)
+        # Formulas that use other rows of the data work out new values once the rows move.
+        moving: set[int] = set()
+        changing: set[int] = set()
+        before: dict[str, Any] = {"left": left, "moving": changing, "header": tuple(heads) if heads else None,
+                                  "rows": None}
+        if body_rows * ncols <= _SORT_CHECK_CELLS:
+            formulas = _as_2d(ws.Range(body).Formula)
+            for i, row in enumerate(formulas):
+                for j, f in enumerate(row):
+                    if not (isinstance(f, str) and f.startswith("=")) or left + j in moving:
+                        continue
+                    if _uses_other_rows(f, body_top + i, (body_top, body_top + body_rows - 1),
+                                        (left, left + ncols - 1)) or _POSITIONAL.search(f):
+                        moving.add(left + j)
+                        changing.add(left + j)
+                    elif _VOLATILE.search(f):
+                        changing.add(left + j)
+            before["rows"] = [tuple(r) for r in _as_2d(ws.Range(body).Value2)]
+        for c, _ in keys:
+            if c in moving:
+                raise OfficeError(fmt("Column {column} is worked out from other rows, so sorting by it would "
+                                      "change its values. Sort by another column.", column=col_letters(c)))
+        if table is not None:
+            sort = table.Sort
+        else:
+            sort = ws.Sort
         sort.SortFields.Clear()
-        sort.SortFields.Add(ws.Range(range_address(top + body, col, nrows - body, 1)), 0,
-                            _XL_DESCENDING if descending else _XL_ASCENDING)
-        sort.SetRange(ws.Range(range_address(top, left, nrows, ncols)))
-        sort.Header = _XL_YES if has_header else _XL_NO
+        for c, d in keys:
+            sort.SortFields.Add(ws.Range(range_address(body_top, c, body_rows, 1)), 0,
+                                _XL_DESCENDING if d else _XL_ASCENDING)
+        if table is None:
+            sort.SetRange(ws.Range(range_address(top, left, nrows, ncols)))
+        sort.Header = _XL_YES if header else _XL_NO
         sort.MatchCase = False
+        sort.Orientation = _XL_TOP_TO_BOTTOM
         sort.Apply()
-        key = range_address(top + body, col, min(nrows - body, _SORT_READ_ROWS), 1)
-        return {"workbook": wb.Name, "sheet": ws.Name, "range": range_address(top, left, nrows, ncols),
-                "column": col_letters(col), "rows": nrows - body, "descending": descending,
-                _READ_BACK: _look("office.excel_sort", lambda: _sort_seen(ws, key, col_letters(col), descending))}
+        try:
+            filtered = bool(ws.FilterMode)
+        except Exception:  # noqa: BLE001
+            filtered = False
+        letters = " then ".join(col_letters(c) for c, _ in keys)
+        head_at = range_address(top, left, 1, ncols) if header else None
+        out = {"workbook": wb.Name, "sheet": ws.Name, "range": range_address(top, left, nrows, ncols),
+               "header_row": head_at or "",
+               "column": col_letters(keys[0][0]), "rows": body_rows, "descending": keys[0][1],
+               "keys": [{"column": col_letters(c), "order": "descending" if d else "ascending",
+                         **({"header": _excerpt(heads[c - left], 40)} if heads and heads[c - left] is not None
+                            else {})} for c, d in keys],
+               _READ_BACK: _look("office.excel_sort",
+                                 lambda: _sort_seen(ws, body, head_at, before, keys, letters, filtered))}
+        if table is not None:
+            out["table"] = str(table.Name)
+        if left_out:
+            out["left_in_place"] = left_out
+        if moving:
+            out["recalculated_columns"] = [col_letters(c) for c in sorted(moving)]
+        return out
 
     data = await _job("Excel", work)
     back = _read_back(data)
-    order = "descending" if data["descending"] else "ascending"
-    return SkillResult(True, f"Sorted {data['range']} on {data['sheet']} by column {data['column']} ({order}).", data,
-                       **back)
+    order = ", then ".join(f"{k['column']} ({k['order']})" for k in data["keys"])
+    summary = f"Sorted {data['rows']} rows of {data['range']} on {data['sheet']} by column {order}"
+    summary += f", keeping the header row ({data['header_row']}) on top." if data["header_row"] else "."
+    if data.get("table"):
+        summary = summary[:-1] + f" (table {data['table']})."
+    if data.get("left_in_place"):
+        summary += f" The totals under the data ({data['left_in_place']}) stayed where they were."
+    if data.get("recalculated_columns"):
+        summary += (f" Formulas in column {', '.join(data['recalculated_columns'])} use other rows, so their "
+                    "results follow the new order.")
+    return SkillResult(True, summary, data, **back)
 
 
-_SORT_READ_ROWS = 20000  # a sort is read back over its first rows at most (one call)
+# --------------------------------------------------------------------------- a total row
+#
+# "Add a total row": under the data block (or the selected table), one row with a label ("Total") and a total
+# under each column of numbers. In a table it is the table's own totals row (ListObject.ShowTotals, SUBTOTAL
+# formulas); under a plain range, =SUM(B2:B13) style formulas in bold. Columns of dates, years and IDs are not
+# summed unless named. Each total is read back and compared with the column's own numbers. Before 0.4.1 there
+# was no skill for it: the model tried office.excel_fill without a start cell, which landed on the header and
+# was refused ("already has data").
+
+TOTAL_FUNCTIONS = {"sum": ("SUM", 1), "average": ("AVERAGE", 2), "count": ("COUNT", 4), "min": ("MIN", 5),
+                   "max": ("MAX", 6)}  # name -> (worksheet function, XlTotalsCalculation)
+_XL_TOTALS_NONE = 0
+_DATE_FORMAT = re.compile(r'(?:^|[^\\"])(?:[dy]|mmm)', re.I)  # a number format that shows a date
+_NOT_TOTALLED = re.compile(r"^(year|yr|id|#|no\.?|nr\.?|number|code|zip|postcode|phone|month|day|date|week|"
+                           r"quarter|السنة|العام|año|année|jaar)$|[\s_]id$", re.I)
+_MAX_TOTAL_COLUMNS = 50
+
+
+def _aggregate(func: str, numbers: list[float]) -> float | None:
+    if func == "count":
+        return float(len(numbers))
+    if not numbers:
+        return 0.0 if func == "sum" else None
+    if func == "sum":
+        return float(math.fsum(numbers))
+    if func == "average":
+        return float(math.fsum(numbers)) / len(numbers)
+    return float(min(numbers) if func == "min" else max(numbers))
+
+
+def _numbers(column: list[Any]) -> list[float]:
+    return [float(v) for v in column if isinstance(v, (int, float)) and not isinstance(v, bool)
+            and not (isinstance(v, int) and v in _XL_ERRORS)]
+
+
+def _totals_columns(ws: Any, heads: list[Any] | None, rows: tuple, left: int, b_top: int, b_rows: int,
+                    wanted: list[Any]) -> list[int]:
+    """The columns to total: the named ones, else every column of numbers that is not dates, years or IDs."""
+    ncols = len(rows[0]) if rows else 0
+    if wanted:
+        cols = []
+        for w in wanted:
+            c = _sort_column(w, heads, left, ncols)
+            if c not in cols:
+                cols.append(c)
+        return cols
+    out = []
+    for j in range(ncols):
+        values = [r[j] for r in rows if r[j] is not None and r[j] != ""]
+        if not values or len(_numbers(values)) != len(values):
+            continue
+        head = heads[j] if heads else None
+        if isinstance(head, str) and _NOT_TOTALLED.search(head.strip()):
+            continue
+        fmt_ = ws.Range(range_address(b_top, left + j, b_rows, 1)).NumberFormat
+        if isinstance(fmt_, str) and _DATE_FORMAT.search(fmt_.replace("[Red]", "")):
+            continue
+        out.append(left + j)
+    return out
+
+
+async def _excel_total_row(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    func = str(args.get("function") or "sum").strip().lower()
+    if func not in TOTAL_FUNCTIONS:
+        raise OfficeError(fmt("A total can be: {kinds}.", kinds=", ".join(TOTAL_FUNCTIONS)))
+    label = _str(args, "label") or "Total"
+    if len(label) > 255 or label.startswith(("=", "+", "-", "@")):
+        raise OfficeError(N_("The label is plain text of at most 255 characters."))
+    wanted = list(args.get("columns") or [])
+    if len(wanted) > _MAX_TOTAL_COLUMNS:
+        raise OfficeError(fmt("Total at most {n} columns at once.", n=_MAX_TOTAL_COLUMNS))
+    raw = _str(args, "range")
+    if raw:
+        parse_range(raw)
+    wb_name, sheet_name = _str(args, "workbook"), _str(args, "sheet")
+    name, calc = TOTAL_FUNCTIONS[func]
+
+    def work(com: ComLayer) -> dict[str, Any]:
+        app, _ = _get_app(com, EXCEL, start=False)
+        wb, _ = _workbook(app, wb_name, create=False)
+        ws, _ = _sheet(com, wb, sheet_name, create=False)
+        table = None if raw else _active_table(app, ws)
+        out: dict[str, Any] = {"workbook": wb.Name, "sheet": ws.Name, "function": func}
+        if table is not None:
+            data = table.DataBodyRange
+            if data is None:
+                raise OfficeError(N_("There is nothing to total."))
+            b_top, left, b_rows, ncols = _bounds(data)
+            header = bool(table.ShowHeaders)
+            out["table"] = str(table.Name)
+            if bool(table.ShowTotals):
+                out.update(unchanged=True, range=range_address(b_top - header, left, b_rows + header, ncols),
+                           total_row=range_address(b_top + b_rows, left, 1, ncols))
+                return out
+        else:
+            header = True
+            top, left, nrows, ncols = parse_range(raw) if raw else _data_block(ws)
+            cut = 0 if raw else _totals_under(ws, top, left, nrows, ncols, 1)
+            b_top, b_rows = top + 1, nrows - 1 - cut
+            if cut:
+                out.update(unchanged=True, range=range_address(top, left, nrows - cut, ncols),
+                           total_row=range_address(b_top + b_rows, left, cut, ncols))
+                return out
+        if b_rows < 1:
+            raise OfficeError(N_("There is nothing to total."))
+        top = b_top - header
+        heads = list(_as_2d(ws.Range(range_address(top, left, 1, ncols)).Value2)[0]) if header else None
+        rows = _as_2d(ws.Range(range_address(b_top, left, b_rows, ncols)).Value2)
+        cols = _totals_columns(ws, heads, rows, left, b_top, b_rows, wanted)
+        if not cols:
+            raise OfficeError(N_("There is no column of numbers to total. Say which columns to total."))
+        label_col = left if left not in cols else (left - 1 if left > 1 else None)
+        r = b_top + b_rows  # the total row
+        expected = {c: _aggregate(func, _numbers([row[c - left] for row in rows])) for c in cols}
+        if table is not None:
+            if label_col is not None and label_col < left:
+                label_col = None  # a table's totals row has no cell left of the table
+            table.ShowTotals = True
+            columns = table.ListColumns
+            for i in range(1, ncols + 1):
+                c = left + i - 1
+                if c in cols:
+                    columns.Item(i).TotalsCalculation = calc
+                elif c == label_col or c != left:
+                    columns.Item(i).TotalsCalculation = _XL_TOTALS_NONE
+            if label_col is not None:
+                ws.Range(cell_address(r, label_col)).Value2 = label
+        else:
+            first = label_col if label_col is not None else left
+            span = range_address(r, first, 1, left + ncols - first)
+            under = _as_2d(ws.Range(span).Formula)[0]
+            if any(v not in (None, "") for v in under):
+                raise OfficeError(fmt("The row under the data ({range}) is not empty, so there is no room for a "
+                                      "total row. Give the range of the data.", range=span))
+            for c in cols:
+                body = range_address(b_top, c, b_rows, 1)
+                cell = ws.Range(cell_address(r, c))
+                cell.Formula = f"={name}({body})"
+                number_format = ws.Range(body).NumberFormat
+                if isinstance(number_format, str) and number_format and func != "count":
+                    cell.NumberFormat = number_format
+            if label_col is not None:
+                ws.Range(cell_address(r, label_col)).Value2 = label
+            ws.Range(span).Font.Bold = True
+        row_at = range_address(r, label_col if label_col is not None else left, 1,
+                               left + ncols - (label_col if label_col is not None else left))
+
+        def read() -> tuple[bool | None, str]:
+            parts, ok = [], True
+            if label_col is not None:
+                now = ws.Range(cell_address(r, label_col)).Value2
+                ok = ok and str(now or "") == label
+                parts.append(f"{cell_address(r, label_col)} reads {_excerpt(now, 20)!r}")
+            for c in cols:
+                at = ws.Range(cell_address(r, c))
+                value, want = at.Value2, expected[c]
+                formula = str(at.Formula or "")
+                good = formula.startswith("=") and (
+                    want is None or isinstance(value, (int, float)) and not isinstance(value, bool)
+                    and abs(float(value) - want) <= 1e-9 * max(1.0, abs(want)))
+                ok = ok and good
+                parts.append(f"{cell_address(r, c)} = {_excerpt(value, 20)}" + ("" if good else
+                                                                                 f" (expected {_excerpt(want, 20)})"))
+            return ok, "total row " + row_at + ": " + ", ".join(parts)
+
+        out.update(range=range_address(top, left, b_rows + header, ncols), total_row=row_at,
+                   columns=[col_letters(c) for c in cols], label=label if label_col is not None else "",
+                   totals={col_letters(c): expected[c] for c in cols},
+                   **{_READ_BACK: _look("office.excel_total_row", read)})
+        return out
+
+    data = await _job("Excel", work)
+    if data.get("unchanged"):
+        where = f"table {data['table']}" if data.get("table") else data["range"]
+        return SkillResult(True, f"{where} on {data['sheet']} already has a total row ({data['total_row']}); "
+                                 "nothing changed.", data, verified=True, seen=f"total row at {data['total_row']}")
+    back = _read_back(data)
+    what = ", ".join(f"{k} = {_excerpt(v, 20)}" for k, v in data["totals"].items())
+    where = f"table {data['table']}" if data.get("table") else data["range"]
+    summary = (f"Added a total row ({data['total_row']}) under {where} on {data['sheet']}: {func} of column "
+               f"{what}.")
+    if data["label"]:
+        summary += f" It is labelled {data['label']!r}."
+    return SkillResult(True, summary, data, **back)
+
+
+def _chart_source(ws: Any, raw_range: str | None) -> tuple[int, int, int, int]:
+    """The cells a new chart shows: as ``_data_region``, without a total row under the data (a table's own
+    totals row, or bottom rows that add up the rows above them): a total is not one more point."""
+    if raw_range:
+        return parse_range(raw_range)
+    tables = ws.ListObjects
+    if int(tables.Count):
+        table = tables.Item(1)
+        top, left, nrows, ncols = _bounds(table.Range)
+        try:
+            if bool(table.ShowTotals):
+                nrows -= 1
+        except Exception:  # noqa: BLE001
+            pass
+        return top, left, nrows, ncols
+    top, left, nrows, ncols = _data_region(ws, None)
+    return top, left, nrows - _totals_under(ws, top, left, nrows, ncols, 1), ncols
 
 
 def _sort_rank(v: Any) -> int:
@@ -2269,35 +2801,6 @@ def _sort_rank(v: Any) -> int:
     if isinstance(v, str):
         return 1
     return 3
-
-
-def _sort_seen(ws: Any, key: str, letter: str, descending: bool) -> tuple[bool | None, str]:
-    """Read a sort back: its key column runs in order. Numbers and kinds are checked exactly; text only
-    loosely (Excel sorts text by the user's language), so text out of order is uncertain, not a failure."""
-    values = [row[0] for row in _as_2d(ws.Range(key).Value2)]
-    filled = [v for v in values if v is not None and v != ""]
-    order = "descending" if descending else "ascending"
-    if not filled:
-        return True, f"column {letter} of the sorted rows is empty"
-    seen = f"column {letter} now runs from {_excerpt(filled[0], 20)!r} to {_excerpt(filled[-1], 20)!r} ({order})"
-    blank = next((i for i, v in enumerate(values) if v is None or v == ""), len(values))
-    verified: bool | None = True
-    if any(v is not None and v != "" for v in values[blank:]):
-        verified = None  # a blank between values: a formula that shows nothing, sorted as text
-    step = -1 if descending else 1
-    for a, b in zip(filled, filled[1:]):
-        ra, rb = _sort_rank(a), _sort_rank(b)
-        if ra != rb:
-            if (rb - ra) * step < 0:
-                return False, seen + f"; {_excerpt(a, 20)!r} comes before {_excerpt(b, 20)!r}"
-            continue
-        if ra == 0 and (float(b) - float(a)) * step < 0:
-            return False, seen + f"; {_excerpt(a, 20)!r} comes before {_excerpt(b, 20)!r}"
-        if ra == 1:
-            ka, kb = (re.sub(r"['\-]", "", s).casefold() for s in (a, b))
-            if (kb < ka) if not descending else (kb > ka):
-                verified = None
-    return verified, seen
 
 
 async def _excel_chart(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -2315,7 +2818,7 @@ async def _excel_chart(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         app, _ = _get_app(com, EXCEL, start=False)
         wb, _ = _workbook(app, wb_name, create=False)
         ws, _ = _sheet(com, wb, sheet_name, create=False)
-        top, left, nrows, ncols = _data_region(ws, raw)
+        top, left, nrows, ncols = _chart_source(ws, raw)
         address = range_address(top, left, nrows, ncols)
         x = float(ws.Range(cell_address(top, min(left + ncols, MAX_COLS))).Left) + 15
         y = float(ws.Range(cell_address(top, left)).Top)
@@ -2629,6 +3132,8 @@ def _find_chart(app: Any, ws: Any, name: str | None) -> Any:
         for obj in items:
             if _chart_title(obj.Chart).strip().casefold() == wanted:
                 return obj
+        if wanted.isdigit() and 1 <= int(wanted) <= len(items):  # "chart": 1, the first chart on the sheet
+            return items[int(wanted) - 1]
         raise OfficeError(fmt("No chart on {sheet} is called {name}. Charts there: {charts}.", sheet=ws.Name,
                               name=name[:40], charts=", ".join(_chart_label(o) for o in items)[:300]))
     if len(items) > 1:
@@ -3395,15 +3900,40 @@ _add("office.excel_table",
          "workbook": _WB_PARAM, "sheet": _SHEET_PARAM}},
      _excel_table, lambda a: f"Format {a.get('range') or 'the data'} on {_where(a)} as a table.")
 
+_SORT_COLUMN = {"type": ["string", "integer"],
+                "description": "Header text, column letter (C), or the place in the data: 2 for \"the second column\"."}
+_SORT_ORDER = {"type": "string", "enum": ["ascending", "descending"],
+               "description": "Default ascending: A to Z, smallest or oldest first."}
+
 _add("office.excel_sort",
-     "Sort rows by one column (its letter or header text). Default range: the sheet's table or used range.",
+     "Sort rows by one to three columns (header, letter or place: 2 = the second column), keeping the header on "
+     "top and any totals under the data. Default: the selected table or the sheet's data block.",
      {"type": "object", "properties": {
-         "column": {"type": "string"}, "order": {"type": "string", "enum": ["ascending", "descending"]},
-         "range": {"type": "string"}, "has_header": {"type": "boolean", "description": "Default true."},
+         "column": _SORT_COLUMN, "order": _SORT_ORDER,
+         "then_by": {"type": "array", "maxItems": _SORT_MAX_KEYS - 1, "description": "More keys, for ties.",
+                     "items": {"type": "object", "properties": {"column": _SORT_COLUMN, "order": _SORT_ORDER},
+                               "required": ["column"]}},
+         "range": {"type": "string", "description": "Only when the user names the cells (header row included)."},
+         "has_header": {"type": "boolean", "description": "Default true."},
          "workbook": _WB_PARAM, "sheet": _SHEET_PARAM},
       "required": ["column"]},
      _excel_sort, lambda a: f"Sort {a.get('range') or 'the data'} on {_where(a)} by {a.get('column')} "
-                            f"({a.get('order') or 'ascending'}).")
+                            f"({a.get('order') or 'ascending'})"
+                            + "".join(f", then {k.get('column')} ({k.get('order') or 'ascending'})"
+                                      for k in a.get("then_by") or [] if isinstance(k, dict)) + ".")
+
+_add("office.excel_total_row",
+     "Add a total row under the data or the selected table: a label (Total) and the sum (or average, count, min, "
+     "max) of each column of numbers, read back. A new chart leaves it out.",
+     {"type": "object", "properties": {
+         "function": {"type": "string", "enum": list(TOTAL_FUNCTIONS), "description": "Default sum."},
+         "columns": {"type": "array", "maxItems": _MAX_TOTAL_COLUMNS, "items": _SORT_COLUMN,
+                     "description": "Default: every column of numbers (not dates, years or IDs)."},
+         "label": {"type": "string", "description": "Default \"Total\"; in the user's language."},
+         "range": {"type": "string", "description": "Only when the user names the cells (header row included)."},
+         "workbook": _WB_PARAM, "sheet": _SHEET_PARAM}},
+     _excel_total_row, lambda a: f"Add a total row ({a.get('function') or 'sum'}) under {a.get('range') or 'the data'} "
+                                 f"on {_where(a)}.")
 
 _CHART_STYLE_PROPS: dict[str, Any] = {
     "move_to": {"type": "string", "description": "Where the chart's top-left corner goes: a cell such as H2, "
@@ -4760,6 +5290,8 @@ def _normalize_chart(args: dict[str, Any]) -> dict[str, Any]:
                        "normal": "medium", "default": "medium"}.get(out["size"].strip().lower(), out["size"].strip().lower())
     if isinstance(out.get("type"), str):
         out["type"] = out["type"].strip().lower().replace(" ", "_").replace("-", "_")
+    if isinstance(out.get("chart"), (int, float)) and not isinstance(out["chart"], bool):
+        out["chart"] = str(int(out["chart"]))  # "chart": 1 (Gemini's habit): its place on the sheet
     return out
 
 
