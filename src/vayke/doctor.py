@@ -7,10 +7,13 @@ or typed, no model is called, and no key is ever printed.
 from __future__ import annotations
 
 import asyncio
+import logging
 import platform
 import sys
 import time
 from typing import Callable
+
+log = logging.getLogger("vayke.doctor")
 
 
 def _safe(text: str) -> str:
@@ -35,6 +38,10 @@ class _Report:
     def fail(self, what: str, detail: str, fix: str = "") -> None:
         self.failed += 1
         print(_safe(f"  [FAIL] {what}: {detail}" + (f"\n         -> {fix}" if fix else "")))
+
+    def off(self, what: str, detail: str) -> None:
+        """Something the user turned off on purpose: neither a problem nor a warning."""
+        print(_safe(f"  [ off] {what}: {detail}"))
 
 
 GOOGLE_KEY_URL = "https://aistudio.google.com/apikey"
@@ -252,16 +259,7 @@ def run_doctor() -> int:
         _check(r, "Microphone", mic, "Plug in a microphone, or choose one in Windows Settings > System > Sound > "
                                      "Input. You can still type your requests.")
 
-    def stt() -> str:
-        from .voice import stt_status
-
-        ok, message = stt_status(settings, secrets)
-        if not ok:
-            raise RuntimeError(message)
-        return message
-
-    if secrets is not None:
-        _check(r, "Speech-to-text", stt, "Choose how Vayke hears you in Settings > Voice, or type your requests.")
+    _speech_to_text(r, settings, secrets)
 
     def tts() -> str:
         from .voice import list_voices
@@ -300,9 +298,12 @@ def run_doctor() -> int:
                                                    f"Get a free Google key at {GOOGLE_KEY_URL} and paste it in "
                                                    "Settings > Your key.")
 
+    _camera(r)
+
     print("\nApps and updates")
     _ocr(r)
     _office(r)
+    _connections(r)
     if settings.check_updates:
         r.ok("Updates", "once a day Vayke asks GitHub for the newest version number (not checked now)")
     else:
@@ -412,6 +413,82 @@ def _portaudio(r: _Report) -> None:
                "In the Vayke folder run:  .venv\\Scripts\\python -m pip install --force-reinstall sounddevice")
     except Exception as exc:
         r.fail("Sound library", f"sounddevice could not start ({type(exc).__name__})", _how_to_reinstall())
+
+
+def _camera(r: _Report) -> None:
+    """The webcam for conversations: OpenCV loads and has DirectShow. No camera is opened (no light)."""
+    try:
+        from .win.camera import CameraError, _load_cv2, list_cameras
+
+        cv2 = _load_cv2()
+    except CameraError as exc:
+        r.fail("Camera", str(exc), _how_to_reinstall())
+        return
+    except Exception as exc:
+        r.fail("Camera", f"OpenCV does not load ({type(exc).__name__})", _how_to_reinstall())
+        return
+    try:
+        if not cv2.videoio_registry.hasBackend(cv2.CAP_DSHOW):
+            r.fail("Camera", "OpenCV cannot use DirectShow, which Vayke opens cameras with", _how_to_reinstall())
+            return
+    except Exception:
+        log.debug("could not ask OpenCV for its backends", exc_info=True)
+    try:
+        count = len(list_cameras())
+    except Exception as exc:
+        r.warn("Camera", f"could not list the cameras ({type(exc).__name__})")
+        return
+    found = f"{count} camera(s) found" if count else "no camera found (conversations see the screen)"
+    r.ok("Camera", f"{found}, none opened; OpenCV {cv2.__version__}")
+
+
+def _connections(r: _Report) -> None:
+    """App connections (Settings > Connections) need the optional ``mcp`` SDK; the installer ships it."""
+    from .connections import sdk_available
+
+    if not sdk_available():
+        if _frozen():
+            r.fail("App connections", "the part that talks to apps (MCP) is missing", _how_to_reinstall())
+        else:
+            r.off("App connections", 'the optional part is not installed; add it with  pip install -e ".[connections]"')
+        return
+    try:
+        # What opening a connection imports, so a build that left a piece out shows up here.
+        import mcp  # noqa: F401
+        import mcp.client.auth  # noqa: F401
+        import mcp.client.stdio  # noqa: F401
+        import mcp.client.streamable_http  # noqa: F401
+        import mcp.shared.auth  # noqa: F401
+    except Exception as exc:
+        r.fail("App connections", f"the MCP part does not load ({type(exc).__name__}: {_safe(str(exc))[:120]})",
+               _how_to_reinstall())
+        return
+    try:
+        from importlib.metadata import version
+
+        detail = f"available (MCP {version('mcp')})"
+    except Exception:
+        detail = "available"
+    r.ok("App connections", detail)
+
+
+def _speech_to_text(r: _Report, settings, secrets) -> None:
+    """Voice input switched off in Settings > Voice is a choice, not a problem: shown as "off"."""
+    if (getattr(settings, "stt", "") or "").strip().lower() in ("off", "none", "disabled"):  # as voice.stt reads it
+        r.off("Speech-to-text", "voice input is turned off in Settings > Voice; you type your requests")
+        return
+    if secrets is None:
+        return
+
+    def stt() -> str:
+        from .voice import stt_status
+
+        ok, message = stt_status(settings, secrets)
+        if not ok:
+            raise RuntimeError(message)
+        return message
+
+    _check(r, "Speech-to-text", stt, "Choose how Vayke hears you in Settings > Voice, or type your requests.")
 
 
 def _frozen() -> bool:

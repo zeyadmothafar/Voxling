@@ -10,7 +10,7 @@
 import os
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
 
 ROOT = Path(SPECPATH).parent
 ICON = str(ROOT / "src" / "vayke" / "ui" / "assets" / "vayke-app.ico")
@@ -20,6 +20,16 @@ VERSION_FILE = os.environ.get("VAYKE_VERSION_FILE") or None  # written by build.
 # missing because no import statement mentions it.
 hiddenimports = collect_submodules("vayke")
 datas = collect_data_files("vayke", includes=["ui/assets/*", "ui/locales/*.json"])
+
+# App connections (Settings > Connections) run on the MCP SDK, which build.ps1 installs with the
+# "connections" extra. Vayke imports it inside functions and the SDK picks its transports at run
+# time: take its whole client side. Its server side and pywin32, starlette, uvicorn, jsonschema and
+# opentelemetry come along through their imports and pyinstaller-hooks-contrib's hooks.
+# The metadata is for the version the doctor shows.
+hiddenimports += collect_submodules("mcp.client") + collect_submodules("mcp.shared") + collect_submodules("mcp_types")
+if not any(name.startswith("mcp.client.") for name in hiddenimports):
+    raise SystemExit("The MCP SDK is not installed in the build environment: build with packaging\\build.ps1.")
+datas += copy_metadata("mcp")
 
 excludes = [
     # optional extras Vayke only uses when the user installs them from source
@@ -46,6 +56,17 @@ a = Analysis(
 # between Windows 10 and 11). Never ship the ones generated on the build machine: Vayke writes its
 # own to %LOCALAPPDATA%\Vayke\comtypes_gen (vayke.core.frozen.prepare_comtypes).
 a.pure = [entry for entry in a.pure if not entry[0].startswith("comtypes.gen.")]
+
+# OpenCV's FFmpeg plugin (41 MB) reads and writes video files and network streams. Vayke uses
+# OpenCV only to grab webcam frames, through DirectShow, which is built into cv2.pyd (the wheel ships
+# no Media Foundation plugin, so OpenCV falls back to DirectShow either way). Without the plugin
+# OpenCV just lists FFmpeg as unavailable.
+def _ffmpeg(entry) -> bool:
+    return os.path.basename(entry[0]).lower().startswith("opencv_videoio_ffmpeg")
+
+
+a.binaries = [entry for entry in a.binaries if not _ffmpeg(entry)]
+a.datas = [entry for entry in a.datas if not _ffmpeg(entry)]
 
 pyz = PYZ(a.pure)
 

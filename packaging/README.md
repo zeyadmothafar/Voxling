@@ -61,10 +61,14 @@ and OpenCV.
 - **Start time.** One folder starts straight from disk: about one second to ready in the smoke test. A one-file build would
   unpack about 290 MB to `%TEMP%` at every start, and antivirus software scans
   it each time.
-- **Size.** The folder is about 290 MB; Inno Setup's LZMA2 compression makes the
-  download about 93 MB (`Vayke-Setup-0.1.0.exe`), and a silent install takes about 20 s. Unused Qt modules are left out (`vayke.spec`). The
-  biggest single part is OpenCV (about 126 MB), used only for the camera: making
-  it an optional download is the obvious way to shrink Vayke further.
+- **Size.** The folder is about 268 MB; Inno Setup's LZMA2 compression makes the
+  download about 88 MB (`Vayke-Setup-0.1.0.exe`), and a silent install takes about 10-20 s.
+  Unused Qt modules are left out (`vayke.spec`), and so is OpenCV's FFmpeg plugin (41 MB, for
+  video files and streams): the camera opens through DirectShow, built into `cv2.pyd`. App
+  connections (the MCP SDK, with pywin32, cryptography and starlette) add about 16 MB.
+  The biggest single part is still OpenCV's `cv2.pyd` (86 MB), used only for the camera.
+  Grabbing frames through Windows' own `MediaCapture` (WinRT, like the voices and OCR) instead
+  would remove it; that is a rewrite of `vayke.win.camera`, not a packaging change.
 - **Antivirus.** No UPX packing, which trips heuristics.
 
 Nuitka remains an option if start time ever matters more than build simplicity;

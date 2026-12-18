@@ -106,7 +106,9 @@ skill tool / do line ──► SkillRunner ──► McpToolSkill (mcp.<app>.<to
 ## Installing and testing
 
 - `pip install vayke[connections]` adds the official SDK (`mcp` 2.3, which on Windows also brings pywin32).
-  Without it, Settings > Connections says so and Connect stays off.
+  Without it, Settings > Connections says so and Connect stays off. The Windows installer includes it
+  (`packaging/build.ps1` installs the extra, `vayke.spec` bundles the SDK's client side), and
+  `vayke --doctor` shows "App connections: available (MCP 2.3.0)".
 - `tests/test_connections.py` and `tests/test_connections_ui.py` run without the SDK, against a
   stand-in session.
 - `tests/test_connections_mcp.py` runs against `tests/mcp_standin_server.py`, a stand-in notes app
