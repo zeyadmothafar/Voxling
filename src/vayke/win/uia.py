@@ -182,6 +182,7 @@ def role_for(control_type: int) -> str:
 # Pattern flags kept with every element.
 F_INVOKE, F_TOGGLE, F_SELECT, F_EXPAND, F_VALUE, F_RANGE = 1, 2, 4, 8, 16, 32
 F_SCROLL, F_SCROLLITEM, F_TEXT, F_READONLY, F_CLASSIC, F_BRIDGED = 64, 128, 256, 512, 1024, 2048
+F_TRANSFORM = 4096  # the Transform pattern: the element can be moved or resized without the pointer
 
 # Priorities when the table is over its limit (lower is kept first).
 TIER_FOCUS, TIER_ACTIVE, TIER_UNNAMED, TIER_DISABLED, TIER_TEXT, TIER_CONTEXT = 0, 1, 2, 3, 4, 5
@@ -606,6 +607,7 @@ _PROPERTIES = (
     "IsScrollPatternAvailable", "IsScrollItemPatternAvailable", "IsTextPatternAvailable",
     "ToggleToggleState", "ExpandCollapseExpandCollapseState", "SelectionItemIsSelected", "ValueIsReadOnly",
     "RangeValueIsReadOnly", "ScrollVerticallyScrollable", "ScrollHorizontallyScrollable",
+    "IsTransformPatternAvailable",
 )
 # Deliberately not cached:
 # * ValueValue: a password value would be copied into this process (see the module docstring).
@@ -1291,6 +1293,7 @@ class UIAElements:
         p_txt, p_tstate, p_estate = P["IsTextPatternAvailable"], P["ToggleToggleState"], P["ExpandCollapseExpandCollapseState"]
         p_issel, p_ro, p_rro = P["SelectionItemIsSelected"], P["ValueIsReadOnly"], P["RangeValueIsReadOnly"]
         p_vs, p_hs = P["ScrollVerticallyScrollable"], P["ScrollHorizontallyScrollable"]
+        p_tfm = P["IsTransformPatternAvailable"]
         req = ctx.req_children
         cands = state.cands
         perf = time.perf_counter
@@ -1421,6 +1424,11 @@ class UIAElements:
                         if c.GetCachedPropertyValue(p_sci):
                             flags |= F_SCROLLITEM
                             acts.add("scroll")
+                        if role != "window" and c.GetCachedPropertyValue(p_tfm):
+                            # An object inside the window that can be moved or resized exactly (a chart,
+                            # a shape, a pane); whether it really can is asked when acting.
+                            flags |= F_TRANSFORM
+                            acts.update(("move_to", "resize"))
                         if c.CachedIsKeyboardFocusable:
                             acts.add("focus")
                         # "invoke" is listed whenever act() has a way to press the control: the Invoke
@@ -1930,7 +1938,40 @@ class UIAElements:
                                 label)
         if action == "set_value":
             return self._act_set_value(ctx, ref, label, text)
+        if action in ("move_to", "resize"):
+            return self._act_transform(ctx, ref, label, action, text)
         return self._act_scroll(ctx, ref, label, text)
+
+    def _act_transform(self, ctx: _Ctx, ref: _Ref, label: str, action: str, text: str) -> ActionResult:
+        """Move (``text`` = the new centre "X Y" in screen px) or resize (``text`` = "W H" in px) an element
+        through the Transform pattern: exact, and no pointer. ``needs_drive`` when it cannot."""
+        try:
+            a, b = (float(v) for v in text.replace(",", " ").split()[:2])
+        except ValueError:
+            return ActionResult(False, error="bad_command", detail="Moving or resizing needs two numbers.")
+
+        def work() -> Any:
+            p = ctx.pattern(ref.el, "Transform")
+            if p is None:
+                return False
+            if action == "move_to":
+                if not p.CurrentCanMove:
+                    return "fixed"
+                r = ref.el.CurrentBoundingRectangle
+                w, h = r.right - r.left, r.bottom - r.top
+                p.Move(a - w / 2, b - h / 2)
+            else:
+                if not p.CurrentCanResize:
+                    return "fixed"
+                p.Resize(max(1.0, a), max(1.0, b))
+            return True
+
+        outcome = self._bounded(work)
+        if outcome in (("ok", False), ("ok", "fixed")):
+            verb = "moved" if action == "move_to" else "resized"
+            return ActionResult(False, error="needs_drive", detail="%s cannot be %s without the pointer." % (_cap(label), verb))
+        done = ("Moved %s." if action == "move_to" else "Resized %s.") % label
+        return self._finish(outcome, "uia-transform", done, label)
 
     def _failure(self, exc: BaseException, label: str) -> ActionResult:
         if isinstance(exc, UIAError):

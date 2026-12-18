@@ -132,7 +132,8 @@ ROLES: tuple[str, ...] = (
 )
 
 # What an element can do without the pointer (UI Automation patterns).
-ELEMENT_ACTIONS: tuple[str, ...] = ("invoke", "toggle", "select", "expand", "set_value", "focus", "scroll")
+ELEMENT_ACTIONS: tuple[str, ...] = ("invoke", "toggle", "select", "expand", "set_value", "focus", "scroll",
+                                   "move_to", "resize")
 
 
 @dataclass
