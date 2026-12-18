@@ -8,11 +8,14 @@ may be refreshed. One worker thread with one screen grabber visits the
 regions that are due, and only when what it sees has changed does it build a
 new ``Material`` and report it (``changed(name)``, delivered on the UI thread).
 
-The windows must be hidden from capture (they are: ``WDA_EXCLUDEFROMCAPTURE``),
-so a capture shows what is behind them. When that is not possible, or glass
-is switched off, the hub is disabled: regions are still tracked (so the
-overlay's bookkeeping is the same) but nothing is captured and every element
-paints frosted glass.
+When the windows are hidden from capture (``WDA_EXCLUDEFROMCAPTURE``: "Let
+screenshots show Vayke" is off) a capture shows what is behind them. When they
+are not (the default, so the user's screenshots show the orb), the hub is
+``ambient``: it captures only a ring of screen around each region and fills the
+region in from it (``glass.ambient_behind``), never the screen under the orb.
+When glass is switched off, or the windows are not real ones, the hub is
+disabled: regions are still tracked (so the overlay's bookkeeping is the same)
+but nothing is captured and every element paints frosted glass.
 
 For review stills and tests a ``source(box) -> PIL.Image`` can stand in for
 the screen, and ``pump()`` does the work on the calling thread.
@@ -36,6 +39,7 @@ IntBox = tuple[int, int, int, int]
 Source = Callable[[IntBox], object]  # (x, y, w, h) physical px -> PIL image or None
 
 KEEP_AREA_RATIO = 2.6  # a region this much larger than needed is shrunk to fit again
+AMBIENT_GAP = 16.0  # DIPs between a region and the ring sampled around it (the element's shadow and glow)
 
 
 @dataclass
@@ -81,6 +85,8 @@ class CaptureHub(QObject):
         self._halt = threading.Event()  # this worker's own stop token (a new worker gets a new one)
         self._thread: threading.Thread | None = None
         self._enabled = False
+        self.ambient = False  # sample around each region, never under it (the windows are in screenshots)
+        self._displays = None
         self._clock = time.monotonic
         # Measurements (read them for the review numbers).
         self.grabs = 0
@@ -94,6 +100,18 @@ class CaptureHub(QObject):
     @property
     def enabled(self) -> bool:
         return self._enabled
+
+    def set_ambient(self, on: bool) -> None:
+        """Sample around each region (True) or under it (False). Every region is captured again."""
+        on = bool(on)
+        if on == self.ambient:
+            return
+        self.ambient = on
+        with self._lock:
+            for r in self._regions.values():
+                r.due = 0.0
+                r.sig = b""
+        self._wake.set()
 
     def set_enabled(self, on: bool) -> None:
         """Capture (True) or paint everything frosted (False)."""
@@ -168,15 +186,28 @@ class CaptureHub(QObject):
 
     # ----- the work -------------------------------------------------------------
 
-    def _grab(self, grabber: object, box: IntBox) -> object:
-        if self._source is not None:
+    def _grab(self, grabber: object, box: IntBox, dpr: float = 1.0) -> object:
+        if self._source is not None and not self.ambient:
             return self._source(box)
-        return grabber.grab(*box)  # type: ignore[attr-defined]
+        if self._source is not None:
+            grab = lambda x, y, w, h: self._source((x, y, w, h))  # noqa: E731
+        else:
+            grab = grabber.grab  # type: ignore[attr-defined]
+        if not self.ambient:
+            return grab(*box)
+        from .glass import AMBIENT_RING, _Displays, ambient_behind
+
+        if self._displays is None:
+            self._displays = _Displays()
+        gap = round(AMBIENT_GAP * dpr)
+        avoid = (box[0] - gap, box[1] - gap, box[2] + 2 * gap, box[3] + 2 * gap)
+        bounds = self._displays.boxes() if self._source is None else None
+        return ambient_behind(grab, box, avoid, bounds, max(4, round(AMBIENT_RING * dpr)))
 
     def _visit(self, grabber: object, r: Region) -> bool:
         """Capture one region; True when its material changed."""
         try:
-            behind = self._grab(grabber, r.box)
+            behind = self._grab(grabber, r.box, r.dpr)
         except Exception:  # noqa: BLE001 - a display change mid-grab: try again next time
             log.debug("capture failed", exc_info=True)
             return False

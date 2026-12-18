@@ -3,8 +3,9 @@
 While Vayke sees only one window (``vayke.core.access``), a thin, glowing
 orange outline follows that window and a small label above it says so
 ("Vayke sees only Excel"). It takes no clicks (click-through), never takes the
-focus, and is left out of screen capture like every Vayke window, so it never
-shows in what Vayke sees. It hides while the window is minimised or closed, and
+focus, and is left out of Vayke's own captures like every Vayke window, so it
+never shows in what Vayke sees (the user's screenshots show it, unless "Let
+screenshots show Vayke" is off). It hides while the window is minimised or closed, and
 when the whole screen is shared again.
 
 The outline is its own small top-most window sized to the shared window plus
@@ -110,7 +111,7 @@ class ShareOutline(QWidget):
         if self._registered:
             return
         self._registered = True
-        W.register_window(self.ctx, self)  # Vayke's own: never a target, left out of every capture
+        W.register_window(self.ctx, self)  # Vayke's own: never a target, never in what Vayke sees
         try:
             hwnd = int(self.winId())
             win32.ensure_ex_style(hwnd, win32.WS_EX_TRANSPARENT | win32.WS_EX_LAYERED | win32.WS_EX_TOOLWINDOW

@@ -513,8 +513,13 @@ delegated job.
    most of its words come from the user's own lines in this conversation).
    With it off, only loopback planners receive saved notes. Clear history invalidates buffered live transcripts.
    Image generation uses a separate network confirmation per request.
-8. **Vayke's own windows are never targets** and are excluded from capture
-   (`SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`).
+8. **Vayke's own windows are never targets** and are never in Vayke's own
+   pictures: each grab (`vayke.win.capture.ScreenCapture._grab_raw`) runs inside
+   `own_windows_hidden()`, which sets `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`
+   on the windows that are showing for the length of that grab only. The user's
+   own screenshots and screen sharing do show them, unless "Let screenshots show
+   Vayke" (Settings > General) is off: then every window is excluded all the time.
+   The glass is then made from the screen around each window (`glass.ambient_behind`).
    Windows refuses that call (error 8) for a see-through window drawn through
    `UpdateLayeredWindow`, which is Qt's default for translucent widgets. So
    `vayke.ui.prepare_qt()` sets `QT_WIDGETS_RHI=1` before the `QApplication`

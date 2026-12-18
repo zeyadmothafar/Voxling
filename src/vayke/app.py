@@ -240,7 +240,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     from .ui import prepare_qt
 
-    prepare_qt()  # before Qt loads: lets our windows be hidden from capture
+    prepare_qt()  # before Qt loads: lets our windows be hidden from Vayke's own captures
     from PySide6.QtWidgets import QApplication
 
     from .controller import Controller
@@ -261,6 +261,9 @@ def main(argv: list[str] | None = None) -> int:
     from .ui import i18n
 
     i18n.apply_settings(settings)  # before any window is built
+    from .win import capture as _capture
+
+    _capture.set_own_windows_shown(settings.screenshots_show_vayke)  # before any window shows
 
     try:
         from .win.credentials import CredentialStore
