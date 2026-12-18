@@ -68,3 +68,10 @@ testpaths = ["tests"]
 # This checkout's src first, so a git worktree tests its own code, not the one the shared venv was installed from
 pythonpath = ["src"]
 addopts = "-q"
+# Parts of a real PC a test needs. tests/conftest.py skips the test, with the reason, where the part
+# is missing (a GitHub runner has no sound device and may have no desktop); elsewhere it runs.
+# Real Office and the real Recycle Bin have their own skips (Office not installed, VAYKE_REAL_RECYCLE).
+markers = [
+  "desktop: shows real windows, reads the screen or uses UI Automation; needs an interactive Windows desktop",
+  "audio_output: reads the real speaker volume; needs a sound output device",
+]

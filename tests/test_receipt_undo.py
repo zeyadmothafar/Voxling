@@ -845,3 +845,61 @@ def test_a_live_undo_runs_as_a_job_of_its_own():
     assert live.run(go()) == {"started": True}
     assert calls == [("Undo that", {"undo": True})]
     assert "Receipt on screen" in h.session.tools.job_last
+
+
+# --------------------------------------------------------------------------- v0.2.0: quick commands and app limits
+
+
+def test_a_quick_command_is_one_change_on_the_receipt(home):
+    from vayke.core.instant import describe_instant
+
+    b = _brain({}, home)
+    out = _job(b, ["press volumeup"] * 5, request="volume up")
+    assert out.state == "done"
+    changed = out.receipt["changed"]
+    assert len(changed) == 1 and changed[0]["undo"] is False
+    assert changed[0]["text"] == (describe_instant("press volumeup") or changed[0]["text"])
+
+
+def test_a_skill_the_users_app_limits_refuse_is_listed_as_not_done(home):
+    from vayke.core.types import Verdict
+
+    reason = "Vayke works only in the window you shared."
+    gate = SimpleNamespace(check_skill=lambda name, args, mode="": Verdict("deny", reason), confirmations=True)
+    runner = SkillRunner(typed.Settings(), gate=gate, registry={"files.move": _stand_in(
+        "files.move", SkillResult(True, "Moved.", verified=True), what="Move a.txt to Desktop")})
+    ledger = R.JobLedger()
+    token = R.CURRENT.set(ledger)
+    try:
+        asyncio.run(runner.call("files.move", {}, mode="background"))
+    finally:
+        R.CURRENT.reset(token)
+    r = ledger.receipt()
+    assert r["changed"] == []
+    assert r["not_done"] == [{"text": "Move a.txt to Desktop", "why": reason, "refused": True}]
+
+
+def test_a_screen_step_the_users_app_limits_refuse_is_listed_as_not_done(home):
+    from vayke.core.types import Verdict
+
+    b = _brain({}, home)
+    reason = "That window is not one you let Vayke use (Settings > Apps)."
+    b.brain.d.gate.check = lambda *a, **k: Verdict("deny", reason)
+    out = _job(b, ['type "hello"'], request="type hello")
+    assert out.state == "failed" and out.receipt["changed"] == []
+    assert out.receipt["not_done"][0]["why"] == reason and out.receipt["not_done"][0]["refused"] is True
+
+
+def test_a_live_act_line_that_was_refused_is_not_done_until_a_later_try_does_it():
+    from tests import test_live_session as live
+
+    h = live.make()
+    session = h.session
+    session._note_screen_steps(session._ledger, "act", {
+        "ok": False, "results": ['Click "Send": failed. Vayke works only in the window you shared.']}, 0)
+    r = session._ledger.receipt()
+    assert r["not_done"] == [{"text": 'Click "Send"', "why": "Vayke works only in the window you shared.",
+                              "refused": False}]
+    session._note_screen_steps(session._ledger, "act", {"ok": True, "results": ['Click "Send": done.']}, 0)
+    r = session._ledger.receipt()
+    assert r["not_done"] == [] and [c["text"] for c in r["changed"]] == ['Click "Send"']

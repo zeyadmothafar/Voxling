@@ -708,18 +708,16 @@ def test_powershell_json_failure(monkeypatch):
 def test_run_hidden_never_shows_a_console(monkeypatch):
     seen: dict = {}
 
-    class Done:
-        returncode, stdout, stderr = 0, b"ok", b""
-
     def fake_run(args, **kw):
         seen.update(kw)
-        return Done()
+        return 0, b"ok", b""
 
-    monkeypatch.setattr(system.subprocess, "run", fake_run)
+    monkeypatch.setattr(system, "run_in_job", fake_run)
+    if sys.platform != "win32":
+        pytest.skip("needs Windows")
     assert system.run_hidden(["x"], timeout=3)[1] == "ok"
     assert seen["timeout"] == 3 and seen["stdin"] is system.subprocess.DEVNULL
-    if sys.platform == "win32":
-        assert seen["creationflags"] & system.CREATE_NO_WINDOW
+    assert seen["creationflags"] & system.CREATE_NO_WINDOW
 
 
 # --------------------------------------------------------------------------- real, read-only
@@ -728,6 +726,7 @@ real = pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
 
 
 @real
+@pytest.mark.audio_output
 def test_real_read_volume():
     level, muted = system.SystemBackend().volume_get()
     assert 0 <= level <= 100
@@ -764,6 +763,7 @@ def test_real_read_theme():
 
 
 @real
+@pytest.mark.desktop
 def test_real_read_system_summary_and_displays():
     s = system.SystemBackend().system_summary()
     assert s["ram_total_bytes"] > 0 and s["uptime_seconds"] >= 0

@@ -13,6 +13,43 @@ updated.
 
 ---
 
+## 2026-12-18: v0.2.0, from the outside audit's roadmap
+Each branch passed the full suite on its own, was merged one at a time, and the merged main passed
+the full suite again. Where two branches changed the same lines, both changes were kept.
+- **Verified completion.** Status: Pushed, merged in `c2ffbbd`. "Done" only with evidence: skills
+  read back what they changed (Office, files, system settings, media, drawing, windows, clipboard,
+  images, commands); a "done" without evidence gets one quick screen check (1.6–3.1 s, about
+  $0.001) or ends "Finished, not confirmed". Office read-backs tested with stand-ins only.
+- **Quick commands in every language.** Status: Pushed, merged in `612492f`. Arabic (Modern
+  Standard plus Egyptian, Gulf and Levantine forms), Spanish, French and Dutch, matched all at once;
+  a command word inside a longer request still goes to the model. Volume up, down and mute added.
+- **Share only one window, and per-app permissions.** Status: Pushed, merged in `0de35ce`. Other
+  windows, the taskbar and notifications are greyed out before any picture leaves the PC; actions
+  outside the shared window are refused. Settings > Apps: Allowed, Ask first, Blocked, and Hide
+  from Vayke. Not yet tried on a real screen.
+- **Cost display and spending limits.** Status: Pushed, merged in `edafc1b`. A local spending record
+  (amounts and token counts only), "≈ $0.04 so far" in the panel and on the orb, Settings >
+  Spending with limits per conversation ($1 by default), per day and per month; a notice at 80%,
+  a polite stop at 100%. Prices checked against the providers' pages on 2026-12-18.
+
+## 2026-12-18: v0.1.1, trust fixes from the outside audit (ChatGPT)
+Each finding was reproduced with a test that failed on the old code first.
+- **Commands end everything they started.** Status: Pushed, merged in `a482ad2`. Every command runs
+  in a Windows Job Object, so a timeout, a stop or Vayke quitting ends detached and orphaned
+  programs too (`taskkill /T` missed them). Not covered: programs opened through Explorer, Office,
+  WMI or scheduled tasks.
+- **Memory stays off the cloud, Practice saves nothing, honest run endings.** Status: Pushed, merged
+  in `00f2029`. One gate (`memory.allowed`) decides what earlier requests and preferences any model
+  may see; typed requests ignored "share with the model" before. Practice no longer saves
+  preferences or settings. History records done, interrupted, failed, gave up or waiting.
+- **The whole test suite runs before any release.** Status: Pushed, merged in `0d489ee`. New
+  `tests.yml` runs every test on Windows on each push and pull request; `release.yml` builds only
+  after it passes. Its first run on GitHub follows this push.
+- **App connections.** Status: Pushed, merged in `2580f1a`. Refused sign-ins show "Sign in again" or
+  "Replace key"; every tool a server offers is reachable (the 80-tool limit is gone) while the prompt
+  stays bounded; long schemas are shortened by structure and stay valid JSON; one connect per app.
+  Not yet tried with real vendor accounts.
+
 ## 2026-12-18: Eight session branches merged into main
 Each branch was merged on its own, with the full test suite after each merge; every run passed.
 Where branches touched the same lines, both changes were kept.

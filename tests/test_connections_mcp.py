@@ -5,10 +5,13 @@ No real accounts: ``mcp_standin_server.py`` is a stand-in notes app on this PC."
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import json
 import socket
 import subprocess
 import sys
 import time
+import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,7 +22,7 @@ pytest.importorskip("mcp")
 from vayke.connections import catalog  # noqa: E402
 from vayke.connections import manager as M  # noqa: E402
 from vayke.connections.catalog import ServerSpec  # noqa: E402
-from vayke.connections.skills import ConnectionProblem, make_skills  # noqa: E402
+from vayke.connections.skills import ConnectionProblem, catalogue, make_skills  # noqa: E402
 from vayke.connections.store import ConnectionsConfig, Vault  # noqa: E402
 from vayke.skills.runner import SkillRunner  # noqa: E402
 from vayke.win.credentials import MemorySecretStore  # noqa: E402
@@ -123,11 +126,11 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
-@pytest.fixture
-def http_server():
+@contextlib.contextmanager
+def standin_http(*extra: str, token: str | None = "standin-token-1234567890"):
+    """The stand-in over streamable HTTP on a free port: ``(port, token)``. Stopped afterwards."""
     port = free_port()
-    token = "standin-token-1234567890"
-    proc = subprocess.Popen([sys.executable, SERVER, "http", str(port), token],
+    proc = subprocess.Popen([sys.executable, SERVER, "http", str(port), *([token] if token else []), *extra],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     try:
@@ -136,6 +139,19 @@ def http_server():
     finally:
         proc.kill()
         proc.wait(5)
+
+
+@pytest.fixture
+def http_server():
+    with standin_http() as served:
+        yield served
+
+
+def standin(port: int, what: str):
+    """The stand-in's own paths: ``stats`` (connections opened) or ``revoke`` (the token stops working)."""
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}/standin/{what}", timeout=5) as r:
+        body = r.read()
+    return json.loads(body) if what == "stats" else body
 
 
 def _listening(port: int) -> bool:
@@ -154,10 +170,13 @@ def test_streamable_http_with_a_token(http_server):
         assert wait_for(lambda: mgr.status("web").state == M.CONNECTED), mgr.status("web")
         out = asyncio.run(runner().call("mcp.web.search", {"query": "milk"}, mode="background"))
         assert out["status"] == "done" and "Shopping" in out["data"]["untrusted"]
-        # a wrong token: the server says 401 and the connection asks to sign in again, not a crash
+        # a wrong token: the server says 401 and the connection asks for a new key, not a crash
         mgr.set_token("web", "wrong-token-0987654321").result(30)
-        assert wait_for(lambda: mgr.status("web").state in (M.SIGNED_OUT, M.ERROR)), mgr.status("web")
-        assert make_skills(mgr) == {}
+        assert wait_for(lambda: mgr.status("web").state == M.REAUTH), mgr.status("web")
+        assert "access key" in mgr.status("web").message
+        skills = make_skills(mgr)
+        assert not [n for n in skills if n.startswith("mcp.web.")]
+        assert "Reconnect Web notes in Settings" in catalogue(skills)
     finally:
         M.install(None)
         mgr.shutdown()
@@ -180,7 +199,8 @@ def test_background_oauth_never_opens_the_browser(http_server, monkeypatch):
     Vault(secrets, "guarded").set_json("tokens", {"access_token": "expired-token-1234", "token_type": "Bearer"})
     mgr = manager_for(spec, secrets=secrets)
     try:
-        assert wait_for(lambda: mgr.status("guarded").state in (M.SIGNED_OUT, M.ERROR), 40), mgr.status("guarded")
+        assert wait_for(lambda: mgr.status("guarded").state == M.REAUTH, 40), mgr.status("guarded")
+        assert mgr.status("guarded").message == M.SIGN_IN_AGAIN
         assert opened == []  # a reconnect that needs a new sign-in says so; it never pops a browser up
     finally:
         M.install(None)
@@ -220,3 +240,127 @@ def test_connect_and_disconnect_cleanly(stdio_notes, caplog):
     mgr.disconnect("notes").result(30)
     assert not [r for r in caplog.records if "connection failed" in r.getMessage()]
     assert any("connected, 7 tools" in r.getMessage() for r in caplog.records)
+
+
+# --------------------------------------------------------------------------- reliability (audit fixes)
+
+def test_a_key_revoked_mid_session_says_reconnect_in_settings():
+    with standin_http() as (port, token):
+        spec = ServerSpec("web", "Web notes", url=f"http://127.0.0.1:{port}/mcp", auth="token", curated=False,
+                          timeout_s=15)
+        secrets = MemorySecretStore()
+        Vault(secrets, "web").set("token", token)
+        mgr = manager_for(spec, secrets=secrets)
+        try:
+            assert wait_for(lambda: mgr.status("web").state == M.CONNECTED), mgr.status("web")
+            r = runner()
+            assert asyncio.run(r.call("mcp.web.search", {"query": "milk"}, mode="background"))["status"] == "done"
+            standin(port, "revoke")  # the key was revoked (or expired) on the app's side
+            out = asyncio.run(r.call("mcp.web.search", {"query": "milk"}, mode="background"))
+            assert out["status"] == "failed" and out["data"]["problem"] == "sign_in", out
+            assert "Reconnect Web notes in Settings" in out["error"]  # what a Live conversation tells the user
+            assert wait_for(lambda: mgr.status("web").state == M.REAUTH), mgr.status("web")
+            assert "did not accept the access key" in mgr.status("web").message
+            again = asyncio.run(r.call("mcp.web.search", {"query": "bread"}, mode="background"))
+            assert "Reconnect Web notes in Settings" in again["error"]
+            time.sleep(1.0)
+            assert standin(port, "stats")["connects"] == 1  # no loop of reconnects with a refused key
+        finally:
+            M.install(None)
+            mgr.shutdown()
+
+
+def test_every_tool_of_a_big_server_is_reachable_and_long_schemas_stay_valid_json():
+    from vayke.brain.live.tools import tool_specs
+    from vayke.connections import skills as S
+    from vayke.skills.runner import short_result
+
+    with standin_http("--extra", "300", token=None) as (port, _token):
+        spec = ServerSpec("web", "Web notes", url=f"http://127.0.0.1:{port}/mcp", auth="none", curated=False,
+                          timeout_s=15)
+        mgr = manager_for(spec)
+        try:
+            assert wait_for(lambda: mgr.status("web").state == M.CONNECTED, 30), mgr.status("web")
+            assert len(mgr.known_tools()) == 7 + 300 + 1  # every tool, not the first 80
+            r = runner()
+            names = r.names()
+            assert len([n for n in names if n.startswith("mcp.")]) <= S.OFFERED_PER_SERVER + 2
+            assert len(r.catalogue().encode()) < 20_000 and "more (mcp.tools)" in r.catalogue()
+            assert len(str(tool_specs(names))) < 20_000
+            # beyond the old limit of 80: found by search, called by name and through mcp.call
+            found = asyncio.run(r.call(S.HELP_SKILL, {"app": "web", "query": "note_250"}, mode="background"))
+            assert found["data"]["tools"][0].startswith("mcp.web.note_250(")
+            out = asyncio.run(r.call("mcp.web.note_250", {}, mode="background"))
+            assert out["status"] == "done" and "note 250" in out["data"]["untrusted"]
+            out = asyncio.run(r.call(S.CALL_SKILL, {"app": "web", "tool": "note_299", "args": {}}, mode="background"))
+            assert out["status"] == "done" and "note 299" in out["data"]["untrusted"]
+            declined = asyncio.run(r.call(S.CALL_SKILL, {"app": "web", "tool": "bulk_edit", "args": {
+                "changes": [{"page_id": "p-1", "colour": "colour-01"}]}}, mode="background"))
+            assert declined["status"] == "declined"  # a change asks first, through mcp.call too
+            # a long, nested schema: shortened by structure, always whole JSON, required arguments kept
+            one = asyncio.run(r.call(S.HELP_SKILL, {"app": "web", "tool": "bulk_edit"}, mode="background"))
+            schema = json.loads(one["data"]["schema"])
+            assert "changes" in schema["required"] and schema["properties"]["changes"]["type"] == "array"
+            assert len(one["data"]["schema"]) <= S.SCHEMA_BUDGET + 50 and one["data"]["shortened"]
+            assert json.loads(short_result(one))["data"]["schema"] == one["data"]["schema"]
+            owner = asyncio.run(r.call(S.HELP_SKILL, {"app": "web", "tool": "bulk_edit", "argument": "changes.owner"},
+                                       mode="background"))
+            assert "name" in json.loads(owner["data"]["schema"]).get("properties", {}), owner
+            # the listing, a page at a time, reaches every tool
+            seen, cursor = [], None
+            for _ in range(200):
+                page = asyncio.run(r.call(S.HELP_SKILL, {"app": "web", **({"cursor": cursor} if cursor else {})},
+                                          mode="background"))
+                json.loads(short_result(page))
+                seen += [e.split("(")[0] for e in page["data"]["tools"]]
+                cursor = page["data"].get("next_cursor")
+                if not cursor:
+                    break
+            assert len(seen) == len(set(seen)) == 308
+        finally:
+            M.install(None)
+            mgr.shutdown()
+
+
+def test_concurrent_first_calls_open_one_connection():
+    with standin_http(token=None) as (port, _token):
+        spec = ServerSpec("web", "Web notes", url=f"http://127.0.0.1:{port}/mcp", auth="none", curated=False,
+                          timeout_s=15)
+        cfg = ConnectionsConfig(enabled={}, allow_own=True, own=[spec])
+        mgr = M.ConnectionManager(MemorySecretStore(), cfg, save=None)
+        M.install(mgr)
+        try:
+            mgr.start()  # nothing on yet
+            cfg.enabled["web"] = True  # on, not connected: the first calls connect it
+
+            async def calls():
+                return await asyncio.gather(*(mgr.call("web", "search", {"query": "milk"}) for _ in range(6)))
+
+            assert all(not x["is_error"] for x in asyncio.run(calls()))
+            assert standin(port, "stats")["connects"] == 1
+            futures = [mgr.connect("web") for _ in range(3)]  # restarts at once: one new connection
+            assert all(f.result(30) == "" for f in futures)
+            assert standin(port, "stats")["connects"] == 2
+        finally:
+            M.install(None)
+            mgr.shutdown()
+
+
+def test_a_connect_while_a_program_is_starting_starts_it_once(tmp_path):
+    count = tmp_path / "starts.txt"
+    spec = ServerSpec("notes", "Notes", transport="stdio", command=sys.executable,
+                      args=(SERVER, "stdio", "--count", str(count)), auth="none", curated=False, timeout_s=10)
+    cfg = ConnectionsConfig(enabled={}, allow_own=True, own=[spec])
+    mgr = M.ConnectionManager(MemorySecretStore(), cfg, save=None)
+    try:
+        mgr.start()
+        cfg.enabled["notes"] = True
+        first = mgr.connect("notes")
+        time.sleep(0.3)
+        assert not first.done()  # the program is still starting
+        second = mgr.connect("notes")  # e.g. the switch on the Connections page, at the same time
+        assert first.result(30) == "" and second.result(30) == ""
+        assert mgr.status("notes").state == M.CONNECTED
+        assert count.read_text(encoding="utf-8").count("started") == 1
+    finally:
+        mgr.shutdown()

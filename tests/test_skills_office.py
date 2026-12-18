@@ -2512,6 +2512,7 @@ def test_real_word_read(private_com, ctx, tmp_path, monkeypatch):
     assert private_com.call(lambda: private_com._owned[office.WORD].Documents.Count, 10) == 0
 
 
+@pytest.mark.skipif(not _installed("PowerPoint.Application"), reason="real Office: PowerPoint is not installed")
 def test_real_powerpoint_pictures_go_full_screen_and_an_empty_update_says_so(private_com, ctx, tmp_path):
     if office.process_running("POWERPNT.EXE"):
         pytest.skip("PowerPoint is open; Windows would hand back the user's own PowerPoint")

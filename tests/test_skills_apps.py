@@ -641,6 +641,7 @@ def real_backend(monkeypatch):
 
 
 @windows_only
+@pytest.mark.desktop
 def test_live_listing_reads_only_and_never_lists_vayke(real_backend):
     wins = real_backend.windows()
     assert all(not w.own and w.pid != ME for w in wins)
@@ -651,6 +652,7 @@ def test_live_listing_reads_only_and_never_lists_vayke(real_backend):
 
 
 @windows_only
+@pytest.mark.desktop
 def test_live_fixture_window_move_topmost_minimise_close(real_backend, tmp_path):
     fx = Win32Fixture(tmp_path)
     b = real_backend
