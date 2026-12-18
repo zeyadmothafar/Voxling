@@ -43,6 +43,7 @@ src/vayke/
     plan.py      Command -> list[InputEvent] (pure)        core
     safety.py    the safety gate (pure, offline)           core
     instant.py   requests that need no model               core
+    instant_phrases.py  their words, one table per language core
     redact.py    scrub secrets from text                   core
   win/                                                     (__init__.py: lead, stays empty)
     dpi.py capture.py input.py hooks.py shell.py           win-io
@@ -513,7 +514,10 @@ class SafetyGate:
 
 # instant.py
 class InstantState: ...                                   # remembers the last scroll for "again"
-def match_instant(text: str, state: InstantState | None = None) -> list[str] | None   # command lines
+def match_instant(text: str, state: InstantState | None = None, *, language: str | None = None
+                  ) -> list[str] | None                    # command lines; every language at once
+def describe_instant(line: str) -> str | None             # the step text, marked for translation
+# instant_phrases.py: one Language table per language (en, ar, es, fr, nl)
 
 # redact.py
 def remember_secret(value: str) -> None

@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from vayke.core.commands import parse_line
-from vayke.core.instant import ENGLISH, LANGUAGES, REPEAT_WINDOW_S, InstantState, match_instant
+from vayke.core.instant import ENGLISH, LANGUAGES, LINE_REPEATS, REPEAT_WINDOW_S, InstantState, match_instant
 from vayke.core.safety import SafetyGate
 
 
@@ -362,7 +362,7 @@ def test_every_phrase_in_the_table_matches_and_parses():
             seen.add(phrase)
             assert phrase == phrase.lower().strip()
             assert not set(phrase.split()) & ENGLISH.fillers, f"{phrase!r} holds a filler word"
-            assert match_instant(phrase) == [line], phrase
+            assert match_instant(phrase) == [line] * LINE_REPEATS.get(line, 1), phrase
     assert LANGUAGES["en"] is ENGLISH
 
 

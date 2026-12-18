@@ -9,11 +9,23 @@ For each switched-on server the task:
 
 1. opens the transport (streamable HTTP, or a program on this PC over stdio),
    signing in with what Credential Manager holds and never opening a browser on
-   its own: a server that needs a new sign-in shows "Sign in again";
+   its own: a server that refuses the sign-in it was given (401/403, a failed
+   token refresh, a rejected key) shows ``REAUTH``: "Sign in again" for apps
+   signed in in the browser, "Replace key" for apps with an access key, and a
+   call to it says to reconnect the app in Settings;
 2. initialises the session and lists its tools (each with a time limit);
 3. stays connected, pinging it now and then; when the connection drops it
    reconnects with growing pauses (1 s, 2 s, 4 s ... 60 s) and gives up after
    ``MAX_FAILURES`` tries in a row, saying why, until the user connects again.
+
+Connecting happens once per server at a time: concurrent first calls, and a
+``connect`` while another is still under way, share the one in progress, so a
+server never gets two sessions (``_connect_shared``). A call to a switched-on
+server that is not connected (never started, or gave up) starts that one connect
+and waits for it.
+
+Every tool a server lists is kept, however many (``known_tools``); which of them
+are named to the model is decided in ``skills``.
 
 Tool calls have their own time limit. A call whose connection drops is not sent
 again (it may have reached the app already); the model hears that it failed.
@@ -36,7 +48,7 @@ from ..core.redact import scrub
 from ..core.text import N_, fmt
 from .catalog import ServerSpec
 from .policy import ToolFacts
-from .skills import NOT_CONNECTED, ConnectionProblem
+from .skills import NOT_CONNECTED, RECONNECT, ConnectionProblem
 from .store import ConnectionsConfig, Vault, load_config, save_config
 
 log = logging.getLogger("vayke.connections")
@@ -52,11 +64,15 @@ SIGN_IN_TIMEOUT_S = 300.0  # the user has five minutes to finish signing in in t
 STOP_WAIT_S = 5.0
 
 # What the Connections page shows. Messages are plain sentences (N_ / fmt) the page translates.
-OFF, SIGNED_OUT, CONNECTING, CONNECTED, RECONNECTING, ERROR, SIGNING_IN = (
-    "off", "signed_out", "connecting", "connected", "reconnecting", "error", "signing_in")
+OFF, SIGNED_OUT, CONNECTING, CONNECTED, RECONNECTING, ERROR, SIGNING_IN, REAUTH = (
+    "off", "signed_out", "connecting", "connected", "reconnecting", "error", "signing_in", "reauth")
+BUSY = (CONNECTING, RECONNECTING, SIGNING_IN)
+MAX_LIST_PAGES = 500  # pages of tools/list followed (a server that never ends its list is cut here)
+MAX_TOOLS = 5_000  # tools kept of one server
 
 NO_SDK = N_("Connections need an extra part of Vayke that is not installed.")  # tr: shown on the Connections page when the MCP package is missing
 SIGN_IN_AGAIN = N_("Sign in again to keep using this connection.")  # tr: a connection's sign-in expired
+KEY_REFUSED = N_("{app} did not accept the access key. Replace it to keep using this connection.")  # tr: a connection's access key (token) was refused; {app} is an app such as GitHub
 GAVE_UP = N_("Vayke could not reach this app after several tries.")  # tr: a connection kept failing
 CALL_TIMEOUT = N_("{app} took too long to answer, so Vayke stopped waiting.")  # tr: why a step did not work; {app} is an app such as Notion
 CALL_DROPPED = N_("The connection to {app} dropped during this step. It may or may not have been done; check in {app}.")  # tr: why a step did not work; {app} is an app such as Notion
@@ -86,6 +102,7 @@ class _Server:
     dropped: asyncio.Event | None = None
     ready: asyncio.Event | None = None
     failures: int = 0
+    refused: bool = False  # the app refused the sign-in during a call: the task stops as REAUTH
 
 
 Opener = Callable[[ServerSpec, Any, bool], Any]  # (spec, vault, interactive) -> async context manager -> session
@@ -110,6 +127,8 @@ class ConnectionManager:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
         self._started = threading.Event()
+        self._inflight: dict[str, asyncio.Task] = {}  # server id -> the connect under way (manager's loop only)
+        self._generation: dict[str, int] = {}  # server id -> bumped by every disconnect
 
     # ------------------------------------------------------------------ the thread
 
@@ -123,7 +142,7 @@ class ConnectionManager:
         self._started.wait(5)
         for spec in self.config.catalog().all():
             if self.config.is_on(spec.id):
-                self.connect(spec.id)
+                self._submit(self._ensure(spec.id))
 
     def _run_loop(self) -> None:
         loop = asyncio.new_event_loop()
@@ -224,6 +243,20 @@ class ConnectionManager:
                 out.extend(srv.tools)
         return out
 
+    def known_tools(self) -> list[ToolFacts]:
+        """Every discovered tool of switched-on servers that are connected, reconnecting, or whose
+        sign-in was refused (calls to those say to reconnect the app in Settings)."""
+        out: list[ToolFacts] = []
+        for sid, srv in list(self._servers.items()):
+            if srv.status.state in (CONNECTED, RECONNECTING, REAUTH) and self.config.is_on(sid):
+                out.extend(srv.tools)
+        return out
+
+    def needs_reconnect(self) -> list[ServerSpec]:
+        """Switched-on servers whose sign-in was refused: the user must sign in again or replace the key."""
+        return [srv.spec for sid, srv in list(self._servers.items())
+                if srv.status.state == REAUTH and self.config.is_on(sid)]
+
     def time_limit(self, server_id: str) -> float:
         spec = self.spec(server_id)
         return spec.timeout_s if spec is not None else 45.0
@@ -249,8 +282,9 @@ class ConnectionManager:
                 log.warning("saving the connections switches failed")
 
     def connect(self, server_id: str) -> concurrent.futures.Future:
-        """(Re)start a server's connection with what is stored. Never opens a browser."""
-        return self._submit(self._restart(server_id, interactive=False))
+        """(Re)start a server's connection with what is stored. Never opens a browser. While a
+        connect is under way, this one shares it rather than opening a second session."""
+        return self._submit(self._connect_shared(server_id))
 
     def disconnect(self, server_id: str, *, forget: bool = False) -> concurrent.futures.Future:
         """Stop the connection; with ``forget`` also remove its sign-in from Credential Manager."""
@@ -261,16 +295,49 @@ class ConnectionManager:
         then connect. The future's result is "" on success or a plain sentence on failure."""
         self.config.enabled[server_id] = True
         self._persist()
-        return self._submit(self._restart(server_id, interactive=True))
+        return self._submit(self._connect_shared(server_id, interactive=True))
 
     def set_token(self, server_id: str, token: str) -> concurrent.futures.Future:
         """A personal access token for a server whose sign-in is a token (stored, then connect)."""
         Vault(self.secrets, server_id).set("token", token.strip())
         self.config.enabled[server_id] = True
         self._persist()
-        return self.connect(server_id)
+        return self._submit(self._connect_shared(server_id, fresh=True))  # with the new key, after any connect under way
+
+    async def _connect_shared(self, server_id: str, *, interactive: bool = False, fresh: bool = False) -> str:
+        """Start a server's connection once: a call while one is under way shares it. ``fresh`` (a new
+        key) and ``interactive`` (the user pressed Connect, a browser may open) wait for the one under
+        way and then start their own, since it may have used what was stored before."""
+        while True:
+            task = self._inflight.get(server_id)
+            if task is None or task.done():
+                break
+            if not (fresh or interactive):
+                return await asyncio.shield(task)
+            await asyncio.wait({task})
+        task = asyncio.ensure_future(self._restart(server_id, interactive=interactive))
+        self._inflight[server_id] = task
+
+        def done(t: asyncio.Task, sid: str = server_id) -> None:
+            if self._inflight.get(sid) is t:
+                self._inflight.pop(sid, None)
+
+        task.add_done_callback(done)
+        return await asyncio.shield(task)
+
+    async def _ensure(self, server_id: str) -> str:
+        """Connect a server unless it is connected or connecting already (then: share that)."""
+        task = self._inflight.get(server_id)
+        if task is not None and not task.done():
+            return await asyncio.shield(task)
+        srv = self._servers.get(server_id)
+        if srv is not None and srv.task is not None and not srv.task.done() and \
+                srv.status.state in (CONNECTED, *BUSY):
+            return ""
+        return await self._connect_shared(server_id)
 
     async def _disconnect(self, server_id: str, forget: bool) -> None:
+        self._generation[server_id] = self._generation.get(server_id, 0) + 1  # a connect under way stands down
         srv = self._servers.pop(server_id, None)
         if srv is not None:
             if srv.stop is not None:
@@ -294,12 +361,15 @@ class ConnectionManager:
             srv = self._servers.setdefault(server_id, _Server(spec))
             self._set(srv, ERROR, NO_SDK)
             return NO_SDK
+        generation = self._generation.get(server_id, 0)
         old = self._servers.pop(server_id, None)
         if old is not None:
             if old.stop is not None:
                 old.stop.set()
             if old.task is not None and not old.task.done():
                 await asyncio.wait({old.task}, timeout=STOP_WAIT_S)
+        if self._generation.get(server_id, 0) != generation:
+            return ""  # disconnected meanwhile
         srv = _Server(spec)
         srv.stop, srv.dropped, srv.ready = asyncio.Event(), asyncio.Event(), asyncio.Event()
         self._servers[server_id] = srv
@@ -359,25 +429,23 @@ class ConnectionManager:
                         report("")
                         await self._stay(srv, session)
                 except NeedsSignIn:
-                    log.info("mcp %s: needs a new sign-in", spec.id)
-                    srv.tools = []
-                    self._set(srv, SIGNED_OUT, SIGN_IN_AGAIN)
-                    report(SIGN_IN_AGAIN)
+                    report(self._refused(srv))
                     return
                 except asyncio.CancelledError:
                     raise
                 except BaseException as exc:  # noqa: BLE001 - anyio wraps errors in exception groups
+                    if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                        raise
+                    if _is_sign_in(exc):
+                        report(self._refused(srv))
+                        return
                     message = _plain_failure(exc, spec)
                     srv.failures += 1
                     log.warning("mcp %s: connection failed (%s), try %d", spec.id, _kind(exc), srv.failures)
-                    if isinstance(exc, (KeyboardInterrupt, SystemExit)):
-                        raise
-                    if srv.failures >= MAX_FAILURES or not srv.tools and srv.failures >= 2 or \
-                            _is_sign_in(exc):
+                    if srv.failures >= MAX_FAILURES or not srv.tools and srv.failures >= 2:
                         srv.tools = []
-                        state = SIGNED_OUT if _is_sign_in(exc) else ERROR
-                        self._set(srv, state, SIGN_IN_AGAIN if state == SIGNED_OUT else (message or GAVE_UP))
-                        report(SIGN_IN_AGAIN if state == SIGNED_OUT else message or GAVE_UP)
+                        self._set(srv, ERROR, message or GAVE_UP)
+                        report(message or GAVE_UP)
                         return
                     if not srv.tools:
                         report(message)  # the first try failed: say so now, and keep trying once more
@@ -398,6 +466,20 @@ class ConnectionManager:
                     self._set(srv, OFF)
             report("")
 
+    def _refused(self, srv: _Server) -> str:
+        """The app refused the sign-in: ``REAUTH`` with what to do. The tools stay known, so a call
+        to one says to reconnect the app rather than that it does not exist."""
+        spec = srv.spec
+        log.info("mcp %s: the app refused the sign-in; it needs a new one", spec.id)
+        message = fmt(KEY_REFUSED, app=spec.name) if spec.auth == "token" else SIGN_IN_AGAIN
+        if spec.auth == "none":  # nothing the user can sign in with: it just does not work
+            srv.tools = []
+            message = fmt(APP_FAILED, app=spec.name)
+            self._set(srv, ERROR, message)
+            return message
+        self._set(srv, REAUTH, message)
+        return message
+
     async def _stay(self, srv: _Server, session: Any) -> None:
         """Wait until told to stop or the connection drops; ping it now and then."""
         assert srv.stop is not None and srv.dropped is not None
@@ -409,6 +491,8 @@ class ConnectionManager:
             if srv.stop.is_set():
                 return
             if srv.dropped.is_set():
+                if srv.refused:
+                    raise NeedsSignIn()
                 raise ConnectionError("the connection dropped")
             if not done:
                 try:
@@ -416,6 +500,8 @@ class ConnectionManager:
                 except asyncio.CancelledError:
                     raise
                 except BaseException as exc:  # noqa: BLE001
+                    if _sign_in_refused(session) or _is_sign_in(exc):
+                        raise NeedsSignIn() from exc
                     raise ConnectionError("a ping got no answer") from exc
 
     # ------------------------------------------------------------------ calls
@@ -441,6 +527,18 @@ class ConnectionManager:
         started = time.perf_counter()
         outcome = "failed"
         try:
+            if (srv is None or srv.status.state in (OFF, ERROR)) and self.config.is_on(server_id) and \
+                    self.signed_in(server_id):
+                # Not connected (never started, or it gave up): connect once, shared with any other
+                # call doing the same, and wait for it.
+                with contextlib.suppress(asyncio.TimeoutError):
+                    await asyncio.wait_for(asyncio.shield(self._ensure(server_id)),
+                                           CONNECT_TIMEOUT_S + LIST_TIMEOUT_S + 5)
+                srv = self._servers.get(server_id)
+                app = srv.spec.name if srv is not None else app
+            if srv is not None and srv.status.state == REAUTH:
+                outcome = "sign-in refused"
+                raise ConnectionProblem(fmt(RECONNECT, app=app), code="sign_in")
             if srv is None or srv.status.state not in (CONNECTED, RECONNECTING, CONNECTING):
                 outcome = "not connected"
                 raise ConnectionProblem(fmt(NOT_CONNECTED, app=app), code="not_connected")
@@ -448,6 +546,9 @@ class ConnectionManager:
                 with contextlib.suppress(asyncio.TimeoutError):
                     await asyncio.wait_for(srv.ready.wait(), CALL_WAIT_FOR_RECONNECT_S)
             session = srv.session
+            if session is None and srv.status.state == REAUTH:
+                outcome = "sign-in refused"
+                raise ConnectionProblem(fmt(RECONNECT, app=app), code="sign_in")
             if session is None:
                 outcome = "not connected"
                 raise ConnectionProblem(fmt(NOT_CONNECTED, app=app), code="not_connected")
@@ -465,6 +566,15 @@ class ConnectionManager:
             except ConnectionProblem:
                 raise
             except BaseException as exc:  # noqa: BLE001
+                if (_sign_in_refused(session) or _is_sign_in(exc)) and srv.spec.auth != "none":
+                    # Expired, revoked or rejected: say so now, and stop the server's task as REAUTH
+                    # (it never opens a browser by itself; the user reconnects in Settings).
+                    srv.refused = True
+                    self._refused(srv)
+                    if srv.dropped is not None:
+                        srv.dropped.set()
+                    outcome = "sign-in refused"
+                    raise ConnectionProblem(fmt(RECONNECT, app=app), code="sign_in") from None
                 if _is_dropped(exc) and srv.dropped is not None:
                     srv.dropped.set()  # the server task reconnects; this call is not sent again
                     outcome = "dropped"
@@ -482,17 +592,22 @@ class ConnectionManager:
 # --------------------------------------------------------------------------- helpers
 
 async def _list_tools(session: Any, spec: ServerSpec) -> list[ToolFacts]:
-    """Every tool, following pages, as ``ToolFacts``."""
+    """Every tool, following pages, as ``ToolFacts`` (up to ``MAX_TOOLS``; a server whose list
+    never ends, or repeats a cursor, is cut there with a log line)."""
     out: list[ToolFacts] = []
     cursor = None
-    for _ in range(20):
+    seen: set[str] = set()
+    for _ in range(MAX_LIST_PAGES):
         result = await (session.list_tools(cursor=cursor) if cursor else session.list_tools())
         for t in getattr(result, "tools", None) or []:
             out.append(tool_facts(t, spec))
         cursor = getattr(result, "next_cursor", None) or getattr(result, "nextCursor", None)
-        if not cursor:
+        if not cursor or len(out) >= MAX_TOOLS or str(cursor) in seen:
             break
-    return out
+        seen.add(str(cursor))
+    if len(out) >= MAX_TOOLS or cursor:
+        log.warning("mcp %s: the tool list was cut at %d tools", spec.id, min(len(out), MAX_TOOLS))
+    return out[:MAX_TOOLS]
 
 
 def _getter(obj: Any):
@@ -553,6 +668,12 @@ def _is_dropped(exc: BaseException) -> bool:
     return bool(names & {"ClosedResourceError", "BrokenResourceError", "EndOfStream", "ConnectionError",
                          "ConnectionResetError", "BrokenPipeError", "RemoteProtocolError", "ReadError",
                          "WriteError"}) or any("Connection closed" in str(e) for e in _leaves(exc))
+
+
+def _sign_in_refused(session: Any) -> bool:
+    """Did the app's server refuse this session's sign-in (its last answer was 401 or 403)?"""
+    watch = getattr(session, "auth_watch", None)
+    return bool(getattr(watch, "refused", False))
 
 
 def _is_sign_in(exc: BaseException) -> bool:

@@ -37,6 +37,7 @@ from datetime import datetime
 from typing import Any, Awaitable, Callable
 
 from ..core.text import N_, fmt
+from ..win.jobs import run_in_job
 from .base import FunctionSkill, Risk, SkillContext, SkillResult, register
 
 log = logging.getLogger("vayke.skills.system")
@@ -63,11 +64,16 @@ def _sys32(name: str) -> str:
 
 
 def run_hidden(args: list[str], *, timeout: float = TOOL_TIMEOUT_S, encoding: str = "") -> tuple[int, str, str]:
-    """Run a Windows tool without a console window. Returns (exit code, stdout, stderr)."""
-    flags = CREATE_NO_WINDOW if sys.platform == "win32" else 0
-    proc = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout, creationflags=flags)
+    """Run a Windows tool without a console window. Returns (exit code, stdout, stderr).
+
+    It runs in a Job Object: on a timeout (``subprocess.TimeoutExpired``) the tool and anything
+    it started end together, and nothing it started outlives it."""
     enc = encoding or ("oem" if sys.platform == "win32" else "utf-8")
-    return proc.returncode, proc.stdout.decode(enc, "replace"), proc.stderr.decode(enc, "replace")
+    if sys.platform != "win32":
+        proc = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout)
+        return proc.returncode, proc.stdout.decode(enc, "replace"), proc.stderr.decode(enc, "replace")
+    code, out, err = run_in_job(args, timeout=timeout, stdin=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW)
+    return code, out.decode(enc, "replace"), err.decode(enc, "replace")
 
 
 class PowerShellError(Exception):

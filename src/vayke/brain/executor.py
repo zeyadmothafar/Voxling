@@ -47,6 +47,8 @@ _SHIFTED = dict(zip("`1234567890-=[]\\;',./", '~!@#$%^&*()_+{}|:"<>?'))
 log = logging.getLogger("vayke.executor")
 
 KEYBOARD_VERBS = frozenset({"type", "press", "hold", "release"})
+# Verbs whose input lands at a point on the screen (judged by the window there, not the one in front).
+_LANDING_VERBS = frozenset({"click", "double", "drag", "scroll", "focus", "hold", "release"})
 POINTER_VERBS = frozenset({"click", "double", "move", "drag", "scroll", "focus", "type"})
 
 
@@ -283,20 +285,21 @@ class Executor:
         resolved, link, looked_up = None, "", False
         if verb == "open" and acting and not opens_remote(cmd.text):
             resolved, link, looked_up = await self._look_up(cmd.text)
+        point = None
+        try:
+            point = target_point(cmd, ctx.frame, ctx.table)
+        except CommandError:
+            point = None
+        lands, target = await self._landing(cmd, point)
         verdict = self.gate.check(
             cmd, mode=ctx.mode, element=seen, window=ctx.window, recent_text=ctx.recent_text,
-            held=self._held(), resolved=resolved, link=link,
+            held=self._held(), resolved=resolved, link=link, point=lands, target=target,
         )
         if verdict.decision == "deny":
             return _fail("denied", verdict.reason or N_("Vayke does not do that."))
         if verb == "do":
             return await self._skill(cmd, ctx)
         label = describe(cmd, seen)
-        point = None
-        try:
-            point = target_point(cmd, ctx.frame, ctx.table)
-        except CommandError:
-            point = None
         if verdict.decision == "confirm" and ctx.mode != "dry-run":
             approved = await self.events.confirm(
                 {
@@ -363,6 +366,31 @@ class Executor:
         if result.ok:
             ctx.acted = True
         return result
+
+    async def _landing(self, cmd: Command, point: tuple[int, int] | None) -> tuple[tuple[int, int] | None, Any]:
+        """(the screen point a pointer command lands on, the window there) for the user's limits
+        (``SafetyGate.access``). The pointer's own position for a bare click; (None, None) for keys
+        and without limits."""
+        access = getattr(self.gate, "access", None)
+        if access is None or cmd.verb not in _LANDING_VERBS:
+            return None, None
+        if cmd.verb in ("hold", "release") and tuple(cmd.keys or ()) != (MOUSE,):
+            return None, None
+        if point is None:
+            try:
+                point = await asyncio.to_thread(self.capture.cursor_pos) if self.capture is not None else None
+            except Exception:
+                point = None
+        if point is None:
+            return None, None
+        window_at = getattr(self.shell, "window_at", None)
+        target = None
+        if window_at is not None:
+            try:
+                target = await asyncio.to_thread(window_at, int(point[0]), int(point[1]))
+            except Exception:
+                target = None
+        return (int(point[0]), int(point[1])), target
 
     async def _look_up(self, target: str) -> tuple[tuple | None, str, bool]:
         """(what the shell resolves ``target`` to, the program a shortcut starts, whether it was looked up)."""
@@ -735,6 +763,12 @@ class Executor:
                 return _fail("denied", OWN_WINDOW_IN_THE_WAY)
             if getattr(hit, "elevated", False):
                 return _fail("elevated_window", ADMIN_WINDOW_IN_THE_WAY)
+            access = getattr(self.gate, "access", None)
+            if access is not None:
+                # A drag ends somewhere else than it starts: the user's limits hold for every point.
+                limit = access.judge_command("click", point=(x, y), target=hit)
+                if limit is not None and limit.decision == "deny":
+                    return _fail("denied", limit.reason)
         return None
 
     @staticmethod

@@ -63,6 +63,7 @@ def test_the_hook_thread_is_a_daemon_and_stops_cleanly():
 
 
 @windows_only
+@pytest.mark.desktop
 def test_events_from_the_watched_app_are_counted(tmp_path):
     from tests.test_win_uia import TOOK_FOREGROUND, FixtureApp, check_foreground, find
     from vayke.core.types import Frame

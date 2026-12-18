@@ -110,8 +110,11 @@ class JobLedger:
         """A mouse or keyboard step on the screen (it can't be undone)."""
         self.add(Entry("", " ".join(str(what or "").split())[:200], CHANGED if ok else "failed", True, None, why))
 
-    def not_done(self, what: str, why: str) -> None:
-        self.add(Entry("", " ".join(str(what or "").split())[:200], "failed", True, None, why))
+    def not_done(self, what: str, why: str, *, refused: bool = False) -> None:
+        """A step that did not happen; ``refused``: safety, the user's limits (Settings > Apps, the one shared
+        window) or the user said no."""
+        self.add(Entry("", " ".join(str(what or "").split())[:200], "denied" if refused else "failed", True, None,
+                       why))
 
     @property
     def changed(self) -> bool:
@@ -164,7 +167,8 @@ def build_receipt(entries: list[Entry], *, receipt_id: str = "", practice: bool 
             continue
         if e.status in REFUSED_STATUSES or e.status in FAILED_STATUSES:
             # A step that failed and then worked on a later try is not "not done".
-            if e.skill and any(later.skill == e.skill and later.status == CHANGED for later in entries[i + 1:]):
+            if any(later.status == CHANGED and (later.skill == e.skill if e.skill else later.what == e.what)
+                   for later in entries[i + 1:]):
                 continue
             not_done.append({"text": e.what, "why": e.why, "refused": e.status in REFUSED_STATUSES})
     if practice:

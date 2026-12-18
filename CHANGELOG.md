@@ -1,0 +1,76 @@
+# Changelog
+
+All notable changes to Vayke are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Vayke uses
+[semantic versioning](https://semver.org/).
+
+No version has been released on GitHub yet. Everything below "Unreleased" is in
+the code on `main` and will be in the first download.
+
+## [Unreleased]
+
+### v0.2.0
+
+#### Added
+
+- **Verified completion.** Vayke says a job is done only with evidence: a
+  skill that read its change back, or a quick check of the screen. The orb
+  and History show **Done ✓ (checked)** or **Finished, not confirmed**.
+- **Cost line and spending limits.** A live estimate of what a conversation
+  has cost so far. A new **Settings > Spending** page shows today's and this
+  month's costs and sets limits per conversation ($1.00 by default), per day
+  and per month. Vayke warns at 80% and stops at the limit. Spending is
+  recorded on your PC only, with no content.
+- **Quick commands in more languages.** Arabic (Modern Standard, with
+  Egyptian, Gulf and Levantine forms), Spanish, French and Dutch, alongside
+  English. New in every language: volume up, volume down and mute.
+- **Share only this window.** From the tray menu, the panel, or by voice
+  ("only look at Excel"). Everything else is greyed out before it is sent,
+  and actions outside the window are refused.
+- **Settings > Apps.** Set each app to Allowed, Ask first or Blocked, and
+  hide a blocked app from Vayke. Password managers and banking apps start at
+  Ask first.
+
+### v0.1.1
+
+#### Fixed
+
+- Commands end every program they started, on a timeout, a stop or quitting
+  (Windows Job Objects).
+- The **Let the AI use my memory** setting is enforced on every request.
+- Practice mode saves nothing.
+- History records how each run really ended: finished, interrupted, failed
+  or gave up.
+- App connections: a refused sign-in shows **Sign in again** or **Replace
+  key**; every tool an app offers can be reached; long tool schemas stay
+  valid JSON; and each app connects once at a time.
+
+#### Added
+
+- The whole test suite runs on Windows on every push and pull request, and
+  before any installer is built (`.github/workflows/tests.yml`).
+
+## [0.1.0]
+
+The first preview.
+
+- Live voice conversations with an on-screen orb: Gemini Live by default,
+  OpenAI Realtime as an option. Interrupt any time. Typed requests and
+  hold-to-talk too.
+- Four modes: Practice, Show me how, In the background, and Use my mouse.
+- Background skills: files, Excel, Word, PowerPoint (editing in place), Outlook
+  drafts, system settings, media and YouTube, the web, sorting the desktop,
+  and commands that ask first.
+- App connections through official MCP servers: Todoist, Notion, Jira and
+  Confluence, Linear, and GitHub.
+- Image generation with Gemini or OpenAI, web search in Gemini conversations,
+  and the camera on request (off by default).
+- Personal memory kept on the PC.
+- Arabic conversations that follow the user's dialect. Screens in English,
+  Arabic, Spanish, French and Dutch.
+- A screen worker for precise multi-step jobs in apps without a skill.
+- Many model choices: Gemini, OpenAI, Claude, OpenRouter, Groq, Ollama,
+  LM Studio and OpenAI-compatible servers.
+- `vayke --doctor` to check a PC, and `vayke --shortcut` for a desktop
+  shortcut.
+- A Windows installer built from `packaging/`, for the current user only.

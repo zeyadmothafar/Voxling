@@ -253,6 +253,7 @@ def test_build_monitors_falls_back_to_qt_geometry_without_win32():
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Win32 only")
+@pytest.mark.desktop
 def test_win32_monitor_enumeration_is_sane():
     mons = win32.enum_monitors()
     assert mons, "Windows always has at least one monitor"

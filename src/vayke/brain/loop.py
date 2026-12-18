@@ -43,6 +43,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from ..core import spending
 from ..core.config import Settings
 from ..core.types import (
     ChatMessage,
@@ -290,10 +291,12 @@ class Brain:
         me = _Run(self, stop, ctx, setting=s.mode)
         self._runs.append(me)
         token = _RUN.set(me)
+        kind = spending.set_kind_token("task")  # its model calls are booked as a task, even inside a conversation
         try:
             return await self._run(me, request, mode, lines=lines, earlier=earlier, provider_spec=provider_spec,
                                    speed=speed, drafts=drafts, undo=undo)
         finally:
+            spending.reset_kind(kind)
             _RUN.reset(token)
             if me in self._runs:
                 self._runs.remove(me)
@@ -495,6 +498,7 @@ class Brain:
 
     async def _run_instant(self, lines, ctx, steps, executor, publish, runlog) -> Outcome:
         from ..core.commands import parse_line
+        from ..core.instant import describe_instant
 
         ctx.user_directed = True
         self.d.events.state("working", "")
@@ -503,19 +507,34 @@ class Brain:
             ctx.frame = await asyncio.to_thread(self._grab, ctx.window, self.d.settings.max_edge)
         except Exception:
             ctx.frame = None
+        # The same line several times in a row ("volume up" is five key presses) is one step.
+        runs: list[tuple[str, int]] = []
         for line in lines:
+            if runs and runs[-1][0] == line:
+                runs[-1] = (line, runs[-1][1] + 1)
+            else:
+                runs.append((line, 1))
+        for line, times in runs:
             if self._stop.is_set():
                 return Outcome("stopped", N_("Stopped."))
             try:
                 cmd = parse_line(line)
             except CommandError as exc:
                 return Outcome("failed", str(exc))
-            step = Step(text=self._describe(cmd, None), raw=line, state="running")
+            # In the user's language: what they asked for, not the key that does it.
+            step = Step(text=describe_instant(line) or self._describe(cmd, None), raw=line, state="running")
             steps.append(step)
             publish()
-            ctx.skill_out = None
-            res = await executor.run(cmd, ctx)
-            _record_proof(ctx, cmd, res, skill_out=ctx.skill_out, literal=True)
+            stopped = False
+            for done in range(times):
+                if done and self._stop.is_set():
+                    stopped = True
+                    break
+                ctx.skill_out = None
+                res = await executor.run(cmd, ctx)
+                _record_proof(ctx, cmd, res, skill_out=ctx.skill_out, literal=True)
+                if not res.ok:
+                    break
             if cmd.verb == "type" and ctx.secure_target:
                 # It landed in a password field: never keep what was typed (a short one is not scrubbed).
                 self._secret_typed()
@@ -523,11 +542,13 @@ class Brain:
                 step.raw, step.text = line, N_("Type into the password field")
             step.state = "ok" if res.ok else "failed"
             step.via, step.error, step.detail = res.via, res.error, res.detail
-            _note_screen_step(ctx, cmd, step, res)
+            _note_screen_step(ctx, cmd, step, res, instant=True)
             runlog.event("step", raw=line, ok=res.ok, via=res.via, error=res.error)
             publish()
             if not res.ok:
                 return Outcome("failed", res.detail or N_("That did not work."))
+            if stopped:
+                return Outcome("stopped", N_("Stopped."))
         said = steps[-1].text if steps else N_("Done.")
         proof = ctx.proof
         if proof is not None and not proof.complete:
@@ -1258,16 +1279,27 @@ def _record_proof(ctx: TurnContext, cmd: Command, res: Any, *, skill_out: dict |
 
 
 _CHANGING_VERBS = frozenset({"click", "double", "drag", "type", "press", "open"})
+_REFUSALS = frozenset({"denied", "cancelled", "refused"})  # executor error codes: not done because not allowed
 
 
-def _note_screen_step(ctx: TurnContext, cmd: Command, step: Step, res: Any) -> None:
-    """A mouse or keyboard step that went through goes in the job's receipt (``brain.receipt``): a change on the
-    screen, which cannot be undone. Skills note themselves; Practice and "Show me how" change nothing."""
+def _note_screen_step(ctx: TurnContext, cmd: Command, step: Step, res: Any, *, instant: bool = False) -> None:
+    """A mouse or keyboard step in the job's receipt (``brain.receipt``). One that went through is a change on the
+    screen, which cannot be undone. One that safety or the user's limits refused (Settings > Apps, the one shared
+    window), or that the user did not allow, is "not done"; so is a quick command that failed (it ends the job;
+    the planner tries a failed step another way, so its failures are not listed). Skills note themselves;
+    Practice and "Show me how" change nothing."""
     from .receipt import CURRENT
 
     ledger = CURRENT.get()
-    if ledger is None or cmd.verb not in _CHANGING_VERBS or not getattr(res, "ok", False):
-        return  # a pointer move, a scroll or a focus changes nothing; a skill notes itself
+    if ledger is None or cmd.verb == "do":
+        return
+    error = str(getattr(res, "error", "") or "")
+    if not getattr(res, "ok", False):
+        if error in _REFUSALS or instant:
+            ledger.not_done(step.text, str(getattr(res, "detail", "") or ""), refused=error in _REFUSALS)
+        return
+    if cmd.verb not in _CHANGING_VERBS:
+        return  # a pointer move, a scroll or a focus changes nothing
     if ctx.mode not in ("background", "drive") or getattr(res, "via", "") == "dry-run":
         return
     ledger.screen(step.text)
