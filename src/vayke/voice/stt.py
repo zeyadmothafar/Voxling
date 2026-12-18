@@ -175,10 +175,13 @@ def _client(base_url: str) -> httpx.AsyncClient:
             ref, client = entry
             if ref() is loop and not client.is_closed:
                 return client
+        from ..core.private import httpx_guard
+
         client = httpx.AsyncClient(
             timeout=_TIMEOUT,
             limits=httpx.Limits(max_keepalive_connections=4, keepalive_expiry=120.0),
             headers={"user-agent": "vayke"},
+            event_hooks={"request": [httpx_guard]},  # private and on this PC only: no online service
         )
         _clients[base_url] = (weakref.ref(loop), client)
         return client
@@ -706,6 +709,13 @@ def make_stt(
     if vendor == "gemini":
         return GeminiTranscription(model, key, base, client=client)
     return OpenAITranscription(vendor, model, key, base, client=client)
+
+
+def runs_here(stt: Any) -> bool:
+    """The transcriber works on this PC: the local Whisper, or a speech server at this PC's address."""
+    from ..core.private import on_this_pc
+
+    return isinstance(stt, LocalWhisper) or on_this_pc(getattr(stt, "base_url", "") or "")
 
 
 def stt_status(settings: Settings, secrets: SecretStore) -> tuple[bool, str]:

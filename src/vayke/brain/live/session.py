@@ -38,6 +38,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
+from ...core import private
 from ...core import spending
 from ...core.config import Settings
 from ...core.text import N_, fmt, fmt_n
@@ -371,6 +372,8 @@ class LiveSession:
         if self._running or self._starting:
             return
         d = self.d
+        if private.local_only():
+            raise private.CloudBlocked()  # a conversation is always online
         self._starting = True
         self._loop = asyncio.get_running_loop()
         self._loop_thread = threading.get_ident()
@@ -1133,11 +1136,33 @@ class LiveSession:
         self._in_line = ""
         if line:
             self.d.events.caption("you", line, True)
+            switch = private.match_phrase(line)
+            if switch is not None:
+                self._private_switch(switch)  # never kept, never a job
+                return
             self._history.record("heard", line)
             if self._running:
                 self._spawn(self._local_memory(line))
             self.tools.on_user_line(line)
             self._new_job(line)
+
+    def _private_switch(self, what: str) -> None:
+        """"Private mode" said in the conversation: the controller turns it on or off (and ends this
+        conversation for "on this PC only", which a conversation cannot be)."""
+        hook = getattr(self.d.events, "private", None)
+        if hook is not None:
+            hook(what)
+        elif what == "off":
+            private.end()
+        else:
+            private.start(local=what == "local")
+        if what == "on":
+            self.note("(Vayke: the user turned on private mode. From now on nothing of this conversation is saved "
+                      "on their PC and their personal memory is not used, so do not call remember or recall. "
+                      "Confirm it in one short sentence, and say the conversation still goes to the online AI "
+                      "service.)")
+        elif what == "off":
+            self.note("(Vayke: the user turned private mode off. Confirm it in a few words.)")
 
     async def _local_memory(self, line: str) -> None:
         # Never pass a model output, screen text, or a tool result to this parser.

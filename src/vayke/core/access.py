@@ -384,10 +384,13 @@ class Access:
         return out
 
     def note_used(self, app: Any, title: str = "") -> None:
-        """Remember that Vayke acted in ``app`` (Settings > Apps lists it)."""
+        """Remember that Vayke acted in ``app`` (Settings > Apps lists it). Not in a private conversation:
+        the list is saved with the settings, and would say what the conversation was about."""
+        from . import private
+
         key = app_key(app)
         s = self.settings
-        if not key or s is None:
+        if not key or s is None or private.active():
             return
         used = getattr(s, "apps_used", None)
         if not isinstance(used, dict) or key in used:

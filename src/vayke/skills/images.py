@@ -23,6 +23,7 @@ from vayke.brain.providers.base import error_detail, new_client, read_key
 from vayke.brain.providers.catalog import split_spec
 from vayke.brain.providers.gemini_provider import DEFAULT_BASE_URL as GEMINI_URL
 from vayke.brain.providers.openai_provider import DEFAULT_BASE_URL as OPENAI_URL
+from vayke.core import private
 from vayke.core.redact import scrub
 from vayke.core.text import N_, fmt
 
@@ -43,6 +44,8 @@ _EXISTS = N_("An item already exists at the image path. Choose a different filen
 _SAVE_ERROR = N_("Vayke could not save the image there. Check the folder and its permissions.")
 _NO_IMAGE = N_("The image service returned no usable PNG.")
 _PRIVATE_PROMPT = N_("Remove private keys or numbers from the image prompt before sending it.")
+_PRIVATE_SAVE = N_("This conversation is private, so Vayke saves a picture only where you ask. "
+                   "Say where to save it, for example in your Pictures folder.")
 
 
 _FOLDER_LOCK = threading.Lock()
@@ -119,6 +122,8 @@ def _destinations(raw: str, count: int, ctx: SkillContext) -> tuple[tuple[Path, 
         return tuple(folder / _image_name(i + 1 if count > 1 else 0) for i in range(count))
 
     if not raw:
+        if private.active():  # no picture left behind in Pictures\Vayke that the user did not ask for
+            raise Refused(_PRIVATE_SAVE)
         return numbered((ctx.known_folder("Pictures") / "Vayke").resolve()), True
     raw = raw.strip().strip("\"'")
     if not raw or PureWindowsPath(raw).drive.startswith(("\\\\.\\", "\\\\?\\")):
@@ -138,6 +143,8 @@ def _destinations(raw: str, count: int, ctx: SkillContext) -> tuple[tuple[Path, 
 
 
 def _plan(args: dict[str, Any], ctx: SkillContext) -> _Generation:
+    if private.local_only():  # image generation is always an online service
+        raise Refused(private.BLOCKED)
     prompts = _prompts(args)
     destinations, create_folder = _destinations(args.get("path", ""), len(prompts), ctx)
     for destination in destinations:

@@ -154,6 +154,10 @@ class Settings:
     memory_enabled: bool = True
     memory_cloud: bool = True  # the model in use may read the preferences and history index
     keep_screenshots: bool = False  # run logs never store frames unless this is on
+    # Private conversations (core.private): every conversation starts private, and private ones stay on
+    # this PC (only with an AI on this PC; nothing goes online).
+    private_always: bool = False
+    private_local: bool = False
 
     # apps (Settings > Apps, vayke.core.access): program name -> "allow" | "ask" | "block" | "hide".
     # Only levels that differ from the default are kept (password managers and banking apps start at "ask").

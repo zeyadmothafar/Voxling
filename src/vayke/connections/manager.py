@@ -513,6 +513,10 @@ class ConnectionManager:
         app = spec.name if spec is not None else server_id
         if spec is None or not self.config.is_on(server_id):
             raise ConnectionProblem(fmt(NOT_CONNECTED, app=app), code="not_connected")
+        from ..core import private
+
+        if private.local_only():  # app connections reach online accounts: none in a conversation kept on this PC
+            raise ConnectionProblem(private.BLOCKED, code="private")
         limit = float(timeout_s or spec.timeout_s)
         fut = self._submit(self._call(server_id, tool, args, limit))
         try:
