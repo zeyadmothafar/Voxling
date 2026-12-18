@@ -487,6 +487,8 @@ def _http2_available() -> bool:
 
 
 def new_client(*, transport: httpx.AsyncBaseTransport | None = None) -> httpx.AsyncClient:
+    from ...core.private import httpx_guard
+
     return httpx.AsyncClient(
         timeout=TIMEOUT,
         limits=LIMITS,
@@ -494,6 +496,7 @@ def new_client(*, transport: httpx.AsyncBaseTransport | None = None) -> httpx.As
         transport=transport,
         follow_redirects=False,  # never carry a key to another host
         headers={"user-agent": USER_AGENT},
+        event_hooks={"request": [httpx_guard]},  # private and on this PC only: no online service
     )
 
 

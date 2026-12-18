@@ -745,7 +745,9 @@ async def run_test(settings: Any, secrets: Any, make_provider: Callable[[str], A
     jpeg = sample_image()
     q = [Question("red", "yes_no", "Is the picture mostly red?")]
     provider = None
-    async with httpx.AsyncClient(follow_redirects=False) as client:
+    from ..core.private import httpx_guard
+
+    async with httpx.AsyncClient(follow_redirects=False, event_hooks={"request": [httpx_guard]}) as client:
         try:
             backend = decision_backend(settings, secrets, client=client)
             if backend is None:

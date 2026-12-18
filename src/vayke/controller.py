@@ -17,6 +17,7 @@ from PySide6.QtCore import QObject, Slot
 from .brain import history as run_history
 from .brain.loop import Brain, BrainDeps, Outcome
 from .brain.stall import LoopWatchdog, log_stacks, within
+from .core import private
 from .core.config import Settings, save_settings
 from .core.text import N_, fmt, join, marked
 from .core.types import ProviderError, SecretStore
@@ -29,6 +30,9 @@ OFFLINE_VENDORS = ("demo", "fake")
 # ending; after it, that conversation is left behind (its reference dropped, its events muted).
 LIVE_LOCK_WAIT_S = 5.0
 LIVE_STOP_S = 6.0  # LiveSession.stop's own time limits add up to about this
+# A private conversation held by typing or holding the shortcut ends this long after its last request
+# (the same window in which earlier requests are kept as context).
+PRIVATE_IDLE_S = 600.0
 # Right after a question pill closes, the click or key that answered it (and a second click that lands
 # where the pill was) is not taken as the user taking over, nor as a press to start or end a conversation.
 CONFIRM_GRACE_S = 1.5
@@ -140,6 +144,10 @@ class _Events:
         """The camera is on (frames come from it) or off: the badge by the orb follows."""
         self.c.bridge.liveCamera.emit(bool(on))
 
+    def private(self, what: str) -> None:
+        """The user said "private mode" (on, local or off) in the conversation."""
+        self.c.loop.call_soon_threadsafe(self.c._set_private, what)
+
     def set_mode(self, mode: str) -> None:
         """The user asked, in the conversation, to change how Vayke acts."""
         self.c.on_mode_selected(mode)
@@ -201,6 +209,7 @@ class Controller(QObject):
         self._live_toggle_t = 0.0
         # The "may Vayke use the mouse?" answer the last save had: a change forgets session approvals.
         self._drive_fallback_seen = settings.drive_fallback
+        self._private_setting_seen = (bool(settings.private_always), bool(settings.private_local))
         self._pending_question: tuple[str, str] | None = None  # (original request, question)
         self._question_owner: tuple[str, str] | None = None  # the provider that asked it
         self._memory: list[tuple[str, str]] = []  # recent (request, outcome)
@@ -224,6 +233,12 @@ class Controller(QObject):
         self._own_windows: list[int] = []
         self._activity = 0
         self._last_esc_notice = 0.0
+        self._private_seq = 0  # bumped by every request in a private conversation (its idle timer)
+        self._private_used = False  # a request was made in the private conversation that is on
+        self._private_quiet = False  # starting private mode says nothing (Vayke starting with "always private")
+        self._private_keep = False  # the conversation is ending because private mode now stays on this PC
+        self._unsubscribe_private = private.subscribe(self._on_private_changed)
+        self._unregister_private = private.on_end(self._forget_private)
 
         b = bridge
         b.submitRequested.connect(self.on_submit)
@@ -239,6 +254,7 @@ class Controller(QObject):
         b.speakTestRequested.connect(self.on_speak_test)
         b.liveToggleRequested.connect(self.on_live_toggle)
         b.muteToggleRequested.connect(self.on_mute_toggle)
+        b.privateRequested.connect(self.on_private_requested)
 
     # ------------------------------------------------------------------ lifecycle
 
@@ -278,6 +294,7 @@ class Controller(QObject):
             )
         )
         self._go(self._load_skills())
+        self._apply_private_setting(quiet=True)
         for hwnd in self._own_windows:
             self._register_now(hwnd)
         for p in self.problems:
@@ -377,21 +394,35 @@ class Controller(QObject):
 
         return make_tts(self.settings, self.secrets)
 
+    def _here(self, spec: str) -> bool:
+        """``spec`` runs on this PC (or is the offline practice model)."""
+        from .brain.memory import _local_spec
+
+        vendor = (spec or "").split(":", 1)[0].strip().lower()
+        return vendor in OFFLINE_VENDORS or _local_spec(self.settings, spec)
+
     def _make_provider(self, spec: str):
         from .brain.providers import make_provider
 
+        if private.local_only() and not self._here(spec):
+            raise private.CloudBlocked()  # private and on this PC only: never an online model
         return make_provider(spec, self.settings, self.secrets)
 
     def _fast_spec(self, spec: str) -> str:
         from .brain.providers import fast_spec_for
 
-        return fast_spec_for(spec, self.settings)
+        fast = fast_spec_for(spec, self.settings)
+        if private.local_only() and not self._here(fast):
+            return spec  # the quick model is online: the model on this PC does it
+        return fast
 
     def _decider(self):
         """The decision model for quick checks, or None for the fast chat model. Never raises: a
         decision model that cannot be set up (no key, no account ID) leaves the chat model to answer."""
         from .brain.decide import decision_backend
 
+        if private.local_only() and (self.settings.decider or "auto") != "ollama":
+            return None  # the chat model on this PC decides; Ollama's decision model is this PC's too
         try:
             return decision_backend(self.settings, self.secrets)
         except Exception as exc:
@@ -402,6 +433,8 @@ class Controller(QObject):
         # Let go of held keys and buttons first, here: the brain loop may never get to it.
         if self.input is not None:
             self._release_input()
+        self._unsubscribe_private()
+        self._unregister_private()
         if self.live is not None:
             try:
                 asyncio.run_coroutine_threadsafe(self._stop_live(), self.loop).result(timeout=3.0)
@@ -573,6 +606,14 @@ class Controller(QObject):
         from .brain.memory import local_command
 
         s = self.settings
+        switch = private.match_phrase(text)
+        if switch is not None:
+            # "Private mode", "وضع خاص", "modo privado"...: handled here, never sent to a model or kept.
+            self._set_private(switch)
+            return
+        if private.active() and not self.live_running():
+            self._private_used = True
+            self._private_seq += 1
         local = await asyncio.to_thread(local_command, text, s)
         if gen is not None and gen != self._stop_gen:
             return  # Esc twice since the request was sent
@@ -671,6 +712,8 @@ class Controller(QObject):
         self.bridge.historyChanged.emit()
         if outcome.state != "waiting":
             self._idle_later(2.5 if outcome.state == "done" else 5.0)
+        if private.active() and self._private_used:
+            self._private_idle_later()
 
     def _memory_on(self, spec: str) -> bool:
         """Whether earlier typed requests may be kept for the next one, which goes to ``spec``: only as
@@ -767,15 +810,20 @@ class Controller(QObject):
     # ------------------------------------------------------------------ voice
 
     @Slot()
+    def _talks_live(self) -> bool:
+        """The talk shortcut starts a conversation (not while private mode keeps everything on this PC:
+        then it is held to talk, like "Hold to talk")."""
+        return self.settings.interaction == "live" and not private.local_only()
+
     def on_talk_pressed(self) -> None:
-        if self.settings.interaction == "live":
+        if self._talks_live():
             self.on_live_toggle()  # press to start a conversation, press again to end it
         else:
             self._go(self._begin_listen())
 
     @Slot()
     def on_talk_released(self) -> None:
-        if self.settings.interaction != "live":
+        if not self._talks_live():
             self._go(self._end_listen())
 
     # ------------------------------------------------------------------ the live conversation
@@ -866,6 +914,7 @@ class Controller(QObject):
         self.bridge.liveMuted.emit(False)
         self.bridge.liveState.emit("off", "")
         self.bridge.pointerRelease.emit()
+        private.conversation_ended()
         self.bridge.notice.emit("warn", N_("The conversation stopped responding, so Vayke closed it."),
                                 N_("Start a new one. If this keeps happening, restart Vayke."))
 
@@ -891,6 +940,15 @@ class Controller(QObject):
                 "error", N_("Vayke could not start its screen and window access."),
                 N_("Restart Vayke. The log file has details."),
             )
+            return
+        if private.local_only():
+            # Private and on this PC only: a conversation always goes online.
+            self.bridge.notice.emit(
+                "warn", N_("This conversation is private and stays on this PC, so Vayke does not start a "
+                           "conversation online."),
+                N_("Hold the shortcut to talk, or type your request."),
+            )
+            self.bridge.liveState.emit("off", "")
             return
         if self._local_model_selected():
             # A conversation always goes through Google (Gemini Live): never send the voice and
@@ -1021,6 +1079,7 @@ class Controller(QObject):
             self._live_events = None
             self.bridge.liveMuted.emit(False)
             self.bridge.historyChanged.emit()
+            private.conversation_ended()  # it ended by itself: a private one ends with it
 
     def _live_failed(self, label: str) -> None:
         self.bridge.liveState.emit("error", label)
@@ -1059,6 +1118,9 @@ class Controller(QObject):
         finally:
             if self._ending is events:
                 self._ending = None
+            if self.live is None and not self._private_keep:
+                private.conversation_ended()  # a private conversation ends with it (unless always private)
+            self._private_keep = False
         self.bridge.historyChanged.emit()
         if mine != self._live_gen or self.live is not None:
             # This end was left behind as stuck meanwhile, or the user started a new conversation
@@ -1171,6 +1233,15 @@ class Controller(QObject):
             stt = None
             self.bridge.notice.emit("error", join(N_("Speech-to-text could not start."), str(exc)[:160]),
                                     N_("Check Settings > Voice."))
+        if stt is not None and private.local_only():
+            from .voice.stt import runs_here
+
+            if not runs_here(stt):
+                self.bridge.notice.emit(
+                    "warn", N_("This conversation stays on this PC, and speech is turned into text online."),
+                    N_("Type your request, or choose speech to text on this PC in Settings > Voice."))
+                self.bridge.companionState.emit("idle", "")
+                return
         if stt is None:
             message = N_("Voice is not set up yet.")  # tr: a notice
             try:
@@ -1302,6 +1373,90 @@ class Controller(QObject):
             # This slot runs on the UI thread; the session lives on the brain loop.
             self.loop.call_soon_threadsafe(live.note, f"[Vayke] The user switched the mode to {meaning}.")
 
+    # ------------------------------------------------------------------ private conversations
+
+    def local_ai_ready(self) -> bool:
+        """An AI on this PC is set up, so a private conversation can stay on this PC."""
+        return self._local_model_selected()
+
+    @Slot(str)
+    def on_private_requested(self, what: str) -> None:
+        """The tray, the panel's shield or Settings: "on", "local", "off" or "toggle"."""
+        self.loop.call_soon_threadsafe(self._set_private, what)
+
+    def _set_private(self, what: str) -> None:
+        if what == "toggle":
+            what = "off" if private.active() else ("local" if self.settings.private_local else "on")
+        if what == "off":
+            private.end()
+            self.bridge.bubble.emit(N_("Private mode is off."), 5000)
+            return
+        if what == "local" and not self.local_ai_ready():
+            self.bridge.notice.emit(
+                "warn", N_("To keep a conversation on this PC, Vayke needs an AI on this PC. None is set up yet."),
+                N_("The open models guide shows how to set one up for free."))
+            self.bridge.showOpenModelsRequested.emit()
+            return
+        private.start(local=what == "local")
+
+    def _apply_private_setting(self, *, quiet: bool = False) -> None:
+        s = self.settings
+        was_always = private.always()
+        self._private_quiet = quiet
+        try:
+            private.set_always(bool(s.private_always), local=bool(s.private_local) and self.local_ai_ready())
+        finally:
+            self._private_quiet = False
+        if was_always and not s.private_always and not self._private_used and not self.live_running():
+            private.end()  # no conversation is under way: "every conversation private" off means off now
+
+    def _private_line(self, local: bool) -> str:
+        """The one line that says what private mode does and does not do."""
+        if local:
+            return private.LOCAL_LINE
+        return private.CLOUD_LINE
+
+    def _on_private_changed(self, active: bool, local: bool) -> None:
+        """Any thread: private mode started, changed or ended."""
+        self.bridge.privateChanged.emit(active, local)
+        if not active:
+            self._private_used = False
+            return
+        if not self._private_quiet:
+            hint = "" if local or not self.local_ai_ready() else N_(
+                "To keep it off the internet too, choose Private and on this PC only.")
+            self.bridge.notice.emit("info", self._private_line(local), hint)
+        if local and self.live is not None:
+            # The conversation that is on goes online: it ends here, and the next request stays on this PC.
+            self._private_keep = True  # ending it does not end private mode
+            try:
+                self.loop.call_soon_threadsafe(lambda: self._go(self._stop_live_locked()))
+            except RuntimeError:
+                pass
+
+    def _private_idle_later(self) -> None:
+        """A typed or hold-to-talk private conversation ends PRIVATE_IDLE_S after its last request."""
+        seq = self._private_seq
+
+        def maybe() -> None:
+            if seq == self._private_seq and not self.busy() and not self.live_running() and private.active():
+                log.info("the private conversation ended after %.0f s without a request", PRIVATE_IDLE_S)
+                private.conversation_ended()
+
+        try:
+            self.loop.call_soon_threadsafe(lambda: self.loop.call_later(PRIVATE_IDLE_S, maybe))
+        except RuntimeError:
+            pass
+
+    def _forget_private(self) -> None:
+        """The private conversation ended: what it kept in memory goes (earlier requests, a pending question)."""
+        self._memory.clear()
+        self._memory_owner = None
+        self._pending_question = None
+        self._question_owner = None
+        self._instant_state = None
+        self._private_used = False
+
     def _save_settings_quietly(self) -> None:
         try:
             save_settings(self.settings)
@@ -1352,6 +1507,9 @@ class Controller(QObject):
             self.loop.call_soon_threadsafe(self._forget_stt)  # a new key or voice applies to the next recording
         except RuntimeError:
             self._stt = None  # the brain loop is not running
+        if (bool(s.private_always), bool(s.private_local)) != self._private_setting_seen:
+            self._private_setting_seen = (bool(s.private_always), bool(s.private_local))
+            self._apply_private_setting(quiet=not s.private_always)
         if self.live is not None and self._local_model_selected():
             # The user just chose a model on this PC: stop sending their voice and screen to Google.
             self.bridge.notice.emit(

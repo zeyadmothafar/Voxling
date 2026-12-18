@@ -79,6 +79,10 @@ def check(current: str, client=None) -> Update | None:
     Raises UpdateCheckError when there is no answer to trust."""
     import httpx
 
+    from .private import local_only
+
+    if local_only():  # a private conversation that stays on this PC: no call to GitHub either
+        raise UpdateCheckError("private")
     headers = {"Accept": "application/vnd.github+json", "User-Agent": USER_AGENT}
     own = client is None
     client = client or httpx.Client(timeout=TIMEOUT_S, follow_redirects=False, trust_env=True)

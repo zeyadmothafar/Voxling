@@ -85,6 +85,7 @@ class Bridge(QObject):
     liveUsage = Signal(dict)  # see module docstring
     liveMuted = Signal(bool)  # the microphone is muted (True) or listening (False) in the conversation
     liveCamera = Signal(bool)  # the conversation sees the webcam (True) or the screen (False): the badge by the orb
+    privateChanged = Signal(bool, bool)  # a private conversation is on, and it stays on this PC (core.private)
 
     # ----- UI -> controller -------------------------------------------------
     submitRequested = Signal(str)  # the user typed a request
@@ -93,6 +94,8 @@ class Bridge(QObject):
     modeSelected = Signal(str)  # the user picked a mode
     liveToggleRequested = Signal()  # start a live conversation, or end the one that is on
     muteToggleRequested = Signal()  # mute or unmute the microphone in the conversation
+    privateRequested = Signal(str)  # "on", "local" (on this PC only), "off" or "toggle" (core.private)
+    showOpenModelsRequested = Signal()  # open the open models guide (to set up an AI on this PC)
     talkPressed = Signal()  # hold-to-talk began (hotkey or mic button)
     talkReleased = Signal()  # hold-to-talk ended
     keyCheckRequested = Signal(str, str, str)  # vendor, model, key ("" = use the saved key)

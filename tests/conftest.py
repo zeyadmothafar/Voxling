@@ -73,6 +73,16 @@ def _fresh_session_approvals():
 
 
 @pytest.fixture(autouse=True)
+def _private_mode_off():
+    """Private mode is one switch for the whole process (core.private): each test starts with it off."""
+    from vayke.core import private
+
+    private.reset_for_tests()
+    yield
+    private.reset_for_tests()
+
+
+@pytest.fixture(autouse=True)
 def _never_drive_the_real_paint(monkeypatch):
     """draw.picture draws live in a Paint window that is open: no test may drive the user's real Paint.
     Tests of the live route set their own fake on top of this one."""

@@ -147,6 +147,10 @@ class Settings:
     memory_enabled: bool = True
     memory_cloud: bool = True  # the model in use may read the preferences and history index
     keep_screenshots: bool = False  # run logs never store frames unless this is on
+    # Private conversations (core.private): every conversation starts private, and private ones stay on
+    # this PC (only with an AI on this PC; nothing goes online).
+    private_always: bool = False
+    private_local: bool = False
 
     def vendor(self) -> str:
         return self.provider.split(":", 1)[0]

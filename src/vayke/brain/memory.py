@@ -9,6 +9,7 @@ from collections import deque
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from ..core import private
 from ..core.config import data_dir, runs_dir
 from ..core.redact import MARK, scrub
 from ..core.text import N_
@@ -37,7 +38,11 @@ def _safe(text: str) -> bool:
     return not _sensitive.search(text) and MARK not in text and scrub(text) == text
 
 
-def read_preferences() -> str:
+def read_preferences(*, user: bool = False) -> str:
+    """The saved preferences. In a private conversation nothing is read, except by the user themselves
+    in Settings (``user``)."""
+    if private.active() and not user:
+        return ""
     with _lock:
         try:
             content = json.loads(_file().read_text(encoding="utf-8"))
@@ -47,7 +52,10 @@ def read_preferences() -> str:
             return ""
 
 
-def save_preferences(text: str) -> bool:
+def save_preferences(text: str, *, user: bool = False) -> bool:
+    """``user``: the user edits them in Settings. Otherwise nothing is saved in a private conversation."""
+    if private.active() and not user:
+        return False
     text = text.strip()
     if len(text) > 2000 or not _safe(text):
         return False
@@ -66,6 +74,9 @@ def save_preferences(text: str) -> bool:
             return False
 
 
+PRIVATE_MEMORY = N_("This conversation is private: Vayke does not use or save your memory.")
+
+
 def can_recall(text: str) -> bool:
     return bool(_reference.search(text) or _lookup.match(text))
 
@@ -79,6 +90,8 @@ def local_command(text: str, settings) -> str | None:
     show = text.casefold().rstrip("?؟.") in ("show my preferences", "what are my preferences", "اعرض تفضيلاتي")
     if not (match or lookup or show or recap):
         return None
+    if private.active():
+        return PRIVATE_MEMORY
     if not settings.memory_enabled:
         return N_("Personal memory is off in Settings > Privacy.")
     if show:
@@ -122,6 +135,8 @@ def recall(query: str, *, cloud: bool = False) -> list[str]:
     terms = words(_reference.sub(" ", query)) - set(
         "the our for with what did tell about from please find conversation past search show and that "
         "discuss talk continue where left off you can recall remember discussed was chat ماذا تحدثنا ناقشنا عن".split())
+    if private.active():
+        return []
     matches = []
     try:
         files = sorted(runs_dir().glob("*.jsonl"), reverse=True)[:100]
@@ -170,6 +185,8 @@ def recent_index(limit: int = INDEX_SIZE, *, cloud: bool = False) -> list[str]:
     """One short line per finished conversation, newest first: date, what was asked, how it ended.
 
     Only user-facing text (the request and the closing summary), never actions, screen text or logs."""
+    if private.active():
+        return []
     out: list[str] = []
     try:
         files = sorted(runs_dir().glob("*.jsonl"), reverse=True)[:60]
@@ -235,6 +252,8 @@ def remember_from_user(note: str, user_lines: list[str]) -> tuple[bool, str]:
 
     Most of the note's words must come from what the user said in this conversation, so a web
     page, document or screen text can never plant a "preference"."""
+    if private.active():
+        return False, "Not saved: this conversation is private, so nothing is saved."
     note = " ".join(str(note or "").split())[:300]
     if not note:
         return False, "Give the preference as a short sentence."
@@ -298,7 +317,9 @@ def allowed(settings, spec: str, *, history: bool = False) -> bool:
     Preferences need Settings > Privacy's memory on, and either "Share it with the model" on or a
     model that runs on this PC. ``history``: earlier requests and past conversations too, which also
     need the history on. Ask it for the model of each request (a fast cloud model can plan a turn for
-    a local one); a live conversation is ``LIVE_SPEC``."""
+    a local one); a live conversation is ``LIVE_SPEC``. Never in a private conversation (``core.private``)."""
+    if private.active():
+        return False
     if not settings.memory_enabled:
         return False
     if history and not settings.history_enabled:
@@ -349,7 +370,8 @@ class LiveHistory:
             self.outcome = outcome
 
     def enabled(self) -> bool:
-        return self.settings.memory_enabled and self.settings.history_enabled
+        """A private conversation keeps no history: its lines are dropped as they come."""
+        return self.settings.memory_enabled and self.settings.history_enabled and not private.active()
 
     def record(self, who: str, line: str) -> None:
         if self.generation != history.history_generation or not self.enabled():
