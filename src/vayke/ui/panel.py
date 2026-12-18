@@ -761,6 +761,12 @@ class Panel(SG.GlassWindow):
         self.mute_row.setVisible(False)
         root.addWidget(self.mute_row)
         root.addWidget(self.mic)
+        # While a conversation is on: what it has cost so far (an estimate), quiet, under the button.
+        self.cost_line = W.label("", "caption")
+        self.cost_line.setContentsMargins(6, 0, 6, 0)
+        self.cost_line.setToolTip(tr("An estimate from the service's public prices. Your bill from the service is what counts."))  # tr: tooltip of the cost line under the live button
+        self.cost_line.setVisible(False)
+        root.addWidget(self.cost_line)
         self.usage_line = W.label("", "caption", wrap=True)
         self.usage_line.setContentsMargins(6, 0, 6, 0)
         self.usage_line.setVisible(False)
@@ -1149,6 +1155,8 @@ class Panel(SG.GlassWindow):
         self.live.set_state(self._live, self._live_label)
         if not L.is_on(self._live):
             self.usage_line.setVisible(False)
+            self.cost_line.setVisible(False)
+            self.cost_line.setText("")
             self._muted = False  # a conversation that ends takes its mute with it
         self._sync_mute()
         self._update_state_label()
@@ -1190,6 +1198,12 @@ class Panel(SG.GlassWindow):
             return
         elapsed, warning = L.usage_lines(usage)
         self.live.set_elapsed(elapsed)
+        cost = L.cost_words(usage)
+        cost_shown = bool(cost) and L.is_on(self._live)
+        if cost_shown != (not self.cost_line.isHidden()) or self.cost_line.text() != cost:
+            self.cost_line.setText(cost)
+            self.cost_line.setVisible(cost_shown)
+            self.schedule_fit()
         shown = bool(warning) and L.is_on(self._live)
         if shown != (not self.usage_line.isHidden()) or self.usage_line.text() != warning:
             self.usage_line.setText(warning)

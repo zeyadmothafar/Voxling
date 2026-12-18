@@ -142,6 +142,13 @@ class Settings:
     # Once a day, ask GitHub for the newest release's version number (nothing else is sent) and offer it.
     check_updates: bool = True
 
+    # spending: what Vayke may spend at the AI services (estimates; vayke.core.spending). 0 = no limit.
+    # At 80% of a limit Vayke says so once; at the limit it ends the conversation or task and starts
+    # no new paid one until the limit is raised or the period (the day, the month) is over.
+    spend_limit_conversation: float = 1.0
+    spend_limit_day: float = 0.0
+    spend_limit_month: float = 0.0
+
     # history
     history_enabled: bool = True
     memory_enabled: bool = True
@@ -204,6 +211,9 @@ BOUNDS: dict[str, tuple[float, float]] = {
     "tts_rate": (0.5, 2.0),
     "live_silence_end_s": (10, 600),
     "live_max_minutes": (1, 120),
+    "spend_limit_conversation": (0, 10000),
+    "spend_limit_day": (0, 10000),
+    "spend_limit_month": (0, 10000),
 }
 
 

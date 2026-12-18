@@ -31,6 +31,7 @@ log = logging.getLogger("vayke.ui.settings")
 PAGES: tuple[tuple[str, str], ...] = (
     ("conversation", N_("Conversation")),  # tr: settings page name in the side rail
     ("models", N_("Your key")),  # tr: settings page name in the side rail: the user's own API key
+    ("spending", N_("Spending")),  # tr: settings page name in the side rail: what Vayke costs, and limits
     ("voice", N_("Voice")),  # tr: settings page name in the side rail
     ("shortcuts", N_("Shortcuts")),  # tr: settings page name in the side rail: keyboard shortcuts
     ("safety", N_("Safety")),  # tr: settings page name in the side rail
@@ -337,6 +338,7 @@ class SettingsWindow(W.Window):
             "conversation": self._build_conversation, "models": self._build_models, "voice": self._build_voice,
             "shortcuts": self._build_shortcuts, "safety": self._build_safety, "privacy": self._build_privacy,
             "connections": self._build_connections, "apps": self._build_apps,
+            "spending": self._build_spending,
             "general": self._build_general, "advanced": self._build_advanced, "about": self._build_about,
         }
         for key, _title in PAGES:
@@ -436,6 +438,7 @@ class SettingsWindow(W.Window):
         self.stack.direction = 1 if row >= self.stack.currentIndex() else -1
         self.stack.setCurrentIndex(row)
         W.save_ui_state(settings_page=PAGES[row][0])
+        self.spending.shown(PAGES[row][0] == "spending")
         if PAGES[row][0] == "voice":
             self._refresh_voice_status()
         elif PAGES[row][0] == "privacy":
@@ -1208,6 +1211,13 @@ class SettingsWindow(W.Window):
 
         self.apps = AppsPage(self, page)
 
+    def _build_spending(self) -> None:
+        page = self._new_page("spending", tr("Spending"), tr("What Vayke costs at the AI service you chose, and the "
+                                                             "limits you set on it."))
+        from .spending_page import SpendingPage
+
+        self.spending = SpendingPage(self, page)
+
     def _load_safety(self) -> None:
         s = self.ctx.settings
         self.mode.blockSignals(True)
@@ -1955,6 +1965,7 @@ class SettingsWindow(W.Window):
             self._load_voice()
             self._load_shortcuts()
             self._load_safety()
+            self.spending.load()
             self._load_privacy()
             self._load_general()
             self._load_advanced()
