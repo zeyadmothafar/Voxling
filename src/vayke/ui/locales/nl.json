@@ -320,6 +320,7 @@
   "Could not check for a microphone.": "Kon niet controleren of er een microfoon is.",
   "Could not find \"{path}\".": "Kan \"{path}\" niet vinden.",
   "Could not find \"{path}\". Search for it with files.find.": "Kan \"{path}\" niet vinden. Zoek het met files.find.",
+  "Could not find \"{path}\": there is no user folder \"{profile}\" on this PC. Use the user's own folder instead, such as \"{example}\".": "Kan \"{path}\" niet vinden: er is geen gebruikersmap \"{profile}\" op deze pc. Gebruik in plaats daarvan de eigen map van de gebruiker, zoals \"{example}\".",
   "Could not find a free name next to \"{path}\".": "Kan geen vrije naam vinden naast \"{path}\".",
   "Could not find an app called \"{name}\".": "Kan geen app met de naam \"{name}\" vinden.",
   "Could not find anything called \"{name}\" to open.": "Kon niets vinden met de naam \"{name}\" om te openen.",

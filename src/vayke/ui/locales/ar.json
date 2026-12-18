@@ -324,6 +324,7 @@
   "Could not check for a microphone.": "تعذّر التحقق من وجود ميكروفون.",
   "Could not find \"{path}\".": "تعذّر العثور على «{path}».",
   "Could not find \"{path}\". Search for it with files.find.": "تعذر العثور على \"{path}\". ابحث عنه باستخدام files.find.",
+  "Could not find \"{path}\": there is no user folder \"{profile}\" on this PC. Use the user's own folder instead, such as \"{example}\".": "تعذر العثور على \"{path}\": لا يوجد مجلد مستخدم \"{profile}\" على هذا الكمبيوتر. استخدم مجلد المستخدم نفسه بدلاً منه، مثل \"{example}\".",
   "Could not find a free name next to \"{path}\".": "تعذّر إيجاد اسم غير مستخدم بجانب «{path}».",
   "Could not find an app called \"{name}\".": "تعذّر العثور على تطبيق باسم «{name}».",
   "Could not find anything called \"{name}\" to open.": "لم يُعثر على شيء باسم «{name}» لفتحه.",

@@ -320,6 +320,7 @@
   "Could not check for a microphone.": "No se pudo comprobar si hay micrófono.",
   "Could not find \"{path}\".": "No se encontró “{path}”.",
   "Could not find \"{path}\". Search for it with files.find.": "No se encontró \"{path}\". Búscalo con files.find.",
+  "Could not find \"{path}\": there is no user folder \"{profile}\" on this PC. Use the user's own folder instead, such as \"{example}\".": "No se encontró \"{path}\": no hay ninguna carpeta de usuario \"{profile}\" en este PC. Usa en su lugar la carpeta del propio usuario, como \"{example}\".",
   "Could not find a free name next to \"{path}\".": "No se encontró un nombre libre junto a “{path}”.",
   "Could not find an app called \"{name}\".": "No se encontró ninguna aplicación llamada “{name}”.",
   "Could not find anything called \"{name}\" to open.": "No se encontró nada llamado “{name}” para abrir.",
