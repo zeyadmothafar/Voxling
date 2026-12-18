@@ -37,6 +37,21 @@ class _Report:
         print(_safe(f"  [FAIL] {what}: {detail}" + (f"\n         -> {fix}" if fix else "")))
 
 
+GOOGLE_KEY_URL = "https://aistudio.google.com/apikey"
+SETUP_FIX = ("Start Vayke (the Start menu shortcut, or `vayke` in a terminal) and follow the setup window. "
+             "If it is closed, open it again from the tray icon's menu: Finish setting up.")
+
+
+def key_fix(vendor: str) -> str:
+    """What to do when the service or its key does not work, in plain words."""
+    if vendor == "gemini":
+        return (f"Get a free Google key at {GOOGLE_KEY_URL} (sign in, Create API key, copy it), then paste it in "
+                "Settings > Your key and click Test.")
+    if vendor in ("ollama", "lmstudio"):
+        return "Start the program on this PC and check the address in Settings > Your key."
+    return "Open Settings > Your key, check the service, paste its key and click Test."
+
+
 def _check(r: _Report, what: str, fn: Callable[[], str], fix: str = "") -> bool:
     try:
         r.ok(what, fn())
@@ -177,7 +192,16 @@ def run_doctor() -> int:
 
     _check(r, "Safety gate", gate)
 
-    print("\nModel")
+    print("\nSetup")
+    if settings.onboarded:
+        r.ok("Setup", "finished")
+    else:
+        r.warn("Setup", "not finished yet", SETUP_FIX)
+    offline = settings.vendor() in ("demo", "fake", "ollama", "lmstudio")
+    if not settings.disclosure_accepted and not offline:
+        r.warn("What leaves your computer", "not accepted yet, so Vayke will not look at the screen", SETUP_FIX)
+
+    print("\nYour key")
     secrets = None
 
     def creds() -> str:
@@ -187,14 +211,19 @@ def run_doctor() -> int:
         secrets = CredentialStore()
         return "Windows Credential Manager"
 
-    _check(r, "Key storage", creds)
+    _check(r, "Key storage", creds, "Vayke keeps keys in Windows Credential Manager. Sign in to Windows with your "
+                                    "own account (not a guest or temporary profile) and run the doctor again.")
 
     def provider() -> str:
         from .brain.providers import info, make_provider
 
         row = info(settings.vendor())
         if row is None:
-            raise RuntimeError(f"unknown provider '{settings.vendor()}'")
+            raise RuntimeError(f"unknown service '{settings.vendor()}'")
+        if row.id in ("demo", "fake"):
+            return "trying Vayke without a key: it shows what it would do and changes nothing"
+        if row.key_name and not secrets.get(row.key_name):
+            raise RuntimeError(f"no key saved for {row.label}")
         p = make_provider(settings.provider, settings, secrets)
         ok, message = asyncio.run(_check_provider(p))
         if not ok:
@@ -202,7 +231,7 @@ def run_doctor() -> int:
         return f"{settings.provider}: {message}"
 
     if secrets is not None:
-        _check(r, "Planner model", provider, "Open Settings > Your key, pick a provider and paste its key.")
+        _check(r, "Service and key", provider, key_fix(settings.vendor()))
 
     print("\nVoice")
 
@@ -267,8 +296,9 @@ def run_doctor() -> int:
                 "(not contacted: a conversation is billed while it is open)")
 
     if secrets is not None:
-        _check(r, "Live model", live_model, "Open Settings > Your key and paste a Gemini or OpenAI key. "
-                                            "Live conversations use Gemini Live or OpenAI Realtime.")
+        _check(r, "Live conversation", live_model, "Conversations need a Google (Gemini) or OpenAI key. "
+                                                   f"Get a free Google key at {GOOGLE_KEY_URL} and paste it in "
+                                                   "Settings > Your key.")
 
     print("\nApps and updates")
     _ocr(r)

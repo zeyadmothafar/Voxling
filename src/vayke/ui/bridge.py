@@ -103,6 +103,9 @@ class Bridge(QObject):
     showSettingsRequested = Signal(str)  # page name ("" = last)
     showHistoryRequested = Signal()
     showOnboardingRequested = Signal()
+    showExamplesRequested = Signal()  # open "What can I say?"
+    askTextRequested = Signal(str)  # open the panel with this request in the ask box (not sent)
+    speakTestRequested = Signal(str)  # say this out loud once, to check the speakers (setup)
     quitRequested = Signal()
 
 

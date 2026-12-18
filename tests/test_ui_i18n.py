@@ -429,12 +429,21 @@ def test_settings_and_setup_have_a_language_row(app, ctx, keep):
     from vayke.ui.onboarding import Onboarding
     from vayke.ui.settings import SettingsWindow
 
-    for win in (SettingsWindow(ctx), Onboarding(ctx)):
-        keep(win)
-        combo = win.ui_language
-        items = [(combo.itemData(i), combo.itemText(i)) for i in range(combo.count())]
-        assert items[0] == ("system", "Follow Windows")
-        assert items[1:] == i18n.available(), "each language is named in its own language"
+    win = SettingsWindow(ctx)
+    keep(win)
+    combo = win.ui_language
+    items = [(combo.itemData(i), combo.itemText(i)) for i in range(combo.count())]
+    assert items[0] == ("system", "Follow Windows")
+    assert items[1:] == i18n.available(), "each language is named in its own language"
+    # Setup asks first, with one card per language, each named in its own language.
+    ob = Onboarding(ctx)
+    keep(ob)
+    assert ob.step_name() == "language"
+    cards = [(code, card.title) for code, card in ob.language_cards.items()]
+    assert cards[0] == ("system", "Follow Windows")
+    assert cards[1:] == i18n.available()
+    assert ob.language_cards["ar"].description == "Arabic", "and named in the current language under it"
+    assert ob.language_cards["en"].description == "", "not twice where both are the same"
 
 
 # --------------------------------------------------------------------------- right to left

@@ -1,36 +1,55 @@
-"""Setup: six short steps from install to a first conversation, on one pane of
-thick glass.
+"""Setup: seven short steps from install to a first conversation, on one pane
+of thick glass. It is the same for a download and a copy from GitHub.
 
-1. Welcome            what Vayke is and what the next minute looks like
-2. What leaves your computer   the disclosure, with an explicit "I understand"
-3. Your key           Google first: one key does everything; or another service, or the demo
-4. Listening and acting   consent to listen while a conversation is on and to
-                      use the mouse and keyboard when needed
-5. Talk to it         the shortcut, the microphone, spoken replies
-6. See it work        a practice run, how Vayke starts out, Finish
+1. Language        Vayke's screens in one of its five languages, first
+2. Welcome         what Vayke is, and a practice run that needs no key
+3. What leaves your computer   the disclosure, with an explicit "I understand"
+4. Your key        a free Google key in four numbered steps, a paste box that
+                   notices a key on the clipboard, a test with help for what
+                   usually goes wrong; other services behind "Other options"
+5. Sound           "say something" with a level meter, a test sentence, the shortcut
+6. How Vayke helps how it acts, the mouse and the camera, one sentence each
+7. Ready           where the orb is, how to talk and stop, three things to say
 
-Closing the window early is fine: it reopens from the tray menu.
+Closing the window early is fine: it reopens from the tray menu, and
+Settings > About has "Show me around again". The key goes only to the
+secret store (Windows Credential Manager), through ``KeyField``.
 """
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QKeyEvent
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QGuiApplication, QKeyEvent, QPainter
 from PySide6.QtWidgets import QButtonGroup, QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
 
-from . import i18n
+from . import first_run as FR
+from . import glass, i18n, theme
 from . import shell_glass as SG
 from . import widgets as W
 from .bridge import AppContext
+from .help_window import FIRST_THINGS
 from .i18n import N_, tr
 
-STEP_NAMES: tuple[str, ...] = ("welcome", "disclosure", "model", "consent", "voice", "try")
+STEP_NAMES: tuple[str, ...] = ("language", "welcome", "disclosure", "model", "voice", "acting", "try")
 RECOMMENDED_VENDOR = "gemini"  # Google: one key does everything
 OPEN_MODEL_ROUTES = ("ollama", "lmstudio", "groq")  # services with free, open models: the guide helps pick one
-DISCLOSURE_STEP = 1
-MODEL_STEP = 2
-CONSENT_STEP = 3
+LANGUAGE_STEP = 0
+WELCOME_STEP = 1
+DISCLOSURE_STEP = 2
+MODEL_STEP = 3
 VOICE_STEP = 4
-TRY_STEP = 5
+ACTING_STEP = 5
+CONSENT_STEP = ACTING_STEP  # the mouse question is asked on "How Vayke helps"
+TRY_STEP = 6
+PRACTICE_RETURN_MS = 90_000  # setup comes back after a practice run, even if no end is heard
+
+# The languages, named in the interface language under their own name.
+LANGUAGE_NAMES: dict[str, str] = {
+    "en": N_("English"),  # tr: the name of the language, in your language
+    "ar": N_("Arabic"),  # tr: the name of the language, in your language
+    "es": N_("Spanish"),  # tr: the name of the language, in your language
+    "fr": N_("French"),  # tr: the name of the language, in your language
+    "nl": N_("Dutch"),  # tr: the name of the language, in your language
+}
 
 # English (marked for translation); shown through tr().
 CONSENT_POINTS: tuple[tuple[str, str], ...] = (
@@ -41,17 +60,33 @@ CONSENT_POINTS: tuple[tuple[str, str], ...] = (
     ("shield", N_("It asks before anything risky: sending, deleting, paying or typing a password.")),
 )
 
+# How Vayke starts out, in the order setup offers them; the first is suggested.
+MODE_CHOICES: tuple[str, ...] = ("background", "guide", "drive", "dry-run")
+
+GOOGLE_STEPS: tuple[str, ...] = (
+    N_("Open Google AI Studio."),  # tr: Google AI Studio is the name of Google's page; keep it
+    N_("Sign in with your Google account."),
+    N_('Click "Create API key". Google may ask you to pick or make a project first: any name is fine.'),  # tr: "Create API key" is the button's name on Google's page; write it as Google shows it in your language
+    N_("Copy the key, then paste it below."),
+)
+
 
 def _page(title: str, lead: str = "") -> tuple[QWidget, QVBoxLayout]:
-    page = QWidget()
-    lay = QVBoxLayout(page)
-    lay.setContentsMargins(48, 8, 48, 8)
-    lay.setSpacing(12)
-    lay.addWidget(W.label(title, "display", wrap=True))
-    if lead:
-        lay.addWidget(W.label(lead, "lead", wrap=True))
-        lay.addSpacing(8)
-    return page, lay
+    """A step: its words in a scroll area, so long languages and large text still fit."""
+    inner = QWidget()
+    lay = QVBoxLayout(inner)
+    lay.setContentsMargins(44, 6, 44, 6)
+    lay.setSpacing(11)
+    title_label = W.label(title, "display", wrap=True)
+    lay.addWidget(title_label)
+    inner.title_label = title_label  # type: ignore[attr-defined]
+    lead_label = W.label(lead, "lead", wrap=True)
+    lay.addWidget(lead_label)
+    lead_label.setVisible(bool(lead))
+    inner.lead_label = lead_label  # type: ignore[attr-defined]
+    area = W.scroll_area(inner)
+    area.inner = inner  # type: ignore[attr-defined]
+    return area, lay
 
 
 def _bullet(glyph: str, tone: str, text: str, strong: bool = False) -> QWidget:
@@ -70,7 +105,7 @@ def _bullet(glyph: str, tone: str, text: str, strong: bool = False) -> QWidget:
     return row
 
 
-def _numbered(n: int, text: str) -> QWidget:
+def _numbered(n: int, text: str, extra: QWidget | None = None) -> QWidget:
     row = QWidget()
     lay = QHBoxLayout(row)
     lay.setContentsMargins(0, 0, 0, 0)
@@ -79,9 +114,62 @@ def _numbered(n: int, text: str) -> QWidget:
     W.set_tone(num, "accent")
     num.setFixedWidth(16)
     num.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
-    lay.addWidget(num, 0, Qt.AlignmentFlag.AlignTop)
-    lay.addWidget(W.label(text, wrap=True), 1)
+    lay.addWidget(num, 0, Qt.AlignmentFlag.AlignVCenter if extra is not None else Qt.AlignmentFlag.AlignTop)
+    words = W.label(text, wrap=True)
+    lay.addWidget(words, 1, Qt.AlignmentFlag.AlignVCenter if extra is not None else Qt.AlignmentFlag.AlignTop)
+    if extra is not None:
+        lay.addWidget(extra, 0, Qt.AlignmentFlag.AlignVCenter)
+    row.words = words  # type: ignore[attr-defined]
     return row
+
+
+class _GridCard(W.RadioCard):
+    """A choice card in a grid: every card in ``peers`` takes the height of the tallest,
+    so the rows line up whatever each one says."""
+
+    def __init__(self, value: str, title: str, description: str, badge: str = "", *, peers: list):
+        super().__init__(value, title, description, badge)
+        self.peers = peers
+        peers.append(self)
+
+    def own_height(self, width: int) -> int:
+        return super().heightForWidth(width)
+
+    def heightForWidth(self, width: int) -> int:  # noqa: N802
+        return max(p.own_height(width) for p in self.peers)
+
+
+class OrbScene(QWidget):
+    """The bottom of a screen with the orb resting above the taskbar: where to find Vayke."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setFixedSize(176, 112)
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        dark = SG.is_dark()
+        screen = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
+        glass.paint_inner(p, screen, theme.R_CARD - 6, dark=dark, strength=0.9)
+        bar = QRectF(screen.left() + 1, screen.bottom() - 17, screen.width() - 2, 16)
+        p.save()
+        p.setClipPath(glass.squircle(screen, theme.R_CARD - 6))
+        glass.paint_inner(p, bar, 0, dark=dark, strength=1.5)
+        p.restore()
+        # a few quiet lines of "the user's work" above
+        line = SG.ink("muted")
+        line.setAlphaF(0.22)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(line)
+        for i, w in enumerate((0.62, 0.48, 0.55)):
+            r = QRectF(screen.left() + 16, screen.top() + 14 + i * 11, screen.width() * w, 5)
+            p.drawRoundedRect(i18n.mirror_rect(r, self.width(), self.isRightToLeft()), 2.5, 2.5)
+        dpr = float(self.devicePixelRatioF()) or 1.0
+        size = 42
+        pm = SG.orb_pixmap(size, dpr, dark, "listening")
+        c = QPointF(screen.center().x(), bar.top() - 4 - size / 2.0 + 6)
+        p.drawPixmap(QPointF(c.x() - size / 2.0, c.y() - size / 2.0), pm)
 
 
 class Onboarding(W.Window):
@@ -93,6 +181,10 @@ class Onboarding(W.Window):
         self._index = 0
         self._vendor = ctx.settings.vendor()
         self._loading = False
+        self._practicing = False
+        self._others_open = False
+        self._key_problem = ""
+        self._mode_pick = ""  # the mode picked on "How Vayke helps" (kept across a settings echo)
 
         root = QVBoxLayout(self.body)
         root.setContentsMargins(0, 0, 0, 0)
@@ -113,65 +205,110 @@ class Onboarding(W.Window):
 
         self.stack = SG.FadeStack()
         root.addWidget(self.stack, 1)
-        for build in (self._build_welcome, self._build_disclosure, self._build_model, self._build_consent,
-                      self._build_voice, self._build_try):
-            self.stack.addWidget(build())
+        self.pages: list[QWidget] = []
+        for build in (self._build_language, self._build_welcome, self._build_disclosure, self._build_model,
+                      self._build_voice, self._build_acting, self._build_try):
+            page = build()
+            self.pages.append(page)
+            self.stack.addWidget(page)
 
         bar = QHBoxLayout()
-        bar.setContentsMargins(40, 10, 40, 24)
+        bar.setContentsMargins(40, 8, 40, 22)
         bar.setSpacing(6)
         self.back = W.button(tr("Back"), "ghost")  # tr: goes to the previous step of setup
         self.gate_hint = W.label("", "caption")
-        self.decline = W.button(tr("Not now"), "secondary")  # tr: declines the mouse-and-keyboard consent for now
         self.next = W.button(tr("Next"), "primary")
         self.next.setMinimumWidth(124)
         bar.addWidget(self.back)
+        bar.addSpacing(8)
+        bar.addWidget(self.footer_links)
         bar.addStretch(1)
         bar.addWidget(self.gate_hint, 0, Qt.AlignmentFlag.AlignVCenter)
         bar.addSpacing(8)
-        bar.addWidget(self.decline)
         bar.addWidget(self.next)
         root.addLayout(bar)
 
         self.back.clicked.connect(self.go_back)
         self.next.clicked.connect(self.go_next)
-        self.decline.clicked.connect(self.decline_consent)
         self.bridge.keyCheckResult.connect(self._on_key_result)
         self.bridge.modelsResult.connect(self._on_models)
+        self.bridge.taskChanged.connect(self._on_task)
+
+        self._practice_timer = QTimer(self)
+        self._practice_timer.setSingleShot(True)
+        self._practice_timer.setInterval(PRACTICE_RETURN_MS)
+        self._practice_timer.timeout.connect(self._back_from_practice)
 
         self.apply_theme()
         self.refresh()
+        self._load_permissions()
         self._show_step(0)
         W.register_window(ctx, self)
 
     # ------------------------------------------------------------------ pages
+    def _build_language(self) -> QWidget:
+        page, lay = _page(tr("Choose your language"),
+                          tr("Vayke's screens will be in this language. You can talk to Vayke in any language."))
+        page.inner.layout().insertWidget(0, W.Mark(52), 0, Qt.AlignmentFlag.AlignLeading)
+        page.inner.layout().insertSpacing(1, 6)
+        grid = QGridLayout()
+        grid.setContentsMargins(0, 4, 0, 0)
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(10)
+        self.language_group = QButtonGroup(self)
+        self.language_group.setExclusive(True)
+        self.language_cards: dict[str, W.RadioCard] = {}
+        rows = [("system", tr("Follow Windows"), "")] + [  # tr: use the language Windows is in
+            (code, name, tr(LANGUAGE_NAMES.get(code, name))) for code, name in i18n.available()]
+        peers: list[W.RadioCard] = []
+        for i, (code, title, desc) in enumerate(rows):
+            # Each language under its own name, with its name in the current language below
+            # (left out where the two are the same).
+            card = _GridCard(code, title, "" if desc == title else desc, peers=peers)
+            card.clicked.connect(lambda _=False, c=code: self._on_language(c))
+            self.language_group.addButton(card)
+            self.language_cards[code] = card
+            grid.addWidget(card, i // 2, i % 2)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        lay.addLayout(grid)
+        lay.addStretch(1)
+        return page
+
     def _build_welcome(self) -> QWidget:
-        page, lay = _page(tr("Welcome to Vayke"))
-        lay.insertWidget(0, W.Mark(60))
-        lay.insertSpacing(1, 10)
-        lay.addWidget(W.label(
-            tr("Talk to your PC the way you would to a person. Vayke listens, sees your screen and does what you ask "
-               "while you watch."), "lead", wrap=True))
-        lay.addSpacing(18)
-        well, wl = W.card(20, 12)
-        wl.addWidget(W.label(tr("The next minute"), "section"))  # tr: heading over the three setup steps ahead
-        wl.addSpacing(2)
-        wl.addWidget(_numbered(1, tr("See exactly what leaves your computer.")))
-        wl.addWidget(_numbered(2, tr("Add your key, or try the demo with no key.")))
-        wl.addWidget(_numbered(3, tr("Say what Vayke may do, then watch a practice run.")))
-        lay.addWidget(well)
-        lay.addSpacing(14)
-        # The language of these screens: a quiet row, each language named in its own language.
-        lang = QHBoxLayout()
-        lang.setContentsMargins(0, 0, 0, 0)
-        lang.setSpacing(12)
-        self.ui_language = W.Combo()
-        self.ui_language.setAccessibleName(tr("Language"))
-        lang.addWidget(W.label(tr("Language"), "muted"), 0, Qt.AlignmentFlag.AlignVCenter)  # tr: the language of Vayke's screens
-        lang.addWidget(self.ui_language, 0, Qt.AlignmentFlag.AlignVCenter)
-        lang.addStretch(1)
-        lay.addLayout(lang)
-        self.ui_language.currentIndexChanged.connect(lambda _i: self._on_language(self.ui_language.data()))
+        page, lay = _page(tr("Welcome to Vayke"), tr(
+            "Talk to your PC the way you would to a person. Vayke listens, sees your screen and does what you ask "
+            "while you watch."))
+        frame, c = W.card(20, 10)
+        row = QHBoxLayout()
+        row.setSpacing(16)
+        words = QVBoxLayout()
+        words.setSpacing(3)
+        words.addWidget(W.label(tr("See it first, no key needed"), "strong", wrap=True))
+        words.addWidget(W.label(tr("A short practice run: the orb moves around your screen and shows what it would "
+                                   "do. Nothing is clicked and nothing leaves this PC."), "muted", wrap=True))
+        row.addLayout(words, 1)
+        self.demo_button = W.button(tr("Try it without a key"))
+        self.demo_button.clicked.connect(self.practice)
+        row.addWidget(self.demo_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        c.addLayout(row)
+        self.practice_status = W.StatusLine()
+        c.addWidget(self.practice_status)
+        lay.addWidget(frame)
+        lay.addSpacing(4)
+        lay.addWidget(W.label(tr("Setting up takes about two minutes"), "section", wrap=True))  # tr: heading over the setup steps ahead
+        ahead = QGridLayout()
+        ahead.setContentsMargins(0, 0, 0, 0)
+        ahead.setHorizontalSpacing(18)
+        ahead.setVerticalSpacing(8)
+        for i, text in enumerate((tr("See what Vayke sends, and where."),
+                                  tr("Get a free key from Google, with help at each step."),
+                                  tr("Check that Vayke can hear you."),
+                                  tr("Choose how Vayke helps, then say your first request.")), 1):
+            ahead.addWidget(_numbered(i, text), (i - 1) // 2, (i - 1) % 2)
+        ahead.setColumnStretch(0, 1)
+        ahead.setColumnStretch(1, 1)
+        lay.addLayout(ahead)
         lay.addStretch(1)
         stop = QHBoxLayout()
         stop.setContentsMargins(0, 0, 0, 6)
@@ -204,15 +341,26 @@ class Onboarding(W.Window):
         return page
 
     def _build_model(self) -> QWidget:
-        page, lay = _page(tr("Your key"), tr("Vayke uses your own key to see your screen and talk with you. "
-                                             "Google comes first because one key covers everything."))
-        grid = QGridLayout()
+        page, lay = _page(tr("Connect Vayke to Google"), "")
+        self.model_page = page
+
+        # The recommended way: four numbered steps on Google's page.
+        self.google_steps, gs = W.card(18, 8)
+        self.open_studio = W.button(tr("Open Google AI Studio"), "secondary")  # tr: Google AI Studio is the name of Google's page; keep it
+        self.open_studio.setToolTip(FR.GOOGLE_KEY_URL)
+        self.open_studio.clicked.connect(self.open_key_page)
+        for i, text in enumerate(GOOGLE_STEPS, 1):
+            gs.addWidget(_numbered(i, tr(text), self.open_studio if i == 1 else None))
+        lay.addWidget(self.google_steps)
+
+        # Other services and models on this PC: out of the way until asked for.
+        self.others = QWidget()
+        grid = QGridLayout(self.others)
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setHorizontalSpacing(18)
         grid.setVerticalSpacing(12)
         grid.setColumnMinimumWidth(0, 78)  # a minimum: the column grows with longer labels
         grid.setColumnStretch(1, 1)
-
         self.provider = W.Combo()
         self.provider.setAccessibleName(tr("Service"))
         self.provider_note = W.label("", "muted", wrap=True)
@@ -225,33 +373,51 @@ class Onboarding(W.Window):
         self._guide = None
         grid.addWidget(self._field_label(tr("Service")), 0, 0, Qt.AlignmentFlag.AlignTop)  # tr: field label: the AI service
         grid.addLayout(pcol, 0, 1)
-
         self.model = W.ModelPicker()
         self.model_label = self._field_label(tr("Model"))  # tr: field label: the AI model
         grid.addWidget(self.model_label, 1, 0, Qt.AlignmentFlag.AlignTop)
         grid.addWidget(self.model, 1, 1)
-
         self.base_url = W.GlassLineEdit()
         self.base_url.setAccessibleName(tr("Address"))
         self.base_url_label = self._field_label(tr("Address"))  # tr: field label: the web address of a local service
         grid.addWidget(self.base_url_label, 2, 0, Qt.AlignmentFlag.AlignTop)
         grid.addWidget(self.base_url, 2, 1)
+        lay.addWidget(self.others)
+        self.others.hide()
 
+        # The key itself: pasted here, kept only in Windows Credential Manager.
+        self.clip_notice = W.InlineNotice("info", tr("There is a key on your clipboard."),
+                                          tr("Paste it here and Vayke checks it for you."),
+                                          tr("Paste it"), closable=True)  # tr: a link that pastes the copied key
+        self.clip_notice.actionClicked.connect(self.paste_key)
+        self.clip_notice.dismissed.connect(lambda: self._show_clip_notice(False, dismissed=True))
+        self._clip_dismissed = False
+        lay.addWidget(self.clip_notice)
+        krow = QHBoxLayout()
+        krow.setSpacing(18)
         self.key = W.KeyField(self.ctx, save_button=False)
         self.key_label = self._field_label(tr("Key"))  # tr: field label: an API key
-        grid.addWidget(self.key_label, 3, 0, Qt.AlignmentFlag.AlignTop)
-        grid.addWidget(self.key, 3, 1)
-        lay.addLayout(grid)
-        lay.addStretch(1)
+        self.key_label.setMinimumWidth(78)
+        krow.addWidget(self.key_label, 0, Qt.AlignmentFlag.AlignTop)
+        krow.addWidget(self.key, 1)
+        lay.addLayout(krow)
+        self.key_help = W.InlineNotice("warn", "", "", tr("Test again"), closable=False)
+        self.key_help.actionClicked.connect(self._key_help_action)
+        lay.addWidget(self.key_help)
 
-        demo = QHBoxLayout()
-        demo.setContentsMargins(0, 0, 0, 6)
-        demo.setSpacing(10)
-        self.demo_link = W.LinkButton(tr("Try the demo first, no key needed"))
-        self.demo_note = W.label(tr("A scripted tour. You can add a key later in Settings."), "caption", wrap=True)
-        demo.addWidget(self.demo_link, 0, Qt.AlignmentFlag.AlignVCenter)
-        demo.addWidget(self.demo_note, 1)
-        lay.addLayout(demo)
+        # The other ways on: in the footer beside Back, so they never scroll out of sight.
+        self.footer_links = QWidget()
+        links = QHBoxLayout(self.footer_links)
+        links.setContentsMargins(0, 0, 0, 0)
+        links.setSpacing(18)
+        self.other_link = W.LinkButton(tr("Other options"))  # tr: shows the other services and models on this PC
+        self.other_link.setToolTip(tr("Another service, or a model that runs on this PC"))
+        self.demo_link = W.LinkButton(tr("Try without a key"))
+        links.addWidget(self.other_link, 0, Qt.AlignmentFlag.AlignVCenter)
+        links.addWidget(self.demo_link, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.demo_note = W.label("", "caption", wrap=True)
+        lay.addWidget(self.demo_note)
+        lay.addStretch(1)
 
         self.provider.currentIndexChanged.connect(lambda _i: self._on_provider(self.provider.data()))
         self.model.changed.connect(self._on_model)
@@ -259,8 +425,10 @@ class Onboarding(W.Window):
         self.base_url.editingFinished.connect(self._on_base_url)
         self.key.testRequested.connect(self._test)
         self.key.changed.connect(self._update_nav)
-        self.key.edited.connect(self._update_nav)
+        self.key.changed.connect(self._refresh_key_parts)
+        self.key.edited.connect(self._on_key_edited)
         self.demo_link.clicked.connect(self.use_demo)
+        self.other_link.clicked.connect(self._on_other_link)
         self.open_models_link.clicked.connect(self.open_models_guide)
         return page
 
@@ -269,87 +437,157 @@ class Onboarding(W.Window):
         lab.setContentsMargins(0, 11, 0, 0)
         return lab
 
-    def _build_consent(self) -> QWidget:
-        page, lay = _page(tr("Listening and acting"), tr("Vayke needs two things to help the way a person would. "
-                                                         "You can change both later in Settings."))
-        frame, c = W.card(20, 16)
-        for glyph, text in CONSENT_POINTS:
-            c.addWidget(_bullet(glyph, "accent", tr(text)))
-        lay.addWidget(frame)
-        lay.addSpacing(4)
-        self.consent_note = W.label("", "muted", wrap=True)
-        lay.addWidget(self.consent_note)
-        lay.addStretch(1)
-        return page
-
     def _build_voice(self) -> QWidget:
-        page, lay = _page(tr("Talk to it"), "")
-        self.voice_lead = W.label("", "lead", wrap=True)
-        lay.addWidget(self.voice_lead)
-        lay.addSpacing(8)
-        frame, c = W.card(20, 14)
+        page, lay = _page(tr("Check your sound"),
+                          tr('Click Start, then say something, such as "Hello, Vayke".'))  # tr: "Hello, Vayke" is an example of something to say
+        frame, c = W.card(20, 12)
+        mic_row = QHBoxLayout()
+        mic_row.setSpacing(14)
+        self.mic_button = W.button(tr("Start"), "secondary")  # tr: starts the microphone check
+        self.mic_button.setToolTip(tr("Listen for a few seconds. Nothing is kept or sent."))
+        self.mic_button.clicked.connect(self.start_mic_check)
+        mic_row.addWidget(self.mic_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.meter = W.LevelBars(bars=18)
+        self.meter.setFixedSize(18 * 5 + 2, 26)
+        self.meter.setAccessibleName(tr("Microphone level"))
+        mic_row.addWidget(self.meter, 0, Qt.AlignmentFlag.AlignVCenter)
+        mic_col = QVBoxLayout()
+        mic_col.setSpacing(4)
+        self.mic_status = W.StatusLine()
+        mic_col.addWidget(self.mic_status)
+        self.mic_fix = W.LinkButton("")
+        mic_col.addWidget(self.mic_fix, 0, Qt.AlignmentFlag.AlignLeading)
+        mic_row.addLayout(mic_col, 1)
+        c.addLayout(mic_row)
+        self.stt_status = W.StatusLine()
+        c.addWidget(self.stt_status)
+        c.addWidget(W.separator())
+        speak_box = QWidget()
+        sb = QHBoxLayout(speak_box)
+        sb.setContentsMargins(0, 0, 0, 0)
+        sb.setSpacing(10)
+        self.speak_test = W.button(tr("Play a test"), "ghost")  # tr: says one sentence out loud to check the speakers
+        self.speak_test.clicked.connect(self.play_test)
+        self.speak = W.Toggle(self.ctx.settings.tts_enabled, tr("Spoken replies"))
+        self.speak.toggled.connect(self._on_speak)
+        sb.addWidget(self.speak_test)
+        sb.addWidget(self.speak)
+        c.addWidget(W.setting_row(tr("Spoken replies"), tr("Vayke says short answers out loud."), speak_box))
+        c.addWidget(W.separator())
         self.talk = W.ShortcutField(self.ctx.settings.hotkey_talk, tr("Talk shortcut"))
         self.talk.changed.connect(self._on_talk_changed)
         self.talk_row = W.setting_row(tr("Start or end a conversation"), tr("Click the shortcut to change it."),
                                       self.talk)
         c.addWidget(self.talk_row)
-        c.addWidget(W.separator())
-        self.mic_status = W.StatusLine()
-        self.stt_status = W.StatusLine()
-        c.addWidget(self.mic_status)
-        c.addWidget(self.stt_status)
-        c.addWidget(W.separator())
-        self.speak = W.Toggle(self.ctx.settings.tts_enabled, tr("Spoken replies"))
-        self.speak.toggled.connect(self._on_speak)
-        c.addWidget(W.setting_row(tr("Spoken replies"), tr("Vayke says short answers out loud."), self.speak))
         lay.addWidget(frame)
-        self.panel_hint = W.label("", "muted", wrap=True)
-        lay.addWidget(self.panel_hint)
+        lay.addSpacing(2)
+        lay.addWidget(_bullet("mic", "accent", tr(CONSENT_POINTS[0][1])))
         lay.addStretch(1)
+
+        self.mic_check = FR.MicCheck(self)
+        self.mic_check.level.connect(self.meter.push)
+        self.mic_check.finished.connect(self._on_mic_done)
+        self.mic_fix.clicked.connect(self._open_mic_fix)
+        self.mic_fix.setVisible(False)
+        self._mic_fix_url = ""
         return page
 
-    def _build_try(self) -> QWidget:
-        page, lay = _page(tr("See it work"))
-        frame, c = W.card(20, 10)
-        row = QHBoxLayout()
-        row.setSpacing(16)
-        words = QVBoxLayout()
-        words.setSpacing(3)
-        words.addWidget(W.label(tr("Watch a practice run"), "strong", wrap=True))
-        words.addWidget(W.label(tr("The orb moves around your screen and shows what it would do. "
-                                   "Nothing is clicked."), "muted", wrap=True))
-        row.addLayout(words, 1)
-        self.demo_button = W.button(tr("Show me a practice run"))
-        self.demo_button.clicked.connect(self.bridge.demoRequested)
-        row.addWidget(self.demo_button, 0, Qt.AlignmentFlag.AlignVCenter)
-        c.addLayout(row)
-        lay.addWidget(frame)
-        lay.addSpacing(14)
-        lay.addWidget(W.label(tr("How should Vayke start out?"), "heading", wrap=True))
+    def _build_acting(self) -> QWidget:
+        page, lay = _page(tr("How should Vayke help?"),
+                          tr("You can change all of this any time from the panel or Settings."))
+        grid = QGridLayout()
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(10)
         self.mode_group = QButtonGroup(self)
         self.mode_group.setExclusive(True)
         self.mode_cards: dict[str, W.RadioCard] = {}
-        choices = (
-            ("background", W.mode_label("background"), W.mode_description("background"),
-             tr("Recommended")),  # tr: a small badge on the suggested choice: keep it short
-            ("drive", W.mode_label("drive"), tr("Moves your mouse and types like a person. Choosing this allows "
-                                                "it; move the mouse to take over."), ""),
-            ("dry-run", W.mode_label("dry-run"), W.mode_description("dry-run"), ""),
-        )
-        for value, title, desc, badge in choices:
-            cardw = W.RadioCard(value, title, desc, badge)
+        descriptions = {
+            "background": W.mode_description("background"),
+            "guide": W.mode_description("guide"),
+            "drive": W.mode_description("drive"),
+            "dry-run": W.mode_description("dry-run"),
+        }
+        peers: list[W.RadioCard] = []
+        for i, value in enumerate(MODE_CHOICES):
+            badge = tr("Recommended") if value == "background" else ""  # tr: a small badge on the suggested choice: keep it short
+            cardw = _GridCard(value, W.mode_label(value), descriptions[value], badge, peers=peers)
+            cardw.clicked.connect(lambda _=False, v=value: self._on_mode_card(v))
             self.mode_group.addButton(cardw)
             self.mode_cards[value] = cardw
-            lay.addWidget(cardw)
-        lay.addWidget(W.label(tr("You can change this any time from the panel."), "caption", wrap=True))
+            grid.addWidget(cardw, i // 2, i % 2)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        lay.addLayout(grid)
+        lay.addSpacing(4)
+        frame, c = W.card(18, 8)
+        self.mouse = W.Toggle(False, tr("Use my mouse and keyboard when a job needs it"))
+        self.mouse_row = W.setting_row(
+            tr("Use my mouse and keyboard when a job needs it"),
+            tr("Off: Vayke asks you first. It always asks before anything risky."), self.mouse)
+        c.addWidget(self.mouse_row)
+        c.addWidget(W.separator())
+        self.camera = W.Toggle(False, tr("Look through my camera when I ask"))
+        self.camera_row = W.setting_row(
+            tr("Look through my camera when I ask"),
+            tr("Only when you ask it to look. Off keeps the camera closed."), self.camera)
+        c.addWidget(self.camera_row)
+        lay.addWidget(frame)
+        lay.addStretch(1)
+        self.mouse.toggled.connect(self._on_mouse_toggled)
+        return page
+
+    def _build_try(self) -> QWidget:
+        page, lay = _page(tr("You're ready"))
+        intro = QHBoxLayout()
+        intro.setSpacing(20)
+        intro.addWidget(OrbScene(), 0, Qt.AlignmentFlag.AlignTop)
+        how = QVBoxLayout()
+        how.setSpacing(10)
+        how.addWidget(W.label(tr("This is Vayke. It waits at the bottom of your screen, just above the taskbar."),
+                              "strong", wrap=True))
+        talk = QHBoxLayout()
+        talk.setSpacing(12)
+        self.talk_caps = W.KeyCaps([])
+        talk.addWidget(self.talk_caps, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.talk_how = W.label("", "muted", wrap=True)
+        talk.addWidget(self.talk_how, 1)
+        how.addLayout(talk)
+        stop = QHBoxLayout()
+        stop.setSpacing(12)
+        stop.addWidget(W.KeyCaps([W.key_label("escape"), W.key_label("escape")]), 0, Qt.AlignmentFlag.AlignVCenter)
+        stop.addWidget(W.label(tr("Press Esc twice to stop Vayke at any time."), "muted", wrap=True), 1)
+        how.addLayout(stop)
+        intro.addLayout(how, 1)
+        lay.addLayout(intro)
+        lay.addSpacing(6)
+        lay.addWidget(W.label(tr("Try saying one of these first"), "section", wrap=True))
+        self.first_things: list[W.GlassButton] = []
+        for text in FIRST_THINGS:
+            shown = tr(text)
+            b = W.button(shown, "example", tr("Put this in the box"))  # tr: tooltip of an example request
+            b.clicked.connect(lambda _=False, t=shown: self.finish(first_request=t))
+            self.first_things.append(b)
+            lay.addWidget(b)
+        more = QHBoxLayout()
+        more.setContentsMargins(0, 0, 0, 0)
+        more.setSpacing(16)
+        self.more_link = W.LinkButton(tr("What else can I say?"))  # tr: opens a list of example requests
+        self.more_link.clicked.connect(self.bridge.showExamplesRequested)
+        more.addWidget(self.more_link, 0, Qt.AlignmentFlag.AlignTop)
+        self.panel_hint = W.label("", "caption", wrap=True)
+        more.addWidget(self.panel_hint, 1, Qt.AlignmentFlag.AlignVCenter)
+        lay.addLayout(more)
+        self.demo_ready = W.label("", "caption", wrap=True)
+        lay.addWidget(self.demo_ready)
         lay.addStretch(1)
         return page
 
     # ------------------------------------------------------------------ state from settings
     def refresh(self) -> None:
         """Follow settings without disturbing what the user is in the middle of:
-        a half-typed key, a running test and the mode picked on the last step
-        all survive a ``settingsChanged``."""
+        a half-typed key, a running test and the choices on the last steps all
+        survive a ``settingsChanged``."""
         s = self.ctx.settings
         self._loading = True
         self._load_language()
@@ -365,30 +603,37 @@ class Onboarding(W.Window):
         self.speak.set_checked(s.tts_enabled)
         live = s.interaction != "push"
         talk = W.display_combo(s.hotkey_talk) if s.hotkey_talk else ""
+        self.talk_caps.set_keys(W.combo_keys(s.hotkey_talk) if s.hotkey_talk else [])
+        self.talk_caps.setVisible(bool(s.hotkey_talk))
         if live:
-            self.voice_lead.setText(
-                tr("Press {keys} or click the orb, then just talk. Press it again to end, or stop talking and the "
-                   "conversation ends by itself after a quiet minute. You can always type instead.",
+            self.talk_how.setText(
+                tr("Press {keys} or click the orb, then just talk. It ends by itself after a quiet minute.",
                    keys=talk)  # tr: {keys} is a shortcut such as Ctrl+Win
-                if talk else tr("Click the orb, then just talk. You can always type instead."))
+                if talk else tr("Click the orb, then just talk. It ends by itself after a quiet minute."))
             self.talk_row.title_label.setText(tr("Start or end a conversation"))
         else:
-            self.voice_lead.setText(tr("Hold the shortcut, say what you want, and let go. You can always type instead."))
+            self.talk_how.setText(tr("Hold the shortcut, say what you want, and let go. You can always type instead."))
             self.talk_row.title_label.setText(tr("Hold to talk"))
-        if STEP_NAMES[self._index] == "voice":
+        if STEP_NAMES[self._index] == "voice" and not self.mic_check.running():
             self.refresh_voice_status()  # looks for a microphone, so only while that step shows
         panel = W.display_combo(s.hotkey_panel) if s.hotkey_panel else ""
         self.panel_hint.setText(
-            tr("{keys} opens the ask panel from anywhere. Both shortcuts can be changed later in Settings.",
-               keys=panel)  # tr: {keys} is a shortcut such as Ctrl+Alt+Space
+            tr("{keys} opens the ask panel, to type instead.", keys=panel)  # tr: {keys} is a shortcut such as Ctrl+Alt+Space
             if panel else tr("The ask panel opens from the tray icon."))
-        self.consent_note.setText(
-            tr("You have allowed this.") if (s.drive_allowed and s.drive_fallback == "always")
-            else tr("Not now keeps your mouse and keyboard yours: Vayke asks each time it needs them. "
-                    "You can change this in Settings > Safety."))  # tr: "Not now" is the button; Settings > Safety is a page
-        if self.mode_group.checkedButton() is None:
+        if not self._mode_pick:
             self._load_mode_choice()
+        self.demo_ready.setText(
+            tr("You are trying Vayke without a key: it shows what it would do and changes nothing. Add a Google "
+               "key in Settings > Your key whenever you like.") if W.is_demo(s.vendor()) else "")
+        self.demo_ready.setVisible(W.is_demo(s.vendor()))
         self._update_nav()
+
+    def _load_permissions(self) -> None:
+        """The mouse and camera switches, from settings: only when setup starts, so a
+        settings echo never undoes a choice made on "How Vayke helps"."""
+        s = self.ctx.settings
+        self.mouse.set_checked(bool(s.drive_allowed and s.drive_fallback == "always") or self.selected_mode() == "drive")
+        self.camera.set_checked(bool(s.camera_allowed) and bool(s.onboarded))  # off until chosen here
 
     def _load_mode_choice(self) -> None:
         start = self.ctx.settings.mode if self.ctx.settings.mode in self.mode_cards else "background"
@@ -401,21 +646,37 @@ class Onboarding(W.Window):
         else:
             self.mic_status.set("ok" if ok else "warn",
                                 message or (tr("Microphone found.") if ok else tr("No microphone found.")))
+        self._set_mic_fix("" if ok is not False else "sound")
         usable, sentence = W.stt_status_safe(self.ctx.settings, self.ctx.secrets)
         if self.ctx.settings.interaction != "push":
-            self.stt_status.set("", "")  # a conversation hears you through the key from the last step
+            self.stt_status.set("", "")  # a conversation hears you through the key from the earlier step
         elif usable is None:
             self.stt_status.set("info", sentence)
         else:
             self.stt_status.set("ok" if usable else "warn", sentence)
 
     def _load_language(self) -> None:
-        """The language row follows ``settings.ui_language`` (signals quiet)."""
+        """The language cards follow ``settings.ui_language`` (signals quiet)."""
         value = str(getattr(self.ctx.settings, "ui_language", "system") or "system")
-        rows = [("system", tr("Follow Windows"))] + i18n.available()  # tr: use the language Windows is in
-        if value not in [code for code, _name in rows]:
-            rows.append((value, value))  # e.g. a pseudo-language while checking layouts
-        self.ui_language.set_items(rows, value)
+        card = self.language_cards.get(value)
+        if card is None:
+            checked = self.language_group.checkedButton()
+            if checked is not None:  # e.g. a pseudo-language while checking layouts: none of the cards
+                self.language_group.setExclusive(False)
+                checked.setChecked(False)
+                self.language_group.setExclusive(True)
+            return
+        card.setChecked(True)
+        system = self.language_cards.get("system")
+        if system is not None:
+            now = i18n.native_name(i18n.resolve("system"))
+            system.description = tr("Now: {language}", language=now)  # tr: {language} is the name of a language, such as English
+            system.setAccessibleName(f"{system.title}. {system.description}")
+            system.update()
+
+    def language(self) -> str:
+        checked = self.language_group.checkedButton()
+        return checked.value if isinstance(checked, W.RadioCard) else str(self.ctx.settings.ui_language)
 
     def _on_language(self, code: str) -> None:
         """Show Vayke's screens in another language. The tray rebuilds this
@@ -427,10 +688,38 @@ class Onboarding(W.Window):
         i18n.apply_settings(self.ctx.settings)
 
     def restart(self) -> None:
-        """Start again from the first step (reopened from the tray)."""
+        """Start again from the first step (reopened from the tray, or "Show me around again")."""
+        self._mode_pick = ""
         self.refresh()
         self._load_mode_choice()
+        self._load_permissions()
         self._show_step(0)
+
+    # ------------------------------------------------------------------ welcome: the practice run
+    def practice(self) -> None:
+        """A practice run with the demo service: the window steps aside while it plays."""
+        self._practicing = True
+        self.practice_status.set("busy", tr("Watch the orb. Setup comes back when the practice run ends."))
+        self.bridge.demoRequested.emit()
+        self._practice_timer.start()
+        if self.isVisible():
+            self.dismiss()
+
+    def is_practicing(self) -> bool:
+        return self._practicing
+
+    def _on_task(self, task: dict) -> None:
+        if not self._practicing or str(task.get("state", "")) not in ("done", "failed", "stopped"):
+            return
+        QTimer.singleShot(900, self, self._back_from_practice)  # a moment to see the orb finish
+
+    def _back_from_practice(self) -> None:
+        if not self._practicing:
+            return
+        self._practicing = False
+        self._practice_timer.stop()
+        self.practice_status.set("ok", tr("That was a practice run. Nothing on your PC changed."))
+        self.present()
 
     # ------------------------------------------------------------------ model step
     def vendor(self) -> str:
@@ -467,14 +756,63 @@ class Onboarding(W.Window):
             self.base_url.setText(s.base_urls.get(vendor, ""))
         if not same:
             self.key.set_provider(info)  # this clears a typed key, so only when the provider really changed
+            self._set_key_problem("")
+            self._clip_dismissed = False
+        self.key.show_get_key = vendor != RECOMMENDED_VENDOR  # Google has its own button above
+        self.key.get_key.setVisible(self.key.show_get_key and bool(info and info.key_url) and self.key.needs_key())
         self.key_label.setText(tr("Key") if (info is None or info.key_name) else "")
         self.key_label.setVisible(bool(info is None or info.key_name))
         self.demo_link.setVisible(not demo)
-        self.demo_note.setText(tr("A scripted tour. You can add a key later in Settings.") if not demo
-                               else tr("Nothing here needs a key. You can add one later in Settings."))
+        self.demo_link.setToolTip(tr("Vayke shows what it would do, without doing it. Add a key later in Settings."))
+        self.demo_note.setText(tr("Nothing here needs a key. You can add one later in Settings."))
+        self.demo_note.setVisible(demo)
+        self.show_others(self._others_open)  # another service in use keeps its choices in view
         if not from_settings:
             self._write_provider()
+        self._refresh_key_parts()
         self._update_nav()
+
+    def show_others(self, on: bool) -> None:
+        """Other services and models on this PC, behind a link. A service other
+        than Google (or the demo) keeps them in view."""
+        self._others_open = bool(on) or self._vendor not in (RECOMMENDED_VENDOR, "demo", "fake")
+        self.others.setVisible(self._others_open)
+        if self._vendor != RECOMMENDED_VENDOR:
+            self.other_link.setText(tr("Use Google instead"))
+        else:
+            self.other_link.setText(tr("Hide other options") if self._others_open else tr("Other options"))
+        self._refresh_key_parts()
+
+    def _on_other_link(self) -> None:
+        if self._vendor != RECOMMENDED_VENDOR:
+            self.use_google()
+        else:
+            self.show_others(not self._others_open)
+
+    def others_open(self) -> bool:
+        return self._others_open
+
+    def _refresh_key_parts(self) -> None:
+        google = self._vendor == RECOMMENDED_VENDOR
+        saved = self.key.has_saved()
+        self.google_steps.setVisible(google and not saved)
+        page = self.model_page.inner
+        if google:
+            page.title_label.setText(tr("Connect Vayke to Google"))
+            page.lead_label.setText(
+                tr("Your Google key is saved. Vayke is ready to hear you and see your screen.") if saved else
+                tr("Vayke needs a key from Google to hear you and see your screen. Getting one is free and takes "
+                   "about two minutes."))
+        elif W.is_demo(self._vendor):
+            page.title_label.setText(tr("Try Vayke without a key"))
+            page.lead_label.setText(tr("Vayke shows what it would do and changes nothing. You can add a key at any "
+                                       "time in Settings > Your key."))
+        else:
+            page.title_label.setText(tr("Your key"))
+            page.lead_label.setText(tr("Vayke uses your own key to see your screen and talk with you."))
+        page.lead_label.setVisible(True)
+        if saved or not self.key.needs_key():
+            self._show_clip_notice(False)
 
     def _on_model(self, _text: str) -> None:
         if not self._loading:
@@ -502,6 +840,13 @@ class Onboarding(W.Window):
         self._guide = open_guide(self.ctx, self._vendor)  # the one guide, also after setup was rebuilt
         self._guide.present()
 
+    def open_key_page(self) -> None:
+        """Google AI Studio's key page (or the chosen service's), in the browser."""
+        info = W.provider_info(self._vendor)
+        url = FR.GOOGLE_KEY_URL if self._vendor == RECOMMENDED_VENDOR else (info.key_url if info else "")
+        if url:
+            W.open_url(url)
+
     def use_demo(self) -> None:
         i = self.provider.findData("demo")
         if i >= 0:
@@ -509,7 +854,55 @@ class Onboarding(W.Window):
         else:
             self._on_provider("demo")
 
+    def use_google(self) -> None:
+        i = self.provider.findData(RECOMMENDED_VENDOR)
+        if i >= 0:
+            self.provider.setCurrentIndex(i)
+        self.show_others(False)
+
+    # the clipboard -----------------------------------------------------
+    def clipboard_text(self) -> str:
+        clip = QGuiApplication.clipboard()
+        return clip.text() if clip is not None else ""
+
+    def check_clipboard(self) -> bool:
+        """Offer to paste when the clipboard holds a key for this service.
+        The text is only matched against the key's pattern: never shown or kept."""
+        if self._index != MODEL_STEP or self._clip_dismissed or not self.key.needs_key() \
+                or self.key.has_saved() or self.key.typed_key():
+            self._show_clip_notice(False)
+            return False
+        found = FR.looks_like_key(self.clipboard_text(), self._vendor)
+        self._show_clip_notice(found)
+        return found
+
+    def _show_clip_notice(self, on: bool, dismissed: bool = False) -> None:
+        if dismissed:
+            self._clip_dismissed = True
+        self.clip_notice.setVisible(bool(on) and not self._clip_dismissed)
+
+    def paste_key(self) -> None:
+        """Put the copied key in the field and test it straight away."""
+        text = self.clipboard_text().strip()
+        if not FR.looks_like_key(text, self._vendor):
+            self._show_clip_notice(False)
+            return
+        if self.key.stack.currentIndex() != 0:
+            self.key._start_replace()
+        self.key.edit.setText(text)
+        text = ""
+        self._show_clip_notice(False)
+        self.key._on_test()
+
+    def _on_key_edited(self) -> None:
+        if self.key.typed_key():
+            self._show_clip_notice(False)
+        self._set_key_problem("")
+        self._update_nav()
+
+    # testing -----------------------------------------------------------
     def _test(self, typed: str) -> None:
+        self._set_key_problem("")
         self._write_provider()
         self.bridge.settingsSaved.emit()
         self.bridge.keyCheckRequested.emit(self._vendor, self.model.text(), typed)
@@ -519,8 +912,48 @@ class Onboarding(W.Window):
             return
         if ok and self.key.typed_key():
             self.key.save_typed()
-        self.key.set_result(ok, tr(message))  # the sentence comes from the controller's key check, in English
+        name = W.short_label(W.provider_info(vendor), vendor)
+        if ok:
+            # The check's own sentence can name a model; say it plainly here.
+            self.key.set_result(True, tr("It works. Vayke is connected to {service}.", service=name))  # tr: {service} is a service such as Google
+            self._set_key_problem("")
+        else:
+            self.key.set_result(False, tr(message))  # the sentence comes from the controller's key check, in English
+            problem = FR.key_problem(message)
+            if problem != "other":
+                self.key.result.set("", "")  # the note below says it in plain words, with what to do
+            self._set_key_problem(problem)
+        self._refresh_key_parts()
         self._update_nav()
+
+    def key_problem(self) -> str:
+        return self._key_problem
+
+    def _set_key_problem(self, problem: str) -> None:
+        self._key_problem = problem
+        if not problem:
+            self.key_help.setVisible(False)
+            return
+        name = W.short_label(W.provider_info(self._vendor), self._vendor)
+        message, hint = FR.key_help(problem, name, self._vendor)
+        self.key_help.set_text(message, hint)
+        if problem in ("key", "billing"):
+            action = tr("Open Google AI Studio") if self._vendor == RECOMMENDED_VENDOR else tr("Open the key page")
+        elif problem == "region":
+            action = tr("Show other options")
+        else:
+            action = tr("Test again")
+        self.key_help.action.setText(action)
+        self.key_help.action.setVisible(True)
+        self.key_help.setVisible(True)
+
+    def _key_help_action(self) -> None:
+        if self._key_problem in ("key", "billing"):
+            self.open_key_page()
+        elif self._key_problem == "region":
+            self.show_others(True)
+        else:
+            self.key._on_test()
 
     def _request_models(self) -> None:
         self.bridge.modelsRequested.emit(self._vendor, self.key.typed_key())
@@ -532,20 +965,65 @@ class Onboarding(W.Window):
         self.model.set_models([str(m) for m in models] or self.model.models())
         self._loading = False
 
-    # ------------------------------------------------------------------ consent step
-    def allow_consent(self) -> None:
-        """Listening while a conversation is on, and the mouse and keyboard when needed."""
-        s = self.ctx.settings
-        s.drive_allowed = True
-        s.drive_fallback = "always"
-        self.bridge.settingsSaved.emit()
+    # ------------------------------------------------------------------ sound step
+    def start_mic_check(self) -> None:
+        if self.mic_check.running():
+            return
+        self.meter.reset()
+        self.mic_button.set_busy(True)
+        self.mic_button.setText(tr("Listening"))  # tr: shown on the button while the microphone is checked
+        self.mic_status.set("busy", tr("Say something now."))
+        self._set_mic_fix("")
+        self.mic_check.start()
 
-    def decline_consent(self) -> None:
-        """Go on without it; the step can be revisited or changed in Settings."""
-        if self._index == CONSENT_STEP:
-            self._show_step(self._index + 1)
+    def _on_mic_done(self, outcome: str, sentence: str) -> None:
+        self.mic_button.set_busy(False)
+        self.mic_button.setText(tr("Check again"))  # tr: runs the microphone check once more
+        if outcome == "cancelled":
+            self.meter.reset()
+            self.mic_status.set("", "")
+            self.mic_button.setText(tr("Start"))
+            return
+        if outcome == "heard":
+            self.mic_status.set("ok", tr("Vayke can hear you."))
+            self._set_mic_fix("")
+        elif outcome == "quiet":
+            self.mic_status.set("warn", tr("Vayke heard nothing. Check that the microphone is not muted, then try "
+                                           "again closer to it."))
+            self._set_mic_fix("sound")
+        elif outcome == "no-mic":
+            self.mic_status.set("error", tr("No microphone was found. Plug one in or turn on the one in your PC, "
+                                            "then check again. You can always type instead."))
+            self._set_mic_fix("sound")
+        elif outcome == "blocked":
+            self.mic_status.set("error", tr("Windows is not letting Vayke use the microphone. Allow desktop apps to "
+                                            "use it, then check again."))
+            self._set_mic_fix("privacy")
+        else:
+            self.mic_status.set("warn", tr(sentence) if sentence else tr("Could not check for a microphone."))
+            self._set_mic_fix("sound")
 
-    # ------------------------------------------------------------------ voice step
+    def mic_outcome_shown(self) -> str:
+        return self.mic_status.state
+
+    def _set_mic_fix(self, kind: str) -> None:
+        if kind == "privacy":
+            self._mic_fix_url = FR.MIC_PRIVACY_URL
+            self.mic_fix.setText(tr("Open microphone privacy settings"))  # tr: opens the Windows settings page
+        elif kind == "sound":
+            self._mic_fix_url = FR.SOUND_SETTINGS_URL
+            self.mic_fix.setText(tr("Open sound settings"))  # tr: opens the Windows settings page
+        else:
+            self._mic_fix_url = ""
+        self.mic_fix.setVisible(bool(self._mic_fix_url))
+
+    def _open_mic_fix(self) -> None:
+        if self._mic_fix_url:
+            W.open_url(self._mic_fix_url)
+
+    def play_test(self) -> None:
+        self.bridge.speakTestRequested.emit(tr("Hello. This is how Vayke sounds."))
+
     def _on_talk_changed(self, combo: str) -> None:
         self.ctx.settings.hotkey_talk = combo
         warning = W.shortcut_warning(combo)
@@ -556,6 +1034,32 @@ class Onboarding(W.Window):
 
     def _on_speak(self, on: bool) -> None:
         self.ctx.settings.tts_enabled = bool(on)
+        self.bridge.settingsSaved.emit()
+
+    # ------------------------------------------------------------------ how Vayke helps
+    def _on_mode_card(self, mode: str) -> None:
+        self._mode_pick = mode
+        if mode == "drive":
+            self.mouse.set_checked(True)  # "Use my mouse" is the permission, as its card says
+
+    def _on_mouse_toggled(self, on: bool) -> None:
+        if not on and self.selected_mode() == "drive":
+            self.mode_cards["background"].setChecked(True)
+            self._mode_pick = "background"
+
+    def allow_consent(self) -> None:
+        """Listening while a conversation is on, and the mouse and keyboard when needed."""
+        self.mouse.setChecked(True)
+        self._save_permissions()
+
+    def _save_permissions(self) -> None:
+        s = self.ctx.settings
+        if self.mouse.isChecked():
+            s.drive_allowed = True
+            s.drive_fallback = "always"
+        elif s.drive_fallback == "always":
+            s.drive_fallback = "session"  # back to asking once a session
+        s.camera_allowed = bool(self.camera.isChecked())
         self.bridge.settingsSaved.emit()
 
     # ------------------------------------------------------------------ navigation
@@ -582,24 +1086,20 @@ class Onboarding(W.Window):
 
     def _update_nav(self) -> None:
         last = self._index == len(STEP_NAMES) - 1
-        consent = self._index == CONSENT_STEP
         self.back.setVisible(self._index > 0)
-        if self._index == 0:
+        if self._index == WELCOME_STEP:
             self.next.setText(tr("Get started"))
-        elif consent:
-            self.next.setText(tr("Allow"))  # tr: allows Vayke to use the mouse and keyboard
         elif last:
             self.next.setText(tr("Finish"))  # tr: ends setup
         else:
             self.next.setText(tr("Next"))
-        self.decline.setVisible(consent)
         ok = self.can_advance()
         self.next.setEnabled(ok)
+        self.footer_links.setVisible(self._index == MODEL_STEP)
         hint = ""
         if not ok and self._index == DISCLOSURE_STEP:
             hint = tr("Tick the box to continue")
-        elif not ok and self._index == MODEL_STEP:
-            hint = tr("Paste a key, or try the demo")
+        # (On the key step the footer's own links say what else there is: no hint beside them.)
         self.gate_hint.setText(hint)
         self.gate_hint.setVisible(bool(hint))
         self.dots.set_current(self._index)
@@ -609,11 +1109,16 @@ class Onboarding(W.Window):
 
     def _show_step(self, index: int) -> None:
         index = max(0, min(len(STEP_NAMES) - 1, index))
+        if self._index == VOICE_STEP and index != VOICE_STEP and self.mic_check.running():
+            self.mic_check.cancel()  # the microphone closes when the step is left
         self.stack.direction = 1 if index >= self._index else -1
         self._index = index
         self.stack.setCurrentIndex(self._index)
-        if STEP_NAMES[self._index] == "voice":
+        name = STEP_NAMES[self._index]
+        if name == "voice" and not self.mic_check.running():
             self.refresh_voice_status()
+        if name == "model":
+            self.check_clipboard()
         self._update_nav()
 
     def _leave_step(self) -> None:
@@ -627,8 +1132,8 @@ class Onboarding(W.Window):
             self._write_provider()
             self._on_base_url()
             self.bridge.settingsSaved.emit()
-        elif self._index == CONSENT_STEP:
-            self.allow_consent()
+        elif self._index == ACTING_STEP:
+            self._save_permissions()
 
     def go_next(self) -> None:
         if not self.can_advance():
@@ -647,13 +1152,12 @@ class Onboarding(W.Window):
 
     def go_to(self, index: int, *, allow: bool = False) -> bool:
         """Jump forward only through steps whose gate is satisfied (tests, demo).
-        The consent step is passed with "Not now" unless ``allow``."""
+        "How Vayke helps" is passed as it is, or with the mouse allowed when ``allow``."""
         while self._index < index:
             before = self._index
-            if self._index == CONSENT_STEP and not allow:
-                self.decline_consent()
-            else:
-                self.go_next()
+            if self._index == ACTING_STEP and allow:
+                self.mouse.setChecked(True)
+            self.go_next()
             if self._index == before:
                 return False
         if index < self._index:
@@ -666,7 +1170,10 @@ class Onboarding(W.Window):
                 return value
         return "background"
 
-    def finish(self) -> None:
+    def finish(self, first_request: str = "") -> None:
+        """End setup: save the choices, close, and open the panel (with a first request in the box)."""
+        if self._index == ACTING_STEP:
+            self._save_permissions()
         s = self.ctx.settings
         mode = self.selected_mode()
         s.mode = mode
@@ -678,7 +1185,22 @@ class Onboarding(W.Window):
         self.bridge.modeSelected.emit(mode)
         self.finished.emit()
         self.close()
-        self.bridge.showPanelRequested.emit()
+        if first_request:
+            self.bridge.askTextRequested.emit(first_request)
+        else:
+            self.bridge.showPanelRequested.emit()
+
+    def changeEvent(self, event) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if SG.etype(event) == QEvent.Type.ActivationChange and self.isActiveWindow():
+            if hasattr(self, "key"):
+                self.check_clipboard()  # back from Google's page with the key copied
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        check = getattr(self, "mic_check", None)
+        if check is not None and check.running():
+            self.mic_check.cancel()
+        super().hideEvent(event)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
         if event.key() == Qt.Key.Key_Escape and self.talk.is_capturing():

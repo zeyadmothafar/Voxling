@@ -39,14 +39,12 @@ from . import shell_glass as SG
 from . import shell_live as L
 from . import widgets as W
 from .bridge import AppContext
+from .help_window import FIRST_THINGS, TipBook, first_success_pending, mark_first_success
 from .i18n import N_, tr
 
-# Requests to try; English here (tests compare them), shown and typed in the interface language.
-EXAMPLES: tuple[str, ...] = (
-    N_("Open my Downloads folder and sort by date"),  # tr: an example request a user can click to put in the ask box
-    N_("Open Notepad and write a shopping list"),  # tr: an example request a user can click to put in the ask box
-    N_("Show me how to take a screenshot"),  # tr: an example request a user can click to put in the ask box
-)
+# Requests to try: the same three setup suggests (help_window.FIRST_THINGS). English here (tests
+# compare them), shown and typed in the interface language.
+EXAMPLES: tuple[str, ...] = FIRST_THINGS
 
 PANEL_WIDTH = 440  # the visible pane, in logical px
 SHADOW = glass.shadow_margin()  # transparent room around the pane for its shadow
@@ -703,6 +701,10 @@ class Panel(SG.GlassWindow):
         self._setup_notice: W.InlineNotice | None = None
         self._setup_kind = ""
         self._esc_tips = int(W.load_ui_state().get("esc_tips", 0) or 0)
+        self.tips = TipBook(bool(getattr(ctx.settings, "tips", True)))
+        self._help_notice: W.InlineNotice | None = None
+        self._help_kind = ""
+        self._replied = False  # Vayke answered in this conversation (the first one is celebrated)
         self._counted_tasks: set[str] = set()
         self._voice_note = ""
         self.last_hidden = 0.0
@@ -824,6 +826,12 @@ class Panel(SG.GlassWindow):
             b.clicked.connect(lambda _=False, t=shown: self.set_text(t))
             self.example_buttons.append(b)
             ex.addWidget(b)
+        more = QHBoxLayout()
+        more.setContentsMargins(*_lr(8, 2, 0, 0))
+        self.more_examples = W.LinkButton(tr("More things to say"))  # tr: opens the list of example requests
+        more.addWidget(self.more_examples)
+        more.addStretch(1)
+        ex.addLayout(more)
         root.addWidget(self.examples)
 
         # How Vayke works: lower down and closed, so nothing needs choosing before the first conversation
@@ -908,6 +916,8 @@ class Panel(SG.GlassWindow):
         self.history_button.clicked.connect(b.showHistoryRequested)
         self.settings_button.clicked.connect(lambda: b.showSettingsRequested.emit(""))
         self.voice_link.clicked.connect(lambda: b.showSettingsRequested.emit("voice"))
+        self.more_examples.clicked.connect(b.showExamplesRequested)
+        b.confirmRequested.connect(lambda _c: self.show_tip("confirm"))
 
         b.taskChanged.connect(self._on_task)
         b.modeChanged.connect(self._on_mode_changed)
@@ -956,6 +966,7 @@ class Panel(SG.GlassWindow):
             self.edit.setPlaceholderText(tr("Ask Vayke to do something"))
         else:
             self.edit.setPlaceholderText(tr("Or type a request"))  # tr: in the box below the large Start talking button
+        self.tips.enabled = bool(getattr(s, "tips", True))
         self.privacy.setText(W.privacy_sentence(s, self.ctx.secrets))
         usable, sentence = W.stt_status_safe(s, self.ctx.secrets)
         self._voice_note = "" if (usable is not False or not push) else sentence
@@ -1046,6 +1057,8 @@ class Panel(SG.GlassWindow):
         self._draft = ""
         self.edit.clear()
         self.bridge.submitRequested.emit(text)
+        if not self.push_to_talk() and not L.is_on(self._live):
+            self.show_tip("typed")
 
     def _load_recent(self) -> None:
         """Past requests from run history (only if history is on), oldest first."""
@@ -1097,6 +1110,10 @@ class Panel(SG.GlassWindow):
         self._live_label = label or ""  # English from vayke/controller.py; L.live_words translates it where shown
         if L.is_on(self._live) and not was_on:
             self.captions.clear()  # a new conversation starts with a clean page
+            self._replied = False
+            self.show_tip("conversation")
+        if was_on and not L.is_on(self._live) and self._replied:
+            self.celebrate_first_success()
         self.live.set_state(self._live, self._live_label)
         if not L.is_on(self._live):
             self.usage_line.setVisible(False)
@@ -1130,6 +1147,8 @@ class Panel(SG.GlassWindow):
     def _on_caption(self, who: str, text: str, final: bool) -> None:
         # The panel always shows what was said; ``live_captions`` is for the captions by the orb.
         self.captions.add(who, text, final)
+        if who == "vayke" and final and text.strip():
+            self._replied = True
         self.captions.setVisible(bool(self.captions.entries))
         self._update_examples()
         self.schedule_fit()
@@ -1272,6 +1291,8 @@ class Panel(SG.GlassWindow):
         if mode in W.MODE_ORDER:
             if mode != "drive" or self.ctx.settings.drive_allowed:
                 self.consent.setVisible(False)
+            if mode == "drive" and mode != self._mode:
+                self.show_tip("mouse")
             self._set_mode(mode)
 
     # ------------------------------------------------------------------ task
@@ -1293,6 +1314,10 @@ class Panel(SG.GlassWindow):
             W.save_ui_state(esc_tips=self._esc_tips)
         self.task_card.setVisible(True)
         self.task_card.set_task(task)
+        if state == "done":
+            self.celebrate_first_success()
+        elif state == "failed":
+            self.show_tip("failed")
         self._update_examples()
         self.schedule_fit()
 
@@ -1348,13 +1373,54 @@ class Panel(SG.GlassWindow):
             self._notices.remove(notice)
         elif notice is self._setup_notice:
             self._setup_notice = None
+        elif notice is self._help_notice:
+            self._help_notice = None
+            self._help_kind = ""
         else:
             return
         self.notice_box.removeWidget(notice)
         notice.setParent(None)
         notice.deleteLater()
-        self._notice_holder.setVisible(bool(self._notices) or self._setup_notice is not None)
+        self._notice_holder.setVisible(bool(self._notices) or self._setup_notice is not None
+                                       or self._help_notice is not None)
         self.schedule_fit()
+
+    # ------------------------------------------------------------------ help: tips and the first success
+    def _show_help(self, kind: str, level: str, message: str, hint: str, action: str = "") -> W.InlineNotice:
+        """One quiet note at a time, under the other notices, until dismissed."""
+        if self._help_notice is not None:
+            self._drop_notice(self._help_notice)
+        notice = W.InlineNotice(level, message, hint, action, closable=True)
+        notice.dismissed.connect(lambda n=notice: self._drop_notice(n))
+        if action:
+            notice.actionClicked.connect(self.bridge.showExamplesRequested)
+            notice.actionClicked.connect(lambda n=notice: self._drop_notice(n))
+        self._help_notice, self._help_kind = notice, kind
+        self.notice_box.addWidget(notice)
+        self._notice_holder.setVisible(True)
+        self.schedule_fit()
+        return notice
+
+    def help_kind(self) -> str:
+        """What the help note shows: a tip's name, "first-success" or ""."""
+        return self._help_kind
+
+    def show_tip(self, tip: str) -> bool:
+        """The tip for something that just happened for the first time, if it is due."""
+        if not self.ctx.settings.onboarded or not self.tips.due(tip):
+            return False
+        self.tips.shown(tip)
+        self._show_help(tip, "info", tr("Tip"), self.tips.text(tip))  # tr: a heading over a short tip
+        return True
+
+    def celebrate_first_success(self) -> bool:
+        """The first finished job (or answered conversation) after setup gets a word of its own, once."""
+        if not self.ctx.settings.onboarded or not first_success_pending():
+            return False
+        mark_first_success()
+        self._show_help("first-success", "ok", tr("Your first job is done."),
+                        tr("That is all there is to it. Vayke can do a lot more."), tr("What can I say?"))
+        return True
 
     def _clear_notices(self) -> None:
         for n in list(self._notices):

@@ -2692,9 +2692,9 @@ class InlineNotice(QFrame):
         self.hint_label.setVisible(bool(hint))
         self.action.setVisible(bool(action_text))
         self.close_button = IconButton("close", tr("Dismiss"), 30)  # tr: closes a notice
-        self.close_button.setVisible(closable)
         self.close_button.clicked.connect(self.dismissed)
         lay.addWidget(self.close_button, 0, Qt.AlignmentFlag.AlignTop)
+        self.close_button.setVisible(closable)  # after it has a parent (see above)
 
     def set_text(self, message: str, hint: str = "") -> None:
         self.message, self.hint = message, hint
@@ -3278,6 +3278,7 @@ class KeyField(QWidget):
         self.info: ProviderInfo | None = None
         self._replacing = False
         self._testing = False
+        self.show_get_key = True  # setup turns it off where it has its own, bigger way to the key page
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(10)
@@ -3403,7 +3404,7 @@ class KeyField(QWidget):
         self.test.set_busy(False)
         url = info.key_url if info else ""
         self.get_key.set_url(url)
-        self.get_key.setVisible(bool(url) and self.needs_key())
+        self.get_key.setVisible(bool(url) and self.needs_key() and self.show_get_key)
         self.test.setVisible(not (info is not None and is_demo(info.id)))  # nothing to test in the demo
         if info is not None and not info.key_name:
             if is_demo(info.id):
@@ -3451,7 +3452,7 @@ class KeyField(QWidget):
                 self.edit.setPlaceholderText(tr("Paste your key here"))
             else:
                 self.edit.setPlaceholderText(tr("Paste a key if your server needs one"))
-        self.get_key.setVisible(bool(self.info and self.info.key_url) and self.needs_key())
+        self.get_key.setVisible(bool(self.info and self.info.key_url) and self.needs_key() and self.show_get_key)
 
     # actions ----------------------------------------------------------
     def _on_text(self, _text: str) -> None:
