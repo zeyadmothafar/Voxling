@@ -139,13 +139,31 @@ class FakeRange:
 
     @property
     def Formula(self):
-        return self.sheet.formulas.get(self.address)
+        if self.address in self.sheet.formulas:
+            return self.sheet.formulas[self.address]
+        f = self.sheet.cell_formulas
+        grid = tuple(tuple(f.get((r, c), self.sheet.grid.get((r, c), "")) for c in range(self.c, self.c + self.nc))
+                     for r in range(self.r, self.r + self.nr))
+        return grid[0][0] if (self.nr, self.nc) == (1, 1) else grid
+
+    @property
+    def CurrentRegion(self) -> "FakeRange":
+        """Excel's current region: grown while a filled cell touches it (diagonals too)."""
+        r1, c1, r2, c2 = self.r, self.c, self.r, self.c
+        while True:
+            near = [(r, c) for r, c in self.sheet.grid if r1 - 1 <= r <= r2 + 1 and c1 - 1 <= c <= c2 + 1]
+            g = (min([r1] + [r for r, _ in near]), min([c1] + [c for _, c in near]),
+                 max([r2] + [r for r, _ in near]), max([c2] + [c for _, c in near]))
+            if g == (r1, c1, r2, c2):
+                return FakeRange(self.sheet, r1, c1, r2 - r1 + 1, c2 - c1 + 1)
+            r1, c1, r2, c2 = g
 
     @Formula.setter
     def Formula(self, value: str) -> None:
         self.sheet.formulas[self.address] = value
+        result = _fake_aggregate(self.sheet, value)
         for i, cell in enumerate(self.cells()):
-            self.sheet.set(*cell, float(i))  # stands in for the computed results
+            self.sheet.set(*cell, float(i) if result is None else result)  # stands in for the computed results
 
     @property
     def NumberFormat(self):
@@ -156,24 +174,111 @@ class FakeRange:
         self.sheet.formats[self.address] = value
 
 
+_AGGREGATES = {"SUM": sum, "AVERAGE": lambda v: sum(v) / len(v), "COUNT": lambda v: float(len(v)), "MIN": min,
+               "MAX": max}
+
+
+def _fake_aggregate(sheet: "FakeSheet", formula: Any) -> float | None:
+    """=SUM(B2:B13) and its kind, worked out like Excel (numbers only); None for any other formula."""
+    import re
+
+    m = re.fullmatch(r"=(SUM|AVERAGE|COUNT|MIN|MAX)\(([A-Z]+\d+:[A-Z]+\d+)\)", str(formula or ""))
+    if not m:
+        return None
+    rng = sheet.Range(m.group(2))
+    values = [float(v) for v in (sheet.grid.get(c) for c in rng.cells())
+              if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    return float(_AGGREGATES[m.group(1)](values)) if values or m.group(1) in ("SUM", "COUNT") else 0.0
+
+
 class FakeSort:
-    def __init__(self, sheet: "FakeSheet") -> None:
-        self.sheet, self.fields, self.range, self.Header, self.MatchCase = sheet, [], None, 2, True
+    """Worksheet.Sort, or a table's own (``table`` set: it sorts the table's range)."""
+
+    def __init__(self, sheet: "FakeSheet", table: Any = None) -> None:
+        self.sheet, self.table, self.fields, self.range, self.Header, self.MatchCase = sheet, table, [], None, 2, True
+        self.Orientation = 1
         self.SortFields = SimpleNamespace(Clear=self.fields.clear, Add=lambda key, on, order: self.fields.append((key, order)))
 
     def SetRange(self, rng: FakeRange) -> None:
         self.range = rng
 
     def Apply(self) -> None:
-        rng, (key, order) = self.range, self.fields[0]
+        rng = self.table.Range if self.table is not None else self.range
+        sheet = self.sheet
         first = rng.r + (1 if self.Header == office._XL_YES else 0)
-        rows = [[self.sheet.grid.get((r, c)) for c in range(rng.c, rng.c + rng.nc)] for r in range(first, rng.r + rng.nr)]
-        k = key.c - rng.c
-        rows.sort(key=lambda row: (row[k] is None, row[k]), reverse=order == office._XL_DESCENDING)
+        cols = range(rng.c, rng.c + rng.nc)
+        rows = [[(sheet.grid.get((r, c)), sheet.cell_formulas.get((r, c))) for c in cols]
+                for r in range(first, rng.r + rng.nr)]
+        for key, order in reversed(self.fields):  # stable sorts, last key first
+            k = key.c - rng.c
+            filled = [row for row in rows if row[k][0] is not None]
+            filled.sort(key=lambda row: (isinstance(row[k][0], str), row[k][0]), reverse=order == office._XL_DESCENDING)
+            rows = filled + [row for row in rows if row[k][0] is None]  # blanks last either way
         for i, row in enumerate(rows):
-            for j, v in enumerate(row):
-                self.sheet.set(first + i, rng.c + j, v)
-        self.sheet.sorted = (key.address, order)
+            for j, (v, f) in enumerate(row):
+                sheet.set(first + i, rng.c + j, v)
+                if f is None:
+                    sheet.cell_formulas.pop((first + i, rng.c + j), None)
+                else:
+                    sheet.cell_formulas[(first + i, rng.c + j)] = f
+        sheet.sorted = (self.fields[0][0].address, self.fields[0][1])
+        sheet.sorts.append((rng.address, [(key.address, order) for key, order in self.fields], self.Header))
+
+
+class FakeListColumn:
+    _CODES = {1: "SUM", 2: "AVERAGE", 4: "COUNT", 5: "MIN", 6: "MAX"}
+
+    def __init__(self, table: "FakeTable", index: int) -> None:
+        self.table, self.Index, self._calc = table, index, 0
+
+    @property
+    def TotalsCalculation(self) -> int:
+        return self._calc
+
+    @TotalsCalculation.setter
+    def TotalsCalculation(self, calc: int) -> None:
+        self._calc = calc
+        t = self.table
+        body, col = t.DataBodyRange, t.Range.c + self.Index - 1
+        cell = (body.r + body.nr, col)
+        t.sheet.cell_formulas.pop(cell, None)
+        t.sheet.set(*cell, None)
+        if calc in self._CODES:
+            column = office.range_address(body.r, col, body.nr, 1)
+            code = {1: 109, 2: 101, 4: 102, 5: 105, 6: 104}[calc]
+            t.sheet.cell_formulas[cell] = f"=SUBTOTAL({code},{column})"
+            t.sheet.set(*cell, _fake_aggregate(t.sheet, f"={self._CODES[calc]}({column})"))
+
+
+class FakeTable:
+    def __init__(self, sheet: "FakeSheet", name: str, rng: FakeRange, has_header: int, link: Any) -> None:
+        self.sheet, self.Name, self.Range, self.TableStyle, self.header, self.link = sheet, name, rng, "", has_header, link
+        self.ShowHeaders = True  # Excel adds a header row above data that had none
+        self.Sort = FakeSort(sheet, self)
+        self._totals = False
+        self.columns = [FakeListColumn(self, i + 1) for i in range(rng.nc)]
+
+    ListColumns = property(lambda self: Collection(self.columns))
+
+    @property
+    def ShowTotals(self) -> bool:
+        return self._totals
+
+    @ShowTotals.setter
+    def ShowTotals(self, on: bool) -> None:
+        if bool(on) == self._totals:
+            return
+        rng = self.Range
+        self._totals = bool(on)
+        self.Range = FakeRange(rng.sheet, rng.r, rng.c, rng.nr + (1 if on else -1), rng.nc)
+        if on:  # like Excel: "Total" in the first column, a total in the last one
+            self.sheet.set(rng.r + rng.nr, rng.c, "Total")
+            self.columns[-1].TotalsCalculation = 1
+
+    @property
+    def DataBodyRange(self) -> FakeRange:
+        rng = self.Range
+        return FakeRange(rng.sheet, rng.r + 1, rng.c, rng.nr - 1 - self._totals, rng.nc)
 
 
 class FakeChart:
@@ -196,7 +301,9 @@ class FakeSheet:
         self.autofit: list[str] = []
         self.tables: list = []
         self.charts: list = []
+        self.cell_formulas: dict[tuple[int, int], str] = {}  # formulas of single cells, by (row, column)
         self.sorted = None
+        self.sorts: list = []
         self.Sort = FakeSort(self)
 
     def set(self, r: int, c: int, v: Any) -> None:
@@ -222,8 +329,7 @@ class FakeSheet:
 
         class Tables(Collection):
             def Add(self, source_type, rng, link, has_header):
-                table = SimpleNamespace(Name=f"Table{len(sheet.tables) + 1}", Range=rng, TableStyle="",
-                                        header=has_header, link=link)
+                table = FakeTable(sheet, f"Table{len(sheet.tables) + 1}", rng, has_header, link)
                 sheet.tables.append(table)
                 return table
 
@@ -309,6 +415,7 @@ class FakeExcel:
         self.AutomationSecurity, self.WindowState, self.Hwnd = 1, office._XL_NORMAL, 4242
         self.books: list[FakeBook] = []
         self.ActiveWorkbook: FakeBook | None = None
+        self.ActiveCell = None
         self.opened: list = []
         self.WorksheetFunction = SimpleNamespace(CountA=lambda rng: sum(1 for cell in rng.cells() if cell in rng.sheet.grid))
 

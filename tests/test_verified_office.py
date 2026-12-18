@@ -159,16 +159,26 @@ def test_formula_column_table_and_sort_are_read_back(com, ctx):
     r = run("office.excel_table", ctx, range="A1:C4", name="People")
     assert r.verified is True and "table People on Sheet1 covers A1:C4" in r.seen
     r = run("office.excel_sort", ctx, column="Age", order="descending")
-    assert r.verified is True and "from '40' to '25' (descending)" in r.seen
-    assert office._sort_seen(ws, "B2:B4", "B", descending=False)[0] is False  # 40, 31, 25 is not ascending
+    assert r.verified is True and "3 rows of A2:C4 are whole and run by B (B descending), from '40' to '25'" in r.seen
+    assert r.data["table"] == "People"
+    before = {"left": 1, "moving": set(), "header": None, "rows": None}
+    keys = [(2, False)]  # 40, 31, 25 is not ascending
+    assert office._sort_seen(ws, "A2:D4", None, before, keys, "B", False)[0] is False
+    assert office._sort_seen(ws, "A2:D4", None, before, keys, "B", True)[0] is None  # a filter hides rows
+
+
+def _column(*values):
+    rows = tuple((v,) for v in values)
+    return SimpleNamespace(Range=lambda a: SimpleNamespace(Value2=rows, Row=1, Rows=SimpleNamespace(Count=len(rows))))
 
 
 def test_sorted_text_out_of_language_order_is_uncertain_not_failed():
-    ws = SimpleNamespace(Range=lambda a: SimpleNamespace(Value2=(("b",), ("a",), ("é",))))
-    assert office._sort_seen(ws, "A1:A3", "A", descending=False)[0] is None
-    ws = SimpleNamespace(Range=lambda a: SimpleNamespace(Value2=((1.0,), ("a",), (True,), (None,))))
-    assert office._sort_seen(ws, "A1:A4", "A", descending=False)[0] is True
-    assert office._sort_seen(ws, "A1:A4", "A", descending=True)[0] is False
+    before = {"left": 1, "moving": set(), "header": None, "rows": None}
+    up, down = [(1, False)], [(1, True)]
+    assert office._sort_seen(_column("b", "a", "é"), "A1:A3", None, before, up, "A", False)[0] is None
+    ws = _column(1.0, "a", True, None)
+    assert office._sort_seen(ws, "A1:A4", None, before, up, "A", False)[0] is True
+    assert office._sort_seen(ws, "A1:A4", None, before, down, "A", False)[0] is False
 
 
 def test_saves_are_read_back_from_disk(com, ctx, tmp_path):
