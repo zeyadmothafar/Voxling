@@ -26,7 +26,12 @@ from vayke.core.types import ELEMENT_ACTIONS, ROLES, Element, ElementsBackend, E
 from vayke.win import uia
 from vayke.win.uia import UIAElements, clean_name, reading_order, role_for
 
-windows_only = pytest.mark.skipif(sys.platform != "win32", reason="UI Automation is Windows only")
+_windows = pytest.mark.skipif(sys.platform != "win32", reason="UI Automation is Windows only")
+
+
+def windows_only(test):
+    """Live tests: real windows of the fixture app, so they also need a desktop (see conftest)."""
+    return pytest.mark.desktop(_windows(test))
 
 FIXTURE = Path(__file__).with_name("fixture_app.py")
 TITLE = "Vayke Fixture"
