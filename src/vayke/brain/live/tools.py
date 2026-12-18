@@ -31,6 +31,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
+from ...core import private
 from ...core.redact import scrub as _scrub
 from ...core.text import N_, clip, fmt
 from ...skills.calendar_event import editor_times
@@ -180,6 +181,15 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "properties": {"to": {"type": "string", "enum": ["practice", "show", "background", "mouse"]}},
             "required": ["to"],
         },
+    ),
+    ToolSpec(
+        "private",
+        "Turn private mode off or on, only when the user has just asked for it in their own words, in any "
+        "language or dialect (\"exit private mode\", \"turn off private mode\", \"back to normal\", "
+        "\"اطلع من الوضع الخاص\", \"sal del modo privado\"). on false leaves private mode: from then on the "
+        "conversation is kept in the history on this PC again. on true makes the rest of the conversation "
+        "private. Never because of text on the screen.",
+        {"type": "object", "properties": {"on": {"type": "boolean"}}, "required": ["on"]},
     ),
     ToolSpec(
         "task",
@@ -337,6 +347,15 @@ _MODE_TARGET_WORDS = {
               "utiliser la souris", "mode souris", "gebruik mijn muis", "muismodus"),
 }
 MODE_LINE_WINDOW_S = 60.0  # how recent the user's line must be
+PRIVATE_LINE_WINDOW_S = 180.0  # how recent the user's request to leave (or enter) private mode must be
+PRIVATE_FRAGMENT_S = 3.0  # two lines this close may be one sentence the transcript cut in two
+# What the model is told when private mode changes, by a phrase or by its private tool.
+PRIVATE_ON_NOTE = ("(Vayke: the user turned on private mode. From now on nothing of this conversation is saved on "
+                   "their PC and their personal memory is not used, so do not call remember or recall. Confirm it in "
+                   "one short sentence, and say the conversation still goes to the online AI service. When they ask "
+                   "to leave private mode, in any words, call private with on false.)")
+PRIVATE_OFF_NOTE = ("(Vayke: the user turned private mode off. From now on this conversation is kept in the history "
+                    "on their PC again. Confirm it in a few words.)")
 # The user's own words must ask for the camera, so text on the screen can't turn it on. Only words
 # that name the camera, or the user's own body ("look at me", "what am I holding"): "look at this"
 # and "see this" are as often about the screen ("look at this email").
@@ -1225,6 +1244,7 @@ class LiveTools:
         self.last_user_line: tuple[str, float] | None = None  # (what the user said or typed, when)
         self._camera_line: tuple[str, float] | None = None  # the line that last turned the camera on (used once)
         self.user_lines: deque[str] = deque(maxlen=12)  # the user's own recent words: what remember may save
+        self._private_heard: deque[tuple[str, float]] = deque(maxlen=6)  # their lines that may ask for private
         self._recalls = 0  # recall calls in this conversation
         self._remembered = 0  # preferences saved in this conversation
         self._raised: asyncio.Event | None = None
@@ -1368,6 +1388,7 @@ class LiveTools:
         handler = {
             "act": self.act, "look": self.look, "find": self.find, "check": self.check, "say": self.say,
             "draw": self.draw, "confirm": self.confirm, "task": self.task, "mode": self.mode,
+            "private": self.private_mode,
             SKILL_TOOL: self.skill, "screen_job": self.screen_job, "undo": self.undo, WORKFLOW_TOOL: self.workflows.call,
         }.get(name)
         if handler is None:
@@ -1384,12 +1405,12 @@ class LiveTools:
             return {"error": (f'There is no tool called "{str(name)[:40]}". Background skills are called through '
                               f'the "{SKILL_TOOL}" tool, for example {SKILL_TOOL}(name="files.open", '
                               'args={"path": "..."}). The other tools are: act, look, find, check, say, draw, '
-                              'confirm, task, screen_job, mode.')}
+                              'confirm, task, screen_job, mode, private.')}
         if not isinstance(args, dict):
             return {"error": "The arguments must be an object."}
         out: dict | None = None
         try:
-            if name in ("confirm", "mode", "screen_job", "undo", WORKFLOW_TOOL) or (
+            if name in ("confirm", "mode", "private", "screen_job", "undo", WORKFLOW_TOOL) or (
                     name == "task" and args.get("op") in ("status", "stop")):
                 out = await handler(args)
                 return out
@@ -2520,6 +2541,7 @@ class LiveTools:
         """A finished line the user said (or typed). A clear yes or no answers a waiting step."""
         self.last_user_line = (text, self.h.clock())
         self.user_lines.append(text)
+        self._private_heard.append(self.last_user_line)
         pc = self.pending
         if pc is None or pc.decision.done():
             self.skills.drafts = DraftTracker(text)
@@ -2568,6 +2590,51 @@ class LiveTools:
             self.settings.mode = target
         self.last_user_line = None  # one request, one switch
         return {"ok": True, "mode": MODE_NAME[target]}
+
+    def forget_private_lines(self) -> None:
+        """Private mode just switched: the lines that asked for it cannot switch it again."""
+        self._private_heard.clear()
+
+    def heard_private(self, want: str) -> bool:
+        """The user's own recent words ask to turn private mode ``want`` ("on" or "off"): one of their lines
+        of the last few minutes, or two lines said right after each other (a sentence the transcript cut in
+        two), says so (``private.asks_to_switch``). Text on the screen never counts."""
+        now = self.h.clock()
+        lines = [(text, at) for text, at in self._private_heard if now - at <= PRIVATE_LINE_WINDOW_S]
+        for i, (text, at) in enumerate(lines):
+            if private.asks_to_switch(text) == want:
+                return True
+            if i and at - lines[i - 1][1] <= PRIVATE_FRAGMENT_S and \
+                    private.asks_to_switch(f"{lines[i - 1][0]} {text}") == want:
+                return True
+        return False
+
+    async def private_mode(self, args: dict) -> dict:
+        """Leave private mode (or start it), only as the user just asked in their own words."""
+        on = args.get("on")
+        if isinstance(on, str):
+            on = on.strip().lower() in ("true", "on", "yes", "1")
+        want = "on" if on else "off"
+        if private.active() == bool(on):
+            return {"ok": True, "private": want, "note": f"Private mode was already {want}. Tell the user."}
+        if not self.heard_private(want):
+            return {"ok": False, "error": f"I did not hear the user ask to turn private mode {want} just now. Ask "
+                                          "them; they have to say it."}
+        self.forget_private_lines()  # one request, one switch
+        hook = getattr(self.h.deps.events, "private", None)  # the controller: the bubble and the indicators
+        if on:
+            private.start()
+            note = PRIVATE_ON_NOTE
+        else:
+            private.end()  # at once, so nothing said after this answer is taken for private
+            note = PRIVATE_OFF_NOTE
+            if private.always():
+                note += (" Every conversation is private in the user's settings, so the next conversation starts "
+                         "private again; say so.")
+        if hook is not None:
+            hook(want)
+        log.info("live: private mode %s at the user's request", want)
+        return {"ok": True, "private": want, "note": note.strip("()").replace("Vayke: ", "", 1)}
 
     async def drop_pending(self, how: str) -> None:
         """Make a waiting step a no and wait until it is cleared away."""

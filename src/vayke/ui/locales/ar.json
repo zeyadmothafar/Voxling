@@ -7,6 +7,7 @@
   " s": " ثانية",
   " times": " مرة",
   " words": " كلمة",
+  "\"On this PC only\" is already off.": "«على هذا الكمبيوتر فقط» متوقف بالفعل.",
   "\"{address}\" in {field} is not an email address.": "العنوان «{address}» في الحقل {field} ليس عنوان بريد إلكتروني.",
   "\"{domain}\" is not a website name.": "الاسم «{domain}» ليس اسم موقع ويب.",
   "\"{label}\" looks like it deletes something.": "يبدو أن «{label}» يحذف شيئًا.",

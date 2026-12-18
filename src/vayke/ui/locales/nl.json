@@ -7,6 +7,7 @@
   " s": " s",
   " times": " keer",
   " words": " woorden",
+  "\"On this PC only\" is already off.": "\"Alleen op deze pc\" staat al uit.",
   "\"{address}\" in {field} is not an email address.": "\"{address}\" in {field} is geen e-mailadres.",
   "\"{domain}\" is not a website name.": "\"{domain}\" is geen websitenaam.",
   "\"{label}\" looks like it deletes something.": "\"{label}\" lijkt iets te verwijderen.",

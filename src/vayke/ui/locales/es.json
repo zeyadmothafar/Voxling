@@ -7,6 +7,7 @@
   " s": " s",
   " times": " veces",
   " words": " palabras",
+  "\"On this PC only\" is already off.": "«Solo en este PC» ya está desactivado.",
   "\"{address}\" in {field} is not an email address.": "“{address}” en {field} no es una dirección de correo electrónico.",
   "\"{domain}\" is not a website name.": "“{domain}” no es el nombre de un sitio web.",
   "\"{label}\" looks like it deletes something.": "“{label}” parece borrar algo.",

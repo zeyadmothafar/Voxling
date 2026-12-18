@@ -51,7 +51,7 @@ from ..stall import run_blocking, within
 from .base import LiveBackend, LiveEvent, LiveUsage, Microphone, Speaker
 from .prompt import system_instruction
 from .workflow_tool import INSTRUCTION as WORKFLOW_INSTRUCTION, workflow_spec
-from .tools import LiveTools, close_camera, tool_specs
+from .tools import PRIVATE_OFF_NOTE, PRIVATE_ON_NOTE, LiveTools, close_camera, tool_specs
 
 log = logging.getLogger("vayke.live")
 
@@ -127,6 +127,7 @@ UNCONFIRMED_TEXT = ("(Vayke: you said it is done, but nothing could confirm it: 
 ACTIVITY_STUCK_S = 30.0  # the user 'speaking' this long with no words heard: a lost end-of-speech signal
 STALL_S = 8.0  # mid-request, the model silent this long (no words, no tool, no turn end): check the job
 JOB_REMINDERS = 4  # reminders for one request at most: a model that keeps stopping is left to the user
+FRAGMENT_S = 3.0  # a line finished this soon after the last one may be the rest of the same sentence
 STOP_STEP_S = 2.0  # each step of stop(): the tools, the running tasks, releasing keys, closing the connection
 LIMIT_GOODBYE_S = 10.0  # at a spending limit, the most the goodbye may take before the conversation ends
 LIMIT_SAY_S = 30.0  # a spending notice waits this long at most for a quiet moment to be said
@@ -320,6 +321,8 @@ class LiveSession:
         self._out_shown = ""  # the whole sentences of the model's current line already captioned
         self._job_request = ""  # the user's latest request: what the model is working on
         self._ledger = JobLedger()  # what the latest request changed, for its receipt (brain.receipt)
+        self._ledger_private = (private.active(), private.generation())  # its request was made in private mode
+        self._last_in: tuple[str, float] | None = None  # the user's last finished line and when (fragments)
         self._receipt_shown = ""  # the receipt last shown, so an unchanged one is not sent again
         self._job_steps: list[str] = []  # the tool calls made for it, one short line each
         self._job_said = ""  # what the model said while working on it
@@ -690,6 +693,12 @@ class LiveSession:
 
         ledger = self._ledger
         if not ledger.entries:
+            return
+        was_private, gen = self._ledger_private
+        if (was_private or gen != private.generation()) and not private.active():
+            # A job of the private part of this conversation, and private mode has ended since: its receipt
+            # and its undo went with it (``private.on_end``), and the history after it must not get them.
+            self._ledger = JobLedger()
             return
         mode = getattr(self.d.settings, "mode", "background")
         try:
@@ -1136,7 +1145,7 @@ class LiveSession:
         self._in_line = ""
         if line:
             self.d.events.caption("you", line, True)
-            switch = private.match_phrase(line)
+            switch = self._phrase_switch(line)
             if switch is not None:
                 self._private_switch(switch)  # never kept, never a job
                 return
@@ -1146,23 +1155,43 @@ class LiveSession:
             self.tools.on_user_line(line)
             self._new_job(line)
 
+    def _phrase_switch(self, line: str) -> str | None:
+        """What a finished line asks of private mode as a whole sentence (``private.match_phrase``).
+
+        The transcript of one sentence sometimes arrives in two pieces ("can you exit" / "private mode"):
+        a piece that comes right after the last one is judged together with it, and a piece that only
+        matches on its own ("what is" / "private mode") switches nothing; the model hears the whole
+        sentence and has the ``private`` tool for it."""
+        now = self.clock()
+        last, self._last_in = self._last_in, (line, now)
+        switch = private.match_phrase(line)
+        if last is not None and now - last[1] <= FRAGMENT_S:
+            joined = private.match_phrase(f"{last[0]} {line}")
+            if joined is not None or switch is not None:
+                self._last_in = None
+            return joined
+        if switch is not None:
+            self._last_in = None
+        return switch
+
     def _private_switch(self, what: str) -> None:
         """"Private mode" said in the conversation: the controller turns it on or off (and ends this
         conversation for "on this PC only", which a conversation cannot be)."""
+        self.tools.forget_private_lines()  # one request, one switch: an older line cannot switch it back
         hook = getattr(self.d.events, "private", None)
         if hook is not None:
             hook(what)
         elif what == "off":
             private.end()
+        elif what == "online":
+            if private.local_only():
+                private.start(local=False)
         else:
             private.start(local=what == "local")
         if what == "on":
-            self.note("(Vayke: the user turned on private mode. From now on nothing of this conversation is saved "
-                      "on their PC and their personal memory is not used, so do not call remember or recall. "
-                      "Confirm it in one short sentence, and say the conversation still goes to the online AI "
-                      "service.)")
+            self.note(PRIVATE_ON_NOTE)
         elif what == "off":
-            self.note("(Vayke: the user turned private mode off. Confirm it in a few words.)")
+            self.note(PRIVATE_OFF_NOTE)
 
     async def _local_memory(self, line: str) -> None:
         # Never pass a model output, screen text, or a tool result to this parser.
@@ -1279,6 +1308,7 @@ class LiveSession:
     def _new_job(self, request: str) -> None:
         self._publish_receipt()  # the last request's, as it ended
         self._ledger = JobLedger()
+        self._ledger_private = (private.active(), private.generation())
         self._progress += 1
         self._interrupted = False
         self._job_request = " ".join(str(request or "").split())
