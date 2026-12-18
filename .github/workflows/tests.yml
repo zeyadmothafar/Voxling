@@ -44,9 +44,9 @@ jobs:
       QT_QPA_PLATFORM: offscreen  # Qt windows are drawn off screen, never shown
       PYTHONIOENCODING: utf-8     # test names and messages in Arabic reach the log intact
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
           architecture: x64
@@ -82,7 +82,7 @@ jobs:
 
       - name: Keep the results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-results-${{ matrix.part }}-${{ inputs.os || 'windows-latest' }}
           path: test-results.xml
