@@ -23,6 +23,7 @@ from .core.config import Settings, save_settings
 from .core.text import N_, fmt, join, marked
 from .core.types import ProviderError, SecretStore
 from .ui.bridge import Bridge
+from .workflow_control import WorkflowControl
 
 log = logging.getLogger("vayke.controller")
 
@@ -122,6 +123,10 @@ class _Events:
 
     def notice(self, level: str, message: str, hint: str = "") -> None:
         self.c.bridge.notice.emit(level, message, hint)
+
+    def workflows_changed(self) -> None:
+        """A conversation saved a workflow: Settings > Workflows shows it."""
+        self.c.bridge.workflowsChanged.emit()
 
     async def confirm(self, request: dict) -> bool:
         return await self.c._confirm(request)
@@ -230,6 +235,7 @@ class Controller(QObject):
         self._own_windows: list[int] = []
         self._activity = 0
         self._last_esc_notice = 0.0
+        self.workflows = WorkflowControl(self)  # saved workflows: "save that as …", "start my morning routine"
         # Where Vayke may look and act: one shared window, and Settings > Apps (vayke.core.access).
         from .core import access as _access
 
@@ -253,6 +259,7 @@ class Controller(QObject):
         b.speakTestRequested.connect(self.on_speak_test)
         b.liveToggleRequested.connect(self.on_live_toggle)
         b.muteToggleRequested.connect(self.on_mute_toggle)
+        b.workflowRunRequested.connect(self.workflows.on_run_requested)
         b.shareRequested.connect(self.on_share_requested)
 
     # ------------------------------------------------------------------ lifecycle
@@ -759,6 +766,8 @@ class Controller(QObject):
         if self.live_running():
             self.live.send_text(text)  # typed while talking: part of the same conversation
             return
+        if await self.workflows.handle_typed(text, gen):
+            return  # saved or started a workflow (brain/workflows.py)
         request = text
         if self._pending_question is not None:
             original, question = self._pending_question
@@ -792,7 +801,8 @@ class Controller(QObject):
         await self._start_task(request, s.mode, lines, gen=gen)
 
     async def _start_task(self, request: str, mode: str, lines: list[str] | None, provider_spec: str | None = None,
-                          gen: int | None = None, undo: bool = False) -> None:
+                          gen: int | None = None, undo: bool = False, job=None) -> None:
+        """Start a request as the task (``job(mode)``: a coroutine to run instead, such as a workflow)."""
         gen = self._stop_gen if gen is None else gen
         if self._task_lock is None:
             self._task_lock = asyncio.Lock()
@@ -814,7 +824,8 @@ class Controller(QObject):
             self._quiet()
             self.bridge.inkClear.emit()
             self._activity += 1
-            self._task = asyncio.create_task(self._run_task(request, mode, lines, provider_spec, undo=undo))
+            self._task = asyncio.create_task(job(mode) if job is not None else
+                                             self._run_task(request, mode, lines, provider_spec, undo=undo))
 
     async def _run_task(self, request: str, mode: str, lines: list[str] | None, provider_spec: str | None,
                         undo: bool = False) -> None:
@@ -848,6 +859,7 @@ class Controller(QObject):
             if watch is not None:
                 watch.close()
             self.bridge.busyChanged.emit(False)
+        self.workflows.note_finished(request, outcome)
         if outcome.state == "waiting":
             self._pending_question = (request, outcome.question)
             self._question_owner = owner

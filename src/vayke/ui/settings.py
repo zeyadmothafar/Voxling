@@ -37,6 +37,7 @@ PAGES: tuple[tuple[str, str], ...] = (
     ("safety", N_("Safety")),  # tr: settings page name in the side rail
     ("connections", N_("Connections")),  # tr: settings page name in the side rail: apps such as Notion that Vayke works in
     ("apps", N_("Apps")),  # tr: settings page name in the side rail: where Vayke may act and look, app by app
+    ("workflows", N_("Workflows")),  # tr: settings page name in the side rail: saved routines Vayke runs again by name
     ("privacy", N_("Privacy")),  # tr: settings page name in the side rail
     ("general", N_("General")),  # tr: settings page name in the side rail
     ("advanced", N_("Advanced")),  # tr: settings page name in the side rail
@@ -337,7 +338,7 @@ class SettingsWindow(W.Window):
         builders = {
             "conversation": self._build_conversation, "models": self._build_models, "voice": self._build_voice,
             "shortcuts": self._build_shortcuts, "safety": self._build_safety, "privacy": self._build_privacy,
-            "connections": self._build_connections, "apps": self._build_apps,
+            "connections": self._build_connections, "apps": self._build_apps, "workflows": self._build_workflows,
             "spending": self._build_spending,
             "general": self._build_general, "advanced": self._build_advanced, "about": self._build_about,
         }
@@ -445,6 +446,8 @@ class SettingsWindow(W.Window):
             self._load_preference_notes()
         elif PAGES[row][0] == "connections":
             self.connections.refresh()
+        elif PAGES[row][0] == "workflows":
+            self.workflows.refresh()
         elif PAGES[row][0] == "apps":
             self.apps.refresh()
 
@@ -1203,6 +1206,14 @@ class SettingsWindow(W.Window):
         from .connections_page import ConnectionsPage
 
         self.connections = ConnectionsPage(self, page)
+
+    def _build_workflows(self) -> None:
+        page = self._new_page("workflows", tr("Workflows"), tr("Save something Vayke did under a name, then say "
+                                                               "\"run\" and the name to do it again. Each step still "
+                                                               "asks before anything risky."))
+        from .workflows_page import WorkflowsPage
+
+        self.workflows = WorkflowsPage(self, page)
 
     # ------------------------------------------------------------------ Apps
     def _build_apps(self) -> None:

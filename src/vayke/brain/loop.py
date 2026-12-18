@@ -66,6 +66,7 @@ from .history import RunLog
 from .receipt import CANNOT_UNDO, NOT_TRIED, has_content
 from .undo import ALREADY_UNDONE, CANNOT_UNDO_ANY, NOTHING_TO_UNDO, UNDONE
 from .prompt import Step, Turn, parse_verdict, system_prompt, user_message, verify_messages
+from .workflows import STEP_VIEW
 
 log = logging.getLogger("vayke.brain")
 
@@ -334,8 +335,10 @@ class Brain:
         if undo:
             lines = undoing.lines() if undoing is not None and not undoing.undone else []
         receipt: dict | None = None
+        # A step of a workflow (brain.workflows): the workflow shows the progress and keeps the history.
+        step_view = STEP_VIEW.get()
         runlog = RunLog(request, mode, "undo" if undo else "instant" if lines is not None else spec,
-                        enabled=s.history_enabled)
+                        enabled=s.history_enabled and step_view is None)
         executor = Executor(
             settings=s,
             capture=self.d.capture,
@@ -364,7 +367,7 @@ class Brain:
             }
             if receipt is not None:
                 view["receipt"] = receipt
-            self.d.events.task(view)
+            (step_view or self.d.events.task)(view)
 
         publish()
         outcome = Outcome("failed", N_("Something went wrong."))
@@ -425,7 +428,9 @@ class Brain:
             except asyncio.CancelledError:
                 pass  # stopped meanwhile: the scrub still finishes in its thread, and the end below must run
         ev = self.d.events
-        if outcome.unconfirmed:
+        if step_view is not None:
+            pass  # the workflow says how its step went
+        elif outcome.unconfirmed:
             ev.state("paused", UNCONFIRMED_LABEL)  # never the green check without proof
         elif outcome.state == "done":
             ev.state("done", CHECKED_LABEL if outcome.checked else outcome.summary[:80])
