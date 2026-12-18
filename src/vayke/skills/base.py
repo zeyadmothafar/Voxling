@@ -382,7 +382,7 @@ def groups() -> dict[str, list[Skill]]:
 # every background skill would silently vanish. tests/test_packaging.py keeps it equal to the folder.
 SKILL_MODULES: tuple[str, ...] = (
     "apps", "calendar_event", "clipboard", "command", "draw", "files", "images",
-    "media", "office", "system", "video", "web",
+    "media", "office", "office_model", "system", "video", "web",
 )
 NOT_SKILL_MODULES: tuple[str, ...] = ("base", "runner")  # the machinery, not skills
 
