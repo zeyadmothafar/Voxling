@@ -52,6 +52,7 @@ from vayke.core.safety import (
     _text_verdict,
 )
 from vayke.core.text import N_, fmt, join, marked
+from vayke.win.jobs import keep_until_quit, popen_in_job
 
 from .base import SAFE, FunctionSkill, Risk, SkillContext, SkillResult, UnsafePath, register
 
@@ -698,7 +699,12 @@ def run_command(command: str, shell: str, cwd: str, timeout_s: float,
                 stop: threading.Event | None = None) -> dict[str, Any]:
     """Run one command hidden. Blocking. Returns exit code, decoded output and flags.
 
-    ``stop`` set (Esc twice, the call given up) ends the command and everything it started."""
+    ``stop`` set (Esc twice, the call given up) ends the command and everything it started.
+
+    The command runs in a Windows Job Object (``vayke.win.jobs``): a timeout or a stop ends every
+    program in it, including ones started detached or whose parent already exited. Programs that
+    outlive a command that finished on its own keep running until Vayke quits, when Windows
+    closes the job and ends them. Without a job (logged), ``taskkill /T`` is the fallback."""
     target, stdin_bytes = build_invocation(command, shell)
     startupinfo = None
     if sys.platform == "win32":
@@ -706,7 +712,7 @@ def run_command(command: str, shell: str, cwd: str, timeout_s: float,
         startupinfo.dwFlags |= _STARTF_USESHOWWINDOW
         startupinfo.wShowWindow = _SW_HIDE
     t0 = time.monotonic()
-    proc = subprocess.Popen(
+    proc, job = popen_in_job(
         target,
         stdin=subprocess.PIPE if stdin_bytes is not None else subprocess.DEVNULL,
         stdout=subprocess.PIPE,
@@ -743,7 +749,9 @@ def run_command(command: str, shell: str, cwd: str, timeout_s: float,
             stopped = stop is not None and stop.is_set()
             timed_out = not stopped and time.monotonic() >= deadline
             if stopped or timed_out:
-                _kill_tree(proc)  # the whole tree: a program the command started must not live on
+                # Everything the command started must end, not only its own tree.
+                if job is None or not job.terminate():
+                    _kill_tree(proc)
                 try:
                     proc.wait(timeout=5)
                 except subprocess.TimeoutExpired:
@@ -752,6 +760,11 @@ def run_command(command: str, shell: str, cwd: str, timeout_s: float,
     # A program the command started may keep the pipes open: wait a moment, not for ever.
     for reader in (out, err):
         reader.join(timeout=1.5)
+    if job is not None:
+        if stopped or timed_out:
+            job.close()
+        else:
+            keep_until_quit(job)  # "Start-Process notepad" keeps Notepad open, until Vayke quits
     seconds = time.monotonic() - t0
     return {
         "exit_code": proc.returncode,
@@ -819,9 +832,13 @@ async def _run(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         return SkillResult(False, f"{name} could not be started.",
                            error=fmt("Windows could not start {shell}.", shell=name))
     # Counts and timings only: never the command or what it printed.
-    log.info("command ran: shell=%s exit=%s timed_out=%s %.2f s, %d/%d chars out/err", shell, res["exit_code"],
-             res["timed_out"], res["seconds"], len(res["stdout"]), len(res["stderr"]))
+    log.info("command ran: shell=%s exit=%s timed_out=%s stopped=%s %.2f s, %d/%d chars out/err", shell,
+             res["exit_code"], res["timed_out"], res.get("stopped"), res["seconds"], len(res["stdout"]),
+             len(res["stderr"]))
     data = {"shell": shell, "cwd": str(cwd), **res}
+    if res.get("stopped"):
+        return SkillResult(False, f"The {name} command was stopped before it finished.", data,
+                           error=N_("The command was stopped before it finished."))
     if res["timed_out"]:
         return SkillResult(False, f"The {name} command was stopped after {timeout:g} s because it took too long.", data,
                            error=fmt("The command took longer than {seconds} seconds, so Vayke stopped it.",

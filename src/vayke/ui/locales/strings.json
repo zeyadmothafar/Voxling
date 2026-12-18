@@ -226,7 +226,7 @@
   },
   {
     "text": "Windows did not lock the PC.",
-    "where": "src/vayke/brain/executor.py:328, src/vayke/skills/system.py:724",
+    "where": "src/vayke/brain/executor.py:328, src/vayke/skills/system.py:730",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Vayke did."
   },
   {
@@ -2783,101 +2783,105 @@
   },
   {
     "text": "it looks like a command that changes system-wide settings in the registry",
-    "where": "src/vayke/skills/command.py:76",
-    "note": "the end of \"Vayke will not run this because {reason}.\""
-  },
-  {
-    "text": "it looks like a command that makes a program start on its own or creates a service",
-    "where": "src/vayke/skills/command.py:77",
-    "note": "the end of \"Vayke will not run this because {reason}.\""
-  },
-  {
-    "text": "it looks like a command that reads saved passwords or other credentials",
     "where": "src/vayke/skills/command.py:78",
     "note": "the end of \"Vayke will not run this because {reason}.\""
   },
   {
-    "text": "it looks like a command that clears or turns off the Windows event logs",
+    "text": "it looks like a command that makes a program start on its own or creates a service",
     "where": "src/vayke/skills/command.py:79",
     "note": "the end of \"Vayke will not run this because {reason}.\""
   },
   {
-    "text": "it runs hidden, encoded code",
+    "text": "it looks like a command that reads saved passwords or other credentials",
     "where": "src/vayke/skills/command.py:80",
     "note": "the end of \"Vayke will not run this because {reason}.\""
   },
   {
+    "text": "it looks like a command that clears or turns off the Windows event logs",
+    "where": "src/vayke/skills/command.py:81",
+    "note": "the end of \"Vayke will not run this because {reason}.\""
+  },
+  {
+    "text": "it runs hidden, encoded code",
+    "where": "src/vayke/skills/command.py:82",
+    "note": "the end of \"Vayke will not run this because {reason}.\""
+  },
+  {
     "text": "There is no command to run.",
-    "where": "src/vayke/skills/command.py:496, src/vayke/skills/command.py:783"
+    "where": "src/vayke/skills/command.py:498, src/vayke/skills/command.py:797"
   },
   {
     "text": "This command is longer than {limit} characters, so Vayke will not run it.",
-    "where": "src/vayke/skills/command.py:498, src/vayke/skills/command.py:786",
+    "where": "src/vayke/skills/command.py:500, src/vayke/skills/command.py:800",
     "note": "Placeholders {limit} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Vayke will run this Command Prompt command: {command}",
-    "where": "src/vayke/skills/command.py:523",
-    "note": "{command} is the exact command Placeholders {command} are filled in by Vayke: keep them, you may move them."
-  },
-  {
-    "text": "Vayke will run this PowerShell command: {command}",
     "where": "src/vayke/skills/command.py:525",
     "note": "{command} is the exact command Placeholders {command} are filled in by Vayke: keep them, you may move them."
   },
   {
-    "text": "This command is long ({count} characters), so only its start is shown.",
+    "text": "Vayke will run this PowerShell command: {command}",
     "where": "src/vayke/skills/command.py:527",
+    "note": "{command} is the exact command Placeholders {command} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "This command is long ({count} characters), so only its start is shown.",
+    "where": "src/vayke/skills/command.py:529",
     "note": "A sentence shown on its own beside another one (a message and its hint). Placeholders {count} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Vayke will not run commands in a folder of passwords, keys or its own data.",
-    "where": "src/vayke/skills/command.py:549"
+    "where": "src/vayke/skills/command.py:551"
   },
   {
     "text": "Vayke will not run a Command Prompt command in a folder whose name has any of & | < > ^ % ! ( ). Use PowerShell there.",
-    "where": "src/vayke/skills/command.py:553"
+    "where": "src/vayke/skills/command.py:555"
   },
   {
     "text": "It runs in the folder {folder}.",
-    "where": "src/vayke/skills/command.py:574",
+    "where": "src/vayke/skills/command.py:576",
     "note": "A sentence shown on its own beside another one (a message and its hint). Placeholders {folder} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Run this Command Prompt command, hidden: {command}",
-    "where": "src/vayke/skills/command.py:580",
+    "where": "src/vayke/skills/command.py:582",
     "note": "Placeholders {command} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Run this PowerShell command, hidden: {command}",
-    "where": "src/vayke/skills/command.py:581",
+    "where": "src/vayke/skills/command.py:583",
     "note": "Placeholders {command} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Command Prompt runs one line at a time. Use PowerShell for several lines.",
-    "where": "src/vayke/skills/command.py:793"
+    "where": "src/vayke/skills/command.py:807"
   },
   {
     "text": "The folder to run the command in does not exist.",
-    "where": "src/vayke/skills/command.py:808, src/vayke/skills/command.py:545"
+    "where": "src/vayke/skills/command.py:822, src/vayke/skills/command.py:547"
   },
   {
     "text": "Commands can only run on Windows.",
-    "where": "src/vayke/skills/command.py:810"
+    "where": "src/vayke/skills/command.py:824"
   },
   {
     "text": "Windows could not start {shell}.",
-    "where": "src/vayke/skills/command.py:820",
+    "where": "src/vayke/skills/command.py:834",
     "note": "Placeholders {shell} are filled in by Vayke: keep them, you may move them."
   },
   {
+    "text": "The command was stopped before it finished.",
+    "where": "src/vayke/skills/command.py:841"
+  },
+  {
     "text": "The command took longer than {seconds} seconds, so Vayke stopped it.",
-    "where": "src/vayke/skills/command.py:827",
+    "where": "src/vayke/skills/command.py:844",
     "note": "Placeholders {seconds} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "The command ended with exit code {code}.",
-    "where": "src/vayke/skills/command.py:834",
+    "where": "src/vayke/skills/command.py:851",
     "note": "Placeholders {code} are filled in by Vayke: keep them, you may move them."
   },
   {
@@ -4411,153 +4415,153 @@
   },
   {
     "text": "Windows did not answer in time.",
-    "where": "src/vayke/skills/system.py:138"
+    "where": "src/vayke/skills/system.py:144"
   },
   {
     "text": "No speakers or headphones are connected.",
-    "where": "src/vayke/skills/system.py:237"
+    "where": "src/vayke/skills/system.py:243"
   },
   {
     "text": "monitor {n}",
-    "where": "src/vayke/skills/system.py:290, src/vayke/skills/system.py:294",
+    "where": "src/vayke/skills/system.py:296, src/vayke/skills/system.py:300",
     "note": "Placeholders {n} are filled in by Vayke: keep them, you may move them. {n} is a number."
   },
   {
     "text": "built-in display",
-    "where": "src/vayke/skills/system.py:607, src/vayke/skills/system.py:611"
+    "where": "src/vayke/skills/system.py:613, src/vayke/skills/system.py:617"
   },
   {
     "text": "Windows did not let Vayke read the radios.",
-    "where": "src/vayke/skills/system.py:692"
+    "where": "src/vayke/skills/system.py:698"
   },
   {
     "text": "That is not a power plan.",
-    "where": "src/vayke/skills/system.py:711"
+    "where": "src/vayke/skills/system.py:717"
   },
   {
     "text": "Windows did not switch the power plan.",
-    "where": "src/vayke/skills/system.py:714"
-  },
-  {
-    "text": "Windows did not go to sleep. Sleep may be turned off on this PC.",
     "where": "src/vayke/skills/system.py:720"
   },
   {
+    "text": "Windows did not go to sleep. Sleep may be turned off on this PC.",
+    "where": "src/vayke/skills/system.py:726"
+  },
+  {
     "text": "Windows refused the request.",
-    "where": "src/vayke/skills/system.py:731"
+    "where": "src/vayke/skills/system.py:737"
   },
   {
     "text": "Windows did not report the battery.",
-    "where": "src/vayke/skills/system.py:772"
+    "where": "src/vayke/skills/system.py:778"
   },
   {
     "text": "Windows took too long to answer.",
-    "where": "src/vayke/skills/system.py:932"
+    "where": "src/vayke/skills/system.py:938"
   },
   {
     "text": "Windows did not do that. Try again, or do it in Settings.",
-    "where": "src/vayke/skills/system.py:935"
+    "where": "src/vayke/skills/system.py:941"
   },
   {
     "text": "This display does not let Windows change its brightness. Use the buttons on the monitor, or turn on DDC/CI in the monitor's own menu.",
-    "where": "src/vayke/skills/system.py:989"
+    "where": "src/vayke/skills/system.py:995"
   },
   {
     "text": "Say a brightness level or how much to change it.",
-    "where": "src/vayke/skills/system.py:1018"
+    "where": "src/vayke/skills/system.py:1024"
   },
   {
     "text": "{why} I opened the {radio} settings page so you can switch it there.",
-    "where": "src/vayke/skills/system.py:1071",
+    "where": "src/vayke/skills/system.py:1077",
     "note": "Placeholders {radio}, {why} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Windows did not let Vayke switch {radio}.",
-    "where": "src/vayke/skills/system.py:1085",
+    "where": "src/vayke/skills/system.py:1091",
     "note": "Placeholders {radio} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Vayke found no {radio} radio that Windows lets apps switch.",
-    "where": "src/vayke/skills/system.py:1088",
+    "where": "src/vayke/skills/system.py:1094",
     "note": "Placeholders {radio} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Windows does not let apps switch {radio} (Settings, Privacy, Radios).",
-    "where": "src/vayke/skills/system.py:1092",
+    "where": "src/vayke/skills/system.py:1098",
     "note": "Placeholders {radio} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "The {radio} adapter is disabled in Device Manager, so it cannot be switched on here.",
-    "where": "src/vayke/skills/system.py:1097",
-    "note": "Placeholders {radio} are filled in by Vayke: keep them, you may move them."
-  },
-  {
-    "text": "Windows did not switch {radio} on.",
     "where": "src/vayke/skills/system.py:1103",
     "note": "Placeholders {radio} are filled in by Vayke: keep them, you may move them."
   },
   {
+    "text": "Windows did not switch {radio} on.",
+    "where": "src/vayke/skills/system.py:1109",
+    "note": "Placeholders {radio} are filled in by Vayke: keep them, you may move them."
+  },
+  {
     "text": "Windows did not switch {radio} off.",
-    "where": "src/vayke/skills/system.py:1104",
+    "where": "src/vayke/skills/system.py:1110",
     "note": "Placeholders {radio} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Turning Wi-Fi off can cut this PC's internet, including Vayke's own connection.",
-    "where": "src/vayke/skills/system.py:1111"
+    "where": "src/vayke/skills/system.py:1117"
   },
   {
     "text": "Turning Bluetooth off disconnects Bluetooth headphones, keyboards and mice.",
-    "where": "src/vayke/skills/system.py:1112"
+    "where": "src/vayke/skills/system.py:1118"
   },
   {
     "text": "Windows needs location access turned on before apps can read the Wi-Fi status.",
-    "where": "src/vayke/skills/system.py:1129"
+    "where": "src/vayke/skills/system.py:1135"
   },
   {
     "text": "Windows needs location access turned on before apps can list Wi-Fi networks.",
-    "where": "src/vayke/skills/system.py:1157"
+    "where": "src/vayke/skills/system.py:1163"
   },
   {
     "text": "This PC has no Wi-Fi adapter, or the Wi-Fi service is off.",
-    "where": "src/vayke/skills/system.py:1159"
+    "where": "src/vayke/skills/system.py:1165"
   },
   {
     "text": "Windows did not list any power plans.",
-    "where": "src/vayke/skills/system.py:1172"
+    "where": "src/vayke/skills/system.py:1178"
   },
   {
     "text": "There is no power plan called \"{plan}\". The plans are: {names}.",
-    "where": "src/vayke/skills/system.py:1184",
+    "where": "src/vayke/skills/system.py:1190",
     "note": "Placeholders {names}, {plan} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "The PC will go to sleep, and Vayke stops listening until it wakes.",
-    "where": "src/vayke/skills/system.py:1211"
+    "where": "src/vayke/skills/system.py:1217"
   },
   {
     "text": "Shutting down closes every app. Work that is not saved may be lost.",
-    "where": "src/vayke/skills/system.py:1212"
+    "where": "src/vayke/skills/system.py:1218"
   },
   {
     "text": "Restarting closes every app. Work that is not saved may be lost.",
-    "where": "src/vayke/skills/system.py:1213"
+    "where": "src/vayke/skills/system.py:1219"
   },
   {
     "text": "Signing out closes every app. Work that is not saved may be lost.",
-    "where": "src/vayke/skills/system.py:1214"
+    "where": "src/vayke/skills/system.py:1220"
   },
   {
     "text": "Vayke does not know a Settings page called \"{page}\". Try a simpler name, such as display, sound, Bluetooth, Wi-Fi or Windows Update.",
-    "where": "src/vayke/skills/system.py:1243",
+    "where": "src/vayke/skills/system.py:1249",
     "note": "Placeholders {page} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Windows did not report any drives.",
-    "where": "src/vayke/skills/system.py:1285"
+    "where": "src/vayke/skills/system.py:1291"
   },
   {
     "text": "Windows did not report any displays.",
-    "where": "src/vayke/skills/system.py:1329"
+    "where": "src/vayke/skills/system.py:1335"
   },
   {
     "text": "Say the time to jump to, such as 10:00.",

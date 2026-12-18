@@ -1173,6 +1173,7 @@
   "The clipboard may hold a password or other private text.": "قد تحتوي الحافظة على كلمة مرور أو نص خاص آخر.",
   "The command ended with exit code {code}.": "انتهى الأمر برمز الخروج {code}.",
   "The command took longer than {seconds} seconds, so Vayke stopped it.": "استغرق الأمر أكثر من {seconds} ثانية، لذا أوقفه Vayke.",
+  "The command was stopped before it finished.": "أُوقف الأمر قبل أن ينتهي.",
   "The connection to Google dropped.": "انقطع الاتصال بـ Google.",
   "The connection to Google was lost.": "فُقد الاتصال بـ Google.",
   "The connection to OpenAI dropped.": "انقطع الاتصال بـ OpenAI.",
