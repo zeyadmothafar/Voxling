@@ -364,39 +364,44 @@ class AnthropicProvider:
         use_fallback = self.fallback
         send_effort = True
         transient_left, adapt_left = 1, 2
-        while True:
-            yielded = False
-            inner = self._stream_once(self._params(prepared, max_tokens, effort, send_effort=send_effort), use_fallback)
-            try:
-                async for delta in inner:
-                    if delta:
-                        yielded = True
-                        yield delta
-                return
-            except ProviderError as err:
-                if yielded:
+        try:
+            while True:
+                yielded = False
+                inner = self._stream_once(self._params(prepared, max_tokens, effort, send_effort=send_effort), use_fallback)
+                try:
+                    async for delta in inner:
+                        if delta:
+                            yielded = True
+                            yield delta
+                    return
+                except ProviderError as err:
+                    if yielded:
+                        raise
+                    if err.status == 400 and adapt_left > 0:
+                        # A gateway, platform or organisation without the fallback beta rejects
+                        # the field: drop it and carry on. Then, for a model name we do not
+                        # recognise, try once more without the effort setting.
+                        if use_fallback:
+                            adapt_left -= 1
+                            use_fallback = False
+                            log.info("anthropic: retrying %s without server-side fallback", self.model)
+                            continue
+                        if send_effort and not self._known:
+                            adapt_left -= 1
+                            send_effort = False
+                            continue
+                    if transient_left > 0 and getattr(err, "kind", "") == "stream" and is_transient(err):
+                        # An error event before any text. The SDK does not retry inside a stream.
+                        transient_left -= 1
+                        await asyncio.sleep(retry_delay(err))
+                        continue
                     raise
-                if err.status == 400 and adapt_left > 0:
-                    # A gateway, platform or organisation without the fallback beta rejects
-                    # the field: drop it and carry on. Then, for a model name we do not
-                    # recognise, try once more without the effort setting.
-                    if use_fallback:
-                        adapt_left -= 1
-                        use_fallback = False
-                        log.info("anthropic: retrying %s without server-side fallback", self.model)
-                        continue
-                    if send_effort and not self._known:
-                        adapt_left -= 1
-                        send_effort = False
-                        continue
-                if transient_left > 0 and getattr(err, "kind", "") == "stream" and is_transient(err):
-                    # An error event before any text. The SDK does not retry inside a stream.
-                    transient_left -= 1
-                    await asyncio.sleep(retry_delay(err))
-                    continue
-                raise
-            finally:
-                await inner.aclose()
+                finally:
+                    await inner.aclose()
+        finally:
+            from ..prices import book_call
+
+            book_call(self)  # what the call cost goes into the spending ledger, once per request
 
     async def _stream_once(self, params: dict[str, Any], use_fallback: bool) -> AsyncIterator[str]:
         client = self._get_client()

@@ -38,6 +38,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
+from ..core import spending
 from ..core.commands import parse_line
 from ..core.text import N_
 from ..core.types import ActionResult, Element, ElementTable, Frame, Usage, WindowInfo
@@ -601,6 +602,7 @@ class ScreenWorker:
         started = self.clock()
         out = WorkerOutcome(state="failed", summary="", model=getattr(self.client, "model", ""))
         shot: Shot | None = None
+        kind = spending.set_kind_token("screen")  # its steps and checks are booked as screen work
         try:
             out = await self._run(job, started)
         except asyncio.CancelledError:
@@ -613,6 +615,7 @@ class ScreenWorker:
             out.state, out.summary = "failed", ("The screen job failed because of a problem inside Vayke "
                                                    f"({type(exc).__name__}).")
         finally:
+            spending.reset_kind(kind)
             await self.hand.let_go(shot)
             out.seconds = self.clock() - started
             out.usage = self.usage

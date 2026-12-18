@@ -17,6 +17,11 @@ The cost guard: a conversation costs money while it is open, so it ends by
 itself after ``settings.live_silence_end_s`` of quiet (nobody spoke, no tool
 ran, no job ran) and after ``settings.live_max_minutes`` in any case.
 
+Spending limits (``vayke.core.spending``): every turn's cost goes into the local ledger, and so do
+the checks, screen work and pictures made during the conversation. At 80% of a limit (this
+conversation, today, this month) Vayke says so once; at the limit it says goodbye in one sentence
+and ends the conversation (``LIMIT_GOODBYE_S`` at most).
+
 Ending never hangs: every step of ``stop`` has a time limit, and whatever is
 still stuck after it is left behind.
 """
@@ -33,6 +38,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
+from ...core import spending
 from ...core.config import Settings
 from ...core.text import N_, fmt, fmt_n
 from ...core.types import Frame, Provider, ProviderError, frame_diff
@@ -115,6 +121,10 @@ ACTIVITY_STUCK_S = 30.0  # the user 'speaking' this long with no words heard: a 
 STALL_S = 8.0  # mid-request, the model silent this long (no words, no tool, no turn end): check the job
 JOB_REMINDERS = 4  # reminders for one request at most: a model that keeps stopping is left to the user
 STOP_STEP_S = 2.0  # each step of stop(): the tools, the running tasks, releasing keys, closing the connection
+LIMIT_GOODBYE_S = 10.0  # at a spending limit, the most the goodbye may take before the conversation ends
+LIMIT_SAY_S = 30.0  # a spending notice waits this long at most for a quiet moment to be said
+_LIMIT_RESULT = {"ok": False, "error": "The user's spending limit is reached, so nothing more runs. "
+                                       "Say goodbye in one short sentence; the conversation is ending."}
 
 
 @dataclass
@@ -309,6 +319,15 @@ class LiveSession:
         self._watch_task: asyncio.Future | None = None
         self._last_watch = -1e9
         self._screen_dirty = False  # a changed frame went out since the last screen check
+        # spending: the watch on the limits, a notice waiting to be said, and the goodbye at a limit
+        self._free = str(getattr(deps.backend, "name", "") or "").startswith("demo-")  # the practice demo costs nothing
+        self._spend: spending.Watch | None = None
+        self._spend_say: tuple[str, float] | None = None  # (what to tell the model, give up after)
+        self._limit: spending.Status | None = None  # the limit that ends this conversation
+        self._limit_end_at: float | None = None
+        self._limit_said = False
+        self._limit_heard = False  # some of the goodbye arrived
+        self._limit_done = False  # the conversation is being ended for the limit
 
     # ------------------------------------------------------------------ public
 
@@ -407,6 +426,11 @@ class LiveSession:
         self._started_at = now
         self._last_activity = now
         self._last_frame_try = -1e9
+        if not self._free:
+            # Calls made from the conversation's own tasks (checks, the resolver) are booked as checks;
+            # the screen worker, typed jobs and pictures mark their own.
+            spending.set_kind("check")
+            self._spend = spending.Watch(d.settings, conversation=True, own=self._usage.cost_usd)
         self._last_frame = None
         self._last_watch = -1e9
         self._running = True
@@ -535,6 +559,8 @@ class LiveSession:
                 await self._stop_step(asyncio.to_thread(self._history.save), "saving conversation history")
             self._report_usage(self.clock(), None)
         finally:
+            if self._spend is not None:
+                self._spend.close()
             self._release_pointer()
             self._set_state("off")
             self._stopping = False
@@ -904,12 +930,15 @@ class LiveSession:
                     task.cancel()
         elif k == "turn_complete":
             self._model_turn_open = False
+            if self._limit_end_at is not None and self._limit_heard:
+                self._limit_said = True  # the goodbye was said: end once it has been heard
             self._finish_out()
             self._awaiting = self._reply_since is not None
             self._turn_ended()
         elif k == "usage":
             if ev.usage is not None:
                 self._usage.add(ev.usage)
+                self._book(ev.usage)
         elif k == "reconnecting":
             self._model_turn_open = False
             self._activity = False
@@ -922,6 +951,8 @@ class LiveSession:
             d.events.notice("error", ev.text or N_("The conversation hit a problem."), ev.hint)
             if not ev.retryable:
                 self._error = ev.text or N_("The conversation hit a problem.")
+        if self._limit_end_at is not None and ((k == "audio" and ev.audio) or (k == "transcript_out" and ev.text.strip())):
+            self._limit_heard = True
         if k == "tool_call" or (k == "audio" and ev.audio) or (k == "transcript_out" and ev.text.strip()):
             self._reply_since = None
             self._unheard_since = None
@@ -1047,7 +1078,10 @@ class LiveSession:
         steps = self._job_steps
         self.tool_started()
         try:
-            result = await self.tools.call(ev.name, ev.args if isinstance(ev.args, dict) else {})
+            if self._limit_end_at is not None:
+                result = dict(_LIMIT_RESULT)  # ending at a spending limit: nothing more runs or costs
+            else:
+                result = await self.tools.call(ev.name, ev.args if isinstance(ev.args, dict) else {})
         except asyncio.CancelledError:
             if ev.call_id in self._service_cancelled or not self._running:
                 return  # the service withdrew the call, or the conversation is over: no answer
@@ -1461,7 +1495,12 @@ class LiveSession:
         silence_left = max(0, int(math.ceil(left))) if not waiting and left <= SILENCE_WARN_S else None
         if now - self._last_usage_report >= 1.0:
             self._report_usage(now, silence_left)
-        if left <= 0:
+            self._watch_spending(now)
+        self._say_spending(now)
+        if self._limit_end_at is not None:  # ending at a spending limit: nothing else ends it twice
+            if not self._limit_done and (now >= self._limit_end_at or (self._limit_said and not self._speaker_has_audio())):
+                self._end_for_limit()
+        elif left <= 0:
             d.events.notice(
                 "info",
                 fmt("The conversation ended after {span} of quiet.", span=_span(s.live_silence_end_s)),  # tr: {span} is a length of time, such as "a minute"
@@ -1482,13 +1521,70 @@ class LiveSession:
 
     def _report_usage(self, now: float, silence_left: int | None) -> None:
         self._last_usage_report = now
-        self.d.events.live_usage(
-            {
-                "seconds": int(max(0.0, now - self._started_at)),
-                "cost_usd": round(self._usage.cost_usd(), 4),
-                "silence_left_s": silence_left,
-            }
-        )
+        info: dict[str, Any] = {"seconds": int(max(0.0, now - self._started_at)), "silence_left_s": silence_left}
+        if self._free:
+            info["cost_usd"] = 0.0
+            info["free"] = True
+        else:
+            side = self._spend.side_spent() if self._spend is not None else 0.0
+            info["cost_usd"] = round(self._usage.cost_usd() + side, 4)  # the turns, and checks, screen work, pictures
+            info["estimate"] = True
+        self.d.events.live_usage(info)
+
+    # ------------------------------------------------------------------ spending
+
+    def _book(self, usage: LiveUsage) -> None:
+        """One turn's tokens go into the spending ledger (not the practice demo's)."""
+        if self._free:
+            return
+        tokens_in = usage.in_text + usage.in_audio + usage.in_image + usage.cached_text + usage.cached_audio + usage.cached_image
+        spending.record("conversation", str(getattr(self.d.backend, "name", "") or "live"), usage.cost_usd(),
+                        tokens_in=tokens_in, tokens_out=usage.out_text + usage.out_audio)
+
+    def _watch_spending(self, now: float) -> None:
+        """Act once on a limit at 80% (say so) and at 100% (say goodbye, then end)."""
+        watch = self._spend
+        if watch is None or self._limit_end_at is not None:
+            return
+        watch.check()
+        while (status := watch.take()) is not None:
+            if status.level == "over":
+                self._begin_limit_end(status, now)
+                return
+            message, hint = spending.words(status, ending=False)
+            self.d.events.notice("info", message, hint)
+            self._spend_say = (f"[Vayke] Spending notice for the user: {message} Tell them this in one short, calm "
+                               "sentence, then carry on with what you were doing.", now + LIMIT_SAY_S)
+
+    def _say_spending(self, now: float) -> None:
+        """Have the model say a spending notice aloud at the next quiet moment (or drop it)."""
+        if self._spend_say is None or self._limit_end_at is not None:
+            return
+        text, until = self._spend_say
+        if now > until:
+            self._spend_say = None
+        elif self.context_ok():
+            self._spend_say = None
+            self.note(text)
+
+    def _begin_limit_end(self, status: spending.Status, now: float) -> None:
+        log.info("live: the %s spending limit is reached; ending the conversation", status.period)
+        self._limit = status
+        self._spend_say = None
+        self._stop_actions_now()  # running tools and jobs stop: nothing more costs money
+        self._limit_end_at = now + LIMIT_GOODBYE_S
+        self._limit_said = self._limit_heard = False
+        message, _hint = spending.words(status, ending=True)
+        self.note(f"[Vayke] {message} Say goodbye to the user in one short, friendly sentence: tell them you are "
+                  "ending the conversation because it reached their spending limit, and that they can change "
+                  "the limit in Settings. Do not call any tool.")
+
+    def _end_for_limit(self) -> None:
+        status = self._limit or spending.Status("over", "conversation")
+        self._limit_done = True
+        message, hint = spending.words(status, ending=True)
+        self.d.events.notice("info", message, hint)
+        self._running_stop("spending_limit")
 
     async def _watch_screen(self, changed: bool) -> None:
         try:

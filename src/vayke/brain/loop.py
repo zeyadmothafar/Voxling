@@ -43,6 +43,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from ..core import spending
 from ..core.config import Settings
 from ..core.types import (
     ChatMessage,
@@ -270,10 +271,12 @@ class Brain:
         me = _Run(self, stop, ctx, setting=s.mode)
         self._runs.append(me)
         token = _RUN.set(me)
+        kind = spending.set_kind_token("task")  # its model calls are booked as a task, even inside a conversation
         try:
             return await self._run(me, request, mode, lines=lines, earlier=earlier, provider_spec=provider_spec,
                                    speed=speed, drafts=drafts)
         finally:
+            spending.reset_kind(kind)
             _RUN.reset(token)
             if me in self._runs:
                 self._runs.remove(me)
