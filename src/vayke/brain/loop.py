@@ -406,6 +406,7 @@ class Brain:
 
     async def _run_instant(self, lines, ctx, steps, executor, publish, runlog) -> Outcome:
         from ..core.commands import parse_line
+        from ..core.instant import describe_instant
 
         ctx.user_directed = True
         self.d.events.state("working", "")
@@ -414,17 +415,32 @@ class Brain:
             ctx.frame = await asyncio.to_thread(self._grab, ctx.window, self.d.settings.max_edge)
         except Exception:
             ctx.frame = None
+        # The same line several times in a row ("volume up" is five key presses) is one step.
+        runs: list[tuple[str, int]] = []
         for line in lines:
+            if runs and runs[-1][0] == line:
+                runs[-1] = (line, runs[-1][1] + 1)
+            else:
+                runs.append((line, 1))
+        for line, times in runs:
             if self._stop.is_set():
                 return Outcome("stopped", N_("Stopped."))
             try:
                 cmd = parse_line(line)
             except CommandError as exc:
                 return Outcome("failed", str(exc))
-            step = Step(text=self._describe(cmd, None), raw=line, state="running")
+            # In the user's language: what they asked for, not the key that does it.
+            step = Step(text=describe_instant(line) or self._describe(cmd, None), raw=line, state="running")
             steps.append(step)
             publish()
-            res = await executor.run(cmd, ctx)
+            stopped = False
+            for done in range(times):
+                if done and self._stop.is_set():
+                    stopped = True
+                    break
+                res = await executor.run(cmd, ctx)
+                if not res.ok:
+                    break
             if cmd.verb == "type" and ctx.secure_target:
                 # It landed in a password field: never keep what was typed (a short one is not scrubbed).
                 self._secret_typed()
@@ -436,6 +452,8 @@ class Brain:
             publish()
             if not res.ok:
                 return Outcome("failed", res.detail or N_("That did not work."))
+            if stopped:
+                return Outcome("stopped", N_("Stopped."))
         return Outcome("done", steps[-1].text if steps else N_("Done."))
 
     # ------------------------------------------------------------------ choosing the model
