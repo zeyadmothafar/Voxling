@@ -195,6 +195,25 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         },
         blocking=False,
     ),
+    ToolSpec(
+        "screen_job",
+        "Hand a precise or multi-step job inside one app window to Vayke's screen worker: it sees the window in "
+        "full detail, uses exact accessibility controls or the mouse like a hand, and checks the result itself. "
+        "Use it, not act, to drag or move anything (list items, shapes, sliders, dividers, a chart's parts when "
+        "no skill covers them, a video's position on its timeline), to use menus or controls the [Vayke] note "
+        "does not list, and for any several-step job in an app no skill covers. op start with text: the whole "
+        "job in plain words. It runs while you keep talking; short [Vayke] notes tell you how it goes, and a "
+        "final note says whether it worked. op status or stop.",
+        {
+            "type": "object",
+            "properties": {
+                "op": {"type": "string", "enum": ["start", "status", "stop"]},
+                "text": {"type": "string"},
+            },
+            "required": ["op"],
+        },
+        blocking=False,
+    ),
 )
 
 SKILL_TOOL = "skill"
@@ -510,6 +529,26 @@ class _ConfirmingEvents:
 
     async def confirm(self, request: dict) -> bool:
         return await self._tools._raise_confirm(request)
+
+
+class _ScreenEvents:
+    """The screen worker's events: a question it raises goes through the same pill and spoken-yes handling
+    as a risky act line, and the model is told to ask the user."""
+
+    def __init__(self, tools: "LiveTools") -> None:
+        self._tools = tools
+        self._inner = tools.executor.events
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+    async def confirm(self, request: dict) -> bool:
+        t = self._tools
+        t._cur_label = ""
+        what = str(request.get("title") or "a step")[:120]
+        t.h.note(f"[Vayke] The screen job is waiting for the user's yes to: {what}. Ask them aloud in a few words; "
+                 "Vayke hears their answer itself.")
+        return await self._inner.confirm(request)
 
 
 _NO_REASONS = {
@@ -1176,6 +1215,12 @@ class LiveTools:
         self.job_text = ""
         self.job_started = 0.0
         self.job_last = ""
+        self.screen: asyncio.Task | None = None  # the screen worker's job (screen_job)
+        self.screen_text = ""
+        self.screen_started = 0.0
+        self.screen_last = ""
+        self.screen_line = ""  # its newest progress line
+        self.screen_cost = 0.0  # what its model calls cost in this conversation (USD, estimated)
         # The newest element table, reused while the same window shows the same screen.
         self._cache: Observation | None = None
         # Screen summaries go out only through a backend that can add quiet context.
@@ -1204,6 +1249,10 @@ class LiveTools:
     @property
     def job_running(self) -> bool:
         return self.job is not None and not self.job.done()
+
+    @property
+    def screen_running(self) -> bool:
+        return self.screen is not None and not self.screen.done()
 
     async def call(self, name: str, args: dict) -> dict:
         """Run one tool call. Never raises except ``CancelledError``.
@@ -1290,7 +1339,7 @@ class LiveTools:
         handler = {
             "act": self.act, "look": self.look, "find": self.find, "check": self.check, "say": self.say,
             "draw": self.draw, "confirm": self.confirm, "task": self.task, "mode": self.mode,
-            SKILL_TOOL: self.skill,
+            SKILL_TOOL: self.skill, "screen_job": self.screen_job,
         }.get(name)
         if handler is None:
             # Gemini sometimes calls a background skill by its own name ("files.open",
@@ -1306,12 +1355,12 @@ class LiveTools:
             return {"error": (f'There is no tool called "{str(name)[:40]}". Background skills are called through '
                               f'the "{SKILL_TOOL}" tool, for example {SKILL_TOOL}(name="files.open", '
                               'args={"path": "..."}). The other tools are: act, look, find, check, say, draw, '
-                              'confirm, task, mode.')}
+                              'confirm, task, screen_job, mode.')}
         if not isinstance(args, dict):
             return {"error": "The arguments must be an object."}
         out: dict | None = None
         try:
-            if name in ("confirm", "mode") or (name == "task" and args.get("op") in ("status", "stop")):
+            if name in ("confirm", "mode", "screen_job") or (name == "task" and args.get("op") in ("status", "stop")):
                 out = await handler(args)
                 return out
             limit = self._limit(name, args)
@@ -1734,7 +1783,7 @@ class LiveTools:
         self._told_keys = frozenset()
 
     def _idle(self) -> bool:
-        return not self.lock.locked() and self.pending is None and not self.job_running
+        return not self.lock.locked() and self.pending is None and not self.job_running and not self.screen_running
 
     async def summary_now(self) -> str | None:
         """Read the window in front and bind its refs; the summary text, or None (nothing to say).
@@ -1807,7 +1856,7 @@ class LiveTools:
 
     async def act(self, args: dict) -> dict:
         lines = _lines_arg(args)
-        if self.job_running:
+        if self.job_running or self.screen_running:
             return {"ok": False, "error": "A longer job is still working on the screen. Wait for it, or stop it first."}
         waiting = self._still_waiting()
         if waiting is not None:
@@ -1888,7 +1937,7 @@ class LiveTools:
         # Never discard a body or path supplied alongside the skill name. The
         # runner still validates these fields against the skill's schema.
         raw = extra or args.get("args")
-        if self.job_running:
+        if self.job_running or self.screen_running:
             return {"ok": False, "skill": name,
                     "error": "A longer job is still working on the screen. Wait for it, or stop it first."}
         waiting = self._still_waiting()
@@ -2552,6 +2601,8 @@ class LiveTools:
                 self.h.deps.brain.stop()
             except Exception:
                 log.warning("stopping the job failed", exc_info=True)
+        if self.screen_running and self.screen is not None:
+            self.screen.cancel()  # the worker lets go of the mouse button as it stops
 
     async def shutdown(self) -> None:
         """The conversation ends: drop the waiting step, stop the job, cancel continuations.
@@ -2563,6 +2614,8 @@ class LiveTools:
         tasks = [t for t in list(self._continuations) if not t.done()]
         if self.job_running and self.job is not None:
             tasks.append(self.job)
+        if self.screen is not None and not self.screen.done():
+            tasks.append(self.screen)
         if inflight is not None and not inflight.done():
             tasks.append(inflight)
         for t in tasks:
@@ -3049,7 +3102,7 @@ class LiveTools:
         op = args.get("op")
         if op == "delegate":
             text = _text_arg(args, "text", 2000)
-            if self.job_running:
+            if self.job_running or self.screen_running:
                 return {"started": False, "error": "Another job is still running. Ask for its status or stop it first."}
             await self.drop_pending("moved_on")
             self.job_text = text
@@ -3095,4 +3148,104 @@ class LiveTools:
         else:
             note = f"[Vayke] The job failed: {summary or 'it did not work.'}"
         self.job_last = note.removeprefix("[Vayke] ")
+        self.h.note(note)
+
+    # ------------------------------------------------------------------ the screen worker
+
+    async def screen_job(self, args: dict) -> dict:
+        op = args.get("op")
+        if op == "start":
+            text = _text_arg(args, "text", 2000)
+            if not text.strip():
+                raise ValueError("text: say what the job is, in plain words.")
+            mode = self.settings.mode
+            if mode in ("dry-run", "guide"):
+                return {"started": False, "error": f"The user is in {MODE_NAME.get(mode, mode)}, where Vayke does not "
+                                                   "act on the screen. Tell them, and offer to switch."}
+            if self.screen_running or self.job_running:
+                return {"started": False, "error": "Another job is still running. Ask for its status or stop it first."}
+            client = self._screen_client()
+            if client is None:
+                return {"started": False, "error": "No model that can work on the screen is set up; use act."}
+            await self.drop_pending("moved_on")
+            self.h.halted = False  # a new request after Esc twice
+            self.screen_text, self.screen_started = text, self.h.clock()
+            self.screen_last = self.screen_line = ""
+            self.screen = asyncio.ensure_future(self._screen_work(text, client))
+            return {"started": True, "note": "Say in a few words that you're on it. Report the result only from the "
+                                             "[Vayke] note that comes when it ends."}
+        if op == "status":
+            if self.screen_running:
+                return {"running": True, "job": self.screen_text[:200], "now": self.screen_line,
+                        "seconds": int(self.h.clock() - self.screen_started)}
+            return {"running": False, "last": self.screen_last or "No screen job has run in this conversation."}
+        if op == "stop":
+            if not self.screen_running or self.screen is None:
+                return {"stopped": False, "error": "No screen job is running."}
+            self.screen.cancel()
+            return {"stopped": True}
+        raise ValueError('op must be "start", "status" or "stop".')
+
+    def _screen_client(self) -> Any:
+        from ..computer_use import make_client
+
+        d = self.h.deps
+        try:
+            return make_client(self.settings, getattr(d, "secrets", None), d.make_provider)
+        except Exception:
+            log.warning("no screen model", exc_info=True)
+            return None
+
+    def _screen_progress(self, line: str) -> None:
+        """A short progress line from the worker, as quiet context when the conversation is idle."""
+        self.screen_line = line[:160]
+        if not self.summaries or not self.h.context_ok():
+            return
+        sent = asyncio.ensure_future(self.h.write_context(f"[Vayke] Screen job: {self.screen_line}"))
+        sent.add_done_callback(_quiet_outcome)
+
+    async def _screen_work(self, text: str, client: Any) -> None:
+        from ..screen_worker import ScreenWorker, model_checker
+
+        d = self.h.deps
+        spec = self._check_spec()
+        worker = ScreenWorker(
+            executor=self.executor, capture=d.capture, elements=d.elements, shell=d.shell, settings=self.settings,
+            events=_ScreenEvents(self), client=client,
+            checker=model_checker(d.make_provider, spec, CHECK_EFFORT if spec == CHECK_MODEL_GEMINI else "low"),
+            progress=self._screen_progress, should_stop=lambda: bool(getattr(self.h, "halted", False)),
+        )
+        try:
+            out = await worker.run(text)
+        except asyncio.CancelledError:
+            self.screen_last = "The screen job was stopped."
+            self.screen_steps = list(getattr(worker, "history", []))
+            from ..computer_use import cost_usd
+
+            self.screen_cost += cost_usd(getattr(client, "model", ""), worker.usage)
+            raise
+        finally:
+            self.forget_table()
+            self._release_pointer()
+            aclose = getattr(client, "aclose", None)
+            if aclose is not None:
+                try:
+                    await aclose()
+                except Exception:
+                    pass
+        from ..computer_use import cost_usd
+
+        self.screen_cost += cost_usd(out.model, out.usage)
+        self.screen_steps = out.steps
+        summary = (out.summary or "").strip()
+        if out.state == "done":
+            note = f"[Vayke] The screen job is done, and Vayke checked the screen: {summary}"
+        elif out.state == "stopped":
+            note = "[Vayke] The screen job was stopped."
+        elif out.state in ("declined", "refused"):
+            note = f"[Vayke] The screen job did not run to the end: {summary}"
+        else:
+            note = (f"[Vayke] The screen job did not work: {summary} Tell the user plainly what did not happen; "
+                    "never say it is done.")
+        self.screen_last = note.removeprefix("[Vayke] ")
         self.h.note(note)
