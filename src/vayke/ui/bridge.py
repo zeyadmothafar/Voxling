@@ -13,7 +13,8 @@ task (``taskChanged``)::
      "state": "running" | "waiting" | "done" | "failed" | "stopped",
      "steps": [{"text": 'Click "Search"', "state": "pending" | "running" | "ok" | "failed" | "skipped",
                 "detail": ""}],
-     "summary": "", "started": 1765800000.0}
+     "summary": "", "started": 1765800000.0,
+     "receipt": {...}}            # at the end, when the job changed or tried something (vayke.brain.receipt)
 
 confirm (``confirmRequested``)::
 
@@ -70,6 +71,7 @@ class Bridge(QObject):
     micLevel = Signal(float)  # 0..1 loudness while listening
     transcript = Signal(str, bool)  # what was heard, final?
     taskChanged = Signal(dict)  # see module docstring
+    receiptReady = Signal(dict)  # a Live request's receipt (vayke.brain.receipt); a typed job's is in its task
     confirmRequested = Signal(dict)  # see module docstring
     confirmResolved = Signal(str)  # confirm id: hide its pill (answered or timed out)
     notice = Signal(str, str, str)  # level (info|warn|error), message, hint (what to do)
@@ -99,6 +101,7 @@ class Bridge(QObject):
     modelsRequested = Signal(str, str)  # vendor, key ("" = use the saved key)
     settingsSaved = Signal()  # the UI changed ctx.settings and wants it saved and applied
     demoRequested = Signal()  # run the scripted dry-run demo (onboarding)
+    undoRequested = Signal(str)  # the receipt's Undo button (its title for the run): put back the last job
     showPanelRequested = Signal()
     showSettingsRequested = Signal(str)  # page name ("" = last)
     showHistoryRequested = Signal()

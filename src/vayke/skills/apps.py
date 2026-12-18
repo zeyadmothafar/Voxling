@@ -1288,6 +1288,24 @@ def _restored_check(b: AppsBackend, hwnds: list[int]) -> tuple[bool | None, str]
 _STATES = ("minimize", "maximize", "restore")
 
 
+def _place(b: AppsBackend, w: WindowInfo) -> dict[str, Any] | None:
+    """How a window sits now (place, size, state, on top), to put it back with ``undo.window``."""
+    from .undo import step
+
+    try:
+        return step("undo.window", hwnd=int(w.hwnd), pid=int(w.pid or 0), app=w.app or "",
+                    rect=[int(v) for v in b.frame_rect(w.hwnd)], placement=b.placement(w.hwnd),
+                    topmost=bool(b.is_topmost(w.hwnd)))
+    except Exception:  # noqa: BLE001 - without it the change simply cannot be undone
+        return None
+
+
+def _back(result: SkillResult, *places: dict[str, Any] | None) -> SkillResult:
+    if result.ok and result.verified is not False and places and all(p is not None for p in places):
+        result.undo = [p for p in places if p is not None]
+    return result
+
+
 def _window_state(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     state = str(args.get("state") or "")
     if state not in _STATES:
@@ -1297,9 +1315,11 @@ def _window_state(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     if problem:
         return problem
     assert w is not None
+    before = _place(b, w)
     if b.show(w.hwnd, state):
         done = {"minimize": "Minimised", "maximize": "Maximised", "restore": "Restored"}[state]
-        return _read_back(SkillResult(True, f"{done} {_label(w)}.", _window_facts(w)), _placement_check, b, w, state)
+        return _back(_read_back(SkillResult(True, f"{done} {_label(w)}.", _window_facts(w)), _placement_check, b, w,
+                                state), before)
     return _fail(f"{w.app} did not change.", fmt("{app} did not change.", app=w.app or "The window"))
 
 
@@ -1325,12 +1345,13 @@ def _arrange(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     if screen is None:
         return _bad_display(args.get("display"))
     rect = position_rect(screen.work, position)
+    before = _place(b, w)
     ok = b.move(w.hwnd, rect, raise_window=True)
     data = {**_window_facts(w), "position": position, "display": screen.id, "rect": list(rect)}
     if not ok:
         return _fail(f"{w.app} did not move.", fmt("{app} would not move.", app=w.app or "The window"), **data)
-    return _read_back(SkillResult(True, f"Put {_label(w)} on the {position.replace('_', ' ')} of display {screen.id}.",
-                                  data), _frame_check, b, w, rect)
+    return _back(_read_back(SkillResult(True, f"Put {_label(w)} on the {position.replace('_', ' ')} of display "
+                                        f"{screen.id}.", data), _frame_check, b, w, rect), before)
 
 
 def _snap_pair(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -1354,14 +1375,16 @@ def _snap_pair(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     if screen is None:
         return _bad_display(args.get("display"))
     left_rect, right_rect = position_rect(screen.work, "left"), position_rect(screen.work, "right")
+    before = (_place(b, left), _place(b, right))
     ok_left = b.move(left.hwnd, left_rect, raise_window=True)
     ok_right = b.move(right.hwnd, right_rect, raise_window=True)
     data = {"left": _window_facts(left), "right": _window_facts(right), "display": screen.id}
     if not (ok_left and ok_right):
         stuck = left if not ok_left else right
         return _fail(f"{stuck.app} would not move.", fmt("{app} would not move.", app=stuck.app or "A window"), **data)
-    return _read_back(SkillResult(True, f"{_label(left)} is on the left and {_label(right)} on the right of display "
-                                  f"{screen.id}.", data), _frames_check, b, [(left, left_rect), (right, right_rect)])
+    return _back(_read_back(SkillResult(True, f"{_label(left)} is on the left and {_label(right)} on the right of "
+                                        f"display {screen.id}.", data), _frames_check, b,
+                            [(left, left_rect), (right, right_rect)]), *before)
 
 
 def _move_to_display(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -1381,6 +1404,7 @@ def _move_to_display(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                                                                                      "display": screen.id},
                            verified=True, seen=f"{_app(w)} is on display {screen.id}")
     state = b.placement(w.hwnd)
+    before = _place(b, w)
     if state == "maximized":
         rect = position_rect(screen.work, "center")
     else:
@@ -1391,8 +1415,8 @@ def _move_to_display(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     data = {**_window_facts(w), "display": screen.id}
     if not ok:
         return _fail(f"{w.app} did not move.", fmt("{app} would not move.", app=w.app or "The window"), **data)
-    return _read_back(SkillResult(True, f"Moved {_label(w)} to display {screen.id}.", data), _display_check, b, w,
-                      screen)
+    return _back(_read_back(SkillResult(True, f"Moved {_label(w)} to display {screen.id}.", data), _display_check, b,
+                            w, screen), before)
 
 
 def _keep_on_top(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -1402,10 +1426,21 @@ def _keep_on_top(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     if problem:
         return problem
     assert w is not None
+    was = None
+    try:
+        was = bool(b.is_topmost(w.hwnd))
+    except Exception:  # noqa: BLE001
+        pass
     if b.set_topmost(w.hwnd, on):
         what = "now stays on top of other windows" if on else "no longer stays on top"
-        return _read_back(SkillResult(True, f"{_label(w)} {what}.", {**_window_facts(w), "on_top": on}),
-                          _topmost_check, b, w, on)
+        res = _read_back(SkillResult(True, f"{_label(w)} {what}.", {**_window_facts(w), "on_top": on}),
+                         _topmost_check, b, w, on)
+        if was is not None and was != on and res.verified is not False:
+            from .undo import step
+
+            res.undo = [step("undo.window", hwnd=int(w.hwnd), pid=int(w.pid or 0), app=w.app or "", topmost=was,
+                             placement=b.placement(w.hwnd))]
+        return res
     return _fail(f"{w.app} did not change.", fmt("{app} did not change.", app=w.app or "The window"))
 
 

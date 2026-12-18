@@ -416,6 +416,7 @@ class SkillRunner:
         self.powerpoint_open = _powerpoint_open  # tests replace this
         self.home = home
         self.confirm_timeout_s: float | None = None  # None: confirm_timeout_s + 5 s from the settings
+        self._undo_for: dict[int, list[dict]] = {}  # a result's undo calls (SkillResult.undo), until call() notes it
 
     # ------------------------------------------------------------------ what exists
 
@@ -449,9 +450,19 @@ class SkillRunner:
                 text = f"{text}\n{extra}" if text else extra
         return text
 
+    def _skill(self, name: str) -> Skill | None:
+        """The skill called ``name``: a registered one, or while "Undo that" runs, an undo step."""
+        skill = self.registry.get(name)
+        if skill is None and isinstance(name, str) and name.startswith("undo."):
+            from .undo import UNDO_SKILLS, UNDOING
+
+            if UNDOING.get():
+                skill = UNDO_SKILLS.get(name)
+        return skill
+
     def describe(self, name: str, args: Any) -> str:
         """The skill's own sentence for a call, or its name when it cannot say."""
-        skill = self.registry.get(name)
+        skill = self._skill(name)
         if skill is None or not isinstance(args, dict):
             return name
         try:
@@ -499,11 +510,29 @@ class SkillRunner:
                 False, "It failed because of a problem inside Vayke.", error=INTERNAL_ERROR))
             return out
         finally:
+            undo = self._undo_for.pop(id(out), None) if out is not None else None
+            self._note(name, args, out, undo)
             took = time.perf_counter() - started
             status = (out or {}).get("status", FAILED)
             ok = status in (DONE, PRACTICE)
             log.info("skill %s: risk %s, %.2f s, %s", (out or {}).get("skill", name) if known else "unknown", level, took,
                      "ok" if ok and status == DONE else "ok (practice)" if ok else f"failed ({status})")
+
+    def _note(self, name: Any, args: Any, out: dict | None, undo: list[dict] | None) -> None:
+        """Put a finished call in the receipt of the job it belongs to (``vayke.brain.receipt``)."""
+        from ..brain.receipt import CURRENT
+
+        ledger = CURRENT.get()
+        if ledger is None or not out or out.get("status") == "cancelled":
+            return
+        try:
+            skill = str(out.get("skill") or name or "")
+            parsed, _error = parse_args_text(args)
+            known = self._skill(skill)
+            ledger.skill(skill, self.describe(skill, parsed or {}), out, undo,
+                         read_only=bool(getattr(known, "read_only", False)) or skill.startswith("undo."))
+        except Exception:  # noqa: BLE001 - the receipt must never break a call
+            log.debug("noting a skill call for the receipt failed", exc_info=True)
 
     @staticmethod
     def _result(name: str, level: str, status: str, res: SkillResult) -> dict:
@@ -521,7 +550,7 @@ class SkillRunner:
         if not self.enabled:
             return self._refuse(name, "-", OFF, "Background skills are turned off in Settings > Safety. "
                                 "Do it on the screen instead, or tell the user they can turn them on.", OFF_ERROR)
-        skill = self.registry.get(name)
+        skill = self._skill(name)
         if skill is None and name.startswith("mcp.") and name.count(".") >= 2 and self._registry is None:
             from ..connections.skills import NOT_CONNECTED
 
@@ -815,7 +844,12 @@ class SkillRunner:
             log.warning("skill %s returned %s instead of a SkillResult", name, type(res).__name__)
             return self._refuse(name, level, FAILED, "It failed because of a problem inside Vayke.", INTERNAL_ERROR)
         res = _held_to_contract(skill, name, res)
-        return self._result(name, level, DONE if res.ok else FAILED, res)
+        out = self._result(name, level, DONE if res.ok else FAILED, res)
+        if res.ok and res.undo:
+            if len(self._undo_for) > 64:
+                self._undo_for.clear()  # results whose call never came back for them (never in practice)
+            self._undo_for[id(out)] = list(res.undo)
+        return out
 
 
 def _held_to_contract(skill: Skill, name: str, res: SkillResult) -> SkillResult:
@@ -836,7 +870,7 @@ def _held_to_contract(skill: Skill, name: str, res: SkillResult) -> SkillResult:
     if res.verified is None:
         data = dict(res.data)
         data["unconfirmed"] = UNCONFIRMED_HINT
-        return SkillResult(res.ok, res.summary, data, res.error, verified=None, seen=res.seen)
+        return SkillResult(res.ok, res.summary, data, res.error, verified=None, seen=res.seen, undo=res.undo)
     return res
 
 
@@ -872,6 +906,10 @@ def short_result(out: dict, limit: int | None = None) -> str:
 def describe_call(name: str, args: dict) -> str:
     """``describe(args)`` of a registered skill, or ``Use <name>``: for step text outside a runner."""
     skill = REGISTRY.get(name)
+    if skill is None and name.startswith("undo."):
+        from .undo import UNDO_SKILLS
+
+        skill = UNDO_SKILLS.get(name)
     if skill is not None:
         try:
             text = " ".join(str(skill.describe(args)).split())

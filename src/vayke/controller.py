@@ -115,6 +115,10 @@ class _Events:
     def task(self, view: dict) -> None:
         self.c.bridge.taskChanged.emit(view)
 
+    def receipt(self, receipt: dict) -> None:
+        """A Live request's receipt (a typed job's comes inside its task view)."""
+        self.c.bridge.receiptReady.emit(dict(receipt))
+
     def notice(self, level: str, message: str, hint: str = "") -> None:
         self.c.bridge.notice.emit(level, message, hint)
 
@@ -237,6 +241,7 @@ class Controller(QObject):
         b.modelsRequested.connect(self.on_models_requested)
         b.settingsSaved.connect(self.on_settings_saved)
         b.demoRequested.connect(self.on_demo)
+        b.undoRequested.connect(self.on_undo)
         b.speakTestRequested.connect(self.on_speak_test)
         b.liveToggleRequested.connect(self.on_live_toggle)
         b.muteToggleRequested.connect(self.on_mute_toggle)
@@ -565,6 +570,16 @@ class Controller(QObject):
         self._go(self._start_task("Show me how Vayke works", "dry-run", None, provider_spec="demo:",
                                   gen=self._stop_gen))
 
+    @Slot(str)
+    def on_undo(self, title: str) -> None:
+        """The receipt's Undo button."""
+        self._go(self._start_undo(title or "Undo that", self._stop_gen))
+
+    async def _start_undo(self, title: str, gen: int | None = None) -> None:
+        if self.brain is None:
+            return
+        await self._start_task(title, self.settings.mode, None, gen=gen, undo=True)
+
     @Slot()
     def on_stop(self) -> None:
         self.loop.call_soon_threadsafe(self._emergency_stop, True)
@@ -581,6 +596,14 @@ class Controller(QObject):
             # No cloud planner, online TTS, run log or follow-up buffer for
             # commands that display or change personal information.
             self.bridge.bubble.emit(local, 14000)
+            return
+        from .brain.undo import is_undo_request
+
+        if is_undo_request(text) and self.brain is not None:
+            # "Undo that", typed: the last job's changes go back through the normal checks (brain.undo), with no
+            # model involved, also while a conversation is on.
+            self._pending_question = None
+            await self._start_undo(text, gen)
             return
         if self.brain is None or self.capture is None or self.shell is None:
             self.bridge.notice.emit(
@@ -622,7 +645,7 @@ class Controller(QObject):
         await self._start_task(request, s.mode, lines, gen=gen)
 
     async def _start_task(self, request: str, mode: str, lines: list[str] | None, provider_spec: str | None = None,
-                          gen: int | None = None) -> None:
+                          gen: int | None = None, undo: bool = False) -> None:
         gen = self._stop_gen if gen is None else gen
         if self._task_lock is None:
             self._task_lock = asyncio.Lock()
@@ -644,9 +667,10 @@ class Controller(QObject):
             self._quiet()
             self.bridge.inkClear.emit()
             self._activity += 1
-            self._task = asyncio.create_task(self._run_task(request, mode, lines, provider_spec))
+            self._task = asyncio.create_task(self._run_task(request, mode, lines, provider_spec, undo=undo))
 
-    async def _run_task(self, request: str, mode: str, lines: list[str] | None, provider_spec: str | None) -> None:
+    async def _run_task(self, request: str, mode: str, lines: list[str] | None, provider_spec: str | None,
+                        undo: bool = False) -> None:
         assert self.brain is not None
         self.bridge.busyChanged.emit(True)
         owner = self._provider_owner(provider_spec)
@@ -656,15 +680,19 @@ class Controller(QObject):
         gen = self._memory_gen
         outcome = Outcome("failed", "")
         try:
-            outcome = await self.brain.run(
-                request, mode, lines=lines, earlier=list(self._memory), provider_spec=provider_spec
-            )
+            if undo:
+                outcome = await self.brain.run(request, mode, undo=True)
+            else:
+                outcome = await self.brain.run(
+                    request, mode, lines=lines, earlier=list(self._memory), provider_spec=provider_spec
+                )
         finally:
             self.bridge.busyChanged.emit(False)
         if outcome.state == "waiting":
             self._pending_question = (request, outcome.question)
             self._question_owner = owner
-        elif lines is None and remembering and gen == run_history.history_generation and self._memory_on(owner[0]):
+        elif lines is None and not undo and remembering and gen == run_history.history_generation \
+                and self._memory_on(owner[0]):
             self._memory.append((memory_line(request), memory_line(outcome.summary or outcome.state, first_line=False)))
             self._memory = self._memory[-6:]
             self._memory_t = time.time()

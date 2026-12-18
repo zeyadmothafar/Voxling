@@ -918,6 +918,21 @@ async def _read_back(result: SkillResult, check: Callable[..., Awaitable[tuple[b
     return result
 
 
+def _with_undo(result: SkillResult, steps: list[dict[str, Any]]) -> SkillResult:
+    """The earlier value comes back with these calls (``vayke.skills.undo``); not after a read-back that did
+    not see the change."""
+    if result.ok and result.verified is not False and steps:
+        result.undo = steps
+    return result
+
+
+def _volume_undo(level: int, muted: bool) -> list[dict[str, Any]]:
+    """Volume and mute as they were (setting the level unmutes, so mute comes second)."""
+    from .undo import step
+
+    return [step("system.volume_set", level=int(level)), step("system.mute", muted=bool(muted))]
+
+
 def _volume_check(level: int, muted: bool) -> Callable[[], Awaitable[tuple[bool, str]]]:
     async def check() -> tuple[bool, str]:
         now, now_muted = await _call(backend().volume_get)
@@ -972,13 +987,15 @@ async def _volume_get(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
 async def _volume_set(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     level = max(0, min(100, int(args["level"])))
     b = backend()
-    _old, muted = await _call(b.volume_get)
+    old, muted = await _call(b.volume_get)
     await _call(b.volume_set, level)
     if muted and level > 0:
         await _call(b.mute_set, False)
-    return await _read_back(_ok(f"Volume is now {level}%" + (" and unmuted." if muted and level > 0 else "."),
-                                level=level, muted=bool(muted and level == 0)),
-                            _volume_check(level, bool(muted and level == 0)))
+    res = await _read_back(_ok(f"Volume is now {level}%" + (" and unmuted." if muted and level > 0 else "."),
+                               level=level, muted=bool(muted and level == 0)),
+                           _volume_check(level, bool(muted and level == 0)))
+    return _with_undo(res, _volume_undo(old, muted) if (old, bool(muted)) != (level, bool(muted and level == 0))
+                      else [])
 
 
 async def _volume_change(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -995,9 +1012,10 @@ async def _volume_change(args: dict[str, Any], ctx: SkillContext) -> SkillResult
         edge = "maximum" if step > 0 else "minimum"
         return SkillResult(True, f"Volume is already at the {edge} ({level}%).", {"level": level, "muted": muted},
                            verified=True, seen=f"volume reads {level}%" + (", muted" if muted else ""))
-    return await _read_back(_ok(f"Volume is now {level}% (was {old}%)" + (" and unmuted." if unmuted else "."),
-                                level=level, muted=bool(muted and not unmuted)),
-                            _volume_check(level, bool(muted and not unmuted)))
+    res = await _read_back(_ok(f"Volume is now {level}% (was {old}%)" + (" and unmuted." if unmuted else "."),
+                               level=level, muted=bool(muted and not unmuted)),
+                           _volume_check(level, bool(muted and not unmuted)))
+    return _with_undo(res, _volume_undo(old, muted))
 
 
 async def _mute(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -1013,8 +1031,11 @@ async def _mute(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         _now, now_muted = await _call(b.volume_get)
         return bool(now_muted) == want, "sound reads " + ("muted" if now_muted else "on")
 
-    return await _read_back(_ok("Sound is muted." if want else f"Sound is on, at {level}%.", level=level, muted=want),
-                            check)
+    from .undo import step
+
+    res = await _read_back(_ok("Sound is muted." if want else f"Sound is on, at {level}%.", level=level, muted=want),
+                           check)
+    return _with_undo(res, [step("system.mute", muted=bool(muted))])
 
 
 # --------------------------------------------------------------------------- brightness
@@ -1040,9 +1061,16 @@ async def _brightness_get(args: dict[str, Any], ctx: SkillContext) -> SkillResul
 
 
 async def _brightness_set(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    from .undo import step
+
     b = backend()
+    found: list[dict[str, Any]] | None = None
     if "level" in args:
         level = max(0, min(100, int(args["level"])))
+        try:  # the earlier level, for "Undo that"; a display that will not say leaves it without one
+            found = await _call(b.brightness_get)
+        except Exception:  # noqa: BLE001
+            found = None
     elif "step" in args:
         found = await _call(b.brightness_get)
         if not found:
@@ -1053,8 +1081,12 @@ async def _brightness_set(args: dict[str, Any], ctx: SkillContext) -> SkillResul
     done = await _call(b.brightness_set, level)
     if not done:
         return _fail(_NO_BRIGHTNESS, supported=False)
-    return _ok(f"Brightness is now {level}%." if len(done) == 1 else f"Brightness is now {level}% on {len(done)} displays.",
-               level=level, displays=len(done))
+    res = _ok(f"Brightness is now {level}%." if len(done) == 1 else f"Brightness is now {level}% on {len(done)} displays.",
+              level=level, displays=len(done))
+    levels = {int(d["level"]) for d in (found or []) if isinstance(d, dict) and "level" in d}
+    if len(levels) == 1 and levels != {level}:  # one earlier level for every display: exact to put back
+        res.undo = [step("system.brightness_set", level=levels.pop())]
+    return res
 
 
 def _describe_brightness(args: dict[str, Any]) -> str:
@@ -1082,9 +1114,15 @@ async def _theme_get(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
 
 
 async def _dark_mode(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    from .undo import step
+
     on = bool(args.get("on", True))
     scope = args.get("scope", "both")
     b = backend()
+    try:
+        before = await _call(b.theme_get)
+    except Exception:  # noqa: BLE001 - only "Undo that" needs it
+        before = {}
     await _call(b.theme_set, on, scope)
     part = {"apps": " for apps", "system": " for the taskbar and Start"}.get(scope, "")
     fields = {"apps": ["apps_light"], "system": ["system_light"]}.get(scope, ["apps_light", "system_light"])
@@ -1094,8 +1132,15 @@ async def _dark_mode(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         return (all(t.get(f) is (not on) for f in fields),
                 f"the setting reads {_theme_words(t.get('apps_light'), t.get('system_light'))}")
 
-    return await _read_back(_ok(f"Dark mode is now {'on' if on else 'off'}{part}. Some open apps change only when "
-                                "restarted.", dark_mode=on, scope=scope), check)
+    res = await _read_back(_ok(f"Dark mode is now {'on' if on else 'off'}{part}. Some open apps change only when "
+                               "restarted.", dark_mode=on, scope=scope), check)
+    # Each part back as it was; a part Windows had no value for (its default) cannot be put back exactly.
+    parts = {"apps": ["apps"], "system": ["system"]}.get(scope, ["apps", "system"])
+    old = {"apps": before.get("apps_light"), "system": before.get("system_light")}
+    if all(isinstance(old[p], bool) for p in parts):
+        steps = [step("system.dark_mode", on=not old[p], scope=p) for p in parts if old[p] is on]
+        return _with_undo(res, steps)
+    return res
 
 
 # --------------------------------------------------------------------------- radios
@@ -1147,6 +1192,11 @@ def _radio_skill(kind: str) -> Callable[[dict[str, Any], SkillContext], Awaitabl
             res = _ok(f"{name} is now {want}.", on=on)
             if all(r["state"] == want for r in now):
                 res.verified, res.seen = True, f"the {name} radio reads {want}"
+            states = {r["state"] for r in mine}
+            if states == {"off" if on else "on"}:  # every radio was the other way: switch them back
+                from .undo import step
+
+                res.undo = [step(f"system.{kind}", on=not on)]
             return res
         return await _open_instead(kind, fmt(N_("Windows did not switch {radio} on.") if on
                                              else N_("Windows did not switch {radio} off."), radio=name))
@@ -1234,6 +1284,7 @@ async def _plan_set(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     if plan["active"]:
         return SkillResult(True, f"The {plan['name']} power plan is already active.", {"plan": plan["name"]},
                            verified=True, seen=f"the active plan reads {plan['name']}")
+    old = next((p for p in plans if p["active"]), None)
     await _call(b.power_plan_set, plan["guid"])
 
     async def check() -> tuple[bool, str]:  # powercfg /list again: fast, no PowerShell
@@ -1243,7 +1294,12 @@ async def _plan_set(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         same = str(active.get("guid", "")).lower() == str(plan["guid"]).lower()
         return same, f"the active plan reads {active['name']}"
 
-    return await _read_back(_ok(f"The power plan is now {plan['name']}.", plan=plan["name"]), check)
+    res = await _read_back(_ok(f"The power plan is now {plan['name']}.", plan=plan["name"]), check)
+    if old is not None and sum(1 for p in plans if p["name"].casefold() == old["name"].casefold()) == 1:
+        from .undo import step
+
+        return _with_undo(res, [step("system.power_plan_set", plan=old["name"])])
+    return res
 
 
 def _power_run(action: str) -> Callable[[dict[str, Any], SkillContext], Awaitable[SkillResult]]:
