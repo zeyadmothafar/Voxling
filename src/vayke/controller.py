@@ -1661,6 +1661,10 @@ class Controller(QObject):
         self._question_owner = None
         self._instant_state = None
         self._private_used = False
+        # How to undo the last private job goes too, with the Office copies kept for it on disk.
+        from .brain.undo import JOURNAL
+
+        JOURNAL.clear()
 
     def _save_settings_quietly(self) -> None:
         try:
