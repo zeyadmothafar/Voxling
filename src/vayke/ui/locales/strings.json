@@ -2783,91 +2783,91 @@
   },
   {
     "text": "it looks like a command that changes system-wide settings in the registry",
-    "where": "src/vayke/skills/command.py:78",
+    "where": "src/vayke/skills/command.py:77",
     "note": "the end of \"Vayke will not run this because {reason}.\""
   },
   {
     "text": "it looks like a command that makes a program start on its own or creates a service",
-    "where": "src/vayke/skills/command.py:79",
+    "where": "src/vayke/skills/command.py:78",
     "note": "the end of \"Vayke will not run this because {reason}.\""
   },
   {
     "text": "it looks like a command that reads saved passwords or other credentials",
-    "where": "src/vayke/skills/command.py:80",
+    "where": "src/vayke/skills/command.py:79",
     "note": "the end of \"Vayke will not run this because {reason}.\""
   },
   {
     "text": "it looks like a command that clears or turns off the Windows event logs",
-    "where": "src/vayke/skills/command.py:81",
+    "where": "src/vayke/skills/command.py:80",
     "note": "the end of \"Vayke will not run this because {reason}.\""
   },
   {
     "text": "it runs hidden, encoded code",
-    "where": "src/vayke/skills/command.py:82",
+    "where": "src/vayke/skills/command.py:81",
     "note": "the end of \"Vayke will not run this because {reason}.\""
   },
   {
     "text": "There is no command to run.",
-    "where": "src/vayke/skills/command.py:498, src/vayke/skills/command.py:797"
+    "where": "src/vayke/skills/command.py:497, src/vayke/skills/command.py:796"
   },
   {
     "text": "This command is longer than {limit} characters, so Vayke will not run it.",
-    "where": "src/vayke/skills/command.py:500, src/vayke/skills/command.py:800",
+    "where": "src/vayke/skills/command.py:499, src/vayke/skills/command.py:799",
     "note": "Placeholders {limit} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Vayke will run this Command Prompt command: {command}",
-    "where": "src/vayke/skills/command.py:525",
+    "where": "src/vayke/skills/command.py:524",
     "note": "{command} is the exact command Placeholders {command} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Vayke will run this PowerShell command: {command}",
-    "where": "src/vayke/skills/command.py:527",
+    "where": "src/vayke/skills/command.py:526",
     "note": "{command} is the exact command Placeholders {command} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "This command is long ({count} characters), so only its start is shown.",
-    "where": "src/vayke/skills/command.py:529",
+    "where": "src/vayke/skills/command.py:528",
     "note": "A sentence shown on its own beside another one (a message and its hint). Placeholders {count} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Vayke will not run commands in a folder of passwords, keys or its own data.",
-    "where": "src/vayke/skills/command.py:551"
+    "where": "src/vayke/skills/command.py:550"
   },
   {
     "text": "Vayke will not run a Command Prompt command in a folder whose name has any of & | < > ^ % ! ( ). Use PowerShell there.",
-    "where": "src/vayke/skills/command.py:555"
+    "where": "src/vayke/skills/command.py:554"
   },
   {
     "text": "It runs in the folder {folder}.",
-    "where": "src/vayke/skills/command.py:576",
+    "where": "src/vayke/skills/command.py:575",
     "note": "A sentence shown on its own beside another one (a message and its hint). Placeholders {folder} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Run this Command Prompt command, hidden: {command}",
-    "where": "src/vayke/skills/command.py:582",
+    "where": "src/vayke/skills/command.py:581",
     "note": "Placeholders {command} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Run this PowerShell command, hidden: {command}",
-    "where": "src/vayke/skills/command.py:583",
+    "where": "src/vayke/skills/command.py:582",
     "note": "Placeholders {command} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Command Prompt runs one line at a time. Use PowerShell for several lines.",
-    "where": "src/vayke/skills/command.py:807"
+    "where": "src/vayke/skills/command.py:806"
   },
   {
     "text": "The folder to run the command in does not exist.",
-    "where": "src/vayke/skills/command.py:822, src/vayke/skills/command.py:547"
+    "where": "src/vayke/skills/command.py:821, src/vayke/skills/command.py:546"
   },
   {
     "text": "Commands can only run on Windows.",
-    "where": "src/vayke/skills/command.py:824"
+    "where": "src/vayke/skills/command.py:823"
   },
   {
     "text": "Windows could not start {shell}.",
-    "where": "src/vayke/skills/command.py:834",
+    "where": "src/vayke/skills/command.py:833",
     "note": "Placeholders {shell} are filled in by Vayke: keep them, you may move them."
   },
   {
