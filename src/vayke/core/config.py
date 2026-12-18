@@ -105,6 +105,9 @@ class Settings:
     # maghrebi, sudanese, msa (brain/live/prompt.ARABIC_DIALECTS)
     arabic_dialect: str = "match"
     live_web_search: bool = True  # conversations may use Google Search for current facts
+    # The browser web jobs use (vayke.skills.browsers): "" = the Windows default, else a key such as "chrome",
+    # "msedge", "brave" or "firefox". Set in Settings > General or when the user answers "which browser?".
+    web_browser: str = ""
     # A conversation may look through the webcam when the user asks. Off until the user turns it on in
     # Settings > Privacy (or setup): the camera is never on by default.
     camera_allowed: bool = False
@@ -287,6 +290,8 @@ def load_settings(path: Path | None = None) -> Settings:
     s.apps_used = {k: v[:60] for k, v in list(s.apps_used.items())[:200] if k.strip() and len(k) <= 60}
     if not _UI_LANGUAGE.fullmatch(s.ui_language or ""):
         s.ui_language = Settings.ui_language
+    if not re.fullmatch(r"[a-z0-9]{0,24}", s.web_browser or ""):
+        s.web_browser = ""  # a browser key, never a path or a command
     if s.settings_version < 2 and s.drive_fallback == "ask":
         s.drive_fallback = "session"  # "ask" was only the old default; asking once per session replaced it
     if s.settings_version < 3:

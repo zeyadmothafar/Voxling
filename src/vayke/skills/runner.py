@@ -289,7 +289,7 @@ def catalogue(registry: dict[str, Skill], *, budget: int = CATALOGUE_BUDGET) -> 
                 keep_all = s.name in ("office.outlook_draft", "web.email", "files.find", "office.ppt_read",
                                       "web.calendar", "office.ppt_new", "office.ppt_update",
                                       "images.generate", "office.add_image", "web.video_time",
-                                      "web.video_summary")
+                                      "web.video_summary", "web.mail_draft", "web.mail_attach")
                 hint = args_hint(s.params or {}, upto=None if keep_all else upto, types=types)
                 lines.append(f"{s.name}({hint}): {_first_sentence(str(s.summary or ''), limit)}")
         return "\n".join(lines)
@@ -746,7 +746,7 @@ class SkillRunner:
                 if opened["status"] != DONE:
                     return {**opened, "skill": name}
                 drafts.shown[deck] = bool(opened.get("data", {}).get("foreground"))
-        if name in ("office.outlook_draft", "web.email"):
+        if name in ("office.outlook_draft", "web.email", "web.mail_draft"):
             if drafts.uncertain:
                 return self._refuse(name, risk.level, REFUSED,
                                     "A draft may already be open. Check it with the user before trying again.")

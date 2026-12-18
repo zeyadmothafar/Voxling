@@ -3475,6 +3475,20 @@
     "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
+    "text": "none found",
+    "where": "src/vayke/skills/browsers.py:303"
+  },
+  {
+    "text": "\"{name}\" is not a browser installed on this PC. Installed: {names}.",
+    "where": "src/vayke/skills/browsers.py:304",
+    "note": "Placeholders {name}, {names} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
+  },
+  {
+    "text": "Which browser are you signed in to {site} with? Installed: {names}.",
+    "where": "src/vayke/skills/browsers.py:337",
+    "note": "Placeholders {names}, {site} are filled in by Vayke: keep them, you may move them."
+  },
+  {
     "text": "The clipboard is only available on Windows.",
     "where": "src/vayke/skills/clipboard.py:43"
   },
@@ -5477,191 +5491,266 @@
   },
   {
     "text": "Say the time to jump to, such as 10:00.",
-    "where": "src/vayke/skills/video.py:162"
+    "where": "src/vayke/skills/video.py:169"
   },
   {
     "text": "\"{text}\" is not a time in the video. Say it like 10:00, 1:02:03 or 600 seconds.",
-    "where": "src/vayke/skills/video.py:227",
+    "where": "src/vayke/skills/video.py:234",
     "note": "Placeholders {text} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "There is no Chrome, Edge, Brave, Opera or Firefox window in front. Bring the window with the video to the front, or give the video's address.",
-    "where": "src/vayke/skills/video.py:252"
+    "where": "src/vayke/skills/video.py:259"
   },
   {
     "text": "Vayke could not read the address of the browser tab in front. Give the video's address instead.",
-    "where": "src/vayke/skills/video.py:254"
+    "where": "src/vayke/skills/video.py:261"
   },
   {
     "text": "The browser tab in front is not a YouTube video. Open the video first, or give its address.",
-    "where": "src/vayke/skills/video.py:255"
+    "where": "src/vayke/skills/video.py:262"
   },
   {
     "text": "That is not the address of a YouTube video.",
-    "where": "src/vayke/skills/video.py:256"
+    "where": "src/vayke/skills/video.py:263"
+  },
+  {
+    "text": "More than one YouTube tab is open. Bring the one with the video to the front.",
+    "where": "src/vayke/skills/video.py:264"
+  },
+  {
+    "text": "Vayke could not bring the browser window with the video to the front.",
+    "where": "src/vayke/skills/video.py:265"
+  },
+  {
+    "text": "The video is only {length} long.",
+    "where": "src/vayke/skills/video.py:266",
+    "note": "Placeholders {length} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Vayke cannot read where the video is now, so it cannot jump back or forward by an amount. Use the player keys: j and l move 10 seconds, the left and right arrows 5 seconds.",
-    "where": "src/vayke/skills/video.py:330"
+    "where": "src/vayke/skills/video.py:505"
   },
   {
     "text": "Something went wrong while finding the video.",
-    "where": "src/vayke/skills/video.py:364"
+    "where": "src/vayke/skills/video.py:559"
   },
   {
     "text": "Save a Gemini API key in Settings > Your key so Vayke can summarize videos.",
-    "where": "src/vayke/skills/video.py:421"
+    "where": "src/vayke/skills/video.py:617"
   },
   {
     "text": "Gemini rejected the saved key. Check it in Settings > Your key.",
-    "where": "src/vayke/skills/video.py:422"
+    "where": "src/vayke/skills/video.py:618"
   },
   {
     "text": "Gemini could not watch this video. It may be private, unlisted, age-restricted, live or removed; only public YouTube videos can be summarized.",
-    "where": "src/vayke/skills/video.py:423"
+    "where": "src/vayke/skills/video.py:619"
   },
   {
     "text": "This video is too long for Gemini to watch in one go.",
-    "where": "src/vayke/skills/video.py:425"
+    "where": "src/vayke/skills/video.py:621"
   },
   {
     "text": "The Gemini key is out of quota for now (free keys can watch about 8 hours of YouTube a day). Try again later, or check your plan.",
-    "where": "src/vayke/skills/video.py:426"
+    "where": "src/vayke/skills/video.py:622"
   },
   {
     "text": "The Gemini model Vayke uses for videos is not available to this key.",
-    "where": "src/vayke/skills/video.py:428"
+    "where": "src/vayke/skills/video.py:624"
   },
   {
     "text": "Gemini took too long to watch the video. Try again in a moment.",
-    "where": "src/vayke/skills/video.py:429"
+    "where": "src/vayke/skills/video.py:625"
   },
   {
     "text": "Vayke could not reach Gemini. Check your internet connection and try again.",
-    "where": "src/vayke/skills/video.py:430"
+    "where": "src/vayke/skills/video.py:626"
   },
   {
     "text": "Gemini is having trouble right now. Try again in a moment.",
-    "where": "src/vayke/skills/video.py:431"
+    "where": "src/vayke/skills/video.py:627"
   },
   {
     "text": "Gemini declined to summarize this video.",
-    "where": "src/vayke/skills/video.py:432"
+    "where": "src/vayke/skills/video.py:628"
   },
   {
     "text": "Gemini returned no summary for this video.",
-    "where": "src/vayke/skills/video.py:433"
+    "where": "src/vayke/skills/video.py:629"
   },
   {
     "text": "Gemini could not summarize this video.",
-    "where": "src/vayke/skills/video.py:434"
+    "where": "src/vayke/skills/video.py:630"
   },
   {
     "text": "Have Google Gemini watch this YouTube video and summarize it? Gemini counts about 6,000 tokens for each minute of video (about 360,000 for an hour), which uses paid credit on a paid Gemini key.",
-    "where": "src/vayke/skills/video.py:436"
+    "where": "src/vayke/skills/video.py:632"
   },
   {
     "text": "Summarizing a video needs Google Gemini, not {service}. Send this YouTube link to Google with your saved Gemini key? Gemini counts about 6,000 tokens for each minute of video (about 360,000 for an hour), which uses paid credit on a paid Gemini key.",
-    "where": "src/vayke/skills/video.py:438",
+    "where": "src/vayke/skills/video.py:634",
     "note": "Placeholders {service} are filled in by Vayke: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "Your model runs on this PC, but summarizing a video needs Google Gemini. Send this YouTube link to Google with your saved Gemini key? Gemini counts about 6,000 tokens for each minute of video (about 360,000 for an hour), which uses paid credit on a paid Gemini key.",
-    "where": "src/vayke/skills/video.py:441"
+    "where": "src/vayke/skills/video.py:637"
   },
   {
     "text": "Something went wrong while opening that.",
-    "where": "src/vayke/skills/web.py:82"
+    "where": "src/vayke/skills/web.py:138"
   },
   {
     "text": "Could not open {what}: {detail}",
-    "where": "src/vayke/skills/web.py:92",
+    "where": "src/vayke/skills/web.py:151, src/vayke/skills/webmail.py:434",
     "note": "Placeholders {detail}, {what} are filled in by Vayke: keep them, you may move them. {detail} is the service's own explanation, usually in English."
   },
   {
     "text": "A web address is needed.",
-    "where": "src/vayke/skills/web.py:102"
+    "where": "src/vayke/skills/web.py:161"
   },
   {
     "text": "That web address is too long.",
-    "where": "src/vayke/skills/web.py:104, src/vayke/skills/web.py:208"
+    "where": "src/vayke/skills/web.py:163, src/vayke/skills/web.py:273"
   },
   {
     "text": "A web address cannot contain spaces; search for it instead.",
-    "where": "src/vayke/skills/web.py:106"
+    "where": "src/vayke/skills/web.py:165"
   },
   {
     "text": "That web address contains characters a web address cannot have.",
-    "where": "src/vayke/skills/web.py:109"
+    "where": "src/vayke/skills/web.py:168"
   },
   {
     "text": "Vayke only opens web pages (http or https), not \"{scheme}:\" addresses.",
-    "where": "src/vayke/skills/web.py:114",
+    "where": "src/vayke/skills/web.py:173",
     "note": "Placeholders {scheme} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "\"{text}\" does not look like a web address.",
-    "where": "src/vayke/skills/web.py:121",
+    "where": "src/vayke/skills/web.py:180",
     "note": "Placeholders {text} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "That is not a complete web address.",
-    "where": "src/vayke/skills/web.py:129, src/vayke/skills/web.py:116, src/vayke/skills/web.py:127"
+    "where": "src/vayke/skills/web.py:188, src/vayke/skills/web.py:175, src/vayke/skills/web.py:186"
   },
   {
     "text": "Vayke will not open a web address with a user name or password in it.",
-    "where": "src/vayke/skills/web.py:131"
+    "where": "src/vayke/skills/web.py:190"
   },
   {
     "text": "This address downloads a program or script file.",
-    "where": "src/vayke/skills/web.py:170"
+    "where": "src/vayke/skills/web.py:229"
   },
   {
     "text": "This address is on this PC or your local network (such as a router), so Vayke asks first.",
-    "where": "src/vayke/skills/web.py:172"
+    "where": "src/vayke/skills/web.py:231"
   },
   {
     "text": "the page",
-    "where": "src/vayke/skills/web.py:179, src/vayke/skills/web.py:209"
+    "where": "src/vayke/skills/web.py:239, src/vayke/skills/web.py:275"
   },
   {
     "text": "Say what to search for.",
-    "where": "src/vayke/skills/web.py:238"
+    "where": "src/vayke/skills/web.py:306"
   },
   {
     "text": "That search is too long.",
-    "where": "src/vayke/skills/web.py:240"
+    "where": "src/vayke/skills/web.py:308"
   },
   {
     "text": "Vayke cannot search \"{site}\".",
-    "where": "src/vayke/skills/web.py:242",
+    "where": "src/vayke/skills/web.py:310",
     "note": "Placeholders {site} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "\"{domain}\" is not a website name.",
-    "where": "src/vayke/skills/web.py:246",
+    "where": "src/vayke/skills/web.py:314",
     "note": "Placeholders {domain} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "the search",
-    "where": "src/vayke/skills/web.py:268"
+    "where": "src/vayke/skills/web.py:337"
   },
   {
     "text": "\"{address}\" in {field} is not an email address.",
-    "where": "src/vayke/skills/web.py:302",
+    "where": "src/vayke/skills/web.py:372",
     "note": "Placeholders {address}, {field} are filled in by Vayke: keep them, you may move them. {address} is a web address."
   },
   {
     "text": "The subject cannot have line breaks.",
-    "where": "src/vayke/skills/web.py:317"
+    "where": "src/vayke/skills/web.py:387, src/vayke/skills/webmail.py:405"
   },
   {
     "text": "The email is too long to open this way; shorten the text, or use the office skills to draft it in Outlook.",
-    "where": "src/vayke/skills/web.py:324"
+    "where": "src/vayke/skills/web.py:394"
+  },
+  {
+    "text": "Windows has no email app set for new emails, so Vayke opened nothing. Say which to use: Gmail or Outlook on the web in your browser, or Outlook on this PC.",
+    "where": "src/vayke/skills/web.py:399"
   },
   {
     "text": "a new email",
-    "where": "src/vayke/skills/web.py:331"
+    "where": "src/vayke/skills/web.py:419, src/vayke/skills/webmail.py:434"
+  },
+  {
+    "text": "Vayke did not find a new email open in Gmail or Outlook on the web. Open a new email first, or ask Vayke to write one.",
+    "where": "src/vayke/skills/webmail.py:71"
+  },
+  {
+    "text": "Vayke could not find the attach button in the new email.",
+    "where": "src/vayke/skills/webmail.py:73"
+  },
+  {
+    "text": "More than one email is being written in that window. Close the others, or attach the file yourself.",
+    "where": "src/vayke/skills/webmail.py:74"
+  },
+  {
+    "text": "The window for choosing a file did not open.",
+    "where": "src/vayke/skills/webmail.py:76"
+  },
+  {
+    "text": "Vayke could not fill in the window for choosing a file, so it closed it.",
+    "where": "src/vayke/skills/webmail.py:77"
+  },
+  {
+    "text": "The window for choosing a file did not take the file, so Vayke closed it.",
+    "where": "src/vayke/skills/webmail.py:78"
+  },
+  {
+    "text": "\"{name}\" is not a file Vayke can find. Give its full path.",
+    "where": "src/vayke/skills/webmail.py:79",
+    "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
+  },
+  {
+    "text": "\"{name}\" is larger than 25 MB, too big to attach to an email. Share it from OneDrive or Google Drive instead.",
+    "where": "src/vayke/skills/webmail.py:80",
+    "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
+  },
+  {
+    "text": "Vayke attaches at most 10 files to one email.",
+    "where": "src/vayke/skills/webmail.py:82"
+  },
+  {
+    "text": "This conversation stays on this PC, so Vayke does not upload files to a web mail service.",
+    "where": "src/vayke/skills/webmail.py:83"
+  },
+  {
+    "text": "Say which file to attach.",
+    "where": "src/vayke/skills/webmail.py:381"
+  },
+  {
+    "text": "The email is too long to open this way; shorten the text, or ask for an Outlook draft on this PC.",
+    "where": "src/vayke/skills/webmail.py:416"
+  },
+  {
+    "text": "Vayke writes web emails in Gmail or Outlook on the web.",
+    "where": "src/vayke/skills/webmail.py:426"
+  },
+  {
+    "text": "Something went wrong while writing the email.",
+    "where": "src/vayke/skills/webmail.py:471"
   },
   {
     "text": "Allowed",
@@ -6197,7 +6286,7 @@
   },
   {
     "text": "What can I say?",
-    "where": "src/vayke/ui/help_window.py:74, src/vayke/ui/help_window.py:83, src/vayke/ui/history.py:457, src/vayke/ui/panel.py:1598, src/vayke/ui/settings.py:1667, src/vayke/ui/tray.py:214",
+    "where": "src/vayke/ui/help_window.py:74, src/vayke/ui/help_window.py:83, src/vayke/ui/history.py:457, src/vayke/ui/panel.py:1598, src/vayke/ui/settings.py:1672, src/vayke/ui/tray.py:214",
     "note": "Link. opens a list of example requests Button label: keep it short. Menu item. menu item; opens a list of example requests"
   },
   {
@@ -6711,7 +6800,7 @@
   },
   {
     "text": "Model",
-    "where": "src/vayke/ui/onboarding.py:377, src/vayke/ui/settings.py:628, src/vayke/ui/settings.py:1837, src/vayke/ui/widgets.py:3186",
+    "where": "src/vayke/ui/onboarding.py:377, src/vayke/ui/settings.py:628, src/vayke/ui/settings.py:1864, src/vayke/ui/widgets.py:3186",
     "note": "field label: the AI model Settings row: a title or its one-line description. Accessible name, read aloud by screen readers. the AI model a service uses (the field holds its name)"
   },
   {
@@ -7061,7 +7150,7 @@
   },
   {
     "text": "Download",
-    "where": "src/vayke/ui/open_models_guide.py:145, src/vayke/ui/settings.py:1976",
+    "where": "src/vayke/ui/open_models_guide.py:145, src/vayke/ui/settings.py:2003",
     "note": "Button label: keep it short. downloads the model through Ollama Link."
   },
   {
@@ -7076,7 +7165,7 @@
   },
   {
     "text": "Cancel",
-    "where": "src/vayke/ui/open_models_guide.py:165, src/vayke/ui/settings.py:1798, src/vayke/ui/widgets.py:3306, src/vayke/ui/workflows_page.py:106",
+    "where": "src/vayke/ui/open_models_guide.py:165, src/vayke/ui/settings.py:1825, src/vayke/ui/widgets.py:3306, src/vayke/ui/workflows_page.py:106",
     "note": "Button label: keep it short. stops a download Inline question with two buttons: keep the buttons short."
   },
   {
@@ -7683,12 +7772,12 @@
   },
   {
     "text": "Advanced",
-    "where": "src/vayke/ui/settings.py:43, src/vayke/ui/settings.py:1756",
+    "where": "src/vayke/ui/settings.py:43, src/vayke/ui/settings.py:1783",
     "note": "settings page name in the side rail Page title or the lead sentence under it."
   },
   {
     "text": "About",
-    "where": "src/vayke/ui/settings.py:44, src/vayke/ui/settings.py:1930",
+    "where": "src/vayke/ui/settings.py:44, src/vayke/ui/settings.py:1957",
     "note": "settings page name in the side rail Page title or the lead sentence under it."
   },
   {
@@ -8188,7 +8277,7 @@
   },
   {
     "text": " s",
-    "where": "src/vayke/ui/settings.py:517, src/vayke/ui/settings.py:1156, src/vayke/ui/settings.py:1761",
+    "where": "src/vayke/ui/settings.py:517, src/vayke/ui/settings.py:1156, src/vayke/ui/settings.py:1788",
     "note": "unit after a number of seconds; keep the leading space"
   },
   {
@@ -8236,11 +8325,11 @@
   },
   {
     "text": "Vayke does not show it again.",
-    "where": "src/vayke/ui/settings.py:603, src/vayke/ui/settings.py:1845"
+    "where": "src/vayke/ui/settings.py:603, src/vayke/ui/settings.py:1872"
   },
   {
     "text": "Kept in Windows Credential Manager, never in a file.",
-    "where": "src/vayke/ui/settings.py:604, src/vayke/ui/settings.py:1849",
+    "where": "src/vayke/ui/settings.py:604, src/vayke/ui/settings.py:1876",
     "note": "Settings row: a title or its one-line description."
   },
   {
@@ -8549,7 +8638,7 @@
   },
   {
     "text": " px",
-    "where": "src/vayke/ui/settings.py:1182, src/vayke/ui/settings.py:1779",
+    "where": "src/vayke/ui/settings.py:1182, src/vayke/ui/settings.py:1806",
     "note": "unit after a number of pixels; keep the leading space"
   },
   {
@@ -8850,375 +8939,390 @@
     "note": "Heading of a group of settings."
   },
   {
+    "text": "Browser for web tasks",
+    "where": "src/vayke/ui/settings.py:1651, src/vayke/ui/settings.py:1666",
+    "note": "Accessible name, read aloud by screen readers. Settings row: a title or its one-line description."
+  },
+  {
     "text": "Show the companion",
-    "where": "src/vayke/ui/settings.py:1649, src/vayke/ui/settings.py:1656",
+    "where": "src/vayke/ui/settings.py:1652, src/vayke/ui/settings.py:1659",
     "note": "Switch label. Settings row: a title or its one-line description."
   },
   {
     "text": "Let screenshots show Vayke",
-    "where": "src/vayke/ui/settings.py:1650, src/vayke/ui/settings.py:1658",
+    "where": "src/vayke/ui/settings.py:1653, src/vayke/ui/settings.py:1661",
     "note": "Switch label. Vayke's windows appear in the user's screenshots Settings row: a title or its one-line description."
   },
   {
     "text": "Start with Windows",
-    "where": "src/vayke/ui/settings.py:1652, src/vayke/ui/settings.py:1651",
+    "where": "src/vayke/ui/settings.py:1655, src/vayke/ui/settings.py:1654",
     "note": "Settings row: a title or its one-line description. Switch label."
   },
   {
     "text": "Vayke waits quietly in the tray after you sign in.",
-    "where": "src/vayke/ui/settings.py:1652, src/vayke/ui/settings.py:1745",
+    "where": "src/vayke/ui/settings.py:1655, src/vayke/ui/settings.py:1772",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "The orb on screen that shows where Vayke is looking and what it is doing.",
-    "where": "src/vayke/ui/settings.py:1656",
-    "note": "Settings row: a title or its one-line description."
-  },
-  {
-    "text": "Vayke's windows and the orb show in your screenshots, recordings and screen sharing. Vayke never sees itself either way. Turn it off to keep Vayke out of every capture; the glass then shows what is behind it more exactly.",
     "where": "src/vayke/ui/settings.py:1659",
     "note": "Settings row: a title or its one-line description."
   },
   {
+    "text": "Vayke's windows and the orb show in your screenshots, recordings and screen sharing. Vayke never sees itself either way. Turn it off to keep Vayke out of every capture; the glass then shows what is behind it more exactly.",
+    "where": "src/vayke/ui/settings.py:1662",
+    "note": "Settings row: a title or its one-line description."
+  },
+  {
+    "text": "Where Vayke opens pages, Gmail and YouTube when you don't name a browser.",
+    "where": "src/vayke/ui/settings.py:1666",
+    "note": "Settings row: a title or its one-line description."
+  },
+  {
     "text": "Help",
-    "where": "src/vayke/ui/settings.py:1664",
+    "where": "src/vayke/ui/settings.py:1669",
     "note": "Heading of a group of settings. a group of settings about getting help"
   },
   {
     "text": "Show tips",
-    "where": "src/vayke/ui/settings.py:1665, src/vayke/ui/settings.py:1670",
+    "where": "src/vayke/ui/settings.py:1670, src/vayke/ui/settings.py:1675",
     "note": "Switch label. Settings row: a title or its one-line description."
   },
   {
     "text": "Show me around again",
-    "where": "src/vayke/ui/settings.py:1666, src/vayke/ui/settings.py:1959",
+    "where": "src/vayke/ui/settings.py:1671, src/vayke/ui/settings.py:1986",
     "note": "Button label: keep it short. opens setup again, from the first step"
   },
   {
     "text": "A short tip the first time something new happens. Each one shows only once.",
-    "where": "src/vayke/ui/settings.py:1670",
+    "where": "src/vayke/ui/settings.py:1675",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Setup and tour",
-    "where": "src/vayke/ui/settings.py:1672",
+    "where": "src/vayke/ui/settings.py:1677",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Go through setup again: your key, your microphone and how Vayke helps.",
-    "where": "src/vayke/ui/settings.py:1672",
+    "where": "src/vayke/ui/settings.py:1677",
     "note": "Settings row: a title or its one-line description. a setting's title; the button opens setup again"
   },
   {
     "text": "Things to say",
-    "where": "src/vayke/ui/settings.py:1674",
+    "where": "src/vayke/ui/settings.py:1679",
     "note": "Settings row: a title or its one-line description. a setting's title; the button opens a list of example requests"
   },
   {
     "text": "Requests that work well, by kind.",
-    "where": "src/vayke/ui/settings.py:1674",
+    "where": "src/vayke/ui/settings.py:1679",
     "note": "Settings row: a title or its one-line description. a setting's title; the button opens a list of example requests"
   },
   {
+    "text": "Windows default",
+    "where": "src/vayke/ui/settings.py:1728",
+    "note": "use the browser Windows opens links with"
+  },
+  {
     "text": "Windows did not let Vayke change this. Try again, or add it in Task Manager > Startup.",
-    "where": "src/vayke/ui/settings.py:1749",
+    "where": "src/vayke/ui/settings.py:1776",
     "note": "use the names Windows shows in your language"
   },
   {
     "text": "For experts. The defaults suit most people; change these only if you know you need to.",
-    "where": "src/vayke/ui/settings.py:1756",
+    "where": "src/vayke/ui/settings.py:1783",
     "note": "Page title or the lead sentence under it."
   },
   {
     "text": "Limits for one request",
-    "where": "src/vayke/ui/settings.py:1758",
+    "where": "src/vayke/ui/settings.py:1785",
     "note": "Heading of a group of settings."
   },
   {
     "text": " times",
-    "where": "src/vayke/ui/settings.py:1760",
+    "where": "src/vayke/ui/settings.py:1787",
     "note": "unit after a number of looks at the screen (\"15 times\"); keep the leading space"
   },
   {
     "text": " words",
-    "where": "src/vayke/ui/settings.py:1763",
+    "where": "src/vayke/ui/settings.py:1790",
     "note": "unit after a number of words; keep the leading space"
   },
   {
     "text": "Double-check before saying done",
-    "where": "src/vayke/ui/settings.py:1764, src/vayke/ui/settings.py:1773",
+    "where": "src/vayke/ui/settings.py:1791, src/vayke/ui/settings.py:1800",
     "note": "Switch label. Settings row: a title or its one-line description."
   },
   {
     "text": "Looks at the screen",
-    "where": "src/vayke/ui/settings.py:1767",
+    "where": "src/vayke/ui/settings.py:1794",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Vayke stops and tells you how far it got after looking at the screen this many times.",
-    "where": "src/vayke/ui/settings.py:1767",
+    "where": "src/vayke/ui/settings.py:1794",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Time",
-    "where": "src/vayke/ui/settings.py:1769",
+    "where": "src/vayke/ui/settings.py:1796",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "In seconds. Vayke stops after this long, finished or not.",
-    "where": "src/vayke/ui/settings.py:1769",
+    "where": "src/vayke/ui/settings.py:1796",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Longest reply",
-    "where": "src/vayke/ui/settings.py:1771",
+    "where": "src/vayke/ui/settings.py:1798",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "About how many words Vayke may write each time it decides what to do. Larger allows longer plans and costs more.",
-    "where": "src/vayke/ui/settings.py:1771",
+    "where": "src/vayke/ui/settings.py:1798",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Looks at the screen once more before reporting success. When it is off, a change that nothing read back is reported as finished, not confirmed.",
-    "where": "src/vayke/ui/settings.py:1773",
+    "where": "src/vayke/ui/settings.py:1800",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "What Vayke sees",
-    "where": "src/vayke/ui/settings.py:1778",
+    "where": "src/vayke/ui/settings.py:1805",
     "note": "Heading of a group of settings."
   },
   {
     "text": " / 100",
-    "where": "src/vayke/ui/settings.py:1780",
+    "where": "src/vayke/ui/settings.py:1807",
     "note": "after a score, e.g. \"70 / 100\"; keep the leading space"
   },
   {
     "text": " ms",
-    "where": "src/vayke/ui/settings.py:1781",
+    "where": "src/vayke/ui/settings.py:1808",
     "note": "unit after a number of milliseconds; keep the leading space"
   },
   {
     "text": " controls",
-    "where": "src/vayke/ui/settings.py:1782",
+    "where": "src/vayke/ui/settings.py:1809",
     "note": "unit after a number of buttons, fields and links; keep the leading space"
   },
   {
     "text": "Screenshot size",
-    "where": "src/vayke/ui/settings.py:1785",
+    "where": "src/vayke/ui/settings.py:1812",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "The longest side of each screenshot, in pixels. Smaller is faster and cheaper; larger reads small text better.",
-    "where": "src/vayke/ui/settings.py:1785",
+    "where": "src/vayke/ui/settings.py:1812",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Picture sharpness",
-    "where": "src/vayke/ui/settings.py:1787",
+    "where": "src/vayke/ui/settings.py:1814",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "A score out of 100, from 30 (smallest file) to 95 (sharpest picture).",
-    "where": "src/vayke/ui/settings.py:1787",
+    "where": "src/vayke/ui/settings.py:1814",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Wait for the screen",
-    "where": "src/vayke/ui/settings.py:1789",
+    "where": "src/vayke/ui/settings.py:1816",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "In milliseconds (1,000 ms is one second): how long Vayke waits for the screen to react after each step.",
-    "where": "src/vayke/ui/settings.py:1789",
+    "where": "src/vayke/ui/settings.py:1816",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Controls read per window",
-    "where": "src/vayke/ui/settings.py:1791",
+    "where": "src/vayke/ui/settings.py:1818",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "How many buttons, fields and links Vayke reads in each window.",
-    "where": "src/vayke/ui/settings.py:1791",
+    "where": "src/vayke/ui/settings.py:1818",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Reset this page to the defaults",
-    "where": "src/vayke/ui/settings.py:1797",
+    "where": "src/vayke/ui/settings.py:1824",
     "note": "Inline question with two buttons: keep the buttons short. the eight settings on this page"
   },
   {
     "text": "Reset all eight?",
-    "where": "src/vayke/ui/settings.py:1797",
+    "where": "src/vayke/ui/settings.py:1824",
     "note": "Inline question with two buttons: keep the buttons short. the eight settings on this page"
   },
   {
     "text": "Reset",
-    "where": "src/vayke/ui/settings.py:1798",
+    "where": "src/vayke/ui/settings.py:1825",
     "note": "Inline question with two buttons: keep the buttons short."
   },
   {
     "text": "Decision model",
-    "where": "src/vayke/ui/settings.py:1825, src/vayke/ui/settings.py:1832, src/vayke/ui/settings.py:1833",
+    "where": "src/vayke/ui/settings.py:1852, src/vayke/ui/settings.py:1859, src/vayke/ui/settings.py:1860",
     "note": "Heading of a group of settings. a fast AI model that only answers yes-or-no and pick-one questions Accessible name, read aloud by screen readers. Settings row: a title or its one-line description."
   },
   {
     "text": "Answers quick questions about the screen, such as “is this step done?” or “which of these buttons is it?”, much faster than the chat model.",
-    "where": "src/vayke/ui/settings.py:1826"
+    "where": "src/vayke/ui/settings.py:1853"
   },
   {
     "text": "Decision model name",
-    "where": "src/vayke/ui/settings.py:1836",
+    "where": "src/vayke/ui/settings.py:1863",
     "note": "Accessible name, read aloud by screen readers."
   },
   {
     "text": "Leave it empty for the usual one.",
-    "where": "src/vayke/ui/settings.py:1837",
+    "where": "src/vayke/ui/settings.py:1864",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "32 letters and digits",
-    "where": "src/vayke/ui/settings.py:1841",
+    "where": "src/vayke/ui/settings.py:1868",
     "note": "Placeholder text in an empty field. what a Cloudflare account ID looks like"
   },
   {
     "text": "Cloudflare account ID",
-    "where": "src/vayke/ui/settings.py:1842, src/vayke/ui/settings.py:1844",
+    "where": "src/vayke/ui/settings.py:1869, src/vayke/ui/settings.py:1871",
     "note": "Accessible name, read aloud by screen readers. Settings row: a title or its one-line description."
   },
   {
     "text": "On your Cloudflare dashboard, under Workers AI.",
-    "where": "src/vayke/ui/settings.py:1844",
+    "where": "src/vayke/ui/settings.py:1871",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Cloudflare key",
-    "where": "src/vayke/ui/settings.py:1849",
+    "where": "src/vayke/ui/settings.py:1876",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Test",
-    "where": "src/vayke/ui/settings.py:1855, src/vayke/ui/widgets.py:3345, src/vayke/ui/widgets.py:3557, src/vayke/ui/widgets.py:3536",
+    "where": "src/vayke/ui/settings.py:1882, src/vayke/ui/widgets.py:3345, src/vayke/ui/widgets.py:3557, src/vayke/ui/widgets.py:3536",
     "note": "Button label: keep it short. button that asks the decision model one question button that checks a key works shown on the Test button while a key is being checked"
   },
   {
     "text": "Ask the decision model one question about a small picture",
-    "where": "src/vayke/ui/settings.py:1856",
+    "where": "src/vayke/ui/settings.py:1883",
     "note": "Tooltip."
   },
   {
     "text": "Asking the decision model",
-    "where": "src/vayke/ui/settings.py:1908",
+    "where": "src/vayke/ui/settings.py:1935",
     "note": "shown while the Test runs"
   },
   {
     "text": "It works. It answered in {ms} ms.",
-    "where": "src/vayke/ui/settings.py:1914",
+    "where": "src/vayke/ui/settings.py:1941",
     "note": "{ms} is a number of milliseconds Placeholders {ms} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Version {version}",
-    "where": "src/vayke/ui/settings.py:1938, src/vayke/ui/settings.py:2015",
+    "where": "src/vayke/ui/settings.py:1965, src/vayke/ui/settings.py:2042",
     "note": "Placeholders {version} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "A voice and screen agent for Windows. Say it, and it is done.",
-    "where": "src/vayke/ui/settings.py:1940"
+    "where": "src/vayke/ui/settings.py:1967"
   },
   {
     "text": "Freefall on GitHub",
-    "where": "src/vayke/ui/settings.py:1945",
+    "where": "src/vayke/ui/settings.py:1972",
     "note": "Link."
   },
   {
     "text": "Project page",
-    "where": "src/vayke/ui/settings.py:1946",
+    "where": "src/vayke/ui/settings.py:1973",
     "note": "Link."
   },
   {
     "text": "Licence",
-    "where": "src/vayke/ui/settings.py:1949",
+    "where": "src/vayke/ui/settings.py:1976",
     "note": "Settings row: a title or its one-line description. the software licence"
   },
   {
     "text": "Free and open source.",
-    "where": "src/vayke/ui/settings.py:1949",
+    "where": "src/vayke/ui/settings.py:1976",
     "note": "Settings row: a title or its one-line description. the software licence"
   },
   {
     "text": "Credit",
-    "where": "src/vayke/ui/settings.py:1950",
+    "where": "src/vayke/ui/settings.py:1977",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Built on ideas from Freefall (MIT).",
-    "where": "src/vayke/ui/settings.py:1950",
+    "where": "src/vayke/ui/settings.py:1977",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Source code",
-    "where": "src/vayke/ui/settings.py:1951",
+    "where": "src/vayke/ui/settings.py:1978",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Read it, report a problem, or help out.",
-    "where": "src/vayke/ui/settings.py:1951",
+    "where": "src/vayke/ui/settings.py:1978",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "No telemetry",
-    "where": "src/vayke/ui/settings.py:1952",
+    "where": "src/vayke/ui/settings.py:1979",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Vayke sends nothing to its makers. Your screen and voice go only to the service whose key you added.",
-    "where": "src/vayke/ui/settings.py:1952",
+    "where": "src/vayke/ui/settings.py:1979",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Open the log folder",
-    "where": "src/vayke/ui/settings.py:1960",
+    "where": "src/vayke/ui/settings.py:1987",
     "note": "Button label: keep it short."
   },
   {
     "text": "Updates",
-    "where": "src/vayke/ui/settings.py:1972",
+    "where": "src/vayke/ui/settings.py:1999",
     "note": "Heading of a group of settings."
   },
   {
     "text": "Check for updates",
-    "where": "src/vayke/ui/settings.py:1973, src/vayke/ui/settings.py:1992",
+    "where": "src/vayke/ui/settings.py:2000, src/vayke/ui/settings.py:2019",
     "note": "Switch label. Settings row: a title or its one-line description."
   },
   {
     "text": "Check now",
-    "where": "src/vayke/ui/settings.py:1975",
+    "where": "src/vayke/ui/settings.py:2002",
     "note": "Button label: keep it short. button; asks GitHub for the newest version"
   },
   {
     "text": "Once a day, Vayke asks GitHub for the number of the newest version. Nothing about you or this PC is sent. Vayke never installs anything by itself.",
-    "where": "src/vayke/ui/settings.py:1992",
+    "where": "src/vayke/ui/settings.py:2019",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Checking…",
-    "where": "src/vayke/ui/settings.py:2007",
+    "where": "src/vayke/ui/settings.py:2034",
     "note": "while asking GitHub for the newest version"
   },
   {
     "text": "Vayke {version} is available.",
-    "where": "src/vayke/ui/settings.py:2009",
+    "where": "src/vayke/ui/settings.py:2036",
     "note": "Placeholders {version} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "You have the newest version.",
-    "where": "src/vayke/ui/settings.py:2011"
+    "where": "src/vayke/ui/settings.py:2038"
   },
   {
     "text": "Vayke could not reach GitHub. Check your internet connection and try again.",
-    "where": "src/vayke/ui/settings.py:2013"
+    "where": "src/vayke/ui/settings.py:2040"
   },
   {
     "text": "Shared window",

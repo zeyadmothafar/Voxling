@@ -556,7 +556,8 @@ class Access:
 # browser page, the desktop): refused while one window is shared.
 _SCREEN_SKILLS = frozenset({
     "apps.show_desktop", "apps.snap_side_by_side", "files.open", "files.reveal", "web.open", "web.email",
-    "web.calendar", "web.search", "web.video_summary", "web.video_time", "system.open_settings",
+    "web.calendar", "web.search", "web.video_summary", "web.video_time", "web.mail_draft", "web.mail_attach",
+    "system.open_settings",
     "clipboard.screenshot", "apps.front", "apps.list",
 })
 
