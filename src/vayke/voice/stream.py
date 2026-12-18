@@ -878,6 +878,16 @@ class EchoGuard:
       ``open_chunks`` chunks in a row; then the gate stays open until the
       user's voice has not stood out for 500 ms. So the user can still
       interrupt by speaking up, and the first ~80 ms of that are lost.
+      ``heard_user`` is True for the chunk that opened it so: the user talks
+      over Vayke, and the conversation stops Vayke's voice.
+      The coupling is learned while the gate is closed, which is not always
+      echo alone: a microphone far above the predicted echo (but not loud
+      enough to open the gate) is as likely the user speaking softly, so the
+      estimate rises more slowly then, and never more than ``RISE_PER_STRETCH_DB`` above its lowest
+      value while one stretch of Vayke's speech plays. Without that bound, a
+      user talking over Vayke just below the line taught the guard that their
+      voice was echo, and the line rose with them until nothing they said
+      could open it.
     * "auto": "headphones" when the default output's name looks like a
       headset, "speakers" otherwise.
 
@@ -891,6 +901,8 @@ class EchoGuard:
     MIN_OPEN_DB = -50.0
     LEARN_MIN_SPEAKER_DB = -45.0  # learn the coupling only from clearly audible output
     LEARN_MIN_COUPLING_DB = -32.0  # silence or a delayed echo must not make the gate too permissive
+    RISE_NEAR_DB = 4.0  # echo up to this much above the estimate is learned quickly (the volume went up)
+    RISE_PER_STRETCH_DB = 3.0  # the most the estimate rises while one stretch of Vayke's speech plays
 
     def __init__(
         self,
@@ -914,6 +926,8 @@ class EchoGuard:
         self.refresh(output_name)
         self.coupling_db = 0.0  # echo at the mic minus speaker level; starts high (safe) and learns down
         self.noise_db = -60.0  # room noise at the mic while the speaker is quiet
+        self._stretch_low = self.coupling_db  # the lowest estimate in this stretch of Vayke's speech
+        self.heard_user = False  # the last chunk opened the gate for the user's voice over Vayke's
         self.reset()
 
     def reset(self) -> None:
@@ -962,6 +976,7 @@ class EchoGuard:
 
     def process(self, pcm: bytes, speaker_playing: bool, speaker_level: float) -> bytes:
         """The chunk unchanged, or silence of the same length."""
+        self.heard_user = False
         if self._effective == "headphones":
             self._open = True
             return pcm
@@ -974,6 +989,8 @@ class EchoGuard:
         ref_db = max(db for _, db in self._ref)
 
         if speaker_playing:
+            if self._tail <= 0.0:  # a new stretch of Vayke's speech
+                self._stretch_low = self.coupling_db
             self._tail = self.TAIL_MS
         else:
             self._tail = max(0.0, self._tail - dur)
@@ -997,12 +1014,22 @@ class EchoGuard:
             self._loud += 1
             if self._loud >= self.open_chunks:
                 self._held, self._quiet_ms = True, 0.0
+                self.heard_user = True
         else:
             self._loud = 0
             if ref_db >= self.LEARN_MIN_SPEAKER_DB and mic_db > self.noise_db + self.CLOSE_HYSTERESIS_DB:
                 obs = max(self.LEARN_MIN_COUPLING_DB, mic_db - ref_db)
-                rate = 0.5 if obs > self.coupling_db else 0.1  # quick to rise, slower to fall
-                self.coupling_db += (obs - self.coupling_db) * rate
+                if obs <= self.coupling_db:
+                    rate = 0.1  # slower to fall
+                elif obs <= self.coupling_db + self.RISE_NEAR_DB:
+                    rate = 0.5  # a little louder echo (the volume went up): quick to rise
+                else:
+                    rate = 0.15  # far above the echo: as likely the user speaking softly, so slower
+                learned = self.coupling_db + (obs - self.coupling_db) * rate
+                if learned > self.coupling_db:
+                    learned = min(learned, max(self.coupling_db, self._stretch_low + self.RISE_PER_STRETCH_DB))
+                self.coupling_db = learned
+                self._stretch_low = min(self._stretch_low, learned)
         self._open = self._held
         return pcm if self._held else bytes(len(pcm))
 

@@ -676,6 +676,31 @@ def _skill_step(name: str, raw_args: Any) -> str:
         return ""
 
 
+_LANGUAGE_KEYS = ("language", "lang", "in", "output_language")
+
+
+def _in_language(name: str, raw_args: Any, language: str, registry: Any) -> Any:
+    """A skill that writes for the user (``web.video_summary``) writes in the language of the conversation
+    when the model did not say which: else its English would be read out to someone speaking Arabic."""
+    if not language:
+        return raw_args
+    try:
+        import json
+
+        skill = registry.get(name)
+        props = (getattr(skill, "params", None) or {}).get("properties") or {}
+        if "language" not in props:
+            return raw_args
+        args = json.loads(raw_args or "{}") if isinstance(raw_args, str) else raw_args
+        if args is None:
+            args = {}
+        if not isinstance(args, dict) or any(str(args.get(k) or "").strip() for k in _LANGUAGE_KEYS):
+            return raw_args
+        return {**args, "language": language}
+    except Exception:  # noqa: BLE001 - the runner reports bad arguments itself
+        return raw_args
+
+
 def _ing(label: str) -> str:
     """'Click "Send"' -> 'Clicking "Send"' (at most 80 characters). The first word is matched
     whatever its case, and "Right click" (with a space) reads as "Right-click"."""
@@ -2001,6 +2026,9 @@ class LiveTools:
         # Never discard a body or path supplied alongside the skill name. The
         # runner still validates these fields against the skill's schema.
         raw = extra or args.get("args")
+        lang = self._reply_language()
+        if lang:
+            raw = _in_language(name, raw, lang, self.skills.registry)
         if self.job_running or self.screen_running:
             return {"ok": False, "skill": name,
                     "error": "A longer job is still working on the screen. Wait for it, or stop it first."}
@@ -2560,6 +2588,13 @@ class LiveTools:
             return f"[Vayke] The user said yes {how} to: {pc.what}. {state}{extra}"
         reason = _NO_REASONS.get(pc.how, "it was not allowed")
         return f"[Vayke] Not done: {pc.what}, because {reason}."
+
+    def _reply_language(self) -> str:
+        """The conversation's language by name ("Arabic"), "" when it can't be named."""
+        try:
+            return str(getattr(self.h, "reply_language", lambda: "")() or "")
+        except Exception:  # noqa: BLE001
+            return ""
 
     def on_user_line(self, text: str) -> None:
         """A finished line the user said (or typed). A clear yes or no answers a waiting step."""
