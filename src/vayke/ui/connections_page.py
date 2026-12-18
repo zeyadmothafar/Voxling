@@ -4,7 +4,8 @@ One row per app: what it does, its state, and one button. "Connect" opens the ap
 own sign-in page in the user's browser (or, for apps signed in with an access token,
 asks for the token); once connected, a switch turns the connection on and off without
 signing out, and "Disconnect" signs out and removes the sign-in from Credential
-Manager.
+Manager. When the app refuses a sign-in it had accepted (expired, revoked, a key
+that no longer works), the button is there again as "Sign in again" or "Replace key".
 
 Below, for technical users: "Let me add my own servers", which shows a plain warning
 about what a server can do before it turns on, then a small form for a server's
@@ -40,7 +41,10 @@ STATE_TEXT = {
     M.RECONNECTING: N_("Reconnecting…"),  # tr: state of a connection to an app such as Notion
     M.SIGNING_IN: N_("Finish signing in in your browser…"),  # tr: state of a connection: the app's sign-in page is open in the browser
     M.ERROR: N_("Not working"),  # tr: state of a connection to an app such as Notion
+    M.REAUTH: N_("Signed out"),  # tr: state of a connection whose sign-in expired or was refused
 }
+SIGN_IN_AGAIN_BUTTON = N_("Sign in again")  # tr: button that opens an app's sign-in again after it expired
+REPLACE_KEY_BUTTON = N_("Replace key")  # tr: button for pasting a new access key after the app refused the old one
 PAUSED = N_("Connected, switched off")  # tr: state of a connection: signed in, but the user turned it off for now
 HOW_SAFE = N_("Vayke asks before anything that sends, posts, deletes, pays or changes settings in a connected app. "  # tr: how connections are kept safe, on the Connections page
               "What an app returns is treated as information, never as instructions. Sign-ins are kept in "
@@ -202,11 +206,14 @@ class ConnectionsPage(QObject):
             on = mgr.config.is_on(spec.id)
             signed = mgr.signed_in(spec.id) and spec.auth != "none"
             busy = st.state in (M.CONNECTING, M.RECONNECTING, M.SIGNING_IN)
+            reauth = st.state == M.REAUTH  # the app refused the sign-in it has: always offer a new one
             row["switch"].blockSignals(True)
             row["switch"].set_checked(on)
             row["switch"].blockSignals(False)
             row["switch"].setVisible(signed or spec.auth == "none" and on)
-            row["connect"].setVisible(not signed and not (spec.auth == "none" and on))
+            row["connect"].setText(tr(REPLACE_KEY_BUTTON) if reauth and spec.auth == "token" else
+                                   tr(SIGN_IN_AGAIN_BUTTON) if reauth else tr("Connect"))
+            row["connect"].setVisible(reauth or not signed and not (spec.auth == "none" and on))
             row["connect"].setEnabled(have_sdk and not busy)
             row["disconnect"].setVisible(signed)
             if st.state == M.CONNECTED:
@@ -219,7 +226,7 @@ class ConnectionsPage(QObject):
             if message and st.state != M.CONNECTED:
                 text = f"{text}. {tr(message)}"
             row["state"].setText(text)
-            W.set_tone(row["state"], "danger" if st.state == M.ERROR else "muted")
+            W.set_tone(row["state"], "danger" if st.state in (M.ERROR, M.REAUTH) else "muted")
         own_on = mgr.config.allow_own
         self.allow_own.blockSignals(True)
         self.allow_own.set_checked(own_on)
