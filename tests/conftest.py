@@ -1,5 +1,65 @@
 """Shared test set-up."""
+import functools
+import os
+import sys
+
 import pytest
+
+
+# --------------------------------------------------------------------------- what this PC has
+# Tests that need a real part of the PC carry a marker (registered in pyproject.toml). Where the
+# part is missing, as on a GitHub runner, they skip with the reason; where it is there they run.
+
+
+@functools.cache
+def _no_desktop() -> str | None:
+    """Why real windows, screen capture and UI Automation cannot work here; None when they can."""
+    if sys.platform != "win32":
+        return "needs a Windows desktop"
+    if os.environ.get("VAYKE_TESTS_NO_DESKTOP"):
+        return "VAYKE_TESTS_NO_DESKTOP is set: no tests of real windows, the screen or UI Automation"
+    import ctypes
+    from ctypes import wintypes
+
+    class UserObjectFlags(ctypes.Structure):
+        _fields_ = [("fInherit", wintypes.BOOL), ("fReserved", wintypes.BOOL), ("dwFlags", wintypes.DWORD)]
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.GetProcessWindowStation.restype = wintypes.HANDLE
+    user32.GetUserObjectInformationW.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p,
+                                                 wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+    flags, needed = UserObjectFlags(), wintypes.DWORD()
+    station = user32.GetProcessWindowStation()
+    uoi_flags, wsf_visible = 1, 0x0001
+    if not (station and user32.GetUserObjectInformationW(station, uoi_flags, ctypes.byref(flags),
+                                                          ctypes.sizeof(flags), ctypes.byref(needed))
+            and flags.dwFlags & wsf_visible):
+        return "no interactive desktop: this process runs without one (as a service does)"
+    if user32.GetSystemMetrics(0) <= 0 or user32.GetSystemMetrics(1) <= 0:  # SM_CXSCREEN, SM_CYSCREEN
+        return "no interactive desktop: Windows reports no screen"
+    return None
+
+
+@functools.cache
+def _no_audio_output() -> str | None:
+    """Why there is no sound output device to read the volume of; None when there is one."""
+    if sys.platform != "win32":
+        return "needs Windows audio"
+    import ctypes
+
+    if ctypes.WinDLL("winmm").waveOutGetNumDevs() == 0:
+        return "no sound output device on this PC (a GitHub runner has none)"
+    return None
+
+
+_NEEDS = {"desktop": _no_desktop, "audio_output": _no_audio_output}
+
+
+def pytest_collection_modifyitems(config, items):
+    for item in items:
+        for name, missing in _NEEDS.items():
+            if item.get_closest_marker(name) is not None and (reason := missing()):
+                item.add_marker(pytest.mark.skip(reason=f"{name}: {reason}"))
 
 
 @pytest.fixture(autouse=True)

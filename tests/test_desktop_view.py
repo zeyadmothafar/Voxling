@@ -36,6 +36,7 @@ def test_interfaces_follow_the_sdk_vtable_order():
 
 
 @windows_only
+@pytest.mark.desktop
 def test_reading_the_real_desktop_changes_nothing():
     first = desktop_view.desktop_state()
     assert first["view_class"] == "SHELLDLL_DefView", "the desktop's view window answered"
