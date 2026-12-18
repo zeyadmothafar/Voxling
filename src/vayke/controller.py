@@ -1596,6 +1596,12 @@ class Controller(QObject):
             private.end()
             self.bridge.bubble.emit(N_("Private mode is off."), 5000)
             return
+        if what == "online":  # "on this PC only" off: still private, online services allowed again
+            if private.local_only():
+                private.start(local=False)
+            else:
+                self.bridge.bubble.emit(N_("\"On this PC only\" is already off."), 5000)
+            return
         if what == "local" and not self.local_ai_ready():
             self.bridge.notice.emit(
                 "warn", N_("To keep a conversation on this PC, Vayke needs an AI on this PC. None is set up yet."),

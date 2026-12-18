@@ -246,7 +246,7 @@ def test_start_and_stop_lifecycle_is_idempotent():
         assert "Vayke" in h.backend.system and "Mode: In the background" in h.backend.system
         # No camera tool: the camera is off until the user turns it on in Settings.
         assert {t.name for t in h.backend.tools} == {"act", "look", "find", "check", "say", "draw", "confirm", "task",
-                                                    "screen_job", "mode", "remember", "undo", "workflow"}
+                                                    "screen_job", "mode", "private", "remember", "undo", "workflow"}
         assert h.mic.running and h.speaker.started
         assert h.ev.state_names[:2] == ["connecting", "listening"]
         await h.session.start()  # a second start does nothing
