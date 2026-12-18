@@ -228,3 +228,105 @@ def test_a_file_in_a_profile_that_does_not_exist_says_how_to_name_the_users_own_
     real = Path(os.environ.get("USERPROFILE") or Path.home()) / "Downloads" / "no-such-vayke-file.xlsx"
     out = asyncio.run(runner.call("files.open", {"path": str(real)}, mode="background"))
     assert not out["ok"] and "there is no user folder" not in out.get("error", "")
+
+
+# --------------------------------------------------------------------------- failure 3: silence before an approval
+
+
+def _asks(h) -> list[str]:
+    return [t for t in h.backend.texts if t.startswith("(Vayke: a step is waiting for the user's answer")]
+
+
+def test_room_noise_on_the_local_detector_does_not_hold_back_the_reply_watch(caplog):
+    """The presentation request: after the user finished, nothing happened for 40 s and no watchdog fired, until
+    the user asked "what's happening?". The local speech detector saying "speaking" (with no words heard) held
+    every reminder back; now it counts for NOISE_S at most."""
+    from vayke.brain.live.session import REPLY_TEXT
+
+    async def main():
+        h = make(live_silence_end_s=20)
+        await h.session.start()
+        await say_line(h, "Make a five slide presentation with a generated picture on every slide")
+        h.deps.detector.speaking = True  # a fan or a TV: the detector hears sound, the service hears no words
+        for _ in range(5):
+            h.clock.advance(2)
+            await h.session.tick()
+        await asyncio.sleep(0.01)
+        assert not h.backend.texts, "within NOISE_S it may still be the user talking"
+        for _ in range(4):
+            h.clock.advance(2)
+            await h.session.tick()
+        await until(lambda: REPLY_TEXT in h.backend.texts, timeout=2.0)
+        assert h.session.running
+        await h.session.stop()
+
+    with caplog.at_level("INFO", logger="vayke.live"):
+        run(main())
+    assert "no words came" in caplog.text and "presentation" not in caplog.text
+
+
+def test_words_still_arriving_keep_the_reply_watch_waiting():
+    from vayke.brain.live.session import REPLY_TEXT
+
+    async def main():
+        h = make(live_silence_end_s=60)
+        await h.session.start()
+        await say_line(h, "Make a presentation")
+        h.deps.detector.speaking = True
+        for i in range(10):
+            h.clock.advance(2)
+            h.session._handle(LiveEvent("transcript_in", text=f" more words {i}"))  # the user is still talking
+            await h.session.tick()
+        await asyncio.sleep(0.01)
+        assert REPLY_TEXT not in h.backend.texts
+        await h.session.stop()
+
+    run(main())
+
+
+def test_a_step_that_needs_a_yes_is_shown_on_the_orb_and_asked_aloud():
+    async def main():
+        gate = _Gate()
+        h = make(skills=_registry(gate), live_silence_end_s=60)
+        h.session.nudge_s = 0.05
+        await h.session.start()
+        await say_line(h, "Make five slides with a generated picture on every slide")
+        out = await _call_skill(h, "s1", name="files.list", args='{"path": "Downloads"}')
+        nc = out["needs_confirmation"]
+        assert "Ask the user aloud now" in nc["ask"]
+        await until(lambda: h.ev.states and h.ev.states[-1] == ("listening", nc["what"]))
+        # The model talks about something else and never asks: Vayke tells it to ask, once.
+        h.backend.push(LiveEvent("transcript_out", text="I'm fixing the image request.", final=True))
+        h.backend.push(LiveEvent("turn_complete"))
+        await until(lambda: _asks(h), timeout=2.0)
+        await asyncio.sleep(0.15)
+        assert len(_asks(h)) == 1 and nc["what"] in _asks(h)[0]
+        h.ev.click(True)
+        await until(lambda: gate.ran)
+        await until(lambda: h.ev.states[-1][1] != nc["what"])
+        await h.session.stop()
+
+    run(main())
+
+
+def test_no_extra_ask_when_the_model_asked_or_the_user_answered():
+    async def main():
+        for case in ("asked", "asked_ar", "answered"):
+            gate = _Gate()
+            h = make(skills=_registry(gate), live_silence_end_s=60)
+            h.session.nudge_s = 0.05
+            await h.session.start()
+            await say_line(h, "Make five slides with pictures")
+            await _call_skill(h, "s1", name="files.list", args='{"path": "Downloads"}')
+            if case == "asked":
+                h.backend.push(LiveEvent("transcript_out", text="It may use paid credit. Shall I go ahead?", final=True))
+            elif case == "asked_ar":
+                h.backend.push(LiveEvent("transcript_out", text="هل أبدأ؟", final=True))
+            else:
+                await until(lambda: h.ev.pill is not None and not h.ev.pill.done())
+                h.ev.click(True)
+            await asyncio.sleep(0.2)
+            assert not _asks(h), case
+            await h.session.stop()
+
+    run(main())
