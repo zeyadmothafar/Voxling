@@ -2,9 +2,9 @@
 
 The amounts come from the local spending ledger (``vayke.core.spending``): estimates from the
 services' public prices, never the bill itself. Three limits, each "No limit" at zero: one
-conversation, one day, one month. At 80% Vayke says so once; at the limit it ends the
-conversation or task politely and starts nothing paid until the limit is raised or the period
-is over. Models on this PC cost nothing and are never limited.
+conversation, one day, one month. At 80% Vayke says so once. At a conversation's limit it asks
+whether to raise it for that conversation; at a day's or a month's it ends the conversation or task
+politely and starts nothing paid until the limit is raised or the period is over. Models on this PC cost nothing and are never limited.
 """
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ log = logging.getLogger("vayke.ui.spending")
 # (setting, title, description, step in cents, highest in cents)
 LIMITS: tuple[tuple[str, str, str, int, int], ...] = (
     ("spend_limit_conversation", N_("Each conversation"),  # tr: a spending limit for one conversation
-     N_("Vayke tells you at 80% and ends the conversation politely at the limit."), 25, 10_000),
+     N_("Vayke tells you at 80%. At the limit it asks whether to raise it for that conversation, and ends it politely if not."), 25, 10_000),
     ("spend_limit_day", N_("Each day"),  # tr: a spending limit for one calendar day
      N_("Conversations and typed tasks stop at the limit until tomorrow."), 100, 100_000),
     ("spend_limit_month", N_("Each month"),  # tr: a spending limit for one calendar month

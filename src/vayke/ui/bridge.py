@@ -18,7 +18,7 @@ task (``taskChanged``)::
 
 confirm (``confirmRequested``)::
 
-    {"id": "c-7", "kind": "risk" | "drive", "title": 'Click "Send"',
+    {"id": "c-7", "kind": "risk" | "drive" | "workflow" | "limit", "title": 'Click "Send"',
      "detail": "This sends a message.", "timeout_s": 30,
      "x": 812, "y": 440}          # screen px of the target, or None
 
