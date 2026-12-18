@@ -4,10 +4,29 @@ All notable changes to Vayke are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Vayke uses
 [semantic versioning](https://semver.org/).
 
-No version has been released on GitHub yet. Everything below "Unreleased" is in
-the code on `main` and will be in the first download.
+No version has been released on GitHub yet. Version 0.4.0 is the code on
+`main`, and will be the first download.
 
-## [Unreleased]
+## [0.4.0] - not released yet
+
+### v0.4.0
+
+#### Added
+
+- **Receipts.** Every job ends with a short list of what changed (checked or
+  not confirmed), what was not done and why, and where to find the result,
+  in the panel and in History.
+- **Undo.** "Undo that", by voice, typed or from the receipt, reverses the last
+  job's reversible changes: files, desktop icon layout, system settings,
+  window positions, and Excel, Word and PowerPoint changes (from a copy taken
+  just before, restored only after asking).
+- **Workflows.** Save a job or a description as a named workflow and run it by
+  voice in any of the five languages, or rehearse it in Practice. Settings >
+  Workflows edits, imports and exports them. Every step keeps the usual
+  safety checks and spending limits.
+- **Private mode.** No history, memory, request text in logs or saved pictures
+  while it is on; everything is forgotten when the conversation ends.
+  "Private and on this PC only" refuses every online service.
 
 ### v0.2.0
 

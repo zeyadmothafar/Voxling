@@ -40,6 +40,12 @@ and opens things for you. Or it just shows you where to click.
 - **Shows what it costs**, and stops at the limit you set.
 - **Sees only what you allow.** Share one window instead of the whole screen,
   and choose which apps Vayke may use.
+- **Shows what it changed, and undoes it.** Every job ends with a short
+  receipt. Say "undo that" to put back what can be put back.
+- **Remembers routines.** Save a job as a workflow ("save that as my morning
+  routine") and run it again by voice.
+- **Keeps private conversations private.** In private mode nothing is saved on
+  your PC, and "this PC only" keeps everything off the internet.
 
 ## Get started
 
@@ -220,6 +226,44 @@ starts nothing paid until you raise the limit or the period ends. Models on
 your own PC cost nothing.
 
 These are estimates. Your provider's bill is the final word.
+
+### Receipts and undo
+
+Every job ends with a short receipt: what changed (with a check mark when
+Vayke read the change back), what was not done and why, and where to find the
+result. It shows in the panel and in History.
+
+Say or type "undo that", or press **Undo** on the receipt, to reverse the last
+job's changes: moved, renamed, copied or deleted files, the desktop's icon
+layout, volume, dark mode, power plan, Wi-Fi, Bluetooth and brightness, window
+positions, and Excel, Word and PowerPoint changes (Vayke keeps a copy just
+before it changes an open document, and asks before restoring it). Sent
+messages, typing in other apps, web actions and commands can't be undone; the
+receipt says so.
+
+### Workflows
+
+Say "save that as my morning routine" after a job, or describe one: "make a
+workflow called Monday that opens Excel, then opens budget.xlsx". Later say
+"start my morning routine", or "شغّل روتين الصباح". Each step goes through the
+usual safety checks, so risky steps still ask. Say "practice my morning
+routine" to rehearse it without changing anything.
+
+**Settings > Workflows** lists them, with an editor, three starters (Start my
+workday, Tidy my desktop, End of day), and import and export. Workflows never
+run on a schedule.
+
+### Private conversations
+
+Turn on private mode from the tray menu, the shield in the panel, or by saying
+"private mode" (or "وضع خاص"). While it is on, Vayke saves no history, reads
+and writes no memory, keeps no request text in its log, and forgets everything
+when the conversation ends. The conversation itself still goes to Google or
+OpenAI.
+
+Choose **Private and on this PC only** to keep everything on your PC. That
+needs a model running on your PC (see [Models and keys](#models-and-keys));
+online conversations, checks, pictures and web search are then refused.
 
 ## Models and keys
 
