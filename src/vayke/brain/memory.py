@@ -365,6 +365,7 @@ class LiveHistory:
         self.outcome = "done"  # how its latest request ended (history.END_STATES)
         self.checked = False  # it changed something, and a read-back or a check confirmed it
         self.receipts: dict[str, dict] = {}  # each request's receipt (brain.receipt), by its id, in order
+        self.private_gen = private.generation()  # a private part since then: what came before it goes too
 
     def mark(self, outcome: str, *, checked: bool = False) -> None:
         """How the latest request ended (``history.END_STATES``); ``checked`` as ``RunLog.close`` says."""
@@ -374,9 +375,10 @@ class LiveHistory:
 
     def receipt(self, receipt: dict) -> None:
         """A request's receipt, kept with the conversation's run (the newest one for each request)."""
-        if self.generation != history.history_generation:
+        self._drop_private()
+        if self.generation != history.history_generation or private.active():
             self.receipts.clear()
-        if isinstance(receipt, dict) and receipt.get("id"):
+        if not private.active() and isinstance(receipt, dict) and receipt.get("id"):
             self.receipts.pop(str(receipt["id"]), None)
             self.receipts[str(receipt["id"])] = dict(receipt)
             while len(self.receipts) > 50:
@@ -386,7 +388,21 @@ class LiveHistory:
         """A private conversation keeps no history: its lines are dropped as they come."""
         return self.settings.memory_enabled and self.settings.history_enabled and not private.active()
 
+    def _was_private(self) -> bool:
+        """Private mode started since these lines began (and may have ended again): none of them are kept."""
+        return self.private_gen != private.generation()
+
+    def _drop_private(self) -> None:
+        if self._was_private():
+            self.lines.clear()
+            self.receipts.clear()
+            self.private_gen = private.generation()
+            self.started = time.time()  # the conversation in history starts when private mode ended
+            self.mode = ""
+            self.outcome, self.checked = "done", False
+
     def record(self, who: str, line: str) -> None:
+        self._drop_private()
         if self.generation != history.history_generation or not self.enabled():
             self.lines.clear()
             self.generation = history.history_generation
@@ -399,6 +415,7 @@ class LiveHistory:
 
     def save(self) -> None:
         with history.history_lock:
+            self._drop_private()
             if not self.enabled() or not self.lines or self.generation != history.history_generation:
                 return
             title = next((s for k, s, _ in self.lines if k == "heard"), "")
