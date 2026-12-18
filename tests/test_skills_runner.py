@@ -67,7 +67,7 @@ def make_registry(calls: Calls) -> dict:
                 "tags": {"type": "array", "items": {"type": "string"}, "maxItems": 3},
                 "loud": {"type": "boolean"},
             }, "required": ["text"]},
-            echo, describe_fn=lambda a: f"Echo {a.get('text', '')!r}"),
+            echo, describe_fn=lambda a: f"Echo {a.get('text', '')!r}", read_only=True),
         FunctionSkill(
             "files.remove", "Move a file to the Recycle Bin.",
             {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},

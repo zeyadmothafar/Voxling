@@ -36,6 +36,7 @@ from typing import Any, Awaitable, Callable
 from ...core.config import Settings
 from ...core.text import N_, fmt, fmt_n
 from ...core.types import Frame, Provider, ProviderError, frame_diff
+from ..evidence import CHECKED_LABEL, UNCONFIRMED_LABEL, skill_verdict
 from ..memory import LIVE_SPEC, LiveHistory, allowed, local_command, model_context
 from ...win.capture import CaptureError
 from ..stall import run_blocking, within
@@ -111,6 +112,9 @@ NOT_DONE_TEXT = ("(Vayke: you said it is done, but the screen does not show it: 
                  "sentence that it is not done yet, then do it another way: a skill if one fits (for example "
                  "office.excel_chart_update for a chart, office.do for anything else in Office), else look at the screen first. Never say it is done "
                  "until a result or a check shows it.)")
+UNCONFIRMED_TEXT = ("(Vayke: you said it is done, but nothing could confirm it: the screen does not show it clearly "
+                    "and no result read the change back. Tell the user in one short sentence what you did and that "
+                    "you could not confirm it worked. Do not repeat the steps.)")
 ACTIVITY_STUCK_S = 30.0  # the user 'speaking' this long with no words heard: a lost end-of-speech signal
 STALL_S = 8.0  # mid-request, the model silent this long (no words, no tool, no turn end): check the job
 JOB_REMINDERS = 4  # reminders for one request at most: a model that keeps stopping is left to the user
@@ -217,6 +221,10 @@ def _step_line(ev: LiveEvent, result: dict[str, Any]) -> str:
     elif name == "skill" and args.get("name"):
         name = f"skill {args.get('name')}"
     ok = "ok" if result.get("ok", "error" not in result) else "failed"
+    if result.get("skill"):
+        # The completion contract (brain.evidence): whether the skill read its change back (a failed one whose
+        # read-back saw no change, or that ran out of time, leaves the change unproven too).
+        ok += {True: ", verified", False: ", unverified"}.get(skill_verdict(result), "")
     what = str(result.get("summary") or result.get("error") or result.get("status") or "")
     if name == "check" and result.get("answer"):
         what = f"answered {result['answer']}: {result.get('why') or ''}"
@@ -224,17 +232,28 @@ def _step_line(ev: LiveEvent, result: dict[str, Any]) -> str:
 
 
 def unverified_change(steps: list[str]) -> bool:
-    """The request's last mouse or keyboard step went through and nothing after it showed that the clicks
-    and keys did what they were meant to: only a check that saw it done does (one that failed or answered
-    no or unsure shows nothing), or a skill, which reports what it changed itself. ``draw`` only marks
-    the overlay, so it changes nothing that needs verifying."""
-    last_act = last_check = -1
-    for i, line in enumerate(steps):
-        if line.startswith("act: ok"):
-            last_act = i
-        elif line.startswith("check: ok. answered yes") or (line.startswith("skill ") and ": ok." in line):
-            last_check = i
-    return last_act > last_check
+    """The completion contract (``brain.evidence``): the request changed something that nothing confirmed.
+
+    A mouse or keyboard step that went through (``act``, or one ``confirm`` let run), or a skill that changed
+    something without reading it back, stays unproven until a check sees the request done (one that failed or
+    answered no or unsure shows nothing). A skill that read its own change back proves that change.
+    ``draw`` only marks the overlay, so it changes nothing that needs verifying."""
+    open_change = False
+    for line in steps:
+        if line.startswith(("act: ok", "confirm: ok")) or (line.startswith("skill ") and ", unverified." in line):
+            open_change = True
+        elif line.startswith("check: ok. answered yes"):
+            open_change = False
+    return open_change
+
+
+def proven_change(steps: list[str]) -> bool:
+    """Something changed, and every change has evidence: a skill's read-back or a check that saw it done."""
+    if unverified_change(steps):
+        return False
+    acted = any(line.startswith(("act: ok", "confirm: ok")) or ", unverified." in line for line in steps)
+    return any(": ok, verified." in line for line in steps) or (
+        acted and any(line.startswith("check: ok. answered yes") for line in steps))
 
 
 class LiveSession:
@@ -604,9 +623,34 @@ class LiveSession:
         if label is not None:  # clearing waits for tool_ended, so the state does not flicker
             self._update_state()
 
-    def record_outcome(self, state: str) -> None:
-        """How the latest request ended, for the run history (``history.END_STATES``)."""
-        self._history.mark(state)
+    def record_outcome(self, state: str, *, checked: bool = False) -> None:
+        """How the latest request ended, for the run history (``history.END_STATES``); ``checked``: it
+        changed something and a read-back or a check confirmed it (``brain.evidence``)."""
+        self._history.mark(state, checked=checked)
+
+    def _note_evidence(self) -> None:
+        """After a tool result: the request ends "done" only while every change it made has evidence, else
+        "unconfirmed" (``brain.evidence``). How it was interrupted, failed or given up on is kept."""
+        if self._history.outcome not in ("done", "unconfirmed"):
+            return
+        if getattr(self.d.settings, "mode", "background") not in ("background", "drive"):
+            return  # Practice and "Show me how" change nothing: a rehearsal that ran is done
+        steps = self._job_steps
+        if unverified_change(steps):
+            self.record_outcome("unconfirmed")
+        else:
+            self.record_outcome("done", checked=proven_change(steps))
+
+    def _show_end(self, checked: bool) -> None:
+        """The orb's word for a request the model said is done: "Done ✓ (checked)" or "Finished, not
+        confirmed" (never the green check without proof)."""
+        state = getattr(self.d.events, "state", None)
+        if state is None:
+            return
+        try:
+            state("done", CHECKED_LABEL) if checked else state("paused", UNCONFIRMED_LABEL)
+        except Exception:
+            log.debug("live: showing how the request ended failed", exc_info=True)
 
     def _in_flight(self) -> bool:
         """The latest request is under way: an action or a job runs, a step waits for the user's
@@ -1082,6 +1126,8 @@ class LiveSession:
             self.tool_ended()
         if self._running and result is not None:
             steps.append(_step_line(ev, result))
+            if steps is self._job_steps:
+                self._note_evidence()
             try:
                 await self.d.backend.send_tool_result(ev.call_id, ev.name, result)
             except Exception:
@@ -1268,7 +1314,8 @@ class LiveSession:
         )
         questions = [q]
         unverified = unverified_change(steps) and not self._job_screen_checked
-        if unverified:
+        proven = proven_change(steps)
+        if unverified or proven:
             questions.append(Question(
                 key="claims_done", kind="yes_no",
                 text="Did the assistant tell the user that the request is done (or that the change was made)?",
@@ -1284,8 +1331,11 @@ class LiveSession:
         verdict = yes_no_verdict((answers or {}).get("unfinished"))
         log.info("live: request check after a turn: %s", "unfinished" if verdict == "yes" else verdict or "no answer")
         if verdict != "yes":
-            if unverified and yes_no_verdict((answers or {}).get("claims_done")) == "yes":
-                await self._confirm_on_screen(request, out_before)
+            if yes_no_verdict((answers or {}).get("claims_done")) == "yes" and request == self._job_request:
+                if unverified:
+                    await self._confirm_on_screen(request, out_before)
+                elif proven:
+                    self._show_end(True)  # every change read itself back: no screen check needed
             return
         if self._job_reminders >= JOB_REMINDERS:
             if request == self._job_request and self._can_remind(out_before):
@@ -1318,6 +1368,7 @@ class LiveSession:
             return
         self._job_screen_checked = True
         question = {"question": f"Does the screen show this request done: {request[:300]}?", "compare": True}
+        started = time.perf_counter()
         self.tool_started()
         # Like a tool call: it takes the tools' lock (an act the model starts meanwhile waits for it)
         # and Esc twice cancels it.
@@ -1340,8 +1391,22 @@ class LiveSession:
         if self.halted:
             return
         answer = (result or {}).get("answer")
-        log.info("live: screen check after unconfirmed clicks: %s", answer or "no answer")
+        log.info("live: screen check after an unconfirmed done: %s in %.2f s", answer or "no answer",
+                 time.perf_counter() - started)
+        if request != self._job_request:
+            return
+        if answer == "yes":
+            self._job_steps.append(f"check: ok. answered yes: {(result or {}).get('why') or ''}"[:200])
+            self._note_evidence()
+            self._show_end(True)
+            return
         if answer != "no":
+            # Unsure, or the check failed: the change stays unconfirmed, and the user hears so.
+            self._show_end(False)
+            while self._can_remind(out_before) and self._speaker_has_audio():
+                await asyncio.sleep(TICK_S)
+            if self._can_remind(out_before) and request == self._job_request:
+                await self._send_text_safe(UNCONFIRMED_TEXT + self._language_reminder())
             return
         while self._can_remind(out_before) and self._speaker_has_audio():
             await asyncio.sleep(TICK_S)

@@ -94,6 +94,7 @@ class TurnContext:
     # skill really ran (it changes the computer without the screen showing it: no done-check).
     skill_out: dict | None = None
     skill_ran: bool = False
+    proof: Any = None  # brain.evidence.Proof: the job's changes and what confirmed them (the loop keeps it)
 
 
 def _lock_workstation() -> bool:
