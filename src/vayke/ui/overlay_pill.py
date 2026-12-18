@@ -66,12 +66,15 @@ URGENT_S = 5.0
 CANCEL_TEXT = N_("Not now")  # tr: Button on the confirmation pill that declines one risky step. Short: about 14 characters.
 ALLOW_TEXT = N_("Allow")  # tr: Button on the confirmation pill that lets Vayke do one risky step. Short: about 14 characters.
 DRIVE_TEXT = N_("Use my mouse")  # tr: Button on the confirmation pill: lets Vayke use the real mouse and keyboard for one step. Short: about 18 characters.
+GO_ON_TEXT = N_("Go on")  # tr: Button on the question pill after a step of a saved workflow failed: goes on with the next step. Short: about 14 characters.
 DEFAULT_TITLE = N_("Allow this?")  # tr: Question on the confirmation pill when the step has no description of its own.
 BUTTONS = ("cancel", "primary")
 
 
 def primary_text(kind: str) -> str:
     """The primary button's words, in the current language."""
+    if kind == "workflow":
+        return tr(GO_ON_TEXT)
     return tr(DRIVE_TEXT) if kind == "drive" else tr(ALLOW_TEXT)
 
 

@@ -107,6 +107,8 @@ class Bridge(QObject):
     askTextRequested = Signal(str)  # open the panel with this request in the ask box (not sent)
     speakTestRequested = Signal(str)  # say this out loud once, to check the speakers (setup)
     quitRequested = Signal()
+    workflowRunRequested = Signal(str, bool)  # run a saved workflow: its id, rehearse it in Practice?
+    workflowsChanged = Signal()  # a workflow was saved, changed or removed (brain/workflows.py)
 
 
 @dataclass

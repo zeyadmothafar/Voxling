@@ -35,6 +35,7 @@ needs to change, say so in your report instead.
 ```
 src/vayke/
   __init__.py  __main__.py  app.py  controller.py        lead
+  workflow_control.py                                     lead (typed workflow requests)
   core/
     types.py     shared dataclasses and Protocols          lead (the contract: read it first)
     config.py    Settings, file locations                  lead
@@ -51,6 +52,7 @@ src/vayke/
     __init__.py mic.py stt.py tts.py                       voice
   brain/
     history.py memory.py prompt.py loop.py executor.py     lead
+    workflows.py                                           lead (saved workflows)
     providers/   model adapters and the catalogue          providers
   skills/
     base.py runner.py   the skill contract and the runner  lead
@@ -59,6 +61,7 @@ src/vayke/
     bridge.py theme.py                                     lead (the UI contract: read both)
     overlay.py (+ helpers it needs)                        overlay
     tray.py panel.py onboarding.py first_run.py help_window.py settings.py history.py widgets.py assets/   shell-ui
+    workflows_page.py                                      shell-ui
 tests/           each owner writes tests for their own files
 ```
 
@@ -406,6 +409,49 @@ Background skills > Commands): `ask` (default) shows every command and waits
 for a yes; `quiet` lets commands the command skill marks read-only run without
 asking, and everything else still asks. The command skill reads it in its
 `risk`. An unknown value is read as `ask`.
+
+## Workflows
+
+A **workflow** is something Vayke did, kept under a name and run again on request
+("save that as my morning routine", later "start my morning routine" or
+"شغّل روتين الصباح"). `brain/workflows.py` has the model, the store, the phrases
+and the runner; `workflow_control.py` handles typed and hold-to-talk requests;
+`brain/live/workflow_tool.py` is the live model's `workflow` tool;
+`ui/workflows_page.py` is Settings > Workflows.
+
+- **Steps.** An ordered list (at most 30), each a *request* in plain words or a
+  *skill call* with its arguments, optionally waiting for an app connection
+  (`only_if: "connected:todoist"`). `{date}`, `{time}`, `{weekday}` … are filled
+  from the clock; any other `{name}` is a value given when it runs ("run report
+  with file budget.xlsx") or the workflow's default.
+- **Storage.** `workflows.json` in the data folder. Every text passes
+  `core.redact` (a step that holds a key or password is refused, never kept),
+  steps are short, and arguments named like secrets are refused. Screen
+  contents are never saved: a job that clicked or typed is kept as the user's
+  request(s); only a job done entirely by skill calls is kept as those calls.
+- **Making one.** "save that as …" after a job that finished (typed, spoken or
+  in a conversation), "make a workflow called X that opens Excel, then …",
+  History's "Save as workflow" (opens the editor), a starter template, or
+  the editor. Phrases match in English, Arabic, Spanish, French and Dutch;
+  "save this as PDF" and the like stay ordinary requests. In Practice nothing
+  is saved.
+- **Running one.** `WorkflowRun` hands each step to `Brain.run` as a new
+  request (a skill call as its `do` line), so the planner, the safety gate,
+  per-app permissions and every confirmation apply. While a step runs,
+  `workflows.STEP_VIEW` routes the brain's task views to the workflow's own
+  view (the panel lists the workflow's steps; the orb says "Step 2 of 4") and
+  the step keeps no history entry: the workflow writes one, with a row per
+  step and an end state from `history.END_STATES`. A failed step stops the run
+  and says which step and why; typed runs ask on the question pill ("Go on")
+  whether to continue, the live tool tells the model to ask and to call
+  `op run` with `from_step`. Esc twice stops it, also between steps. Practice
+  rehearses every step. A live run needs a line from the user in the last
+  three minutes: workflows never run unattended or on a schedule.
+- **Export and import.** A file (`format: vayke-workflow`) with a checksum. An
+  import is refused when the checksum does not match, a field is unknown, a
+  step is neither a request nor a skill call, a skill's arguments do not fit
+  its parameters, or anything looks like a key. There is no field that could
+  skip a confirmation.
 
 ## Modes
 

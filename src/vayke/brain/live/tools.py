@@ -39,6 +39,7 @@ from ...core.types import ActionResult, Command, CommandError, Element, ElementT
 from ..executor import Executor, TurnContext
 from ..stall import UNWIND_S, log_stacks, run_blocking, within
 from .base import ToolSpec, close_stream
+from .workflow_tool import WORKFLOW_TOOL, LiveWorkflows
 from .resolve import (
     CALL_STATS, STALE_DIFF, CallStats, NotFound, Observation, Resolver, Target, find_targets, parse_query,
     prepare_line, rank_elements, secure_rects, blank_rects,
@@ -275,7 +276,7 @@ def tool_specs(skill_names: list[str] | None = None, *, recall: bool = False,
     return specs
 
 
-_TOOL_NAMES = frozenset(t.name for t in TOOL_SPECS) | {SKILL_TOOL, "recall", "remember", "camera"}
+_TOOL_NAMES = frozenset(t.name for t in TOOL_SPECS) | {SKILL_TOOL, "recall", "remember", "camera", WORKFLOW_TOOL}
 
 
 def _quiet_outcome(task: asyncio.Future) -> None:
@@ -1243,6 +1244,7 @@ class LiveTools:
         self._before: _Before | None = None
         self._before_open = False  # the act call running now has not acted yet
         self._ocr: Any = _UNSET  # vayke.win.ocr once loaded, None when it is not there; tests set a fake
+        self.workflows = LiveWorkflows(self)  # the workflow tool (workflow_tool.py): runs use the job slot
 
     # ------------------------------------------------------------------ dispatch
 
@@ -1343,7 +1345,7 @@ class LiveTools:
         handler = {
             "act": self.act, "look": self.look, "find": self.find, "check": self.check, "say": self.say,
             "draw": self.draw, "confirm": self.confirm, "task": self.task, "mode": self.mode,
-            SKILL_TOOL: self.skill, "screen_job": self.screen_job,
+            SKILL_TOOL: self.skill, "screen_job": self.screen_job, WORKFLOW_TOOL: self.workflows.call,
         }.get(name)
         if handler is None:
             # Gemini sometimes calls a background skill by its own name ("files.open",
@@ -1364,7 +1366,8 @@ class LiveTools:
             return {"error": "The arguments must be an object."}
         out: dict | None = None
         try:
-            if name in ("confirm", "mode", "screen_job") or (name == "task" and args.get("op") in ("status", "stop")):
+            if name in ("confirm", "mode", "screen_job", WORKFLOW_TOOL) or (
+                    name == "task" and args.get("op") in ("status", "stop")):
                 out = await handler(args)
                 return out
             limit = self._limit(name, args)

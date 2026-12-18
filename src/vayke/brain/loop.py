@@ -62,6 +62,7 @@ from ..skills.runner import DraftTracker
 from .executor import BrainEvents, Executor, TurnContext
 from .history import RunLog
 from .prompt import Step, Turn, parse_verdict, system_prompt, user_message, verify_messages
+from .workflows import STEP_VIEW
 
 log = logging.getLogger("vayke.brain")
 
@@ -294,7 +295,10 @@ class Brain:
         spec = provider_spec or s.provider
         started = time.time()
         steps: list[Step] = []
-        runlog = RunLog(request, mode, "instant" if lines is not None else spec, enabled=s.history_enabled)
+        # A step of a workflow (brain.workflows): the workflow shows the progress and keeps the history.
+        step_view = STEP_VIEW.get()
+        runlog = RunLog(request, mode, "instant" if lines is not None else spec,
+                        enabled=s.history_enabled and step_view is None)
         executor = Executor(
             settings=s,
             capture=self.d.capture,
@@ -312,7 +316,7 @@ class Brain:
         self._ctx = ctx  # the latest run's (kept for callers that look at it)
 
         def publish(state: str = "running", summary: str = "") -> None:
-            self.d.events.task(
+            (step_view or self.d.events.task)(
                 {
                     "id": task_id,
                     "title": request.strip().splitlines()[0][:120] if request.strip() else "Task",
@@ -363,7 +367,9 @@ class Brain:
             except asyncio.CancelledError:
                 pass  # stopped meanwhile: the scrub still finishes in its thread, and the end below must run
         ev = self.d.events
-        if outcome.state == "done":
+        if step_view is not None:
+            pass  # the workflow says how its step went
+        elif outcome.state == "done":
             ev.state("done", outcome.summary[:80])
         elif outcome.state == "waiting":
             ev.state("paused", N_("Waiting for your answer"))
