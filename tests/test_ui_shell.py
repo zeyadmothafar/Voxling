@@ -1999,6 +1999,22 @@ def test_typing_still_works_while_talking(app, ctx, keep):
 # --------------------------------------------------------------------------- settings: the new fields
 
 
+def test_let_screenshots_show_vayke_applies_and_saves(app, ctx, keep, monkeypatch):
+    """Settings > General: the switch reaches every window at once and is saved; on by default."""
+    from vayke.win import capture
+
+    applied: list[bool] = []
+    monkeypatch.setattr(capture, "set_own_windows_shown", applied.append)
+    win = SettingsWindow(ctx)
+    keep(win)
+    saved = Spy(ctx.bridge.settingsSaved)
+    assert win.screenshots.isChecked() is True
+    win.screenshots.click()
+    assert ctx.settings.screenshots_show_vayke is False and applied == [False] and len(saved) == 1
+    win.screenshots.click()
+    assert ctx.settings.screenshots_show_vayke is True and applied == [False, True]
+
+
 def test_conversation_and_look_settings_apply_at_once(app, ctx, keep):
     win = SettingsWindow(ctx)
     keep(win)

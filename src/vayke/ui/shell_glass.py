@@ -751,7 +751,7 @@ class GlassTip(QWidget):
 
     def showEvent(self, event) -> None:  # noqa: N802
         # Here, not after show(): Qt sends the show event before Windows puts the
-        # window on screen, so it is hidden from capture before any screenshot can see it.
+        # window on screen, so it has its capture setting before any screenshot can see it.
         super().showEvent(event)
         self.backdrop.start()
 
@@ -781,10 +781,11 @@ _RESIZE_CURSORS = frozenset({Qt.CursorShape.SizeFDiagCursor, Qt.CursorShape.Size
 class _TipFilter(QObject):
     """Shows ``GlassTip`` instead of Qt's tooltip for widgets inside Vayke's glass windows.
 
-    It also hides every window of Vayke's from screen capture as it shows,
+    It also gives every window of Vayke's the capture setting as it shows,
     including ones no Vayke code creates directly (a text field's right-click
-    menu, a combo's list, a message box): nothing of ours may appear in a
-    screenshot Vayke sends to a model.
+    menu, a combo's list, a message box): hidden from capture when "Let
+    screenshots show Vayke" is off. Either way nothing of ours appears in a
+    screenshot Vayke sends to a model (``vayke.win.capture.own_windows_hidden``).
     """
 
     def __init__(self) -> None:
@@ -838,7 +839,8 @@ _tip_filter: _TipFilter | None = None
 
 
 def exclude_from_capture(window: QWidget) -> None:
-    """Keep one of our windows out of screen capture (no-op off Windows and offscreen)."""
+    """Give one of our windows the capture setting: out of screen capture when screenshots may not
+    show Vayke, in it otherwise (no-op off Windows and offscreen)."""
     if QGuiApplication.platformName() != "windows":
         return
     glass.hidden_from_capture(window)
@@ -1255,6 +1257,7 @@ class GlassWindow(QWidget):
                 self.backdrop.enabled = True
             if self.isVisible():
                 self.backdrop.start()
+                self.backdrop.recheck()  # "Let screenshots show Vayke" may have changed: live or ambient
         self.update()
 
     def set_dark(self, dark: bool) -> None:

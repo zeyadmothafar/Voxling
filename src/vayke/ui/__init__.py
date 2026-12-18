@@ -9,7 +9,9 @@ def prepare_qt() -> None:
     """Set Qt up before the QApplication exists. Safe to call more than once.
 
     Vayke's windows must never appear in the screenshots the model sees, so each
-    one is hidden from capture with ``SetWindowDisplayAffinity``. Windows refuses
+    one is hidden from capture with ``SetWindowDisplayAffinity`` (for the length
+    of each of Vayke's grabs, or all the time when "Let screenshots show Vayke"
+    is off: ``vayke.win.capture``). Windows refuses
     that call (error 8) for a see-through window drawn the default way, through
     ``UpdateLayeredWindow``. Composing widgets on the GPU instead keeps the same
     look and click-through behaviour and lets the call succeed. Measured on

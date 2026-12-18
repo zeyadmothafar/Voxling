@@ -349,10 +349,14 @@ def test_buffers_of_finished_threads_are_freed():
 
 @windows_only
 @pytest.mark.desktop
-def test_excluded_window_is_absent_from_frames():
+def test_excluded_window_is_absent_from_frames(monkeypatch):
     """SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE) must be honoured by the capture method."""
+    import contextlib
+
     from vayke.win.shell import WDA_EXCLUDEFROMCAPTURE, exclude_from_capture
 
+    # Without the guard that hides this process's windows for each grab: this test window must show first.
+    monkeypatch.setattr(capture, "own_windows_hidden", contextlib.nullcontext)
     dpi.ensure_dpi_aware()
     cap = ScreenCapture()
     primary = cap.displays()[0]
@@ -374,3 +378,35 @@ def test_excluded_window_is_absent_from_frames():
         behind_is_dark = max(gone) < 8
         if behind_is_dark:
             print("note: region behind the test window is black; cannot tell 'absent' from 'blacked out'")
+
+
+@windows_only
+@pytest.mark.desktop
+def test_own_windows_absent_from_frames_but_not_screenshots(monkeypatch):
+    """A window of this process (as Vayke's are) is left out of ScreenCapture's frames, yet a plain
+    screen copy right after (what Snipping Tool, Win+Shift+S or PrintScreen make) shows it."""
+    import mss
+
+    monkeypatch.setattr(capture, "_own_shown", True)
+    dpi.ensure_dpi_aware()
+    cap = ScreenCapture()
+    primary = cap.displays()[0]
+    x, y = primary.x + 90, primary.y + 90
+    with ColourWindow(x, y, 100, 100, rgb=(255, 0, 255)) as win:
+        assert win.affinity() == capture.WDA_NONE, "not excluded from capture"
+        region = {"left": x + 30, "top": y + 30, "width": 40, "height": 40}
+
+        def screenshot():
+            with (getattr(mss, "MSS", None) or mss.mss)() as sct:
+                shot = sct.grab(region)
+            from PIL import Image
+
+            return Image.frombytes("RGB", shot.size, shot.rgb).resize((1, 1)).getpixel((0, 0))
+
+        if not _is_magenta(screenshot()):
+            pytest.skip("the test window is covered by another topmost window")
+        frame = cap.grab(primary, max_edge=100000, quality=92)
+        assert not _is_magenta(_mean_colour(frame, win.rect)), "Vayke's own frame shows its own window"
+        assert win.affinity() == capture.WDA_NONE, "put back after the grab"
+        assert _is_magenta(screenshot()), "the user's screenshot still shows it"
+    cap.close()

@@ -113,7 +113,7 @@ class Layer:
     title: str = ""
     owner: int = 0  # the window that owns it at the top of the owner chain (0: none)
     popup: bool = False  # a caption-less popup (a menu, a drop-down list, a tooltip)
-    own: bool = False  # one of Vayke's windows (already left out of every capture)
+    own: bool = False  # one of Vayke's windows (already left out of every capture Vayke makes)
     minimised: bool = False
 
 
@@ -439,7 +439,7 @@ class Access:
                 layers = layers + [shared]  # a window list without it: still show the window itself
             for layer in layers:
                 if layer.own or layer.minimised:
-                    continue  # Vayke's own windows are left out of every capture already
+                    continue  # Vayke's own windows are left out of every capture Vayke makes already
                 if self.in_scope(layer):
                     piece = clip(layer.rect, area)
                     if piece is not None:

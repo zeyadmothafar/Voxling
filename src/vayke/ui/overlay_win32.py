@@ -368,7 +368,8 @@ class ScreenGrabber:
     re-shows the mouse pointer around every copy, which makes the pointer
     flicker when it happens several times a second (mss always sets it).
     With desktop composition the copy is of the composed desktop, and windows
-    marked ``WDA_EXCLUDEFROMCAPTURE`` (all of Vayke's) are left out of it.
+    marked ``WDA_EXCLUDEFROMCAPTURE`` are left out of it (Vayke's, while "Let
+    screenshots show Vayke" is off; otherwise the glass samples only around them).
 
     Use it from one thread only. ``close()`` releases the GDI objects.
     """

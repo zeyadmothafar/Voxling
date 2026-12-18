@@ -4,9 +4,23 @@ A glass surface shows the desktop behind it: captured, blurred, made a little
 more vivid, bent at a thick lens rim, lit along the top-left edge and shaded
 along the bottom. Windows offers no such material to a Qt widget (acrylic is
 square-cornered on Windows 10 and Mica is Windows 11 only), so Vayke makes its
-own. That works because Vayke's windows are hidden from screen capture
-(``SetWindowDisplayAffinity``): a capture of the screen under one of our
-windows returns what is *behind* it, even while the window is showing.
+own, from what is on screen around or behind each pane. Two ways, by whether
+the user's screenshots may show Vayke (``vayke.win.capture.own_windows_shown``,
+Settings > General > "Let screenshots show Vayke", on by default):
+
+* **ambient** (screenshots show Vayke): the window stays capturable, so the
+  screen under it is the window itself. Instead a thin ring of screen just
+  outside the window is captured and the pane's area is filled in from it
+  (``ambient_behind``): the colours and light of what is around, under the
+  same blur and tint. Never excludes anything, so a screenshot or a screen
+  recording always shows Vayke.
+* **live** (the setting is off): the window is hidden from capture
+  (``SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)``), so a capture of the
+  screen under it returns what is *behind* it, even while it shows. It is
+  also hidden from every screenshot and from screen sharing.
+
+Before Windows 10 2004 hiding gives a black box (``WDA_MONITOR``), so the
+glass is ambient there too.
 
 Three pieces:
 
@@ -15,6 +29,7 @@ Three pieces:
 * ``Backdrop`` keeps a widget supplied with fresh material while it is visible
   (a small worker thread grabs and renders at a few frames a second and only
   reports when something changed).
+* ``ambient_behind`` makes "what is behind" from the screen around a window.
 * ``paint_glass`` / ``paint_shadow`` are what a widget calls from
   ``paintEvent``.
 
@@ -53,6 +68,8 @@ __all__ = [
     "paint_inner",
     "paint_shadow",
     "hidden_from_capture",
+    "capture_mode",
+    "ambient_behind",
     "squircle",
     "tint_alpha",
     "shadow_margin",
@@ -277,6 +294,134 @@ def _paint_edges(p: QPainter, rect: QRectF, radius: float, dark: bool) -> None:
     p.drawPath(squircle(inner, max(0.0, radius - 1.5)))
 
 
+# --------------------------------------------------------------------------- what is around
+
+IntBox = tuple[int, int, int, int]  # x, y, w, h in physical px
+
+AMBIENT_RING = 10  # logical px of screen sampled on each side of a window for ambient glass
+
+
+def _covered(span: tuple[int, int], fixed: tuple[int, int], bounds: list[IntBox] | None, horizontal: bool) -> Any:
+    """Which pixels along a strip lie on a display: a bool array over ``span``. A strip runs along
+    x (``horizontal``) or y over ``span`` and covers ``fixed`` across."""
+    import numpy as np
+
+    lo, hi = span
+    ok = np.zeros(max(0, hi - lo), dtype=bool)
+    if bounds is None:
+        ok[:] = True
+        return ok
+    f0, f1 = fixed
+    for bx, by, bw, bh in bounds:
+        a0, a1, c0, c1 = (bx, bx + bw, by, by + bh) if horizontal else (by, by + bh, bx, bx + bw)
+        if c0 <= f0 and f1 <= c1:  # the strip's whole thickness is on this display
+            s0, s1 = max(lo, a0), min(hi, a1)
+            if s1 > s0:
+                ok[s0 - lo:s1 - lo] = True
+    return ok
+
+
+def _profile(strip: Any, ok: Any, axis: int, smooth: int) -> Any:
+    """A strip's mean colour along its length (``axis`` is the thickness), smoothed; None when no
+    part of it is on a display. Parts off every display are filled from their neighbours."""
+    import numpy as np
+
+    if strip.size == 0 or not ok.any():
+        return None
+    line = strip.astype(np.float32).mean(axis=axis)  # (length, 3)
+    if not ok.all():
+        idx = np.arange(line.shape[0])
+        for c in range(3):
+            line[:, c] = np.interp(idx, idx[ok], line[ok, c])
+    k = max(1, min(int(smooth), line.shape[0]))
+    if k > 1:
+        pad = np.pad(line, ((k // 2, k - 1 - k // 2), (0, 0)), mode="edge")
+        csum = np.cumsum(np.pad(pad, ((1, 0), (0, 0))), axis=0)
+        line = (csum[k:] - csum[:-k]) / k
+    return line
+
+
+def _stretch(line: Any, n: int) -> Any:
+    import numpy as np
+
+    if line.shape[0] == n:
+        return line.astype(np.float32)
+    src = np.linspace(0.0, 1.0, line.shape[0])
+    dst = np.linspace(0.0, 1.0, n)
+    return np.stack([np.interp(dst, src, line[:, c]) for c in range(3)], axis=1).astype(np.float32)
+
+
+def ambient_behind(grab: Any, inner: IntBox, avoid: IntBox, bounds: list[IntBox] | None = None,
+                   ring: int = AMBIENT_RING) -> Image.Image | None:
+    """What is probably behind ``inner``, made only from the screen around it (physical px).
+
+    ``avoid`` holds ``inner`` and everything of Vayke's drawn near it (the whole
+    window, its shadow): the screen there may show Vayke itself, so it is never
+    used. One grab takes ``avoid`` plus ``ring`` px around it; the four strips
+    just outside ``avoid``, level with ``inner``, give a colour profile per side,
+    and the area of ``inner`` is filled in between them (a Coons patch: each side
+    exact at its edge, blended across). Strip parts that are off every display
+    in ``bounds`` are left out; a missing side borrows the opposite one. None
+    when no side is on a display. ``grab(x, y, w, h)`` returns a PIL image.
+    """
+    import numpy as np
+
+    ix, iy, iw, ih = (int(v) for v in inner)
+    ax, ay, aw, ah = (int(v) for v in avoid)
+    # avoid must hold inner
+    x0, y0 = min(ax, ix), min(ay, iy)
+    x1, y1 = max(ax + aw, ix + iw), max(ay + ah, iy + ih)
+    ax, ay, aw, ah = x0, y0, x1 - x0, y1 - y0
+    ring = max(2, int(ring))
+    if iw < 2 or ih < 2:
+        return None
+    gx, gy, gw, gh = ax - ring, ay - ring, aw + 2 * ring, ah + 2 * ring
+    img = grab(gx, gy, gw, gh)
+    if img is None:
+        return None
+    if img.mode != "RGB":
+        img = img.convert("RGB")
+    if img.size != (gw, gh):
+        img = img.resize((gw, gh), Image.Resampling.BILINEAR)
+    c0, c1 = ix - gx, ix - gx + iw
+    r0, r1 = iy - gy, iy - gy + ih
+
+    def strip(box: IntBox) -> Any:  # only the strips become arrays, never the whole grab
+        return np.asarray(img.crop(box))
+
+    sx, sy = max(3, iw // 6), max(3, ih // 6)
+    top = _profile(strip((c0, 0, c1, ring)), _covered((ix, ix + iw), (ay - ring, ay), bounds, True), 0, sx)
+    bottom = _profile(strip((c0, gh - ring, c1, gh)),
+                      _covered((ix, ix + iw), (ay + ah, ay + ah + ring), bounds, True), 0, sx)
+    left = _profile(strip((0, r0, ring, r1)), _covered((iy, iy + ih), (ax - ring, ax), bounds, False), 1, sy)
+    right = _profile(strip((gw - ring, r0, gw, r1)),
+                     _covered((iy, iy + ih), (ax + aw, ax + aw + ring), bounds, False), 1, sy)
+    sides = [p for p in (top, bottom, left, right) if p is not None]
+    if not sides:
+        return None
+    mean = np.mean([p.mean(axis=0) for p in sides], axis=0).astype(np.float32)
+    top = top if top is not None else bottom
+    bottom = bottom if bottom is not None else top
+    left = left if left is not None else right
+    right = right if right is not None else left
+    # Worked out at a quarter of the size: the result is smooth, and it is blurred again anyway.
+    sw, sh = max(2, iw // 4), max(2, ih // 4)
+    top = _stretch(top, sw) if top is not None else np.tile(mean, (sw, 1))
+    bottom = _stretch(bottom, sw) if bottom is not None else np.tile(mean, (sw, 1))
+    left = _stretch(left, sh) if left is not None else np.tile(mean, (sh, 1))
+    right = _stretch(right, sh) if right is not None else np.tile(mean, (sh, 1))
+    u = np.linspace(0.0, 1.0, sw, dtype=np.float32)[None, :, None]
+    v = np.linspace(0.0, 1.0, sh, dtype=np.float32)[:, None, None]
+    c00, c10 = (top[0] + left[0]) / 2, (top[-1] + right[0]) / 2
+    c01, c11 = (bottom[0] + left[-1]) / 2, (bottom[-1] + right[-1]) / 2
+    field = ((1 - v) * top[None] + v * bottom[None] + (1 - u) * left[:, None] + u * right[:, None]
+             - ((1 - u) * (1 - v) * c00 + u * (1 - v) * c10 + (1 - u) * v * c01 + u * v * c11))
+    small = Image.fromarray(np.clip(field, 0, 255).astype(np.uint8), "RGB")
+    # Nearest is enough: the field is smooth (neighbouring cells differ by a level or so) and the
+    # glass blurs it by 16 px or more; bilinear would cost as much as the whole render.
+    return small.resize((iw, ih), Image.Resampling.NEAREST)
+
+
 # --------------------------------------------------------------------------- shadow
 
 _shadow_cache: dict[tuple[int, int, int, int, bool], QImage] = {}
@@ -334,8 +479,11 @@ class Backdrop(QObject):
     glass and emits ``changed`` when the result differs from the last one.
     ``image()`` is the newest render, or None before the first.
 
-    The widget must already be hidden from capture; ``enabled`` is False when
-    it is not, and the caller then paints frosted glass.
+    ``mode`` is how (``capture_mode``): "live" captures under the widget (it is
+    hidden from capture), "ambient" captures only the screen around its window
+    and fills the pane in from that (``ambient_behind``), so the window stays in
+    the user's screenshots. ``enabled`` is False when neither is possible, and
+    the caller then paints frosted glass.
     """
 
     changed = Signal()
@@ -358,10 +506,12 @@ class Backdrop(QObject):
         self.accent = accent
         self.dark = False
         self.enabled = True
+        self.mode = "live"
         self._interval = 1.0 / max(1.0, fps)
         self._image: QImage | None = None
         self._lock = threading.Lock()
-        self._job: tuple[int, int, int, int, int, int, float] | None = None  # screen rect, logical size, dpr
+        # screen rect, logical size, dpr, then (ambient) the window's screen rect and the ring's width
+        self._job: tuple | None = None
         # Each worker has its own stop and wake tokens: a worker that is still
         # finishing a frame when the window opens again must not see the new
         # worker's "go" and run on beside it (a thread and its GDI objects lost).
@@ -384,10 +534,13 @@ class Backdrop(QObject):
         if not self.enabled or self._thread is not None:
             return
         # Capturing under a window that is not hidden from capture would capture
-        # the glass itself, and the pane would fog over frame by frame.
-        if not hidden_from_capture(self._widget):
+        # the glass itself, and the pane would fog over frame by frame: such a
+        # window samples only the screen around it ("ambient").
+        mode = capture_mode(self._widget)
+        if mode == "frosted":
             self.enabled = False
             return
+        self.mode = mode
         self._halt, self._wake = threading.Event(), threading.Event()
         self._still = 0
         self._tick.setInterval(self._base_ms)
@@ -395,6 +548,14 @@ class Backdrop(QObject):
         self._thread.start()
         self._tick.start()
         self._post_job()
+
+    def recheck(self) -> None:
+        """Start again if the way to capture changed (the screenshot setting was switched)."""
+        if self._thread is None or not self.enabled:
+            return
+        if capture_mode(self._widget) != self.mode:
+            self.stop()
+            self.start()
 
     def stop(self) -> None:
         """Stop capturing. The worker ends on its own (it is not waited for: this runs as a window hides)."""
@@ -451,10 +612,20 @@ class Backdrop(QObject):
         origin = _physical_origin(w, top_left.x(), top_left.y(), dpr)
         if origin is None:
             return
-        self._job = (
+        job = (
             origin[0], origin[1], round(rect.width() * dpr), round(rect.height() * dpr),
             round(rect.width()), round(rect.height()), dpr,
         )
+        if self.mode == "ambient":
+            win = w.window()
+            frame = win.frameGeometry()
+            corner = _physical_origin(win, frame.x(), frame.y(), dpr)
+            if corner is None:
+                return
+            # Two px more: the window's own anti-aliased edge must not tint what is around it.
+            avoid = (corner[0] - 2, corner[1] - 2, round(frame.width() * dpr) + 4, round(frame.height() * dpr) + 4)
+            job += (avoid, max(4, round(AMBIENT_RING * dpr)))
+        self._job = job
         self._wake.set()
 
     def _run(self, halt: threading.Event, wake: threading.Event) -> None:
@@ -469,6 +640,7 @@ class Backdrop(QObject):
             self.enabled = False
             return
         last_sig: bytes | None = None
+        displays = _Displays()
         try:
             while not halt.is_set():
                 wake.wait(1.0)
@@ -477,9 +649,12 @@ class Backdrop(QObject):
                 if job is None or halt.is_set():
                     continue
                 started = time.monotonic()
-                x, y, pw, ph, lw, lh, dpr = job
+                x, y, pw, ph, lw, lh, dpr = job[:7]
                 try:
-                    behind = grabber.grab(x, y, pw, ph)
+                    if len(job) > 7:
+                        behind = ambient_behind(grabber.grab, (x, y, pw, ph), job[7], displays.boxes(), job[8])
+                    else:
+                        behind = grabber.grab(x, y, pw, ph)
                 except Exception:  # noqa: BLE001 - a display change mid-grab; try again next tick
                     continue
                 if behind is None:
@@ -510,6 +685,27 @@ class Backdrop(QObject):
                 grabber.close()
             except Exception:  # noqa: BLE001
                 pass
+
+
+class _Displays:
+    """Every display's physical rectangle, read again at most every two seconds (for ambient glass)."""
+
+    def __init__(self) -> None:
+        self._boxes: list[IntBox] | None = None
+        self._read = 0.0
+
+    def boxes(self) -> list[IntBox] | None:
+        now = time.monotonic()
+        if self._boxes is None or now - self._read > 2.0:
+            self._read = now
+            try:
+                from .overlay_win32 import enum_monitors
+
+                found = [(m.left, m.top, m.right - m.left, m.bottom - m.top) for m in enum_monitors()]
+                self._boxes = found or None
+            except Exception:  # noqa: BLE001
+                self._boxes = None
+        return self._boxes
 
 
 def _physical_origin(widget: QWidget, gx: int, gy: int, dpr: float) -> tuple[int, int] | None:
@@ -645,6 +841,7 @@ def paint_inner(
     p.restore()
 
 
+WDA_NONE = 0x00
 WDA_MONITOR = 0x01
 WDA_EXCLUDEFROMCAPTURE = 0x11
 
@@ -663,37 +860,43 @@ def _affinity_api():
     return user32
 
 
-def hidden_from_capture(widget: QWidget) -> bool:
-    """Is this widget's window hidden from screen capture? Hides it when it can.
+def capture_mode(widget: QWidget) -> str:
+    """How this widget's window gets see-through glass. Gives the window the capture affinity
+    the setting asks for first (``vayke.win.capture.own_windows_shown``).
 
-    True means a capture of the screen under the window shows what is behind
-    it, which is what live glass needs. Where Windows is older than 10 2004
-    (no ``WDA_EXCLUDEFROMCAPTURE``) the window is still kept out of every
-    screenshot as a black box (``WDA_MONITOR``), and the answer is False: a
-    capture under it would be black, so its glass stays frosted.
+    * ``"live"``: hidden from capture, so the screen under it shows what is behind it.
+    * ``"ambient"``: in screenshots (the default), or a black box in them (before Windows 10
+      2004): the glass is made from the screen around the window (``ambient_behind``).
+    * ``"frosted"``: not a real window (offscreen, tests) or not on Windows: no capture.
     """
     import sys
 
     if sys.platform != "win32":
-        return False
+        return "frosted"
     try:
         from PySide6.QtGui import QGuiApplication
 
         if QGuiApplication.platformName() != "windows":
-            return False
-        import ctypes
-        from ctypes import wintypes
+            return "frosted"
+        from vayke.win import capture
 
-        user32 = _affinity_api()
-        hwnd = wintypes.HWND(int(widget.window().winId()))
-        current = wintypes.DWORD(0)
-        if user32.GetWindowDisplayAffinity(hwnd, ctypes.byref(current)) and current.value == WDA_EXCLUDEFROMCAPTURE:
-            return True
-        if user32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE):
-            return True
-        if current.value != WDA_MONITOR and not user32.SetWindowDisplayAffinity(hwnd, WDA_MONITOR):
-            log.warning("could not hide a window from capture (error %s)", ctypes.get_last_error())
-        return False
+        affinity = capture.apply_own_affinity(int(widget.window().winId()), api=_affinity_api())
     except Exception:  # noqa: BLE001
-        log.debug("could not check capture exclusion", exc_info=True)
-        return False
+        log.debug("could not set the capture affinity", exc_info=True)
+        return "frosted"
+    if affinity is None:
+        return "frosted"
+    return "live" if affinity == WDA_EXCLUDEFROMCAPTURE else "ambient"
+
+
+def hidden_from_capture(widget: QWidget) -> bool:
+    """Is this widget's window hidden from screen capture (live glass possible)?
+
+    Applies the setting first (``capture_mode``): with "Let screenshots show
+    Vayke" on (the default) the window is left in screenshots and the answer is
+    False. With it off the window is hidden; where Windows is older than 10 2004
+    (no ``WDA_EXCLUDEFROMCAPTURE``) it is kept out of every screenshot as a black
+    box (``WDA_MONITOR``) and the answer is also False: a capture under it would
+    be black.
+    """
+    return capture_mode(widget) == "live"

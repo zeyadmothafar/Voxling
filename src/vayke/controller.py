@@ -620,7 +620,8 @@ class Controller(QObject):
         try:
             self.shell.register_own_window(hwnd)
             exclude = getattr(self.shell, "exclude_from_capture", None)
-            if exclude is not None:
+            # Only when screenshots may not show Vayke: Vayke's own pictures leave it out either way.
+            if exclude is not None and not getattr(self.settings, "screenshots_show_vayke", True):
                 exclude(hwnd)
         except Exception:
             log.exception("register_window failed")
