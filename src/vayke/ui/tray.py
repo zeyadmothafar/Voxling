@@ -374,8 +374,15 @@ class Tray(QObject):
 
             self.history_window = HistoryWindow(self.ctx)
             self.history_window.askAgain.connect(self._ask_again)
+            self.history_window.saveAsWorkflow.connect(self._workflow_draft)
         self.history_window.reload()
         self.history_window.present()
+
+    def _workflow_draft(self, draft: dict) -> None:
+        """History's "Save as workflow": the run's steps in Settings > Workflows, to check and name."""
+        self.show_settings("workflows")
+        if self.settings_window is not None:
+            self.settings_window.workflows.open_draft(draft)
 
     def show_examples(self) -> None:
         """"What can I say?": a click on one puts it in the panel's ask box."""
