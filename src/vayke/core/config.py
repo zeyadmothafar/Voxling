@@ -63,6 +63,10 @@ class Settings:
     # "always" (go ahead), "never" (fail the step).
     drive_fallback: str = "session"
     confirmations: bool = True  # ask before send / delete / pay / credentials
+    # Allow everything (expert, core.allow_all): "off", "session" (until Vayke closes; the file keeps "off")
+    # or "always". Turned on only in the warning dialog; money, credentials, personal data and security
+    # still ask.
+    allow_all: str = "off"
     confirm_timeout_s: int = 30  # an unanswered confirmation is denied after this
     pointer_tolerance_px: int = 6  # pointer drift below this is not "the user took over"
     # Background skills (vayke.skills): jobs done directly (files, Office, settings, apps) instead
@@ -194,6 +198,7 @@ LEGACY_APP_NAMES: tuple[str, ...] = ("Amrak",)  # what the app was called before
 CHOICES: dict[str, tuple[str, ...]] = {
     "mode": ("dry-run", "background", "drive", "guide"),  # core.types.MODES
     "drive_fallback": ("session", "ask", "always", "never"),
+    "allow_all": ("off", "session", "always"),  # core.allow_all.CHOICES
     "command_policy": COMMAND_POLICIES,
     "decider": ("auto", "google", "openai", "cloudflare", "openrouter", "ollama", "generative"),  # brain.decide
     "effort": ("none", "minimal", "low", "medium", "high", "xhigh", "max"),  # providers.base.EFFORT_SCALE
@@ -296,6 +301,8 @@ def load_settings(path: Path | None = None) -> Settings:
         s.drive_fallback = "session"  # "ask" was only the old default; asking once per session replaced it
     if s.settings_version < 3:
         s.camera_allowed = False  # saved as the old default (on), never chosen: the user turns it on themselves
+    if s.allow_all == "session":
+        s.allow_all = "off"  # "until Vayke closes" never outlives the run that chose it
     s.settings_version = SETTINGS_VERSION
     return s
 
@@ -305,5 +312,8 @@ def save_settings(s: Settings, path: Path | None = None) -> None:
     s.settings_version = SETTINGS_VERSION
     with _lock:
         tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(asdict(s), indent=2, ensure_ascii=False), encoding="utf-8")
+        data = asdict(s)
+        if data.get("allow_all") != "always":
+            data["allow_all"] = "off"  # Allow everything "until Vayke closes" is never written down
+        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, p)

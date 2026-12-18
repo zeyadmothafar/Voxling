@@ -94,6 +94,8 @@ class Bridge(QObject):
     liveMuted = Signal(bool)  # the microphone is muted (True) or listening (False) in the conversation
     liveCamera = Signal(bool)  # the conversation sees the webcam (True) or the screen (False): the badge by the orb
     privateChanged = Signal(bool, bool)  # a private conversation is on, and it stays on this PC (core.private)
+    allowAllChanged = Signal(str)  # Allow everything is "off", on for this "session" or "always" (core.allow_all)
+    allowAllOffered = Signal()  # the user said "allow everything": show its warning (only that turns it on)
     shareChanged = Signal(dict)  # see module docstring: one window shared, or the whole screen
 
     # ----- UI -> controller -------------------------------------------------

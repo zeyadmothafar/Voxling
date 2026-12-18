@@ -28,6 +28,7 @@ from . import shell_glass as SG
 from . import widgets as W
 from .receipt_view import ReceiptView
 from ..brain.evidence import CHECKED_LABEL, UNCONFIRMED_LABEL
+from ..core import allow_all
 from .bridge import AppContext
 from .i18n import N_, tr, tr_n
 
@@ -152,8 +153,13 @@ def steps_from_rows(rows: list[dict]) -> list[dict]:
                 state = "failed" if ok is False else ("skipped" if state == "skipped" else "ok")
             detail = str(r.get("detail") or r.get("error") or "")
             # Step titles and details come from the planner and the executor, in English.
+            shown_detail = tr(detail) if detail else ""
+            if r.get("unasked") is True and state == "ok":
+                # Allow everything skipped this step's question: History says so under it.
+                unasked = tr(allow_all.UNASKED)
+                shown_detail = f"{shown_detail}  ·  {unasked}" if shown_detail else unasked
             out.append({"text": tr(text) if text else tr("A step"), "state": state,
-                        "detail": tr(detail) if detail else "", "when": when})
+                        "detail": shown_detail, "when": when})
         else:
             if not text:
                 continue

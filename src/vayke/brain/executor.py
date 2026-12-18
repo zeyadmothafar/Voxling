@@ -16,6 +16,7 @@ truly needs the pointer or keyboard falls back to Drive according to
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import sys
 from dataclasses import dataclass, replace
@@ -157,6 +158,14 @@ class _Session:
 
 
 SESSION = _Session()
+# Set while ``Executor.run`` runs one command: a step that skipped its question (Allow everything) notes it here.
+_UNASKED: contextvars.ContextVar[list | None] = contextvars.ContextVar("vayke_step_unasked", default=None)
+
+
+def _skipped_question() -> None:
+    held = _UNASKED.get()
+    if held is not None:
+        held.append(True)
 
 
 def forget_session_approvals() -> None:
@@ -230,8 +239,13 @@ class Executor:
     # ------------------------------------------------------------------ entry
 
     async def run(self, cmd: Command, ctx: TurnContext) -> ActionResult:
+        unasked: list = []
+        token = _UNASKED.set(unasked)
         try:
-            return await self._run(cmd, ctx)
+            result = await self._run(cmd, ctx)
+            if unasked and result.ok and result.via not in ("dry-run", "noop", "overlay"):
+                result = replace(result, unasked=True)  # done without its question: the receipt says so
+            return result
         except CommandError as exc:
             return _fail("bad_command", str(exc))
         except InputBlocked as exc:
@@ -248,6 +262,8 @@ class Executor:
         except Exception as exc:  # a backend bug must not kill the task loop
             log.exception("command failed: %s", cmd.verb)
             return _fail("failed", f"{type(exc).__name__}: {exc}"[:200])
+        finally:
+            _UNASKED.reset(token)
 
     async def _run(self, cmd: Command, ctx: TurnContext) -> ActionResult:
         from ..core.commands import describe
@@ -299,6 +315,8 @@ class Executor:
             return _fail("denied", verdict.reason or N_("Vayke does not do that."))
         if verb == "do":
             return await self._skill(cmd, ctx)
+        if getattr(verdict, "waived", False):
+            _skipped_question()
         label = describe(cmd, seen)
         if verdict.decision == "confirm" and ctx.mode != "dry-run":
             approved = await self.events.confirm(
@@ -538,6 +556,11 @@ class Executor:
         if policy == "always" and self.settings.drive_allowed:
             return True
         if policy == "session" and SESSION.mouse_ok:
+            return True
+        from ..core.allow_all import active
+
+        if active(self.settings):
+            _skipped_question()  # Allow everything: no "may Vayke use your mouse?" question
             return True
         approved = await self.events.confirm(
             {
