@@ -22,18 +22,21 @@ import unicodedata
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
+    QColor,
     QCursor,
     QFontMetricsF,
     QGuiApplication,
     QKeyEvent,
     QPainter,
     QPalette,
+    QPen,
     QTextCursor,
     QTextLayout,
     QTextOption,
 )
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QSizePolicy, QVBoxLayout, QWidget
 
+from ..core import private
 from . import glass, i18n, motion, theme
 from . import shell_glass as SG
 from . import shell_live as L
@@ -404,6 +407,58 @@ class _AskBox(QFrame):
         SG.paint_focus_ring(p, body, r, self._focus.value)
 
 
+class PrivateChip(QWidget):
+    """"Private" with a small shield, in Vayke orange, at the top of the panel while a private
+    conversation is on. ``local``: it also stays on this PC."""
+
+    H = 24
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._local = False
+        self.setFixedHeight(self.H)
+        self.setAccessibleName(tr("Private conversation"))
+        self._fit()
+
+    def text(self) -> str:
+        if self._local:
+            return tr("Private, this PC only")  # tr: a short tag at the top of the panel: a private conversation that stays on this PC
+        return tr("Private")  # tr: a one-word tag at the top of the panel: this conversation is private
+
+    def set_local(self, local: bool) -> None:
+        self._local = bool(local)
+        self._fit()
+        self.update()
+
+    def _fit(self) -> None:
+        width = QFontMetricsF(theme.font(9.5, 600)).horizontalAdvance(self.text())
+        self.setFixedWidth(int(math.ceil(width)) + 10 + 14 + 6 + 10)
+        self.setToolTip(tr(private.LOCAL_LINE if self._local else private.CLOUD_LINE))
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        body = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        accent = SG.ink("accent")
+        fill = QColor(accent)
+        fill.setAlphaF(0.14)
+        line = QColor(accent)
+        line.setAlphaF(0.45)
+        p.setPen(QPen(line, 1.0))
+        p.setBrush(fill)
+        p.drawRoundedRect(body, body.height() / 2, body.height() / 2)
+        rtl = self.isRightToLeft()
+        g = 14.0
+        gx = body.right() - 9 - g if rtl else body.left() + 9
+        W.paint_glyph(p, "shield", QRectF(gx, body.center().y() - g / 2, g, g), accent, 1.6)
+        p.setPen(accent)
+        p.setFont(theme.font(9.5, 600))
+        text = QRectF(body.left() + 10, body.top(), body.width() - 20 - g - 6, body.height())
+        if not rtl:
+            text.moveLeft(gx + g + 6)
+        p.drawText(text, int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeading), self.text())
+
+
 class _ElidingLabel(QLabel):
     """A one-line label that never widens the panel: text that does not fit
     ends in "…" and the whole of it is the tooltip. ``text()`` is the whole text."""
@@ -716,6 +771,8 @@ class Panel(SG.GlassWindow):
         self._live = "off"
         self._live_label = ""
         self._muted = False  # the microphone is muted in the conversation (bridge.liveMuted)
+        self._private = (private.active(), private.local_only())  # (on, on this PC only), bridge.privateChanged
+        self._private_recent: list[str] = []  # requests typed while private: forgotten when it ends
         self._notices: list[W.InlineNotice] = []
         self._setup_notice: W.InlineNotice | None = None
         self._setup_kind = ""
@@ -750,10 +807,15 @@ class Panel(SG.GlassWindow):
         head.addWidget(W.Mark(22))
         name = W.label("Vayke", "strong")  # the brand on its own
         head.addWidget(name)
+        self.private_chip = PrivateChip()
+        self.private_chip.setVisible(False)
+        head.addWidget(self.private_chip, 0, Qt.AlignmentFlag.AlignVCenter)
         self.state_label = _ElidingLabel("", "caption")  # one word; a longer one ends in "…" (full text as tooltip)
         head.addWidget(self.state_label, 1)
+        self.private_button = W.IconButton("shield", tr("Private conversation: nothing is saved"), 34, checkable=True)  # tr: tooltip of the shield button that turns private mode on or off
         self.pin = W.IconButton("pin", tr("Keep open"), 34, checkable=True)  # tr: keeps the panel open when you click elsewhere
         self.close_button = W.IconButton("close", tr("Close (Esc)"), 34)
+        head.addWidget(self.private_button)
         # Share only the window the user was working in (Vayke then sees and acts only there), or all again.
         self.share_button = W.IconButton("eye", tr(SHARE_ONE), 34, checkable=True)
         self._share: dict = {"shared": False}
@@ -936,6 +998,7 @@ class Panel(SG.GlassWindow):
         self.send.clicked.connect(lambda: self.submit(self.edit.text()))
         self.live.clicked.connect(b.liveToggleRequested)
         self.mute_button.clicked.connect(b.muteToggleRequested)
+        self.private_button.clicked.connect(self._private_clicked)
         self.mic.holdStarted.connect(self._talk_pressed)
         self.mic.holdEnded.connect(self._talk_released)
         self.mode.changed.connect(self._mode_clicked)
@@ -968,6 +1031,7 @@ class Panel(SG.GlassWindow):
         b.voiceLevel.connect(self._on_voice_level)
         b.caption.connect(self._on_caption)
         b.liveUsage.connect(self._on_usage)
+        b.privateChanged.connect(self._on_private)
         b.settingsChanged.connect(self._on_settings)
         b.settingsSaved.connect(self._on_settings)
 
@@ -1011,7 +1075,8 @@ class Panel(SG.GlassWindow):
         self.refresh()
 
     def push_to_talk(self) -> bool:
-        return self.ctx.settings.interaction == "push"
+        """Hold to talk: the setting, or a private conversation kept on this PC (a conversation is online)."""
+        return self.ctx.settings.interaction == "push" or self._private[1]
 
     def refresh(self) -> None:
         """Re-read everything that depends on settings or saved keys."""
@@ -1028,7 +1093,12 @@ class Panel(SG.GlassWindow):
         else:
             self.edit.setPlaceholderText(tr("Or type a request"))  # tr: in the box below the large Start talking button
         self.tips.enabled = bool(getattr(s, "tips", True))
-        self.privacy.setText(W.privacy_sentence(s, self.ctx.secrets))
+        on, local = self._private
+        self.privacy.setText(tr(private.LOCAL_LINE if local else private.CLOUD_LINE) if on
+                             else W.privacy_sentence(s, self.ctx.secrets))
+        self.private_chip.setVisible(on)
+        self.private_chip.set_local(local)
+        self.private_button.setChecked(on)
         usable, sentence = W.stt_status_safe(s, self.ctx.secrets)
         self._voice_note = "" if (usable is not False or not push) else sentence
         self.privacy.setToolTip(sentence if usable else "")
@@ -1114,12 +1184,35 @@ class Panel(SG.GlassWindow):
         if not self._recent or self._recent[-1] != text:
             self._recent.append(text)
             del self._recent[:-50]
+            if self._private[0]:
+                self._private_recent.append(text)
         self._recall_at = None
         self._draft = ""
         self.edit.clear()
         self.bridge.submitRequested.emit(text)
         if not self.push_to_talk() and not L.is_on(self._live):
             self.show_tip("typed")
+
+    # ------------------------------------------------------------------ private conversations
+    def private_state(self) -> tuple[bool, bool]:
+        return self._private
+
+    def _private_clicked(self) -> None:
+        self.private_button.setChecked(self._private[0])  # the look follows bridge.privateChanged
+        self.bridge.privateRequested.emit("toggle")
+
+    def _on_private(self, on: bool, local: bool) -> None:
+        was = self._private[0]
+        self._private = (bool(on), bool(on and local))
+        if was and not on:
+            # The private conversation ended: what the panel kept of it goes too.
+            gone = set(self._private_recent)
+            self._recent = [r for r in self._recent if r not in gone]
+            self._private_recent.clear()
+            self._recall_at = None
+            self.captions.clear()
+            self.captions.setVisible(False)
+        self.refresh()
 
     def _load_recent(self) -> None:
         """Past requests from run history (only if history is on), oldest first."""
@@ -1653,6 +1746,8 @@ class Panel(SG.GlassWindow):
         language) was showing: mode, task, notices, the conversation, the typed
         text and where it sat. The tray calls this when the language changes."""
         self._recent, self._recent_loaded = list(old._recent), old._recent_loaded
+        self._private_recent = list(old._private_recent)
+        self._private = old._private
         self._orb_override = getattr(old, "_orb_override", None)
         self._where, self._grow, self._orb = old._where, old._grow, old._orb
         self._moved_by_user = old._moved_by_user

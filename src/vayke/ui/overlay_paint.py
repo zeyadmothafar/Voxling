@@ -82,6 +82,10 @@ MUTE_GLYPH = 18.0
 CAMERA_BADGE_D = 20.0
 CAMERA_RED = QColor(206, 38, 46)  # a recording red: on light and dark glass alike, with a white rim
 
+# ----- the private badge on the orb's rim while a private conversation is on (DIPs)
+PRIVATE_BADGE_D = 20.0
+PRIVATE_INK = QColor(11, 15, 26)  # near-black on the brand orange (5.8:1), never white (3.3:1)
+
 
 def label_font() -> QFont:
     return theme.font(9.5, 500)
@@ -900,6 +904,45 @@ def paint_camera_badge(p: QPainter, box: Box, *, opacity: float = 1.0) -> None:
     p.restore()
 
 
+def private_badge_box(f: OrbFrame, mon: Monitor, *, rtl: bool = False) -> Box:
+    """Where the private badge sits: on the orb's upper rim, on the leading side (the camera badge
+    takes the trailing one), in local DIPs. It follows the orb wherever it goes."""
+    cx, cy = mon.to_local(f.x, f.y)
+    r = max(6.0, f.radius) * 0.74
+    side = 1.0 if rtl else -1.0
+    d = PRIVATE_BADGE_D
+    return (cx + side * r - d / 2.0, cy - r - d / 2.0, d, d)
+
+
+def paint_private_badge(p: QPainter, box: Box, *, opacity: float = 1.0) -> None:
+    """A small orange disc with a dark shield: the conversation is private (nothing is kept)."""
+    if opacity <= 0.004:
+        return
+    x, y, w, h = box
+    rect = QRectF(x, y, w, h)
+    c = rect.center()
+    s = w / PRIVATE_BADGE_D
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.setOpacity(p.opacity() * opacity)
+    p.setPen(QPen(QColor(255, 255, 255, 235), 1.5))
+    p.setBrush(theme.color(theme.BRAND))
+    p.drawEllipse(rect.adjusted(0.75, 0.75, -0.75, -0.75))
+    shield = QPainterPath(QPointF(c.x(), c.y() - 5.6 * s))
+    shield.lineTo(QPointF(c.x() + 4.6 * s, c.y() - 3.8 * s))
+    shield.lineTo(QPointF(c.x() + 4.6 * s, c.y() - 0.1 * s))
+    shield.cubicTo(QPointF(c.x() + 4.6 * s, c.y() + 3.0 * s), QPointF(c.x() + 2.4 * s, c.y() + 5.0 * s),
+                   QPointF(c.x(), c.y() + 6.0 * s))
+    shield.cubicTo(QPointF(c.x() - 2.4 * s, c.y() + 5.0 * s), QPointF(c.x() - 4.6 * s, c.y() + 3.0 * s),
+                   QPointF(c.x() - 4.6 * s, c.y() - 0.1 * s))
+    shield.lineTo(QPointF(c.x() - 4.6 * s, c.y() - 3.8 * s))
+    shield.closeSubpath()
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(PRIVATE_INK)
+    p.drawPath(shield)
+    p.restore()
+
+
 # --------------------------------------------------------------------------- ink
 
 
@@ -981,5 +1024,5 @@ def paint_ink(p: QPainter, item: InkItem, mon: Monitor, pal: theme.Palette, now:
 __all__ = [
     "TextBlock", "layout_text", "layout_tail", "paint_orb", "paint_orb_still", "orb_bounds", "orb_glass_box", "orb_path", "orb_outer_radius",
     "paint_text_glass", "paint_say", "paint_ink", "ink_bounds", "paint_mic", "paint_mute_button",
-    "camera_badge_box", "paint_camera_badge",
+    "camera_badge_box", "paint_camera_badge", "private_badge_box", "paint_private_badge",
 ]

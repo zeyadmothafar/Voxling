@@ -93,17 +93,26 @@ class RunLog:
     """Append-only writer for one task."""
 
     def __init__(self, title: str, mode: str, provider: str, enabled: bool = True, *, started: float | None = None):
+        from ..core import private
+
         self.id = uuid.uuid4().hex[:8]
-        self.enabled = enabled
+        # A private conversation writes nothing: no file, no folder, no screenshots.
+        self.enabled = enabled and not private.active()
         self.started = time.time() if started is None else started
         stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(self.started))
-        self.path = runs_dir() / f"{stamp}-{self.id}.jsonl"
+        name = f"{stamp}-{self.id}.jsonl"
+        self.path = (runs_dir() / name) if self.enabled else Path(name)
         self._closed = False
         self._shots = 0
         self.event("start", title=title, mode=mode, provider=provider, t=round(self.started, 3))
 
     def event(self, kind: str, **data: Any) -> None:
         if not self.enabled or self._closed:
+            return
+        from ..core import private
+
+        if private.active():  # turned private while it ran: what it wrote goes, nothing more is written
+            self._drop()
             return
         row = {"kind": kind, "t": round(time.time(), 3), **_clean(data)}
         try:
@@ -115,6 +124,11 @@ class RunLog:
     def screenshot(self, jpeg: bytes) -> None:
         """Keep a small copy of a frame with this run. The caller checks the setting and password fields."""
         if not self.enabled or self._closed or not jpeg:
+            return
+        from ..core import private
+
+        if private.active():
+            self._drop()
             return
         small = _small_jpeg(jpeg)
         if small is None:
@@ -128,6 +142,11 @@ class RunLog:
         except OSError:
             return
         self.event("screenshot", file=f"{folder.name}/{name}")
+
+    def _drop(self) -> None:
+        self.enabled = False
+        with history_lock:
+            delete_run(self.path)
 
     def close(self, state: str, summary: str = "", input_tokens: int = 0, output_tokens: int = 0, *,
               checked: bool = False) -> None:

@@ -320,6 +320,7 @@ class OrbModel:
         self.ring = Tween(0.0)
         self.muted = False  # the user muted the microphone in the conversation (bridge.liveMuted)
         self.camera = False  # the conversation sees the webcam (bridge.liveCamera): a badge shows by the orb
+        self.private = False  # a private conversation is on (bridge.privateChanged): a shield shows by the orb
         self.mute = Tween(0.0)  # how much of the muted look shows
         self.state_t0 = 0.0
         self.task_t0 = 0.0
@@ -382,6 +383,15 @@ class OrbModel:
             self.camera = False  # no conversation, no camera frames
         self.dirty = True
         self._resolve(now)
+        return True
+
+    def set_private(self, on: bool) -> bool:
+        """Private mode turned on or off. True when that changed anything."""
+        on = bool(on)
+        if on == self.private:
+            return False
+        self.private = on
+        self.dirty = True
         return True
 
     def set_camera(self, on: bool) -> bool:

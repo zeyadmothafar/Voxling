@@ -75,6 +75,8 @@ class Tray(QObject):
         self._companion = "idle"
         self._live = "off"
         self._muted = False  # the microphone is muted in the conversation (bridge.liveMuted)
+        self._private = (False, False)  # a private conversation is on, and stays on this PC (bridge.privateChanged)
+        self._guide = None  # the open models guide, when opened from here
         self._task: dict = {}
         self._confirms: set[str] = set()
         self._error = False
@@ -176,6 +178,8 @@ class Tray(QObject):
             (b.companionState, self._on_companion),
             (b.liveState, self._on_live),
             (b.liveMuted, self._on_muted),
+            (b.privateChanged, self._on_private),
+            (b.showOpenModelsRequested, self.show_open_models),
             (b.shareChanged, self._on_share),
             (b.taskChanged, self._on_task),
             (b.confirmRequested, self._on_confirm),
@@ -212,6 +216,17 @@ class Tray(QObject):
         self.share_action = menu.addAction(tr("Share only this window"))  # tr: menu item: Vayke then sees and acts only in the window the user was working in
         self.share_action.triggered.connect(self._toggle_share)
         menu.addSeparator()
+        # A private conversation: nothing is saved and no memory is used; the second one also stays on this PC.
+        self.private_action = menu.addAction(tr("Private conversation"))  # tr: menu item; turns private mode on or off
+        self.private_action.setCheckable(True)
+        self.private_action.setToolTip(tr("Nothing is saved on this PC and your memory is not used."))
+        self.private_action.triggered.connect(lambda on: self.bridge.privateRequested.emit("on" if on else "off"))
+        self.private_local_action = menu.addAction(tr("Private and on this PC only"))  # tr: menu item; private mode that also sends nothing online
+        self.private_local_action.setCheckable(True)
+        self.private_local_action.setToolTip(tr("Nothing is saved and nothing goes online. Needs an AI on this PC."))
+        self.private_local_action.triggered.connect(
+            lambda on: self.bridge.privateRequested.emit("local" if on else "off"))
+        menu.setToolTipsVisible(True)
 
         self.mode_menu = menu.add_submenu(tr("How Vayke works"))
         group = QActionGroup(self.mode_menu)
@@ -271,13 +286,16 @@ class Tray(QObject):
                                  app=str(self._share.get("name") or "")))
             else:
                 share.setText(tr("Share only this window"))  # tr: menu item: Vayke then sees and acts only in the window the user was working in
-        self.live_action.setVisible(self.ctx.settings.interaction != "push")
+        self.live_action.setVisible(self.ctx.settings.interaction != "push" and not self._private[1])
         if L.is_on(self._live):
             self.live_action.setText(tr("End conversation"))  # tr: menu item; ends the live conversation
         else:
             self.live_action.setText(tr("Start talking"))  # tr: starts a live conversation
         self.mute_action.setVisible(L.is_on(self._live))
         self.mute_action.setText(L.mute_words(self._muted))
+        on, local = self._private
+        self.private_action.setChecked(on and not local)
+        self.private_local_action.setChecked(on and local)
         latest = self.updates.latest if self.updates is not None else None
         self.update_action.setVisible(latest is not None)
         if latest is not None:
@@ -368,6 +386,20 @@ class Tray(QObject):
         self.settings_window.open_page(page)
         self.settings_window.present()
 
+    def show_open_models(self) -> None:
+        """The open models guide, to set up an AI on this PC (for a private conversation kept here)."""
+        from .open_models_guide import open_guide
+
+        self._guide = open_guide(self.ctx, "")
+        self._guide.present()
+
+    def _on_private(self, on: bool, local: bool) -> None:
+        self._private = (bool(on), bool(on and local))
+        self._refresh_state()
+
+    def private_state(self) -> tuple[bool, bool]:
+        return self._private
+
     def show_history(self) -> None:
         if self.history_window is None:
             from .history import HistoryWindow
@@ -408,7 +440,7 @@ class Tray(QObject):
 
     def tooltip(self) -> str:
         talk = self.ctx.settings.hotkey_talk
-        push = self.ctx.settings.interaction == "push"
+        push = self.ctx.settings.interaction == "push" or self._private[1]
         title = str(self._task.get("title", "")).strip()
         if len(title) > 48:
             title = title[:47].rstrip() + "…"
@@ -431,6 +463,8 @@ class Tray(QObject):
             return tr("Vayke: the last request did not finish. Click to see why.")  # tr: tray icon tooltip
         if self._state == "done":
             return tr("Vayke: done.")  # tr: tray icon tooltip
+        if self._private[0]:
+            return tr("Vayke: private conversation. Nothing is saved.")  # tr: tray icon tooltip while private mode is on
         if talk and push:
             return tr("Vayke: idle. Hold {keys} to talk.", keys=W.display_combo(talk))  # tr: tray icon tooltip; {keys} is a shortcut such as Ctrl+Win
         if talk:
