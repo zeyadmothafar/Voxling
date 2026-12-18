@@ -114,6 +114,11 @@ def conversation_language(settings) -> str:
 
 NUDGE_TEXT = ("(Vayke: use the last tool result. Do only the remaining steps, or report the outcome. "
               "Never repeat a completed action.)")
+# A reminder mid-job that got no answer at all (Gemini Live sometimes lets one pass): sent again, as the
+# next of the request's reminders, instead of leaving the job half done until the user asks again.
+RETRY_TEXT = ("(Vayke: there was no answer to the last note. The user's request: \"{request}\". If it is not "
+              "finished, do the next step now; if it is, tell the user the outcome in one short sentence. "
+              "Never repeat a completed action.)")
 UNFINISHED_TEXT = ("(Vayke: the user's request is not finished yet: \"{request}\". {missing}"
                    "Continue only the missing steps. Never repeat completed actions or open another draft.)")
 NOT_DONE_TEXT = ("(Vayke: you said it is done, but the screen does not show it: \"{request}\". {why}"
@@ -333,6 +338,8 @@ class LiveSession:
         self._awaiting = False  # the user stopped; nothing has come back yet
         self._reply_since: float | None = None  # waiting for first output or a reply to a reminder
         self._reply_prompted = False
+        self._prompt_kind = ""  # what the outstanding prompt was: "reply", "nudge" or "job" (a job reminder)
+        self._answer_owed = False  # a step the user approved ended after its call: the model owes the next step
         self._unheard_since: float | None = None
         self._heard_speech = False
         self._got_output = False
@@ -1084,6 +1091,7 @@ class LiveSession:
             self._reply_since = None
             self._unheard_since = None
             self._got_output = True
+            self._answer_owed = False
         self._update_state()
 
     def camera_on(self) -> bool:
@@ -1290,6 +1298,7 @@ class LiveSession:
         self._reply_since = self._last_out_at
         self._unheard_since = None
         self._reply_prompted = False
+        self._answer_owed = False
 
     def _watch_reply(self, now: float) -> None:
         """Recover a missing first answer, including a transcript with no final marker.
@@ -1316,6 +1325,8 @@ class LiveSession:
             return
         if self._reply_prompted:
             if now - since >= REPLY_GRACE_S:
+                if self._remind_again(now):
+                    return
                 log.warning("live: still no answer after one reminder, returning to listening")
                 self._reply_since = None
                 self._awaiting = False
@@ -1332,9 +1343,29 @@ class LiveSession:
         log.info("live: no initial reply, asking once for an answer")
         self._reply_since = now
         self._reply_prompted = True
+        self._prompt_kind = "reply"
         self._awaiting = True
         self._stall_checked = self._progress
         self._spawn(self._request_reply(self._job_steps))
+
+    def _remind_again(self, now: float) -> bool:
+        """A reminder in the middle of a job (after a tool result, or because the job looked unfinished)
+        went unanswered: no words, no tool call. Send the next one while the request has reminders left,
+        rather than going back to listening with the job half done (the user's folder job stopped after
+        "Create the folder" this way, and only went on when they asked again)."""
+        if (self._prompt_kind not in ("nudge", "job") or not self._job_request
+                or self._job_reminders >= JOB_REMINDERS or not self._can_remind(self._progress)):
+            return False
+        self._job_reminders += 1
+        log.info("live: no answer to the reminder; reminding it again (%d of %d)", self._job_reminders, JOB_REMINDERS)
+        self._reply_since = now
+        self._prompt_kind = "job"
+        self._awaiting = True
+        self._stall_checked = self._progress
+        self._last_activity = now
+        request = self._job_request[:300].replace('"', "'")
+        self._spawn(self._send_text_safe(RETRY_TEXT.format(request=request) + self._language_reminder()))
+        return True
 
     async def _request_reply(self, steps: list[str]) -> None:
         if (self._reply_since is not None and self._reply_prompted and steps is self._job_steps
@@ -1383,6 +1414,11 @@ class LiveSession:
         self._stall_checked = self._progress
         if not self._tool_tasks_running():
             self._publish_receipt()
+        if self._answer_owed and not said and not tools:
+            # The outcome of a step the user approved went to the model as a note, and the turn after
+            # it said and did nothing: without this the job stalls and the silence guard ends the
+            # conversation (the user's Excel-to-Word request ended this way).
+            self._spawn(self._nudge_owed(self._progress))
         if self._interrupted:
             self._interrupted = False
             return
@@ -1492,6 +1528,7 @@ class LiveSession:
                  self._job_reminders, JOB_REMINDERS)
         self._reply_since = self.clock()
         self._reply_prompted = True
+        self._prompt_kind = "job"
         self._awaiting = True
         self._update_state()
         missing = "You said what you would do next but did not call the tool. " if said and not tools else ""
@@ -1556,6 +1593,7 @@ class LiveSession:
         self._job_reminders += 1
         self._reply_since = self.clock()
         self._reply_prompted = True
+        self._prompt_kind = "job"
         self._awaiting = True
         self._update_state()
         why = " ".join(str((result or {}).get("why") or "").split())[:200]
@@ -1575,6 +1613,40 @@ class LiveSession:
         log.info("live: no reply %.0f s after a tool result; reminding the model to carry on", self.nudge_s)
         self._reply_since = self.clock()
         self._reply_prompted = True
+        self._prompt_kind = "nudge"
+        self._awaiting = True
+        self._update_state()
+        await self._send_text_safe(NUDGE_TEXT + self._language_reminder())
+
+    def step_answered(self, name: str, result: dict[str, Any]) -> None:
+        """A step the user approved ended after the call that raised it had already answered (or was
+        withdrawn by the service): its outcome went to the model as a note. It is one of the request's
+        steps all the same, so the job check sees it, and the model owes the next step."""
+        if not self._running or not self._job_request:
+            return
+        try:
+            line = _step_line(LiveEvent("tool_call", name=str(name or "confirm"), args={}), dict(result or {}))
+        except Exception:  # noqa: BLE001 - a step line never breaks the conversation
+            return
+        self._job_steps.append(f"{line} (after the user's yes)"[:220])
+        self._note_evidence()
+        self._answer_owed = True
+        self._last_out_at = self.clock()
+        self._spawn(self._nudge_owed(self._progress))
+
+    async def _nudge_owed(self, progress: int) -> None:
+        """The model owes the next step of the job (``step_answered``) and has said and done nothing
+        for ``nudge_s``: remind it once, as after a tool result. A reminder already out is enough."""
+        await asyncio.sleep(self.nudge_s)
+        while self._can_remind(progress) and self._speaker_has_audio():
+            await asyncio.sleep(TICK_S)
+        if not (self._answer_owed and self._reply_since is None and self._can_remind(progress)):
+            return
+        self._answer_owed = False
+        log.info("live: no reply %.0f s after an approved step ended; reminding the model to carry on", self.nudge_s)
+        self._reply_since = self.clock()
+        self._reply_prompted = True
+        self._prompt_kind = "nudge"
         self._awaiting = True
         self._update_state()
         await self._send_text_safe(NUDGE_TEXT + self._language_reminder())
