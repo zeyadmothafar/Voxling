@@ -29,8 +29,8 @@ from typing import Any
 PREFIX = "request timing:"
 FIELDS = (
     "id", "how", "end", "engine", "model", "total_s", "first_audio_s", "first_tool_s", "tools", "failed",
-    "invalid", "retries", "retry_s", "asks", "answers", "early_stops", "reminders", "unanswered", "stall_s",
-    "remind_wait_s", "tool_s", "model_s", "audio_s", "user_s", "slowest", "slowest_s",
+    "invalid", "retries", "retry_s", "asks", "answers", "early_stops", "reminders", "unanswered", "turn_ends",
+    "stall_s", "remind_wait_s", "tool_s", "model_s", "audio_s", "user_s", "slowest", "slowest_s",
 )
 # How a request ended. From the run history (``history.END_STATES``): done, unconfirmed (a change nothing
 # confirmed), gave_up (every reminder used), failed, interrupted, waiting; and from here: stopped (Esc
@@ -94,6 +94,7 @@ class RequestTiming:
         self.retry_s = 0.0
         self._failed_at: float | None = None  # a failed or invalid result the next call retries
         self.early_stops = self.reminders = self.unanswered = 0
+        self.turn_ends = 0  # Vayke ended the user's turn itself: the request was heard but noise held it open
         self.stall_s = self.remind_wait_s = 0.0
         self._remind_at: float | None = None  # a reminder still waiting for the model's answer
         self.turn_open = False  # the model is in the middle of a turn (between output and its end)
@@ -279,6 +280,7 @@ class RequestTiming:
             "tools": self.tools, "failed": self.failed, "invalid": self.invalid, "retries": self.retries,
             "retry_s": secs(self.retry_s), "asks": self.asks, "answers": self.answers,
             "early_stops": self.early_stops, "reminders": self.reminders, "unanswered": self.unanswered,
+            "turn_ends": self.turn_ends,
             "stall_s": secs(self.stall_s), "remind_wait_s": secs(self.remind_wait_s),
             **{k: secs(v) for k, v in split.items()},
             "slowest": self.slowest, "slowest_s": secs(self.slowest_s) if self.slowest != "-" else "-",

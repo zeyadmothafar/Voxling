@@ -240,7 +240,8 @@ def _asks(h) -> list[str]:
 def test_room_noise_on_the_local_detector_does_not_hold_back_the_reply_watch(caplog):
     """The presentation request: after the user finished, nothing happened for 40 s and no watchdog fired, until
     the user asked "what's happening?". The local speech detector saying "speaking" (with no words heard) held
-    every reminder back; now it counts for NOISE_S at most."""
+    every reminder back. After a finished line it counts for LINE_NOISE_S at most: Vayke ends the turn
+    itself after LINE_GAP_S, and reminds the model TURN_END_REPLY_S later if no reply has begun."""
     from vayke.brain.live.session import REPLY_TEXT
 
     async def main():
@@ -248,21 +249,21 @@ def test_room_noise_on_the_local_detector_does_not_hold_back_the_reply_watch(cap
         await h.session.start()
         await say_line(h, "Make a five slide presentation with a generated picture on every slide")
         h.deps.detector.speaking = True  # a fan or a TV: the detector hears sound, the service hears no words
-        for _ in range(5):
-            h.clock.advance(2)
+        for _ in range(4):
+            h.clock.advance(1)
             await h.session.tick()
         await asyncio.sleep(0.01)
-        assert not h.backend.texts, "within NOISE_S it may still be the user talking"
-        for _ in range(4):
-            h.clock.advance(2)
-            await h.session.tick()
+        assert h.backend.audio_ends == 1, "the turn was ended after LINE_GAP_S"
+        assert not h.backend.texts, "the reminder waits for the service's answer to the turn's end"
+        h.clock.advance(1)
+        await h.session.tick()
         await until(lambda: REPLY_TEXT in h.backend.texts, timeout=2.0)
         assert h.session.running
         await h.session.stop()
 
     with caplog.at_level("INFO", logger="vayke.live"):
         run(main())
-    assert "no words came" in caplog.text and "presentation" not in caplog.text
+    assert "ended the turn" in caplog.text and "presentation" not in caplog.text
 
 
 def test_words_still_arriving_keep_the_reply_watch_waiting():
