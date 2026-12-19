@@ -74,8 +74,6 @@ SETUP_MODE_LINES: dict[str, str] = {
     "dry-run": N_("Shows what it would do and changes nothing."),  # tr: setup, under "Practice"
     "guide": N_("Points the way, and you click."),  # tr: setup, under "Show me how"
 }
-# Where history and memory are kept, as Windows names the folder (never the real path).
-DATA_FOLDER = "%LOCALAPPDATA%\\Vayke"
 
 GOOGLE_STEPS: tuple[str, ...] = (
     N_("Open Google AI Studio."),  # tr: Google AI Studio is the name of Google's page; keep it
@@ -570,7 +568,7 @@ class Onboarding(W.Window):
         frame, c = W.card(20, 10)
         self.history_where = tr(
             "Vayke keeps a history of what you ask and what it did, as ordinary files on this PC in {folder}. "
-            "They are not sent anywhere.", folder=DATA_FOLDER)  # tr: {folder} is a Windows folder name: keep it as it is
+            "They are not sent anywhere.", folder=W.DATA_FOLDER)  # tr: {folder} is a Windows folder name: keep it as it is
         c.addWidget(_bullet("info", "accent", self.history_where))
         c.addWidget(_bullet("shield", "ok", tr(
             "In Settings > Privacy you can change this answer, stop saving history, or clear it, at any time.")))
