@@ -804,247 +804,247 @@
   },
   {
     "text": "Clicking",
-    "where": "src/vayke/brain/live/tools.py:623",
+    "where": "src/vayke/brain/live/tools.py:625",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Clicking {what}",
-    "where": "src/vayke/brain/live/tools.py:623",
+    "where": "src/vayke/brain/live/tools.py:625",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Double-clicking",
-    "where": "src/vayke/brain/live/tools.py:624",
+    "where": "src/vayke/brain/live/tools.py:626",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Double-clicking {what}",
-    "where": "src/vayke/brain/live/tools.py:624",
+    "where": "src/vayke/brain/live/tools.py:626",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Right-clicking",
-    "where": "src/vayke/brain/live/tools.py:625",
+    "where": "src/vayke/brain/live/tools.py:627",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Right-clicking {what}",
-    "where": "src/vayke/brain/live/tools.py:625",
+    "where": "src/vayke/brain/live/tools.py:627",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Middle-clicking",
-    "where": "src/vayke/brain/live/tools.py:626",
+    "where": "src/vayke/brain/live/tools.py:628",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Middle-clicking {what}",
-    "where": "src/vayke/brain/live/tools.py:626",
+    "where": "src/vayke/brain/live/tools.py:628",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Triple-clicking",
-    "where": "src/vayke/brain/live/tools.py:627",
+    "where": "src/vayke/brain/live/tools.py:629",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Triple-clicking {what}",
-    "where": "src/vayke/brain/live/tools.py:627",
+    "where": "src/vayke/brain/live/tools.py:629",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Typing",
-    "where": "src/vayke/brain/live/tools.py:628",
+    "where": "src/vayke/brain/live/tools.py:630",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Typing {what}",
-    "where": "src/vayke/brain/live/tools.py:628",
+    "where": "src/vayke/brain/live/tools.py:630",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Pasting",
-    "where": "src/vayke/brain/live/tools.py:629",
+    "where": "src/vayke/brain/live/tools.py:631",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Pasting {what}",
-    "where": "src/vayke/brain/live/tools.py:629",
+    "where": "src/vayke/brain/live/tools.py:631",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Pressing",
-    "where": "src/vayke/brain/live/tools.py:630",
+    "where": "src/vayke/brain/live/tools.py:632",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Pressing {what}",
-    "where": "src/vayke/brain/live/tools.py:630",
+    "where": "src/vayke/brain/live/tools.py:632",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Scrolling",
-    "where": "src/vayke/brain/live/tools.py:631",
+    "where": "src/vayke/brain/live/tools.py:633",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Scrolling {what}",
-    "where": "src/vayke/brain/live/tools.py:631",
+    "where": "src/vayke/brain/live/tools.py:633",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Opening",
-    "where": "src/vayke/brain/live/tools.py:632",
+    "where": "src/vayke/brain/live/tools.py:634",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Opening {what}",
-    "where": "src/vayke/brain/live/tools.py:632",
+    "where": "src/vayke/brain/live/tools.py:634",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Moving",
-    "where": "src/vayke/brain/live/tools.py:633",
+    "where": "src/vayke/brain/live/tools.py:635",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Moving {what}",
-    "where": "src/vayke/brain/live/tools.py:633",
+    "where": "src/vayke/brain/live/tools.py:635",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Focusing",
-    "where": "src/vayke/brain/live/tools.py:634",
+    "where": "src/vayke/brain/live/tools.py:636",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Focusing {what}",
-    "where": "src/vayke/brain/live/tools.py:634",
+    "where": "src/vayke/brain/live/tools.py:636",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Dragging",
-    "where": "src/vayke/brain/live/tools.py:635",
+    "where": "src/vayke/brain/live/tools.py:637",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Dragging {what}",
-    "where": "src/vayke/brain/live/tools.py:635",
+    "where": "src/vayke/brain/live/tools.py:637",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Waiting",
-    "where": "src/vayke/brain/live/tools.py:636",
+    "where": "src/vayke/brain/live/tools.py:638",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Waiting {what}",
-    "where": "src/vayke/brain/live/tools.py:636",
+    "where": "src/vayke/brain/live/tools.py:638",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Showing",
-    "where": "src/vayke/brain/live/tools.py:637",
+    "where": "src/vayke/brain/live/tools.py:639",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Showing {what}",
-    "where": "src/vayke/brain/live/tools.py:637",
+    "where": "src/vayke/brain/live/tools.py:639",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Holding",
-    "where": "src/vayke/brain/live/tools.py:638",
+    "where": "src/vayke/brain/live/tools.py:640",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Holding {what}",
-    "where": "src/vayke/brain/live/tools.py:638",
+    "where": "src/vayke/brain/live/tools.py:640",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Releasing",
-    "where": "src/vayke/brain/live/tools.py:639",
+    "where": "src/vayke/brain/live/tools.py:641",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Releasing {what}",
-    "where": "src/vayke/brain/live/tools.py:639",
+    "where": "src/vayke/brain/live/tools.py:641",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Pointing",
-    "where": "src/vayke/brain/live/tools.py:640",
+    "where": "src/vayke/brain/live/tools.py:642",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Pointing {what}",
-    "where": "src/vayke/brain/live/tools.py:640",
+    "where": "src/vayke/brain/live/tools.py:642",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Circling",
-    "where": "src/vayke/brain/live/tools.py:641",
+    "where": "src/vayke/brain/live/tools.py:643",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Circling {what}",
-    "where": "src/vayke/brain/live/tools.py:641",
+    "where": "src/vayke/brain/live/tools.py:643",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Highlighting",
-    "where": "src/vayke/brain/live/tools.py:642",
+    "where": "src/vayke/brain/live/tools.py:644",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Highlighting {what}",
-    "where": "src/vayke/brain/live/tools.py:642",
+    "where": "src/vayke/brain/live/tools.py:644",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Drawing",
-    "where": "src/vayke/brain/live/tools.py:643",
+    "where": "src/vayke/brain/live/tools.py:645",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Drawing {what}",
-    "where": "src/vayke/brain/live/tools.py:643",
+    "where": "src/vayke/brain/live/tools.py:645",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Clearing",
-    "where": "src/vayke/brain/live/tools.py:644",
+    "where": "src/vayke/brain/live/tools.py:646",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Clearing {what}",
-    "where": "src/vayke/brain/live/tools.py:644",
+    "where": "src/vayke/brain/live/tools.py:646",
     "note": "what Vayke is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Saved to your preferences on this PC.",
-    "where": "src/vayke/brain/live/tools.py:1412",
+    "where": "src/vayke/brain/live/tools.py:1414",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Working in the background",
-    "where": "src/vayke/brain/live/tools.py:2083, src/vayke/brain/live/tools.py:2104, src/vayke/brain/live/tools.py:2056",
+    "where": "src/vayke/brain/live/tools.py:2125, src/vayke/brain/live/tools.py:2146, src/vayke/brain/live/tools.py:2098",
     "note": "What Vayke is doing right now in a live conversation, beside the orb: keep it short. what Vayke is doing now, beside the orb in a conversation"
   },
   {
     "text": "Reading the screen",
-    "where": "src/vayke/brain/live/tools.py:2879",
+    "where": "src/vayke/brain/live/tools.py:2921",
     "note": "What Vayke is doing right now in a live conversation, beside the orb: keep it short."
   },
   {
     "text": "Looking for \"{what}\"",
-    "where": "src/vayke/brain/live/tools.py:2960",
+    "where": "src/vayke/brain/live/tools.py:3002",
     "note": "What Vayke is doing right now in a live conversation, beside the orb: keep it short. {what} is the user's or the model's words Placeholders {what} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Checking the screen",
-    "where": "src/vayke/brain/live/tools.py:3023, src/vayke/brain/providers/open_models.py:80",
+    "where": "src/vayke/brain/live/tools.py:3065, src/vayke/brain/providers/open_models.py:80",
     "note": "What Vayke is doing right now in a live conversation, beside the orb: keep it short. heading in the open models guide: quick checks that a step worked"
   },
   {
@@ -3069,7 +3069,7 @@
   },
   {
     "text": "\"{name}\" is a program or script file, and opening it runs it.",
-    "where": "src/vayke/core/safety.py:546, src/vayke/core/safety.py:577, src/vayke/skills/apps.py:995, src/vayke/skills/apps.py:1071, src/vayke/skills/files.py:1877",
+    "where": "src/vayke/core/safety.py:546, src/vayke/core/safety.py:577, src/vayke/skills/apps.py:995, src/vayke/skills/apps.py:1071, src/vayke/skills/files.py:2024",
     "note": "Why Vayke asks first or will not do a step: under the confirmation, or under the step. Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
@@ -3401,7 +3401,7 @@
   },
   {
     "text": "\"{name}\" looks like a key or password store.",
-    "where": "src/vayke/skills/apps.py:1074, src/vayke/skills/files.py:1341, src/vayke/skills/files.py:1610, src/vayke/skills/files.py:1880",
+    "where": "src/vayke/skills/apps.py:1074, src/vayke/skills/files.py:1488, src/vayke/skills/files.py:1757, src/vayke/skills/files.py:2027",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
@@ -3791,7 +3791,7 @@
   },
   {
     "text": "Could not find \"{path}\".",
-    "where": "src/vayke/skills/files.py:303, src/vayke/skills/files.py:1142, src/vayke/skills/files.py:1522, src/vayke/skills/files.py:1571, src/vayke/skills/files.py:1924, src/vayke/skills/files.py:1965, src/vayke/skills/files.py:676, src/vayke/skills/files.py:1372, src/vayke/skills/files.py:1635, src/vayke/skills/undo.py:281",
+    "where": "src/vayke/skills/files.py:303, src/vayke/skills/files.py:1142, src/vayke/skills/files.py:1669, src/vayke/skills/files.py:1718, src/vayke/skills/files.py:2071, src/vayke/skills/files.py:2112, src/vayke/skills/files.py:676, src/vayke/skills/files.py:1519, src/vayke/skills/files.py:1782, src/vayke/skills/undo.py:281",
     "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
@@ -3945,7 +3945,7 @@
   },
   {
     "text": "\"{path}\" is a file, not a folder.",
-    "where": "src/vayke/skills/files.py:878, src/vayke/skills/files.py:1363, src/vayke/skills/files.py:1806",
+    "where": "src/vayke/skills/files.py:878, src/vayke/skills/files.py:1510, src/vayke/skills/files.py:1953",
     "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
@@ -3974,12 +3974,12 @@
   },
   {
     "text": "Vayke will not read \"{path}\" because it looks like a key or password store.",
-    "where": "src/vayke/skills/files.py:1117, src/vayke/skills/files.py:1139, src/vayke/skills/files.py:1719, src/vayke/skills/files.py:1799, src/vayke/skills/office.py:1694, src/vayke/skills/office.py:1710",
+    "where": "src/vayke/skills/files.py:1117, src/vayke/skills/files.py:1139, src/vayke/skills/files.py:1866, src/vayke/skills/files.py:1946, src/vayke/skills/office.py:1694, src/vayke/skills/office.py:1710",
     "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "\"{path}\" is in {area}, so Vayke asks before reading it.",
-    "where": "src/vayke/skills/files.py:1121, src/vayke/skills/files.py:1723, src/vayke/skills/office.py:1715",
+    "where": "src/vayke/skills/files.py:1121, src/vayke/skills/files.py:1870, src/vayke/skills/office.py:1715",
     "note": "Placeholders {area}, {path} are filled in by Vayke: keep them, you may move them."
   },
   {
@@ -3999,243 +3999,248 @@
   },
   {
     "text": "\"{name}\" is a program or script file type; opening it later would run it.",
-    "where": "src/vayke/skills/files.py:1176, src/vayke/skills/files.py:1229",
+    "where": "src/vayke/skills/files.py:1176, src/vayke/skills/files.py:1376",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "This replaces the existing file \"{path}\" (the old one goes to the Recycle Bin).",
-    "where": "src/vayke/skills/files.py:1179, src/vayke/skills/files.py:1617",
+    "where": "src/vayke/skills/files.py:1179, src/vayke/skills/files.py:1764",
     "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "\"{path}\" is a folder.",
-    "where": "src/vayke/skills/files.py:1204, src/vayke/skills/files.py:1250",
+    "where": "src/vayke/skills/files.py:1204, src/vayke/skills/files.py:1397",
     "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
+    "text": "\"{name}\" is not a code editor.",
+    "where": "src/vayke/skills/files.py:1327",
+    "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
+  },
+  {
     "text": "\"{name}\" is not a text file, so Vayke will not add text to it.",
-    "where": "src/vayke/skills/files.py:1259, src/vayke/skills/files.py:1269",
+    "where": "src/vayke/skills/files.py:1406, src/vayke/skills/files.py:1416",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{path}\" is already a file.",
-    "where": "src/vayke/skills/files.py:1305",
+    "where": "src/vayke/skills/files.py:1452",
     "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "This moves {count} files and folders.",
-    "where": "src/vayke/skills/files.py:1338",
+    "where": "src/vayke/skills/files.py:1485",
     "note": "Placeholders {count} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "This replaces {n} item in \"{folder}\" (the old one goes to the Recycle Bin).",
-    "where": "src/vayke/skills/files.py:1351",
+    "where": "src/vayke/skills/files.py:1498",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: 'This replaces {n} item in \"{folder}\" (the old one goes to the Recycle Bin).'; plural: 'This replaces {n} items in \"{folder}\" (the old ones go to the Recycle Bin).'. Placeholders {folder}, {n} are filled in by Vayke: keep them, you may move them. {n} is a number."
   },
   {
     "text": "This replaces {n} items in \"{folder}\" (the old ones go to the Recycle Bin).",
-    "where": "src/vayke/skills/files.py:1352",
+    "where": "src/vayke/skills/files.py:1499",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: 'This replaces {n} item in \"{folder}\" (the old one goes to the Recycle Bin).'; plural: 'This replaces {n} items in \"{folder}\" (the old ones go to the Recycle Bin).'. Placeholders {folder}, {n} are filled in by Vayke: keep them, you may move them. {n} is a number."
   },
   {
     "text": "Two of the items are called \"{name}\".",
-    "where": "src/vayke/skills/files.py:1374",
+    "where": "src/vayke/skills/files.py:1521",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Cannot put the folder \"{path}\" inside itself.",
-    "where": "src/vayke/skills/files.py:1377",
+    "where": "src/vayke/skills/files.py:1524",
     "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "\"{path}\" is already in that folder.",
-    "where": "src/vayke/skills/files.py:1379",
+    "where": "src/vayke/skills/files.py:1526",
     "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "{n} item with the same name is already in \"{folder}\". Ask to overwrite, or pick another folder.",
-    "where": "src/vayke/skills/files.py:1382",
+    "where": "src/vayke/skills/files.py:1529",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} item with the same name is already in \"{folder}\". Ask to overwrite, or pick another folder.'; plural: '{n} items with the same names are already in \"{folder}\". Ask to overwrite, or pick another folder.'. Placeholders {folder}, {n} are filled in by Vayke: keep them, you may move them. {n} is a number."
   },
   {
     "text": "{n} items with the same names are already in \"{folder}\". Ask to overwrite, or pick another folder.",
-    "where": "src/vayke/skills/files.py:1384",
+    "where": "src/vayke/skills/files.py:1531",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} item with the same name is already in \"{folder}\". Ask to overwrite, or pick another folder.'; plural: '{n} items with the same names are already in \"{folder}\". Ask to overwrite, or pick another folder.'. Placeholders {folder}, {n} are filled in by Vayke: keep them, you may move them. {n} is a number."
   },
   {
     "text": "Vayke will not name a file \"{name}\" because that is how key or password stores are named.",
-    "where": "src/vayke/skills/files.py:1496",
+    "where": "src/vayke/skills/files.py:1643",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" is a program or script file type; opening it would run it.",
-    "where": "src/vayke/skills/files.py:1499",
+    "where": "src/vayke/skills/files.py:1646",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" already exists in that folder.",
-    "where": "src/vayke/skills/files.py:1528",
+    "where": "src/vayke/skills/files.py:1675",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "This moves \"{name}\" to the Recycle Bin.",
-    "where": "src/vayke/skills/files.py:1547",
+    "where": "src/vayke/skills/files.py:1694",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "This moves {n} items to the Recycle Bin.",
-    "where": "src/vayke/skills/files.py:1549",
+    "where": "src/vayke/skills/files.py:1696",
     "note": "Placeholders {n} are filled in by Vayke: keep them, you may move them. {n} is a number."
   },
   {
     "text": "This moves {n} items ({total} files and folders in all) to the Recycle Bin.",
-    "where": "src/vayke/skills/files.py:1551",
+    "where": "src/vayke/skills/files.py:1698",
     "note": "Placeholders {n}, {total} are filled in by Vayke: keep them, you may move them. {n} is a number."
   },
   {
     "text": "{n} item could not be moved to the Recycle Bin.",
-    "where": "src/vayke/skills/files.py:1577",
+    "where": "src/vayke/skills/files.py:1724",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} item could not be moved to the Recycle Bin.'; plural: '{n} items could not be moved to the Recycle Bin.'. Placeholders {n} are filled in by Vayke: keep them, you may move them. {n} is a number."
   },
   {
     "text": "{n} items could not be moved to the Recycle Bin.",
-    "where": "src/vayke/skills/files.py:1578",
+    "where": "src/vayke/skills/files.py:1725",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} item could not be moved to the Recycle Bin.'; plural: '{n} items could not be moved to the Recycle Bin.'. Placeholders {n} are filled in by Vayke: keep them, you may move them. {n} is a number."
   },
   {
     "text": "\"{path}\" is in {area}, so Vayke asks before copying from it.",
-    "where": "src/vayke/skills/files.py:1614, src/vayke/skills/files.py:1346",
+    "where": "src/vayke/skills/files.py:1761, src/vayke/skills/files.py:1493",
     "note": "Placeholders {area}, {path} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "\"{path}\" already exists. Ask to overwrite it, or pick another name.",
-    "where": "src/vayke/skills/files.py:1641, src/vayke/skills/files.py:1209",
+    "where": "src/vayke/skills/files.py:1788, src/vayke/skills/files.py:1209",
     "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Vayke will not zip a whole drive (\"{path}\").",
-    "where": "src/vayke/skills/files.py:1650",
-    "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
-  },
-  {
-    "text": "There are more than {n} files to zip; zip smaller parts.",
-    "where": "src/vayke/skills/files.py:1673",
-    "note": "Placeholders {n} are filled in by Vayke: keep them, you may move them. {n} is a number."
-  },
-  {
-    "text": "The files are larger than 4 GB together; zip smaller parts.",
-    "where": "src/vayke/skills/files.py:1679"
-  },
-  {
-    "text": "Two of the items have the same name, so they cannot go into one zip file.",
-    "where": "src/vayke/skills/files.py:1682"
-  },
-  {
-    "text": "Files in \"{path}\" with the same names are replaced (the old ones go to the Recycle Bin).",
-    "where": "src/vayke/skills/files.py:1738",
-    "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
-  },
-  {
-    "text": "Could not find the zip file \"{path}\".",
     "where": "src/vayke/skills/files.py:1797",
     "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
+    "text": "There are more than {n} files to zip; zip smaller parts.",
+    "where": "src/vayke/skills/files.py:1820",
+    "note": "Placeholders {n} are filled in by Vayke: keep them, you may move them. {n} is a number."
+  },
+  {
+    "text": "The files are larger than 4 GB together; zip smaller parts.",
+    "where": "src/vayke/skills/files.py:1826"
+  },
+  {
+    "text": "Two of the items have the same name, so they cannot go into one zip file.",
+    "where": "src/vayke/skills/files.py:1829"
+  },
+  {
+    "text": "Files in \"{path}\" with the same names are replaced (the old ones go to the Recycle Bin).",
+    "where": "src/vayke/skills/files.py:1885",
+    "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "Could not find the zip file \"{path}\".",
+    "where": "src/vayke/skills/files.py:1944",
+    "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
+  },
+  {
     "text": "\"{name}\" is not a zip file Vayke can open.",
-    "where": "src/vayke/skills/files.py:1808",
+    "where": "src/vayke/skills/files.py:1955",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "The zip file has more than {n} items, so Vayke will not extract it.",
-    "where": "src/vayke/skills/files.py:1812",
+    "where": "src/vayke/skills/files.py:1959",
     "note": "Placeholders {n} are filled in by Vayke: keep them, you may move them. {n} is a number."
   },
   {
     "text": "The zip file would take more than 4 GB once extracted, so Vayke will not extract it.",
-    "where": "src/vayke/skills/files.py:1814"
+    "where": "src/vayke/skills/files.py:1961"
   },
   {
     "text": "The zip file contains an unsafe path (\"{name}\") that would land outside the folder, so Vayke extracted nothing.",
-    "where": "src/vayke/skills/files.py:1819",
+    "where": "src/vayke/skills/files.py:1966",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "The zip file is password protected; Vayke cannot extract it.",
-    "where": "src/vayke/skills/files.py:1822"
+    "where": "src/vayke/skills/files.py:1969"
   },
   {
     "text": "The zip file uses a kind of compression Vayke cannot extract.",
-    "where": "src/vayke/skills/files.py:1824"
+    "where": "src/vayke/skills/files.py:1971"
   },
   {
     "text": "The zip file contains a link (\"{name}\"), so Vayke extracted nothing.",
-    "where": "src/vayke/skills/files.py:1827",
+    "where": "src/vayke/skills/files.py:1974",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{n} file is already in \"{folder}\". Ask to overwrite, or pick another folder.",
-    "where": "src/vayke/skills/files.py:1832",
+    "where": "src/vayke/skills/files.py:1979",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} file is already in \"{folder}\". Ask to overwrite, or pick another folder.'; plural: '{n} files are already in \"{folder}\". Ask to overwrite, or pick another folder.'. Placeholders {folder}, {n} are filled in by Vayke: keep them, you may move them. {n} is a number."
   },
   {
     "text": "{n} files are already in \"{folder}\". Ask to overwrite, or pick another folder.",
-    "where": "src/vayke/skills/files.py:1833",
+    "where": "src/vayke/skills/files.py:1980",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} file is already in \"{folder}\". Ask to overwrite, or pick another folder.'; plural: '{n} files are already in \"{folder}\". Ask to overwrite, or pick another folder.'. Placeholders {folder}, {n} are filled in by Vayke: keep them, you may move them. {n} is a number."
   },
   {
     "text": "A file in the zip has the same name as a folder that is already there.",
-    "where": "src/vayke/skills/files.py:1836"
+    "where": "src/vayke/skills/files.py:1983"
   },
   {
     "text": "\"{name}\" in the zip file is damaged or larger than it says, so Vayke stopped extracting.",
-    "where": "src/vayke/skills/files.py:1855",
+    "where": "src/vayke/skills/files.py:2002",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Could not find \"{path}\". Search for it with files.find.",
-    "where": "src/vayke/skills/files.py:1896",
+    "where": "src/vayke/skills/files.py:2043",
     "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Could not open \"{name}\": {detail}",
-    "where": "src/vayke/skills/files.py:1899",
+    "where": "src/vayke/skills/files.py:2046",
     "note": "Placeholders {detail}, {name} are filled in by Vayke: keep them, you may move them. {detail} is the service's own explanation, usually in English. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Sort the desktop icons by name.",
-    "where": "src/vayke/skills/files.py:2007"
+    "where": "src/vayke/skills/files.py:2154"
   },
   {
     "text": "Sort the desktop icons by name, from Z to A.",
-    "where": "src/vayke/skills/files.py:2008"
+    "where": "src/vayke/skills/files.py:2155"
   },
   {
     "text": "Sort the desktop icons by date modified, oldest first.",
-    "where": "src/vayke/skills/files.py:2009"
+    "where": "src/vayke/skills/files.py:2156"
   },
   {
     "text": "Sort the desktop icons by date modified, newest first.",
-    "where": "src/vayke/skills/files.py:2010"
+    "where": "src/vayke/skills/files.py:2157"
   },
   {
     "text": "Sort the desktop icons by size, smallest first.",
-    "where": "src/vayke/skills/files.py:2011"
+    "where": "src/vayke/skills/files.py:2158"
   },
   {
     "text": "Sort the desktop icons by size, largest first.",
-    "where": "src/vayke/skills/files.py:2012"
+    "where": "src/vayke/skills/files.py:2159"
   },
   {
     "text": "Sort the desktop icons by type.",
-    "where": "src/vayke/skills/files.py:2013"
+    "where": "src/vayke/skills/files.py:2160"
   },
   {
     "text": "Sort the desktop icons by type, from Z to A.",
-    "where": "src/vayke/skills/files.py:2014"
+    "where": "src/vayke/skills/files.py:2161"
   },
   {
     "text": "The desktop icons can be sorted by name, date modified, size or type.",
-    "where": "src/vayke/skills/files.py:2044"
+    "where": "src/vayke/skills/files.py:2191"
   },
   {
     "text": "Choose an existing folder or a new .png file for the image.",
