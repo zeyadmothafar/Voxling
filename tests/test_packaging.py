@@ -165,8 +165,9 @@ def test_packaging_files_agree():
     from vayke import app
 
     assert f"AppMutex={app._MUTEX_NAME}" in iss
-    # App connections ship in the installed app: the MCP SDK is installed and bundled.
-    assert '"[connections]"' in build and 'collect_submodules("mcp.client")' in spec
+    # App connections ship in the installed app: the MCP SDK is installed (pinned, from the lock file) and bundled.
+    assert "requirements\\lock.txt" in build and "--require-hashes" in build and 'collect_submodules("mcp.client")' in spec
+    assert "mcp==" in (ROOT / "requirements" / "lock.txt").read_text(encoding="utf-8")
     # OpenCV's FFmpeg plugin (video files, 41 MB) is left out; the camera uses DirectShow.
     assert "opencv_videoio_ffmpeg" in spec
     # Per user, no administrator, into %LOCALAPPDATA%\Programs\Vayke.
@@ -179,6 +180,45 @@ def test_packaging_files_agree():
     assert "Vayke-Setup-" in build and "pyproject.toml" in build
     workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     assert "packaging/build.ps1" in workflow and "tags:" in workflow
+
+
+def _pins(name: str) -> dict[str, tuple[str, int]]:
+    """A lock file's pins: name -> (version, how many hashes), following ``-r``."""
+    from packaging.utils import canonicalize_name
+
+    text = (ROOT / "requirements" / name).read_text(encoding="utf-8")
+    pins: dict[str, tuple[str, int]] = {}
+    for line in text.splitlines():
+        if line.startswith("-r "):
+            pins.update(_pins(line[3:].strip()))
+    for m in re.finditer(r"^([A-Za-z0-9._-]+)==(\S+)((?: \\\n    --hash=sha256:[0-9a-f]{64})*)", text, re.M):
+        pins[canonicalize_name(m.group(1))] = (m.group(2), m.group(3).count("--hash=sha256:"))
+    return pins
+
+
+def test_lock_files_pin_every_dependency_within_its_bounds():
+    """L3: requirements/lock*.txt pin every requirement at a version pyproject.toml allows, each with hashes."""
+    from packaging.requirements import Requirement
+    from packaging.utils import canonicalize_name
+
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    extras = project["optional-dependencies"]
+    app, dev = _pins("lock.txt"), _pins("lock-dev.txt")
+    assert len(app) > 30 and set(app) <= set(dev)
+    for wanted, pins in ((project["dependencies"] + extras["connections"], app), (extras["dev"], dev)):
+        for line in wanted:
+            req = Requirement(line)
+            name = canonicalize_name(req.name)
+            assert name in pins, f"{name} is not pinned"
+            assert req.specifier.contains(pins[name][0], prereleases=True), f"{name}=={pins[name][0]} is outside {req}"
+    assert all(n >= 1 for _v, n in dev.values()), "every pin carries its hashes"
+
+
+def test_ci_and_the_build_install_from_the_lock_files():
+    tests = (ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
+    assert "--require-hashes -r requirements/lock-dev.txt" in tests and "--no-deps -e ." in tests
+    build = (ROOT / "packaging" / "build.ps1").read_text(encoding="utf-8")
+    assert '"--no-deps", $Root' in build and "[connections]\"" not in build, "nothing installed past the lock file"
 
 
 def test_build_outputs_are_ignored():

@@ -4,9 +4,14 @@ The overlay windows cover whole displays, so one backdrop per window would
 capture the whole screen many times a second. Instead each glass element
 (the orb, a caption, the label, the say card, the pill) registers a small
 *region*: its own rectangle in physical px plus a margin, and how often it
-may be refreshed. One worker thread with one screen grabber visits the
-regions that are due, and only when what it sees has changed does it build a
-new ``Material`` and report it (``changed(name)``, delivered on the UI thread).
+may be refreshed. The glass worker every Vayke surface shares (``glass_hub``)
+visits the regions that are due, in the same frames as the glass panes (a
+region near a pane is cropped from the pane's grab), and only when what it
+sees has changed does the hub build a new ``Material`` and report it
+(``changed(name)``, delivered on the UI thread). A region whose picture has
+not changed for a second is visited once a second, whatever its own
+rate; a move or a change behind it brings its rate back. Nothing is captured
+while the session is locked.
 
 When the windows are hidden from capture (``WDA_EXCLUDEFROMCAPTURE``: "Let
 screenshots show Vayke" is off) a capture shows what is behind them. When they
@@ -52,6 +57,7 @@ class Region:
     due: float = 0.0  # monotonic seconds
     sig: bytes = b""
     version: int = 0
+    steady_since: float = 0.0  # since when what it shows has not changed (0: it just did)
 
 
 def region_box(need: Box, margin_px: float) -> IntBox:
@@ -82,8 +88,8 @@ class CaptureHub(QObject):
         self._materials: dict[str, Material] = {}
         self._lock = threading.Lock()
         self._wake = threading.Event()
-        self._halt = threading.Event()  # this worker's own stop token (a new worker gets a new one)
-        self._thread: threading.Thread | None = None
+        self._halt = threading.Event()  # this run's own stop token (a new run gets a new one)
+        self._thread: threading.Thread | None = None  # the shared glass worker, while this hub takes part
         self._enabled = False
         self.ambient = False  # sample around each region, never under it (the windows are in screenshots)
         self._displays = None
@@ -96,6 +102,13 @@ class CaptureHub(QObject):
         self.render_s = 0.0  # time spent making new glass
 
     # ----- switches -----------------------------------------------------------
+
+    def _poke(self) -> None:
+        self._wake.set()
+        if self._thread is not None:
+            from . import glass_hub
+
+            glass_hub.shared().wake()
 
     @property
     def enabled(self) -> bool:
@@ -111,7 +124,7 @@ class CaptureHub(QObject):
             for r in self._regions.values():
                 r.due = 0.0
                 r.sig = b""
-        self._wake.set()
+        self._poke()
 
     def set_enabled(self, on: bool) -> None:
         """Capture (True) or paint everything frosted (False)."""
@@ -126,7 +139,7 @@ class CaptureHub(QObject):
                 for r in self._regions.values():
                     r.due = 0.0
                     r.sig = b""
-            self._wake.set()
+            self._poke()
         else:
             self._stop_thread()
             with self._lock:
@@ -163,7 +176,8 @@ class CaptureHub(QObject):
                         # Faster now: be due no later than the new interval allows.
                         r.due = min(r.due, self._clock() + interval_ms / 1000.0)
                         r.interval_ms = interval_ms
-                        self._wake.set()
+                        r.steady_since = 0.0
+                        self._poke()
                     return
             box = region_box(need, margin * dpr)
             if r is None:
@@ -171,11 +185,11 @@ class CaptureHub(QObject):
             else:
                 # Moved or resized: new glass is needed, but no sooner than the
                 # region's rate allows (a flying orb moves its region every frame).
-                r.box, r.dpr, r.level, r.sig = box, dpr, level, b""
+                r.box, r.dpr, r.level, r.sig, r.steady_since = box, dpr, level, b"", 0.0
                 if interval_ms < r.interval_ms:
                     r.due = min(r.due, self._clock() + interval_ms / 1000.0)
                 r.interval_ms = interval_ms
-        self._wake.set()
+        self._poke()
 
     def remove(self, name: str) -> None:
         with self._lock:
@@ -195,14 +209,61 @@ class CaptureHub(QObject):
             grab = grabber.grab  # type: ignore[attr-defined]
         if not self.ambient:
             return grab(*box)
-        from .glass import AMBIENT_RING, _Displays, ambient_behind
+        from .glass import _Displays, ambient_behind
 
         if self._displays is None:
             self._displays = _Displays()
+        avoid, ring = self._ambient_args(box, dpr)
+        bounds = self._displays.boxes() if self._source is None else None
+        return ambient_behind(grab, box, avoid, bounds, ring)
+
+    def _ambient_args(self, box: IntBox, dpr: float) -> tuple[IntBox, int]:
+        from .glass import AMBIENT_RING
+
         gap = round(AMBIENT_GAP * dpr)
         avoid = (box[0] - gap, box[1] - gap, box[2] + 2 * gap, box[3] + 2 * gap)
-        bounds = self._displays.boxes() if self._source is None else None
-        return ambient_behind(grab, box, avoid, bounds, max(4, round(AMBIENT_RING * dpr)))
+        return avoid, max(4, round(AMBIENT_RING * dpr))
+
+    def _grab_box(self, r: Region) -> IntBox | None:
+        """The screen a visit to ``r`` reads (the shared worker grabs it with its neighbours)."""
+        if not self.ambient:
+            return r.box
+        from .glass import ambient_grab_box
+
+        if r.box[2] < 2 or r.box[3] < 2:
+            return None
+        avoid, ring = self._ambient_args(r.box, r.dpr)
+        return ambient_grab_box(r.box, avoid, ring)
+
+    def _interval_s(self, r: Region, now: float) -> float:
+        """How far apart ``r`` is visited: its own rate, or the idle rate once it has been still a second."""
+        from .glass_hub import IDLE_AFTER_S, IDLE_MS
+
+        iv = r.interval_ms / 1000.0
+        if r.steady_since and now - r.steady_since >= IDLE_AFTER_S:
+            iv = max(iv, IDLE_MS / 1000.0)
+        return iv
+
+    def _take_due(self, until: float) -> list[Region]:
+        """The regions due by ``until`` (copies), each made due again a visit later (worker)."""
+        from .glass_hub import next_slot
+
+        now = self._clock()
+        with self._lock:
+            if not self._enabled or self._halt.is_set():
+                return []
+            due = []
+            for r in self._regions.values():
+                if until >= r.due:
+                    due.append(Region(**vars(r)))
+                    r.due = next_slot(now, self._interval_s(r, now))
+            return due
+
+    def _next_due(self) -> float | None:
+        with self._lock:
+            if not self._enabled:
+                return None
+            return min((r.due for r in self._regions.values()), default=None)
 
     def _visit(self, grabber: object, r: Region) -> bool:
         """Capture one region; True when its material changed."""
@@ -212,12 +273,20 @@ class CaptureHub(QObject):
             log.debug("capture failed", exc_info=True)
             return False
         self.grabs += 1
-        if behind is None:
+        if behind is None:  # nothing around it is on a display: nothing new
+            with self._lock:
+                live = self._regions.get(r.name)
+                if live is not None and live.box == r.box and not live.steady_since:
+                    live.steady_since = self._clock()
             return False
         t0 = time.perf_counter()
         sig = signature(behind) + bytes(repr((r.box, r.dpr, r.level)), "ascii")  # type: ignore[arg-type]
         if sig == r.sig:
             self.compare_s += time.perf_counter() - t0
+            with self._lock:
+                live = self._regions.get(r.name)
+                if live is not None and live.box == r.box and not live.steady_since:
+                    live.steady_since = self._clock()
             return False
         mat = make_material(behind, r.box, r.dpr, r.level, r.version + 1)  # type: ignore[arg-type]
         self.render_s += time.perf_counter() - t0
@@ -228,6 +297,7 @@ class CaptureHub(QObject):
                 return False  # moved or gone while we worked
             live.sig = sig
             live.version = mat.version
+            live.steady_since = 0.0
             self._materials[r.name] = mat
         return True
 
@@ -254,52 +324,18 @@ class CaptureHub(QObject):
     def _start_thread(self) -> None:
         if self._thread is not None:
             return
-        # A fresh token: a worker that outlived its join timeout keeps its own
-        # (set) one and ends, instead of running on beside the new worker.
+        from . import glass_hub
+
+        # A fresh token: a visit still under way for the last run sees its own (set) one.
         self._halt = threading.Event()
-        self._thread = threading.Thread(target=self._run, args=(self._halt,), name="vayke-overlay-glass", daemon=True)
-        self._thread.start()
+        self._thread = glass_hub.shared().add_tenant(self)
 
     def _stop_thread(self) -> None:
         self._halt.set()
         self._wake.set()
-        t, self._thread = self._thread, None
-        if t is not None and t is not threading.current_thread():
-            t.join(timeout=1.0)
+        if self._thread is None:
+            return
+        self._thread = None
+        from . import glass_hub
 
-    def _run(self, halt: threading.Event | None = None) -> None:
-        halt = halt if halt is not None else self._halt
-        grabber = None
-        try:
-            if self._source is None:
-                from .overlay_win32 import ScreenGrabber
-
-                grabber = ScreenGrabber()
-            while not halt.is_set():
-                now = self._clock()
-                with self._lock:
-                    regions = list(self._regions.values())
-                    due = [Region(**vars(r)) for r in regions if now >= r.due]
-                    for r in regions:
-                        if now >= r.due:
-                            r.due = now + r.interval_ms / 1000.0
-                    next_due = min((r.due for r in regions), default=None)
-                for r in due:
-                    if halt.is_set():
-                        break
-                    t0 = time.thread_time()
-                    changed = self._visit(grabber, r)
-                    self.busy_s += time.thread_time() - t0
-                    if changed:
-                        self.changed.emit(r.name)
-                if halt.is_set():
-                    break
-                # No regions: sleep until one is set (set_region wakes us), not once a second.
-                wait = None if next_due is None else max(0.0, min(1.0, next_due - self._clock()))
-                self._wake.wait(wait)
-                self._wake.clear()
-        except Exception:  # noqa: BLE001
-            log.warning("the overlay's glass capture stopped", exc_info=True)
-        finally:
-            if grabber is not None:
-                grabber.close()
+        glass_hub.shared().remove_tenant(self, wait=1.0)
