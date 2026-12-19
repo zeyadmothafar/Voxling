@@ -51,10 +51,10 @@ import threading
 import time
 import zipfile
 from xml.etree import ElementTree as ET
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Callable
 
-from ..core.text import N_, fmt, fmt_n
+from ..core.text import N_, fmt, fmt_n, join
 from ..core.ziplimit import ZipLimitError, read_member
 from .base import (REGISTRY, SAFE, AmbiguousFileName, FunctionSkill, Risk, SkillContext, SkillResult, UnsafePath,
                    register)
@@ -157,6 +157,7 @@ NAMED_COLORS = {  # basic names the model may use instead of a hex code
 _WD_FORMAT_DOCX = 16
 _WD_EXPORT_PDF = 17
 _WD_ALERTS_NONE = 0
+_WD_READING_RTL, _WD_READING_LTR = 0, 1  # WdReadingOrder
 _WD_DO_NOT_SAVE = 0
 _WD_COLLAPSE_END = 0
 _WORD_STYLES = {  # WdBuiltinStyle: works whatever language Word is in
@@ -1216,6 +1217,21 @@ def _ready(com: ComLayer, app: Any, label: str) -> None:
             raise
 
 
+# What to call instead when a skill needs an open document and there is none: the model's next step, named, so a
+# wrong choice (office.word_replace to write a summary into a new document) is put right on the next call.
+_NOTHING_OPEN_HINTS = {
+    EXCEL: N_("To open a workbook file, use office.excel_open; for a new workbook, office.excel_new."),
+    WORD: N_("To write a new document, use office.word_new; to open a file, office.word_open."),
+    POWERPOINT: N_("To make a new deck, use office.ppt_new; to open a file, office.ppt_read with show true."),
+}
+
+
+def _nothing_open(message: str, progid: str) -> OfficeError:
+    """An error for a document that is not open, with the skill to use instead."""
+    hint = _NOTHING_OPEN_HINTS.get(progid)
+    return OfficeError(join(message, hint) if hint else message)
+
+
 def _get_app(com: ComLayer, progid: str, *, start: bool) -> tuple[Any, bool]:
     """``(app, started_here)``; ``start=False`` -> an error when the app is not open."""
     label = _LABELS[progid]
@@ -1223,7 +1239,7 @@ def _get_app(com: ComLayer, progid: str, *, start: bool) -> tuple[Any, bool]:
     started = False
     if app is None:
         if not start:
-            raise OfficeError(fmt("{app} is not open.", app=label))
+            raise _nothing_open(fmt("{app} is not open.", app=label), progid)
         app = com.create(progid)
         started = True
     _ready(com, app, label)
@@ -1241,17 +1257,26 @@ def _same_name(actual: str, wanted: str) -> bool:
     return a == w or Path(a).stem == w
 
 
+def _same_doc(actual: str, wanted: str) -> bool:
+    """An open document's name is the one asked for, also when it is asked for by its file's path (models pass
+    the path a file search returned: C:\\Users\\...\\Sales.xlsx is the open Sales.xlsx)."""
+    if _same_name(actual, wanted):
+        return True
+    w = (wanted or "").strip()
+    return ("\\" in w or "/" in w) and _same_name(actual, PureWindowsPath(w).name)
+
+
 def _workbook(app: Any, name: str | None, *, create: bool) -> tuple[Any, bool]:
     if name:
         for wb in app.Workbooks:
-            if _same_name(wb.Name, name):
+            if _same_doc(wb.Name, name):
                 return wb, False
-        raise OfficeError(fmt("No open workbook is called {name}.", name=name))
+        raise _nothing_open(fmt("No open workbook is called {name}.", name=name), EXCEL)
     wb = app.ActiveWorkbook
     if wb is not None:
         return wb, False
     if not create:
-        raise OfficeError(N_("No workbook is open in Excel."))
+        raise _nothing_open(N_("No workbook is open in Excel."), EXCEL)
     return app.Workbooks.Add(), True
 
 
@@ -4031,6 +4056,8 @@ _add("office.excel_list",
 def _paragraphs(args: dict[str, Any]) -> list[tuple[int | str | None, str]]:
     """``[(style, text)]`` from ``paragraphs`` ([{style, text}]) or ``text`` (one paragraph per line)."""
     out: list[tuple[int | str | None, str]] = []
+    if args.get("title"):
+        out.extend((_WORD_STYLES["title"], line) for line in _lines(args.get("title")) if line.strip())
     items = args.get("paragraphs")
     if items:
         if not isinstance(items, list):
@@ -4083,29 +4110,65 @@ def _word_write(doc: Any, paras: list[tuple[int | str | None, str]]) -> tuple[in
                 doc.Paragraphs.Item(first + i).Style = style
             except Exception:  # noqa: BLE001 - an unknown style name: leave the paragraph Normal
                 log.debug("a Word style was not found")
+    rtl = _rtl_paragraphs([t for _, t in paras])
+    if any(rtl):  # after the styles: Arabic or Hebrew paragraphs read right to left, the others left to right
+        most = sum(rtl) * 2 >= len(rtl)
+        doc.Range(start, int(doc.Content.End)).ParagraphFormat.ReadingOrder = \
+            _WD_READING_RTL if most else _WD_READING_LTR
+        for i, r in enumerate(rtl):
+            if r != most:
+                doc.Paragraphs.Item(first + i).ReadingOrder = _WD_READING_RTL if r else _WD_READING_LTR
     return len(paras), first
 
 
+# Letters of the scripts written right to left: Hebrew, Arabic, Syriac, Thaana, N'Ko and their presentation forms.
+_RTL_LETTER = re.compile(r"[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]")
+_LETTER = re.compile(r"[^\W\d_]")
+_RTL_CHECKED = 200  # paragraphs whose direction a read-back looks at
+
+
+def _rtl_paragraphs(texts: list[str]) -> list[bool]:
+    """Which paragraphs read right to left: those with more Arabic or Hebrew letters than other letters. A line
+    without letters (a number, a date) goes the way of the whole text."""
+    counts = []
+    for t in texts:
+        rtl = len(_RTL_LETTER.findall(t))
+        counts.append((rtl, len(_LETTER.findall(t)) - rtl))
+    whole = sum(r for r, _ in counts) > sum(o for _, o in counts)
+    return [r > o if (r or o) else whole for r, o in counts]
+
+
 def _word_written(doc: Any, paras: list[tuple[int | str | None, str]], first: int) -> tuple[bool | None, str]:
-    """Read a write back: the document has the paragraphs, and its last one reads as written."""
+    """Read a write back: the document has the paragraphs, its last one reads as written, and Arabic or Hebrew
+    paragraphs read right to left."""
     count = int(doc.Paragraphs.Count)
     wanted = first - 1 + len(paras)
     last = str(doc.Paragraphs.Last.Range.Text)
     clean = lambda t: " ".join(t.replace("\r", " ").replace("\x07", " ").replace("\x0b", " ").split())  # noqa: E731
     verified = count >= wanted and clean(last) == clean(paras[-1][1])
-    return verified, (f"{doc.Name} has {count} paragraph{'s' if count != 1 else ''}; the last reads "
-                      f"{_excerpt(last)!r}")
+    seen = f"{doc.Name} has {count} paragraph{'s' if count != 1 else ''}; the last reads {_excerpt(last)!r}"
+    rtl = _rtl_paragraphs([t for _, t in paras])
+    if any(rtl) and verified:
+        wrong = [first + i for i, r in enumerate(rtl[:_RTL_CHECKED])
+                 if (int(doc.Paragraphs.Item(first + i).ReadingOrder) == _WD_READING_RTL) != r]
+        if wrong:
+            verified = False
+            seen += f"; paragraph {wrong[0]} does not read in the direction of its language"
+        else:
+            n = sum(rtl)
+            seen += f"; {n} paragraph{'s' if n != 1 else ''} read{'s' if n == 1 else ''} right to left"
+    return verified, seen
 
 
 def _document(app: Any, name: str | None) -> Any:
     docs = app.Documents
     if name:
         for doc in docs:
-            if _same_name(doc.Name, name):
+            if _same_doc(doc.Name, name):
                 return doc
-        raise OfficeError(fmt("No open document is called {name}.", name=name))
+        raise _nothing_open(fmt("No open document is called {name}.", name=name), WORD)
     if not docs.Count:
-        raise OfficeError(N_("No document is open in Word."))
+        raise _nothing_open(N_("No document is open in Word."), WORD)
     return app.ActiveDocument
 
 
@@ -4130,19 +4193,42 @@ def _show_word(com: ComLayer, app: Any, doc: Any) -> None:
 
 async def _word_new(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     paras = _paragraphs(args)
+    raw = _str(args, "path")
+    # Where a new document is saved: the same place every save goes (``_save_target``: a bare name lands in
+    # Documents), so a later choice of folder changes it for all of them at once.
+    target = _save_target(raw, None, ctx, _WORD_SAVE_TYPES) if raw else None
+    if target:
+        _ready_to_write(target[0])
 
     def work(com: ComLayer) -> dict[str, Any]:
         app, _ = _get_app(com, WORD, start=True)
         doc = app.Documents.Add()
         n, first = _word_write(doc, paras)
+        out: dict[str, Any] = {"document": doc.Name, "paragraphs": n}
+        since = time.time()
+        if target:
+            _word_save_as(app, doc, *target)
+            out.update(document=doc.Name, path=str(target[0]), format=target[1])
         _show_word(com, app, doc)
-        return {"document": doc.Name, "paragraphs": n,
-                _READ_BACK: _look("office.word_new", lambda: _word_written(doc, paras, first))}
 
-    data = await _job("Word", work)
+        def read() -> tuple[bool | None, str]:
+            verified, seen = _word_written(doc, paras, first)
+            if target:
+                saved, where = _saved_as(doc, target[0], since, target[1] == "docx")
+                verified, seen = verified and saved, f"{seen}; {where}"
+            return verified, seen
+
+        out[_READ_BACK] = _look("office.word_new", read)
+        return out
+
+    data = await _job("Word", work, FILE_TIMEOUT_S if target else CALL_TIMEOUT_S)
     back = _read_back(data)
-    return SkillResult(True, f"Created {data['document']} in Word with {data['paragraphs']} paragraphs.", data,
-                       **back)
+    said = f"Created {data['document']} in Word with {data['paragraphs']} paragraphs"
+    if data.get("format") == "pdf":
+        said += f", and saved a PDF of it to {data['path']}"
+    elif data.get("path"):
+        said += f", saved to {data['path']}"
+    return SkillResult(True, said + ".", data, **back)
 
 
 _WORD_OPEN_TYPES = ("docx", "doc", "docm", "rtf", "txt", "odt", "dotx")
@@ -4206,6 +4292,12 @@ async def _word_append(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                        **back)
 
 
+# office.word_replace only swaps words a document already has. A model that reaches for it to write a summary
+# into Word gets this, and the right skill, back.
+_WRITE_HINT = N_("office.word_replace only changes words already in an open document. To write new text, use "
+                 "office.word_new for a new document or office.word_append for the end of an open one.")
+
+
 def _count_matches(text: str, find: str, match_case: bool, whole_word: bool) -> int:
     pattern = re.escape(find)
     if whole_word:
@@ -4218,9 +4310,9 @@ async def _word_replace(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     replacement = args.get("replace")
     replacement = "" if replacement is None else str(replacement)
     if not find or "\n" in find or "\r" in find or "\n" in replacement:
-        raise OfficeError(N_("Give the text to find on one line."))
+        raise OfficeError(join(N_("Give the text to find on one line."), _WRITE_HINT))
     if len(find) > 255 or len(replacement) > 255:
-        raise OfficeError(N_("Word finds and replaces at most 255 characters at a time."))
+        raise OfficeError(join(N_("Word finds and replaces at most 255 characters at a time."), _WRITE_HINT))
     match_case = bool(args.get("match_case", False))
     whole_word = bool(args.get("whole_word", False))
     name = _str(args, "document")
@@ -4254,7 +4346,8 @@ async def _word_replace(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     back = _read_back(data)
     n = data["replaced"]
     if not n:
-        return SkillResult(True, f"Found no matches in {data['document']}; nothing changed.", data, **back)
+        return SkillResult(True, f"Found no matches in {data['document']}; nothing changed. (To write new text, "
+                                 "use office.word_new for a new document or office.word_append.)", data, **back)
     return SkillResult(True, f"Replaced {n} match{'es' if n != 1 else ''} in {data['document']}.", data, **back)
 
 
@@ -4269,6 +4362,22 @@ def _word_has(doc: Any, text: str, match_case: bool, whole_word: bool) -> bool:
 
 
 _WORD_SAVE_TYPES = ("docx", "pdf")
+
+
+def _word_save_as(app: Any, doc: Any, path: Path, kind: str) -> None:
+    """Save ``doc`` to ``path`` as docx (it becomes that file), or export a PDF of it, without Word's prompts."""
+    alerts = app.DisplayAlerts
+    app.DisplayAlerts = _WD_ALERTS_NONE
+    try:
+        if kind == "pdf":
+            doc.ExportAsFixedFormat(str(path), _WD_EXPORT_PDF)
+        else:
+            try:
+                doc.SaveAs2(str(path), _WD_FORMAT_DOCX)
+            except AttributeError:  # Word 2007
+                doc.SaveAs(str(path), _WD_FORMAT_DOCX)
+    finally:
+        app.DisplayAlerts = alerts
 
 
 async def _word_save(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -4289,18 +4398,7 @@ async def _word_save(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             return {"document": doc.Name, "path": str(doc.FullName), "format": "same",
                     _READ_BACK: _look("office.word_save", lambda: _saved_in_place(doc, "Word"))}
         path, kind = target
-        alerts = app.DisplayAlerts
-        app.DisplayAlerts = _WD_ALERTS_NONE
-        try:
-            if kind == "pdf":
-                doc.ExportAsFixedFormat(str(path), _WD_EXPORT_PDF)
-            else:
-                try:
-                    doc.SaveAs2(str(path), _WD_FORMAT_DOCX)
-                except AttributeError:  # Word 2007
-                    doc.SaveAs(str(path), _WD_FORMAT_DOCX)
-        finally:
-            app.DisplayAlerts = alerts
+        _word_save_as(app, doc, path, kind)
         return {"document": doc.Name, "path": str(path), "format": kind,
                 _READ_BACK: _look("office.word_save", lambda: _saved_as(doc, path, since, kind == "docx"))}
 
@@ -4319,9 +4417,19 @@ _TEXT_PARAM = {"type": "string", "description": "Plain text; each line becomes a
 _DOC_PARAM = {"type": "string", "description": "Name of an open document. Default: the active one."}
 
 _add("office.word_new",
-     "Create a new Word document with text (paragraphs with optional heading styles), visible and in front.",
-     {"type": "object", "properties": {"paragraphs": _PARAS_PARAM, "text": _TEXT_PARAM}},
-     _word_new, lambda a: f"Create a Word document with {len(_safe_paras(a))} paragraphs.")
+     "Create a NEW Word document and write text into it: a title, headings, paragraphs and bullet points (style List "
+     "Bullet). The skill for a summary, notes, a letter or a report the user wants in Word, written in the user's "
+     "language; Arabic or Hebrew paragraphs are set right to left. With path it is also saved (docx, or a pdf "
+     "copy); without, it stays open and unsaved.",
+     {"type": "object", "properties": {
+         "title": {"type": "string", "description": "The document's title, first, in Word's Title style."},
+         "paragraphs": _PARAS_PARAM, "text": _TEXT_PARAM,
+         "path": {"type": "string", "description": "Optional: save it there too, e.g. Documents\\Summary.docx; "
+                                                   "a bare name goes in Documents."}}},
+     _word_new,
+     lambda a: f"Create a Word document with {len(_safe_paras(a))} paragraphs"
+               + (f" and save it to {a['path']}." if a.get("path") else "."),
+     lambda a, ctx: _save_risk("Word", _WORD_SAVE_TYPES)(a, ctx) if a.get("path") else SAFE)
 
 _add("office.word_open",
      "Open a document file in Word (macros stay off; a downloaded file opens in Protected View).",
@@ -4329,12 +4437,13 @@ _add("office.word_open",
      _word_open, lambda a: f"Open {a.get('path')} in Word.", _sources_risk, _prepare_sources)
 
 _add("office.word_append",
-     "Add paragraphs to the end of an open Word document.",
+     "Add paragraphs to the end of an open Word document (headings and bullet points too).",
      {"type": "object", "properties": {"paragraphs": _PARAS_PARAM, "text": _TEXT_PARAM, "document": _DOC_PARAM}},
      _word_append, lambda a: f"Add {len(_safe_paras(a))} paragraphs to {a.get('document') or 'the active document'}.")
 
 _add("office.word_replace",
-     "Find and replace text everywhere in the body of an open Word document.",
+     "Find and replace words already in an open Word document, everywhere in its body (one line, at most 255 "
+     "characters). Not for writing new text: that is office.word_new (a new document) or office.word_append.",
      {"type": "object", "properties": {
          "find": {"type": "string"}, "replace": {"type": "string"},
          "match_case": {"type": "boolean"}, "whole_word": {"type": "boolean"}, "document": _DOC_PARAM},
@@ -4349,6 +4458,65 @@ _add("office.word_save",
      _word_save,
      lambda a: f"Save {a.get('document') or 'the active document'}" + (f" to {a['path']}." if a.get("path") else "."),
      _save_risk("Word", _WORD_SAVE_TYPES))
+
+
+# Near-misses a model writes for office.word_new and office.word_append, made into their arguments.
+_TEXT_ALIASES = ("content", "contents", "body", "summary")
+_BULLET_ALIASES = ("bullets", "bullet_points", "points")
+_PATH_ALIASES = ("file", "filename", "file_name", "save_as", "save_path", "save_to")
+
+
+def _normalize_word_text(args: dict[str, Any], *, has_title: bool, has_path: bool) -> dict[str, Any]:
+    """``content``/``body`` -> ``text``; ``bullets: [...]`` -> List Bullet paragraphs; paragraphs given as
+    strings, or as ``{"heading": "..."}``/``{"bullet": "..."}``, -> ``{style, text}``; for office.word_append a
+    ``title`` becomes the first paragraph; ``filename`` -> ``path``. Anything else is left for the check."""
+    if not args.get("text"):
+        for key in _TEXT_ALIASES:
+            if isinstance(args.get(key), str) and args[key].strip():
+                args["text"] = args.pop(key)
+                break
+    items = args.get("paragraphs")
+    if isinstance(items, str):
+        args["text"] = items + ("\n" + str(args["text"]) if args.get("text") else "")
+        items = None
+        args.pop("paragraphs")
+    out: list[Any] = []
+    for item in items if isinstance(items, list) else []:
+        if isinstance(item, str):
+            item = {"text": item}
+        elif isinstance(item, dict) and "text" not in item:
+            for key in list(item):
+                value = item[key]
+                low = " ".join(str(key).casefold().replace("_", " ").split())
+                if low in _TEXT_ALIASES and isinstance(value, str):
+                    item = {**{k: v for k, v in item.items() if k != key}, "text": value}
+                    break
+                if low in _BULLET_ALIASES and isinstance(value, list):
+                    out.extend({"style": "List Bullet", "text": str(v)} for v in value if str(v).strip())
+                    item = None
+                    break
+                if low in _WORD_STYLES and low not in ("text", "normal") and isinstance(value, str):
+                    item = {"style": key, "text": value}
+                    break
+        if isinstance(item, dict) and "type" in item and "style" not in item and "text" in item:
+            item = {"style": item["type"], "text": item["text"]}
+        if item is not None:
+            out.append(item)
+    for key in _BULLET_ALIASES:
+        value = args.get(key)
+        if isinstance(value, list) and all(isinstance(v, (str, int, float)) for v in value):
+            args.pop(key)
+            out.extend({"style": "List Bullet", "text": str(v)} for v in value if str(v).strip())
+    if not has_title and isinstance(args.get("title"), str):
+        out.insert(0, {"style": "Title", "text": args.pop("title")})
+    if out or isinstance(items, list):
+        args["paragraphs"] = out
+    if has_path and not args.get("path"):
+        for key in _PATH_ALIASES:
+            if isinstance(args.get(key), str) and args[key].strip():
+                args["path"] = args.pop(key)
+                break
+    return args
 
 
 def _safe_paras(args: dict[str, Any]) -> list:
@@ -4420,11 +4588,11 @@ def _presentation(app: Any, name: str | None) -> Any:
     pres = app.Presentations
     if name:
         for p in pres:
-            if _same_name(p.Name, name):
+            if _same_doc(p.Name, name):
                 return p
-        raise OfficeError(fmt("No open presentation is called {name}.", name=name))
+        raise _nothing_open(fmt("No open presentation is called {name}.", name=name), POWERPOINT)
     if not pres.Count:
-        raise OfficeError(N_("No presentation is open in PowerPoint."))
+        raise _nothing_open(N_("No presentation is open in PowerPoint."), POWERPOINT)
     try:
         return app.ActivePresentation
     except Exception:  # noqa: BLE001 - none is active (no window has focus): the newest one
@@ -5299,6 +5467,13 @@ REGISTRY["office.excel_chart"].normalize = _normalize_chart  # type: ignore[attr
 REGISTRY["office.excel_chart_update"].normalize = _normalize_chart  # type: ignore[attr-defined]
 REGISTRY["office.add_image"].normalize = _normalize_add_image  # type: ignore[attr-defined]
 REGISTRY["office.ppt_new"].normalize = _normalize_slides  # type: ignore[attr-defined]
+REGISTRY["office.excel_read"].normalize = (  # type: ignore[attr-defined]
+    lambda a: {**{k: v for k, v in a.items() if k != "path"}, "workbook": a["path"]}
+    if isinstance(a.get("path"), str) and not a.get("workbook") else a)
+REGISTRY["office.word_new"].normalize = (  # type: ignore[attr-defined]
+    lambda a: _normalize_word_text(a, has_title=True, has_path=True))
+REGISTRY["office.word_append"].normalize = (  # type: ignore[attr-defined]
+    lambda a: _normalize_word_text(a, has_title=False, has_path=False))
 REGISTRY["office.ppt_update"].normalize = _normalize_slides  # type: ignore[attr-defined]
 
 

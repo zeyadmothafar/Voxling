@@ -1033,7 +1033,7 @@ def test_fill_a_named_workbook_and_a_new_sheet(com, ctx):
     assert r.ok and r.data["sheet"] == "Q1" and r.data["workbook"] == "Report.xlsx"
     assert [s.Name for s in other.sheets] == ["Sheet1", "Q1"] and other.ActiveSheet.Name == "Q1"
     r = run("office.excel_fill", ctx, workbook="Nope.xlsx", values=[[1]])
-    assert not r.ok and r.summary == "No open workbook is called Nope.xlsx."
+    assert not r.ok and r.summary == "No open workbook is called Nope.xlsx." + " To open a workbook file, use office.excel_open; for a new workbook, office.excel_new."
     r = run("office.excel_fill", ctx, sheet="bad/name", values=[[1]])
     assert not r.ok and "sheet name" in r.summary
 
@@ -1106,7 +1106,7 @@ def test_read_is_capped_and_plain(com, ctx):
 
 def test_read_empty_sheet_and_closed_excel(com, ctx):
     r = run("office.excel_read", ctx)
-    assert not r.ok and r.summary == "Excel is not open." and com.created == []
+    assert not r.ok and r.summary == "Excel is not open. To open a workbook file, use office.excel_open; for a new workbook, office.excel_new." and com.created == []
     app = FakeExcel()
     app.add_book()
     com.running[office.EXCEL] = app
@@ -1448,10 +1448,10 @@ def test_word_append_replace_save(com, ctx, tmp_path):
 
 def test_word_needs_an_open_document(com, ctx):
     r = run("office.word_append", ctx, text="x")
-    assert not r.ok and r.summary == "Word is not open."
+    assert not r.ok and r.summary == "Word is not open. To write a new document, use office.word_new; to open a file, office.word_open."
     com.running[office.WORD] = FakeWord()
     r = run("office.word_append", ctx, text="x")
-    assert not r.ok and r.summary == "No document is open in Word."
+    assert not r.ok and r.summary == "No document is open in Word. To write a new document, use office.word_new; to open a file, office.word_open."
     assert not run("office.word_new", ctx).ok  # no text
 
 
