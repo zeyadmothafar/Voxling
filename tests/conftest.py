@@ -159,8 +159,23 @@ def _never_touch_the_real_browsers(monkeypatch):
     monkeypatch.setattr(video, "ACTIVATE", lambda hwnd: pytest.fail("a test brought a real window to the front"))
     monkeypatch.setattr(webmail, "MAIL_UI", lambda: pytest.fail("a test drove a real browser window"))
     browsers.forget_session_choice()
+    webmail.forget_presses()
     yield
     browsers.forget_session_choice()
+    webmail.forget_presses()
+
+
+@pytest.fixture(autouse=True)
+def _never_the_users_open_office_documents(monkeypatch):
+    """Before attaching, Vayke looks for the file among the documents open in Office (``office.ready_to_attach``).
+    In tests it looks only in a test's own COM layer (a fake, or a private hidden instance), never the user's."""
+    from vayke.skills import office
+
+    def layer():
+        com = office.com_layer()
+        return None if isinstance(com, office.RealCom) and not com.private else com
+
+    monkeypatch.setattr(office, "ATTACH_COM", layer)
 
 
 @pytest.fixture(autouse=True)

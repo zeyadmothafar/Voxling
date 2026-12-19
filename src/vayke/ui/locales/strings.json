@@ -226,7 +226,7 @@
   },
   {
     "text": "Vayke does not do that.",
-    "where": "src/vayke/brain/executor.py:315, src/vayke/brain/executor.py:746, src/vayke/brain/executor.py:378, src/vayke/skills/runner.py:975, src/vayke/skills/runner.py:990",
+    "where": "src/vayke/brain/executor.py:315, src/vayke/brain/executor.py:746, src/vayke/brain/executor.py:378, src/vayke/skills/runner.py:1101, src/vayke/skills/runner.py:1116",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Vayke did."
   },
   {
@@ -3308,7 +3308,7 @@
   },
   {
     "text": "Vayke does not know the mode \"{mode}\", so it will not act.",
-    "where": "src/vayke/core/safety.py:833, src/vayke/skills/runner.py:935",
+    "where": "src/vayke/core/safety.py:833, src/vayke/skills/runner.py:1059",
     "note": "Why Vayke asks first or will not do a step: under the confirmation, or under the step. Placeholders {mode} are filled in by Vayke: keep them, you may move them."
   },
   {
@@ -4129,7 +4129,7 @@
   },
   {
     "text": "More than one file in the current File Explorer folder matches that name. Give a full path.",
-    "where": "src/vayke/skills/files.py:503, src/vayke/skills/office.py:1704, src/vayke/skills/office.py:5676"
+    "where": "src/vayke/skills/files.py:503, src/vayke/skills/office.py:1704, src/vayke/skills/office.py:5905"
   },
   {
     "text": "At least one path is needed.",
@@ -5532,100 +5532,110 @@
   },
   {
     "text": "{name} is open and was never saved. Save it first, then attach the saved file.",
-    "where": "src/vayke/skills/office.py:5580",
+    "where": "src/vayke/skills/office.py:5594",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} is open and was never saved, and Vayke could not save it.",
-    "where": "src/vayke/skills/office.py:5588",
+    "where": "src/vayke/skills/office.py:5602",
+    "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
+  },
+  {
+    "text": "\"{name}\" is open in {app}, which keeps it locked, and Vayke could not make a copy of it. Save and close it there, then ask Vayke to attach it again.",
+    "where": "src/vayke/skills/office.py:5839",
+    "note": "Placeholders {app}, {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
+  },
+  {
+    "text": "\"{name}\" is open in another program, which keeps it locked, and Vayke could not make a copy of it. Close it there, then ask Vayke to attach it again.",
+    "where": "src/vayke/skills/office.py:5841",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "The subject or the message is too long.",
-    "where": "src/vayke/skills/office.py:5670"
+    "where": "src/vayke/skills/office.py:5899"
   },
   {
     "text": "An attachment path is empty.",
-    "where": "src/vayke/skills/office.py:5680"
+    "where": "src/vayke/skills/office.py:5909"
   },
   {
     "text": "There is no file to attach at {path}.",
-    "where": "src/vayke/skills/office.py:5682",
+    "where": "src/vayke/skills/office.py:5911",
     "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Outlook may have opened the draft. Check the compose window before opening another.",
-    "where": "src/vayke/skills/office.py:5686"
+    "where": "src/vayke/skills/office.py:5925"
   },
   {
     "text": "Classic Outlook is unavailable. No compose window was opened.",
-    "where": "src/vayke/skills/office.py:5694"
+    "where": "src/vayke/skills/office.py:5933"
   },
   {
     "text": "{name} contains XML that Vayke does not read.",
-    "where": "src/vayke/skills/office.py:5825",
+    "where": "src/vayke/skills/office.py:6079",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} is damaged; its text could not be read.",
-    "where": "src/vayke/skills/office.py:5827, src/vayke/skills/office.py:5866",
+    "where": "src/vayke/skills/office.py:6081, src/vayke/skills/office.py:6120",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} is too large to read (over 300 MB).",
-    "where": "src/vayke/skills/office.py:5840",
+    "where": "src/vayke/skills/office.py:6094",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} could not be read: it is damaged, protected with a password, or not really this kind of file.",
-    "where": "src/vayke/skills/office.py:5845",
+    "where": "src/vayke/skills/office.py:6099",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} is not a presentation Vayke can read.",
-    "where": "src/vayke/skills/office.py:5962",
+    "where": "src/vayke/skills/office.py:6216",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} is not a document Vayke can read.",
-    "where": "src/vayke/skills/office.py:6121",
+    "where": "src/vayke/skills/office.py:6375",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} is too large to read.",
-    "where": "src/vayke/skills/office.py:6136, src/vayke/skills/office.py:5860, src/vayke/skills/office.py:5869",
+    "where": "src/vayke/skills/office.py:6390, src/vayke/skills/office.py:6114, src/vayke/skills/office.py:6123",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} could not be read.",
-    "where": "src/vayke/skills/office.py:6149, src/vayke/skills/office.py:5838",
+    "where": "src/vayke/skills/office.py:6403, src/vayke/skills/office.py:6092",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "PowerPoint is not open. Give the path of the presentation to read.",
-    "where": "src/vayke/skills/office.py:6249"
+    "where": "src/vayke/skills/office.py:6503"
   },
   {
     "text": "Word is not open. Give the path of the document to read.",
-    "where": "src/vayke/skills/office.py:6316"
+    "where": "src/vayke/skills/office.py:6570"
   },
   {
     "text": "Reading .{suffix} files needs {app}, which is not installed here. Saved as .{modern}, the file can be read without it.",
-    "where": "src/vayke/skills/office.py:6367",
+    "where": "src/vayke/skills/office.py:6621",
     "note": "Placeholders {app}, {modern}, {suffix} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "{name} came from the internet. Reading a .{suffix} file would open it in {app} outside Protected View, so Vayke does not. Saved as .{modern}, it can be read without {app}.",
-    "where": "src/vayke/skills/office.py:6375",
+    "where": "src/vayke/skills/office.py:6629",
     "note": "Placeholders {app}, {modern}, {name}, {suffix} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Give a file path or the name of an open presentation, not both.",
-    "where": "src/vayke/skills/office.py:6384"
+    "where": "src/vayke/skills/office.py:6638"
   },
   {
     "text": "Give a file path or the name of an open document, not both.",
-    "where": "src/vayke/skills/office.py:6434"
+    "where": "src/vayke/skills/office.py:6688"
   },
   {
     "text": "Vayke cannot use those Office steps.",
@@ -5684,16 +5694,16 @@
   },
   {
     "text": "Vayke could not tell how risky this is, so it asks first.",
-    "where": "src/vayke/skills/runner.py:1131, src/vayke/skills/runner.py:1129"
+    "where": "src/vayke/skills/runner.py:1266, src/vayke/skills/runner.py:1264"
   },
   {
     "text": "Vayke could not check your app permissions, so it did not do this.",
-    "where": "src/vayke/skills/runner.py:1145",
+    "where": "src/vayke/skills/runner.py:1280",
     "note": "Why Vayke asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Use {skill}",
-    "where": "src/vayke/skills/runner.py:1307",
+    "where": "src/vayke/skills/runner.py:1461",
     "note": "a step in the list of what Vayke did; {skill} is a skill name such as files.write Placeholders {skill} are filled in by Vayke: keep them, you may move them."
   },
   {
@@ -6043,7 +6053,7 @@
   },
   {
     "text": "Could not open {what}: {detail}",
-    "where": "src/vayke/skills/web.py:151, src/vayke/skills/webmail.py:919",
+    "where": "src/vayke/skills/web.py:151, src/vayke/skills/webmail.py:1045",
     "note": "Placeholders {detail}, {what} are filled in by Vayke: keep them, you may move them. {detail} is the service's own explanation, usually in English."
   },
   {
@@ -6121,7 +6131,7 @@
   },
   {
     "text": "The subject cannot have line breaks.",
-    "where": "src/vayke/skills/web.py:387, src/vayke/skills/webmail.py:888"
+    "where": "src/vayke/skills/web.py:387, src/vayke/skills/webmail.py:1014"
   },
   {
     "text": "The email is too long to open this way; shorten the text, or use the office skills to draft it in Outlook.",
@@ -6133,107 +6143,111 @@
   },
   {
     "text": "a new email",
-    "where": "src/vayke/skills/web.py:419, src/vayke/skills/webmail.py:919"
+    "where": "src/vayke/skills/web.py:419, src/vayke/skills/webmail.py:1045"
   },
   {
     "text": "Vayke did not find a new email open in Gmail or Outlook on the web. Open a new email first, or ask Vayke to write one.",
-    "where": "src/vayke/skills/webmail.py:103"
-  },
-  {
-    "text": "Vayke could not find the attach button in the new email.",
-    "where": "src/vayke/skills/webmail.py:105"
-  },
-  {
-    "text": "The attach button in the new email did not respond.",
-    "where": "src/vayke/skills/webmail.py:106"
-  },
-  {
-    "text": "More than one email is being written in that window. Close the others, or attach the file yourself.",
-    "where": "src/vayke/skills/webmail.py:107"
-  },
-  {
-    "text": "The window for choosing a file did not open.",
     "where": "src/vayke/skills/webmail.py:109"
   },
   {
-    "text": "The window for choosing a file did not open, and the last way to open it is a click with your mouse, which Vayke is set never to use. You can change this in Settings > Safety.",
-    "where": "src/vayke/skills/webmail.py:110"
+    "text": "Vayke could not find the attach button in the new email.",
+    "where": "src/vayke/skills/webmail.py:111"
   },
   {
-    "text": "The window for choosing a file did not open, and you did not allow Vayke to click the attach button with the mouse.",
+    "text": "The attach button in the new email did not respond.",
     "where": "src/vayke/skills/webmail.py:112"
   },
   {
+    "text": "More than one email is being written in that window. Close the others, or attach the file yourself.",
+    "where": "src/vayke/skills/webmail.py:113"
+  },
+  {
+    "text": "The window for choosing a file did not open.",
+    "where": "src/vayke/skills/webmail.py:115"
+  },
+  {
+    "text": "The window for choosing a file did not open, and the last way to open it is a click with your mouse, which Vayke is set never to use. You can change this in Settings > Safety.",
+    "where": "src/vayke/skills/webmail.py:116"
+  },
+  {
+    "text": "The window for choosing a file did not open, and you did not allow Vayke to click the attach button with the mouse.",
+    "where": "src/vayke/skills/webmail.py:118"
+  },
+  {
     "text": "The window for choosing a file did not open, and Vayke could not click the attach button safely with the mouse (the browser was not in front, or something covered the button).",
-    "where": "src/vayke/skills/webmail.py:114"
+    "where": "src/vayke/skills/webmail.py:120"
   },
   {
     "text": "Click the attach button in the new email",
-    "where": "src/vayke/skills/webmail.py:116",
+    "where": "src/vayke/skills/webmail.py:122",
     "note": "a question's title: may Vayke click the email's attach button with the real mouse"
   },
   {
     "text": "The browser did not open the window for choosing a file. Vayke can click the attach button once with your mouse and then put the pointer back. If you allow it, Vayke will not ask again until you close it.",
-    "where": "src/vayke/skills/webmail.py:117"
-  },
-  {
-    "text": "The browser did not open the window for choosing a file. Vayke can click the attach button once with your mouse and then put the pointer back.",
-    "where": "src/vayke/skills/webmail.py:120"
-  },
-  {
-    "text": "Vayke could not fill in the window for choosing a file, so it closed it.",
-    "where": "src/vayke/skills/webmail.py:122"
-  },
-  {
-    "text": "The window for choosing a file did not take the file, so Vayke closed it.",
     "where": "src/vayke/skills/webmail.py:123"
   },
   {
+    "text": "The browser did not open the window for choosing a file. Vayke can click the attach button once with your mouse and then put the pointer back.",
+    "where": "src/vayke/skills/webmail.py:126"
+  },
+  {
+    "text": "Vayke could not fill in the window for choosing a file, so it closed it.",
+    "where": "src/vayke/skills/webmail.py:128"
+  },
+  {
+    "text": "The window for choosing a file did not take the file, so Vayke closed it.",
+    "where": "src/vayke/skills/webmail.py:129"
+  },
+  {
     "text": "The new email does not show the file as attached.",
-    "where": "src/vayke/skills/webmail.py:124"
+    "where": "src/vayke/skills/webmail.py:130"
+  },
+  {
+    "text": "The window for choosing a file said the file is in use by another program, and Vayke could not make a copy of it to attach instead. Close it in that program, then ask Vayke to attach it again.",
+    "where": "src/vayke/skills/webmail.py:131"
   },
   {
     "text": "The new email opened, but Vayke did not find it ready in the browser. If it asks you to sign in, sign in first.",
-    "where": "src/vayke/skills/webmail.py:125"
+    "where": "src/vayke/skills/webmail.py:133"
   },
   {
     "text": "\"{name}\" is not attached. The email is open and not sent: drag the file into it, or ask Vayke to show the file in its folder.",
-    "where": "src/vayke/skills/webmail.py:127",
+    "where": "src/vayke/skills/webmail.py:135",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" is not a file Vayke can find. Give its full path.",
-    "where": "src/vayke/skills/webmail.py:129",
+    "where": "src/vayke/skills/webmail.py:137",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" is larger than 25 MB, too big to attach to an email. Share it from OneDrive or Google Drive instead.",
-    "where": "src/vayke/skills/webmail.py:130",
+    "where": "src/vayke/skills/webmail.py:138",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Vayke attaches at most 10 files to one email.",
-    "where": "src/vayke/skills/webmail.py:132"
+    "where": "src/vayke/skills/webmail.py:140"
   },
   {
     "text": "This conversation stays on this PC, so Vayke does not upload files to a web mail service.",
-    "where": "src/vayke/skills/webmail.py:133"
+    "where": "src/vayke/skills/webmail.py:141"
   },
   {
     "text": "Say which file to attach.",
-    "where": "src/vayke/skills/webmail.py:851"
+    "where": "src/vayke/skills/webmail.py:977"
   },
   {
     "text": "The email is too long to open this way; shorten the text, or ask for an Outlook draft on this PC.",
-    "where": "src/vayke/skills/webmail.py:899"
+    "where": "src/vayke/skills/webmail.py:1025"
   },
   {
     "text": "Vayke writes web emails in Gmail or Outlook on the web.",
-    "where": "src/vayke/skills/webmail.py:911"
+    "where": "src/vayke/skills/webmail.py:1037"
   },
   {
     "text": "Something went wrong while writing the email.",
-    "where": "src/vayke/skills/webmail.py:968"
+    "where": "src/vayke/skills/webmail.py:1094"
   },
   {
     "text": "Use your mouse and keyboard, click and type anywhere",
