@@ -62,7 +62,8 @@ from ..stall import run_blocking, within
 from .base import LiveBackend, LiveEvent, LiveUsage, Microphone, Speaker
 from .prompt import DialectTrack, language_name, spoken_language, system_instruction
 from .workflow_tool import INSTRUCTION as WORKFLOW_INSTRUCTION, workflow_spec
-from .tools import PRIVATE_OFF_NOTE, PRIVATE_ON_NOTE, LiveTools, close_camera, tool_specs
+from .timing import RequestTiming
+from .tools import _TOOL_NAMES, PRIVATE_OFF_NOTE, PRIVATE_ON_NOTE, SKILL_TOOL, LiveTools, close_camera, tool_specs
 
 log = logging.getLogger("vayke.live")
 
@@ -149,6 +150,7 @@ ACTIVITY_STUCK_S = 30.0  # the user 'speaking' this long with no words heard: a 
 STALL_S = 8.0  # mid-request, the model silent this long (no words, no tool, no turn end): check the job
 JOB_REMINDERS = 4  # reminders for one request at most: a model that keeps stopping is left to the user
 FRAGMENT_S = 3.0  # a line finished this soon after the last one may be the rest of the same sentence
+TIMING_FRESH_S = 15.0  # a sign the user stopped speaking older than this is not about the line just finished
 NOISE_S = 15.0  # the local detector says "speaking" but no word was heard this long: noise, for the reminders
 ASK_TEXT = ("(Vayke: a step is waiting for the user's answer: \"{what}\". Ask them now, aloud, in one short "
             "sentence, and wait for their answer. Do not answer for them.)")
@@ -401,6 +403,12 @@ class LiveSession:
         self._limit_ask_until = 0.0
         self._limit_pill: asyncio.Future | None = None
         self._limit_request = ""  # the request that was running when the question went up
+        # request timing (timing.py): the open request's times and counts, for one log line when it is over
+        self._timing: RequestTiming | None = None
+        self._timing_n = 0
+        self._timing_limit = False  # the request is being stopped for a spending limit
+        self._speech_at = 0.0  # the speech detector or the service last heard the user start speaking
+        self._quiet_at = 0.0  # ... and stop speaking
 
     # ------------------------------------------------------------------ public
 
@@ -602,6 +610,8 @@ class LiveSession:
             self.record_outcome("failed")  # it got stuck, or an error ended it
         elif reason == "closed" or self._in_flight():
             self.record_outcome("interrupted")  # the connection dropped, or it ended with work under way
+        self._timing_close({"abandoned": "failed", "closed": "failed" if self._error else "interrupted",
+                            "max_minutes": "limit", "spending_limit": "limit"}.get(reason, "interrupted"))
         log.info("live stopped: reason=%s duration=%.1fs idle=%.1fs speech=%s transcript=%s output=%s "
                  "waiting=%s reconnecting=%s", reason or "stop", self.clock() - self._started_at,
                  self.clock() - self._last_activity, self._heard_speech, bool(self._job_request or self._in_line),
@@ -809,6 +819,7 @@ class LiveSession:
     def tool_started(self) -> None:
         self._busy += 1
         self._last_activity = self.clock()
+        self._timing_mark()
         self._update_state()
 
     def tool_ended(self) -> None:
@@ -818,6 +829,7 @@ class LiveSession:
         self._last_activity = now
         if not self._busy:
             self._acting_label = None
+        self._timing_mark(touch=True)
         self._update_state()
 
     def note(self, text: str) -> None:
@@ -981,6 +993,8 @@ class LiveSession:
                 except Exception:
                     log.warning("speech detector failed", exc_info=True)
                     change = None
+                if change in ("start", "end"):
+                    self._timing_speech(change == "start", self.clock())
                 if change == "start":
                     self._barge_in("the user started speaking")
                     self._heard_speech = True
@@ -1154,6 +1168,7 @@ class LiveSession:
             self._unheard_since = None
             self._got_output = True
             self._answer_owed = False
+        self._timing_event(ev, now)
         self._update_state()
 
     def _barge_in(self, why: str) -> None:
@@ -1171,6 +1186,10 @@ class LiveSession:
             log.warning("stopping the speaker failed", exc_info=True)
         if self._model_turn_open:
             self._drop_audio = True
+        if self._timing is not None:
+            # Over an answer still being made: the request is cut short. Over the end of one already made,
+            # only its playback is.
+            (self._timing.interrupted if self._model_turn_open else self._timing.flushed)(self.clock())
         log.info("live: %s; Vayke's voice stopped", why)
         self._finish_out()
         self._update_state()
@@ -1293,8 +1312,9 @@ class LiveSession:
             self._history.record("heard", line)
             if self._running:
                 self._spawn(self._local_memory(line))
+            asked = self._timing_asking()
             self.tools.on_user_line(line)
-            self._new_job(line)
+            self._new_job(line, answer=self._timing_answered(asked))
 
     def _phrase_switch(self, line: str) -> str | None:
         """What a finished line asks of private mode as a whole sentence (``private.match_phrase``).
@@ -1386,8 +1406,9 @@ class LiveSession:
         if self._limit_ask is not None and self._limit_reply(text):
             self._spawn(self._send_text_safe(text))
             return
+        asked = self._timing_asking()
         self.tools.on_user_line(text)
-        self._new_job(text)
+        self._new_job(text, how="typed", answer=self._timing_answered(asked))
         self._awaiting = True
         self._last_activity = self.clock()
         self._spawn(self._send_text_safe(text))
@@ -1419,6 +1440,7 @@ class LiveSession:
         ledger = self._ledger
         before = len(ledger.entries)
         token = LEDGER.set(ledger)  # what the tool does goes in this request's receipt
+        timing, began = self._timing, self.clock()
         self.tool_started()
         try:
             try:
@@ -1444,6 +1466,8 @@ class LiveSession:
             result = {"ok": False, "error": "That did not work because of a problem inside Vayke."}
         finally:
             self.tool_ended()
+        if result is not None and timing is not None:
+            self._timing_result(timing, ev, result, self.clock() - began)
         if result is not None:
             try:
                 self._note_screen_steps(ledger, str(ev.name or ""), result, before)
@@ -1470,7 +1494,8 @@ class LiveSession:
             self._last_out_at = self.clock()
             self._spawn(self._nudge_if_silent(self._progress))
 
-    def _new_job(self, request: str) -> None:
+    def _new_job(self, request: str, *, how: str = "voice", answer: bool = False) -> None:
+        self._timing_begin(how, answer)  # before the outcome is reset: the last request's line uses it
         self._publish_receipt()  # the last request's, as it ended
         self._ledger = JobLedger()
         self._ledger_private = (private.active(), private.generation())
@@ -1517,6 +1542,8 @@ class LiveSession:
                 if self._remind_again(now):
                     return
                 log.warning("live: still no answer after one reminder, returning to listening")
+                if self._timing is not None:
+                    self._timing.gave_up(now)  # waiting for that answer was part of the request
                 self._reply_since = None
                 self._awaiting = False
                 self._stall_checked = self._progress
@@ -1554,12 +1581,14 @@ class LiveSession:
         self._stall_checked = self._progress
         self._last_activity = now
         request = self._job_request[:300].replace('"', "'")
+        self._timing_reminded()
         self._spawn(self._send_text_safe(RETRY_TEXT.format(request=request) + self._language_reminder()))
         return True
 
     async def _request_reply(self, steps: list[str]) -> None:
         if (self._reply_since is not None and self._reply_prompted and steps is self._job_steps
                 and self._can_remind(self._progress) and not self._speaker_has_audio()):
+            self._timing_reminded()
             await self._send_text_safe(REPLY_TEXT)
 
     def _watch_stall(self, now: float) -> None:
@@ -1701,6 +1730,8 @@ class LiveSession:
                 elif proven:
                     self._show_end(True)  # every change read itself back: no screen check needed
             return
+        if request == self._job_request and self._timing is not None:
+            self._timing.early_stop()
         if self._job_reminders >= JOB_REMINDERS:
             if request == self._job_request and self._can_remind(out_before):
                 log.info("live: the request is still not finished and every reminder was used; giving up")
@@ -1722,6 +1753,7 @@ class LiveSession:
         self._awaiting = True
         self._update_state()
         missing = "You said what you would do next but did not call the tool. " if said and not tools else ""
+        self._timing_reminded()
         await self._send_text_safe(UNFINISHED_TEXT.format(request=request[:300].replace('"', "'"), missing=missing)
                                    + self._language_reminder())
 
@@ -1787,6 +1819,7 @@ class LiveSession:
         self._awaiting = True
         self._update_state()
         why = " ".join(str((result or {}).get("why") or "").split())[:200]
+        self._timing_reminded()
         await self._send_text_safe(NOT_DONE_TEXT.format(request=request[:300].replace('"', "'"),
                                                         why=f"What the screen shows: {why} " if why else "")
                                    + self._language_reminder())
@@ -1806,6 +1839,7 @@ class LiveSession:
         self._prompt_kind = "nudge"
         self._awaiting = True
         self._update_state()
+        self._timing_reminded()
         await self._send_text_safe(NUDGE_TEXT + self._language_reminder())
 
     def step_answered(self, name: str, result: dict[str, Any]) -> None:
@@ -1839,6 +1873,7 @@ class LiveSession:
         if "?" in words or "\u061f" in words:  # asked (an Arabic question mark counts)
             return
         log.info("live: a step waits for the user's answer and the model has not asked; telling it to ask now")
+        self._timing_reminded()
         await self._send_text_safe(ASK_TEXT.format(what=str(pc.what or "")[:200].replace('"', "'"))
                                    + self._language_reminder())
 
@@ -1857,6 +1892,7 @@ class LiveSession:
         self._prompt_kind = "nudge"
         self._awaiting = True
         self._update_state()
+        self._timing_reminded()
         await self._send_text_safe(NUDGE_TEXT + self._language_reminder())
 
     def _stop_actions_now(self, *, camera: bool = True) -> None:
@@ -1865,6 +1901,7 @@ class LiveSession:
         d = self.d
         if self._in_flight():
             self.record_outcome("interrupted")  # Esc twice, Stop, or the user took over
+        self._timing_close("limit" if self._timing_limit else "stopped")
         self.halted = True
         self._progress += 1
         self._reply_since = None
@@ -1886,6 +1923,156 @@ class LiveSession:
         if self.tools.posted_input() and d.input_backend is not None:
             self._spawn(asyncio.to_thread(d.input_backend.release_all))
         self._update_state()
+
+    # ------------------------------------------------------------------ request timing (timing.py)
+    # One "request timing:" log line per request: times and counts only. None of this changes what the
+    # conversation does, and a failure here never reaches it.
+
+    def _timing_state(self) -> str:
+        """What the open request is waiting on now: ``user``, ``tool`` or ``idle`` (the model, or audio)."""
+        tools = self.tools
+        if tools.pending is not None:
+            return "user"  # a step waits for the user's yes
+        if self._busy or tools.job_running or tools.screen_running:
+            return "tool"
+        if self._activity:
+            return "user"
+        det = self.d.detector
+        if det is not None and getattr(det, "speaking", False) is True and self.clock() - self._heard_at < NOISE_S:
+            return "user"
+        return "idle"
+
+    def _timing_mark(self, *, touch: bool = False) -> None:
+        timing = self._timing
+        if timing is None:
+            return
+        try:
+            now = self.clock()
+            if touch:
+                timing.touch(now)
+            timing.mark(now, self._timing_state())
+        except Exception:  # noqa: BLE001 - timing never breaks the conversation
+            log.debug("request timing: marking failed", exc_info=True)
+
+    def _timing_busy(self, timing: RequestTiming) -> bool:
+        """The request is under way: something runs or waits for the user, or the model owes it an answer."""
+        tools = self.tools
+        return bool(self._busy or self._tool_tasks_running() or tools.pending is not None or tools.job_running
+                    or tools.screen_running or timing.waiting_on_model())
+
+    def _timing_close(self, cut_as: str, now: float | None = None) -> None:
+        """The open request is over: write its line. Under way, it ends as ``cut_as`` (interrupted, stopped,
+        limit, failed) at this moment; otherwise as the run history says, at its last sign of work."""
+        timing, self._timing = self._timing, None
+        if timing is None:
+            return
+        try:
+            now = self.clock() if now is None else now
+            if self._timing_busy(timing):
+                line = timing.finish(now, cut_as, cut=True)
+            else:
+                line = timing.finish(now, self._history.outcome)
+            log.info(line)  # fixed words, numbers and tool names only (timing.py)
+        except Exception:  # noqa: BLE001
+            log.debug("request timing: writing the line failed", exc_info=True)
+
+    def _timing_begin(self, how: str, answer: bool) -> None:
+        """A finished line starts a request (``answer``: it answered a waiting step: the request goes on)."""
+        try:
+            now = self.clock()
+            if answer and self._timing is not None:
+                self._timing.answers += 1
+                self._timing_mark(touch=True)
+                return
+            self._timing_close("interrupted", now)
+            if how == "typed":
+                start, words = now, False
+            elif 0 < self._speech_at <= self._quiet_at and now - self._quiet_at <= TIMING_FRESH_S:
+                start, words = self._quiet_at, False  # the detector or the service heard the user stop
+            else:
+                start, words = (self._heard_at or now), True  # the last word of it that was transcribed
+            if start > now or now - start > TIMING_FRESH_S:
+                start = now
+            self._timing_n += 1
+            self._timing = RequestTiming(self._timing_n, how, start, now, by_words=words,
+                                         engine=str(getattr(self.d.backend, "name", "") or "live"),
+                                         state=self._timing_state())
+        except Exception:  # noqa: BLE001
+            self._timing = None
+            log.debug("request timing: starting failed", exc_info=True)
+
+    def _timing_asking(self) -> Any:
+        """The step waiting for the user's yes, before a line of theirs is heard (None: none waits)."""
+        pc = getattr(self.tools, "pending", None)
+        try:
+            return pc if pc is not None and not pc.decision.done() else None
+        except Exception:  # noqa: BLE001
+            return None
+
+    @staticmethod
+    def _timing_answered(asked: Any) -> bool:
+        """The line just heard answered the step that waited (``_timing_asking``)."""
+        try:
+            return asked is not None and asked.decision.done()
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _timing_speech(self, started: bool, now: float) -> None:
+        """The speech detector or the service heard the user start or stop speaking."""
+        if started:
+            self._speech_at = now
+        else:
+            self._quiet_at = now
+            if self._timing is not None:
+                self._timing.heard(now)
+
+    def _timing_event(self, ev: LiveEvent, now: float) -> None:
+        try:
+            k = ev.kind
+            if k == "activity":
+                self._timing_speech(bool(ev.active), now)
+            timing = self._timing
+            if timing is None:
+                return
+            if k == "transcript_in" and ev.text.strip():
+                timing.heard(now, words=True)
+            elif k == "audio" and ev.audio and not self._drop_audio:
+                timing.output(now, "audio")
+                pending_ms = getattr(self.d.speaker, "pending_ms", None)
+                timing.audio(now, len(ev.audio), pending_ms() / 1000.0 if callable(pending_ms) else None)
+            elif k == "transcript_out" and ev.text.strip():
+                timing.output(now, "text")
+            elif k == "tool_call":
+                timing.tool_call(now)
+            elif k == "interrupted":
+                timing.interrupted(now)
+                timing.turn_ended(now)
+            elif k == "turn_complete":
+                timing.turn_ended(now)
+            elif k == "tool_cancel":
+                timing.touch(now)
+            timing.mark(now, self._timing_state())
+        except Exception:  # noqa: BLE001
+            log.debug("request timing: an event failed", exc_info=True)
+
+    def _timing_result(self, timing: RequestTiming, ev: LiveEvent, result: dict[str, Any], took: float) -> None:
+        try:
+            name = str(ev.name or "")
+            skill = result.get("skill") if name == SKILL_TOOL else None
+            if isinstance(skill, str) and re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", skill):
+                name = skill  # the skill's name only, as the tool log line has it
+            elif name not in _TOOL_NAMES:
+                name = "unknown"
+            timing.tool_result(self.clock(), name, result, took)
+        except Exception:  # noqa: BLE001
+            log.debug("request timing: a tool result failed", exc_info=True)
+
+    def _timing_reminded(self) -> None:
+        if self._timing is not None:
+            try:
+                self._timing.reminded(self.clock())
+            except Exception:  # noqa: BLE001
+                log.debug("request timing: a reminder failed", exc_info=True)
 
     # ------------------------------------------------------------------ the ticker
 
@@ -1960,6 +2147,7 @@ class LiveSession:
         except Exception:
             spk = 0.0
         d.events.voice_level(self._mic_level, spk)
+        self._timing_mark()
         if self._activity and now - self._activity_at > ACTIVITY_STUCK_S:
             # The service said "speaking" and never said it stopped, and no words came: without this
             # the conversation would never count as quiet and would bill until its time limit.
@@ -2080,7 +2268,11 @@ class LiveSession:
         log.info("live: the %s spending limit is reached; ending the conversation", status.period)
         self._limit = status
         self._spend_say = None
-        self._stop_actions_now()  # running tools and jobs stop: nothing more costs money
+        self._timing_limit = True
+        try:
+            self._stop_actions_now()  # running tools and jobs stop: nothing more costs money
+        finally:
+            self._timing_limit = False
         self._limit_end_at = now + LIMIT_GOODBYE_S
         self._limit_said = self._limit_heard = False
         message, _hint = spending.words(status, ending=True)
@@ -2103,7 +2295,11 @@ class LiveSession:
         self._spend_say = None
         self._limit_request = self._job_request  # stopping forgets it; a yes carries on with it
         # Nothing more runs or costs until the user says yes. The camera stays: a yes goes on with it.
-        self._stop_actions_now(camera=False)
+        self._timing_limit = True
+        try:
+            self._stop_actions_now(camera=False)
+        finally:
+            self._timing_limit = False
         question, detail = spending.raise_words(status, step)
         self.note(f"[Vayke] {question} Ask the user this in one short question, in their language: \"{question} "
                   f"{detail}\" Then wait for their answer: Vayke hears their yes or no itself. Do not call any tool, "
