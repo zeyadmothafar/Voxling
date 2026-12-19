@@ -359,6 +359,7 @@ def test_real_excel_to_a_new_word_document_with_an_arabic_summary(private_com, c
         return [(int(doc.Paragraphs(i).ReadingOrder), int(doc.Paragraphs(i).Alignment)) for i in range(1, n + 1)]
 
     found = private_com.call(directions, 30)
+    print(f"\n[real Word] (reading order, alignment) of each paragraph: {found}")
     assert [d for d, _ in found] == [0, 0, 0, 0, 1], found
     r = run("office.word_read", ctx, path=str(out))
     assert r.ok and "ملخص المبيعات" in json.dumps(r.data, ensure_ascii=False), r.summary
