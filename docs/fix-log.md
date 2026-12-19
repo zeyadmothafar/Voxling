@@ -14,7 +14,7 @@ updated.
 ---
 
 ## 2026-12-19: Arabic replies to English, a 43-second silence, and a count stuck at 50
-Status: Fixed and merged into main, not pushed yet.
+Status: Pushed (`5edb1c6`).
 Seen (vayke.log 17:44-17:47): asked in English, Vayke answered the end of an Excel-to-Word job in Arabic.
 "Find number of my PDF files in downloads folder" was heard at once, but nothing happened for 43 s until the
 user asked what was happening; the answer then came in Arabic, and the number could only be 50.
@@ -43,7 +43,7 @@ user asked what was happening; the answer then came in Arabic, and the number co
   catalogue test checks the current budget, 6,905 bytes (`62d74df`).
 
 ## 2026-12-19: Attaching a deck that is still open, and the slow way there
-Status: Fixed and merged into main (`f561bd9`), not pushed yet.
+Status: Pushed (`5edb1c6`).
 Seen (vayke.log 17:49-17:50): "make a presentation and attach it to a new Gmail email" did not finish.
 `office.ppt_new` made the deck in 1.7 s but does not save it (it returns only "Presentation1"); the model
 then searched the disk with `files.find` (10 s, nothing found), tried keys, and on the next request
