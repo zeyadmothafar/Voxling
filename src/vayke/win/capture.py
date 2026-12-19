@@ -27,6 +27,7 @@ from __future__ import annotations
 import ctypes
 import io
 import logging
+import math
 import re
 import sys
 import threading
@@ -50,6 +51,16 @@ class ScreenUnavailable(CaptureError):
     """Windows refused to copy the screen: usually the secure desktop (a UAC prompt, the lock screen)
     is showing. Expected and temporary; ``repeated`` is True when the last grab failed the same way,
     so a caller logging every frame can stay quiet."""
+
+    def __init__(self, message: str, repeated: bool = False) -> None:
+        super().__init__(message)
+        self.repeated = repeated
+
+
+class SecretsUnknown(CaptureError):
+    """The controls of the window in front could not be read (an error, a time limit, web content not
+    there yet), so whether it shows a password field is not known: no picture of the screen goes out
+    (``vayke.win.secret_mask``). Temporary; ``repeated`` as for ``ScreenUnavailable``."""
 
     def __init__(self, message: str, repeated: bool = False) -> None:
         super().__init__(message)
@@ -301,6 +312,32 @@ def mask_image(img, keep, region, fill=MASK_RGB):
     return out
 
 
+SECRET_PAD = 3  # screen px around a secret area that are painted over too (its border, a caret, a glow)
+
+
+def blank_image(img, rects, region, fill=MASK_RGB):
+    """``img`` (PIL, showing the screen-px ``region``) with the ``rects`` (screen px: password fields,
+    a credential dialog) painted ``fill``, in place. Rounded outwards, so no edge of one shows."""
+    if not rects:
+        return img
+    from PIL import ImageDraw
+
+    rx, ry, rw, rh = region
+    sx, sy = img.width / max(1, rw), img.height / max(1, rh)
+    draw = ImageDraw.Draw(img)
+    colour = fill if img.mode != "L" else fill[0]
+    for bx, by, bw, bh in rects:
+        if bw <= 0 or bh <= 0:
+            continue
+        left = max(0, math.floor((bx - SECRET_PAD - rx) * sx))
+        top = max(0, math.floor((by - SECRET_PAD - ry) * sy))
+        right = min(img.width, math.ceil((bx + bw + SECRET_PAD - rx) * sx))
+        bottom = min(img.height, math.ceil((by + bh + SECRET_PAD - ry) * sy))
+        if right > left and bottom > top:
+            draw.rectangle((left, top, right - 1, bottom - 1), fill=colour)
+    return img
+
+
 def _thumb(rgb) -> bytes:
     from PIL import Image
 
@@ -312,12 +349,13 @@ def _thumb(rgb) -> bytes:
     return small.convert("L").resize((tw, th), Image.BILINEAR).tobytes()
 
 
-def mask_frame(frame: Frame, keep, *, quality: int = 70) -> Frame:
-    """A copy of an encoded frame with everything outside ``keep`` (screen px) masked. For capture
-    backends that cannot mask while they encode (test doubles); ``ScreenCapture.grab`` masks for free."""
+def mask_frame(frame: Frame, keep, *, quality: int = 70, blank=None) -> Frame:
+    """A copy of an encoded frame with everything outside ``keep`` (screen px) masked and the ``blank``
+    rects painted over. For capture backends that cannot mask while they encode (test doubles);
+    ``ScreenCapture.grab`` masks for free."""
     from PIL import Image
 
-    if keep is None:
+    if keep is None and not blank:
         return frame
     try:
         img = Image.open(io.BytesIO(frame.jpeg))
@@ -326,6 +364,7 @@ def mask_frame(frame: Frame, keep, *, quality: int = 70) -> Frame:
     except Exception as exc:  # not a picture: send nothing rather than an unmasked frame
         raise CaptureError("The screen picture could not be masked.") from exc
     img = mask_image(img, keep, tuple(frame.region))
+    blank_image(img, blank, tuple(frame.region))
     out = io.BytesIO()
     img.save(out, "JPEG", quality=max(1, min(95, int(quality))))
     return Frame(jpeg=out.getvalue(), width=frame.width, height=frame.height, region=frame.region,
@@ -333,14 +372,15 @@ def mask_frame(frame: Frame, keep, *, quality: int = 70) -> Frame:
 
 
 def encode_bgrx(raw, width: int, height: int, *, max_edge: int = 1280, quality: int = 70, keep=None,
-                region=None):
+                region=None, blank=None):
     """BGRX pixels -> (jpeg bytes, frame width, frame height, grayscale thumbnail bytes).
 
     Shrinks with an integer box reduce where the size allows it (cheap, and
     done before the colour conversion), then a bilinear resize for whatever
     is left. Never enlarges. ``keep`` (screen px rectangles, with ``region`` the
     screen px the pixels show): only those parts are shown, the rest is masked
-    before anything is encoded.
+    before anything is encoded. ``blank`` (screen px rectangles: password fields) are painted over
+    before anything is encoded too.
     """
     from PIL import Image
 
@@ -360,6 +400,10 @@ def encode_bgrx(raw, width: int, height: int, *, max_edge: int = 1280, quality: 
         rgb = rgb.resize((fw, fh), Image.BILINEAR)
     if keep is not None:
         rgb = mask_image(rgb, keep, region or (0, 0, width, height))
+    if blank:
+        if rgb.readonly:  # still the captured buffer itself: paint a copy
+            rgb = rgb.copy()
+        blank_image(rgb, blank, region or (0, 0, width, height))
 
     out = io.BytesIO()
     rgb.save(out, "JPEG", quality=max(1, min(95, int(quality))))
@@ -453,9 +497,10 @@ class ScreenCapture:
         return fit_size(display.width, display.height, max_edge)
 
     def grab(self, display: Display | None = None, *, max_edge: int = 1280, quality: int = 70,
-             keep=None) -> Frame:
+             keep=None, blank=None) -> Frame:
         """Capture one display (``None`` = the one under the pointer) as a JPEG frame. ``keep``: only
-        these screen px rectangles are shown, the rest is masked (``vayke.core.access``)."""
+        these screen px rectangles are shown, the rest is masked (``vayke.core.access``). ``blank``:
+        these screen px rectangles are painted over (password fields, ``vayke.win.secret_mask``)."""
         _api()
         ensure_dpi_aware()
         if display is None:
@@ -468,7 +513,7 @@ class ScreenCapture:
         raw = self._grab_raw(display)
         t = time.monotonic()
         jpeg, fw, fh, thumb = encode_bgrx(raw, display.width, display.height, max_edge=max_edge, quality=quality,
-                                          keep=keep, region=display.rect)
+                                          keep=keep, region=display.rect, blank=blank)
         with self._seq_lock:
             self._seq += 1
             seq = self._seq

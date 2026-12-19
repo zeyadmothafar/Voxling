@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import io
 import logging
-import threading
 import time
 from dataclasses import replace
 from types import SimpleNamespace
@@ -219,7 +218,7 @@ def test_c1_a_fresh_read_is_reused_for_the_same_window_and_read_again_after():
     clock.t += 1.6
     cap.grab(None)
     assert len(els.scans) == 2  # older than ~1.5 s: read again
-    cap.secrets.shell.window = WindowInfo(hwnd=200, pid=7, app="fixture", title="Other", rect=(0, 0, 800, 600))
+    cap.secrets.shell.unscoped.window = WindowInfo(hwnd=200, pid=7, app="fixture", title="Other", rect=(0, 0, 800, 600))
     cap.grab(None)
     assert len(els.scans) == 3 and els.scans[-1] == 200  # another window in front: read again
 
@@ -458,3 +457,101 @@ def test_m7_widened_names_reach_the_snapshot_flag_too():
 
     source = inspect.getsource(uia.UIAElements._walk)
     assert "secret_field(" in source
+
+
+# =========================================================================== what the user and the model hear
+
+
+def test_m7_a_planner_turn_that_cannot_check_the_window_says_so_and_sends_nothing(monkeypatch):
+    from vayke.brain import loop
+    from tests.test_brain_loop import make, run
+
+    monkeypatch.setattr(loop, "SECRET_WAIT_S", 0.3)
+    brain, _cap, shell, els, _inp, ev, planner, _checker = make([['done "nothing to do"']])
+    inner = PaintedCapture()
+    cap, shell2, els2 = scoped.wrap(None, inner, shell, SecretElements(els, answer=RuntimeError("busy")))
+    brain.d.capture, brain.d.shell, brain.d.elements = cap, shell2, els2
+    outcome = run(brain.run("look at the sign in page", "background"))
+    assert outcome.state == "failed" and outcome.summary == loop.SECRETS_UNKNOWN
+    assert planner.calls == 0 and inner.grabs == 0  # no model call, no picture at all
+
+
+def test_m7_a_live_look_that_cannot_check_the_window_tells_the_model_why():
+    from vayke.brain.live import tools
+    from tests.test_live_session import call_tool, make, run
+
+    async def main():
+        h = make()
+        from vayke.brain.live.session import LiveSession
+
+        els = SecretElements(h.els, answer=RuntimeError("busy"))
+        cap, shell, els2 = scoped.wrap(None, PaintedCapture(), h.shell, els)
+        session = LiveSession(replace(h.deps, capture=cap, shell=shell, elements=els2))
+        h.session = session
+        await session.start()
+        out = await call_tool(h, "look")
+        assert out == {"ok": False, "error": tools.SECRETS_UNKNOWN}
+        await session.stop()
+
+    run(main())
+
+
+class FakeWindows:
+    """Stands in for ``uia._Win32``: a classic dialog's child windows, never real ones."""
+
+    def __init__(self, kids):
+        self.kids = kids  # hwnd -> (class, style, password char, title, rect)
+        self.order = list(kids)
+
+    def children(self, hwnd, limit=2000):
+        return list(self.order)
+
+    def class_name(self, hwnd):
+        return self.kids[hwnd][0]
+
+    def is_visible(self, hwnd):
+        return True
+
+    def style(self, hwnd):
+        return self.kids[hwnd][1]
+
+    def password_char(self, hwnd):
+        return self.kids[hwnd][2]
+
+    def title(self, hwnd):
+        return self.kids[hwnd][3]
+
+    def rect(self, hwnd):
+        return self.kids[hwnd][4]
+
+    def previous_sibling(self, hwnd):
+        i = self.order.index(hwnd)
+        return self.order[i - 1] if i else 0
+
+
+def test_m7_a_classic_dialog_is_answered_by_the_window_manager():
+    from vayke.win.uia import ES_PASSWORD, _classic_secrets
+
+    w32 = FakeWindows({
+        1: ("Static", 0, 0, "User name", (10, 10, 80, 20)),
+        2: ("Edit", 0, 0, "", (100, 10, 200, 20)),
+        3: ("Static", 0, 0, "Password", (10, 40, 80, 20)),
+        4: ("Edit", ES_PASSWORD, 0, "", (100, 40, 200, 20)),  # a password box by its style
+        5: ("Static", 0, 0, "Code PIN", (10, 70, 80, 20)),
+        6: ("Edit", 0, 0, "", (100, 70, 200, 20)),  # a PIN box by its label (French)
+        7: ("WindowsForms10.EDIT.app.0.1a", 0, ord("*"), "", (100, 100, 200, 20)),  # a password character
+        8: ("Button", 0, 0, "OK", (100, 130, 80, 24)),
+    })
+    found = _classic_secrets(w32, 99)
+    assert found is not None and found.ready and found.fields == 4
+    assert found.rects == [(100, 40, 200, 20), (100, 70, 200, 20), (100, 100, 200, 20)]
+
+
+@pytest.mark.parametrize("cls", ["Chrome_RenderWidgetHostHWND", "DirectUIHWND", "HwndWrapper[app;;]",
+                                 "Windows.UI.Core.CoreWindow", "Qt5152QWindowIcon", "TEdit"])
+def test_m7_anything_not_classic_goes_to_ui_automation(cls):
+    from vayke.win.uia import _classic_secrets
+
+    w32 = FakeWindows({1: ("Button", 0, 0, "OK", (0, 0, 10, 10)), 2: (cls, 0, 0, "", (0, 0, 10, 10))})
+    assert _classic_secrets(w32, 99) is None
+    assert _classic_secrets(FakeWindows({}), 99) is None  # nothing but the window itself: ask UI Automation

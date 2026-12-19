@@ -139,26 +139,65 @@ _ENTER_ONLY_UNNAMED = frozenset(
 _NEVER_ENTER = frozenset({CT_TEXT, CT_IMAGE, CT_EDIT})
 
 # Text boxes that hold a secret without saying so to UI Automation: a password shown with an "eye"
-# button, a PIN, a one-time or card security code, an API key. Matched on the field's name (whole
-# words) and automation id (anywhere: ids are written like "txtPassword"). Such a field is treated
-# like a password box: never read, and typing into it asks first.
-_SECRET_NAME = re.compile(
-    r"\b(pass ?words?|passcodes?|passphrases?|pwd|pin|pin (?:code|number)s?|otp|one[- ]time (?:code|password)|"
-    r"(?:security|verification|authentication|2fa|mfa) codes?|cvv2?|cvc2?|csc|"
-    r"api[ _-]?keys?|secret(?: key)?s?|client secrets?|access keys?|private keys?)\b",
-    re.IGNORECASE,
+# button, a PIN, a one-time or card security code, a card number, an API key. Matched on the field's
+# name, help text (often its placeholder) and automation id, in English, Arabic, Spanish, French and
+# Dutch. Such a field is treated like a password box: never read, painted over in every picture of the
+# screen, and typing into it asks first. Bare words that also mean something harmless ("clave" is a
+# keyword, "code postal" a postcode) are left out on purpose.
+_SECRET_LATIN = (
+    # English
+    r"pass ?words?|passcodes?|passphrases?|pwd|pin|pins|pin (?:code|number)s?|otp|one[- ]time (?:code|password)s?|"
+    r"(?:security|verification|authentication|confirmation|access|2fa|mfa|sms) codes?|cvv2?|cvc2?|csc|"
+    r"(?:credit |debit )?card (?:numbers?|no\.?)|card security codes?|"
+    r"api[ _-]?keys?|secret(?: key)?s?|client secrets?|access keys?|private keys?|"
+    # Spanish
+    r"contrase[nñ]as?|clave de acceso|clave secreta|c[oó]digo (?:de )?(?:verificaci[oó]n|seguridad|acceso|confirmaci[oó]n)|"
+    r"c[oó]digo pin|n[uú]mero de (?:la )?tarjeta|"
+    # French
+    r"mots? de passe|code (?:secret|confidentiel|pin|d'acc[eè]s|de (?:v[ée]rification|s[ée]curit[ée]|confirmation))|"
+    r"num[ée]ro de (?:la )?carte|cryptogrammes?|"
+    # Dutch
+    r"wachtwoord(?:en)?|pincode|toegangscode|verificatiecode|beveiligingscode|bevestigingscode|inlogcode|"
+    r"kaartnummer"
 )
-_SECRET_ID_PARTS = ("password", "passwd", "passcode", "passphrase", "pincode", "apikey", "api_key", "secret", "cvv")
+_SECRET_NAME = re.compile(r"\b(?:" + _SECRET_LATIN + r")\b", re.IGNORECASE)
+# Arabic words take the article and prefixes (ال، ب، ل، و) on the word itself, so no word boundaries.
+_SECRET_ARABIC = re.compile(
+    "كلمة (?:ال)?(?:مرور|سر)|كلمات (?:ال)?مرور|(?:ال)?(?:رمز|رقم|كود) (?:ال)?سري|"
+    "(?:ال)?(?:رمز|كود) (?:ال)?(?:تحقق|تأكيد|أمان|حماية|دخول)|رقم (?:ال)?تعريف (?:ال)?شخصي|"
+    "(?:ال)?رقم (?:ال)?بطاقة|رقم (?:ال)?(?:pin|PIN)|رمز (?:ال)?(?:pin|PIN)"
+)
+_SECRET_ID_PARTS = ("password", "passwd", "passcode", "passphrase", "pincode", "apikey", "api_key", "secret", "cvv",
+                    "cardnumber", "card_number", "card-number", "securitycode", "verificationcode")
+_ID_TOKENS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
 
 
-def looks_secret(name: object, automation_id: object = "") -> bool:
-    """True when a text box's name or automation id says it holds a password, PIN, code or key."""
-    if isinstance(name, str) and name and _SECRET_NAME.search(name[:200]):
-        return True
+def looks_secret(name: object, automation_id: object = "", help_text: object = "") -> bool:
+    """True when a text box's name, automation id or help text says it holds a password, PIN, code,
+    card number or key."""
+    for text in (name, help_text):
+        if isinstance(text, str) and text:
+            text = text[:200]
+            if _SECRET_NAME.search(text) or _SECRET_ARABIC.search(text):
+                return True
     if isinstance(automation_id, str) and automation_id:
         low = automation_id[:200].lower()
-        return any(part in low for part in _SECRET_ID_PARTS)
+        if any(part in low for part in _SECRET_ID_PARTS):
+            return True
+        # "pinInput", "otp-code", "card_cvc": the id's words, as a name would say them
+        words = " ".join(_ID_TOKENS.findall(automation_id[:200]))
+        return bool(words and _SECRET_NAME.search(words))
     return False
+
+
+def secret_field(control_type: int, is_password: object, name: object = "", automation_id: object = "",
+                 help_text: object = "") -> bool:
+    """Is this control a secret: UI Automation says it is a password box (a revealed password in Chrome
+    or Edge still is one), or it is a text box whose name, id or help text says so (a PIN box, a code
+    box, a card number, a password Firefox shows as plain text)."""
+    return bool(is_password) or (control_type == CT_EDIT and looks_secret(name, automation_id, help_text))
+
+
 # Containers that clip what is inside them.
 _CLIP_TYPES = frozenset({CT_LIST, CT_TREE, CT_DATAGRID, CT_TABLE, CT_DOCUMENT})
 # Containers whose items could fill the whole table: per container only a few items are listed,
@@ -506,6 +545,30 @@ class _Win32:
             self._PostMessageW(parent, wm_command, (1 << 16) | ident, control)  # CBN_SELCHANGE
         elif class_name == "ListBox":
             self._PostMessageW(parent, wm_command, (1 << 16) | ident, control)  # LBN_SELCHANGE
+
+    def children(self, hwnd: int, limit: int = 2000) -> list[int]:
+        """Every descendant window of ``hwnd`` (EnumChildWindows), at most ``limit``."""
+        found: list[int] = []
+
+        def visit(child: int, _lparam: int) -> bool:
+            found.append(int(child))
+            return len(found) < limit
+
+        self._EnumChildWindows(hwnd, self.EnumProc(visit), 0)
+        return found
+
+    def style(self, hwnd: int) -> int:
+        return int(self._GetWindowLongPtrW(hwnd, -16)) & 0xFFFFFFFF  # GWL_STYLE
+
+    def password_char(self, hwnd: int) -> int:
+        """EM_GETPASSWORDCHAR of an edit control (0: it shows what is typed, or it did not answer)."""
+        result = ctypes.c_size_t(0)
+        if not self._SendMessageTimeoutW(hwnd, 0x00D2, 0, 0, self.SMTO_ABORTIFHUNG, 100, ctypes.byref(result)):
+            return 0
+        return int(result.value)
+
+    def previous_sibling(self, hwnd: int) -> int:
+        return int(self._GetWindow(hwnd, 3) or 0)  # GW_HWNDPREV: a dialog's label comes before its box
 
     def child_with_class(self, hwnd: int, class_name: str, *, visible_only: bool = True) -> int:
         found: list[int] = []
@@ -890,6 +953,143 @@ def _keep_mta_alive() -> None:
     _mta_cookie = cookie
 
 
+# --------------------------------------------------------------------------- secret fields, quickly
+
+# What the quick read asks for: no value, no pattern, just enough to tell a secret field and where it is.
+_SECRET_PROPERTIES = ("ControlType", "Name", "AutomationId", "HelpText", "IsPassword", "BoundingRectangle",
+                      "IsOffscreen")
+
+
+class SecretScan:
+    """What ``UIAElements.secret_areas`` found in one window: the screen rects of its secret fields,
+    how many text-entry controls it has, and whether its content could be read at all (``ready`` is
+    False for a Chromium window whose web content UI Automation has not built yet)."""
+
+    __slots__ = ("rects", "fields", "ready")
+
+    def __init__(self, rects: list[Rect], fields: int, ready: bool = True) -> None:
+        self.rects = rects
+        self.fields = fields
+        self.ready = ready
+
+    def __repr__(self) -> str:  # positions and counts only: never anything an element says
+        return "SecretScan(%d secret of %d fields%s)" % (len(self.rects), self.fields, "" if self.ready else ", not ready")
+
+
+def _secret_tools(ctx: _Ctx) -> tuple[Any, Any]:
+    """(condition, cache request) for the quick read, made once per COM thread."""
+    tools = getattr(ctx, "_secret_tools", None)
+    if tools is None:
+        U, auto = ctx.U, ctx.auto
+        cond = auto.CreateOrCondition(
+            auto.CreatePropertyCondition(ctx.pid["IsPassword"], True),
+            auto.CreateOrCondition(
+                auto.CreatePropertyCondition(ctx.pid["ControlType"], CT_EDIT),
+                auto.CreatePropertyCondition(ctx.pid["ControlType"], CT_DOCUMENT)))
+        req = auto.CreateCacheRequest()
+        for name in _SECRET_PROPERTIES:
+            req.AddProperty(ctx.pid[name])
+        req.TreeScope = U.TreeScope_Element
+        tools = (cond, req)
+        ctx._secret_tools = tools  # type: ignore[attr-defined]
+    return tools
+
+
+# Classic Win32 controls reach UI Automation through the MSAA bridge at 2-4 ms per element, so a dialog
+# with a few hundred controls takes most of a second to search. When every child window of the window
+# is a classic control, the window manager already knows the answer: a password box is an edit control
+# with ES_PASSWORD (or a password character), and its name is the label just before it.
+_CLASSIC_EDIT = ("Edit", "RichEdit", "RICHEDIT", "WindowsForms10.EDIT", "WindowsForms10.RichEdit")
+_CLASSIC_OTHER = (
+    "Button", "Static", "ComboBox", "ComboBoxEx32", "ComboLBox", "ListBox", "SysListView32", "SysTreeView32",
+    "SysHeader32", "SysTabControl32", "ToolbarWindow32", "ReBarWindow32", "msctls_", "SysLink",
+    "SysDateTimePick32", "SysMonthCal32", "SysIPAddress32", "ScrollBar", "#32770", "SysAnimate32", "SysPager",
+    "tooltips_class32", "WindowsForms10.BUTTON", "WindowsForms10.STATIC", "WindowsForms10.COMBOBOX",
+    "WindowsForms10.LISTBOX", "WindowsForms10.SysListView32", "WindowsForms10.SysTreeView32",
+    "WindowsForms10.Window", "WindowsForms10.SysTabControl32", "WindowsForms10.msctls_",
+    "WindowsForms10.SCROLLBAR",
+)
+ES_PASSWORD = 0x0020
+
+
+def _classic_secrets(w32: _Win32, hwnd: int) -> SecretScan | None:
+    """The secret fields of a window made only of classic Win32 controls, from the window manager alone;
+    None when anything in it is drawn by another toolkit (a browser, XAML, WPF, Qt, DirectUI, an unknown
+    class) and UI Automation has to be asked."""
+    kids = w32.children(hwnd)
+    if not kids:
+        return None  # nothing but the window itself: whatever it draws, only UI Automation can tell
+    edits: list[int] = []
+    for kid in kids:
+        cls = w32.class_name(kid)
+        if cls.startswith(_CLASSIC_EDIT):
+            edits.append(kid)
+        elif not cls.startswith(_CLASSIC_OTHER):
+            return None
+    rects: list[Rect] = []
+    for edit in edits:
+        if not w32.is_visible(edit):
+            continue
+        secret = bool(w32.style(edit) & ES_PASSWORD) or w32.password_char(edit) != 0
+        if not secret:
+            label = w32.previous_sibling(edit)
+            secret = bool(label) and w32.class_name(label).startswith(("Static", "Button", "WindowsForms10.STATIC")) \
+                and looks_secret(w32.title(label))
+        if secret:
+            x, y, w, h = w32.rect(edit)
+            if w > 0 and h > 0:
+                rects.append((x, y, w, h))
+    return SecretScan(rects, len(edits), True)
+
+
+def _scan_secrets(ctx: _Ctx, hwnd: int) -> SecretScan:
+    """One window and the popups on top of it: every password box, and every text box whose name, id or
+    help text says it holds a secret. Raises when the window cannot be read (UIAError, COMError)."""
+    w32 = _w32()
+    if not hwnd or not w32.is_window(hwnd):
+        raise UIAError("There is no window to read.")
+    if not w32.responsive(hwnd, 150):
+        raise UIAError("The app is not responding.")
+    cond, req = _secret_tools(ctx)
+    rects: list[Rect] = []
+    fields = docs = 0
+    tops = [hwnd]
+    try:
+        tops += w32.owned_popups(hwnd)
+    except OSError:
+        pass
+    for top in tops:
+        classic = _classic_secrets(w32, top)
+        if classic is not None:
+            rects += classic.rects
+            fields += classic.fields
+            continue
+        root = ctx.auto.ElementFromHandle(top)
+        if not root:
+            continue
+        found = root.FindAllBuildCache(ctx.U.TreeScope_Subtree, cond, req)
+        for i in range(found.Length if found else 0):
+            c = found.GetElement(i)
+            ct = int(c.CachedControlType)
+            if ct == CT_DOCUMENT:
+                docs += 1
+                if not c.CachedIsPassword:
+                    continue
+            else:
+                fields += 1
+            if not secret_field(ct, c.CachedIsPassword, c.CachedName, c.CachedAutomationId, c.CachedHelpText):
+                continue
+            if c.CachedIsOffscreen:
+                continue  # scrolled away: painting where it would be covers something else
+            r = c.CachedBoundingRectangle
+            if r.right > r.left and r.bottom > r.top:
+                rects.append((int(r.left), int(r.top), int(r.right - r.left), int(r.bottom - r.top)))
+    # Chromium builds its web content tree only once an accessibility client shows up: until then a
+    # browser window has a renderer and no document, and a login form on the page would go unseen.
+    ready = docs > 0 or not w32.child_with_class(hwnd, "Chrome_RenderWidgetHostHWND")
+    return SecretScan(rects, fields, ready)
+
+
 # --------------------------------------------------------------------------- the backend
 
 
@@ -910,6 +1110,7 @@ class UIAElements:
         self.last_error: str = ""
         #: Counts and timings of the last snapshot (no element content).
         self.last_stats: dict[str, Any] = {}
+        self._secret_local = threading.local()  # the quick secret read's COM context, per calling thread
 
     def __enter__(self) -> "UIAElements":
         return self
@@ -1001,6 +1202,19 @@ class UIAElements:
                 raise
             log.error("focused element lookup failed unexpectedly: %s", type(exc).__name__, exc_info=True)
             return None
+
+    def secret_areas(self, hwnd: int) -> SecretScan:
+        """Blocking: where a window (and the popups on top of it) has secret fields, for painting them over
+        in pictures of the screen (``vayke.win.secret_mask``). One cross-process search for text boxes
+        and password boxes, with no values read. It runs on the calling thread, which joins the COM
+        apartment the first time: ``SecretMask`` calls it from its own thread, so it never waits behind
+        a snapshot. Raises ``UIAError`` (or a COM error) when the window cannot be read."""
+        ctx = getattr(self._secret_local, "ctx", None)
+        if ctx is None:
+            _init_com_thread()
+            ctx = _Ctx()
+            self._secret_local.ctx = ctx
+        return _scan_secrets(ctx, int(hwnd))
 
     def close(self) -> None:
         """Stop the COM thread. Elements from earlier snapshots become unusable."""
@@ -1342,8 +1556,8 @@ class UIAElements:
                     raw_name: Any = None
                     child_clip = clip
                     child_box = box
-                    secure = bool(c.CachedIsPassword) or (
-                        ct == CT_EDIT and looks_secret(c.CachedName, c.CachedAutomationId))
+                    secure = secret_field(ct, c.CachedIsPassword, c.CachedName, c.CachedAutomationId,
+                                          c.CachedHelpText)
 
                     if secure:
                         # A password field: listed, never read, nothing inside it listed.
