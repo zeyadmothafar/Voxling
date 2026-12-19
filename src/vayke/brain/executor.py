@@ -435,6 +435,7 @@ class Executor:
     _SKILL_ERRORS = {
         "invalid": "bad_command", "unknown": "bad_command", "off": "refused", "refused": "refused",
         "denied": "denied", "declined": "cancelled", "timeout": "failed", "failed": "failed",
+        "asking": "failed",  # nothing done yet: the model asks the user where to save (core.save_place)
     }
 
     async def _skill(self, cmd: Command, ctx: TurnContext) -> ActionResult:
@@ -457,6 +458,8 @@ class Executor:
                 ctx.skill_ran = True
             return _ok("skill" if status == "done" else "dry-run", str(out.get("summary") or ""))
         detail = out.get("error") or out.get("summary") or N_("That did not work.")
+        if status == "asking":
+            detail = str(out.get("summary") or detail)  # what to ask, for the model
         return _fail(self._SKILL_ERRORS.get(status, "failed"), detail)
 
     # ------------------------------------------------------------------ helpers

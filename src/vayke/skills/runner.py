@@ -40,6 +40,7 @@ import traceback
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
+from ..core import save_place
 from ..core.text import N_, fmt, join
 from .base import GROUPS, REGISTRY, Risk, Skill, SkillContext, SkillResult, load_all
 
@@ -60,6 +61,7 @@ _UNASKED: contextvars.ContextVar[list | None] = contextvars.ContextVar("vayke_sk
 # The status of a call, for callers (the executor maps it to its error codes) and the model.
 DONE, PRACTICE, INVALID, UNKNOWN, OFF, REFUSED, DENIED, DECLINED, TIMEOUT, FAILED = (
     "done", "practice", "invalid", "unknown", "off", "refused", "denied", "declined", "timeout", "failed")
+ASKING = save_place.ASKING  # nothing was done: Vayke first asks where to save (``core.save_place``)
 
 OFF_ERROR = N_("Background skills are turned off in Settings > Safety.")  # tr: why a step did not work
 GUIDE_ERROR = N_("In “Show me how”, Vayke explains and points; it does not do the job itself.")  # tr: why a step did not work
@@ -398,6 +400,7 @@ class DraftTracker:
         self.opened_summary = False
         self.opened: set[bytes] = set()
         self.uncertain = False
+        self.save = save_place.SaveJob(request)  # where this request's new files go, decided once
 
     @staticmethod
     def fingerprint(args: dict) -> bytes:
@@ -511,9 +514,11 @@ class SkillRunner:
         out: dict | None = None
         unasked: list = []
         token = _UNASKED.set(unasked)
+        job = save_place.JOB.set(getattr(self.drafts, "save", None))
         try:
             out = await self._call(name, args, mode, confirm)
             level = out.get("risk") or "-"
+            self._saved(name, args, out)
             return out
         except asyncio.CancelledError:
             out = {"status": "cancelled"}
@@ -524,6 +529,7 @@ class SkillRunner:
                 False, "It failed because of a problem inside Vayke.", error=INTERNAL_ERROR))
             return out
         finally:
+            save_place.JOB.reset(job)
             _UNASKED.reset(token)
             undo = self._undo_for.pop(id(out), None) if out is not None else None
             self._note(name, args, out, undo, unasked=bool(unasked))
@@ -533,13 +539,29 @@ class SkillRunner:
             log.info("skill %s: risk %s, %.2f s, %s", (out or {}).get("skill", name) if known else "unknown", level, took,
                      "ok" if ok and status == DONE else "ok (practice)" if ok else f"failed ({status})")
 
+    @staticmethod
+    def _saved(name: Any, args: Any, out: dict) -> None:
+        """A file the call saved: the model tells the user where (the receipt shows it with Open folder). A file
+        it read or opened is kept for "the same folder as that file"."""
+        try:
+            parsed, _error = parse_args_text(args)
+            save_place.note_result(str(out.get("skill") or name or ""), parsed or {}, out)
+            where = save_place.saved_where(str(out.get("skill") or name or ""), out)
+            data = out.get("data")
+            if where and isinstance(data, dict) and "saved_to" not in data:
+                data["saved_to"] = where
+                out["summary"] = (f"{out.get('summary') or ''} Tell the user where it was saved, by folder and "
+                                  f"file name: {where}").strip()
+        except Exception:  # noqa: BLE001 - never break a call that worked
+            log.debug("noting where a call saved failed", exc_info=True)
+
     def _note(self, name: Any, args: Any, out: dict | None, undo: list[dict] | None, *, unasked: bool = False) -> None:
         """Put a finished call in the receipt of the job it belongs to (``vayke.brain.receipt``)."""
         from ..brain.receipt import CURRENT
 
         ledger = CURRENT.get()
-        if ledger is None or not out or out.get("status") == "cancelled":
-            return
+        if ledger is None or not out or out.get("status") in ("cancelled", ASKING):
+            return  # a call that only asked where to save did nothing yet
         try:
             skill = str(out.get("skill") or name or "")
             parsed, _error = parse_args_text(args)
@@ -651,6 +673,14 @@ class SkillRunner:
                 f"Not done: the mode is Show me how, where Vayke never does the job itself. Explain to the user "
                 f"how they can do it themselves ({what}), step by step, pointing at the screen with draw. If they "
                 "want it done for them, offer to switch to In the background.", GUIDE_ERROR)
+
+        if name in save_place.SAVERS:
+            # Where a new file goes (Settings > General, "Ask me where to save each time"): decided once per
+            # request, in the user's own folders only. A question for the user, or a refusal, runs nothing.
+            args, held = await save_place.settle(name, args, ctx, settings=self.settings, mode=mode)
+            if held is not None:
+                status = ASKING if held.get("data", {}).get("needs_place") else DENIED
+                return {**held, "skill": name, "risk": "-", "status": status}
 
         image_key = None
         if name == "images.generate" and mode != "dry-run":

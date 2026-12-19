@@ -409,7 +409,7 @@ _skill(
                     "description": "For target display: 1 is the main display, 2 the next, and so on."},
         "save": {"type": "boolean", "default": True},
         "path": {"type": "string", "minLength": 1, "maxLength": 1024,
-                 "description": "A .png file or a folder to save into (default Pictures\\Screenshots)."},
+                 "description": "A .png file or a folder, only where the user said (default: the user's save folder)."},
         "copy": {"type": "boolean", "default": False, "description": "Also put the picture on the clipboard."},
     }, "additionalProperties": False},
     _screenshot,

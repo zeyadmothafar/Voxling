@@ -112,6 +112,11 @@ class Settings:
     # The browser web jobs use (vayke.skills.browsers): "" = the Windows default, else a key such as "chrome",
     # "msedge", "brave" or "firefox". Set in Settings > General or when the user answers "which browser?".
     web_browser: str = ""
+    # Where new files Vayke makes go (vayke.core.save_place): "" = Documents\\Vayke. Settings > General.
+    save_folder: str = ""
+    # Ask "where should I save it?" once per request before saving a file Vayke made (unless the request
+    # already said where). Off: new files go straight into save_folder.
+    save_ask: bool = True
     # A conversation may look through the webcam when the user asks. Off until the user turns it on in
     # Settings > Privacy (or setup): the camera is never on by default.
     camera_allowed: bool = False
