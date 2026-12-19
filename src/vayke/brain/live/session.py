@@ -60,7 +60,7 @@ from ..receipt import JobLedger
 from ...win.capture import CaptureError
 from ..stall import run_blocking, within
 from .base import LiveBackend, LiveEvent, LiveUsage, Microphone, Speaker
-from .prompt import DialectTrack, language_name, spoken_language, system_instruction
+from .prompt import DialectTrack, language_code, language_name, spoken_language, system_instruction
 from .workflow_tool import INSTRUCTION as WORKFLOW_INSTRUCTION, workflow_spec
 from .timing import RequestTiming
 from .tools import _TOOL_NAMES, PRIVATE_OFF_NOTE, PRIVATE_ON_NOTE, SKILL_TOOL, LiveTools, close_camera, tool_specs
@@ -325,6 +325,8 @@ class LiveSession:
         self.d = deps
         self._language = ""  # the language code chosen in Settings > Voice ("" for Auto), set at start
         self._spoken = ""  # the language the user's own lines are in, as far as they show it
+        self._fallback = ""  # Vayke's display language code with Auto ("en"), set at start
+        self._heard_arabic = False  # a line of this conversation was heard in Arabic script
         self._dialect = DialectTrack()  # the conversation's Arabic dialect (Settings' choice, else the user's)
         self._screen_black = False  # the last frame was all black (protected or exclusive full-screen)
         self._cancel_why = "stop"  # why running tools were cancelled: "stop" (Esc twice) or "takeover"
@@ -455,13 +457,14 @@ class LiveSession:
             names = await asyncio.to_thread(self.tools.skill_names)  # the first call imports the skill modules
             catalogue = self.tools.skill_catalogue() if names else ""
             self._language = conversation_language(d.settings)
+            self._fallback = "" if self._language else display_language(d.settings)
             self._dialect = DialectTrack(getattr(d.settings, "arabic_dialect", "match"))
             if self._dialect.fixed:
                 log.info("live: Arabic dialect chosen in Settings: %s", self._dialect.fixed)
             searches = bool(getattr(d.backend, "web_search", False))  # Gemini's Google Search; OpenAI Realtime has none
             instruction = system_instruction(d.settings.mode, self._language, catalogue,
                                              getattr(d.settings, "arabic_dialect", "match"), web_search=searches,
-                                             fallback="" if self._language else display_language(d.settings),
+                                             fallback=self._fallback,
                                              talk=getattr(d.settings, "live_talk", "little"))
             if not getattr(d.settings, "camera_allowed", False):
                 instruction += ("\nThe camera is off in Settings: you have no camera tool. If the user asks you to "
@@ -1252,7 +1255,8 @@ class LiveSession:
             self.d.events.notice("warn", N_("The camera stopped sending pictures. Vayke sees your screen again."),
                                  N_("It may have been unplugged or taken by another app."))
             self._spawn(self.write_context("[Vayke] The camera stopped sending pictures (unplugged, or taken by another "
-                                           "app), so it is off and you see the screen again. Tell the user."))
+                                           "app), so it is off and you see the screen again. Tell the user."
+                                           + self._language_reminder()))
         elif old is not None:
             log.info("live: camera off")
             self.d.events.notice("info", N_("The camera is off. Vayke sees your screen again."), "")
@@ -1270,15 +1274,29 @@ class LiveSession:
         """The name of the language Vayke answers in ("Arabic"), or "" when it can't be named here.
 
         The one chosen in Settings > Voice; with Auto, the one the user's own lines are in. A line
-        heard as English is not trusted to name it: the service's transcript of other speech can come
-        out in English, and naming English then would pull the answer out of the user's language."""
+        heard as English names English only while that is safe (``_english_trusted``): the service's
+        transcript of other speech, often Arabic, can come out in English, and naming English then would
+        pull the answer out of the user's language. Unnamed, an English speaker drifted into Arabic
+        (their accent) during a long job, with nothing holding them to English."""
         if getattr(self, "_language", ""):
             return language_name(self._language)
         spoken = getattr(self, "_spoken", "")
-        return language_name(spoken) if spoken and spoken != "en" else ""
+        if spoken == "en" and not self._english_trusted():
+            return ""
+        return language_name(spoken) if spoken else ""
+
+    def _english_trusted(self) -> bool:
+        """A line heard as English is taken as English: Vayke's display language is English and no line
+        of this conversation was heard in Arabic script. An Arabic or other display keeps it unnamed."""
+        return (language_code(getattr(self, "_fallback", "")) == "en"
+                and not getattr(self, "_heard_arabic", False))
 
     def _note_spoken(self, line: str) -> None:
         found = spoken_language(line)
+        if found in ("ar", "fa", "ur"):  # Arabic script: an English line after it may be its transcript
+            self._heard_arabic = True
+        if found == "en" and self._spoken and not self._english_trusted():
+            found = ""  # an untrusted English line never replaces a language already heard
         if found:
             self._spoken = found
         settled = self._dialect.hear(line)
@@ -1297,7 +1315,7 @@ class LiveSession:
     def _language_reminder(self) -> str:
         """Appended to Vayke's own notes: they're English, and a model reading them drifts into English."""
         name = self.reply_language()
-        if not name or name == "English":  # unnamed, the system instruction's rule stands alone; English: nothing to drift from
+        if not name or self._english_by_settings(name):  # unnamed, the system instruction's rule stands alone
             return ""
         return f" (Keep speaking {self._speak_as()}, or the language the user switched to.)"
 
@@ -1305,17 +1323,26 @@ class LiveSession:
         """A tool result says which language to answer in: its text is English, and a model reading
         out an English result (a video summary, a search) switches to English mid-answer."""
         name = self.reply_language()
-        if name and name != "English" and isinstance(result, dict) and "answer_in" not in result:
+        if not name or self._english_by_settings(name) or not isinstance(result, dict) or "answer_in" in result:
+            return result
+        if name == "English":  # the user's English, heard: keep it whatever their accent
+            result["answer_in"] = ("English: tell the user about this in English, in your own words (unless they "
+                                   "asked for another language).")
+        else:
             result["answer_in"] = (f"{name}: tell the user about this in {self._speak_as()}, in your own words, "
                                    "even though it is written in English or another dialect (unless they asked "
                                    "for another language).")
         return result
 
+    def _english_by_settings(self, name: str) -> bool:
+        """English chosen in Settings > Voice: the instruction pins it, and notes add nothing, as before."""
+        return name == "English" and bool(getattr(self, "_language", ""))
+
     def _after_reconnect(self) -> None:
         """The connection is back. A fresh session has lost what the user said, so the model is told
         again which language and dialect to keep (a resumed one hears it once more, harmlessly)."""
         name = self.reply_language()
-        if name and name != "English":
+        if name and not self._english_by_settings(name):
             self._spawn(self.write_context(f"[Vayke] The connection was restored. Keep speaking "
                                            f"{self._speak_as()}, as before."))
 
@@ -1627,7 +1654,7 @@ class LiveSession:
         if (self._reply_since is not None and self._reply_prompted and steps is self._job_steps
                 and self._can_remind(self._progress, room_noise=room_noise) and not self._speaker_has_audio()):
             self._timing_reminded()
-            await self._send_text_safe(REPLY_TEXT)
+            await self._send_text_safe(REPLY_TEXT + self._language_reminder())
 
     def _watch_turn_end(self, now: float) -> None:
         """A spoken request was heard to its end, but no reply has begun and the speech detectors still say
@@ -2515,7 +2542,8 @@ class LiveSession:
             title = (getattr(window, "title", "") or "the window in front")[:80]
             note = (f"[Vayke] The picture of {title} is black: it is probably a protected video or a game in "
                     "exclusive full-screen, which Windows won't let Vayke see. Don't guess what is on it; tell "
-                    "the user if it matters." if black else "[Vayke] The screen is visible again.")
+                    "the user if it matters." + self._language_reminder() if black
+                    else "[Vayke] The screen is visible again.")
             log.info("live: the screen capture is %s", "black (protected or exclusive full-screen)" if black else "visible again")
             self._spawn(self.write_context(note))
         if self._last_frame is not None and frame_diff(self._last_frame, frame) < SAME_FRAME:
