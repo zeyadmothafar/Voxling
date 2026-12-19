@@ -1,7 +1,7 @@
 """web.mail_attach against a real browser and the real Windows Open dialog, out of sight.
 
 Opt-in (it starts browsers): set ``VAYKE_REAL_BROWSER_TESTS=1``. Each installed Chromium browser (Chrome,
-Edge, Brave) opens a local mock of Gmail's compose window with a throwaway profile (Edge in InPrivate, so it
+Edge, Brave) opens a local mock of Gmail's compose window (also one whose scripts are late, as Gmail's are) with a throwaway profile (Edge in InPrivate, so it
 never signs in), on a hidden desktop (``vayke.bench.desktop``): nothing shows on the screen and the real mouse
 and keyboard are never used. No Gmail account, nothing is sent, and only the processes the test started are
 stopped. The inner run is this file run as a script on that desktop."""
@@ -30,7 +30,16 @@ MOCK = """<!DOCTYPE html>
   <input type="file" id="file" multiple style="display:none">
 </div>
 <script>
-document.getElementById('attach').addEventListener('click', () => document.getElementById('file').click());
+// MODE "plain": the paperclip works at once. MODE "late": like Gmail, the paperclip shows before the page's
+// scripts are ready (READY_MS); a press before then is kept and replayed once they are (as Gmail's event
+// replay does), but by then the press's user activation (about 5 s) is over: the browser opens no file window.
+const MODE = '__MODE__', READY_MS = 9000, loaded = performance.now();
+let queued = false;
+function choose() { document.getElementById('file').click(); }
+document.getElementById('attach').addEventListener('click', () => {
+  if (MODE !== 'late' || performance.now() - loaded >= READY_MS) { choose(); return; }
+  if (!queued) { queued = true; setTimeout(choose, READY_MS - (performance.now() - loaded)); }
+});
 document.getElementById('file').addEventListener('change', (ev) => {
   for (const f of ev.target.files) setTimeout(() => {
     const d = document.createElement('div');
@@ -55,8 +64,12 @@ def _browsers() -> list[tuple[str, str]]:
 
 
 @pytest.mark.skipif(not ENABLED, reason="starts real browsers: set VAYKE_REAL_BROWSER_TESTS=1")
+@pytest.mark.parametrize("mode", ["plain", "late", "posted"])
 @pytest.mark.parametrize("key, exe", _browsers() or [pytest.param("", "", marks=pytest.mark.skip("no browser"))])
-def test_attach_through_the_real_open_dialog(tmp_path, key, exe):
+def test_attach_through_the_real_open_dialog(tmp_path, key, exe, mode):
+    """plain: the paperclip works at once. late: a press before the page's scripts are ready opens nothing
+    (the user's 14:05 Gmail failure: one press, then no_dialog); the second press opens the file window.
+    posted: the click posted as window messages (no real input) opens the file window by itself."""
     from vayke.bench.desktop import HiddenDesktop
 
     out = tmp_path / "result.json"
@@ -64,9 +77,12 @@ def test_attach_through_the_real_open_dialog(tmp_path, key, exe):
     env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
     env["VAYKE_HOME"] = str(tmp_path / "home")
     with HiddenDesktop(f"VaykeMailTest{os.getpid()}") as desk:
-        code = desk.run([sys.executable, __file__, str(out), key, exe], env=env, timeout_s=150)
+        code = desk.run([sys.executable, __file__, str(out), key, exe, mode], env=env, timeout_s=150)
     result = json.loads(out.read_text(encoding="utf-8"))
     assert code == 0, result
+    if mode == "posted":
+        assert result["posted_opened"] and not result["dialogs_left"], result
+        return
     assert result["ok"] and result["verified"] is True, result
     assert result["chips"] == 1 and not result["dialogs_left"], result
 
@@ -74,7 +90,7 @@ def test_attach_through_the_real_open_dialog(tmp_path, key, exe):
 # --------------------------------------------------------------------------- the inner run (hidden desktop)
 
 
-def _inner(out: Path, key: str, exe: str) -> int:
+def _inner(out: Path, key: str, exe: str, mode: str = "plain") -> int:
     from vayke.bench.desktop import on_hidden_desktop
 
     report: dict = {}
@@ -88,7 +104,7 @@ def _inner(out: Path, key: str, exe: str) -> int:
         return 2
     tmp = Path(tempfile.mkdtemp(prefix="vayke-mailtest-"))
     page = tmp / "compose.html"
-    page.write_text(MOCK, encoding="utf-8")
+    page.write_text(MOCK.replace("__MODE__", "late" if mode == "late" else "plain"), encoding="utf-8")
     deck = tmp / "Deck One.pptx"
     deck.write_bytes(b"PK\x03\x04" + b"x" * 2000)
     args = [exe, f"--user-data-dir={tmp / 'profile'}", "--no-first-run", "--no-default-browser-check",
@@ -106,6 +122,19 @@ def _inner(out: Path, key: str, exe: str) -> int:
                 break
             time.sleep(0.5)
         report["compose_found"] = bool(found)
+        if mode == "posted":
+            hwnd = found[0]
+            with webmail.MAIL_UI() as ui:
+                control, = webmail.attach_controls(ui.elements(hwnd), "gmail")
+                report["posted"] = ui.post_click(hwnd, control)
+                dialogs = webmail._wait(lambda: ui.file_dialogs(hwnd), 10.0)
+                report["posted_opened"] = bool(dialogs)
+                for d in dialogs or []:
+                    ui.cancel_dialog(d)
+                webmail._wait(lambda: not ui.file_dialogs(hwnd), 8.0)
+                report["dialogs_left"] = len(ui.file_dialogs(hwnd))
+            save()
+            return 0
         ctx = SkillContext(settings=None, home=tmp)
         result = webmail._mail_attach({"attachments": [str(deck)], "service": "gmail"}, ctx)
         report.update(ok=result.ok, verified=result.verified, reason=result.data.get("reason", ""))
@@ -128,4 +157,4 @@ def _inner(out: Path, key: str, exe: str) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(_inner(Path(sys.argv[1]), sys.argv[2], sys.argv[3]))
+    sys.exit(_inner(Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else "plain"))
