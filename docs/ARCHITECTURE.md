@@ -507,7 +507,17 @@ delegated job.
    cannot be brought forward, nothing is posted.
 3. **Password fields are never read.** `Element.secure` elements carry no
    value, their descendants are not listed, and Vayke never types into them
-   without an explicit confirmation.
+   without an explicit confirmation. A field is secure when UI Automation
+   says it is a password box, or when it is a text box whose name, help text
+   or automation id says password, PIN, code, card number or key (English,
+   Arabic, Spanish, French, Dutch; `uia.secret_field`). **No picture shows
+   one:** every picture of the screen comes from `scoped.ScopedCapture`,
+   which paints the secure fields of the window in front, the Windows
+   credential and sign-in prompts, and an elevated window in front over
+   before encoding (`win/secret_mask.py`). When the window in front cannot be
+   read for them, no picture is taken (`SecretsUnknown`): Live skips the
+   frame, a typed request waits up to 3 s and then stops with a message. The
+   camera has no controls and is sent as it is.
 4. **Confirm what cannot be undone**: sending, deleting, paying, entering
    credentials, system changes. An unanswered confirmation is a "no". One
    approval covers one step. **`done` is checked against the screen**; if a

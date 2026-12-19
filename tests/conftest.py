@@ -152,3 +152,16 @@ def _never_touch_the_real_browsers(monkeypatch):
     browsers.forget_session_choice()
     yield
     browsers.forget_session_choice()
+
+
+@pytest.fixture(autouse=True)
+def _never_read_the_real_windows_for_secrets(monkeypatch):
+    """The screenshot skill's own mask (``secret_mask.for_this_pc``) would read the real window in front
+    with UI Automation: in tests it sees no window, so it reads nothing. Tests of masking set their own."""
+    from vayke.win import secret_mask
+
+    class _NoFront:
+        def foreground(self):
+            return None
+
+    monkeypatch.setattr(secret_mask, "for_this_pc", lambda: secret_mask.SecretMask(_NoFront(), None))

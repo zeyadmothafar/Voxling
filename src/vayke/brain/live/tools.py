@@ -37,6 +37,7 @@ from ...core.text import N_, clip, fmt
 from ...skills.calendar_event import editor_times
 from ...skills.runner import DraftTracker
 from ...core.types import ActionResult, Command, CommandError, Element, ElementTable, Frame, WindowInfo, frame_diff
+from ...win.capture import SecretsUnknown
 from ..executor import Executor, TurnContext
 from ..stall import UNWIND_S, log_stacks, run_blocking, within
 from .base import ToolSpec, close_stream
@@ -96,6 +97,9 @@ TIME_LIMITS: dict[str, float] = {"act": 25.0, "draw": 25.0, "skill": 25.0, "look
 SKILL_MARGIN_S = 5.0
 MAX_LIMIT_S = 600.0
 STUCK = "That step got stuck; Windows did not answer."
+SECRETS_UNKNOWN = ("Vayke could not check the window in front for password fields, so no picture of the screen was "
+                   "taken. Wait a moment and try again; if it keeps happening, tell the user the window is not "
+                   "answering.")
 INFLIGHT_WAIT_S = 3.0  # how long a tool call waits for the ticker's screen read before reading itself
 UNANSWERED_RUN_S = 2.0  # how long a refused step gets to wind down
 SHUTDOWN_WAIT_S = 0.8  # shutdown(): for the cancelled tasks, then for the change watcher to stop
@@ -1466,6 +1470,10 @@ class LiveTools:
             return out
         except ValueError as exc:
             return {"error": str(exc)}
+        except SecretsUnknown:
+            # The window in front could not be checked for password fields: no picture of it went anywhere.
+            out = {"ok": False, "error": SECRETS_UNKNOWN}
+            return out
         finally:
             if name in ("act", SKILL_TOOL) and (out is None or "needs_confirmation" not in out):
                 self._release_pointer()  # a step waiting for an answer keeps the orb on its target

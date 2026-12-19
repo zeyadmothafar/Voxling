@@ -73,6 +73,9 @@ log = logging.getLogger("vayke.brain")
 MAX_COMMANDS_PER_TURN = 16  # a whole form (fields, a checkbox, the button) fits in one reply
 MAX_CHECKS = 2  # a done the screen check disputes twice is reported as not finished
 STALE_DIFF = 2.5  # thumbnail mean-abs-diff above which "the screen changed"
+SECRET_WAIT_S = 3.0  # how long a turn waits for the window in front to be checked for password fields
+SECRETS_UNKNOWN = N_("Vayke could not check the window in front for password fields, so it did not look at the "
+                     "screen. Try again in a moment.")
 STILL_DIFF = 0.4  # below this two samples count as the same still screen
 SLOW_TURN_S = 8.0  # a planner turn slower than this is marked slow in its log line
 SCREEN_CHANGERS = frozenset({"click", "double", "drag", "open", "press", "do"})  # do: a skill may open a window
@@ -388,9 +391,16 @@ class Brain:
             outcome = Outcome("failed", str(exc), ended="interrupted" if dropped else "")
             self.d.events.notice("error", str(exc), exc.hint)
         except Exception as exc:  # never let a bug leave the UI stuck on "running"
-            log.exception("task crashed")
-            outcome = Outcome("failed", fmt("Vayke hit an internal error ({error}).", error=type(exc).__name__))
-            self.d.events.notice("error", outcome.summary, N_("The details are in the log file."))
+            from ..win.capture import SecretsUnknown
+
+            if isinstance(exc, SecretsUnknown):
+                log.info("task stopped: the window in front could not be checked for password fields")
+                outcome = Outcome("failed", SECRETS_UNKNOWN)
+                self.d.events.notice("warn", SECRETS_UNKNOWN, "")
+            else:
+                log.exception("task crashed")
+                outcome = Outcome("failed", fmt("Vayke hit an internal error ({error}).", error=type(exc).__name__))
+                self.d.events.notice("error", outcome.summary, N_("The details are in the log file."))
         finally:
             if self.d.input_backend is not None and ctx.posted_input:
                 try:
@@ -1056,6 +1066,21 @@ class Brain:
         s = self.d.settings
         return self.d.capture.grab(self._display_for(window), max_edge=max_edge, quality=s.jpeg_quality)
 
+    async def _grab_checked(self, window: WindowInfo | None, max_edge: int) -> Frame:
+        """``_grab``, waiting up to ``SECRET_WAIT_S`` while the window in front cannot be checked for
+        password fields yet (a busy app, a page still loading): no picture of it is taken meanwhile."""
+        from ..win.capture import SecretsUnknown
+
+        deadline = time.monotonic() + SECRET_WAIT_S
+        while True:
+            try:
+                return await asyncio.to_thread(self._grab, window, max_edge)
+            except SecretsUnknown:
+                if time.monotonic() >= deadline or self._stop.is_set():
+                    raise
+            await asyncio.sleep(0.25)
+            window = await asyncio.to_thread(self.d.shell.foreground)
+
     def _grab_small(self, like: Frame) -> Frame:
         """A cheap frame of the same display, for change detection only."""
         display = None
@@ -1068,7 +1093,7 @@ class Brain:
     async def _observe(self) -> tuple[Frame, ElementTable | None, WindowInfo | None]:
         s = self.d.settings
         window = await asyncio.to_thread(self.d.shell.foreground)
-        frame = await asyncio.to_thread(self._grab, window, s.max_edge)
+        frame = await self._grab_checked(window, s.max_edge)
         table: ElementTable | None = None
         if self.d.elements is not None and window is not None and not window.elevated:
             try:
