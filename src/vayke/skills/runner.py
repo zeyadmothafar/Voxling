@@ -2,7 +2,10 @@
 the planner's ``do`` line), with the same checks every time.
 
     call(name, args, mode=..., confirm=...)
+      arguments with a certain slip (``file_path`` for ``path``, "5" for 5, "pdf" for ["pdf"], ["x"] for "x")
+        -> fixed first, before every check below, with ``args_note`` in the result saying what was read how
       unknown skill / skills turned off / arguments that do not fit ``params``  -> refused, plain error
+        (an unknown field is named with the skill's real ones, never dropped)
       mode "guide"    -> refused: the model explains how the user can do it instead
       mode "dry-run"  -> ``describe(args)``, nothing runs (and what it would ask or refuse)
       otherwise ``risk(args, ctx)``:
@@ -23,8 +26,8 @@ money, credentials, personal data or files leaving the PC, security, unclear),
 which ask whatever ``confirmations`` says; a call done without its question is
 marked so in the job's receipt. Settings > Apps "Ask first" always asks.
 
-One INFO line per call: the skill, its risk level, how long, ok or why not.
-Never the arguments or the result.
+One INFO line per call: the skill, its risk level, how long, ok or why not (for invalid arguments, the
+field's name and the kind of problem), and any fixed slips by field name. Never an argument's value or the result.
 """
 from __future__ import annotations
 
@@ -57,6 +60,9 @@ MAX_ARGS_TEXT = 20_000  # characters of arguments given as JSON text
 Confirm = Callable[[dict], Awaitable[bool]]
 # The calls ``call`` is running skipped their question (Allow everything): its receipt says so.
 _UNASKED: contextvars.ContextVar[list | None] = contextvars.ContextVar("vayke_skill_unasked", default=None)
+# What ``_call`` did to the arguments of the call ``call`` is running: ``fixes``, ``problems`` (a refused
+# field and the kind of problem) and ``args`` (the fixed arguments, when there were fixes).
+_ARGS_INFO: contextvars.ContextVar[dict | None] = contextvars.ContextVar("vayke_skill_args_info", default=None)
 
 # The status of a call, for callers (the executor maps it to its error codes) and the model.
 DONE, PRACTICE, INVALID, UNKNOWN, OFF, REFUSED, DENIED, DECLINED, TIMEOUT, FAILED = (
@@ -110,49 +116,117 @@ def _show(value: Any) -> str:
     return text if len(text) <= 40 else text[:39] + "…"
 
 
-def check_args(schema: dict[str, Any], value: Any, where: str = "args") -> tuple[Any, str]:
+# The kinds of problem the log names for a refused field: the field's name and one of these, never its value.
+MISSING, WRONG_TYPE, UNKNOWN_FIELD, NOT_AN_OPTION, OUT_OF_RANGE, BAD_LENGTH, BAD_COUNT, GIVEN_TWICE = (
+    "missing", "wrong type", "unknown", "not one of the options", "out of range", "wrong length",
+    "wrong number of items", "given twice")
+
+# The slips ``check_args`` fixes when it is given a ``fixes`` list: only those whose meaning is certain.
+# Each fix is ``(where, how)``: how is "number", "boolean" (text that parses exactly), "list" (one value
+# given for a list) or "single" (a list of one given for one value); ``apply_aliases`` adds "alias:<name>".
+_NUMBER_TEXT = re.compile(r"[+-]?(?:0|[1-9]\d{0,14})(?:\.\d{1,15})?")
+_SEVERAL = re.compile(r"[,;\n]")  # "pdf, docx" may be one item or two: not wrapped, refused
+
+
+def _coerce(kinds: list, value: Any, shape_ok: bool) -> tuple[Any, str]:
+    """``value`` read as one of ``kinds`` when the slip is certain, with how; else ``(value, "")``."""
+    if isinstance(value, str):
+        for kind in kinds:
+            if kind in ("integer", "number") and _NUMBER_TEXT.fullmatch(value):
+                number: int | float = float(value) if "." in value else int(value)
+                if kind == "integer" and not float(number).is_integer():
+                    continue
+                return number, "number"
+            if kind == "boolean" and value.lower() in ("true", "false"):
+                return value.lower() == "true", "boolean"
+    if not shape_ok:
+        return value, ""
+    if ("array" in kinds and value is not None and not isinstance(value, list)
+            and not (isinstance(value, str) and _SEVERAL.search(value))):
+        return [value], "list"
+    if isinstance(value, list) and len(value) == 1 and "array" not in kinds:
+        return value[0], "single"
+    return value, ""
+
+
+def _quoted(keys: list) -> str:
+    names = [f'"{str(k)[:30]}"' for k in keys[:6]]
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " or " + names[-1]
+
+
+def check_args(schema: dict[str, Any], value: Any, where: str = "args", *, fixes: list | None = None,
+               report: list | None = None) -> tuple[Any, str]:
     """``(value, "")`` when ``value`` fits the JSON Schema subset skills use, else ``(value, error)``.
 
     The subset: type (object, string, integer, number, boolean, array), properties, required,
     additionalProperties (unknown keys are refused unless it is true), enum, minimum, maximum,
     minLength, maxLength, items, minItems, maxItems. Whole floats given for an integer come back as
-    ints. Errors are plain sentences the model can act on.
+    ints. Errors are plain sentences the model can act on; every unknown key of an object is named at once.
+
+    With a ``fixes`` list, slips whose meaning is certain are fixed and each is appended as
+    ``(where, how)`` (see ``_coerce``); a list of values is never wrapped item by item (``["Name", "Age"]``
+    for a list of rows may be one row or one column). ``report`` receives ``(field, problem)`` for an error.
     """
+    return _check(schema, value, where, fixes, report, shape_ok=True, wrapped=False)
+
+
+def _check(schema: Any, value: Any, where: str, fixes: list | None, report: list | None, *,
+           shape_ok: bool, wrapped: bool) -> tuple[Any, str]:
+    def bad(problem: str, error: str, field: str = where) -> tuple[Any, str]:
+        if report is not None:
+            report.append((field, problem))
+        return value, error
+
     if isinstance(value, float) and not math.isfinite(value):
-        return value, f"{where} must be a finite number."
+        return bad(WRONG_TYPE, f"{where} must be a finite number.")
     if not isinstance(schema, dict) or not schema:
         return value, ""
     kind = schema.get("type")
     kinds = kind if isinstance(kind, list) else [kind] if isinstance(kind, str) else []
     if kinds and not any(_fits_type(k, value) for k in kinds):
+        if fixes is not None:
+            candidate, how = _coerce(kinds, value, shape_ok)
+            if how:
+                more: list = []
+                # A value wrapped in a list that still does not fit is refused as it was sent.
+                checked, error = _check(schema, candidate, where, more, report if how != "list" else None,
+                                        shape_ok=False, wrapped=how == "list")
+                if not error:
+                    fixes.append((where, how))
+                    fixes.extend(more)
+                    return checked, ""
+                if how != "list":
+                    return value, error
         want = " or ".join(_TYPE_WORDS.get(k, k) for k in kinds)
-        return value, f"{where} must be {want}."
+        return bad(WRONG_TYPE, f"{where} must be {want}.")
     if (isinstance(value, float) and "integer" in kinds and value.is_integer() and "number" not in kinds
             and abs(value) <= 2 ** 53):  # 1e308 is "an integer" too, and would become a 308-digit count
         value = int(value)
     if "enum" in schema and isinstance(schema["enum"], list) and value not in schema["enum"]:
         options = ", ".join(_show(v) for v in schema["enum"][:12])
-        return value, f"{where} must be one of {options}."
+        return bad(NOT_AN_OPTION, f"{where} must be one of {options}.")
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         if isinstance(schema.get("minimum"), (int, float)) and value < schema["minimum"]:
-            return value, f"{where} must be at least {schema['minimum']}."
+            return bad(OUT_OF_RANGE, f"{where} must be at least {schema['minimum']}.")
         if isinstance(schema.get("maximum"), (int, float)) and value > schema["maximum"]:
-            return value, f"{where} must be at most {schema['maximum']}."
+            return bad(OUT_OF_RANGE, f"{where} must be at most {schema['maximum']}.")
     if isinstance(value, str):
         if isinstance(schema.get("maxLength"), int) and len(value) > schema["maxLength"]:
-            return value, f"{where} is too long: at most {schema['maxLength']} characters."
+            return bad(BAD_LENGTH, f"{where} is too long: at most {schema['maxLength']} characters.")
         if isinstance(schema.get("minLength"), int) and len(value) < schema["minLength"]:
-            return value, f"{where} is too short: at least {schema['minLength']} characters."
+            return bad(BAD_LENGTH, f"{where} is too short: at least {schema['minLength']} characters.")
     if isinstance(value, list):
         if isinstance(schema.get("maxItems"), int) and len(value) > schema["maxItems"]:
-            return value, f"{where} has too many items: at most {schema['maxItems']}."
+            return bad(BAD_COUNT, f"{where} has too many items: at most {schema['maxItems']}.")
         if isinstance(schema.get("minItems"), int) and len(value) < schema["minItems"]:
-            return value, f"{where} needs at least {schema['minItems']} items."
+            return bad(BAD_COUNT, f"{where} needs at least {schema['minItems']} items.")
         items = schema.get("items")
         if isinstance(items, dict):
             out = []
             for i, item in enumerate(value):
-                item, error = check_args(items, item, f"{where}[{i}]")
+                # An item is only wrapped inside a list Vayke itself made of one value: "x" for a list
+                # of rows is the one cell [["x"]].
+                item, error = _check(items, item, f"{where}[{i}]", fixes, report, shape_ok=wrapped, wrapped=False)
                 if error:
                     return value, error
                 out.append(item)
@@ -161,28 +235,190 @@ def check_args(schema: dict[str, Any], value: Any, where: str = "args") -> tuple
         props = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
         required = [r for r in schema.get("required", []) if isinstance(r, str)]
         missing = [r for r in required if r not in value]
-        if missing:
-            return value, f"{where} needs {', '.join(missing)}."
         extra = schema.get("additionalProperties")
+        open_ended = extra is True or isinstance(extra, dict) or (not props and extra is None)
+        unknown = [] if open_ended else [key for key in value if key not in props]
+        if unknown:  # with any missing field, in one refusal: one retry fixes both
+            allowed = ", ".join(props) or "nothing"
+            if report is not None:
+                report.extend((f"{where}.{key}", UNKNOWN_FIELD) for key in unknown[:3])
+                report.extend((f"{where}.{key}", MISSING) for key in missing[:1])
+            needs = f"{where} needs {', '.join(missing)}. " if missing else ""
+            return value, f"{needs}{where} has no {_quoted(unknown)}; it takes {allowed}."
+        if missing:
+            return bad(MISSING, f"{where} needs {', '.join(missing)}.", f"{where}.{missing[0]}")
         out_obj = {}
         for key, item in value.items():
             sub = props.get(key)
             if sub is None:
-                if extra is True or isinstance(extra, dict) or (not props and extra is None):
-                    if isinstance(extra, dict):
-                        item, error = check_args(extra, item, f"{where}.{key}")
-                        if error:
-                            return value, error
-                    out_obj[key] = item
-                    continue
-                allowed = ", ".join(props) or "nothing"
-                return value, f'{where} has no "{str(key)[:30]}"; it takes {allowed}.'
-            item, error = check_args(sub, item, f"{where}.{key}")
+                if isinstance(extra, dict):
+                    item, error = _check(extra, item, f"{where}.{key}", fixes, report, shape_ok=True, wrapped=False)
+                    if error:
+                        return value, error
+                out_obj[key] = item
+                continue
+            item, error = _check(sub, item, f"{where}.{key}", fixes, report, shape_ok=True, wrapped=False)
             if error:
                 return value, error
             out_obj[key] = item
         value = out_obj
     return value, ""
+
+
+# --------------------------------------------------------------------------- slips in argument names
+
+# Other names models write for a field, mapped to the skill's own, applied only where the skill has that
+# field and has no field of the other name. Only names whose meaning is certain for that skill: an unknown
+# name is refused with the skill's real ones, never dropped (a dropped path could save a file somewhere else).
+COMMON_ALIASES: dict[str, str] = {
+    "file_path": "path", "filepath": "path", "full_path": "path", "file_paths": "paths", "filepaths": "paths",
+}
+ARG_ALIASES: dict[str, dict[str, str]] = {
+    # "query" and "type" are not here: a name or the file's text? a kind or an extension? Refused, named.
+    "files.find": {
+        "path": "folder", "directory": "folder", "dir": "folder", "folder_path": "folder", "location": "folder",
+        "search_folder": "folder", "root": "folder",
+        "extension": "extensions", "file_extension": "extensions", "file_extensions": "extensions",
+        "file_type": "extensions", "file_types": "extensions", "filetype": "extensions", "ext": "extensions",
+        "pattern": "name", "name_pattern": "name", "filename": "name", "file_name": "name",
+        "contains": "text", "content": "text",
+        "max_results": "limit", "max": "limit",
+        "modified_days": "modified_within_days", "modified_in_last_days": "modified_within_days",
+        "within_days": "modified_within_days",
+    },
+    # "rows", "headers" and "path" are not here: dummy data or values? A save it cannot do? Refused, named.
+    "office.excel_new": {
+        "data": "values", "cells": "values", "table_values": "values",
+        "sheet_name": "sheet", "worksheet": "sheet", "worksheet_name": "sheet",
+        "start_cell": "start", "top_left": "start",
+    },
+    "office.word_new": {
+        "file": "path", "filename": "path", "file_name": "path", "save_as": "path", "save_path": "path",
+        "save_to": "path", "output_path": "path",
+        "content": "text", "contents": "text", "body": "text",
+        "document_title": "title", "doc_title": "title",
+    },
+}
+
+
+def apply_aliases(name: str, params: dict, args: dict, report: list | None = None) -> tuple[dict, list, str]:
+    """``(args, fixes, error)``: known other names of ``name``'s fields (``ARG_ALIASES``) read as the real
+    ones, keeping their place. A name given together with its real field is an error: which one was meant?"""
+    props = params.get("properties") if isinstance(params, dict) else None
+    if not isinstance(props, dict) or not props or not isinstance(args, dict):
+        return args, [], ""
+    # A connected app's tool is not Vayke's: what its fields mean is not certain, so it gets no other names.
+    table = {} if str(name).startswith("mcp.") else {**COMMON_ALIASES, **ARG_ALIASES.get(name, {})}
+    if not table:
+        return args, [], ""
+    out: dict = {}
+    fixes: list = []
+    for key, value in args.items():
+        target = table.get(key) if isinstance(key, str) and key not in props else None
+        if target is None or target not in props:
+            out[key] = value
+            continue
+        if target in args or target in out:
+            first = target if target in args else next(a for a, how in fixes if how == f"alias:{target}")
+            if report is not None:
+                report.append((key, GIVEN_TWICE))
+            return args, [], (f'args has both "{key}" and "{first}" for {target}; give only one, as {target}.')
+        out[target] = value
+        fixes.append((key, f"alias:{target}"))
+    return out, fixes, ""
+
+
+class Settled:
+    """Arguments after ``settle_args``: fixed (with ``fixes``) or refused (``error``, ``problems``)."""
+
+    __slots__ = ("args", "error", "fixes", "problems")
+
+    def __init__(self, args: Any, error: str, fixes: list, problems: list) -> None:
+        self.args, self.error, self.fixes, self.problems = args, error, fixes, problems
+
+
+def _bare(where: str) -> str:
+    return where[5:] if where.startswith("args.") else where
+
+
+def settle_args(skill: Any, args: dict, *, aliases: bool = True) -> Settled:
+    """A skill's arguments as the runner checks them: other names (``apply_aliases``), the skill's own
+    ``normalize``, then ``check_args`` with its certain fixes. Field names in ``fixes`` lose ``args.``."""
+    params = getattr(skill, "params", None) or {"type": "object"}
+    fixes: list = []
+    problems: list = []
+    if aliases:
+        args, fixes, error = apply_aliases(getattr(skill, "name", ""), params, args, problems)
+        if error:
+            return Settled(args, error, [], problems)
+    tidy = getattr(skill, "normalize", None)  # optional: fix obvious near-misses before checking
+    if callable(tidy) and isinstance(args, dict):
+        before = list(args)
+        try:
+            tidied = tidy(dict(args))
+        except Exception:
+            log.debug("normalize failed for %s", getattr(skill, "name", "?"), exc_info=True)
+        else:
+            if isinstance(tidied, dict):
+                gone = [k for k in before if k not in tidied]
+                new = [k for k in tidied if k not in before]
+                if gone:  # the skill's own normalize read a field under another name: say so too
+                    fixes.append((", ".join(map(str, gone)),
+                                  "alias:" + ", ".join(map(str, new)) if new else "folded"))
+            args = tidied
+    found: list = []
+    args, error = check_args(params, args, fixes=found, report=problems)
+    fixes.extend((_bare(where), how) for where, how in found)
+    return Settled(args, error, fixes, [(_bare(field), problem) for field, problem in problems])
+
+
+_FIX_NOTES = {"number": "{f} was text, read as a number", "boolean": "{f} was text, read as true/false",
+              "list": "{f} was one value, read as a list", "single": "{f} was a list of one, read as that value",
+              "folded": "{f} was read into the skill's other fields"}
+_FIX_LOGS = {"number": "{f} (text as a number)", "boolean": "{f} (text as true/false)",
+             "list": "{f} (one value as a list)", "single": "{f} (list of one as the value)",
+             "folded": "{f} (read into other fields)"}
+_PLAIN_FIELD = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,39}(?:(?:\.[A-Za-z_][A-Za-z0-9_]{0,39})|\[\d{1,4}\])*")
+ODD_FIELD = "(a field with an odd name)"
+
+
+def fixes_note(fixes: list) -> str:
+    """For the model: what Vayke read differently from how it was written, so it writes it right next time."""
+    parts = []
+    for field, how in fixes[:8]:
+        if how.startswith("alias:"):
+            parts.append(f"read {field} as {how[6:]}")
+        else:
+            parts.append(_FIX_NOTES.get(how, "{f} was adjusted").format(f=field))
+    return ("Vayke adjusted the arguments: " + "; ".join(parts) + ". Write them that way next time.") if parts else ""
+
+
+def _log_field(field: str) -> str:
+    """A field's name for the log; a name that is not a plain identifier may be text, so it is not written."""
+    names = [part.strip() for part in str(field).split(",")]
+    return ", ".join(n if _PLAIN_FIELD.fullmatch(n) else ODD_FIELD for n in names)
+
+
+def fixes_log(fixes: list) -> str:
+    """For the log: field names and the kind of fix, never a value."""
+    parts = []
+    for field, how in fixes[:8]:
+        if how.startswith("alias:"):
+            parts.append(f"{_log_field(field)}->{_log_field(how[6:])} (name)")
+        else:
+            parts.append(_FIX_LOGS.get(how, "{f} (adjusted)").format(f=_log_field(field)))
+    return ", ".join(parts)
+
+
+def _field_help(skill: Any, problems: list) -> str:
+    """`` values: <its description>`` for the top-level field a refusal is about (not an unknown one)."""
+    if not problems or problems[0][1] in (UNKNOWN_FIELD, GIVEN_TWICE):
+        return ""
+    top = re.match(r"[A-Za-z_][A-Za-z0-9_]*", str(problems[0][0]))
+    props = (getattr(skill, "params", None) or {}).get("properties") or {}
+    spec = props.get(top.group(0)) if top and isinstance(props, dict) else None
+    about = " ".join(str(spec.get("description") or "").split()) if isinstance(spec, dict) else ""
+    return f" {top.group(0)}: {about}" if about else ""
 
 
 def parse_args_text(raw: Any) -> tuple[dict | None, str]:
@@ -515,11 +751,18 @@ class SkillRunner:
         out: dict | None = None
         unasked: list = []
         token = _UNASKED.set(unasked)
+        info: dict = {"fixes": [], "problems": [], "args": None}
+        info_token = _ARGS_INFO.set(info)
         job = save_place.JOB.set(getattr(self.drafts, "save", None))
         try:
             out = await self._call(name, args, mode, confirm)
             level = out.get("risk") or "-"
-            self._saved(name, args, out)
+            if info["fixes"]:  # a copy (a result may be kept for a repeat call); its undo steps move with it
+                undo = self._undo_for.pop(id(out), None)
+                out = {**out, "args_note": fixes_note(info["fixes"])}
+                if undo is not None:
+                    self._undo_for[id(out)] = undo
+            self._saved(name, args if info["args"] is None else info["args"], out)
             return out
         except asyncio.CancelledError:
             out = {"status": "cancelled"}
@@ -532,13 +775,20 @@ class SkillRunner:
         finally:
             save_place.JOB.reset(job)
             _UNASKED.reset(token)
+            _ARGS_INFO.reset(info_token)
             undo = self._undo_for.pop(id(out), None) if out is not None else None
-            self._note(name, args, out, undo, unasked=bool(unasked))
+            self._note(name, args if info["args"] is None else info["args"], out, undo, unasked=bool(unasked))
             took = time.perf_counter() - started
             status = (out or {}).get("status", FAILED)
             ok = status in (DONE, PRACTICE)
+            said = "ok" if ok and status == DONE else "ok (practice)" if ok else f"failed ({status})"
+            if status == INVALID and info["problems"]:  # which field, and what kind of problem: never its value
+                said = "failed (invalid: " + ", ".join(
+                    f"{_log_field(field)} {problem}" for field, problem in info["problems"][:3]) + ")"
+            if info["fixes"]:
+                said += "; fixed: " + fixes_log(info["fixes"])
             log.info("skill %s: risk %s, %.2f s, %s", (out or {}).get("skill", name) if known else "unknown", level, took,
-                     "ok" if ok and status == DONE else "ok (practice)" if ok else f"failed ({status})")
+                     said)
 
     @staticmethod
     def _saved(name: Any, args: Any, out: dict) -> None:
@@ -605,6 +855,15 @@ class SkillRunner:
         args, error = parse_args_text(raw_args)
         if error or args is None:
             return self._refuse(name, "-", INVALID, f"{error} Nothing was done.")
+        info = _ARGS_INFO.get()
+        if info is None:
+            info = {"fixes": [], "problems": [], "args": None}
+        # Known other names of the skill's fields (file_path for path) are read as the real ones first, so
+        # everything below, the safety checks and the user's approval included, sees what the model meant.
+        args, info["fixes"], error = apply_aliases(name, skill.params or {}, args, info["problems"])
+        if error:
+            return self._refuse(name, "-", INVALID, f"{error} Nothing was done. "
+                                f"{name}({args_hint(skill.params or {})})")
         drafts = self.drafts
         if name in ("office.ppt_new", "office.ppt_update"):
             args = dict(args)
@@ -649,18 +908,18 @@ class SkillRunner:
                 titles = " ".join(str(s.get("title", "")) for s in args["slides"] if isinstance(s, dict))
                 if re.search(r"[\u0621-\u064a]", titles) and not re.search("[a-zA-Z]", titles):
                     args["rtl"] = True
-        tidy = getattr(skill, "normalize", None)  # optional: fix obvious near-misses before checking
-        if callable(tidy) and isinstance(args, dict):
-            try:
-                args = tidy(dict(args))
-            except Exception:
-                log.debug("normalize failed for %s", name, exc_info=True)
-        args, error = check_args(skill.params or {"type": "object"}, args)
+        settled = settle_args(skill, args, aliases=False)
+        info["fixes"] = info["fixes"] + settled.fixes
+        info["problems"].extend(settled.problems)
+        args, error = settled.args, settled.error
         if error:
             # The whole summary and every argument with its type: the catalogue may have shortened them.
             hint = args_hint(skill.params or {})
             about = " ".join(str(skill.summary or "").split())
-            return self._refuse(name, "-", INVALID, f"{error} Nothing was done. {name}({hint}): {about}")
+            return self._refuse(name, "-", INVALID, f"{error}{_field_help(skill, settled.problems)} Nothing was "
+                                f"done. {name}({hint}): {about}")
+        if info["fixes"]:
+            info["args"] = args
         ctx = SkillContext(settings=self.settings, secrets=self.secrets, mode=mode, events=self.events,
                            home=self.home)
 
@@ -1004,7 +1263,7 @@ def short_result(out: dict, limit: int | None = None) -> str:
     """
     if limit is None and out.get("skill") not in ("office.ppt_read", "office.word_read"):
         limit = 1500
-    keep = {k: v for k, v in out.items() if k in ("ok", "summary", "data", "error", "verified", "seen")}
+    keep = {k: v for k, v in out.items() if k in ("ok", "summary", "data", "error", "verified", "seen", "args_note")}
 
     def dump(d: dict) -> str:
         try:
