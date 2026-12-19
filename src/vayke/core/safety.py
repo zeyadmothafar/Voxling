@@ -736,6 +736,10 @@ class SafetyGate:
         if element is not None and pointer:
             if element.secure:
                 return _allow_all.CREDENTIALS
+            if element.role == "link" and element.value:
+                found = _allow_all.url_category(element.value)  # a browser's link: its address is its value
+                if found:
+                    return found
             folded = _fold(element.name or "")
             if element.role in _CONTROL_ROLES or element.role in _FIELD_ROLES or \
                     len(folded.split()) <= _SHORT_LABEL_WORDS:

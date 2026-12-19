@@ -425,3 +425,108 @@ def test_the_connections_page_shows_the_program_and_starts_it_only_on_yes(tmp_pa
         win.close()
         win.deleteLater()
         app.processEvents()
+
+
+# --------------------------------------------------------------------------- H2: money and password words
+
+MONEY_CAPTIONS = [
+    # English
+    "Checkout", "Proceed to checkout", "Buy now", "Place your order", "Billing address", "Name on card",
+    "Pay with PayPal", "Add payee", "Transfer funds", "Connect wallet", "Redeem gift card", "Gift card balance",
+    # Arabic: MSA, then Gulf, Egyptian and Levantine
+    "إتمام الشراء", "تأكيد الدفع", "طريقة الدفع", "إضافة مستفيد", "حوالة بنكية", "بطاقة هدية", "اتمام الطلب",
+    "ادفع الحين", "ادفع دلوقتي", "اشتري هلق", "فودافون كاش", "حول فلوس",
+    # Spanish
+    "Tramitar pedido", "Pagar ahora", "Método de pago", "Titular de la tarjeta", "Enviar dinero", "Bizum",
+    "Tarjeta regalo",
+    # French
+    "Valider ma commande", "Payer maintenant", "Moyen de paiement", "Faire un virement", "Ajouter un bénéficiaire",
+    "Carte cadeau",
+    # Dutch
+    "Afrekenen", "Nu betalen", "Betalen met iDEAL", "Geld overmaken", "Cadeaukaart", "Tikkie",
+]
+CREDENTIAL_CAPTIONS = [
+    "Forgot password?", "Reset your password", "Change password", "Use a passkey", "Send code", "Backup codes",
+    "Verify it's you", "Secret recovery phrase",
+    "نسيت كلمة المرور", "إعادة تعيين كلمة المرور", "رمز التفعيل", "كود التحقق", "تسجيل دخول", "الباسورد",
+    "التحقق بخطوتين",
+    "¿Olvidaste tu contraseña?", "Restablecer contraseña", "Verificación en dos pasos", "Clave de acceso",
+    "Mot de passe oublié ?", "Réinitialiser le mot de passe", "Double authentification", "Identifiez-vous",
+    "Wachtwoord vergeten?", "Tweestapsverificatie", "Inlogcode", "DigiD",
+]
+ORDINARY_CAPTIONS = [
+    "Pay attention", "Check out this video", "Transfer files", "Copy code", "Clear cache", "Cash register sound",
+    "Change wallpaper", "Display settings", "Commander", "Ideal for beginners", "Recovery options",
+    "نسخ الكود", "مسح الكاش", "تحويل الملف", "دفعة جديدة", "مدى الحياة",
+    "Transferencia de archivos", "Clave del éxito", "Commander le pack", "Kopie maken", "Bestand openen",
+    "Connexion Wi-Fi lente",
+]
+
+
+@pytest.mark.parametrize("caption", MONEY_CAPTIONS)
+def test_money_captions(caption):
+    assert allow_all.caption_category(caption) == allow_all.MONEY, caption
+
+
+@pytest.mark.parametrize("caption", CREDENTIAL_CAPTIONS)
+def test_password_and_code_captions(caption):
+    assert allow_all.caption_category(caption) == allow_all.CREDENTIALS, caption
+
+
+@pytest.mark.parametrize("caption", ORDINARY_CAPTIONS)
+def test_ordinary_captions_are_not_protected(caption):
+    assert allow_all.caption_category(caption) == "", caption
+
+
+MONEY_URLS = [
+    "https://shop.example.com/checkout", "https://shop.example.com/en/checkout/", "https://example.com/pay",
+    "https://example.com/account/billing", "https://example.com/wallet?tab=send", "www.example.nl/afrekenen",
+    "https://example.com/gift-cards/redeem", "https://pay.google.com/", "https://www.paypal.com/myaccount",
+    "https://checkout.stripe.com/c/pay/cs_test",
+]
+CREDENTIAL_URLS = [
+    "https://example.com/signin", "https://example.com/login.php", "https://example.com/users/password/new",
+    "https://example.com/account/2fa", "https://example.com/email/verify", "https://accounts.google.com/v3/",
+    "https://login.microsoftonline.com/common/oauth2", "https://example.com/forgot-password",
+]
+ORDINARY_URLS = [
+    "https://example.com/blog/how-to-pay-less-tax", "https://example.com/paypal-alternatives",
+    "https://docs.python.org/3/library/", "https://example.com/news/login-problems-explained-today",
+    "https://www.youtube.com/watch?v=checkout", "https://example.com/?next=/checkout",
+    "https://en.wikipedia.org/wiki/Wallet_(disambiguation)", "file:///C:/checkout/readme.txt",
+]
+
+
+@pytest.mark.parametrize("url", MONEY_URLS)
+def test_payment_addresses(url):
+    assert allow_all.url_category(url) == allow_all.MONEY, url
+
+
+@pytest.mark.parametrize("url", CREDENTIAL_URLS)
+def test_sign_in_addresses(url):
+    assert allow_all.url_category(url) == allow_all.CREDENTIALS, url
+
+
+@pytest.mark.parametrize("url", ORDINARY_URLS)
+def test_ordinary_addresses(url):
+    assert allow_all.url_category(url) == "", url
+
+
+def test_addresses_are_read_from_open_targets_links_and_browser_titles():
+    assert allow_all.open_category("https://shop.example.com/checkout") == allow_all.MONEY
+    assert allow_all.open_category("https://example.com/login") == allow_all.CREDENTIALS
+    assert allow_all.open_category("https://example.com/blog/") == ""
+    assert allow_all.window_category(win("chrome", "shop.example.com/checkout")) == allow_all.MONEY
+    assert allow_all.window_category(win("msedge", "Afrekenen - Bol")) == allow_all.MONEY
+    assert allow_all.window_category(win("firefox", "Wachtwoord vergeten - Mijn account")) == allow_all.CREDENTIALS
+    assert allow_all.window_category(win("chrome", "How to pay less tax - Blog")) == ""
+    # Allow everything asks before clicking a link to a checkout page, not before an ordinary link.
+    gate = SafetyGate(allow_all=True)
+    link = Element(n=1, role="link", name="Continue", value="https://shop.example.com/checkout",
+                   rect=(0, 0, 10, 10), screen_rect=(0, 0, 10, 10))
+    assert gate.check(parse_line("click #1"), mode="background", element=link,
+                      window=win("chrome", "Shop")).decision == "confirm"
+    plain = Element(n=1, role="link", name="Continue", value="https://shop.example.com/blog",
+                    rect=(0, 0, 10, 10), screen_rect=(0, 0, 10, 10))
+    assert gate.check(parse_line("click #1"), mode="background", element=plain,
+                      window=win("chrome", "Shop")).decision == "allow"
