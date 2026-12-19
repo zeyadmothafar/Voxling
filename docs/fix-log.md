@@ -13,6 +13,32 @@ updated.
 
 ---
 
+## 2026-12-19: The Voice page's speaking card, and connections that didn't work
+Status: Fixed and merged into main, not pushed yet.
+Seen: Settings > Voice showed "Speak with: Windows voices" to a Gemini user, with nothing saying what the card
+is for. On Connections, ChatGPT (Codex) ended with "exit code 1", Grok said "Not installed" although Grok
+Build is on the PC, the wording was too technical, and the online apps showed "needs an extra part of Vayke".
+- **Reading answers aloud** (session speaking-voice, `d1cc5da`). The card only reads answers for typed
+  requests and hold-to-talk; the conversation voice is on the Conversation page. It is now headed "Reading
+  answers aloud", says so, and links there. New default "Same voice as conversations": Gemini text-to-speech
+  (`gemini-3.8-flash-lite-tts`) with the conversation's voice, or OpenAI's for OpenAI users; a Windows voice
+  reads any part the cloud voice can't. Existing settings still on the untouched "windows" default move to it;
+  OpenAI, off, or a named Windows voice are kept. Live check with the user's key: English and Arabic worked.
+- **Connections** (session connections-simple, `c3d02db`).
+  - Codex: the user's own Codex config chose `gpt-6.2-sol`, which a ChatGPT sign-in may not use, and loaded
+    plugins (a Canva one failed sign-in). Vayke now runs Codex without the user's config, rules and plugins
+    (the sign-in still works) and retries once with an allowed model; the user's config is never edited.
+  - Grok and Cursor: on this PC "Grok Build" and "Cursor" both open `Cursor.exe`, a desktop app that can't
+    answer without its window. The card says Vayke needs its command-line tool and links to the official
+    install page. The Cursor entry is untested (no PC here has its command-line tool).
+  - New Claude entry (Claude Code, read-only tools); here its own sign-in has expired, so it says "Needs
+    sign-in". Antigravity works; "Set up" meant it was never approved, and an invalid `--mode` was dropped.
+  - The page: one card per app, one status line, one button (Get it, Turn on, Sign in, Try it); paths and
+    safe-mode wording under Details; errors in plain words.
+  - `mcp` is now a normal dependency; the old banner became plain words and an "Add connections" button. The
+    package was installed in this PC's `.venv` with the user's yes (mcp 2.4.0).
+  - Real checks: Codex and Antigravity answered through Vayke on this PC.
+
 ## 2026-12-19: Arabic replies to English, a 43-second silence, and a count stuck at 50
 Status: Pushed (`5edb1c6`).
 Seen (vayke.log 17:44-17:47): asked in English, Vayke answered the end of an Excel-to-Word job in Arabic.
