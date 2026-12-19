@@ -2138,7 +2138,21 @@ class LiveTools:
                 self._calendar = dict(out.get("data", {}))
         if not out.get("ok"):
             _kind(status or "failed")
+        data = out.get("data")
+        if status == "asking" and isinstance(data, dict) and data.get("question"):
+            self._show_question(data["question"])
         return out
+
+    def _show_question(self, question: str) -> None:
+        """"Where should I save it?" beside the orb while the model asks it aloud."""
+        try:
+            from ...ui.i18n import tr
+
+            say = getattr(self.executor.events, "say", None)
+            if callable(say):
+                say(tr(question))
+        except Exception:  # noqa: BLE001 - the spoken question still goes out
+            log.debug("showing the save question failed", exc_info=True)
 
     async def _resume_skill(self, pc: Pending) -> dict:
         """The user said yes to a parked skill call: let it run and wait for its result."""
@@ -2657,6 +2671,8 @@ class LiveTools:
         self._private_heard.append(self.last_user_line)
         pc = self.pending
         if pc is None or pc.decision.done():
+            if self.skills.drafts.save.hear(text):
+                return  # "on the desktop": the answer to "where should I save it?", the same request goes on
             self.skills.drafts = DraftTracker(text)
             if self._calendar and self.skills.drafts.calendar_edit:
                 # "Fix that time" can arrive as a new turn. Keep the goal

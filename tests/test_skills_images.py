@@ -47,7 +47,9 @@ def http(monkeypatch):
 def runner(home, *, provider="gemini:chat", openai=OPENAI_KEY, gemini=GEMINI_KEY, confirmations=True):
     for name in ("Desktop", "Documents", "Pictures"):
         (home / name).mkdir(exist_ok=True)
-    return SkillRunner(SimpleNamespace(provider=provider, confirmations=confirmations),
+    # A request's pictures go to the user's save folder (core.save_place), here the old Pictures\Vayke.
+    return SkillRunner(SimpleNamespace(provider=provider, confirmations=confirmations, save_ask=False,
+                                       save_folder=str(home / "Pictures" / "Vayke")),
                        secrets={"openai": openai, "gemini": gemini}, home=home, registry=REGISTRY)
 
 

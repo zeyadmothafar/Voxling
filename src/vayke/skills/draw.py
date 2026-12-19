@@ -2950,7 +2950,7 @@ _PARAMS: dict[str, Any] = {"type": "object", "properties": {
                                                        "draw inside the canvas as it is. Default: resize a "
                                                        "blank canvas, fit the drawing inside one with a picture."},
     "path": {"type": "string", "minLength": 1, "maxLength": 1024,
-             "description": "Existing folder or new .png path. Default: a new PNG in Pictures\\Vayke."},
+             "description": "Existing folder or new .png path, only where the user said. Default: the user's save folder."},
 }, "required": ["shapes"], "additionalProperties": False}
 
 _SKILL = FunctionSkill(

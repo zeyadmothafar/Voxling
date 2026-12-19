@@ -438,7 +438,7 @@ _SKILL = FunctionSkill(
         "provider": {"type": "string", "enum": list(_MODELS),
                      "description": "Use only when the user asks for a provider. Otherwise use an available saved key."},
         "path": {"type": "string", "minLength": 1, "maxLength": 1024,
-                 "description": "Existing folder or new .png path. Default: unique PNGs in Pictures\\Vayke."},
+                 "description": "Existing folder or new .png path, only where the user said. Default: the user's save folder."},
         "aspect_ratio": {"type": "string", "enum": list(_SIZES), "description": "Default: 1:1 (square). 16:9 suits slides."},
         "open_in": {"type": "string", "enum": ["none", "paint"],
                     "description": "paint: open the (first) picture in Paint, for 'draw it in Paint' requests."},

@@ -356,6 +356,8 @@ class Brain:
         self.skills.gate = self.d.gate  # the controller rebuilds the gate when settings change
         self.skills.settings = s
         self.skills.drafts = drafts or DraftTracker(request)
+        if lines is not None and drafts is None:
+            self.skills.drafts.save.literal = True  # typed-out steps (quick commands, undo): their paths as written
         self._ctx = ctx  # the latest run's (kept for callers that look at it)
 
         def publish(state: str = "running", summary: str = "") -> None:

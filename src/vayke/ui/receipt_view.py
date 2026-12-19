@@ -12,6 +12,7 @@ in the interface language where a catalogue entry exists (the skills' own senten
 """
 from __future__ import annotations
 
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from PySide6.QtCore import Qt, Signal
@@ -53,6 +54,17 @@ def _running_notes(item: dict[str, Any]) -> list[str]:
     return notes
 
 
+def _folder_of(where: str) -> Path | None:
+    """The folder to open for a receipt's "where" line: a file's folder, or the folder itself (only full paths)."""
+    try:
+        path = Path(where)
+        if not PureWindowsPath(where).is_absolute() or where.startswith("\\\\"):
+            return None
+        return path if path.is_dir() else path.parent if path.parent.is_dir() else None
+    except (OSError, ValueError):
+        return None
+
+
 class _Row(QWidget):
     def __init__(self, glyph: str, tone: str, text: str, note: str = "", note_tone: str = "muted",
                  selectable: bool = False, parent: QWidget | None = None):
@@ -85,6 +97,7 @@ class ReceiptView(QWidget):
         super().__init__(parent)
         self.receipt: dict[str, Any] = {}
         self._with_undo = undo
+        self.open_folder = W.open_folder  # tests replace this
         self._lay = QVBoxLayout(self)
         self._lay.setContentsMargins(0, 4, 0, 0)
         self._lay.setSpacing(6)
@@ -184,7 +197,14 @@ class ReceiptView(QWidget):
         if where:
             self._add(W.label(tr("Where to find it"), "caption", wrap=True))  # tr: in a receipt, above the file or app with the result
             for w in where:
-                self._add(_Row("arrow-right", "accent", w, selectable=True))
+                row = _Row("arrow-right", "accent", w, selectable=True)
+                folder = _folder_of(w)
+                if folder is not None:
+                    row.open_folder = W.button(tr("Open folder"), "ghost",  # tr: beside a file in a receipt: opens the folder it is in
+                                               tr("Show it in File Explorer"))  # tr: the Open folder button's tooltip
+                    row.open_folder.clicked.connect(lambda _c=False, f=folder: self.open_folder(f))
+                    row.layout().addWidget(row.open_folder, 0, Qt.AlignmentFlag.AlignTop)
+                self._add(row)
         can_undo = self._with_undo and r.get("undo") == "ready" and not r.get("practice")
         self._foot.setVisible(can_undo)
         self.undo.setEnabled(can_undo)
