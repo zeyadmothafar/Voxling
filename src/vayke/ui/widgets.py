@@ -134,6 +134,9 @@ def disclosure_points() -> list[str]:
 
 
 PROJECT_URL = "https://github.com/zeyadmothafar/Vayke"
+# Where history and memory are kept, as Windows names the folder (never the real path),
+# kept left to right inside a right-to-left sentence (Unicode isolate marks) and on one line (word joiners).
+DATA_FOLDER = "\u2066%LOCALAPPDATA%\u2060\\\u2060Vayke\u2069"
 FREEFALL_URL = "https://github.com/walidboulanouar/freefall"
 
 
