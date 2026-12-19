@@ -63,6 +63,15 @@ def pytest_collection_modifyitems(config, items):
 
 
 @pytest.fixture(autouse=True)
+def _never_the_users_own_vayke_folder(tmp_path_factory, monkeypatch):
+    """Settings, connections.json, history and memory live in a throwaway folder for every test, so no
+    test reads or writes the user's real %APPDATA%\\Vayke or %LOCALAPPDATA%\\Vayke. A test that needs a
+    folder of its own still sets VAYKE_HOME itself, on top of this one."""
+    monkeypatch.setenv("VAYKE_HOME", str(tmp_path_factory.mktemp("vayke-home")))
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _fresh_session_approvals():
     """A mouse approval "for the session" lives as long as the process; each test starts without one."""
     from vayke.brain.executor import forget_session_approvals
