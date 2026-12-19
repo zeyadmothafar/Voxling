@@ -123,7 +123,10 @@ class Settings:
     # Conversation models per engine besides Gemini (whose is live_model), e.g. {"openai": "gpt-realtime-2.1"}
     live_models: dict = field(default_factory=dict)
     tts_enabled: bool = True
-    tts: str = "windows"  # windows | openai:<voice> | off
+    # How typed and hold-to-talk answers are read aloud (vayke.voice.tts): "match" uses the conversation's
+    # provider and voice (Gemini or OpenAI; Windows when no conversation can start) | windows |
+    # openai:<voice> | gemini:<voice> | off
+    tts: str = "match"
     tts_voice: str = ""  # voice id ("" = system default)
     tts_rate: float = 1.0
 
@@ -196,7 +199,9 @@ def settings_path() -> Path:
     return config_dir() / "settings.json"
 
 
-SETTINGS_VERSION = 3  # 2: drive_fallback gained "session", the new default. 3: the camera is off by default
+# 2: drive_fallback gained "session", the new default. 3: the camera is off by default.
+# 4: spoken replies use the conversation's voice ("match") unless a Windows voice was chosen.
+SETTINGS_VERSION = 4
 COMMAND_POLICIES: tuple[str, ...] = ("ask", "quiet")
 APP_LEVELS: tuple[str, ...] = ("allow", "ask", "block", "hide")  # core.access.LEVELS
 LEGACY_APP_NAMES: tuple[str, ...] = ("Amrak",)  # what the app was called before
@@ -310,6 +315,11 @@ def load_settings(path: Path | None = None) -> Settings:
         s.drive_fallback = "session"  # "ask" was only the old default; asking once per session replaced it
     if s.settings_version < 3:
         s.camera_allowed = False  # saved as the old default (on), never chosen: the user turns it on themselves
+    if s.settings_version < 4 and s.tts == "windows" and not s.tts_voice:
+        # "windows" was the only default and the Settings page offered nothing better to a Gemini user, so a
+        # saved "windows" with the system voice was almost always left as it came. A Windows voice that was
+        # picked by name, OpenAI voices and "off" are choices and stay.
+        s.tts = "match"
     if s.allow_all == "session":
         s.allow_all = "off"  # "until Vayke closes" never outlives the run that chose it
     s.settings_version = SETTINGS_VERSION

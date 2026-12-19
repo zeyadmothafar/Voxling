@@ -34,6 +34,12 @@ the fixes under "Unreleased" are on `main` and will be in the next version.
   summary in a new Word document; an email draft with files attached.
 - **Request timings in the log** (times and counts only), and
   `scripts/request_times.py` to summarise them.
+- **Answers read aloud in your conversation voice.** Settings > Voice >
+  "Reading answers aloud" says it is for typed requests and hold-to-talk, links
+  to the conversation voice, and offers "Same voice as conversations" (Gemini
+  or OpenAI, the new default), Windows voices or OpenAI voices. A cloud voice
+  that fails hands that reply to a Windows voice. Settings left at the old
+  default move to the new one; a Windows voice picked by name stays.
 
 ### Fixed
 
