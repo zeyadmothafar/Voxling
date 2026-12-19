@@ -449,6 +449,11 @@ class SettingsWindow(W.Window):
         self.spending.shown(PAGES[row][0] == "spending")
         if PAGES[row][0] == "voice":
             self._refresh_voice_status()
+            self._loading = True
+            try:  # the conversation voice may have changed on the Conversation page
+                self._fill_voices(self._tts_engine_value())
+            finally:
+                self._loading = False
         elif PAGES[row][0] == "privacy":
             self._load_preference_notes()
         elif PAGES[row][0] == "connections":
@@ -872,12 +877,12 @@ class SettingsWindow(W.Window):
                           self.language),
         )
 
-        speak = self._card(page, tr("Speaking@@heading of the Voice page group about spoken replies"))
+        speak = self._card(page, tr("Reading answers aloud@@heading of the Voice page group about spoken replies"))
         self.tts_enabled = W.Toggle(name=tr("Spoken replies"))
         self.tts_engine = W.Combo()
         self.tts_engine.setMinimumWidth(300)
-        self.tts_engine.set_items((("windows", tr("Windows voices (stay on this PC)")),
-                                   ("openai", tr("OpenAI voices (need an OpenAI key)"))))
+        self.tts_engine.set_items((("match", tr("Same voice as conversations")),
+                                   ("windows", tr("Windows voices (free, stay on this PC)"))))
         self.tts_voice = W.Combo()
         self.tts_voice.setMinimumWidth(300)
         rate = QWidget()
@@ -894,16 +899,24 @@ class SettingsWindow(W.Window):
         rl.addWidget(self.tts_rate)
         rl.addWidget(self.tts_rate_label)
         self.test_voice = W.button(tr("Test voice"))
+        self.tts_engine_row = W.setting_row(tr("Speak with"), "", self.tts_engine)
+        self.tts_voice_row = W.setting_row(tr("Voice"), "", self.tts_voice)
+        self.tts_rate_row = W.setting_row(tr("Speed"), "", rate)  # tr: how fast the voice speaks
         self.voice_rows = [
-            W.setting_row(tr("Speak with"), "", self.tts_engine),
-            W.setting_row(tr("Voice"), "", self.tts_voice),
-            W.setting_row(tr("Speed"), "", rate),  # tr: how fast the voice speaks
+            self.tts_engine_row,
+            self.tts_voice_row,
+            self.tts_rate_row,
             W.setting_row(tr("Hear it"), tr("Says one short sentence."), self.test_voice),
         ]
         self.tts_rate.setAccessibleName(tr("Speed"))
-        self._rows(speak, W.setting_row(tr("Spoken replies"), tr("Vayke says short answers out loud."),
-                                        self.tts_enabled),
-                   *self.voice_rows)
+        self.tts_enabled_row = W.setting_row(tr("Spoken replies"), tr("For typed requests and hold-to-talk."),
+                                             self.tts_enabled)
+        # Under the words of the first row: where the voice of a conversation is chosen instead.
+        self.open_conversation_voice = W.LinkButton(tr("Choose the conversation voice"))  # tr: opens the Conversation page of Settings
+        self.open_conversation_voice.clicked.connect(lambda: self.open_page("conversation"))
+        self.tts_enabled_row.layout().itemAt(0).layout().addWidget(self.open_conversation_voice, 0,
+                                                                   Qt.AlignmentFlag.AlignLeft)
+        self._rows(speak, self.tts_enabled_row, *self.voice_rows)
         page.addStretch(1)
 
         self.stt.currentIndexChanged.connect(lambda _i: self._on_stt())
@@ -949,7 +962,18 @@ class SettingsWindow(W.Window):
         return rows
 
     def _tts_engine_value(self) -> str:
-        return "openai" if self.ctx.settings.tts.startswith("openai") else "windows"
+        """The "Speak with" choice the ``tts`` setting is: match, windows or openai."""
+        tts = (self.ctx.settings.tts or "match").strip().lower()
+        if tts.startswith("openai"):
+            return "openai"
+        return "match" if tts.startswith(("match", "gemini")) else "windows"
+
+    def _speech_now(self) -> str:
+        """Who reads answers aloud with these settings: gemini, openai or windows."""
+        from ..voice.tts import speech_engine
+
+        engine, _arg = speech_engine(self.ctx.settings, self.ctx.secrets)
+        return engine if engine in ("gemini", "openai") else "windows"
 
     def _load_voice(self) -> None:
         from ..brain.live.engines import LABELS as LIVE_LABELS, conversation_vendor
@@ -958,14 +982,22 @@ class SettingsWindow(W.Window):
         s = self.ctx.settings
         engine = conversation_vendor(s, self.ctx.secrets)
         self.voice_lead.setText(
-            tr("Only for holding to talk and for typed requests. In a conversation, {service} hears you and Vayke "
-               "talks with the voice chosen on the Conversation page.", service=LIVE_LABELS[engine]) if engine
+            tr("Only for holding to talk and for typed requests. In a conversation, {service} hears you.",
+               service=LIVE_LABELS[engine]) if engine
             else tr("How Vayke hears you when you hold the shortcut to talk, and how it reads its answers aloud."))
+        self.tts_enabled_row.description_label.setText(
+            tr("For typed requests and hold-to-talk. In a conversation, Vayke uses the {service} voice from the "
+               "Conversation page.", service=LIVE_LABELS[engine]) if engine
+            else tr("For typed requests and hold-to-talk."))
+        self.open_conversation_voice.setVisible(bool(engine))
         openai_key = bool(read_key(self.ctx.secrets, "openai"))
-        engines = [("windows", tr("Windows voices (stay on this PC)"))]
+        choice = self._tts_engine_value()
+        # The service is named in the lines above and below: a longer label is cut short in some languages.
+        engines = [("match", tr("Same voice as conversations")),
+                   ("windows", tr("Windows voices (free, stay on this PC)"))]
         if openai_key:
             engines.append(("openai", tr("OpenAI voices (use your OpenAI key)")))
-        elif self._tts_engine_value() == "openai":
+        elif choice == "openai":
             engines.append(("openai", tr("OpenAI voices (need an OpenAI key)")))
         self.tts_engine.blockSignals(True)
         self.tts_engine.set_items(engines)
@@ -977,11 +1009,10 @@ class SettingsWindow(W.Window):
         self.language.set_items(langs, s.language)
         speaking = s.tts_enabled and s.tts != "off"
         self.tts_enabled.set_checked(speaking)
-        engine = self._tts_engine_value()
         self.tts_engine.blockSignals(True)
-        self.tts_engine.setCurrentIndex(max(0, self.tts_engine.findData(engine)))
+        self.tts_engine.setCurrentIndex(max(0, self.tts_engine.findData(choice)))
         self.tts_engine.blockSignals(False)
-        self._fill_voices(engine)
+        self._fill_voices(choice)
         self.tts_rate.blockSignals(True)
         self.tts_rate.setValue(int(round(max(0.5, min(2.0, s.tts_rate)) * 100)))
         self.tts_rate.blockSignals(False)
@@ -989,9 +1020,42 @@ class SettingsWindow(W.Window):
         for row in self.voice_rows:
             row.setEnabled(speaking)
 
-    def _fill_voices(self, engine: str) -> None:
+    def _engine_note(self, choice: str, now: str) -> str:
+        """The short line under "Speak with": where the words go and what it costs."""
+        from ..brain.providers.base import read_key
+
+        if now == "gemini":
+            if not read_key(self.ctx.secrets, "gemini"):
+                return tr("No Gemini key is saved, so Windows voices read the answers.")
+            return tr("Sends the answer's text to Google. Costs a little.")  # tr: under the choice of voice
+        if now == "openai":
+            if not read_key(self.ctx.secrets, "openai"):
+                return tr("No OpenAI key is saved, so Windows voices read the answers.")
+            return tr("Sends the answer's text to OpenAI. Costs a little.")  # tr: under the choice of voice
+        if choice == "match":
+            return tr("Conversations are off with this AI, so Windows voices read the answers.")
+        return ""
+
+    def _fill_voices(self, choice: str) -> None:
         s = self.ctx.settings
-        if engine == "openai":
+        now = self._speech_now()
+        note = self._engine_note(choice, now)
+        self.tts_engine_row.description_label.setText(note)
+        self.tts_engine_row.description_label.setVisible(bool(note))
+        voice_note = ""
+        if choice == "match" and now == "openai":
+            rows = openai_voice_choices()
+            if s.live_voice and s.live_voice not in dict(rows):
+                rows.append((s.live_voice, s.live_voice))
+            self.tts_voice.set_items(rows, s.live_voice)
+            voice_note = tr("Also the voice in conversations.")
+        elif choice == "match" and now == "gemini":
+            rows = live_voice_choices()
+            if s.live_voice and s.live_voice not in dict(rows):
+                rows.append((s.live_voice, s.live_voice))
+            self.tts_voice.set_items(rows, s.live_voice)
+            voice_note = tr("Also the voice in conversations.")
+        elif choice == "openai":
             current = s.tts.split(":", 1)[1] if ":" in s.tts else OPENAI_VOICES[0]
             rows = [(v, v.capitalize()) for v in OPENAI_VOICES]
             if current not in OPENAI_VOICES:
@@ -1002,6 +1066,11 @@ class SettingsWindow(W.Window):
             if s.tts_voice and s.tts_voice not in [r[0] for r in rows]:
                 rows.append((s.tts_voice, s.tts_voice))
             self.tts_voice.set_items(rows, s.tts_voice)
+        self.tts_voice_row.description_label.setText(voice_note)
+        self.tts_voice_row.description_label.setVisible(bool(voice_note))
+        pace = tr("Google's voices follow this roughly.") if now == "gemini" else ""  # tr: under the speed slider
+        self.tts_rate_row.description_label.setText(pace)
+        self.tts_rate_row.description_label.setVisible(bool(pace))
 
     def _refresh_voice_status(self) -> None:
         ok, message = W.mic_status_safe()
@@ -1026,7 +1095,7 @@ class SettingsWindow(W.Window):
         s = self.ctx.settings
         s.tts_enabled = bool(on)
         if on and s.tts == "off":
-            s.tts = "windows"
+            s.tts = "match"
         for row in self.voice_rows:
             row.setEnabled(bool(on))
         self.bridge.settingsSaved.emit()
@@ -1035,7 +1104,7 @@ class SettingsWindow(W.Window):
         if self._loading:
             return
         engine = self.tts_engine.data()
-        self.ctx.settings.tts = f"openai:{OPENAI_VOICES[0]}" if engine == "openai" else "windows"
+        self.ctx.settings.tts = {"openai": f"openai:{OPENAI_VOICES[0]}", "match": "match"}.get(engine, "windows")
         self._loading = True
         self._fill_voices(engine)
         self._loading = False
@@ -1044,8 +1113,16 @@ class SettingsWindow(W.Window):
     def _on_tts_voice(self) -> None:
         if self._loading:
             return
-        if self._tts_engine_value() == "openai":
+        choice = self._tts_engine_value()
+        if choice == "openai":
             self._set("tts", f"openai:{self.tts_voice.data() or OPENAI_VOICES[0]}")
+        elif choice == "match" and self._speech_now() != "windows":
+            # One voice for both: the Conversation page shows the same choice.
+            voice = self.tts_voice.data() or ""
+            self.live_voice.blockSignals(True)
+            self.live_voice.setCurrentIndex(max(0, self.live_voice.findData(voice)))
+            self.live_voice.blockSignals(False)
+            self._set("live_voice", voice)
         else:
             self._set("tts_voice", self.tts_voice.data())
 
@@ -1081,9 +1158,26 @@ class SettingsWindow(W.Window):
             self._tts.speak(tr("Hello. This is how Vayke sounds."))  # tr: spoken aloud by the chosen voice to test it
             note.setText(tr("Says one short sentence."))
             W.set_tone(note, "muted")
+            self._watch_test_voice(self._tts, 0)
         except Exception as exc:
             log.info("test voice unavailable (%s)", type(exc).__name__)
             note.setText(tr("Vayke could not play the voice. Check that a voice is installed and the speakers are on."))
+            W.set_tone(note, "warn")
+
+    def _watch_test_voice(self, tts, waited_ms: int) -> None:
+        """Once the test sentence is spoken: say so when the cloud voice failed and Windows spoke instead."""
+        if tts is not getattr(self, "_tts", None) or not shiboken6.isValid(self):
+            return
+        if getattr(tts, "speaking", False) and waited_ms < 30000:
+            QTimer.singleShot(250, lambda: self._watch_test_voice(tts, waited_ms + 250))
+            return
+        name = getattr(tts, "name", "windows")
+        if name in ("gemini", "openai") and getattr(tts, "last_error", ""):
+            from ..voice.tts import CLOUD_LABELS
+
+            note = self.voice_rows[-1].description_label
+            note.setText(tr("{service} did not answer, so a Windows voice spoke instead.",
+                            service=CLOUD_LABELS[name]))
             W.set_tone(note, "warn")
 
     # ------------------------------------------------------------------ Shortcuts

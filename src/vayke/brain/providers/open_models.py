@@ -317,7 +317,10 @@ def in_use(p: Pick, settings: Any) -> bool:
         return (getattr(settings, "stt", "") or "").strip() == p.spec
     if p.task == "tts":
         tts = (getattr(settings, "tts", "") or "").strip()
-        return bool(getattr(settings, "tts_enabled", True)) and tts == "windows"
+        # "match" speaks with the conversation's voice, and a model on this PC holds no conversation:
+        # the Windows voice speaks there too.
+        local = provider.partition(":")[0] in ("ollama", "lmstudio")
+        return bool(getattr(settings, "tts_enabled", True)) and (tts == "windows" or (tts == "match" and local))
     return False
 
 
