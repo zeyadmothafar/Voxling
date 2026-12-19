@@ -37,6 +37,10 @@ the fixes under "Unreleased" are on `main` and will be in the next version.
 - YouTube: "go to minute 10" and summaries stay in the tab already playing.
 - Sorting a table keeps the header on top and the totals underneath.
 - A summary of a file goes into a new Word document on the first try.
+- Files Vayke has just made now attach to email drafts. A Word, Excel or PowerPoint file that
+  was never saved is saved first, and that file is attached. Outlook on this PC is used first
+  when it's set up. In the browser, Vayke waits for the page to finish loading before pressing
+  the paperclip, then retries, and asks once before using the real mouse as a last try.
 - Gmail and Outlook on the web attachments are really attached and checked; a
   file path can never be typed into To, Cc, Bcc or Subject.
 - Vayke sees windows that are slow to read, like VS Code, again.
