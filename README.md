@@ -345,11 +345,9 @@ To connect, open **Settings > Connections** and press **Connect** next to the
 app. If the app later refuses the sign-in, the button shows **Sign in again**
 or **Replace key**.
 
-The download includes connections. From source, install them once:
-
-```powershell
-.venv\Scripts\python -m pip install -e ".[connections]"
-```
+The download includes connections, and so does a source install (`pip install -e .`).
+A source install made before they were included shows **Add connections** on that page,
+which installs the missing part with one click.
 
 Actions that only read run without asking. Anything that sends, deletes,
 pays or changes your account asks first. Practice mode never calls an app.

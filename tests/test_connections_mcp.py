@@ -1,6 +1,6 @@
 """Connections against a real local MCP server built with the official SDK (stdio and streamable HTTP).
 
-Skipped when the ``mcp`` SDK is not installed (it is the optional ``vayke[connections]`` extra).
+Skipped when the ``mcp`` SDK is not installed (a dependency of Vayke, missing only in an older source install).
 No real accounts: ``mcp_standin_server.py`` is a stand-in notes app on this PC."""
 from __future__ import annotations
 

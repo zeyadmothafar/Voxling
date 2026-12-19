@@ -175,6 +175,14 @@ class CliPreset:
     timeout_s: float = 180.0
     examples: tuple[str, ...] = ()  # N_: what the user can say
     mode: str = ""  # N_: the safe mode it runs in, in plain words
+    login_args: tuple[str, ...] = ()  # its own sign-in command ("codex login"), run in a window the user sees
+    status_args: tuple[str, ...] = ()  # a quick check run hidden: exit 0 (and no "not signed in") = signed in
+    fallback_args: tuple[str, ...] = ()  # for an older version that does not know an option of ``args``
+    model_flag: str = ""  # the option that picks a model ("-m"), for one retry when the account can't use one
+    models_files: tuple[str, ...] = ()  # where the app keeps the list of models the account may use
+    desktop_name: str = ""  # its desktop app, which cannot answer Vayke on its own (shown by name)
+    desktop_paths: tuple[str, ...] = ()  # where that desktop app is installed
+    desktop_shortcuts: tuple[str, ...] = ()  # or its Start menu shortcut, under Programs
 
     def spec(self, overrides: dict | None = None) -> ServerSpec:
         """This app as a connection, with the user's changes (program, arguments, folder, time limit)."""
@@ -198,34 +206,23 @@ def _seconds(value: Any, default: float) -> float:
     return v if 1 <= v <= 600 else default
 
 
+# Where the Grok Build / Cursor desktop app installs (on PCs checked 2026-12-19 the Start menu's "Grok Build"
+# and "Cursor" both open this one program). It cannot answer Vayke: only its command-line tool can.
+_CURSOR_DESKTOP = (r"%LOCALAPPDATA%\Programs\cursor\Cursor.exe", r"%ProgramFiles%\Cursor\Cursor.exe")
+
 CLI_PRESETS: tuple[CliPreset, ...] = (
-    CliPreset(
-        "grok", "Grok",
-        N_("Ask Grok, xAI's assistant, through its Grok Build app on this PC."),  # tr: what the Grok connection does
-        "grok",
-        # docs.grok.com/build/cli/headless-scripting and reference; the answer is .text of the JSON
-        ("--no-auto-update", "-p", QUESTION, "--output-format", "json", "--permission-mode", "dontAsk",
-         "--tools", "read_file,grep,list_dir"),
-        install_url="https://docs.grok.com/build/overview",
-        sign_in_hint=N_("Open PowerShell and run: grok login"),  # tr: how to sign in to Grok's command-line app; keep "grok login" as is
-        known_paths=(r"%USERPROFILE%\.grok\bin\grok.exe", r"%LOCALAPPDATA%\Programs\grok\grok.exe",
-                     r"%USERPROFILE%\.local\bin\grok.exe", r"%APPDATA%\npm\grok.cmd"),
-        sign_in_files=(r"%GROK_HOME%\auth.json", r"%USERPROFILE%\.grok\auth.json"),
-        sign_in_env=("XAI_API_KEY",),
-        output="json", json_field="text",
-        examples=(N_("Ask Grok what's new in AI this week"),  # tr: an example of what the user can say
-                  N_("Ask Grok to explain this error in simple words")),  # tr: an example of what the user can say
-        mode=N_("It can only read files, and only in its own folder."),  # tr: the safe mode a command-line app runs in
-    ),
     CliPreset(
         "codex", N_("ChatGPT (Codex)"),  # tr: name of the connection to OpenAI's Codex command-line app; keep "ChatGPT" and "Codex"
         N_("Ask ChatGPT through OpenAI's Codex app on this PC."),  # tr: what the ChatGPT (Codex) connection does
         "codex",
-        # codex exec --help and learn.chatgpt.com/docs/non-interactive-mode: the final answer alone on stdout
-        ("exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "--color", "never", "--",
-         QUESTION),
+        # codex exec --help (0.160): the final answer alone on stdout. --ignore-user-config leaves out the
+        # user's own config.toml (its model, which a ChatGPT sign-in may not allow, and its MCP servers);
+        # the sign-in still comes from CODEX_HOME. The --disable flags keep plugins, apps and hooks out.
+        ("exec", "--ignore-user-config", "--ignore-rules", "--disable", "plugins", "--disable", "remote_plugin",
+         "--disable", "apps", "--disable", "hooks", "--sandbox", "read-only", "--skip-git-repo-check",
+         "--ephemeral", "--color", "never", "--", QUESTION),
         install_url="https://github.com/openai/codex",
-        sign_in_hint=N_("Open PowerShell and run: codex login"),  # tr: how to sign in to the Codex command-line app; keep "codex login" as is
+        sign_in_hint=N_("Press Sign in: a window opens where Codex signs you in with your ChatGPT account."),  # tr: how to sign in to the Codex command-line app; "Sign in" is a button
         known_paths=(r"%APPDATA%\npm\codex.cmd", r"%LOCALAPPDATA%\pnpm\codex.cmd", r"%USERPROFILE%\.bun\bin\codex.exe",
                      r"%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe", r"%USERPROFILE%\.codex\bin\codex.exe"),
         sign_in_files=(r"%CODEX_HOME%\auth.json", r"%USERPROFILE%\.codex\auth.json"),
@@ -233,21 +230,86 @@ CLI_PRESETS: tuple[CliPreset, ...] = (
         examples=(N_("Ask ChatGPT for three names for my bakery"),  # tr: an example of what the user can say
                   N_("Ask ChatGPT to check this sentence for mistakes")),  # tr: an example of what the user can say
         mode=N_("Read-only: it cannot change your files."),  # tr: the safe mode a command-line app runs in
+        login_args=("login",), status_args=("login", "status"),
+        fallback_args=("exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "--color", "never",
+                       "--", QUESTION),
+        model_flag="-m", models_files=(r"%CODEX_HOME%\models_cache.json", r"%USERPROFILE%\.codex\models_cache.json"),
+    ),
+    CliPreset(
+        "claude", "Claude",
+        N_("Ask Claude through Anthropic's Claude Code app on this PC."),  # tr: what the Claude connection does; keep "Claude Code"
+        "claude",
+        # claude --help (2.1): print mode, one JSON result whose .result is the answer. --safe-mode leaves out
+        # the user's CLAUDE.md, plugins, hooks and MCP servers; only the reading tools, and "dontAsk" says no
+        # to anything else.
+        ("-p", "--output-format", "json", "--safe-mode", "--tools=Read,Grep,Glob", "--permission-mode", "dontAsk",
+         "--no-session-persistence", "--strict-mcp-config", "--", QUESTION),
+        install_url="https://docs.claude.com/en/docs/claude-code/setup",
+        sign_in_hint=N_("Press Sign in: a window opens where Claude Code signs you in with your Claude account."),  # tr: how to sign in to Claude's command-line app; "Sign in" is a button
+        known_paths=(r"%APPDATA%\npm\claude.cmd", r"%USERPROFILE%\.local\bin\claude.exe",
+                     r"%USERPROFILE%\.claude\local\claude.cmd"),
+        output="json", json_field="result",
+        examples=(N_("Ask Claude to explain this letter in simple words"),),  # tr: an example of what the user can say
+        mode=N_("It can only read files, and only in its own folder."),  # tr: the safe mode a command-line app runs in
+        login_args=("auth", "login"), status_args=("auth", "status"),
+        fallback_args=("-p", "--output-format", "json", "--permission-mode", "plan", "--", QUESTION),
     ),
     CliPreset(
         "antigravity", "Antigravity",
         N_("Have Google Antigravity's agent answer a question or plan a task, from its app on this PC."),  # tr: what the Antigravity connection does
         "agy",
-        # agy --help and antigravity.google/docs/cli/headless: a run with no one to ask says no to every
-        # edit or command in mode "default"; the answer is .response of the JSON
-        ("-p", QUESTION, "--mode", "default", "--sandbox", "--disable-slash-commands", "--output-format", "json"),
+        # agy --help (1.6.1): print mode; with no one to approve, edits and commands are refused. Slash commands
+        # stay off (a question starting with "/" would run one). The answer is .response of the JSON.
+        ("-p", QUESTION, "--sandbox", "--disable-slash-commands", "--output-format", "json"),
         install_url="https://antigravity.google/docs/getting-started?tab=cli",
-        sign_in_hint=N_("Open PowerShell and run: agy login"),  # tr: how to sign in to Antigravity's command-line app; keep "agy login" as is
+        sign_in_hint=N_("Press Sign in: a window opens where Antigravity signs you in with your Google account."),  # tr: how to sign in to Antigravity's command-line app; "Sign in" is a button
         known_paths=(r"%LOCALAPPDATA%\agy\bin\agy.exe",),
         output="json", json_field="response",
         examples=(N_("Have Antigravity plan a website for my shop"),  # tr: an example of what the user can say
                   N_("Ask Antigravity how to speed up my laptop")),  # tr: an example of what the user can say
         mode=N_("It asks before any change, and with no one to answer, it changes nothing."),  # tr: the safe mode a command-line app runs in
+        login_args=("login",), status_args=("login", "--status"),
+    ),
+    CliPreset(
+        "grok", "Grok",
+        N_("Ask Grok, xAI's assistant, through Grok Build's command-line tool on this PC."),  # tr: what the Grok connection does
+        "grok",
+        # docs.grok.com/build/cli/headless-scripting and reference; the answer is .text of the JSON
+        ("--no-auto-update", "-p", QUESTION, "--output-format", "json", "--permission-mode", "dontAsk",
+         "--tools", "read_file,grep,list_dir"),
+        install_url="https://docs.grok.com/build/overview#install",
+        sign_in_hint=N_("Press Sign in: a window opens where Grok signs you in with your xAI account."),  # tr: how to sign in to Grok's command-line app; "Sign in" is a button
+        # The installer (x.ai/cli/unified/install.ps1) puts it in %GROK_HOME%\bin, else %USERPROFILE%\.grok\bin
+        known_paths=(r"%GROK_HOME%\bin\grok.exe", r"%USERPROFILE%\.grok\bin\grok.exe",
+                     r"%LOCALAPPDATA%\Programs\grok\grok.exe", r"%USERPROFILE%\.local\bin\grok.exe",
+                     r"%APPDATA%\npm\grok.cmd"),
+        sign_in_files=(r"%GROK_HOME%\auth.json", r"%USERPROFILE%\.grok\auth.json"),
+        sign_in_env=("XAI_API_KEY",),
+        output="json", json_field="text",
+        examples=(N_("Ask Grok what's new in AI this week"),  # tr: an example of what the user can say
+                  N_("Ask Grok to explain this error in simple words")),  # tr: an example of what the user can say
+        mode=N_("It can only read files, and only in its own folder."),  # tr: the safe mode a command-line app runs in
+        login_args=("login",),
+        desktop_name="Grok Build", desktop_paths=_CURSOR_DESKTOP,
+        desktop_shortcuts=(r"Grok Build\Grok Build.lnk", "Grok Build.lnk"),
+    ),
+    CliPreset(
+        "cursor", "Cursor",
+        N_("Ask Cursor's agent a question, through its command-line tool on this PC."),  # tr: what the Cursor connection does
+        "cursor-agent",
+        # Cursor's headless CLI: print mode with one JSON result whose .result is the answer; "ask" mode only
+        # reads, and without --force it changes no file. --trust: its own empty folder, no trust question.
+        ("-p", "--output-format", "json", "--mode", "ask", "--trust", QUESTION),
+        install_url="https://cursor.com/docs/cli/installation",
+        sign_in_hint=N_("Press Sign in: a window opens where Cursor signs you in with your Cursor account."),  # tr: how to sign in to Cursor's command-line app; "Sign in" is a button
+        known_paths=(r"%LOCALAPPDATA%\cursor-agent\cursor-agent.cmd", r"%LOCALAPPDATA%\cursor-agent\agent.cmd",
+                     r"%USERPROFILE%\.local\bin\cursor-agent.exe"),
+        output="json", json_field="result",
+        examples=(N_("Ask Cursor how this website's code is organised"),),  # tr: an example of what the user can say
+        mode=N_("Ask mode: it reads and answers, and changes nothing."),  # tr: the safe mode a command-line app runs in
+        login_args=("login",), status_args=("status",),
+        fallback_args=("-p", "--output-format", "json", QUESTION),
+        desktop_name="Cursor", desktop_paths=_CURSOR_DESKTOP, desktop_shortcuts=("Cursor.lnk", r"Cursor\Cursor.lnk"),
     ),
 )
 

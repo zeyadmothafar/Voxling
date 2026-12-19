@@ -37,14 +37,16 @@ dependencies = [
   "winrt-Windows.Media.Ocr>=3.0",
   "winrt-Windows.Graphics.Imaging>=3.0",
   "winrt-Windows.Globalization>=3.0",
+  # Connections: apps' own MCP servers (Settings > Connections). The official SDK; 2.x speaks both the
+  # 2026-07-28 protocol and the older handshake. On Windows it brings pywin32.
+  "mcp>=2.3,<3",
 ]
 
 [project.optional-dependencies]
 # Speech-to-text on your own machine (no key, nothing leaves the PC).
 local-voice = ["faster-whisper>=1.0"]
-# Connections: apps' own MCP servers (Settings > Connections). The official SDK; 2.x speaks both the
-# 2026-07-28 protocol and the older handshake. On Windows it brings pywin32.
-connections = ["mcp>=2.3,<3"]
+# Kept so "vayke[connections]" still installs: the MCP SDK is now one of the dependencies above.
+connections = []
 dev = ["pytest>=8.0"]
 
 [project.urls]
