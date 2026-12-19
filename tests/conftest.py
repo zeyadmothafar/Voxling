@@ -16,8 +16,8 @@ def _no_desktop() -> str | None:
     """Why real windows, screen capture and UI Automation cannot work here; None when they can."""
     if sys.platform != "win32":
         return "needs a Windows desktop"
-    if os.environ.get("VAYKE_TESTS_NO_DESKTOP"):
-        return "VAYKE_TESTS_NO_DESKTOP is set: no tests of real windows, the screen or UI Automation"
+    if os.environ.get("VOXLING_TESTS_NO_DESKTOP"):
+        return "VOXLING_TESTS_NO_DESKTOP is set: no tests of real windows, the screen or UI Automation"
     import ctypes
     from ctypes import wintypes
 
@@ -63,18 +63,19 @@ def pytest_collection_modifyitems(config, items):
 
 
 @pytest.fixture(autouse=True)
-def _never_the_users_own_vayke_folder(tmp_path_factory, monkeypatch):
+def _never_the_users_own_voxling_folder(tmp_path_factory, monkeypatch):
     """Settings, connections.json, history and memory live in a throwaway folder for every test, so no
-    test reads or writes the user's real %APPDATA%\\Vayke or %LOCALAPPDATA%\\Vayke. A test that needs a
-    folder of its own still sets VAYKE_HOME itself, on top of this one."""
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path_factory.mktemp("vayke-home")))
+    test reads or writes the user's real %APPDATA%\\Voxling or %LOCALAPPDATA%\\Voxling. A test that needs a
+    folder of its own still sets VOXLING_HOME itself, on top of this one."""
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path_factory.mktemp("voxling-home")))
+    monkeypatch.delenv("VAYKE_HOME", raising=False)  # the old name, still read: never one from the shell
     yield
 
 
 @pytest.fixture(autouse=True)
 def _fresh_session_approvals():
     """A mouse approval "for the session" lives as long as the process; each test starts without one."""
-    from vayke.brain.executor import forget_session_approvals
+    from voxling.brain.executor import forget_session_approvals
 
     forget_session_approvals()
     yield
@@ -84,7 +85,7 @@ def _fresh_session_approvals():
 @pytest.fixture(autouse=True)
 def _private_mode_off():
     """Private mode is one switch for the whole process (core.private): each test starts with it off."""
-    from vayke.core import private
+    from voxling.core import private
 
     private.reset_for_tests()
     yield
@@ -95,7 +96,7 @@ def _private_mode_off():
 def _never_drive_the_real_paint(monkeypatch):
     """draw.picture draws live in a Paint window that is open: no test may drive the user's real Paint.
     Tests of the live route set their own fake on top of this one."""
-    from vayke.skills import draw
+    from voxling.skills import draw
 
     def no_live_paint(args, picture, stop):
         raise RuntimeError("tests never draw in a real Paint")
@@ -108,7 +109,7 @@ def _never_drive_the_real_paint(monkeypatch):
 @pytest.fixture(autouse=True)
 def _private_spending_ledger(tmp_path_factory):
     """Paid calls made in tests are booked in a throwaway ledger, never in the user's data folder."""
-    from vayke.core import spending
+    from voxling.core import spending
 
     old = spending.use_ledger(spending.Ledger(tmp_path_factory.mktemp("spending")))
     yield
@@ -117,10 +118,10 @@ def _private_spending_ledger(tmp_path_factory):
 
 @pytest.fixture(autouse=True)
 def _never_the_real_undo(monkeypatch, tmp_path):
-    """Undo (vayke.skills.undo) never reaches the real Recycle Bin or desktop, Office snapshots go to the
+    """Undo (voxling.skills.undo) never reaches the real Recycle Bin or desktop, Office snapshots go to the
     test's own folder, and each test starts with no job to undo."""
-    from vayke.brain.undo import JOURNAL
-    from vayke.skills import undo
+    from voxling.brain.undo import JOURNAL
+    from voxling.skills import undo
 
     def no_real_bin(paths, since, until=None):
         raise RuntimeError("tests never restore from the real Recycle Bin")
@@ -146,7 +147,7 @@ def _never_the_real_undo(monkeypatch, tmp_path):
 def _never_touch_the_real_browsers(monkeypatch):
     """No test reads the real browser list, starts a browser, saves the real settings file, reads the real
     YouTube tabs or moves real media. Tests of browser choice and web mail set their own stand-ins on top."""
-    from vayke.skills import browsers, video, webmail
+    from voxling.skills import browsers, video, webmail
 
     monkeypatch.setattr(browsers, "INSTALLED", lambda: [])
     monkeypatch.setattr(browsers, "DEFAULT", lambda: "")
@@ -167,9 +168,9 @@ def _never_touch_the_real_browsers(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _never_the_users_open_office_documents(monkeypatch):
-    """Before attaching, Vayke looks for the file among the documents open in Office (``office.ready_to_attach``).
+    """Before attaching, Voxling looks for the file among the documents open in Office (``office.ready_to_attach``).
     In tests it looks only in a test's own COM layer (a fake, or a private hidden instance), never the user's."""
-    from vayke.skills import office
+    from voxling.skills import office
 
     def layer():
         com = office.com_layer()
@@ -182,7 +183,7 @@ def _never_the_users_open_office_documents(monkeypatch):
 def _never_the_real_search_index(monkeypatch):
     """files.find asks Windows Search first; in tests the index is down (None), so searches walk the
     test's own folders as before. Tests of the index stage set their own fake on top."""
-    from vayke.skills import files
+    from voxling.skills import files
 
     monkeypatch.setattr(files, "SEARCH_INDEX", lambda *a, **kw: None, raising=False)
 
@@ -191,7 +192,7 @@ def _never_the_real_search_index(monkeypatch):
 def _never_read_the_real_windows_for_secrets(monkeypatch):
     """The screenshot skill's own mask (``secret_mask.for_this_pc``) would read the real window in front
     with UI Automation: in tests it sees no window, so it reads nothing. Tests of masking set their own."""
-    from vayke.win import secret_mask
+    from voxling.win import secret_mask
 
     class _NoFront:
         def foreground(self):
@@ -204,7 +205,7 @@ def _never_read_the_real_windows_for_secrets(monkeypatch):
 def _glass_sees_an_unlocked_session(monkeypatch):
     """The glass stops capturing while the session is locked (glass_hub.screen_locked). Tests run
     whether or not someone locked this PC meanwhile; the lock tests set their own answer on top."""
-    from vayke.ui import glass_hub
+    from voxling.ui import glass_hub
 
     monkeypatch.setattr(glass_hub, "screen_locked", lambda: False)
     shared = glass_hub.shared()
