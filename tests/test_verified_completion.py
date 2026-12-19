@@ -1,7 +1,7 @@
-"""The completion contract (vayke.brain.evidence): Vayke never says a task is done unless it checked.
+"""The completion contract (voxling.brain.evidence): Voxling never says a task is done unless it checked.
 
 A job that changed something ends "done" only with evidence: a skill result that read the change back
-(``verified: true``), or a check of the screen that confirms the request. Without it Vayke says what it
+(``verified: true``), or a check of the screen that confirms the request. Without it Voxling says what it
 did and that it could not confirm it, and the run ends "unconfirmed" (or "gave_up" when a check found it
 not done), never "done". All fakes: no window, no real file, no model.
 """
@@ -13,11 +13,11 @@ import time
 
 import pytest
 
-from vayke.brain import evidence
-from vayke.brain.evidence import CHECKED_LABEL, UNCONFIRMED_LABEL, Proof, skill_verdict
-from vayke.brain.live.base import LiveEvent
-from vayke.skills.base import FunctionSkill, SkillContext, SkillResult
-from vayke.skills.runner import SkillRunner
+from voxling.brain import evidence
+from voxling.brain.evidence import CHECKED_LABEL, UNCONFIRMED_LABEL, Proof, skill_verdict
+from voxling.brain.live.base import LiveEvent
+from voxling.skills.base import FunctionSkill, SkillContext, SkillResult
+from voxling.skills.runner import SkillRunner
 
 from tests import test_brain_loop as typed
 from tests import test_live_session as live
@@ -25,7 +25,7 @@ from tests import test_live_session as live
 
 @pytest.fixture(autouse=True)
 def _home(tmp_path, monkeypatch):
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path))
 
 
 def _skill(name: str, result: SkillResult, calls: list | None = None, **kw) -> FunctionSkill:
@@ -197,7 +197,7 @@ def test_a_job_that_changed_nothing_is_plain_done():
 
 
 def test_the_run_history_records_checked_and_unconfirmed(tmp_path):
-    from vayke.brain import history
+    from voxling.brain import history
 
     brain, ev, planner, checker = _typed(
         [["do office.excel_chart_update {}"], ['done "Moved the chart."']],
@@ -216,7 +216,7 @@ def test_the_run_history_records_checked_and_unconfirmed(tmp_path):
 
 
 def test_old_done_records_are_not_shown_as_checked(tmp_path):
-    from vayke.brain import history
+    from voxling.brain import history
 
     log = history.RunLog("old", "background", "x")
     log.close("done", "Did it.")  # an old row: no "checked"
@@ -232,7 +232,7 @@ def test_old_done_records_are_not_shown_as_checked(tmp_path):
 def test_the_history_window_names_checked_and_unconfirmed_runs():
     from types import SimpleNamespace
 
-    from vayke.ui import history as H
+    from voxling.ui import history as H
 
     assert H.shown_state(SimpleNamespace(state="done", checked=True)) == "checked"
     assert H.shown_state(SimpleNamespace(state="done", checked=False)) == "done"
@@ -243,7 +243,7 @@ def test_the_history_window_names_checked_and_unconfirmed_runs():
 
 
 def test_the_orb_labels_a_checked_done_and_marks_an_unconfirmed_one():
-    from vayke.ui.overlay_model import OrbModel
+    from voxling.ui.overlay_model import OrbModel
 
     m = OrbModel()
     m.set_task("done", CHECKED_LABEL, 0.0)
@@ -258,7 +258,7 @@ def test_the_orb_labels_a_checked_done_and_marks_an_unconfirmed_one():
 
 
 def test_the_labels_are_translated():
-    from vayke.ui import i18n
+    from voxling.ui import i18n
 
     for lang in ("ar", "es", "fr", "nl"):
         cat = json.loads((i18n.LOCALES_DIR / f"{lang}.json").read_text(encoding="utf-8"))
@@ -278,7 +278,7 @@ def _live(**kw):
 
 
 def _unconfirmed_texts(h) -> list[str]:
-    return [t for t in h.backend.texts if t.startswith("(Vayke: you said it is done, but nothing could confirm")]
+    return [t for t in h.backend.texts if t.startswith("(Voxling: you said it is done, but nothing could confirm")]
 
 
 async def _call_skill(h, call_id, skill, args):
@@ -415,7 +415,7 @@ def test_live_with_no_judge_an_unchecked_change_is_recorded_unconfirmed():
 
 
 def test_live_a_delegated_job_that_could_not_be_confirmed_is_told_so():
-    from vayke.brain.loop import Outcome
+    from voxling.brain.loop import Outcome
 
     async def main():
         h = live.make()
@@ -447,14 +447,14 @@ def _returns(outcome):
 
 
 def test_probe_the_four_reported_cases_never_end_done():
-    """Stand-ins for what users reported: Vayke said "done" while nothing changed.
+    """Stand-ins for what users reported: Voxling said "done" while nothing changed.
 
     1. an Excel chart that didn't move: the chart skill's read-back sees the same position;
     2. a YouTube video that didn't seek: the act lines ran, the player still shows 0:00;
     3. a desktop that wasn't sorted: the icons did not move into order;
     4. a Paint drawing of two lines: two of the six shapes asked for were drawn.
     Each one, typed and in a conversation, must not end "done"; the time the contract adds is reported."""
-    from vayke.skills import files as F
+    from voxling.skills import files as F
 
     timings: dict[str, float] = {}
 

@@ -8,26 +8,26 @@
 * H2: wider checkout, payment, transfer, wallet, gift card and password-reset words and page addresses.
 
 Stand-ins only: no real window, skill, app, ledger or service is touched, and settings live in a temporary
-VAYKE_HOME."""
+VOXLING_HOME."""
 from __future__ import annotations
 
 import asyncio
 
 import pytest
 
-from vayke.core import allow_all
-from vayke.core.access import Access
-from vayke.core.commands import parse_line
-from vayke.core.config import Settings
-from vayke.core.safety import SafetyGate
-from vayke.core.types import Element, WindowInfo
-from vayke.skills.base import FunctionSkill, Risk, SkillResult
-from vayke.skills.runner import SkillRunner
+from voxling.core import allow_all
+from voxling.core.access import Access
+from voxling.core.commands import parse_line
+from voxling.core.config import Settings
+from voxling.core.safety import SafetyGate
+from voxling.core.types import Element, WindowInfo
+from voxling.skills.base import FunctionSkill, Risk, SkillResult
+from voxling.skills.runner import SkillRunner
 
 
 @pytest.fixture(autouse=True)
 def home(tmp_path, monkeypatch):
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path))
     return tmp_path
 
 
@@ -151,7 +151,7 @@ def test_skill_runner_confirmations_off_asks_for_protected_files_skill(monkeypat
 
 import time  # noqa: E402
 
-from vayke.core import spending  # noqa: E402
+from voxling.core import spending  # noqa: E402
 
 
 def _at(y, mo, d, h=12) -> float:
@@ -254,11 +254,11 @@ def test_a_failing_spending_check_fails_closed(book, monkeypatch):
 import os  # noqa: E402
 import sys  # noqa: E402
 
-from vayke.connections import manager as M  # noqa: E402
-from vayke.connections import programs  # noqa: E402
-from vayke.connections.catalog import ServerSpec  # noqa: E402
-from vayke.connections.store import ConnectionsConfig, load_config, save_config  # noqa: E402
-from vayke.win.credentials import MemorySecretStore  # noqa: E402
+from voxling.connections import manager as M  # noqa: E402
+from voxling.connections import programs  # noqa: E402
+from voxling.connections.catalog import ServerSpec  # noqa: E402
+from voxling.connections.store import ConnectionsConfig, load_config, save_config  # noqa: E402
+from voxling.win.credentials import MemorySecretStore  # noqa: E402
 
 
 def _tool_cmd(folder, name="mytool"):
@@ -330,11 +330,11 @@ def test_a_changed_command_or_arguments_asks_again():
 
 def test_a_program_that_cannot_be_found_is_refused(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
-    mgr, opened = _manager(_stdio("no-such-program-vayke"))
+    mgr, opened = _manager(_stdio("no-such-program-voxling"))
     try:
         assert mgr.program("mine") is None and mgr.approve("mine") is None
         message = mgr.connect("mine").result(10)
-        assert "could not find the program no-such-program-vayke" in str(message)
+        assert "could not find the program no-such-program-voxling" in str(message)
         assert mgr.status("mine").state == M.ERROR and opened == []
     finally:
         mgr.shutdown()
@@ -382,13 +382,13 @@ def test_resolve_and_signature():
 def test_the_connections_page_shows_the_program_and_starts_it_only_on_yes(tmp_path, monkeypatch):
     from PySide6.QtWidgets import QApplication
 
-    app = QApplication.instance() or QApplication(["vayke-tests", "-platform", "offscreen"])
+    app = QApplication.instance() or QApplication(["voxling-tests", "-platform", "offscreen"])
     if app.platformName() != "offscreen":
         pytest.skip("this test opens a window; it only runs on Qt's offscreen platform")
-    from vayke.core.config import Settings as S
-    from vayke.ui import i18n, motion
-    from vayke.ui.bridge import AppContext, Bridge
-    from vayke.ui.settings import SettingsWindow
+    from voxling.core.config import Settings as S
+    from voxling.ui import i18n, motion
+    from voxling.ui.bridge import AppContext, Bridge
+    from voxling.ui.settings import SettingsWindow
 
     i18n.set_language("en")
     monkeypatch.setattr(motion, "_system_animations", lambda: False)

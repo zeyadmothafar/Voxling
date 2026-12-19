@@ -1,16 +1,16 @@
 <#
 .SYNOPSIS
-  Build the Windows download: dist\Vayke-Setup-<version>.exe
+  Build the Windows download: dist\Voxling-Setup-<version>.exe
 
 .DESCRIPTION
   1. Makes a clean virtual environment in build\venv (Python 3.11, 64-bit) and installs into it
-     the pinned build tools (packaging\requirements-build.txt) and Vayke's dependencies (the MCP
+     the pinned build tools (packaging\requirements-build.txt) and Voxling's dependencies (the MCP
      SDK among them) at the exact versions its tests passed with, each checked
-     against its hash (requirements\lock.txt), then Vayke itself.
-  2. Freezes Vayke with PyInstaller (packaging\vayke.spec) into build\dist\Vayke:
-     Vayke.exe (no console) and vayke-cli.exe (console) sharing one _internal folder.
+     against its hash (requirements\lock.txt), then Voxling itself.
+  2. Freezes Voxling with PyInstaller (packaging\voxling.spec) into build\dist\Voxling:
+     Voxling.exe (no console) and voxling-cli.exe (console) sharing one _internal folder.
   3. Signs both programs when a signing command is configured (docs\code-signing.md).
-  4. Compiles packaging\vayke.iss with Inno Setup 6 into dist\Vayke-Setup-<version>.exe.
+  4. Compiles packaging\voxling.iss with Inno Setup 6 into dist\Voxling-Setup-<version>.exe.
 
   The version comes from pyproject.toml. Nothing outside the repository's build\ and dist\
   folders is written, apart from pip's download cache.
@@ -42,7 +42,7 @@ $Root = Split-Path -Parent $PSScriptRoot
 $Build = Join-Path $Root "build"
 $Venv = Join-Path $Build "venv"
 $VenvPython = Join-Path $Venv "Scripts\python.exe"
-$Frozen = Join-Path $Build "dist\Vayke"
+$Frozen = Join-Path $Build "dist\Voxling"
 $Dist = Join-Path $Root "dist"
 
 function Step([string]$Text) { Write-Host "`n== $Text" -ForegroundColor Cyan }
@@ -65,7 +65,7 @@ if ($Pyproject -notmatch '(?m)^version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"') {
     throw "No x.y.z version found in pyproject.toml"
 }
 $Version = $Matches[1]
-Write-Host "Vayke $Version"
+Write-Host "Voxling $Version"
 
 # ---------------------------------------------------------------- build environment
 Step "Build environment (build\venv)"
@@ -81,9 +81,9 @@ if (-not (Test-Path $VenvPython)) {
     }
 }
 $info = & $VenvPython -c "import sys, struct; print(sys.version_info[:2] >= (3, 11) and struct.calcsize('P') == 8)"
-if ($info -ne "True") { throw "Vayke builds with 64-bit Python 3.11 or newer. Pass -Python with the right one." }
+if ($info -ne "True") { throw "Voxling builds with 64-bit Python 3.11 or newer. Pass -Python with the right one." }
 Invoke-Checked $VenvPython @("-m", "pip", "install", "--disable-pip-version-check", "--quiet", "-r", (Join-Path $PSScriptRoot "requirements-build.txt"))
-# Vayke's dependencies, the MCP SDK that App connections run on among them, at the
+# Voxling's dependencies, the MCP SDK that App connections run on among them, at the
 # versions in requirements\lock.txt: exactly what the tests passed with, every file checked against its hash.
 Invoke-Checked $VenvPython @("-m", "pip", "install", "--disable-pip-version-check", "--quiet", "--require-hashes",
     "-r", (Join-Path $Root "requirements\lock.txt"))
@@ -103,35 +103,36 @@ VSVersionInfo(
                     mask=0x3f, flags=0x0, OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)),
   kids=[
     StringFileInfo([StringTable('040904B0', [
-      StringStruct('CompanyName', 'Vayke contributors'),
-      StringStruct('FileDescription', 'Vayke'),
+      StringStruct('CompanyName', 'Voxling contributors'),
+      StringStruct('FileDescription', 'Voxling'),
       StringStruct('FileVersion', '$Version'),
-      StringStruct('InternalName', 'Vayke'),
+      StringStruct('InternalName', 'Voxling'),
       StringStruct('LegalCopyright', 'MIT License'),
-      StringStruct('OriginalFilename', 'Vayke.exe'),
-      StringStruct('ProductName', 'Vayke'),
+      StringStruct('OriginalFilename', 'Voxling.exe'),
+      StringStruct('ProductName', 'Voxling'),
       StringStruct('ProductVersion', '$Version')])]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])
   ]
 )
 "@ | Set-Content -Path $VersionFile -Encoding ASCII
-$env:VAYKE_VERSION_FILE = $VersionFile
+$env:VOXLING_VERSION_FILE = $VersionFile
 Invoke-Checked $VenvPython @("-m", "PyInstaller", "--noconfirm", "--clean",
     "--distpath", (Join-Path $Build "dist"), "--workpath", (Join-Path $Build "work"),
-    (Join-Path $PSScriptRoot "vayke.spec"))
-foreach ($exe in @("Vayke.exe", "vayke-cli.exe")) {
+    (Join-Path $PSScriptRoot "voxling.spec"))
+foreach ($exe in @("Voxling.exe", "voxling-cli.exe")) {
     if (-not (Test-Path (Join-Path $Frozen $exe))) { throw "PyInstaller did not make $exe" }
 }
 $frozenMB = [math]::Round(((Get-ChildItem $Frozen -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), 1)
 Write-Host "Frozen app: $Frozen ($frozenMB MB)"
 
 # ---------------------------------------------------------------- signing (optional)
-# VAYKE_SIGN_COMMAND: a command with {file} where the file goes, for example
+# VOXLING_SIGN_COMMAND: a command with {file} where the file goes, for example
 #   signtool sign /fd sha256 /tr http://timestamp.digicert.com /td sha256 /a "{file}"
-$SignCommand = $env:VAYKE_SIGN_COMMAND
+$SignCommand = $env:VOXLING_SIGN_COMMAND
+if (-not $SignCommand) { $SignCommand = $env:VAYKE_SIGN_COMMAND }  # the name it had before Vayke became Voxling
 if ($SignCommand) {
     Step "Signing the programs"
-    foreach ($exe in @("Vayke.exe", "vayke-cli.exe")) {
+    foreach ($exe in @("Voxling.exe", "voxling-cli.exe")) {
         $cmd = $SignCommand.Replace("{file}", (Join-Path $Frozen $exe))
         Invoke-Checked "cmd.exe" @("/c", $cmd)
     }
@@ -157,14 +158,14 @@ New-Item -ItemType Directory -Force -Path $Dist | Out-Null
 $isccArgs = @("/Q", "/DAppVersion=$Version", "/DSourceDir=$Frozen", "/DOutputDir=$Dist")
 if ($SignCommand) {
     # Inno Setup signs Setup and its uninstaller; $f is the file it hands over.
-    $isccArgs += @("/DSignSetup", ("/Svaykesign=" + $SignCommand.Replace('"{file}"', '$f').Replace("{file}", '$f')))
+    $isccArgs += @("/DSignSetup", ("/Svoxlingsign=" + $SignCommand.Replace('"{file}"', '$f').Replace("{file}", '$f')))
 }
-$isccArgs += (Join-Path $PSScriptRoot "vayke.iss")
+$isccArgs += (Join-Path $PSScriptRoot "voxling.iss")
 Invoke-Checked $Iscc $isccArgs
 
-$Setup = Join-Path $Dist "Vayke-Setup-$Version.exe"
+$Setup = Join-Path $Dist "Voxling-Setup-$Version.exe"
 if (-not (Test-Path $Setup)) { throw "Inno Setup did not make $Setup" }
 $setupMB = [math]::Round((Get-Item $Setup).Length / 1MB, 1)
 $hash = (Get-FileHash $Setup -Algorithm SHA256).Hash
-Set-Content -Path "$Setup.sha256" -Value "$hash  Vayke-Setup-$Version.exe" -Encoding ASCII
+Set-Content -Path "$Setup.sha256" -Value "$hash  Voxling-Setup-$Version.exe" -Encoding ASCII
 Write-Host "`nDone: $Setup ($setupMB MB)`nSHA-256 $hash"

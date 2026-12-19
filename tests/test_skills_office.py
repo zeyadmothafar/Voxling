@@ -25,9 +25,9 @@ from typing import Any
 import pytest
 from PIL import Image
 
-from vayke.skills import office
-from vayke.skills.base import REGISTRY, SkillContext
-from vayke.skills.runner import check_args
+from voxling.skills import office
+from voxling.skills.base import REGISTRY, SkillContext
+from voxling.skills.runner import check_args
 
 
 def run(skill_name: str, ctx: SkillContext, /, **args: Any):
@@ -1158,7 +1158,7 @@ def test_table_sort_and_chart(com, ctx):
 
 @pytest.mark.parametrize("args, says", [
     ({}, "To move the chart, give shift_columns"),
-    ({"color": "bluish"}, "bluish is not a color Vayke knows"),
+    ({"color": "bluish"}, "bluish is not a color Voxling knows"),
     ({"size": "large", "scale": 2}, "not both"),
     ({"scale": 9}, "from 0.2 to 5"),
     ({"width": 5000}, "width is from 120 to 2000 points"),
@@ -1405,7 +1405,7 @@ def test_list_workbooks(com, ctx):
 
 
 def test_nothing_is_logged_from_the_cells(com, ctx, caplog):
-    caplog.set_level("DEBUG", logger="vayke.skills")
+    caplog.set_level("DEBUG", logger="voxling.skills")
     run("office.excel_new", ctx, values=[["SECRET-CELL", "token-123"]], sheet="Private")
     run("office.word_new", ctx, text="SECRET-PARAGRAPH")
     assert "SECRET" not in caplog.text and "token-123" not in caplog.text
@@ -1578,13 +1578,13 @@ def _overlap(a: Any, b: Any) -> bool:
             and a.Top < b.Top + b.Height and b.Top < a.Top + a.Height)
 
 
-def _vayke_pictures(slide: Any) -> list:
+def _voxling_pictures(slide: Any) -> list:
     return [s for s in slide.Shapes.items if s.Name == office._PP_IMAGE_NAME]
 
 
 def _check_slide(slide: Any, alt: str) -> Any:
-    """One Vayke picture, its shape kept (the fake makes 2:1 pictures), on the slide, clear of every text."""
-    picture, = _vayke_pictures(slide)
+    """One Voxling picture, its shape kept (the fake makes 2:1 pictures), on the slide, clear of every text."""
+    picture, = _voxling_pictures(slide)
     assert picture.AlternativeText == alt and picture.LockAspectRatio == office._MSO_TRUE
     assert picture.Width / picture.Height == pytest.approx(2)
     assert 0 <= picture.Left and picture.Left + picture.Width <= 960
@@ -1632,13 +1632,13 @@ def test_tall_pictures_keep_their_shape_and_a_deck_wide_rtl_mirrors_every_slide(
     a, = _pictures(tmp_path, "tall.png")
     assert run("office.ppt_new", ctx, slides=[{"title": "T", "bullets": ["x"], "image": a}], rtl=True).ok
     slide, = com.running[office.POWERPOINT].decks[0].slides
-    picture, = _vayke_pictures(slide)
+    picture, = _voxling_pictures(slide)
     body = slide.Shapes.items[1]
     assert picture.Height / picture.Width == pytest.approx(3) and picture.Left + picture.Width <= body.Left
     assert not any(_overlap(s, picture) for s in slide.Shapes.items if s.HasTextFrame == office._MSO_TRUE)
 
 
-def test_ppt_update_replaces_vayke_pictures_instead_of_stacking(com, ctx, tmp_path):
+def test_ppt_update_replaces_voxling_pictures_instead_of_stacking(com, ctx, tmp_path):
     a, b, c = _pictures(tmp_path, "a.png", "b.png", "c.png")
     assert run("office.ppt_new", ctx, slides=[{"title": "One"}, {"title": "Two", "bullets": ["x"], "image": a}]).ok
     deck, = com.running[office.POWERPOINT].decks
@@ -1789,7 +1789,7 @@ def test_com_thread_runs_jobs_on_one_thread_and_survives_a_stuck_call():
     thread = office._ComThread()
     try:
         names = {thread.call(lambda: threading.current_thread().name, 5) for _ in range(3)}
-        assert len(names) == 1 and next(iter(names)).startswith("vayke-office")
+        assert len(names) == 1 and next(iter(names)).startswith("voxling-office")
         with pytest.raises(office.OfficeError, match="did not answer in time"):
             thread.call(lambda: time.sleep(1.0), 0.2)
         assert thread.call(lambda: threading.current_thread().name, 5) not in names  # a fresh thread took over
@@ -2133,7 +2133,7 @@ def test_real_powerpoint_update_theme_and_image(private_com, ctx, tmp_path):
 
 def _saved_slide_boxes(path: Path) -> list[tuple[list, list, list]]:
     """Per slide of a saved deck: (picture boxes, picture alt texts, boxes of the shapes that hold text), in
-    points. A placeholder Vayke did not move keeps the position its layout (or master) gives it."""
+    points. A placeholder Voxling did not move keeps the position its layout (or master) gives it."""
     import posixpath
     import re
     from xml.etree import ElementTree as ET
@@ -2667,7 +2667,7 @@ def test_a_deck_wide_full_layout_reaches_pictures_placed_in_the_same_update(com,
     assert r.ok, r.summary
     deck, = com.running[office.POWERPOINT].decks
     for slide in deck.slides:
-        picture, = _vayke_pictures(slide)
+        picture, = _voxling_pictures(slide)
         assert _covers(deck, picture), (picture.Left, picture.Top, picture.Width, picture.Height)
     assert "full screen" in r.summary
 

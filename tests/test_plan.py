@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import pytest
 
-from vayke.core import plan
-from vayke.core.commands import parse_line
-from vayke.core.plan import plan_events, target_point
-from vayke.core.types import Command, CommandError, Element, ElementTable, Frame, InputEvent
+from voxling.core import plan
+from voxling.core.commands import parse_line
+from voxling.core.plan import plan_events, target_point
+from voxling.core.types import Command, CommandError, Element, ElementTable, Frame, InputEvent
 
 # A 1280x720 frame of a 2560x1440 display whose top-left is at (-2560, 0):
 # one frame pixel is two screen pixels, and screen x is negative.

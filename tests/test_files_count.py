@@ -11,11 +11,11 @@ from pathlib import Path
 
 import pytest
 
-from vayke.brain import prompt as background_prompt
-from vayke.brain.live import prompt as live_prompt
-from vayke.skills import files
-from vayke.skills.base import REGISTRY, SkillContext, load_all
-from vayke.skills.runner import CATALOGUE_BUDGET, catalogue
+from voxling.brain import prompt as background_prompt
+from voxling.brain.live import prompt as live_prompt
+from voxling.skills import files
+from voxling.skills.base import REGISTRY, SkillContext, load_all
+from voxling.skills.runner import CATALOGUE_BUDGET, catalogue
 
 
 @pytest.fixture

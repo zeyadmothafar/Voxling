@@ -6,7 +6,7 @@
 
 web
 
-<!-- The schema only allows web, ios, android or adaptive. Vayke is a native
+<!-- The schema only allows web, ios, android or adaptive. Voxling is a native
 Windows desktop app (Python, PySide6 widgets painted with QPainter). There is
 no browser, HTML or CSS anywhere in it. -->
 
@@ -24,14 +24,14 @@ model, an API or a token is. (Confirmed by the owner, 15 December 2026.)
 
 ## Product Purpose
 
-Vayke is a voice-and-screen agent. You talk to it the
+Voxling is a voice-and-screen agent. You talk to it the
 way you talk to a person; it sees your screen and acts on it. Success is a
 person saying what they want in their own words and watching it happen, without
 touching a setting.
 
 ## Positioning
 
-A live conversation, not a command box: Vayke listens continuously, hears when
+A live conversation, not a command box: Voxling listens continuously, hears when
 you start and stop speaking, answers aloud, can be interrupted, and works on
 the real desktop while you keep talking. Open source, with the user's own key.
 
@@ -58,7 +58,7 @@ the real desktop while you keep talking. Open source, with the user's own key.
 
 ## Brand Commitments
 
-- Name: Vayke. Accent: the logo orange (#FE5014; deeper #C23F0C behind white text). The orb keeps its blue, cyan and violet aurora, which shows state.
+- Name: Voxling. Accent: the logo orange (#FE5014; deeper #C23F0C behind white text). The orb keeps its blue, cyan and violet aurora, which shows state.
 - Visual direction set by the owner: liquid glass, with animation.
 - Plain words. No jargon in anything a user reads.
 

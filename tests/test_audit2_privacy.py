@@ -16,20 +16,20 @@ from contextlib import redirect_stdout
 
 import pytest
 
-from vayke.brain import decide
-from vayke.brain.decide import (
+from voxling.brain import decide
+from voxling.brain.decide import (
     GenerativeDecider, GoogleDecisions, SystemOneDecisions, cloudflare_decider, decision_backend, make_decider,
     run_test,
 )
-from vayke.brain.providers import base, fast_spec_for
-from vayke.brain.providers.base import model_path, remember_secret, scrub
-from vayke.brain.providers.compatible import CompatibleProvider
-from vayke.brain.providers.gemini_provider import GeminiProvider
-from vayke.brain.providers.openai_provider import OpenAIProvider
-from vayke.core import redact
-from vayke.core.config import Settings
-from vayke.core.types import ProviderError
-from vayke.win.credentials import CredentialStore
+from voxling.brain.providers import base, fast_spec_for
+from voxling.brain.providers.base import model_path, remember_secret, scrub
+from voxling.brain.providers.compatible import CompatibleProvider
+from voxling.brain.providers.gemini_provider import GeminiProvider
+from voxling.brain.providers.openai_provider import OpenAIProvider
+from voxling.core import redact
+from voxling.core.config import Settings
+from voxling.core.types import ProviderError
+from voxling.win.credentials import CredentialStore
 
 from .test_providers_helpers import KEY, Recorder, all_sleeps_instant, collect, ok_stream, run, sse
 
@@ -40,7 +40,7 @@ GEMINI_KEY = "test-gemini-key-not-real"
 def _clean(monkeypatch):
     base._QUIRKS.clear()
     all_sleeps_instant(monkeypatch)
-    monkeypatch.delenv("VAYKE_ALLOW_CLEARTEXT", raising=False)
+    monkeypatch.delenv("VOXLING_ALLOW_CLEARTEXT", raising=False)
 
 
 class Keys:
@@ -116,12 +116,12 @@ def test_the_settings_test_explains_the_local_refusal():
 
 
 def test_log_lines_and_tracebacks_are_scrubbed(tmp_path, monkeypatch):
-    from vayke import app
-    from vayke.core import config
+    from voxling import app
+    from voxling.core import config
 
-    path = tmp_path / "vayke.log"
+    path = tmp_path / "voxling.log"
     monkeypatch.setattr(config, "log_path", lambda: path)
-    root = logging.getLogger("vayke")
+    root = logging.getLogger("voxling")
     before, level = list(root.handlers), root.level
     secret = "sk-ant-api03-" + uuid.uuid4().hex
     typed = "typed-but-unsaved-" + uuid.uuid4().hex  # never registered: only its shape can give it away
@@ -129,7 +129,7 @@ def test_log_lines_and_tracebacks_are_scrubbed(tmp_path, monkeypatch):
         app._setup_logging(False)
         added = [h for h in root.handlers if h not in before]
         assert added and all(isinstance(h.formatter, redact.ScrubbingFormatter) for h in added)
-        log = logging.getLogger("vayke.test")
+        log = logging.getLogger("voxling.test")
         log.warning("key check failed for %s", secret)
         try:
             raise ValueError(f"Authorization: Bearer {secret} x-api-key: {typed}1")
@@ -148,7 +148,7 @@ def test_log_lines_and_tracebacks_are_scrubbed(tmp_path, monkeypatch):
 
 
 def test_doctor_never_prints_a_key():
-    from vayke import doctor
+    from voxling import doctor
 
     remember_secret(KEY)
     r = doctor._Report()
@@ -167,7 +167,7 @@ def test_doctor_never_prints_a_key():
 
 
 def test_the_anthropic_client_does_not_follow_redirects():
-    from vayke.brain.providers import anthropic_provider as ap
+    from voxling.brain.providers import anthropic_provider as ap
 
     async def go():
         client = ap.build_client(KEY, "https://gateway.example")
@@ -182,7 +182,7 @@ def test_the_anthropic_client_does_not_follow_redirects():
 def test_a_redirect_never_carries_the_anthropic_key_to_another_host():
     import httpx2
 
-    from vayke.brain.providers import anthropic_provider as ap
+    from voxling.brain.providers import anthropic_provider as ap
 
     seen: list[tuple[str, str]] = []
 
@@ -206,7 +206,7 @@ def test_a_redirect_never_carries_the_anthropic_key_to_another_host():
 
 
 def test_key_checks_leave_no_pooled_client_or_stale_key_behind():
-    from vayke.brain.providers import anthropic_provider as ap
+    from voxling.brain.providers import anthropic_provider as ap
 
     async def go():
         ap._CLIENTS.clear()
@@ -311,11 +311,11 @@ def test_a_key_under_the_old_name_is_moved_not_copied():
     items = {"Amrak:gemini": "old-app-saved-key-value"}
     store = FakeCredentials(items)
     assert store.get("gemini") == "old-app-saved-key-value"
-    assert items == {"Vayke:gemini": "old-app-saved-key-value"}
+    assert items == {"Voxling:gemini": "old-app-saved-key-value"}
 
 
 def test_deleting_a_key_also_deletes_the_old_name_so_it_cannot_come_back():
-    items = {"Amrak:gemini": "old-app-saved-key-value", "Vayke:gemini": "old-app-saved-key-value"}
+    items = {"Amrak:gemini": "old-app-saved-key-value", "Voxling:gemini": "old-app-saved-key-value"}
     store = FakeCredentials(items)
     store.delete("gemini")
     assert items == {} and store.get("gemini") is None
@@ -379,33 +379,33 @@ def test_a_finish_reason_is_end():
 def test_shortcut_paths_never_enter_the_powershell_text(tmp_path, monkeypatch):
     import subprocess
 
-    from vayke import app
+    from voxling import app
 
     folder = tmp_path / "O'Connor'; Remove-Item -Recurse nothing #"
     folder.mkdir()
-    (folder / "vaykew.exe").write_bytes(b"")
+    (folder / "voxlingw.exe").write_bytes(b"")
     monkeypatch.setattr(sys, "executable", str(folder / "python.exe"))
     calls = []
 
     def fake_run(args, **kwargs):
         calls.append((args, kwargs))
-        return subprocess.CompletedProcess(args, 0, stdout="C:\\Desktop\\Vayke.lnk\n", stderr="")
+        return subprocess.CompletedProcess(args, 0, stdout="C:\\Desktop\\Voxling.lnk\n", stderr="")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
-    assert app.create_shortcut() == "C:\\Desktop\\Vayke.lnk"
+    assert app.create_shortcut() == "C:\\Desktop\\Voxling.lnk"
     (args, kwargs), = calls
     script = args[-1]
     assert "O'Connor" not in script and str(folder) not in script
-    assert kwargs["env"]["VAYKE_SHORTCUT_TARGET"] == str(folder / "vaykew.exe")
-    assert kwargs["env"]["VAYKE_SHORTCUT_DIR"] == str(folder)
-    assert kwargs["env"]["VAYKE_SHORTCUT_ICON"].endswith("vayke-app.ico")
+    assert kwargs["env"]["VOXLING_SHORTCUT_TARGET"] == str(folder / "voxlingw.exe")
+    assert kwargs["env"]["VOXLING_SHORTCUT_DIR"] == str(folder)
+    assert kwargs["env"]["VOXLING_SHORTCUT_ICON"].endswith("voxling-app.ico")
 
 
 # --------------------------------------------------------------------------- H30/H31: Ctrl+C and the heartbeat
 
 
 def test_ctrl_c_only_sets_a_flag_and_quits_on_the_next_poll():
-    from vayke.app import _CtrlC
+    from voxling.app import _CtrlC
 
     quits = []
     c = _CtrlC(lambda: quits.append(1))
@@ -419,7 +419,7 @@ def test_ctrl_c_only_sets_a_flag_and_quits_on_the_next_poll():
 def test_no_console_means_no_ctrl_c_timer(monkeypatch):
     import signal
 
-    from vayke.app import _CtrlC
+    from voxling.app import _CtrlC
 
     installed = []
     monkeypatch.setattr(signal, "signal", lambda *a: installed.append(a))

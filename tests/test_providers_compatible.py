@@ -7,15 +7,15 @@ import base64
 import httpx
 import pytest
 
-from vayke.brain.providers import base, make_provider
-from vayke.brain.providers.compatible import (
+from voxling.brain.providers import base, make_provider
+from voxling.brain.providers.compatible import (
     CompatibleProvider,
     ThinkStripper,
     coordinate_space_for,
     sort_models,
 )
-from vayke.core.config import Settings
-from vayke.core.types import ChatMessage, Provider, ProviderError
+from voxling.core.config import Settings
+from voxling.core.types import ChatMessage, Provider, ProviderError
 
 from .test_providers_helpers import (
     JPEG,
@@ -38,7 +38,7 @@ from .test_providers_helpers import (
 def _clean(monkeypatch):
     base._QUIRKS.clear()
     all_sleeps_instant(monkeypatch)
-    monkeypatch.delenv("VAYKE_ALLOW_CLEARTEXT", raising=False)
+    monkeypatch.delenv("VOXLING_ALLOW_CLEARTEXT", raising=False)
 
 
 def chunk(text=None, finish=None, **extra):
@@ -416,5 +416,5 @@ def test_cleartext_to_another_machine_is_refused(monkeypatch):
     with pytest.raises(ProviderError):
         make_provider("ollama:qwen3-vl:8b", s, Secrets())
 
-    monkeypatch.setenv("VAYKE_ALLOW_CLEARTEXT", "1")
+    monkeypatch.setenv("VOXLING_ALLOW_CLEARTEXT", "1")
     assert make_provider("ollama:qwen3-vl:8b", s, Secrets()).base_url == "http://192.168.1.50:11434/v1"

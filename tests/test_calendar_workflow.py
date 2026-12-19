@@ -7,10 +7,10 @@ from PySide6.QtCore import QDateTime
 
 from tests.test_live_session import call_tool, make, say_line
 from tests.test_live_tools import TableElements, call_skill, el
-from vayke.core.types import WindowInfo
-from vayke.skills import web
-from vayke.skills.base import REGISTRY
-from vayke.skills.calendar_event import clock_time, event_link, requested_time
+from voxling.core.types import WindowInfo
+from voxling.skills import web
+from voxling.skills.base import REGISTRY
+from voxling.skills.calendar_event import clock_time, event_link, requested_time
 
 
 def test_riyadh_tomorrow_crosses_year_boundary_and_preserves_clock_time():

@@ -1,8 +1,8 @@
-"""Every program a command starts ends with it: on a timeout, on a stop, and when Vayke quits.
+"""Every program a command starts ends with it: on a timeout, on a stop, and when Voxling quits.
 
 An outside audit found a program that outlived a command's timeout: ``taskkill /T`` follows
 parent ids, so a grandchild whose parent had already exited (an orphan), or one started
-detached, was missed. Commands now run in a Windows Job Object (``vayke.win.jobs``).
+detached, was missed. Commands now run in a Windows Job Object (``voxling.win.jobs``).
 
 The programs started here are this test's own: a small Python script that writes its process
 id to a file in ``tmp_path`` and sleeps, started detached by a second script that then exits
@@ -25,9 +25,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from vayke.skills import command as cm
-from vayke.skills import system
-from vayke.skills.base import SkillContext
+from voxling.skills import command as cm
+from voxling.skills import system
+from voxling.skills.base import SkillContext
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="needs Windows")
 
@@ -208,23 +208,23 @@ def test_a_stopped_result_says_stopped(monkeypatch, tmp_path):
     assert res.data["stopped"] and "stopped" in res.error.lower()
 
 
-# --------------------------------------------------------------------------- Vayke quitting
+# --------------------------------------------------------------------------- Voxling quitting
 
 _STAND_IN = """\
 import ctypes, sys
 from ctypes import wintypes
-if sys.argv[3] == "nested":  # Vayke itself already runs inside a job
+if sys.argv[3] == "nested":  # Voxling itself already runs inside a job
     k = ctypes.WinDLL("kernel32", use_last_error=True)
     k.CreateJobObjectW.restype = wintypes.HANDLE
     k.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
     k.GetCurrentProcess.restype = wintypes.HANDLE
     outer = k.CreateJobObjectW(None, None)
     assert outer and k.AssignProcessToJobObject(outer, k.GetCurrentProcess()), ctypes.get_last_error()
-from vayke.skills.command import run_command
+from voxling.skills.command import run_command
 res = run_command(sys.argv[1], "powershell", sys.argv[2], 30)
 print("exit", res["exit_code"], res["timed_out"], res["stopped"], flush=True)
 import os, time
-# Vayke runs on until the program the command started is up (it wrote its id); then it quits.
+# Voxling runs on until the program the command started is up (it wrote its id); then it quits.
 end = time.monotonic() + 15
 while time.monotonic() < end:
     if os.path.exists(sys.argv[4]) and os.path.getsize(sys.argv[4]):
@@ -234,23 +234,23 @@ while time.monotonic() < end:
 
 
 @pytest.mark.parametrize("where", ["alone", "nested"])
-def test_quitting_vayke_ends_what_a_finished_command_left_running(scripts, tmp_path, where):
+def test_quitting_voxling_ends_what_a_finished_command_left_running(scripts, tmp_path, where):
     stand_in = tmp_path / "stand_in.py"
     stand_in.write_text(_STAND_IN, encoding="utf-8")
     # The real interpreter, not the venv's python.exe: that launcher keeps its child in a job of its
-    # own that ends everything when it exits, which would hide what Vayke itself does.
+    # own that ends everything when it exits, which would hide what Voxling itself does.
     src = str(Path(cm.__file__).resolve().parents[2])
     path = os.pathsep.join([src, *site.getsitepackages()])
-    env = dict(os.environ, PYTHONPATH=path, VAYKE_HOME=str(tmp_path / "home"))
+    env = dict(os.environ, PYTHONPATH=path, VOXLING_HOME=str(tmp_path / "home"))
     command = scripts.started_on_purpose()  # the command ends at once; the program it started lives on
     out = subprocess.run([PY, str(stand_in), command, str(tmp_path), where, str(scripts.pid_file)], capture_output=True,
                          text=True, timeout=60, env=env, creationflags=CREATE_NO_WINDOW)
     assert out.returncode == 0, out.stderr
     assert "exit 0 False False" in out.stdout
-    assert gone_within(scripts.grandchild_pid(), 3.0), "a program a command started outlived Vayke"
+    assert gone_within(scripts.grandchild_pid(), 3.0), "a program a command started outlived Voxling"
 
 
-def test_a_finished_commands_program_lives_on_while_vayke_runs(scripts, tmp_path):
+def test_a_finished_commands_program_lives_on_while_voxling_runs(scripts, tmp_path):
     # "Start-Process notepad" must still open Notepad: only a timeout, a stop or quitting ends it.
     res = run({"command": scripts.started_on_purpose(), "cwd": str(tmp_path)}, ctx(tmp_path))
     assert res.ok and res.data["left_open"] >= 1
@@ -279,7 +279,7 @@ def test_run_hidden_timeout_ends_what_the_tool_started(scripts):
 
 
 def test_without_a_job_the_old_taskkill_is_the_fallback_and_says_so(monkeypatch, tmp_path, caplog):
-    from vayke.win import jobs
+    from voxling.win import jobs
 
     monkeypatch.setattr(jobs.Job, "create", classmethod(lambda cls: None))
     killed: list[int] = []
@@ -294,7 +294,7 @@ def test_without_a_job_the_old_taskkill_is_the_fallback_and_says_so(monkeypatch,
 
 
 def test_job_lists_and_ends_its_processes(tmp_path):
-    from vayke.win import jobs
+    from voxling.win import jobs
 
     proc, job = jobs.popen_in_job([PY, "-I", "-c", "import time; time.sleep(30)"], creationflags=CREATE_NO_WINDOW,
                                   stdin=subprocess.DEVNULL)

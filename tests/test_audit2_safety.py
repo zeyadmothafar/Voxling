@@ -15,12 +15,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from vayke.brain.executor import Executor, TurnContext
-from vayke.core.commands import is_noise, parse_line
-from vayke.core.config import Settings
-from vayke.core.instant import match_instant
-from vayke.core.safety import SafetyGate, label_risk, opens_remote
-from vayke.core.types import ActionResult, Command, Element, ElementTable, Frame, WindowInfo
+from voxling.brain.executor import Executor, TurnContext
+from voxling.core.commands import is_noise, parse_line
+from voxling.core.config import Settings
+from voxling.core.instant import match_instant
+from voxling.core.safety import SafetyGate, label_risk, opens_remote
+from voxling.core.types import ActionResult, Command, Element, ElementTable, Frame, WindowInfo
 
 GATE = SafetyGate()
 NOTEPAD = WindowInfo(hwnd=1, app="notepad", title="Untitled - Notepad")
@@ -447,7 +447,7 @@ def test_an_instant_command_still_needs_no_extra_yes():
 
 
 class LateFocus(Elements):
-    """Focus is in Vayke's panel until the target window comes forward."""
+    """Focus is in Voxling's panel until the target window comes forward."""
 
     def __init__(self, shell, element):
         super().__init__()
@@ -458,10 +458,10 @@ class LateFocus(Elements):
 
 
 def test_a_password_field_is_found_after_the_window_comes_forward():
-    from vayke.core.redact import forget_secrets, scrub
+    from voxling.core.redact import forget_secrets, scrub
 
     shell = Shell()
-    shell.front = 999  # Vayke's panel is in front
+    shell.front = 999  # Voxling's panel is in front
     field = Element(n=0, role="field", name="Password", secure=True, actions=frozenset({"set_value"}))
     ex, ev = executor(shell=shell, elements=LateFocus(shell, field), approve=False)
     ctx = TurnContext(mode="drive", frame=FRAME, window=shell.window)
@@ -494,11 +494,11 @@ def test_plain_typing_after_activation_is_not_held_up():
 # --------------------------------------------------------------------------- Medium: the click hit-test
 
 
-def test_a_click_never_lands_on_vaykes_own_or_an_admin_window():
+def test_a_click_never_lands_on_voxlings_own_or_an_admin_window():
     shell = Shell()
     ex, _ = executor(shell=shell)
     ctx = TurnContext(mode="drive", frame=FRAME, window=shell.window)
-    shell.under = WindowInfo(hwnd=7, app="vayke", own=True)
+    shell.under = WindowInfo(hwnd=7, app="voxling", own=True)
     assert run(ex, "click 10 10", ctx).error == "denied"
     shell.under = WindowInfo(hwnd=8, app="taskmgr", elevated=True)
     assert run(ex, "click 10 10", ctx).error == "elevated_window"
@@ -537,7 +537,7 @@ windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows shell
 
 
 def test_links_are_handed_over_as_one_address():
-    from vayke.win.shell import launch_link
+    from voxling.win.shell import launch_link
 
     assert launch_link('https://x.com/a b"c') == "https://x.com/a%20b%22c"
     assert launch_link("mailto:a@b.com?subject=Hi there") == "mailto:a@b.com?subject=Hi%20there"
@@ -568,7 +568,7 @@ def _fake_launch_api(captured):
                                          ("aumid", "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"),
                                          ("url", "https://example.com/a b")])
 def test_the_launch_uses_open_a_safe_folder_and_the_real_explorer(monkeypatch, kind, value):
-    from vayke.win import shell as sh
+    from voxling.win import shell as sh
 
     captured = _Captured()
     monkeypatch.setattr(sh, "_api", lambda: _fake_launch_api(captured))
@@ -585,7 +585,7 @@ def test_the_launch_uses_open_a_safe_folder_and_the_real_explorer(monkeypatch, k
 
 
 def test_open_resolved_launches_the_given_hit_only(monkeypatch):
-    from vayke.win.shell import WindowsShell
+    from voxling.win.shell import WindowsShell
 
     launched = []
     monkeypatch.setattr(WindowsShell, "_launch", lambda self, kind, value, activate: launched.append((kind, value)))
@@ -612,7 +612,7 @@ def _fake_window_api(pids, *, core=2):
 
 @windows_only
 def test_an_elevated_store_app_is_reported_elevated(monkeypatch):
-    from vayke.win.shell import WindowsShell
+    from voxling.win.shell import WindowsShell
 
     s = WindowsShell(warm_index=False)
     facts = {10: ("applicationframehost", False), 20: ("", True)}  # the app itself cannot be opened
@@ -623,7 +623,7 @@ def test_an_elevated_store_app_is_reported_elevated(monkeypatch):
 
 @windows_only
 def test_a_process_that_cannot_be_opened_fails_closed():
-    from vayke.win.shell import WindowsShell
+    from voxling.win.shell import WindowsShell
 
     def open_process(*_):
         ctypes.set_last_error(87)  # ERROR_INVALID_PARAMETER, not "access denied"
@@ -636,7 +636,7 @@ def test_a_process_that_cannot_be_opened_fails_closed():
 
 @windows_only
 def test_a_null_sid_answer_reads_as_unknown_integrity():
-    from vayke.win import shell as sh
+    from voxling.win import shell as sh
 
     def token_info(token, cls, buf, size, ref):
         if buf is None:
@@ -679,7 +679,7 @@ def test_a_paste_into_a_password_field_is_typed_not_put_on_the_clipboard():
 
 
 def test_blocked_input_releases_whatever_is_held():
-    from vayke.core.types import InputBlocked
+    from voxling.core.types import InputBlocked
 
     class Blocking(Input):
         released = 0

@@ -7,9 +7,9 @@ import logging
 
 import pytest
 
-from vayke.core.config import Settings
-from vayke.skills.base import FunctionSkill, Risk, SkillResult
-from vayke.skills.runner import (
+from voxling.core.config import Settings
+from voxling.skills.base import FunctionSkill, Risk, SkillResult
+from voxling.skills.runner import (
     INTERNAL_ERROR,
     SkillRunner,
     args_hint,
@@ -79,7 +79,7 @@ def make_registry(calls: Calls) -> dict:
             touch, risk_fn=lambda a, ctx: Risk("confirm", "This changes a file.", "files")),
         FunctionSkill(
             "system.format", "Never runs.", {"type": "object", "properties": {}},
-            touch, risk_fn=lambda a, ctx: Risk("deny", "Vayke never formats a drive.", "system")),
+            touch, risk_fn=lambda a, ctx: Risk("deny", "Voxling never formats a drive.", "system")),
         FunctionSkill("system.slow", "Takes long.", {"type": "object", "properties": {}}, slow),
         FunctionSkill("system.boom", "Raises.", {"type": "object", "properties": {"path": {"type": "string"}}}, boom),
         FunctionSkill("system.wrong", "Returns a dict.", {"type": "object", "properties": {}}, wrong),
@@ -193,7 +193,7 @@ def test_a_denied_skill_never_runs_and_says_why():
     ask = Asker(True)
     out = run(r.call("system.format", {}, mode="background", confirm=ask))
     assert out["ok"] is False and out["status"] == "denied" and out["risk"] == "deny"
-    assert out["error"] == "Vayke never formats a drive." and "never formats" in out["summary"]
+    assert out["error"] == "Voxling never formats a drive." and "never formats" in out["summary"]
     assert calls.ran == [] and ask.requests == []
 
 
@@ -283,7 +283,7 @@ def test_a_skill_that_takes_too_long_times_out():
 
 def test_exceptions_become_plain_failed_results_without_their_message(caplog):
     r, _ = runner()
-    with caplog.at_level(logging.DEBUG, logger="vayke.skills"):
+    with caplog.at_level(logging.DEBUG, logger="voxling.skills"):
         out = run(r.call("system.boom", {"path": SECRET}, mode="background"))
         assert out["ok"] is False and out["status"] == "failed" and out["error"] == INTERNAL_ERROR
         assert "RuntimeError" in out["summary"] and SECRET not in out["summary"]
@@ -307,12 +307,12 @@ def test_cancelling_a_call_cancels_it():
 
 def test_one_info_line_per_call_with_no_arguments_or_results(caplog):
     r, _ = runner()
-    with caplog.at_level(logging.INFO, logger="vayke.skills"):
+    with caplog.at_level(logging.INFO, logger="voxling.skills"):
         run(r.call("files.echo", {"text": "secret-x"}, mode="background"))
         run(r.call("files.remove", {"path": SECRET}, mode="background", confirm=Asker(False)))
         run(r.call("files.echo", {"text": "x"}, mode="dry-run"))
         run(r.call("nope." + SECRET.replace("-", "_"), {}, mode="background"))
-    lines = [rec.getMessage() for rec in caplog.records if rec.name == "vayke.skills.runner"]
+    lines = [rec.getMessage() for rec in caplog.records if rec.name == "voxling.skills.runner"]
     assert len(lines) == 4
     assert lines[0].startswith("skill files.echo: risk safe,") and lines[0].endswith(" s, ok")
     assert lines[1].startswith("skill files.remove: risk confirm,") and lines[1].endswith("failed (declined)")

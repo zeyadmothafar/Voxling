@@ -3,13 +3,13 @@
     python requirements/lock.py             # with hashes, looked up on PyPI
     python requirements/lock.py --no-hashes
 
-Run it with the Python of an environment where Vayke is installed with its "dev" and
+Run it with the Python of an environment where Voxling is installed with its "dev" and
 "connections" extras and the whole test suite passes (requirements/README.md). It reads
 pyproject.toml, follows every requirement through the installed packages' own metadata (markers
 evaluated for this Python on this PC: the files are for 64-bit CPython 3.11 on Windows) and pins
 each package at the version installed here:
 
-* lock.txt      what the installed app runs on: Vayke's dependencies and the "connections" extra
+* lock.txt      what the installed app runs on: Voxling's dependencies and the "connections" extra
                 (the installer always ships the MCP SDK). packaging/build.ps1 builds from it.
 * lock-dev.txt  lock.txt and the test tools (the "dev" extra). The CI tests install it.
 
@@ -44,13 +44,13 @@ def closure(roots: list[str]) -> dict[str, tuple[str, set[str]]]:
     found: dict[str, tuple[str, set[str]]] = {}
     seen: set[tuple[str, frozenset[str]]] = set()
     problems: list[str] = []
-    todo = [(Requirement(r), "vayke", frozenset({""})) for r in roots]
+    todo = [(Requirement(r), "voxling", frozenset({""})) for r in roots]
     while todo:
         req, parent, extras = todo.pop()
         if req.marker is not None and not any(req.marker.evaluate({"extra": e}) for e in extras):
             continue
         name = canonicalize_name(req.name)
-        if name == "vayke":
+        if name == "voxling":
             continue
         dist = dists.get(name)
         if dist is None:
@@ -73,7 +73,7 @@ def closure(roots: list[str]) -> dict[str, tuple[str, set[str]]]:
 
 def hashes(name: str, version: str) -> list[str]:
     url = PYPI.format(name=urllib.parse.quote(name), version=urllib.parse.quote(version, safe=""))
-    req = urllib.request.Request(url, headers={"User-Agent": "vayke-requirements-lock", "Accept": "application/json"})
+    req = urllib.request.Request(url, headers={"User-Agent": "voxling-requirements-lock", "Accept": "application/json"})
     with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 - a fixed https URL
         files = json.load(resp)["urls"]
     found = sorted({f["digests"]["sha256"] for f in files if f.get("digests", {}).get("sha256")})
@@ -86,7 +86,7 @@ def write(path: Path, title: str, pins: dict[str, tuple[str, set[str]]], with_ha
           include: str | None = None) -> None:
     lines = [
         f"# {title}",
-        "# Made by requirements/lock.py from the packages installed where Vayke's tests passed:",
+        "# Made by requirements/lock.py from the packages installed where Voxling's tests passed:",
         f"# CPython {platform.python_version()} ({platform.architecture()[0]}) on Windows. Refresh: requirements/README.md.",
     ]
     if with_hashes:
@@ -117,7 +117,7 @@ def main() -> None:
     everything = closure(list(project["dependencies"]) + list(extras.get("connections", []))
                          + list(extras.get("dev", [])))
     dev_only = {k: v for k, v in everything.items() if k not in app}
-    write(HERE / "lock.txt", "Vayke's runtime dependencies and the connections extra, at exact versions.",
+    write(HERE / "lock.txt", "Voxling's runtime dependencies and the connections extra, at exact versions.",
           app, not args.no_hashes)
     write(HERE / "lock-dev.txt", "Everything lock.txt pins, and the test tools (the dev extra).",
           dev_only, not args.no_hashes, include="lock.txt")

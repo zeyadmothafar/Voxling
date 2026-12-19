@@ -1,0 +1,1461 @@
+"""Runs one background skill call for either path (the live tool ``skill`` and
+the planner's ``do`` line), with the same checks every time.
+
+    call(name, args, mode=..., confirm=...)
+      arguments with a certain slip (``file_path`` for ``path``, "5" for 5, "pdf" for ["pdf"], ["x"] for "x")
+        -> fixed first, before every check below, with ``args_note`` in the result saying what was read how
+      unknown skill / skills turned off / arguments that do not fit ``params``  -> refused, plain error
+        (an unknown field is named with the skill's real ones, never dropped)
+      mode "guide"    -> refused: the model explains how the user can do it instead
+      mode "dry-run"  -> ``describe(args)``, nothing runs (and what it would ask or refuse)
+      otherwise ``risk(args, ctx)``:
+        deny     -> refused with the reason
+        confirm  -> ``await confirm(request)``; runs only on a yes
+        safe     -> runs
+      run with a timeout (60 s, Office 120 s); every exception becomes a failed result
+
+``confirm`` is the caller's way to ask the user: the live path's spoken-or-click
+confirmation, the typed path's pill. The request has the executor's shape:
+``{"kind": risk kind, "title": describe(args), "detail": reason, "x": None,
+"y": None, "skill": name}``. The setting ``confirmations`` off skips the
+question only for the kinds "files" and "system", and not even those when the call
+is in a protected area (``allow_all.skill_category``); deleting, sending, commands,
+installing, network and privacy always ask. Allow everything (``core.allow_all``)
+skips every question except the protected ones (``allow_all.skill_category``:
+money, credentials, personal data or files leaving the PC, security, unclear),
+which ask whatever ``confirmations`` says; a call done without its question is
+marked so in the job's receipt. Settings > Apps "Ask first" always asks.
+
+One INFO line per call: the skill, its risk level, how long, ok or why not (for invalid arguments, the
+field's name and the kind of problem), and any fixed slips by field name. Never an argument's value or the result.
+"""
+from __future__ import annotations
+
+import asyncio
+import contextvars
+import hashlib
+import json
+import logging
+import math
+import re
+import time
+import traceback
+from pathlib import Path
+from typing import Any, Awaitable, Callable
+
+from ..core import save_place
+from ..core.text import N_, fmt, join
+from .base import GROUPS, REGISTRY, Risk, Skill, SkillContext, SkillResult, load_all
+
+log = logging.getLogger("voxling.skills.runner")
+
+DEFAULT_TIMEOUT_S = 60.0
+GROUP_TIMEOUT_S: dict[str, float] = {"office": 120.0, "images": 180.0}
+# Kinds whose question the setting "Ask before risky actions" may skip. Everything else always asks.
+SKIPPABLE_KINDS = frozenset({"files", "system"})
+ALWAYS_ASK_KINDS = frozenset({"delete", "send", "command", "install", "network", "privacy", "power", "quit"})
+CATALOGUE_BUDGET = 6_905  # bytes of skill catalogue in a prompt (room for office.do, office.excel_total_row, the three whole-job skills and files.find's count: the others stay as they were)
+MAX_ARGS_TEXT = 20_000  # characters of arguments given as JSON text
+
+Confirm = Callable[[dict], Awaitable[bool]]
+# The calls ``call`` is running skipped their question (Allow everything): its receipt says so.
+_UNASKED: contextvars.ContextVar[list | None] = contextvars.ContextVar("voxling_skill_unasked", default=None)
+# What ``_call`` did to the arguments of the call ``call`` is running: ``fixes``, ``problems`` (a refused
+# field and the kind of problem) and ``args`` (the fixed arguments, when there were fixes).
+_ARGS_INFO: contextvars.ContextVar[dict | None] = contextvars.ContextVar("voxling_skill_args_info", default=None)
+
+# While a call runs: how a whole-job skill (``skills.chains``) runs each of its steps, through this same runner with
+# the same mode and the same way to ask the user, so every step gets every check a single call gets.
+STEP: contextvars.ContextVar[Callable[[str, Any], Awaitable[dict]] | None] = contextvars.ContextVar(
+    "voxling_skill_step", default=None)
+
+# The status of a call, for callers (the executor maps it to its error codes) and the model.
+DONE, PRACTICE, INVALID, UNKNOWN, OFF, REFUSED, DENIED, DECLINED, TIMEOUT, FAILED = (
+    "done", "practice", "invalid", "unknown", "off", "refused", "denied", "declined", "timeout", "failed")
+ASKING = save_place.ASKING  # nothing was done: Voxling first asks where to save (``core.save_place``)
+
+OFF_ERROR = N_("Background skills are turned off in Settings > Safety.")  # tr: why a step did not work
+GUIDE_ERROR = N_("In “Show me how”, Voxling explains and points; it does not do the job itself.")  # tr: why a step did not work
+DECLINED_ERROR = N_("You did not allow this step.")  # tr: why a step did not work
+NO_ANSWER_ERROR = N_("Nobody answered in time, so Voxling did not do it.")  # tr: why a step did not work
+NO_WAY_TO_ASK = N_("This step needs your yes, and Voxling had no way to ask.")  # tr: why a step did not work
+INTERNAL_ERROR = N_("That did not work because of a problem inside Voxling.")  # tr: why a step did not work
+TIMEOUT_ERROR = N_("That took too long, so Voxling stopped waiting for it.")  # tr: why a step did not work
+BAD_ARGS_ERROR = N_("Voxling could not do that as it was asked.")  # tr: why a step did not work
+NOT_CHANGED_ERROR = N_("Voxling checked afterwards, and the change was not there.")  # tr: why a step did not work: the skill said it worked, but reading the result back showed nothing changed
+# For the model, with a change that was not read back (``voxling.brain.evidence``).
+UNCONFIRMED_HINT = ("Voxling did not read this change back. Before telling the user it is done, confirm it on the "
+                    "screen (the check tool, where there is one); if you cannot, say what you did and that you "
+                    "could not confirm it.")
+
+
+# --------------------------------------------------------------------------- argument checking
+
+_TYPE_WORDS = {
+    "object": "an object", "string": "text", "integer": "a whole number", "number": "a number",
+    "boolean": "true or false", "array": "a list",
+}
+
+
+def _fits_type(kind: str, value: Any) -> bool:
+    if kind == "object":
+        return isinstance(value, dict)
+    if kind == "string":
+        return isinstance(value, str)
+    if kind == "integer":
+        return isinstance(value, int) and not isinstance(value, bool) or (
+            isinstance(value, float) and value.is_integer())
+    if kind == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if kind == "boolean":
+        return isinstance(value, bool)
+    if kind == "array":
+        return isinstance(value, list)
+    if kind == "null":
+        return value is None
+    return True  # a type this checker does not know is not held against the call
+
+
+def _show(value: Any) -> str:
+    text = json.dumps(value, ensure_ascii=False) if not isinstance(value, str) else f'"{value}"'
+    return text if len(text) <= 40 else text[:39] + "…"
+
+
+# The kinds of problem the log names for a refused field: the field's name and one of these, never its value.
+MISSING, WRONG_TYPE, UNKNOWN_FIELD, NOT_AN_OPTION, OUT_OF_RANGE, BAD_LENGTH, BAD_COUNT, GIVEN_TWICE = (
+    "missing", "wrong type", "unknown", "not one of the options", "out of range", "wrong length",
+    "wrong number of items", "given twice")
+
+# The slips ``check_args`` fixes when it is given a ``fixes`` list: only those whose meaning is certain.
+# Each fix is ``(where, how)``: how is "number", "boolean" (text that parses exactly), "list" (one value
+# given for a list) or "single" (a list of one given for one value); ``apply_aliases`` adds "alias:<name>".
+_NUMBER_TEXT = re.compile(r"[+-]?(?:0|[1-9]\d{0,14})(?:\.\d{1,15})?")
+_SEVERAL = re.compile(r"[,;\n]")  # "pdf, docx" may be one item or two: not wrapped, refused
+
+
+def _coerce(kinds: list, value: Any, shape_ok: bool) -> tuple[Any, str]:
+    """``value`` read as one of ``kinds`` when the slip is certain, with how; else ``(value, "")``."""
+    if isinstance(value, str):
+        for kind in kinds:
+            if kind in ("integer", "number") and _NUMBER_TEXT.fullmatch(value):
+                number: int | float = float(value) if "." in value else int(value)
+                if kind == "integer" and not float(number).is_integer():
+                    continue
+                return number, "number"
+            if kind == "boolean" and value.lower() in ("true", "false"):
+                return value.lower() == "true", "boolean"
+    if not shape_ok:
+        return value, ""
+    if ("array" in kinds and value is not None and not isinstance(value, list)
+            and not (isinstance(value, str) and _SEVERAL.search(value))):
+        return [value], "list"
+    if isinstance(value, list) and len(value) == 1 and "array" not in kinds:
+        return value[0], "single"
+    return value, ""
+
+
+def _quoted(keys: list) -> str:
+    names = [f'"{str(k)[:30]}"' for k in keys[:6]]
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " or " + names[-1]
+
+
+def check_args(schema: dict[str, Any], value: Any, where: str = "args", *, fixes: list | None = None,
+               report: list | None = None) -> tuple[Any, str]:
+    """``(value, "")`` when ``value`` fits the JSON Schema subset skills use, else ``(value, error)``.
+
+    The subset: type (object, string, integer, number, boolean, array), properties, required,
+    additionalProperties (unknown keys are refused unless it is true), enum, minimum, maximum,
+    minLength, maxLength, items, minItems, maxItems. Whole floats given for an integer come back as
+    ints. Errors are plain sentences the model can act on; every unknown key of an object is named at once.
+
+    With a ``fixes`` list, slips whose meaning is certain are fixed and each is appended as
+    ``(where, how)`` (see ``_coerce``); a list of values is never wrapped item by item (``["Name", "Age"]``
+    for a list of rows may be one row or one column). ``report`` receives ``(field, problem)`` for an error.
+    """
+    return _check(schema, value, where, fixes, report, shape_ok=True, wrapped=False)
+
+
+def _check(schema: Any, value: Any, where: str, fixes: list | None, report: list | None, *,
+           shape_ok: bool, wrapped: bool) -> tuple[Any, str]:
+    def bad(problem: str, error: str, field: str = where) -> tuple[Any, str]:
+        if report is not None:
+            report.append((field, problem))
+        return value, error
+
+    if isinstance(value, float) and not math.isfinite(value):
+        return bad(WRONG_TYPE, f"{where} must be a finite number.")
+    if not isinstance(schema, dict) or not schema:
+        return value, ""
+    kind = schema.get("type")
+    kinds = kind if isinstance(kind, list) else [kind] if isinstance(kind, str) else []
+    if kinds and not any(_fits_type(k, value) for k in kinds):
+        if fixes is not None:
+            candidate, how = _coerce(kinds, value, shape_ok)
+            if how:
+                more: list = []
+                # A value wrapped in a list that still does not fit is refused as it was sent.
+                checked, error = _check(schema, candidate, where, more, report if how != "list" else None,
+                                        shape_ok=False, wrapped=how == "list")
+                if not error:
+                    fixes.append((where, how))
+                    fixes.extend(more)
+                    return checked, ""
+                if how != "list":
+                    return value, error
+        want = " or ".join(_TYPE_WORDS.get(k, k) for k in kinds)
+        return bad(WRONG_TYPE, f"{where} must be {want}.")
+    if (isinstance(value, float) and "integer" in kinds and value.is_integer() and "number" not in kinds
+            and abs(value) <= 2 ** 53):  # 1e308 is "an integer" too, and would become a 308-digit count
+        value = int(value)
+    if "enum" in schema and isinstance(schema["enum"], list) and value not in schema["enum"]:
+        options = ", ".join(_show(v) for v in schema["enum"][:12])
+        return bad(NOT_AN_OPTION, f"{where} must be one of {options}.")
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if isinstance(schema.get("minimum"), (int, float)) and value < schema["minimum"]:
+            return bad(OUT_OF_RANGE, f"{where} must be at least {schema['minimum']}.")
+        if isinstance(schema.get("maximum"), (int, float)) and value > schema["maximum"]:
+            return bad(OUT_OF_RANGE, f"{where} must be at most {schema['maximum']}.")
+    if isinstance(value, str):
+        if isinstance(schema.get("maxLength"), int) and len(value) > schema["maxLength"]:
+            return bad(BAD_LENGTH, f"{where} is too long: at most {schema['maxLength']} characters.")
+        if isinstance(schema.get("minLength"), int) and len(value) < schema["minLength"]:
+            return bad(BAD_LENGTH, f"{where} is too short: at least {schema['minLength']} characters.")
+    if isinstance(value, list):
+        if isinstance(schema.get("maxItems"), int) and len(value) > schema["maxItems"]:
+            return bad(BAD_COUNT, f"{where} has too many items: at most {schema['maxItems']}.")
+        if isinstance(schema.get("minItems"), int) and len(value) < schema["minItems"]:
+            return bad(BAD_COUNT, f"{where} needs at least {schema['minItems']} items.")
+        items = schema.get("items")
+        if isinstance(items, dict):
+            out = []
+            for i, item in enumerate(value):
+                # An item is only wrapped inside a list Voxling itself made of one value: "x" for a list
+                # of rows is the one cell [["x"]].
+                item, error = _check(items, item, f"{where}[{i}]", fixes, report, shape_ok=wrapped, wrapped=False)
+                if error:
+                    return value, error
+                out.append(item)
+            value = out
+    if isinstance(value, dict):
+        props = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
+        required = [r for r in schema.get("required", []) if isinstance(r, str)]
+        missing = [r for r in required if r not in value]
+        extra = schema.get("additionalProperties")
+        open_ended = extra is True or isinstance(extra, dict) or (not props and extra is None)
+        unknown = [] if open_ended else [key for key in value if key not in props]
+        if unknown:  # with any missing field, in one refusal: one retry fixes both
+            allowed = ", ".join(props) or "nothing"
+            if report is not None:
+                report.extend((f"{where}.{key}", UNKNOWN_FIELD) for key in unknown[:3])
+                report.extend((f"{where}.{key}", MISSING) for key in missing[:1])
+            needs = f"{where} needs {', '.join(missing)}. " if missing else ""
+            return value, f"{needs}{where} has no {_quoted(unknown)}; it takes {allowed}."
+        if missing:
+            return bad(MISSING, f"{where} needs {', '.join(missing)}.", f"{where}.{missing[0]}")
+        out_obj = {}
+        for key, item in value.items():
+            sub = props.get(key)
+            if sub is None:
+                if isinstance(extra, dict):
+                    item, error = _check(extra, item, f"{where}.{key}", fixes, report, shape_ok=True, wrapped=False)
+                    if error:
+                        return value, error
+                out_obj[key] = item
+                continue
+            item, error = _check(sub, item, f"{where}.{key}", fixes, report, shape_ok=True, wrapped=False)
+            if error:
+                return value, error
+            out_obj[key] = item
+        value = out_obj
+    return value, ""
+
+
+# --------------------------------------------------------------------------- slips in argument names
+
+# Other names models write for a field, mapped to the skill's own, applied only where the skill has that
+# field and has no field of the other name. Only names whose meaning is certain for that skill: an unknown
+# name is refused with the skill's real ones, never dropped (a dropped path could save a file somewhere else).
+COMMON_ALIASES: dict[str, str] = {
+    "file_path": "path", "filepath": "path", "full_path": "path", "file_paths": "paths", "filepaths": "paths",
+}
+ARG_ALIASES: dict[str, dict[str, str]] = {
+    # "query" and "type" are not here: a name or the file's text? a kind or an extension? Refused, named.
+    "files.find": {
+        "path": "folder", "directory": "folder", "dir": "folder", "folder_path": "folder", "location": "folder",
+        "search_folder": "folder", "root": "folder",
+        "extension": "extensions", "file_extension": "extensions", "file_extensions": "extensions",
+        "file_type": "extensions", "file_types": "extensions", "filetype": "extensions", "ext": "extensions",
+        "pattern": "name", "name_pattern": "name", "filename": "name", "file_name": "name",
+        "contains": "text", "content": "text",
+        "max_results": "limit", "max": "limit",
+        "modified_days": "modified_within_days", "modified_in_last_days": "modified_within_days",
+        "within_days": "modified_within_days",
+    },
+    # "rows", "headers" and "path" are not here: dummy data or values? A save it cannot do? Refused, named.
+    "office.excel_new": {
+        "data": "values", "cells": "values", "table_values": "values",
+        "sheet_name": "sheet", "worksheet": "sheet", "worksheet_name": "sheet",
+        "start_cell": "start", "top_left": "start",
+    },
+    "office.word_new": {
+        "file": "path", "filename": "path", "file_name": "path", "save_as": "path", "save_path": "path",
+        "save_to": "path", "output_path": "path",
+        "content": "text", "contents": "text", "body": "text",
+        "document_title": "title", "doc_title": "title",
+    },
+}
+
+
+def apply_aliases(name: str, params: dict, args: dict, report: list | None = None) -> tuple[dict, list, str]:
+    """``(args, fixes, error)``: known other names of ``name``'s fields (``ARG_ALIASES``) read as the real
+    ones, keeping their place. A name given together with its real field is an error: which one was meant?"""
+    props = params.get("properties") if isinstance(params, dict) else None
+    if not isinstance(props, dict) or not props or not isinstance(args, dict):
+        return args, [], ""
+    # A connected app's tool is not Voxling's: what its fields mean is not certain, so it gets no other names.
+    table = {} if str(name).startswith("mcp.") else {**COMMON_ALIASES, **ARG_ALIASES.get(name, {})}
+    if not table:
+        return args, [], ""
+    out: dict = {}
+    fixes: list = []
+    for key, value in args.items():
+        target = table.get(key) if isinstance(key, str) and key not in props else None
+        if target is None or target not in props:
+            out[key] = value
+            continue
+        if target in args or target in out:
+            first = target if target in args else next(a for a, how in fixes if how == f"alias:{target}")
+            if report is not None:
+                report.append((key, GIVEN_TWICE))
+            return args, [], (f'args has both "{key}" and "{first}" for {target}; give only one, as {target}.')
+        out[target] = value
+        fixes.append((key, f"alias:{target}"))
+    return out, fixes, ""
+
+
+class Settled:
+    """Arguments after ``settle_args``: fixed (with ``fixes``) or refused (``error``, ``problems``)."""
+
+    __slots__ = ("args", "error", "fixes", "problems")
+
+    def __init__(self, args: Any, error: str, fixes: list, problems: list) -> None:
+        self.args, self.error, self.fixes, self.problems = args, error, fixes, problems
+
+
+def _bare(where: str) -> str:
+    return where[5:] if where.startswith("args.") else where
+
+
+def settle_args(skill: Any, args: dict, *, aliases: bool = True) -> Settled:
+    """A skill's arguments as the runner checks them: other names (``apply_aliases``), the skill's own
+    ``normalize``, then ``check_args`` with its certain fixes. Field names in ``fixes`` lose ``args.``."""
+    params = getattr(skill, "params", None) or {"type": "object"}
+    fixes: list = []
+    problems: list = []
+    if aliases:
+        args, fixes, error = apply_aliases(getattr(skill, "name", ""), params, args, problems)
+        if error:
+            return Settled(args, error, [], problems)
+    tidy = getattr(skill, "normalize", None)  # optional: fix obvious near-misses before checking
+    if callable(tidy) and isinstance(args, dict):
+        before = list(args)
+        try:
+            tidied = tidy(dict(args))
+        except Exception:
+            log.debug("normalize failed for %s", getattr(skill, "name", "?"), exc_info=True)
+        else:
+            if isinstance(tidied, dict):
+                gone = [k for k in before if k not in tidied]
+                new = [k for k in tidied if k not in before]
+                if gone:  # the skill's own normalize read a field under another name: say so too
+                    fixes.append((", ".join(map(str, gone)),
+                                  "alias:" + ", ".join(map(str, new)) if new else "folded"))
+            args = tidied
+    found: list = []
+    args, error = check_args(params, args, fixes=found, report=problems)
+    fixes.extend((_bare(where), how) for where, how in found)
+    return Settled(args, error, fixes, [(_bare(field), problem) for field, problem in problems])
+
+
+_FIX_NOTES = {"number": "{f} was text, read as a number", "boolean": "{f} was text, read as true/false",
+              "list": "{f} was one value, read as a list", "single": "{f} was a list of one, read as that value",
+              "folded": "{f} was read into the skill's other fields"}
+_FIX_LOGS = {"number": "{f} (text as a number)", "boolean": "{f} (text as true/false)",
+             "list": "{f} (one value as a list)", "single": "{f} (list of one as the value)",
+             "folded": "{f} (read into other fields)"}
+_PLAIN_FIELD = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,39}(?:(?:\.[A-Za-z_][A-Za-z0-9_]{0,39})|\[\d{1,4}\])*")
+ODD_FIELD = "(a field with an odd name)"
+
+
+def fixes_note(fixes: list) -> str:
+    """For the model: what Voxling read differently from how it was written, so it writes it right next time."""
+    parts = []
+    for field, how in fixes[:8]:
+        if how.startswith("alias:"):
+            parts.append(f"read {field} as {how[6:]}")
+        else:
+            parts.append(_FIX_NOTES.get(how, "{f} was adjusted").format(f=field))
+    return ("Voxling adjusted the arguments: " + "; ".join(parts) + ". Write them that way next time.") if parts else ""
+
+
+def _log_field(field: str) -> str:
+    """A field's name for the log; a name that is not a plain identifier may be text, so it is not written."""
+    names = [part.strip() for part in str(field).split(",")]
+    return ", ".join(n if _PLAIN_FIELD.fullmatch(n) else ODD_FIELD for n in names)
+
+
+def fixes_log(fixes: list) -> str:
+    """For the log: field names and the kind of fix, never a value."""
+    parts = []
+    for field, how in fixes[:8]:
+        if how.startswith("alias:"):
+            parts.append(f"{_log_field(field)}->{_log_field(how[6:])} (name)")
+        else:
+            parts.append(_FIX_LOGS.get(how, "{f} (adjusted)").format(f=_log_field(field)))
+    return ", ".join(parts)
+
+
+def _field_help(skill: Any, problems: list) -> str:
+    """`` values: <its description>`` for the top-level field a refusal is about (not an unknown one)."""
+    if not problems or problems[0][1] in (UNKNOWN_FIELD, GIVEN_TWICE):
+        return ""
+    top = re.match(r"[A-Za-z_][A-Za-z0-9_]*", str(problems[0][0]))
+    props = (getattr(skill, "params", None) or {}).get("properties") or {}
+    spec = props.get(top.group(0)) if top and isinstance(props, dict) else None
+    about = " ".join(str(spec.get("description") or "").split()) if isinstance(spec, dict) else ""
+    return f" {top.group(0)}: {about}" if about else ""
+
+
+def parse_args_text(raw: Any) -> tuple[dict | None, str]:
+    """Arguments as the model sent them: an object, JSON text of one, or nothing."""
+    if raw is None or raw == "":
+        return {}, ""
+    if isinstance(raw, dict):
+        try:  # the same size limit as text: an object can carry a megabyte just as well
+            size = len(json.dumps(raw, ensure_ascii=False, default=str))
+        except (TypeError, ValueError, RecursionError):
+            return None, "args contains values that are not plain text, numbers, lists or objects."
+        if size > MAX_ARGS_TEXT:
+            return None, f"args is too long: at most {MAX_ARGS_TEXT} characters."
+        return raw, ""
+    if isinstance(raw, str):
+        text = raw.strip()
+        if len(text) > MAX_ARGS_TEXT:
+            return None, f"args is too long: at most {MAX_ARGS_TEXT} characters."
+        if not text:
+            return {}, ""
+        try:
+            value = json.loads(text)
+        except json.JSONDecodeError as exc:
+            return None, f"args is not valid JSON ({exc.msg} at character {exc.pos})."
+        except (ValueError, RecursionError):
+            return None, "args contains an oversized number or too many nested objects."
+        if not isinstance(value, dict):
+            return None, "args must be a JSON object, such as {\"path\": \"Desktop\"}."
+        return value, ""
+    return None, "args must be an object."
+
+
+# --------------------------------------------------------------------------- the catalogue
+
+
+def _type_hint(spec: dict) -> str:
+    if not isinstance(spec, dict):
+        return ""
+    if isinstance(spec.get("enum"), list) and 0 < len(spec["enum"]) <= 6:
+        return "|".join(str(v) for v in spec["enum"])
+    kind = spec.get("type")
+    if isinstance(kind, list):
+        kind = next((k for k in kind if k != "null"), "")
+    return {"integer": "int", "number": "num", "boolean": "bool", "array": "list", "object": "obj"}.get(
+        str(kind or ""), "")
+
+
+def args_hint(params: dict, *, upto: int | None = None, types: bool = True) -> str:
+    """``path, text, overwrite?:bool`` from a skill's ``params``: every required argument, then
+    optional ones marked ``?`` while fewer than ``upto`` are shown (None: all), then ``…`` for any
+    left out; with short types."""
+    props = params.get("properties") if isinstance(params, dict) else None
+    if not isinstance(props, dict) or not props:
+        return ""
+    required = set(params.get("required", []) or [])
+    room = None if upto is None else max(0, upto - sum(1 for k in props if k in required))
+    parts, left_out = [], False
+    for key, spec in props.items():
+        if key not in required:
+            if room is not None:
+                if room <= 0:
+                    left_out = True
+                    continue
+                room -= 1
+        hint = _type_hint(spec) if types else ""
+        mark = "" if key in required else "?"
+        parts.append(f"{key}{mark}:{hint}" if hint else f"{key}{mark}")
+    if left_out:
+        parts.append("…")
+    return ", ".join(parts)
+
+
+_SENTENCE_END = re.compile(r"(?<!\be\.g)(?<!\bi\.e)(?<!\betc)(?<!\bvs)\.\s")
+
+
+def _first_sentence(text: str, limit: int | None) -> str:
+    """The first sentence, cut at a word to at most ``limit`` characters (with ``…``)."""
+    text = " ".join((text or "").split())
+    if limit is None:
+        return text
+    m = _SENTENCE_END.search(text)
+    if m:
+        text = text[: m.start() + 1]
+    if len(text) <= limit:
+        return text
+    cut = text[: max(1, limit - 1)]
+    if " " in cut[limit // 2:]:
+        cut = cut.rsplit(" ", 1)[0]
+    return cut.rstrip(" ,;:(-") + "…"
+
+
+def catalogue(registry: dict[str, Skill], *, budget: int = CATALOGUE_BUDGET) -> str:
+    """The skills for a prompt, grouped by ``GROUPS``: ``name(args): summary``, one per line.
+
+    When it is longer than ``budget`` bytes it is tightened step by step, keeping what the model
+    needs most (the names and their arguments): argument types and group descriptions go first,
+    then summaries are cut to their first sentence and shortened while optional arguments are
+    shown only up to a few per skill (a skill whose arguments are all optional keeps its first ones)."""
+    if not registry:
+        return ""
+    by_group: dict[str, list[Skill]] = {}
+    for skill in registry.values():
+        by_group.setdefault(skill.group, []).append(skill)
+    order = [g for g in GROUPS if g in by_group] + sorted(g for g in by_group if g not in GROUPS)
+
+    def render(types: bool, upto: int | None, limit: int | None, groups: bool) -> str:
+        lines = []
+        for group in order:
+            head = GROUPS.get(group, "")
+            lines.append(f"[{group}] {head}" if groups and head else f"[{group}]")
+            for s in sorted(by_group[group], key=lambda s: s.name):
+                # Dropping body or the search scope turns a populated draft into
+                # a blank window, or a folder lookup into a PC-wide search.
+                keep_all = s.name in ("office.outlook_draft", "web.email", "files.find", "office.ppt_read",
+                                      "web.calendar", "office.ppt_new", "office.ppt_update",
+                                      "images.generate", "office.add_image", "web.video_time",
+                                      "web.video_summary", "web.mail_draft", "web.mail_attach",
+                                      "office.word_new", "office.excel_to_word", "web.mail_with_files")
+                hint = args_hint(s.params or {}, upto=None if keep_all else upto, types=types)
+                lines.append(f"{s.name}({hint}): {_first_sentence(str(s.summary or ''), limit)}")
+        return "\n".join(lines)
+
+    def fits(text: str) -> bool:
+        return len(text.encode("utf-8")) <= budget
+
+    for types, groups in ((True, True), (False, True), (False, False)):
+        text = render(types, None, None, groups)
+        if fits(text):
+            return text
+    # A useful sentence about each skill is worth more than its rarely used optional arguments,
+    # but the first arguments of a skill are needed to call it at all.
+    tries = [(upto, limit) for limit in range(160, 49, -10) for upto in (None, 4, 3)]
+    tries += [(upto, limit) for limit in range(45, 19, -5) for upto in (None, 4, 3, 2)]
+    for upto, limit in tries:
+        text = render(False, upto, limit, False)
+        if fits(text):
+            return text
+    return text
+
+
+# --------------------------------------------------------------------------- the runner
+
+
+def _where(exc: BaseException) -> str:
+    """``file.py:123`` of the innermost frame: enough to find a bug, nothing about the call."""
+    try:
+        frame = traceback.extract_tb(exc.__traceback__)[-1]
+        return f"{Path(frame.filename).name}:{frame.lineno}"
+    except Exception:
+        return "?"
+
+
+def _dark_theme(text: str) -> dict[str, str]:
+    """Resolve an explicit two-colour dark palette locally, including preference notes."""
+    if not re.search(r"\bblack\b|أسود|اسود|سوداء", text):
+        return {}
+    if re.search(r"\b(?:no|avoid|without|don't|except)\b|بدون|لا ", text):
+        return {}
+    colors = {r"\borange\b|برتقالي": "#FF7900", r"\bblue\b|أزرق|ازرق": "#59ADFF",
+              r"\bgreen\b|أخضر|اخضر": "#53D58B", r"\bgold\b|ذهبي": "#FFD05A",
+              r"\bred\b|أحمر|احمر": "#FF625A"}
+    found = [color for pattern, color in colors.items() if re.search(pattern, text)]
+    if len(found) != 1:
+        return {}
+    return {"background": "#101010", "foreground": "#FFFFFF", "accent": found[0]}
+
+
+def _powerpoint_open() -> bool:
+    from .office import process_running
+
+    try:
+        return process_running("POWERPNT.EXE")
+    except Exception:  # noqa: BLE001 - never block a request on the process check
+        return False
+
+
+class DraftTracker:
+    """One user request, including retries, live actions and delegated work.
+
+    Keep no email text. A cancelled worker can still display its window, so
+    while its outcome is uncertain don't let a retry open a second one.
+    """
+
+    def __init__(self, request: str = "") -> None:
+        from .calendar_event import requested_time
+
+        # A live model sometimes skips files.open and calls ppt_read with only
+        # a path. Preserve an explicit open request, never infer it from a
+        # document's contents or from the mere presence of a file in Explorer.
+        text = " ".join(request.casefold().replace("’", "'").split())
+        self.deck_created = ""
+        self.deck_pending = False
+        self.deck_revision = bool(re.search(
+            r"^(?:in )?(?:arabic|english|بالعربي[ةه]?|بالإنجليزية)(?: please)?[.!?]?$|"
+            r"\b(?:translate|revise|restyle|recolor|switch|convert|edit|update|modify|redesign)\b|"
+            r"\b(?:make|change|turn|redo|put) (?:it|that|this|the|my|these)\b|"
+            r"(?:ترجم|عدّل|عدل|غيّر|غير|اجعله|خليه|حوّل|حول العرض)", text)
+            and not re.search(r"\b(?:create|build|make|design|generate) (?:me )?a[n]? |"
+                              r"\b(?:another|new|separate|second) (?:\w+ ){0,2}"
+                              r"(?:presentation|deck|powerpoint)\b|عرض(?:ا|اً)? (?:جديد|آخر|ثاني)", text))
+        self.deck_theme = _dark_theme(text)
+        self.style_requested = bool(re.search(r"theme|color|colour|background|palette|لون|ألوان|خلفية|ثيم", text))
+        self.images: dict[bytes, dict | None] = {}
+        self.requested_time = requested_time(text)
+        self.calendar_edit = bool(
+            re.search(r"\b(?:reschedule|move|fix|correct|change|adjust|edit)\b|عدل|عدّل|غير الوقت", text)
+            and not re.search(r"\b(?:create|schedule|make|add|new)\b", text))
+        self.calendar_drafts: dict[bytes, dict] = {}
+        self.show_deck = bool(re.search(
+            r"(?<!the )(?<!an )\b(?:open|bring up|display|show me)\s+(?:(?:the|this|my|that|a)\s+)?"
+            r"(?:presentation|power\s?point|deck|slides?|pptx?)\b|"
+            r"(?:افتح|إفتح|اعرض|أعرض)(?: لي)? (?:ال)?(?:عرض|بوربوينت|برزنتيشن)", text)
+            and not re.search(r"\b(?:don't|do not|never|without|already|in the background)\b|لا |بدون|بالخلفية", text))
+        self.shown: dict[Path, bool] = {}
+        self.read_document = False
+        self.opened_summary = False
+        self.opened: set[bytes] = set()
+        self.uncertain = False
+        self.save = save_place.SaveJob(request)  # where this request's new files go, decided once
+
+    @staticmethod
+    def fingerprint(args: dict) -> bytes:
+        fields = {k: v for k, v in args.items() if v}
+        for key in ("subject", "body"):
+            fields[key] = fields.get(key, "").replace("\r\n", "\n").strip()
+        return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).digest()
+
+
+class SkillRunner:
+    """One per brain or conversation. ``registry`` is for tests: a dict of skills used instead of
+    every registered one; ``home`` stands in for the user's profile folder."""
+
+    def __init__(self, settings: Any, secrets: Any = None, events: Any = None, gate: Any = None, *,
+                 registry: dict[str, Skill] | None = None, home: Path | None = None) -> None:
+        self.settings = settings
+        self.secrets = secrets
+        self.events = events
+        self.gate = gate
+        self._registry = registry
+        self.drafts = DraftTracker()
+        self._last_deck = ""
+        self._deck_time = 0.0
+        self.powerpoint_open = _powerpoint_open  # tests replace this
+        self.home = home
+        self.confirm_timeout_s: float | None = None  # None: confirm_timeout_s + 5 s from the settings
+        self._undo_for: dict[int, list[dict]] = {}  # a result's undo calls (SkillResult.undo), until call() notes it
+        self.made: list[dict[str, str]] = []  # the files and documents Voxling made in this conversation (``_note_made``)
+        self._made_answered: set[bytes] = set()  # files.find calls the made files answered (a repeat searches the disk)
+
+    # ------------------------------------------------------------------ what exists
+
+    @property
+    def registry(self) -> dict[str, Skill]:
+        if self._registry is not None:
+            return self._registry
+        connected = _connected_skills()
+        return {**load_all(), **connected} if connected else load_all()
+
+    @property
+    def enabled(self) -> bool:
+        return bool(getattr(self.settings, "skills_enabled", True))
+
+    def names(self) -> list[str]:
+        """The skills named to the model. A connected app's tools beyond a bounded few are left out
+        (``offered`` False) but stay callable: mcp.tools finds them, mcp.call runs them."""
+        if not self.enabled:
+            return []
+        return sorted(n for n, s in self.registry.items() if getattr(s, "offered", True))
+
+    def catalogue(self, budget: int = CATALOGUE_BUDGET) -> str:
+        """Built-in skills by group, then the apps connected through their own MCP servers
+        (one short line each; ``mcp.tools`` gives the details)."""
+        if not self.enabled:
+            return ""
+        registry = self.registry
+        own = {k: v for k, v in registry.items() if getattr(v, "group", "") != "mcp"}
+        text = catalogue(own, budget=budget)
+        if len(own) != len(registry):
+            from ..connections.skills import catalogue as connections_catalogue
+
+            extra = connections_catalogue(registry)
+            if extra:
+                text = f"{text}\n{extra}" if text else extra
+        return text
+
+    def _skill(self, name: str) -> Skill | None:
+        """The skill called ``name``: a registered one, or while "Undo that" runs, an undo step."""
+        skill = self.registry.get(name)
+        if skill is None and isinstance(name, str) and name.startswith("undo."):
+            from .undo import UNDO_SKILLS, UNDOING
+
+            if UNDOING.get():
+                skill = UNDO_SKILLS.get(name)
+        return skill
+
+    def describe(self, name: str, args: Any) -> str:
+        """The skill's own sentence for a call, or its name when it cannot say."""
+        skill = self._skill(name)
+        if skill is None or not isinstance(args, dict):
+            return name
+        try:
+            return " ".join(str(skill.describe(args)).split())[:200] or name
+        except Exception:
+            return name
+
+    def time_limit(self, name: str) -> float | None:
+        """How long a call of this skill may run (seconds), or None for an unknown skill."""
+        skill = self.registry.get(name)
+        return self._timeout(skill) if skill is not None else None
+
+    def _timeout(self, skill: Skill) -> float:
+        own = getattr(skill, "timeout_s", None)
+        if isinstance(own, (int, float)) and not isinstance(own, bool) and own > 0:
+            return float(own)
+        return GROUP_TIMEOUT_S.get(skill.group, DEFAULT_TIMEOUT_S)
+
+    def _confirmations(self) -> bool:
+        value = getattr(self.settings, "confirmations", None)
+        if value is None:
+            value = getattr(self.gate, "confirmations", True)
+        return bool(value)
+
+    # ------------------------------------------------------------------ one call
+
+    async def call(self, name: str, args: Any, *, mode: str, confirm: Confirm | None = None) -> dict:
+        """Run one call and return ``SkillResult.for_model()`` plus ``skill``, ``risk`` and ``status``.
+
+        Never raises, except ``CancelledError`` (Esc twice, the conversation ending)."""
+        started = time.perf_counter()
+        level = "-"
+        known = isinstance(name, str) and name in self.registry
+        out: dict | None = None
+        unasked: list = []
+        token = _UNASKED.set(unasked)
+        info: dict = {"fixes": [], "problems": [], "args": None}
+        info_token = _ARGS_INFO.set(info)
+        job = save_place.JOB.set(getattr(self.drafts, "save", None))
+        step = STEP.set(lambda n, a: self.call(n, a, mode=mode, confirm=confirm))
+        try:
+            out = await self._call(name, args, mode, confirm)
+            level = out.get("risk") or "-"
+            if info["fixes"]:  # a copy (a result may be kept for a repeat call); its undo steps move with it
+                undo = self._undo_for.pop(id(out), None)
+                out = {**out, "args_note": fixes_note(info["fixes"])}
+                if undo is not None:
+                    self._undo_for[id(out)] = undo
+            self._saved(name, args if info["args"] is None else info["args"], out)
+            self._note_made(out.get("skill") or name, args if info["args"] is None else info["args"], out)
+            return out
+        except asyncio.CancelledError:
+            out = {"status": "cancelled"}
+            raise
+        except Exception as exc:  # a bug here must never reach the event loop
+            log.warning("skill runner failed: %s at %s", type(exc).__name__, _where(exc))
+            out = self._result(str(name), "-", FAILED, SkillResult(
+                False, "It failed because of a problem inside Voxling.", error=INTERNAL_ERROR))
+            return out
+        finally:
+            STEP.reset(step)
+            save_place.JOB.reset(job)
+            _UNASKED.reset(token)
+            _ARGS_INFO.reset(info_token)
+            undo = self._undo_for.pop(id(out), None) if out is not None else None
+            self._note(name, args if info["args"] is None else info["args"], out, undo, unasked=bool(unasked))
+            took = time.perf_counter() - started
+            status = (out or {}).get("status", FAILED)
+            ok = status in (DONE, PRACTICE)
+            said = "ok" if ok and status == DONE else "ok (practice)" if ok else f"failed ({status})"
+            if status == INVALID and info["problems"]:  # which field, and what kind of problem: never its value
+                said = "failed (invalid: " + ", ".join(
+                    f"{_log_field(field)} {problem}" for field, problem in info["problems"][:3]) + ")"
+            if info["fixes"]:
+                said += "; fixed: " + fixes_log(info["fixes"])
+            log.info("skill %s: risk %s, %.2f s, %s", (out or {}).get("skill", name) if known else "unknown", level, took,
+                     said)
+
+    @staticmethod
+    def _saved(name: Any, args: Any, out: dict) -> None:
+        """A file the call saved: the model tells the user where (the receipt shows it with Open folder). A file
+        it read or opened is kept for "the same folder as that file"."""
+        try:
+            parsed, _error = parse_args_text(args)
+            save_place.note_result(str(out.get("skill") or name or ""), parsed or {}, out)
+            where = save_place.saved_where(str(out.get("skill") or name or ""), out)
+            data = out.get("data")
+            if where and isinstance(data, dict) and "saved_to" not in data:
+                data["saved_to"] = where
+                out["summary"] = (f"{out.get('summary') or ''} Tell the user where it was saved, by folder and "
+                                  f"file name: {where}").strip()
+        except Exception:  # noqa: BLE001 - never break a call that worked
+            log.debug("noting where a call saved failed", exc_info=True)
+
+    def _note_made(self, name: Any, args: Any, out: dict) -> None:
+        """Remember a file or document the call made, for the rest of the conversation: files.find looks there
+        first, and an attachment given by the bare name of one of them means it."""
+        try:
+            name = str(name or "")
+            if out.get("status") != DONE or not (name in save_place.SAVERS or name in _MAKERS):
+                return
+            data = out.get("data") if isinstance(out.get("data"), dict) else {}
+            parsed, _error = parse_args_text(args)
+            parsed = parsed or {}
+            kind = _MAKERS.get(name) or _MAKERS.get(name.rsplit("_", 1)[0] + "_new", ("", "", ""))
+            app, ext, key = kind
+            paths = [data.get("path")] + list(data.get("paths") or [])
+            saved = [str(p) for p in paths if isinstance(p, str) and Path(p).is_absolute() and Path(p).suffix]
+            if key and any(Path(p).suffix.lower() != ".pdf" for p in saved):  # saved now (a PDF of it is not that)
+                named = str(parsed.get(key) or "")
+                for m in reversed(self.made):
+                    if not m["path"] and m["app"] == app and (not named or m["name"] == named):
+                        self.made.remove(m)
+                        break
+            title = ""
+            if name == "office.ppt_new" and isinstance(parsed.get("slides"), list) and parsed["slides"]:
+                first = parsed["slides"][0]
+                title = str(first.get("title") or "") if isinstance(first, dict) else ""
+            elif name == "office.word_new":
+                title = str(parsed.get("title") or "")
+            title = " ".join(title.split())[:80]
+            for path in saved:
+                self.made = [m for m in self.made if m["path"].casefold() != path.casefold()]
+                self.made.append({"path": path, "name": Path(path).name, "app": app, "ext": Path(path).suffix[1:],
+                                  "title": title})
+            doc = str(data.get(key) or "") if key else ""
+            if not saved and doc and name in _MAKERS:
+                self.made.append({"path": "", "name": doc, "app": app, "ext": ext, "title": title})
+            del self.made[:-MADE_KEPT]
+        except Exception:  # noqa: BLE001 - never break a call that worked
+            log.debug("noting a made file failed", exc_info=True)
+
+    def _note_saved_first(self, saved: Any) -> None:
+        """Documents the mail skills saved while preparing (an attachment named after one never saved): no longer
+        never saved, and now files Voxling made."""
+        for item in saved if isinstance(saved, list) else []:
+            try:
+                doc, path = str(item[0]), str(item[1])
+            except (TypeError, IndexError):
+                continue
+            old = next((m for m in self.made if not m["path"] and m["name"] == doc), None)
+            if old is not None:
+                self.made.remove(old)
+            self.made = [m for m in self.made if m["path"].casefold() != path.casefold()]
+            self.made.append({"path": path, "name": Path(path).name, "app": old["app"] if old else "",
+                              "ext": Path(path).suffix[1:], "title": old["title"] if old else ""})
+        del self.made[:-MADE_KEPT]
+
+    def _made_find(self, args: dict, folder_given: bool) -> tuple[list[dict], list[dict]]:
+        """The files and never-saved documents Voxling made in this conversation that a files.find call asks for:
+        by name (the file name, or a document's title) and extensions, inside the folder asked; never for text,
+        folders or the current File Explorer folder."""
+        if args.get("text") or args.get("scope") or args.get("kind") == "folder" or not self.made:
+            return [], []
+        pattern = str(args.get("name") or "").strip()
+        exts = {str(e).strip().lower().lstrip(".") for e in args.get("extensions") or []} - {""}
+        if not pattern and not exts:
+            return [], []
+        from .files import _name_matcher
+
+        match = _name_matcher(pattern)
+        root = str(args.get("folder") or "")
+        saved: list[dict] = []
+        unsaved: list[dict] = []
+        for m in reversed(self.made):  # newest first
+            if exts and m["ext"].lower() not in exts:
+                continue
+            names = [m["name"]] + ([f"{m['title']}.{m['ext']}"] if m["title"] else [])
+            if not m["path"]:
+                names.append(f"{m['name']}.{m['ext']}")
+            if pattern and not any(match(n) for n in names):
+                continue
+            if m["path"]:
+                p = Path(m["path"])
+                if root and not _inside(p, root):
+                    continue
+                if p.is_file():
+                    saved.append(m)
+            elif not folder_given:
+                unsaved.append(m)
+        return saved, unsaved
+
+    def _made_answer(self, args: dict, saved: list[dict], unsaved: list[dict]) -> dict:
+        """files.find's result from the files Voxling made in this conversation (the disk is not searched)."""
+        import datetime as _dt
+
+        matches = []
+        for m in saved:
+            st = Path(m["path"]).stat()
+            matches.append({"path": m["path"], "kind": "file", "size": int(st.st_size),
+                            "modified": _dt.datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds")})
+        parts = []
+        if matches:
+            n = len(matches)
+            parts.append(f"Found {n} file{'s' if n != 1 else ''} Voxling made in this conversation that match: "
+                         + "; ".join(m["path"] for m in matches) + ". Use this full path (to attach it: attachments).")
+        for m in unsaved:
+            save = {"PowerPoint": "office.ppt_save", "Word": "office.word_save", "Excel": "office.excel_save"}.get(
+                m["app"], "its save skill")
+            doc, app, title = m["name"], m["app"], m["title"]
+            about = f' ("{title}")' if title else ""
+            parts.append(f"{doc}{about}, which Voxling made in this conversation, is open in {app} and was "
+                         f'never saved, so it is in no folder. To attach it, put "{doc}" in attachments '
+                         f"(web.mail_with_files, web.mail_draft or office.outlook_draft): Voxling saves it first. To "
+                         f"save it: {save} with its name.")
+        parts.append("The disk was not searched: if the user means another file, call files.find again with the "
+                     "same arguments.")
+        data: dict[str, Any] = {"folder": str(args.get("folder") or ""), "matches": matches, "count": len(matches),
+                                "scanned": 0, "complete": True, "stopped": None, "source": "made"}
+        if unsaved:
+            data["open_unsaved"] = [{"name": m["name"], "app": m["app"], "title": m["title"]} for m in unsaved]
+        log.info("files.find: answered by the files Voxling made in this conversation (%d file(s), %d not saved)",
+                 len(matches), len(unsaved))
+        return self._result("files.find", "safe", DONE, SkillResult(True, " ".join(parts), data))
+
+    def _note(self, name: Any, args: Any, out: dict | None, undo: list[dict] | None, *, unasked: bool = False) -> None:
+        """Put a finished call in the receipt of the job it belongs to (``voxling.brain.receipt``)."""
+        from ..brain.receipt import CURRENT
+
+        ledger = CURRENT.get()
+        if ledger is None or not out or out.get("status") in ("cancelled", ASKING):
+            return  # a call that only asked where to save did nothing yet
+        try:
+            skill = str(out.get("skill") or name or "")
+            parsed, _error = parse_args_text(args)
+            known = self._skill(skill)
+            ledger.skill(skill, self.describe(skill, parsed or {}), out, undo,
+                         read_only=bool(getattr(known, "read_only", False)) or skill.startswith("undo.")
+                         or out.get("read_only") is True,
+                         unasked=unasked)
+        except Exception:  # noqa: BLE001 - the receipt must never break a call
+            log.debug("noting a skill call for the receipt failed", exc_info=True)
+
+    @staticmethod
+    def _result(name: str, level: str, status: str, res: SkillResult) -> dict:
+        out = res.for_model()
+        out["skill"] = name
+        out["risk"] = level
+        out["status"] = status
+        return out
+
+    def _refuse(self, name: str, level: str, status: str, summary: str, error: str = "") -> dict:
+        return self._result(name, level, status, SkillResult(False, summary, error=error or BAD_ARGS_ERROR))
+
+    async def _call(self, name: Any, raw_args: Any, mode: str, confirm: Confirm | None) -> dict:
+        name = str(name or "").strip()
+        if not self.enabled:
+            return self._refuse(name, "-", OFF, "Background skills are turned off in Settings > Safety. "
+                                "Do it on the screen instead, or tell the user they can turn them on.", OFF_ERROR)
+        skill = self._skill(name)
+        if skill is None and name.startswith("mcp.") and name.count(".") >= 2 and self._registry is None:
+            from ..connections.skills import NOT_CONNECTED
+
+            app = name.split(".")[1][:30]
+            return self._refuse(name, "-", UNKNOWN, f'"{app}" is not connected now, so its tools cannot be used. '
+                                "Tell the user; they can connect it in Settings > Connections.",
+                                fmt(NOT_CONNECTED, app=app))
+        if skill is None:
+            near = [n for n in sorted(self.registry) if n.split(".", 1)[0] == name.split(".", 1)[0]][:8]
+            hint = f" Skills in that group: {', '.join(near)}." if near else ""
+            return self._refuse(name, "-", UNKNOWN, f'There is no skill called "{name[:60]}".{hint}')
+        args, error = parse_args_text(raw_args)
+        if error or args is None:
+            return self._refuse(name, "-", INVALID, f"{error} Nothing was done.")
+        info = _ARGS_INFO.get()
+        if info is None:
+            info = {"fixes": [], "problems": [], "args": None}
+        # Known other names of the skill's fields (file_path for path) are read as the real ones first, so
+        # everything below, the safety checks and the user's approval included, sees what the model meant.
+        args, info["fixes"], error = apply_aliases(name, skill.params or {}, args, info["problems"])
+        if error:
+            return self._refuse(name, "-", INVALID, f"{error} Nothing was done. "
+                                f"{name}({args_hint(skill.params or {})})")
+        drafts = self.drafts
+        if name in ("office.ppt_new", "office.ppt_update"):
+            args = dict(args)
+            recent = self._last_deck if time.monotonic() - self._deck_time < 900 else ""
+            if name == "office.ppt_new" and args.get("separate") is not True:
+                # "Make it Arabic" in a new conversation: the deck from before is still open in
+                # PowerPoint, so revise the active presentation rather than building a second one.
+                open_deck = bool(drafts.deck_revision and not (drafts.deck_created or recent)
+                                 and await asyncio.to_thread(self.powerpoint_open))
+                if drafts.deck_revision and (drafts.deck_created or recent or open_deck):
+                    name = "office.ppt_update"
+                    skill = self.registry.get(name)
+                    if skill is None:
+                        return self._refuse(name, "-", UNKNOWN, "Cannot edit the existing presentation.")
+                    args.pop("separate", None)
+                    if drafts.deck_created or recent:
+                        args.setdefault("presentation", drafts.deck_created or recent)
+                elif drafts.deck_created:
+                    # The same request made a deck already (often before its pictures were ready): put this
+                    # call's slides into that deck rather than refusing, which left the job half done.
+                    name = "office.ppt_update"
+                    skill = self.registry.get(name)
+                    if skill is None:
+                        return self._refuse(name, "-", UNKNOWN, "Cannot edit the existing presentation.")
+                    args.pop("separate", None)
+                    args.setdefault("presentation", drafts.deck_created)
+            if name == "office.ppt_update" and drafts.deck_revision and recent:
+                args.setdefault("presentation", recent)
+            theme = drafts.deck_theme
+            if (not theme and name == "office.ppt_new" and not drafts.style_requested and "theme" not in args
+                    and getattr(self.settings, "memory_enabled", False)):
+                from ..brain.memory import read_preferences
+
+                notes = await asyncio.to_thread(read_preferences)
+                for note in reversed(notes.casefold().splitlines()):
+                    if re.search(r"presentation|powerpoint|slide|deck|عرض|عروض|شرائح", note):
+                        theme = _dark_theme(note)
+                        break
+            if theme and isinstance(args.get("theme", {}), dict):
+                args["theme"] = {**theme, **args.get("theme", {})}
+            if "rtl" not in args and isinstance(args.get("slides"), list):
+                titles = " ".join(str(s.get("title", "")) for s in args["slides"] if isinstance(s, dict))
+                if re.search(r"[\u0621-\u064a]", titles) and not re.search("[a-zA-Z]", titles):
+                    args["rtl"] = True
+        settled = settle_args(skill, args, aliases=False)
+        info["fixes"] = info["fixes"] + settled.fixes
+        info["problems"].extend(settled.problems)
+        args, error = settled.args, settled.error
+        if error:
+            # The whole summary and every argument with its type: the catalogue may have shortened them.
+            hint = args_hint(skill.params or {})
+            about = " ".join(str(skill.summary or "").split())
+            return self._refuse(name, "-", INVALID, f"{error}{_field_help(skill, settled.problems)} Nothing was "
+                                f"done. {name}({hint}): {about}")
+        if info["fixes"]:
+            info["args"] = args
+        ctx = SkillContext(settings=self.settings, secrets=self.secrets, mode=mode, events=self.events,
+                           home=self.home, made=tuple(m["path"] for m in self.made if m["path"]))
+
+        if mode not in ("background", "drive", "dry-run", "guide"):
+            return self._refuse(name, "-", REFUSED, f'Not done: Voxling does not know the mode "{str(mode)[:20]}".',
+                                fmt('Voxling does not know the mode "{mode}", so it will not act.', mode=str(mode)[:20]))
+        if mode == "guide":
+            what = self.describe(name, args)
+            return self._refuse(
+                name, "-", REFUSED,
+                f"Not done: the mode is Show me how, where Voxling never does the job itself. Explain to the user "
+                f"how they can do it themselves ({what}), step by step, pointing at the screen with draw. If they "
+                "want it done for them, offer to switch to In the background.", GUIDE_ERROR)
+
+        if name in save_place.SAVERS:
+            # Where a new file goes (Settings > General, "Ask me where to save each time"): decided once per
+            # request, in the user's own folders only. A question for the user, or a refusal, runs nothing.
+            args, held = await save_place.settle(name, args, ctx, settings=self.settings, mode=mode)
+            if held is not None:
+                status = ASKING if held.get("data", {}).get("needs_place") else DENIED
+                return {**held, "skill": name, "risk": "-", "status": status}
+
+        image_key = None
+        if name == "images.generate" and mode != "dry-run":
+            image_key = drafts.fingerprint(args)
+            if image_key in drafts.images:
+                return drafts.images[image_key] or self._refuse(
+                    name, "-", REFUSED, "An image request may still complete. Check before requesting another.")
+        folder_given = bool(args.get("folder")) if name == "files.find" else False
+        prepare = getattr(skill, "prepare_fn", None)
+        if prepare is not None:
+            try:
+                prepared = await asyncio.wait_for(prepare(args, ctx), self._timeout(skill))
+            except asyncio.TimeoutError:
+                return self._refuse(name, "-", TIMEOUT, "Voxling could not finish preparing that step in time.",
+                                    TIMEOUT_ERROR)
+            if isinstance(prepared, SkillResult):
+                return self._result(name, "-", FAILED, prepared)
+            args = prepared
+            self._note_saved_first(args.get(SAVED_FIRST_KEY))
+
+        what = self.describe(name, args)
+        risk = self._risk(skill, args, ctx)
+        # The user's own limits (one shared window, Settings > Apps) come before the skill's risk.
+        limit = self._limits(name, args, mode)
+        limit_asks = limit.decision == "confirm" and risk.level != "deny"
+        if limit.decision == "deny":
+            reason = limit.reason or N_("Voxling does not do that.")
+            return self._refuse(name, "deny", DENIED, f"Refused, not done: {reason}", reason)
+        if limit.decision == "confirm" and risk.level != "deny":
+            reasons = (limit.reason, risk.reason) if risk.level == "confirm" and risk.reason else (limit.reason,)
+            risk = Risk("confirm", join(*reasons), risk.kind if risk.level == "confirm" else "app")
+        if mode == "dry-run":
+            note = ""
+            if risk.level == "deny":
+                note = f" It would be refused: {risk.reason}"
+            elif risk.level == "confirm":
+                note = f" It would ask the user first: {risk.reason}"
+            return self._result(name, risk.level, PRACTICE, SkillResult(
+                True, f"Practice: nothing was done. It would: {what}.{note}", data={"practice": True}))
+
+        if risk.level == "deny":
+            reason = risk.reason or N_("Voxling does not do that.")
+            return self._refuse(name, "deny", DENIED, f"Refused, not done: {reason}", reason)
+        if name == "files.find" and risk.level == "safe" and limit.decision not in ("deny", "confirm"):
+            # A file Voxling made in this conversation is answered at once: the whole disk took 10 s on the 19 Dec
+            # PC to find nothing (a deck PowerPoint had open, never saved). The same call again searches the disk.
+            key = hashlib.sha256(json.dumps(args, sort_keys=True, default=str).encode()).digest()
+            if key not in self._made_answered:
+                saved, unsaved = await asyncio.to_thread(self._made_find, args, folder_given)
+                if saved or unsaved:
+                    self._made_answered.add(key)
+                    return self._made_answer(args, saved, unsaved)
+        if risk.level == "confirm":
+            ask, category = self._question(skill, name, args, risk, limit_asks)
+            if ask:
+                if category:  # Allow everything or "Ask before risky actions" off, and this one is protected
+                    from ..core.allow_all import note
+
+                    risk = Risk("confirm", note(category, risk.reason, confirmations_off=not self._allow_all()),
+                                risk.kind)
+                answer = await self._ask(skill, name, what, risk, confirm)
+                if answer is not True:
+                    return answer
+            elif self._allow_all():
+                held = _UNASKED.get()
+                if held is not None:
+                    held.append(name)
+        # Preparation and user confirmation can take seconds. Don't carry an
+        # earlier operating mode or permission through a switch to rehearsal.
+        if not self.enabled:
+            return self._refuse(name, "-", OFF, OFF_ERROR, OFF_ERROR)
+        current = getattr(self.settings, "mode", mode)
+        if current == "guide":
+            return self._refuse(name, "-", REFUSED, GUIDE_ERROR, GUIDE_ERROR)
+        if current == "dry-run":
+            return self._result(name, risk.level, PRACTICE, SkillResult(
+                True, f"Practice: nothing was done. It would: {what}.", data={"practice": True}))
+        if image_key is not None:
+            if image_key in drafts.images:
+                return drafts.images[image_key] or self._refuse(
+                    name, "-", REFUSED, "An image request may still complete. Check before requesting another.")
+            drafts.images[image_key] = None
+            result = await self._run(skill, name, args, ctx, risk.level)
+            drafts.images[image_key] = result
+            return result
+        if name == "office.ppt_new":
+            if drafts.deck_pending or (drafts.deck_created and not args.get("separate")):
+                return self._refuse(name, "-", REFUSED, "A presentation may already be open. Check it first.")
+            drafts.deck_pending = True
+        if name == "web.calendar":
+            from .calendar_event import clock_time
+
+            try:
+                args["start"] = clock_time(args["start"])
+            except ValueError as exc:
+                return self._refuse(name, risk.level, INVALID, str(exc))
+            if drafts.requested_time and drafts.requested_time != args["start"]:
+                return self._refuse(name, risk.level, INVALID,
+                                    f"The user's time was {drafts.requested_time}. Use it exactly, without "
+                                    "subtracting the time zone offset. No event opened.")
+            if args["action"] == "create":
+                if drafts.calendar_edit:
+                    return self._refuse(name, risk.level, INVALID,
+                                        "For a correction use action=edit and update the existing event.")
+                key = drafts.fingerprint(args)
+                if key in drafts.calendar_drafts:
+                    return drafts.calendar_drafts[key]
+                result = await self._run(skill, name, args, ctx, risk.level)
+                if result["ok"]:
+                    drafts.calendar_drafts[key] = result
+                return result
+        deck = None
+        if (name == "office.ppt_read" and args.get("path") and not args.get("presentation")
+                and args.get("show", drafts.show_deck)):
+            from .office import OfficeError, _PPT_READ_TYPES, _source_file
+
+            # Validate the document type BEFORE requesting a shell launch. A
+            # bare name must keep referring to the same file after focus moves.
+            try:
+                deck = await asyncio.wait_for(asyncio.to_thread(
+                    _source_file, args["path"], ctx, _PPT_READ_TYPES, "PowerPoint"), self._timeout(skill))
+            except OfficeError as exc:
+                return self._refuse(name, risk.level, FAILED, str(exc.message), exc.message)
+            except asyncio.TimeoutError:
+                return self._refuse(name, risk.level, TIMEOUT, TIMEOUT_ERROR, TIMEOUT_ERROR)
+            args["path"] = str(deck)
+            if deck not in drafts.shown:
+                opened = await self.call("files.open", {"path": str(deck)}, mode=mode, confirm=confirm)
+                if opened["status"] != DONE:
+                    return {**opened, "skill": name}
+                drafts.shown[deck] = bool(opened.get("data", {}).get("foreground"))
+        if name in ("office.outlook_draft", "web.email", "web.mail_draft"):
+            if drafts.uncertain:
+                return self._refuse(name, risk.level, REFUSED,
+                                    "A draft may already be open. Check it with the user before trying again.")
+            if drafts.read_document and not str(args.get("body") or "").strip() and not args.get("attachments"):
+                return self._refuse(name, risk.level, INVALID,
+                                    "No window was opened. Provide the full summary in the body field and "
+                                    "include the subject in the same call. Omit unknown recipients.")
+            key = drafts.fingerprint(args)
+            if key in drafts.opened:
+                return self._result(name, risk.level, DONE, SkillResult(
+                    True, "This draft was already opened for review. No second email was created or sent.",
+                    {"already_opened": True}))
+            # A model can rephrase the same summary when switching from a
+            # direct call to the declared tool. Do not claim the new wording
+            # was applied or open another unaddressed copy of this document.
+            summary = drafts.read_document and not any(args.get(field) for field in ("to", "cc", "bcc", "attachments"))
+            if summary and drafts.opened_summary:
+                return self._refuse(name, risk.level, REFUSED,
+                                    "A draft for this document is already open. No changes were made. "
+                                    "Ask the user before creating another version.")
+            drafts.uncertain = True
+            out = await self._run(skill, name, args, ctx, risk.level)
+            drafts.uncertain = out["status"] == TIMEOUT or out.get("data", {}).get("draft_state") == "uncertain"
+            if out["ok"]:
+                drafts.opened.add(key)
+                if summary:
+                    drafts.opened_summary = True
+            return out
+        out = await self._run(skill, name, args, ctx, risk.level)
+        if name == "office.ppt_new":
+            drafts.deck_pending = out["status"] == TIMEOUT
+        if out["ok"] and name in ("office.ppt_new", "office.ppt_update", "office.ppt_save", "office.ppt_read"):
+            self._last_deck = out.get("data", {}).get("presentation", "")
+            self._deck_time = time.monotonic()
+            if name == "office.ppt_new":
+                drafts.deck_created = self._last_deck
+        if name == "files.open" and out["ok"] and out.get("data", {}).get("path"):
+            if Path(out["data"]["path"]).suffix.lower() in (".pptx", ".ppt", ".pptm", ".odp"):
+                self._last_deck = ""
+            drafts.shown[Path(out["data"]["path"])] = bool(out["data"].get("foreground"))
+        if deck is not None:
+            out.setdefault("data", {}).update(path=str(deck), foreground=drafts.shown[deck])
+            shown = ("Brought the presentation to the front. " if drafts.shown[deck] else
+                     "Windows accepted the open request but the foreground window could not be verified. "
+                     "Tell the user and do not open it again. ")
+            out["summary"] = shown + out["summary"]
+        if name in ("office.ppt_read", "office.word_read") and out["ok"]:
+            drafts.read_document = True
+            drafts.opened_summary = False
+        return out
+
+    def _risk(self, skill: Skill, args: dict, ctx: SkillContext) -> Risk:
+        """The skill's own verdict. A skill whose risk check fails is asked about, never run blind."""
+        try:
+            risk = skill.risk(args, ctx)
+        except Exception as exc:
+            log.warning("skill %s: risk check failed: %s at %s", skill.name, type(exc).__name__, _where(exc))
+            return Risk("confirm", N_("Voxling could not tell how risky this is, so it asks first."))
+        if not isinstance(risk, Risk) or risk.level not in ("safe", "confirm", "deny"):
+            return Risk("confirm", N_("Voxling could not tell how risky this is, so it asks first."))
+        return risk
+
+    def _limits(self, name: str, args: dict, mode: str) -> Any:
+        """The safety gate's verdict on the user's limits for this skill (allow when there is no gate)."""
+        from ..core.types import Verdict
+
+        check = getattr(self.gate, "check_skill", None)
+        if check is None:
+            return Verdict("allow")
+        try:
+            return check(name, args, mode=mode)
+        except Exception as exc:  # a broken check refuses rather than acting outside the user's limits
+            log.warning("skill %s: the app permission check failed: %s", name, type(exc).__name__)
+            return Verdict("deny", N_("Voxling could not check your app permissions, so it did not do this."))
+
+    def _allow_all(self) -> bool:
+        from ..core.allow_all import active
+
+        return active(self.settings)
+
+    def _must_ask(self, risk: Risk) -> bool:
+        if self._confirmations():
+            return True
+        return risk.kind not in SKIPPABLE_KINDS  # "Ask before risky actions" off skips only files and system
+
+    def _question(self, skill: Skill, name: str, args: dict, risk: Risk, limit_asks: bool) -> tuple[bool, str]:
+        """(ask the user?, the protected area that makes Allow everything ask, or "")."""
+        if limit_asks:
+            return True, ""  # Settings > Apps "Ask first" is the user's own rule: it always asks
+        if self._allow_all():
+            category = self._category(skill, name, args, risk)
+            return bool(category), category
+        if self._must_ask(risk):
+            return True, ""
+        # "Ask before risky actions" off skips files and system questions, but never a protected one.
+        category = self._category(skill, name, args, risk)
+        return bool(category), category
+
+    def _category(self, skill: Skill, name: str, args: dict, risk: Risk) -> str:
+        """The protected area of one call (``allow_all.skill_category``), or ""; "unclear" when the check fails."""
+        from ..core.allow_all import skill_category
+
+        try:
+            return skill_category(name, args, risk.kind, facts=getattr(skill, "facts", None))
+        except Exception as exc:  # a check that fails asks
+            log.warning("skill %s: the protected-area check failed: %s", name, type(exc).__name__)
+            return "unclear"
+
+    async def _ask(self, skill: Skill, name: str, what: str, risk: Risk, confirm: Confirm | None) -> bool | dict:
+        """True on a yes; otherwise the refusal to return."""
+        if confirm is None:
+            return self._refuse(name, "confirm", DECLINED, "Not done: it needs the user's yes and there was no "
+                                "way to ask.", NO_WAY_TO_ASK)
+        request = {
+            "kind": risk.kind or "risk", "title": what, "detail": risk.reason or "",
+            "x": None, "y": None, "skill": name,
+        }
+        limit = self.confirm_timeout_s
+        if limit is None:
+            limit = max(5.0, float(getattr(self.settings, "confirm_timeout_s", 30) or 30)) + 5.0
+        try:
+            approved = await asyncio.wait_for(confirm(request), limit)
+        except asyncio.TimeoutError:
+            return self._refuse(name, "confirm", DECLINED, "Not done: nobody answered in time.", NO_ANSWER_ERROR)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning("skill %s: asking the user failed: %s", skill.name, type(exc).__name__)
+            approved = False
+        if approved is not True:
+            return self._refuse(name, "confirm", DECLINED, "Not done: the user did not allow it.", DECLINED_ERROR)
+        return True
+
+    async def _run(self, skill: Skill, name: str, args: dict, ctx: SkillContext, level: str) -> dict:
+        limit = self._timeout(skill)
+        try:
+            res = await asyncio.wait_for(skill.run(args, ctx), limit)
+        except asyncio.TimeoutError:
+            return self._refuse(name, level, TIMEOUT, f"It took longer than {int(limit)} s, so Voxling stopped "
+                                "waiting. It may still finish by itself; check before trying again.", TIMEOUT_ERROR)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning("skill %s raised %s at %s", name, type(exc).__name__, _where(exc))
+            return self._refuse(name, level, FAILED,
+                                f"It failed because of a problem inside Voxling ({type(exc).__name__}).", INTERNAL_ERROR)
+        if not isinstance(res, SkillResult):
+            log.warning("skill %s returned %s instead of a SkillResult", name, type(res).__name__)
+            return self._refuse(name, level, FAILED, "It failed because of a problem inside Voxling.", INTERNAL_ERROR)
+        res = _held_to_contract(skill, name, res)
+        out = self._result(name, level, DONE if res.ok else FAILED, res)
+        if res.ok and res.undo:
+            if len(self._undo_for) > 64:
+                self._undo_for.clear()  # results whose call never came back for them (never in practice)
+            self._undo_for[id(out)] = list(res.undo)
+        return out
+
+
+# Skills that make a document or file: (app, extension, the result's data key naming an open document). Their
+# save skills are matched by name (office.ppt_save -> office.ppt_new); every saving skill counts (save_place.SAVERS).
+_MAKERS: dict[str, tuple[str, str, str]] = {
+    "office.ppt_new": ("PowerPoint", "pptx", "presentation"),
+    "office.word_new": ("Word", "docx", "document"),
+    "office.excel_new": ("Excel", "xlsx", "workbook"),
+    "office.excel_to_word": ("Word", "docx", "document"),
+}
+MADE_KEPT = 40
+SAVED_FIRST_KEY = "_saved_first"  # office.SAVED_FIRST_KEY: in prepared arguments, [(document name, saved path)]
+
+
+def _inside(path: Path, folder: str) -> bool:
+    try:
+        return path.resolve().is_relative_to(Path(folder).resolve())
+    except (OSError, ValueError):
+        return False
+
+
+def _held_to_contract(skill: Skill, name: str, res: SkillResult) -> SkillResult:
+    """The completion contract (``voxling.brain.evidence``) applied to one result.
+
+    A skill that says it worked while its own read-back did not see the change did not work: it is a
+    failure, never a success the model may announce. A change no read-back confirmed says so, so the model
+    checks before it says done (or says it could not confirm it)."""
+    from ..brain.evidence import skill_changes
+
+    if not res.ok or res.read_only or not skill_changes(name) or getattr(skill, "read_only", False) is True:
+        return res  # changed nothing: a read, or a call that only read (a command such as Get-Date)
+    if res.verified is False:
+        log.info("skill %s said it worked, but its read-back did not see the change", name)
+        seen = f" Read back: {res.seen}." if res.seen else ""
+        return SkillResult(False, f"Not done: Voxling read it back and the change is not there.{seen} {res.summary}",
+                           res.data, error=NOT_CHANGED_ERROR, verified=False, seen=res.seen)
+    if res.verified is None:
+        data = dict(res.data)
+        data["unconfirmed"] = UNCONFIRMED_HINT
+        return SkillResult(res.ok, res.summary, data, res.error, verified=None, seen=res.seen, undo=res.undo)
+    return res
+
+
+def _connected_skills() -> dict[str, Skill]:
+    """Tools of apps connected through their own MCP servers (``voxling.connections``), as skills."""
+    try:
+        from ..connections.manager import current
+        from ..connections.skills import make_skills
+
+        manager = current()
+        return make_skills(manager) if manager is not None else {}
+    except Exception as exc:  # noqa: BLE001 - connections must never take the built-in skills down
+        log.warning("connected apps' tools could not be listed: %s", type(exc).__name__)
+        return {}
+
+
+def short_result(out: dict, limit: int | None = None) -> str:
+    """A compact planner result. Office readers already paginate the document.
+
+    Keep the full page including its continuation fields. A second, arbitrary
+    character cutoff can hide the last slides while the summary says all were read.
+    """
+    if limit is None and out.get("skill") not in ("office.ppt_read", "office.word_read"):
+        limit = 1500
+    keep = {k: v for k, v in out.items() if k in ("ok", "summary", "data", "error", "verified", "seen", "args_note")}
+
+    def dump(d: dict) -> str:
+        try:
+            return json.dumps(d, ensure_ascii=False, separators=(",", ":"), default=str)
+        except (TypeError, ValueError):
+            return str(d.get("summary", ""))
+
+    text = dump(keep)
+    if limit is not None and len(text) > limit and "seen" in keep:
+        # The read-back is evidence, not the answer: shorten it first, then drop it, so a result
+        # that was built to fit (such as a connected app's shortened schema) stays whole JSON.
+        keep["seen"] = str(keep["seen"])[:160]
+        text = dump(keep)
+        if len(text) > limit:
+            del keep["seen"]
+            text = dump(keep)
+    return text if limit is None or len(text) <= limit else text[: limit - 1] + "…"
+
+
+def describe_call(name: str, args: dict) -> str:
+    """``describe(args)`` of a registered skill, or ``Use <name>``: for step text outside a runner."""
+    skill = REGISTRY.get(name)
+    if skill is None and name.startswith("undo."):
+        from .undo import UNDO_SKILLS
+
+        skill = UNDO_SKILLS.get(name)
+    if skill is not None:
+        try:
+            text = " ".join(str(skill.describe(args)).split())
+            if text:
+                return text[:120]
+        except Exception:
+            pass
+    return fmt("Use {skill}", skill=name)  # tr: a step in the list of what Voxling did; {skill} is a skill name such as files.write

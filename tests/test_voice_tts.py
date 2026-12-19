@@ -11,10 +11,10 @@ import time
 import httpx
 import pytest
 
-from vayke.core.config import Settings
-from vayke.core.types import TTS, ProviderError
-from vayke.voice import tts
-from vayke.voice.tts import (
+from voxling.core.config import Settings
+from voxling.core.types import TTS, ProviderError
+from voxling.voice import tts
+from voxling.voice.tts import (
     Audio,
     OpenAISynth,
     QueuedTTS,
@@ -803,7 +803,7 @@ def winrt():
 
 
 def test_winrt_renders_a_valid_wav_in_memory(winrt):
-    data = winrt._render("Hello, this is Vayke.")
+    data = winrt._render("Hello, this is Voxling.")
     assert data[:4] == b"RIFF" and data[8:12] == b"WAVE" and len(data) > 1000
     audio = parse_wav(data)
     assert audio.rate >= 8000 and audio.channels >= 1 and len(audio.pcm) > 1000
@@ -1022,7 +1022,7 @@ def test_gemini_failure_is_spoken_by_the_windows_voice(engines, caplog, status):
 
     windows, player = FakeSynth(), FakePlayer()
     engine = engines([gemini_synth(handler), windows], player, name="gemini")
-    with caplog.at_level("WARNING", logger="vayke.voice.tts"):
+    with caplog.at_level("WARNING", logger="voxling.voice.tts"):
         engine.speak("You still hear me.")
         assert engine.wait_idle(5)
     assert player.played == ["You still hear me."] and windows.texts == ["You still hear me."]

@@ -14,15 +14,15 @@ import time
 
 import pytest
 
-from vayke.core.config import Settings
-from vayke.core.types import Display, InputBlocked, InputEvent
-from vayke.voice import mic
-from vayke.voice import stream as st
-from vayke.voice import stt, tts
-from vayke.win import capture, events, hooks
-from vayke.win import input as inp
-from vayke.win.input import KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSEEVENTF_LEFTUP, SendInputBackend
-from vayke.win.uia import looks_secret
+from voxling.core.config import Settings
+from voxling.core.types import Display, InputBlocked, InputEvent
+from voxling.voice import mic
+from voxling.voice import stream as st
+from voxling.voice import stt, tts
+from voxling.win import capture, events, hooks
+from voxling.win import input as inp
+from voxling.win.input import KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSEEVENTF_LEFTUP, SendInputBackend
+from voxling.win.uia import looks_secret
 
 from tests.test_voice_stream import FakeSD
 from tests.test_win_input import VIRTUAL, FakeClipboard, Recorder, _VK
@@ -111,7 +111,7 @@ def test_release_all_does_not_wait_for_a_post_stuck_in_sendinput(rec, monkeypatc
 
 
 def test_our_tag_is_different_in_every_run():
-    code = "from vayke.win.input import OUR_TAG; print(OUR_TAG)"
+    code = "from voxling.win.input import OUR_TAG; print(OUR_TAG)"
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
     tags = {int(subprocess.check_output([sys.executable, "-c", code], env=env, timeout=60)) for _ in range(2)}
     assert len(tags) == 2  # a fixed number could be copied by another program
@@ -148,7 +148,7 @@ def test_clipboard_without_an_owner_window_is_not_emptied(monkeypatch):
     assert "EmptyClipboard" not in calls and "OpenClipboard" not in calls
 
 
-def test_a_paste_from_another_thread_does_not_take_vaykes_text_for_the_users(rec, clip, monkeypatch):
+def test_a_paste_from_another_thread_does_not_take_voxlings_text_for_the_users(rec, clip, monkeypatch):
     first_in = threading.Event()
     go_on = threading.Event()
     real = rec.__call__
@@ -232,11 +232,11 @@ def test_the_mask_key_is_pressed_off_the_hook_thread(monkeypatch):
 
     monkeypatch.setattr(hooks, "_inject", inject)
     m = _monitor([])
-    m._masker = hooks._Dispatcher("vayke-hooks-mask")
+    m._masker = hooks._Dispatcher("voxling-hooks-mask")
     try:
         m._run_actions(("mask",))  # as the keyboard hook would, on its own thread
         assert done.wait(2.0)
-        assert threads == ["vayke-hooks-mask"]
+        assert threads == ["voxling-hooks-mask"]
     finally:
         m._masker.stop()
 
@@ -301,7 +301,7 @@ def test_starting_the_change_watcher_twice_at_once_makes_one_thread(monkeypatch)
         t.join(5.0)
     try:
         assert results == [True] * 4
-        alive = [t for t in threading.enumerate() if t.name == "vayke-winevents" and t.is_alive()]
+        alive = [t for t in threading.enumerate() if t.name == "voxling-winevents" and t.is_alive()]
         assert len(alive) == 1
         assert len(fake.hooks) == 1  # one foreground hook, one callback kept alive
     finally:
@@ -354,7 +354,7 @@ def test_a_secure_desktop_logs_one_warning_not_one_per_frame(monkeypatch, caplog
     monkeypatch.setattr(cap, "_session", lambda: Sct())
     monkeypatch.setattr(cap, "_drop_session", lambda: None)
     display = Display(id=1, x=0, y=0, width=2, height=2)
-    caplog.set_level(logging.INFO, logger="vayke.capture")
+    caplog.set_level(logging.INFO, logger="voxling.capture")
     errors = []
     for _ in range(3):
         with pytest.raises(capture.CaptureError) as err:
@@ -623,7 +623,7 @@ def test_speech_queue_is_capped_and_voices_are_closed_by_their_own_thread():
         engine.close()  # the synth thread is still in its slow request
     assert synth.closed_on == []  # not pulled out from under it
     synth.go.set()
-    _wait(lambda: synth.closed_on == ["vayke-tts-synth"])
+    _wait(lambda: synth.closed_on == ["voxling-tts-synth"])
 
 
 class _Keys:
@@ -651,7 +651,7 @@ def test_openai_voice_over_plain_http_to_another_machine_is_refused():
     ("openai", "https://example.com/v1", True),
 ])
 def test_speech_to_text_refuses_plain_http_to_another_machine(vendor, url, usable, monkeypatch):
-    monkeypatch.delenv("VAYKE_ALLOW_CLEARTEXT", raising=False)
+    monkeypatch.delenv("VOXLING_ALLOW_CLEARTEXT", raising=False)
     settings = Settings(stt=f"{vendor}:whisper-1", base_urls={vendor: url})
     ok, message = stt.stt_status(settings, _Keys(openai="sk-test", **{"openai-compatible": ""}))
     assert ok is usable, message

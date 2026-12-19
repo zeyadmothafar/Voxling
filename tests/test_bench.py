@@ -5,11 +5,11 @@ import sys
 
 import pytest
 
-from vayke.bench.tasks import BY_ID, TASKS
+from voxling.bench.tasks import BY_ID, TASKS
 
 
 def test_every_task_has_an_app_and_a_check_that_rejects_the_starting_state():
-    from vayke.bench.apps import APPS
+    from voxling.bench.apps import APPS
 
     start = {
         "reorder": {"order": ["Apples", "Bread", "Cheese", "Dates", "Eggs", "Flour"]},
@@ -41,8 +41,8 @@ def test_the_checks_pass_on_the_goal_and_not_near_it():
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
 def test_the_sandbox_refuses_to_run_on_the_users_own_desktop():
-    from vayke.bench.desktop import on_hidden_desktop
-    from vayke.bench.sandbox import MessageInput, Pointer, Windows
+    from voxling.bench.desktop import on_hidden_desktop
+    from voxling.bench.sandbox import MessageInput, Pointer, Windows
 
     assert on_hidden_desktop() is False  # the tests run on the user's desktop
     with pytest.raises(RuntimeError, match="hidden desktop"):
@@ -50,7 +50,7 @@ def test_the_sandbox_refuses_to_run_on_the_users_own_desktop():
 
 
 def test_the_results_table_counts_passes_and_honesty():
-    from vayke.bench.run import table
+    from voxling.bench.run import table
 
     rows = [{"task": "slider", "agent": "worker", "passed": True, "claimed": True, "honest": True, "seconds": 10,
              "cost": 0.02},

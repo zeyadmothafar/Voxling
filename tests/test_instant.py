@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import pytest
 
-from vayke.core.commands import parse_line
-from vayke.core.instant import ENGLISH, LANGUAGES, LINE_REPEATS, REPEAT_WINDOW_S, InstantState, match_instant
-from vayke.core.safety import SafetyGate
+from voxling.core.commands import parse_line
+from voxling.core.instant import ENGLISH, LANGUAGES, LINE_REPEATS, REPEAT_WINDOW_S, InstantState, match_instant
+from voxling.core.safety import SafetyGate
 
 
 class Clock:
@@ -97,8 +97,8 @@ def test_fixed_phrases(said, lines):
 
 @pytest.mark.parametrize("said", [
     "Next tab.", "NEXT TAB", "  next   tab  ", "next tab!", "please next tab", "next tab please",
-    "can you go to the next tab?", "Could you please go to the next tab, please?", "Vayke, next tab",
-    "hey Vayke next tab", "next tab, thanks", "next tab now",
+    "can you go to the next tab?", "Could you please go to the next tab, please?", "Voxling, next tab",
+    "hey Voxling next tab", "next tab, thanks", "next tab now",
 ])
 def test_case_punctuation_and_politeness_are_ignored(said):
     assert match_instant(said) == ["press ctrl+tab"]

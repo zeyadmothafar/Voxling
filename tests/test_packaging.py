@@ -1,8 +1,8 @@
-"""The installed (frozen) build: what must hold when Vayke runs from Vayke.exe instead of Python.
+"""The installed (frozen) build: what must hold when Voxling runs from Voxling.exe instead of Python.
 
 The audit (round 2, C5) found three things that only break once packaged: background skills were
 found by listing a folder (empty inside a PyInstaller archive), the desktop shortcut looked for
-vaykew.exe and an icon in PyInstaller's temporary folder, and comtypes wrote generated code into
+voxlingw.exe and an icon in PyInstaller's temporary folder, and comtypes wrote generated code into
 the install folder. Each is pinned here; the real build is checked by packaging/smoke_test.ps1.
 """
 from __future__ import annotations
@@ -16,9 +16,9 @@ from pathlib import Path
 import httpx
 import pytest
 
-import vayke
-from vayke.core import frozen, updates, userdata
-from vayke.skills import base as skills_base
+import voxling
+from voxling.core import frozen, updates, userdata
+from voxling.skills import base as skills_base
 
 ROOT = Path(__file__).resolve().parent.parent
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
@@ -26,8 +26,8 @@ windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows only"
 
 @pytest.fixture
 def fake_install(tmp_path, monkeypatch):
-    """Pretend to be the installed app: Vayke.exe and vayke-cli.exe in an install folder."""
-    folder = tmp_path / "Programs" / "Vayke"
+    """Pretend to be the installed app: Voxling.exe and voxling-cli.exe in an install folder."""
+    folder = tmp_path / "Programs" / "Voxling"
     folder.mkdir(parents=True)
     for name in (frozen.APP_EXE, frozen.CLI_EXE):
         (folder / name).write_bytes(b"MZ")
@@ -45,7 +45,7 @@ def test_skill_module_list_matches_the_folder():
     listed = set(skills_base.SKILL_MODULES)
     assert len(listed) == len(skills_base.SKILL_MODULES), "a module is listed twice"
     assert listed | set(skills_base.NOT_SKILL_MODULES) == on_disk, (
-        "add the new skill module to SKILL_MODULES in vayke/skills/base.py "
+        "add the new skill module to SKILL_MODULES in voxling/skills/base.py "
         f"(missing: {sorted(on_disk - listed - set(skills_base.NOT_SKILL_MODULES))}, "
         f"gone: {sorted(listed - on_disk)})")
 
@@ -65,10 +65,10 @@ def test_loading_skills_does_not_list_a_folder(monkeypatch):
 # --------------------------------------------------------------------------- the program and its icon
 
 
-def test_installed_app_points_at_vayke_exe(fake_install):
+def test_installed_app_points_at_voxling_exe(fake_install):
     assert frozen.is_frozen()
     assert frozen.install_dir() == fake_install.resolve()
-    # Started as vayke-cli.exe (console), shortcuts still get the windowed Vayke.exe.
+    # Started as voxling-cli.exe (console), shortcuts still get the windowed Voxling.exe.
     assert frozen.app_executable() == fake_install / frozen.APP_EXE
     assert frozen.app_icon() == fake_install / frozen.APP_EXE
 
@@ -76,11 +76,11 @@ def test_installed_app_points_at_vayke_exe(fake_install):
 def test_from_source_the_icon_is_the_packaged_ico(monkeypatch):
     monkeypatch.delattr(sys, "frozen", raising=False)
     icon = frozen.app_icon()
-    assert icon.name == "vayke-app.ico" and icon.is_file()
+    assert icon.name == "voxling-app.ico" and icon.is_file()
     assert frozen.install_dir() is None
 
 
-def test_from_source_without_vaykew_says_how_to_fix(monkeypatch, tmp_path):
+def test_from_source_without_voxlingw_says_how_to_fix(monkeypatch, tmp_path):
     monkeypatch.delattr(sys, "frozen", raising=False)
     monkeypatch.setattr(sys, "executable", str(tmp_path / "python.exe"))
     with pytest.raises(FileNotFoundError, match="pip install -e"):
@@ -88,30 +88,30 @@ def test_from_source_without_vaykew_says_how_to_fix(monkeypatch, tmp_path):
 
 
 def test_shortcut_of_the_installed_app(fake_install, monkeypatch):
-    """No vaykew.exe and no _MEIPASS: the shortcut starts Vayke.exe and shows the icon inside it."""
-    from vayke import app
+    """No voxlingw.exe and no _MEIPASS: the shortcut starts Voxling.exe and shows the icon inside it."""
+    from voxling import app
 
     monkeypatch.setattr(sys, "_MEIPASS", str(fake_install / "_MEI12345"), raising=False)
     seen = {}
 
     class Done:
-        returncode, stdout, stderr = 0, r"C:\Users\Someone\Desktop\Vayke.lnk", ""
+        returncode, stdout, stderr = 0, r"C:\Users\Someone\Desktop\Voxling.lnk", ""
 
     def fake_run(cmd, **kw):
         seen.update(kw["env"])
         return Done()
 
     monkeypatch.setattr("subprocess.run", fake_run)
-    assert app.create_shortcut().endswith("Vayke.lnk")
+    assert app.create_shortcut().endswith("Voxling.lnk")
     exe = str(fake_install / frozen.APP_EXE)
-    assert seen["VAYKE_SHORTCUT_TARGET"] == exe
-    assert seen["VAYKE_SHORTCUT_DIR"] == str(fake_install)
-    assert seen["VAYKE_SHORTCUT_ICON"] == exe
-    assert "_MEI" not in "".join(v for k, v in seen.items() if k.startswith("VAYKE_SHORTCUT"))
+    assert seen["VOXLING_SHORTCUT_TARGET"] == exe
+    assert seen["VOXLING_SHORTCUT_DIR"] == str(fake_install)
+    assert seen["VOXLING_SHORTCUT_ICON"] == exe
+    assert "_MEI" not in "".join(v for k, v in seen.items() if k.startswith("VOXLING_SHORTCUT"))
 
 
 def test_start_with_windows_uses_the_windowed_exe(fake_install):
-    from vayke.ui import autostart
+    from voxling.ui import autostart
 
     assert autostart.command() == f'"{fake_install / frozen.APP_EXE}"'
 
@@ -123,7 +123,7 @@ def test_comtypes_code_is_generated_in_local_app_data(tmp_path, monkeypatch):
     import comtypes.client
     import comtypes.gen
 
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path))
     old_path, old_dir = list(comtypes.gen.__path__), comtypes.client.gen_dir
     try:
         assert frozen.prepare_comtypes(frozen=False) is None
@@ -140,7 +140,7 @@ def test_comtypes_code_is_generated_in_local_app_data(tmp_path, monkeypatch):
 
 
 def test_app_moves_comtypes_before_anything_uses_it():
-    text = (ROOT / "src" / "vayke" / "app.py").read_text(encoding="utf-8")
+    text = (ROOT / "src" / "voxling" / "app.py").read_text(encoding="utf-8")
     main = text[text.index("def main("):]
     assert main.index("prepare_comtypes()") < main.index("run_doctor()") < main.index("QApplication(")
 
@@ -150,19 +150,19 @@ def test_app_moves_comtypes_before_anything_uses_it():
 
 def test_one_version_everywhere():
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    assert project["version"] == vayke.__version__
-    assert updates.parse_version(vayke.__version__) is not None, "the update check compares x.y.z versions"
+    assert project["version"] == voxling.__version__
+    assert updates.parse_version(voxling.__version__) is not None, "the update check compares x.y.z versions"
 
 
 def test_packaging_files_agree():
-    spec = (ROOT / "packaging" / "vayke.spec").read_text(encoding="utf-8")
-    iss = (ROOT / "packaging" / "vayke.iss").read_text(encoding="utf-8")
+    spec = (ROOT / "packaging" / "voxling.spec").read_text(encoding="utf-8")
+    iss = (ROOT / "packaging" / "voxling.iss").read_text(encoding="utf-8")
     build = (ROOT / "packaging" / "build.ps1").read_text(encoding="utf-8")
     for exe in (frozen.APP_EXE, frozen.CLI_EXE):
         assert exe.removesuffix(".exe") in spec
         assert exe in iss
-    # Setup closes a running Vayke before replacing its files: the mutex Vayke holds.
-    from vayke import app
+    # Setup closes a running Voxling before replacing its files: the mutex Voxling holds.
+    from voxling import app
 
     assert f"AppMutex={app._MUTEX_NAME}" in iss
     # App connections ship in the installed app: the MCP SDK is installed (pinned, from the lock file) and bundled.
@@ -170,14 +170,14 @@ def test_packaging_files_agree():
     assert "mcp==" in (ROOT / "requirements" / "lock.txt").read_text(encoding="utf-8")
     # OpenCV's FFmpeg plugin (video files, 41 MB) is left out; the camera uses DirectShow.
     assert "opencv_videoio_ffmpeg" in spec
-    # Per user, no administrator, into %LOCALAPPDATA%\Programs\Vayke.
-    assert "PrivilegesRequired=lowest" in iss and r"{localappdata}\Programs\Vayke" in iss
+    # Per user, no administrator, into %LOCALAPPDATA%\Programs\Voxling.
+    assert "PrivilegesRequired=lowest" in iss and r"{localappdata}\Programs\Voxling" in iss
     # Start with Windows: the same value name and command line the app writes, so the switch agrees.
-    from vayke.ui import autostart
+    from voxling.ui import autostart
 
     assert autostart.VALUE_NAME in iss and autostart.RUN_KEY in iss
-    assert '""{app}\\Vayke.exe""' in iss
-    assert "Vayke-Setup-" in build and "pyproject.toml" in build
+    assert '""{app}\\Voxling.exe""' in iss
+    assert "Voxling-Setup-" in build and "pyproject.toml" in build
     workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     assert "packaging/build.ps1" in workflow and "tags:" in workflow
 
@@ -249,12 +249,12 @@ def test_is_newer_and_due():
 
 
 def _release(tag="v0.2.0", **extra):
-    base = "https://github.com/zeyadmothafar/Vayke/releases"
+    base = "https://github.com/zeyadmothafar/Voxling/releases"
     release = {
         "tag_name": tag, "html_url": f"{base}/tag/{tag}", "draft": False, "prerelease": False,
         "assets": [
-            {"name": "Vayke-0.2.0-source.zip", "browser_download_url": f"{base}/download/{tag}/src.zip"},
-            {"name": "Vayke-Setup-0.2.0.exe", "browser_download_url": f"{base}/download/{tag}/Vayke-Setup-0.2.0.exe"},
+            {"name": "Voxling-0.2.0-source.zip", "browser_download_url": f"{base}/download/{tag}/src.zip"},
+            {"name": "Voxling-Setup-0.2.0.exe", "browser_download_url": f"{base}/download/{tag}/Voxling-Setup-0.2.0.exe"},
         ],
     }
     release.update(extra)
@@ -264,7 +264,7 @@ def _release(tag="v0.2.0", **extra):
 def test_release_offers_the_setup_download():
     found = updates.from_release(_release(), "0.1.0")
     assert found.version == "0.2.0"
-    assert found.download_url.endswith("/Vayke-Setup-0.2.0.exe")
+    assert found.download_url.endswith("/Voxling-Setup-0.2.0.exe")
     assert found.page_url.endswith("/tag/v0.2.0")
     assert updates.from_release(_release(), "0.2.0") is None
     assert updates.from_release(_release(draft=True), "0.1.0") is None
@@ -274,7 +274,7 @@ def test_release_offers_the_setup_download():
 
 def test_release_links_never_leave_the_project():
     evil = _release(html_url="https://example.com/phish", assets=[
-        {"name": "Vayke-Setup-0.2.0.exe", "browser_download_url": "https://example.com/Vayke-Setup-0.2.0.exe"}])
+        {"name": "Voxling-Setup-0.2.0.exe", "browser_download_url": "https://example.com/Voxling-Setup-0.2.0.exe"}])
     found = updates.from_release(evil, "0.1.0")
     assert found.page_url == updates.RELEASES_PAGE
     assert found.download_url == updates.RELEASES_PAGE
@@ -322,11 +322,11 @@ def test_check_with_no_release_yet_and_offline():
 def test_daily_check_only_in_the_installed_app_and_only_when_on(tmp_path, monkeypatch):
     from PySide6.QtWidgets import QApplication
 
-    from vayke.core.config import Settings
-    from vayke.ui import updates as ui_updates
+    from voxling.core.config import Settings
+    from voxling.ui import updates as ui_updates
 
-    QApplication.instance() or QApplication(["vayke-tests", "-platform", "offscreen"])
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
+    QApplication.instance() or QApplication(["voxling-tests", "-platform", "offscreen"])
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path))
     calls = []
     checker = ui_updates.UpdateChecker("0.1.0", fetch=lambda v: calls.append(v) or None)
     monkeypatch.setattr(checker, "check_now", lambda: calls.append("now") or True)
@@ -335,7 +335,7 @@ def test_daily_check_only_in_the_installed_app_and_only_when_on(tmp_path, monkey
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     assert checker.check_if_due(Settings(check_updates=False)) is False
     assert checker.check_if_due(Settings()) is True
-    from vayke.ui import widgets as W
+    from voxling.ui import widgets as W
 
     W.save_ui_state(update_checked_at=1_000_000.0)
     assert checker.check_if_due(Settings(), now=1_000_000.0 + 60) is False, "once a day"
@@ -345,10 +345,10 @@ def test_daily_check_only_in_the_installed_app_and_only_when_on(tmp_path, monkey
 def test_checker_states_and_one_announcement(tmp_path, monkeypatch):
     from PySide6.QtWidgets import QApplication
 
-    from vayke.ui import updates as ui_updates
+    from voxling.ui import updates as ui_updates
 
-    QApplication.instance() or QApplication(["vayke-tests", "-platform", "offscreen"])
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
+    QApplication.instance() or QApplication(["voxling-tests", "-platform", "offscreen"])
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path))
     checker = ui_updates.UpdateChecker("0.1.0")
     changes = []
     checker.changed.connect(lambda: changes.append(checker.state))
@@ -371,7 +371,7 @@ def test_checker_states_and_one_announcement(tmp_path, monkeypatch):
 
 
 def test_doctor_explains_a_blocked_microphone():
-    from vayke import doctor
+    from voxling import doctor
 
     assert doctor._mic_blocked_by_privacy(lambda sub: "Deny" if sub == "" else None)
     assert doctor._mic_blocked_by_privacy(lambda sub: "Deny" if sub == "NonPackaged" else "Allow")
@@ -385,7 +385,7 @@ def test_doctor_explains_a_blocked_microphone():
 
 
 def test_doctor_office_and_python(capsys, monkeypatch):
-    from vayke import doctor
+    from voxling import doctor
 
     r = doctor._Report()
     doctor._office(r, has_progid=lambda progid: False)
@@ -401,21 +401,21 @@ def test_doctor_office_and_python(capsys, monkeypatch):
 
 
 def test_doctor_missing_parts_says_how_to_reinstall(capsys, monkeypatch):
-    from vayke import doctor
+    from voxling import doctor
 
-    monkeypatch.setattr(doctor, "_REQUIRED", (("vayke_no_such_module", "a test part"),))
+    monkeypatch.setattr(doctor, "_REQUIRED", (("voxling_no_such_module", "a test part"),))
     r = doctor._Report()
     assert doctor._parts(r) is False
     out = capsys.readouterr().out
     assert "a test part" in out and "pip install -e ." in out
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     doctor._parts(doctor._Report())
-    assert "Vayke-Setup" in capsys.readouterr().out
+    assert "Voxling-Setup" in capsys.readouterr().out
 
 
 def test_doctor_shows_voice_input_off_as_off_not_failed(capsys):
-    from vayke import doctor
-    from vayke.core.config import Settings
+    from voxling import doctor
+    from voxling.core.config import Settings
 
     for value in ("off", " Off ", "none", "disabled"):
         r = doctor._Report()
@@ -424,7 +424,7 @@ def test_doctor_shows_voice_input_off_as_off_not_failed(capsys):
         assert "[ off] Speech-to-text" in out and "Settings > Voice" in out
         assert r.failed == 0 and r.warned == 0, "a switch the user turned off is not a problem"
     r = doctor._Report()
-    from vayke.win.credentials import MemorySecretStore
+    from voxling.win.credentials import MemorySecretStore
 
     doctor._speech_to_text(r, Settings(stt="gemini"), secrets=MemorySecretStore())  # no Google key saved
     out = capsys.readouterr().out
@@ -432,7 +432,7 @@ def test_doctor_shows_voice_input_off_as_off_not_failed(capsys):
 
 
 def test_doctor_reports_app_connections(capsys, monkeypatch):
-    from vayke import connections, doctor
+    from voxling import connections, doctor
 
     monkeypatch.setattr(connections, "sdk_available", lambda: False)
     r = doctor._Report()
@@ -443,12 +443,12 @@ def test_doctor_reports_app_connections(capsys, monkeypatch):
     r = doctor._Report()
     doctor._connections(r)
     out = capsys.readouterr().out
-    assert r.failed == 1 and "Vayke-Setup" in out, "the installed app ships connections: missing is a fault"
+    assert r.failed == 1 and "Voxling-Setup" in out, "the installed app ships connections: missing is a fault"
 
 
 def test_doctor_camera_line_opens_no_camera(capsys, monkeypatch):
-    from vayke import doctor
-    from vayke.win import camera
+    from voxling import doctor
+    from voxling.win import camera
 
     monkeypatch.setattr(camera, "list_cameras", lambda: [(0, "Front"), (1, "Back")])
     monkeypatch.setattr(camera.CameraSource, "open", lambda self: pytest.fail("the doctor never opens a camera"))
@@ -466,31 +466,31 @@ def test_doctor_camera_line_opens_no_camera(capsys, monkeypatch):
     assert r.failed == 1 and "[FAIL] Camera" in capsys.readouterr().out
 
 
-# --------------------------------------------------------------------------- one Vayke at a time
+# --------------------------------------------------------------------------- one Voxling at a time
 
 
-def test_single_instance_names_follow_vayke_home(monkeypatch, tmp_path):
-    from vayke.win import instance
+def test_single_instance_names_follow_voxling_home(monkeypatch, tmp_path):
+    from voxling.win import instance
 
-    monkeypatch.delenv("VAYKE_HOME", raising=False)
-    assert instance.mutex_name() == instance.MUTEX_NAME == r"Local\VaykeSingleInstance"
-    assert instance.event_name() == r"Local\VaykeShowPanel"
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path / "a"))
+    monkeypatch.delenv("VOXLING_HOME", raising=False)
+    assert instance.mutex_name() == instance.MUTEX_NAME == r"Local\VoxlingSingleInstance"
+    assert instance.event_name() == r"Local\VoxlingShowPanel"
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path / "a"))
     a = (instance.mutex_name(), instance.event_name())
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path / "b"))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path / "b"))
     b = (instance.mutex_name(), instance.event_name())
-    assert a != b and all(name.startswith("Local\\Vayke") for name in a + b)
-    assert instance.MUTEX_NAME not in (a[0], b[0]), "a test profile never meets the Vayke the user runs"
+    assert a != b and all(name.startswith("Local\\Voxling") for name in a + b)
+    assert instance.MUTEX_NAME not in (a[0], b[0]), "a test profile never meets the Voxling the user runs"
 
 
 @windows_only
-def test_second_start_reaches_the_running_vayke(monkeypatch, tmp_path):
+def test_second_start_reaches_the_running_voxling(monkeypatch, tmp_path):
     import threading
 
-    from vayke.win import instance
+    from voxling.win import instance
 
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
-    assert instance.summon_running() is False, "nothing to reach before a Vayke runs"
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path))
+    assert instance.summon_running() is False, "nothing to reach before a Voxling runs"
     first = instance.SingleInstance()
     assert first.acquire() is True
     summoned = threading.Event()
@@ -511,17 +511,17 @@ def test_second_start_reaches_the_running_vayke(monkeypatch, tmp_path):
     assert first._thread is None
 
 
-def test_app_shows_the_running_vayke_on_a_second_start(monkeypatch, capsys):
-    from vayke import app
+def test_app_shows_the_running_voxling_on_a_second_start(monkeypatch, capsys):
+    from voxling import app
 
     monkeypatch.setattr(app, "_setup_logging", lambda verbose: None)
     monkeypatch.setattr(app, "_already_running", lambda: True)
     monkeypatch.setattr(sys, "platform", "win32")
-    monkeypatch.setattr("vayke.core.frozen.prepare_comtypes", lambda: None)
-    monkeypatch.setattr("vayke.win.instance.summon_running", lambda: True)
+    monkeypatch.setattr("voxling.core.frozen.prepare_comtypes", lambda: None)
+    monkeypatch.setattr("voxling.win.instance.summon_running", lambda: True)
     assert app.main([]) == 0
     assert "its panel is open now" in capsys.readouterr().out
-    monkeypatch.setattr("vayke.win.instance.summon_running", lambda: False)
+    monkeypatch.setattr("voxling.win.instance.summon_running", lambda: False)
     assert app.main([]) == 0
     assert "system tray" in capsys.readouterr().out
 
@@ -546,12 +546,12 @@ def test_remove_user_data(tmp_path, monkeypatch):
     (home / "data" / "runs").mkdir(parents=True)
     (home / "settings.json").write_text("{}", encoding="utf-8")
     (home / "ui_state.json").write_text("{}", encoding="utf-8")
-    (home / "data" / "vayke-memory.json").write_text("{}", encoding="utf-8")
+    (home / "data" / "voxling-memory.json").write_text("{}", encoding="utf-8")
     (home / "unrelated.txt").write_text("keep me", encoding="utf-8")
-    monkeypatch.setenv("VAYKE_HOME", str(home))
-    parent = rf"Software\VaykeTests-{uuid.uuid4().hex}"
+    monkeypatch.setenv("VOXLING_HOME", str(home))
+    parent = rf"Software\VoxlingTests-{uuid.uuid4().hex}"
     run_key = parent + r"\Run"
-    from vayke.ui import autostart
+    from voxling.ui import autostart
 
     keys = _Keys()
     try:
@@ -571,21 +571,21 @@ def test_remove_user_data(tmp_path, monkeypatch):
 
 @windows_only
 def test_credential_store_lists_and_removes_only_its_own_keys():
-    from vayke.win.credentials import CredentialStore
+    from voxling.win.credentials import CredentialStore
 
     tag = uuid.uuid4().hex[:8]
-    prefix = f"VaykeTest{tag}:"
-    mine, other = CredentialStore(prefix=prefix), CredentialStore(prefix=f"VaykeOther{tag}:")
+    prefix = f"VoxlingTest{tag}:"
+    mine, other = CredentialStore(prefix=prefix), CredentialStore(prefix=f"VoxlingOther{tag}:")
     try:
         assert mine.targets() == []
         mine.set("gemini", "one")
         mine.set("openai", "two")
         other.set("gemini", "keep")
         assert sorted(mine.targets()) == [prefix + "gemini", prefix + "openai"]
-        assert other.targets() == [f"VaykeOther{tag}:gemini"]
+        assert other.targets() == [f"VoxlingOther{tag}:gemini"]
         assert mine.delete_all() == 2
         assert mine.targets() == [] and mine.get("gemini") is None
-        assert other.get("gemini") == "keep", "another prefix is not Vayke's"
+        assert other.get("gemini") == "keep", "another prefix is not Voxling's"
     finally:
         for store in (mine, other):
             for name in ("gemini", "openai"):
@@ -593,12 +593,12 @@ def test_credential_store_lists_and_removes_only_its_own_keys():
 
 
 def test_remove_user_data_flag_runs_before_logging(monkeypatch):
-    from vayke import app
+    from voxling import app
 
     called = []
     monkeypatch.setattr(app, "_setup_logging", lambda verbose: called.append("logging"))
     monkeypatch.setattr(app, "_already_running", lambda: False)
-    monkeypatch.setattr("vayke.core.userdata.remove_user_data", lambda: called.append("removed") or [])
+    monkeypatch.setattr("voxling.core.userdata.remove_user_data", lambda: called.append("removed") or [])
     assert app.main(["--remove-user-data"]) == 0
     assert called == ["removed"]
 
@@ -607,4 +607,4 @@ def test_readme_routes():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert "Download for Windows" in readme and "Run from source" in readme
     assert "py -3.11 -m venv .venv" in readme and "pip install -e ." in readme
-    assert re.search(r"vayke --doctor", readme)
+    assert re.search(r"voxling --doctor", readme)

@@ -4,7 +4,7 @@ import dataclasses
 
 import pytest
 
-from vayke.core.commands import (
+from voxling.core.commands import (
     GRAMMAR_HELP,
     MAX_TEXT,
     MOUSE,
@@ -16,7 +16,7 @@ from vayke.core.commands import (
     quote,
     to_frame_px,
 )
-from vayke.core.types import VERBS, Command, CommandError, Element
+from voxling.core.types import VERBS, Command, CommandError, Element
 
 
 def fields(cmd: Command) -> dict:
@@ -712,7 +712,7 @@ def test_grammar_help_examples_parse():
 
 
 def test_paste_is_a_type_command_that_goes_through_the_clipboard():
-    from vayke.core.commands import PASTE_KEYS, is_paste
+    from voxling.core.commands import PASTE_KEYS, is_paste
 
     cmd = parse_line(r'paste "Name\tAge\nAda\t36"')
     assert cmd.verb == "type" and cmd.acts and is_paste(cmd)
@@ -751,7 +751,7 @@ def test_grammar_help_teaches_paste_and_tab_separated_blocks():
 
 
 def test_do_lines_carry_a_skill_name_and_json_arguments():
-    from vayke.core.commands import skill_call, skill_command
+    from voxling.core.commands import skill_call, skill_command
 
     cmd = parse_line('do files.write {"path": "Desktop\\\\a.txt", "text": "a # b", "rows": [[1, "x"]]}  # note')
     assert cmd.verb == "do" and cmd.acts

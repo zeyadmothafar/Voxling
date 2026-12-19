@@ -5,7 +5,7 @@ files inside zipped or copied folders (H18), local web addresses (H21), the know
 (H28) and the smaller files/apps/web findings.
 
 Nothing here touches the user's real settings or data folders: paths there are only checked as
-text, with APPDATA, LOCALAPPDATA and VAYKE_HOME pointed at temporary folders.
+text, with APPDATA, LOCALAPPDATA and VOXLING_HOME pointed at temporary folders.
 """
 from __future__ import annotations
 
@@ -21,10 +21,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from vayke.core.types import ActionResult
-from vayke.skills import apps, base, command as cm, files, web
-from vayke.skills.base import REGISTRY, SkillContext, UnsafePath, load_all
-from vayke.skills.runner import SKIPPABLE_KINDS, SkillRunner
+from voxling.core.types import ActionResult
+from voxling.skills import apps, base, command as cm, files, web
+from voxling.skills.base import REGISTRY, SkillContext, UnsafePath, load_all
+from voxling.skills.runner import SKIPPABLE_KINDS, SkillRunner
 
 load_all()
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="needs Windows")
@@ -234,10 +234,10 @@ def test_a_timed_out_command_ends_its_whole_process_tree(home):
 
 @windows_only
 def test_command_prompt_does_not_run_a_look_alike_from_the_working_folder(home):
-    (home / "whoami.bat").write_text("@echo VAYKE-HIJACKED\r\n", encoding="ascii")
+    (home / "whoami.bat").write_text("@echo VOXLING-HIJACKED\r\n", encoding="ascii")
     context = SkillContext(settings=SimpleNamespace(command_policy="ask"), home=home)
     res = run("command.run", {"command": "whoami", "shell": "cmd", "cwd": str(home)}, context)
-    assert res.ok and "VAYKE-HIJACKED" not in res.data["stdout"] and res.data["stdout"].strip()
+    assert res.ok and "VOXLING-HIJACKED" not in res.data["stdout"] and res.data["stdout"].strip()
 
 
 # =========================================================================== C4: one path choke point
@@ -297,17 +297,17 @@ def test_onedrive_known_folders_keep_working(tmp_path):
     (onedrive / "Desktop" / "a.txt").write_text("x")
     assert context.resolve_path("Desktop\\a.txt") == (onedrive / "Desktop" / "a.txt").resolve()
     assert risk("files.read", {"path": "Desktop\\a.txt"}, context).level == "safe"
-    # the redirected folder itself is still one Vayke never moves or deletes
+    # the redirected folder itself is still one Voxling never moves or deletes
     verdict = risk("files.delete", {"paths": [str(onedrive / "Desktop")]}, context)
     assert verdict.level == "deny"
 
 
-def test_vaykes_own_settings_and_data_are_never_touched(ctx, tmp_path, monkeypatch):
-    monkeypatch.delenv("VAYKE_HOME", raising=False)
+def test_voxlings_own_settings_and_data_are_never_touched(ctx, tmp_path, monkeypatch):
+    monkeypatch.delenv("VOXLING_HOME", raising=False)
     monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "Local"))
-    for raw in (tmp_path / "Roaming" / "Vayke" / "settings.json", tmp_path / "Local" / "Vayke" / "runs" / "a.jsonl",
-                tmp_path / "Local" / "Vayke" / "vayke-memory.json", tmp_path / "Local" / "Vayke" / "vayke.log"):
+    for raw in (tmp_path / "Roaming" / "Voxling" / "settings.json", tmp_path / "Local" / "Voxling" / "runs" / "a.jsonl",
+                tmp_path / "Local" / "Voxling" / "voxling-memory.json", tmp_path / "Local" / "Voxling" / "voxling.log"):
         with pytest.raises(UnsafePath):
             ctx.resolve_path(str(raw))
         for name, args in (("files.read", {"path": str(raw)}),
@@ -315,12 +315,12 @@ def test_vaykes_own_settings_and_data_are_never_touched(ctx, tmp_path, monkeypat
                            ("files.copy", {"paths": [str(raw)], "to_folder": "Desktop"})):
             assert risk(name, args, ctx).level == "deny", (name, raw)
     # reached through "..", it is refused just the same
-    sneaky = str(tmp_path / "Roaming" / "Other" / ".." / "Vayke" / "settings.json")
+    sneaky = str(tmp_path / "Roaming" / "Other" / ".." / "Voxling" / "settings.json")
     assert risk("files.read", {"path": sneaky}, ctx).level == "deny"
 
 
-def test_with_vayke_home_only_its_settings_and_data_are_guarded(ctx, tmp_path, monkeypatch):
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
+def test_with_voxling_home_only_its_settings_and_data_are_guarded(ctx, tmp_path, monkeypatch):
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path))
     for raw in (tmp_path / "settings.json", tmp_path / "settings.json.tmp", tmp_path / "ui_state.json",
                 tmp_path / "data" / "runs" / "x.jsonl"):
         with pytest.raises(UnsafePath):
@@ -487,7 +487,7 @@ def test_open_with_checks_the_resolved_file(ctx, home):
 
 
 def test_force_quit_checks_every_matched_window(backend):
-    from vayke.core.types import WindowInfo
+    from voxling.core.types import WindowInfo
 
     def win(hwnd, app, title):
         return WindowInfo(hwnd=hwnd, title=title, app=app, pid=1000 + hwnd, rect=(0, 0, 100, 100))

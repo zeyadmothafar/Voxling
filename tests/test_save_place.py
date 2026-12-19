@@ -1,4 +1,4 @@
-"""Where Vayke saves the files it makes (``vayke.core.save_place``): the user's words in five languages, the
+"""Where Voxling saves the files it makes (``voxling.core.save_place``): the user's words in five languages, the
 once-per-request question, the folder from Settings, " (2)" instead of replacing, refused system folders, and
 the same rules through the skill runner, a typed request, a Live conversation, Settings and the receipt.
 Temporary folders only; Qt offscreen; nothing touches the user's own files."""
@@ -12,11 +12,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from vayke.core import private, save_place
-from vayke.core.save_place import NeedPlace, Place, PlaceRefused, SaveJob, answer_of, understand
-from vayke.skills import files as _files  # noqa: F401 - registers files.write
-from vayke.skills.base import REGISTRY, SkillContext
-from vayke.skills.runner import DraftTracker, SkillRunner
+from voxling.core import private, save_place
+from voxling.core.save_place import NeedPlace, Place, PlaceRefused, SaveJob, answer_of, understand
+from voxling.skills import files as _files  # noqa: F401 - registers files.write
+from voxling.skills.base import REGISTRY, SkillContext
+from voxling.skills.runner import DraftTracker, SkillRunner
 
 QUESTION = save_place.QUESTION
 
@@ -54,7 +54,7 @@ def _resolve(home, job, raw, settings=None, **kw):
     # English
     ("desktop", "known", "Desktop"), ("Downloads", "known", "Downloads"), ("my documents", "known", "Documents"),
     ("put it on the desktop please", "known", "Desktop"), ("wherever you like", "default", ""),
-    ("you choose", "default", ""), ("the Vayke folder", "default", ""), ("somewhere else", "elsewhere", ""),
+    ("you choose", "default", ""), ("the Voxling folder", "default", ""), ("somewhere else", "elsewhere", ""),
     ("same folder as the Excel file", "same_as", "excel"), ("next to the Word document", "same_as", "word"),
     ("save it here", "here", ""),
     # Arabic
@@ -129,7 +129,7 @@ def test_a_typed_answer_to_the_question_is_read_from_the_follow_up_request():
 # =========================================================================== one request's folder
 
 
-def test_with_ask_on_and_no_place_vayke_asks_once_then_uses_the_answer_for_every_file(home):
+def test_with_ask_on_and_no_place_voxling_asks_once_then_uses_the_answer_for_every_file(home):
     job = SaveJob("make five pictures and a deck about cats")
     with pytest.raises(NeedPlace) as asked:
         _resolve(home, job, "cat.png", folder_only=True)
@@ -155,20 +155,20 @@ def test_wherever_you_like_means_the_folder_from_settings(home):
     with pytest.raises(NeedPlace):
         _resolve(home, job, "poem.txt")
     job.hear("wherever you like")
-    assert _resolve(home, job, "poem.txt") == home / "Documents" / "Vayke" / "poem.txt"
+    assert _resolve(home, job, "poem.txt") == home / "Documents" / "Voxling" / "poem.txt"
 
 
 def test_with_ask_off_new_files_go_to_the_settings_folder(home, tmp_path):
     job = SaveJob("write a poem")
     target = _resolve(home, job, r"Desktop\poem.txt", _settings(save_ask=False))
-    assert target == home / "Documents" / "Vayke" / "poem.txt"  # the model's own folder choice is not the user's
+    assert target == home / "Documents" / "Voxling" / "poem.txt"  # the model's own folder choice is not the user's
     chosen = home / "My saves"  # (a folder outside the stand-in profile would count as another user's)
     job = SaveJob("write a poem")
     assert _resolve(home, job, "poem.txt", _settings(save_ask=False, save_folder=str(chosen))) == chosen / "poem.txt"
 
 
 def test_an_existing_file_is_never_replaced_silently(home):
-    folder = home / "Documents" / "Vayke"
+    folder = home / "Documents" / "Voxling"
     folder.mkdir(parents=True)
     (folder / "summary.txt").write_text("yesterday")
     (folder / "summary (2).txt").write_text("also yesterday")
@@ -198,18 +198,18 @@ def test_windows_and_program_folders_are_refused_with_a_plain_sentence(home, fol
         save_place.check_folder(Path(folder), _ctx(home))
 
 
-def test_the_top_of_a_drive_and_vaykes_own_data_are_refused(home, tmp_path, monkeypatch):
+def test_the_top_of_a_drive_and_voxlings_own_data_are_refused(home, tmp_path, monkeypatch):
     with pytest.raises(PlaceRefused) as refused:
         save_place.check_folder(Path("D:\\"), _ctx(home))
     assert "not straight onto" in refused.value.message
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path / "vh"))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path / "vh"))
     with pytest.raises(PlaceRefused):
         save_place.check_folder(tmp_path / "vh" / "data", _ctx(home))
 
 
-def test_a_settings_folder_that_may_not_be_used_falls_back_to_documents_vayke(home):
+def test_a_settings_folder_that_may_not_be_used_falls_back_to_documents_voxling(home):
     bad = _settings(save_folder=os.environ.get("SystemRoot", r"C:\Windows"))
-    assert save_place.default_folder(bad, _ctx(home)) == home / "Documents" / "Vayke"
+    assert save_place.default_folder(bad, _ctx(home)) == home / "Documents" / "Voxling"
 
 
 def test_the_projects_folder_on_a_drive_and_a_folder_by_name(home, tmp_path, monkeypatch):
@@ -274,8 +274,8 @@ def test_a_private_conversation_always_asks_even_with_ask_off(home, monkeypatch)
 
 def test_practice_never_asks_and_outside_a_request_nothing_changes(home):
     job = SaveJob("write a poem")
-    assert _resolve(home, job, "poem.txt", mode="dry-run") == home / "Documents" / "Vayke" / "poem.txt"
-    assert not (home / "Documents" / "Vayke").exists()
+    assert _resolve(home, job, "poem.txt", mode="dry-run") == home / "Documents" / "Voxling" / "poem.txt"
+    assert not (home / "Documents" / "Voxling").exists()
     assert _resolve(home, None, r"Desktop\poem.txt") == home / "Desktop" / "poem.txt"
     literal = SaveJob("do files.write")
     literal.literal = True  # quick commands and undo: their paths as written
@@ -294,7 +294,7 @@ def _call(r: SkillRunner, args: dict, mode: str = "background") -> dict:
 
 
 def test_the_runner_asks_before_files_write_and_then_saves_where_the_user_said(home):
-    from vayke.brain.receipt import CURRENT, JobLedger
+    from voxling.brain.receipt import CURRENT, JobLedger
 
     r = _runner(home)
     r.drafts = DraftTracker("summarize this YouTube video and save it as a text file")
@@ -361,7 +361,7 @@ def test_a_typed_request_asks_then_the_answer_saves_it(home):
 
 
 async def _skill(h, call_id: str, args: dict) -> dict:
-    from vayke.brain.live.base import LiveEvent
+    from voxling.brain.live.base import LiveEvent
     from tests.test_live_session import until
 
     h.backend.push(LiveEvent("tool_call", call_id=call_id, name="skill",
@@ -417,7 +417,7 @@ def test_live_a_place_in_the_request_saves_without_asking(home):
 
 
 def test_config_defaults_and_loading(tmp_path):
-    from vayke.core.config import Settings, load_settings, save_settings
+    from voxling.core.config import Settings, load_settings, save_settings
 
     s = Settings()
     assert s.save_ask is True and s.save_folder == ""

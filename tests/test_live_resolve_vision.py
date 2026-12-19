@@ -10,13 +10,13 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-from vayke.brain.live import resolve as R
-from vayke.brain.live.resolve import (
+from voxling.brain.live import resolve as R
+from voxling.brain.live.resolve import (
     MARK_COLOR, Mark, NotFound, Observation, Resolver, View, build_marks, ocr_labels, ocr_languages, parse_answer,
     render_marks,
 )
-from vayke.core.types import Element, ElementTable, Frame, WindowInfo
-from vayke.win.ocr import OcrLine, OcrResult, OcrWord
+from voxling.core.types import Element, ElementTable, Frame, WindowInfo
+from voxling.win.ocr import OcrLine, OcrResult, OcrWord
 
 DISPLAY = (0, 0, 2560, 1440)
 WINDOW = (200, 100, 1000, 600)  # screen px; on the 1280 x 720 frame: (100, 50, 500, 300)
@@ -404,8 +404,8 @@ def test_rendered_marks_are_numbered_beside_the_thing_not_over_it():
     assert Image.open(io.BytesIO(plain)).size == (800, 600) and s2 == 1.0
 
 
-def test_vaykes_own_capture_is_read_at_full_resolution_and_nothing_else_is():
-    from vayke.win.capture import ScreenCapture
+def test_voxlings_own_capture_is_read_at_full_resolution_and_nothing_else_is():
+    from voxling.win.capture import ScreenCapture
 
     class Synthetic(ScreenCapture):  # never touches the real screen
         def __init__(self):

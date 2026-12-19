@@ -7,9 +7,9 @@ import base64
 import httpx
 import pytest
 
-from vayke.brain.providers import base
-from vayke.brain.providers.openai_provider import OpenAIProvider, reasoning_levels, sort_openai_models
-from vayke.core.types import ChatMessage, Provider, ProviderError
+from voxling.brain.providers import base
+from voxling.brain.providers.openai_provider import OpenAIProvider, reasoning_levels, sort_openai_models
+from voxling.core.types import ChatMessage, Provider, ProviderError
 
 from .test_providers_helpers import (
     JPEG,

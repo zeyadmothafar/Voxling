@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from vayke.core.config import SETTINGS_VERSION, Settings, load_settings, save_settings
+from voxling.core.config import SETTINGS_VERSION, Settings, load_settings, save_settings
 
 
 def _load(tmp_path, data: dict) -> Settings:

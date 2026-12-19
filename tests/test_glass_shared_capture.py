@@ -17,14 +17,14 @@ from PIL import Image
 from PySide6.QtCore import QCoreApplication, QRectF, Qt
 from PySide6.QtWidgets import QApplication, QWidget
 
-from vayke.ui import glass, glass_hub
-from vayke.ui import overlay_win32 as win32
-from vayke.ui.overlay_backdrop import CaptureHub
+from voxling.ui import glass, glass_hub
+from voxling.ui import overlay_win32 as win32
+from voxling.ui.overlay_backdrop import CaptureHub
 
 
 @pytest.fixture(scope="session")
 def app():
-    qapp = QApplication.instance() or QApplication(["vayke-tests", "-platform", "offscreen"])
+    qapp = QApplication.instance() or QApplication(["voxling-tests", "-platform", "offscreen"])
     if qapp.platformName() != "offscreen":
         pytest.skip("these tests open windows; they only run on Qt's offscreen platform")
     return qapp

@@ -40,11 +40,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-TITLE = "Vayke Fixture"
-WIN32_TITLE = "Vayke Fixture Win32"
+TITLE = "Voxling Fixture"
+WIN32_TITLE = "Voxling Fixture Win32"
 GHOST_OPACITY = 0.02  # still a real, on-screen window to UI Automation
-DIALOG_TITLE = "Vayke Fixture Dialog"
-SECRET = "S3cr3t-Vayke-Fixture-Pw!"
+DIALOG_TITLE = "Voxling Fixture Dialog"
+SECRET = "S3cr3t-Voxling-Fixture-Pw!"
 COLOURS = ("Red", "Green", "Blue")
 ITEMS = ("Alpha", "Beta", "Gamma")
 # The Win32 list holds more than fits, so it scrolls.
@@ -196,7 +196,7 @@ class Fixture(QWidget):
             pass  # the test is reading it right now; the next change writes again
 
 
-GRID_TITLE = "Vayke Fixture Grid"
+GRID_TITLE = "Voxling Fixture Grid"
 GRID_ROWS, GRID_COLUMNS = 1000, 6
 
 
@@ -369,7 +369,7 @@ def run_win32(args: argparse.Namespace) -> int:
             return int(value * scale)
 
         EnableWindow(owner, False)
-        dialog = CreateWindowExW(NOACTIVATE, "VaykeFixtureWin32", DIALOG_TITLE, WS_POPUP | WS_CAPTION | WS_SYSMENU,
+        dialog = CreateWindowExW(NOACTIVATE, "VoxlingFixtureWin32", DIALOG_TITLE, WS_POPUP | WS_CAPTION | WS_SYSMENU,
                                  args.x + px(40), args.y + px(120), px(220), px(120), owner, None, instance, None)
         label = CreateWindowExW(0, "STATIC", "A modal dialog is open", WS_CHILD | WS_VISIBLE, px(12), px(10), px(190),
                                 px(20), dialog, None, instance, None)
@@ -445,11 +445,11 @@ def run_win32(args: argparse.Namespace) -> int:
     cls.lpfnWndProc = proc
     cls.hInstance = instance
     cls.hbrBackground = 16  # COLOR_BTNFACE + 1
-    cls.lpszClassName = "VaykeFixtureWin32"
+    cls.lpszClassName = "VoxlingFixtureWin32"
     if not RegisterClassW(ctypes.byref(cls)):
         return 2
 
-    main_hwnd = CreateWindowExW(NOACTIVATE, "VaykeFixtureWin32", WIN32_TITLE, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
+    main_hwnd = CreateWindowExW(NOACTIVATE, "VoxlingFixtureWin32", WIN32_TITLE, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
                                 args.x, args.y, 300, 440, None, None, instance, None)
     box["main"] = main_hwnd
     fade(main_hwnd)

@@ -21,11 +21,11 @@ from typing import Any
 import pytest
 
 from tests.test_skills_office import (FakeDoc, FakeExcel, _gone, _installed, com, ctx, run)  # noqa: F401
-from vayke.brain import prompt
-from vayke.brain.live import prompt as live_prompt
-from vayke.skills import office
-from vayke.skills.base import REGISTRY, load_all
-from vayke.skills.runner import CATALOGUE_BUDGET, SkillRunner, catalogue
+from voxling.brain import prompt
+from voxling.brain.live import prompt as live_prompt
+from voxling.skills import office
+from voxling.skills.base import REGISTRY, load_all
+from voxling.skills.runner import CATALOGUE_BUDGET, SkillRunner, catalogue
 
 SUMMARY = ("The workbook lists monthly sales for 2026.\nSales rose from 11,800 in February to 19,800 in December.\n"
            "The best month was December.")
@@ -34,9 +34,9 @@ ARABIC = "يعرض الملف مبيعات كل شهر في عام 2026."
 
 @pytest.fixture
 def runner(tmp_path, monkeypatch):
-    from vayke.core.config import Settings
+    from voxling.core.config import Settings
 
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path / "vayke"))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path / "voxling"))
     (tmp_path / "Documents").mkdir(exist_ok=True)
     r = SkillRunner(Settings())
     r.home = tmp_path
@@ -274,7 +274,7 @@ def test_word_new_saves_to_a_path_through_the_shared_save_place(com, runner, wor
 
 
 def runner_ctx(runner: SkillRunner):
-    from vayke.skills.base import SkillContext
+    from voxling.skills.base import SkillContext
 
     return SkillContext(settings=runner.settings, home=runner.home)
 
@@ -302,7 +302,7 @@ def test_read_excel_then_write_a_new_word_document_in_one_job(com, tmp_path, mon
     from tests.test_receipt_undo import _brain, _job
 
     load_all()
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path / "_vayke"))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path / "_voxling"))
     app = FakeExcel()
     ws = app.add_book("Sales.xlsx").sheets[0]
     for i, row in enumerate(VALUES):

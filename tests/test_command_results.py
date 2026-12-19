@@ -25,12 +25,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from vayke.brain import receipt as R
-from vayke.brain.evidence import skill_verdict
-from vayke.core.config import Settings
-from vayke.skills import command as cm
-from vayke.skills.base import REGISTRY, SkillContext, SkillResult
-from vayke.skills.runner import NOT_CHANGED_ERROR, SkillRunner, _held_to_contract
+from voxling.brain import receipt as R
+from voxling.brain.evidence import skill_verdict
+from voxling.core.config import Settings
+from voxling.skills import command as cm
+from voxling.skills.base import REGISTRY, SkillContext, SkillResult
+from voxling.skills.runner import NOT_CHANGED_ERROR, SkillRunner, _held_to_contract
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="needs Windows")
 
@@ -233,7 +233,7 @@ def test_the_schema_offers_check_and_expect():
 
 # --------------------------------------------------------------------------- M2: a timeout or a stop empties the job
 
-from vayke.win import jobs  # noqa: E402
+from voxling.win import jobs  # noqa: E402
 
 
 class StandInJob(jobs.Job):
@@ -326,7 +326,7 @@ def test_the_receipt_says_how_many_programs_are_still_running(fake, tmp_path):
 
 
 def test_the_receipt_view_shows_the_programs_still_running(qapp_offscreen):
-    from vayke.ui.receipt_view import ReceiptView
+    from voxling.ui.receipt_view import ReceiptView
 
     view = ReceiptView()
     view.set_receipt({"changed": [], "not_done": [{"text": "Run a command", "why": "It took too long.",
@@ -459,7 +459,7 @@ def test_the_result_and_receipt_say_what_was_left_open(fake, tmp_path):
     fake.outputs["notepad.exe notes.txt"] = _res(0, left_open=1)
     res = run({"command": "notepad.exe notes.txt", "cwd": str(tmp_path)}, ctx(tmp_path))
     assert res.ok and res.data["left_open"] == 1
-    assert "left 1 program it started open" in res.summary and "Vayke quits" in res.summary
+    assert "left 1 program it started open" in res.summary and "Voxling quits" in res.summary
     out, receipt = _through_runner({"command": "notepad.exe notes.txt", "cwd": str(tmp_path)}, tmp_path)
     assert receipt["changed"][0]["left_open"] == 1
 
@@ -473,7 +473,7 @@ def test_closed_background_programs_are_told_to_the_model_but_not_on_the_receipt
 
 
 def test_the_receipt_view_shows_what_was_left_open(qapp_offscreen):
-    from vayke.ui.receipt_view import ReceiptView
+    from voxling.ui.receipt_view import ReceiptView
 
     view = ReceiptView()
     view.set_receipt({"changed": [{"text": "Run a command", "checked": False, "undo": False, "left_open": 1}],

@@ -12,11 +12,11 @@ import pytest
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QGuiApplication
 
-from vayke.brain.providers import catalog
-from vayke.brain.providers import open_models as om
-from vayke.core.config import Settings
-from vayke.ui import open_models_guide as G
-from vayke.ui import widgets as W
+from voxling.brain.providers import catalog
+from voxling.brain.providers import open_models as om
+from voxling.core.config import Settings
+from voxling.ui import open_models_guide as G
+from voxling.ui import widgets as W
 
 from .test_ui_shell import MemSecrets, Spy, app, ctx, english, home, is_shown, keep, pump  # noqa: F401 - fixtures
 
@@ -76,7 +76,7 @@ def test_ids_are_well_formed_and_match_their_kind():
             assert p.model == "" and p.size_gb == 0 and p.command == "", where
         elif p.kind == "whisper":
             assert p.model in _WHISPER_SIZES and p.spec == f"local:{p.model}", where
-            assert p.command == "pip install vayke[local-voice]"
+            assert p.command == "pip install voxling[local-voice]"
         else:
             assert p.kind == p.route and _ID_FORMS[p.route].fullmatch(p.model), where
             assert p.label and p.source.startswith("https://"), where
@@ -90,7 +90,7 @@ def test_the_main_model_can_see_and_grows_with_the_pc():
     sizes = {route: [om.pick(route, "planner", t).size_gb for t in om.TIERS] for route in om.LOCAL_ROUTES}
     for route, row in sizes.items():
         assert row == sorted(row) and len(set(row)) == 3, route
-    # Vision models only (Vayke sends screenshots): Qwen3-VL and Qwen3.8 both read images.
+    # Vision models only (Voxling sends screenshots): Qwen3-VL and Qwen3.8 both read images.
     for p in om.picks(task="planner"):
         assert "qwen3-vl" in p.model or "qwen3.8" in p.model, p
     assert {p.model for p in om.picks("groq", "planner")} == {"qwen/qwen3.8-27b"}
@@ -240,7 +240,7 @@ def test_detect_ollama_when_it_is_not_running(http, failure):
 
 
 def test_detect_ollama_refuses_cleartext_to_another_machine(http, monkeypatch):
-    monkeypatch.delenv("VAYKE_ALLOW_CLEARTEXT", raising=False)
+    monkeypatch.delenv("VOXLING_ALLOW_CLEARTEXT", raising=False)
     seen = http(lambda r: httpx.Response(200, json={"models": []}))
     s = Settings()
     s.base_urls["ollama"] = "http://192.168.1.20:11434"
@@ -412,7 +412,7 @@ def test_a_huge_pull_error_body_is_not_read_whole(http):
 
 
 def test_an_error_from_the_server_is_scrubbed(http):
-    from vayke.brain.providers.base import remember_secret
+    from voxling.brain.providers.base import remember_secret
 
     remember_secret(GROQ_KEY)
     http(lambda r: httpx.Response(200, content=_lines(PULL_EVENTS[0], {"error": f"bad header {GROQ_KEY} rejected"})))
@@ -501,7 +501,7 @@ def test_guide_downloads_with_progress_and_marks_it_downloaded(app, ctx, keep, h
     assert planner.pick.model == "qwen3.8:27b"
     assert planner.status.text.text() == "Not downloaded yet." and is_shown(planner.download) and is_shown(planner.copy)
     assert "ollama pull qwen3.8:27b" in planner.command.text()
-    assert "Vayke suggested Balanced" in guide.tier_note.text()
+    assert "Voxling suggested Balanced" in guide.tier_note.text()
 
     progress = []
     guide.worker.progress.connect(lambda model, p: progress.append((model, p.fraction)))
@@ -590,7 +590,7 @@ def test_guide_when_ollama_is_not_running(app, ctx, keep, http, at_once, balance
 
 
 def test_guide_reads_right_to_left_in_arabic(app, ctx, keep, http, at_once, balanced_pc):
-    from vayke.ui import i18n
+    from voxling.ui import i18n
 
     http(ollama_server())
     i18n.set_language("ar")
@@ -649,7 +649,7 @@ def test_a_guide_deleted_without_closing_still_stops_its_downloads(app, ctx, htt
     pump(app)
 
 
-def test_the_guide_closes_and_stops_downloads_when_vayke_quits(app, ctx, keep, http, at_once, balanced_pc):
+def test_the_guide_closes_and_stops_downloads_when_voxling_quits(app, ctx, keep, http, at_once, balanced_pc):
     http(ollama_server(installed=()))
     guide = make_guide(ctx, keep, "ollama")
     guide.present()
@@ -660,7 +660,7 @@ def test_the_guide_closes_and_stops_downloads_when_vayke_quits(app, ctx, keep, h
 
 
 def test_the_guide_follows_a_new_language_and_keeps_its_downloads(app, ctx, keep, http, at_once, balanced_pc):
-    from vayke.ui import i18n
+    from voxling.ui import i18n
 
     http(ollama_server(installed=()))
     guide = make_guide(ctx, keep, "ollama")
@@ -695,7 +695,7 @@ def test_the_guide_follows_the_windows_theme(app, ctx, keep, http, at_once, bala
 
 
 def test_one_guide_stays_one_when_settings_is_built_again(app, ctx, keep, http, at_once, balanced_pc):
-    from vayke.ui.settings import SettingsWindow
+    from voxling.ui.settings import SettingsWindow
 
     http(ollama_server())
     ctx.settings.provider = "ollama:qwen3-vl:8b"
@@ -714,7 +714,7 @@ def test_one_guide_stays_one_when_settings_is_built_again(app, ctx, keep, http, 
 
 
 def test_settings_offers_the_guide_for_open_model_services(app, ctx, keep, http, at_once, monkeypatch):
-    from vayke.ui.settings import SettingsWindow
+    from voxling.ui.settings import SettingsWindow
 
     monkeypatch.setattr(om, "detect_hardware", lambda: om.Hardware(8.0, 0.0, ""))  # a small PC
     http(ollama_server())
@@ -738,7 +738,7 @@ def test_settings_offers_the_guide_for_open_model_services(app, ctx, keep, http,
 
 
 def test_settings_keeps_a_model_the_user_chose(app, ctx, keep, monkeypatch):
-    from vayke.ui.settings import SettingsWindow
+    from voxling.ui.settings import SettingsWindow
 
     monkeypatch.setattr(om, "detect_hardware", lambda: om.Hardware(8.0, 0.0, ""))
     ctx.settings.provider = "ollama:llava:13b"
@@ -752,7 +752,7 @@ def test_settings_keeps_a_model_the_user_chose(app, ctx, keep, monkeypatch):
 
 
 def test_setup_links_to_the_guide(app, ctx, keep, http, at_once, balanced_pc):
-    from vayke.ui.onboarding import MODEL_STEP, Onboarding
+    from voxling.ui.onboarding import MODEL_STEP, Onboarding
 
     http(ollama_server())
     ob = Onboarding(ctx)

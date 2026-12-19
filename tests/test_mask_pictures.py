@@ -2,8 +2,8 @@
 
 C1: Live frames (and every other picture of the screen) had password fields painted over only on the
 look and check paths. M7: when the controls of the window in front could not be read, nothing was
-masked. Every picture now goes through the one capture wrapper (``vayke.win.scoped.ScopedCapture``),
-which asks ``vayke.win.secret_mask.SecretMask`` what to paint over first.
+masked. Every picture now goes through the one capture wrapper (``voxling.win.scoped.ScopedCapture``),
+which asks ``voxling.win.secret_mask.SecretMask`` what to paint over first.
 
 Stand-ins only: no real screen, no real UI Automation, nothing sent to a model.
 """
@@ -18,9 +18,9 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-from vayke.core.types import Display, Frame, WindowInfo
-from vayke.win import scoped
-from vayke.win.capture import MASK_RGB
+from voxling.core.types import Display, Frame, WindowInfo
+from voxling.win import scoped
+from voxling.win.capture import MASK_RGB
 
 SCREEN = (0, 0, 1920, 1080)
 ORANGE = (250, 120, 30)
@@ -136,7 +136,7 @@ def test_c1_a_live_frame_with_a_secure_field_is_painted_over_before_send_frame()
 
     async def main():
         h = make()
-        from vayke.brain.live.session import LiveSession
+        from voxling.brain.live.session import LiveSession
 
         els = SecretElements(h.els)
         cap, shell, els2 = scoped.wrap(None, PaintedCapture(), h.shell, els)
@@ -154,7 +154,7 @@ def test_c1_a_live_frame_with_a_secure_field_is_painted_over_before_send_frame()
 
 
 def test_c1_the_planners_screenshot_is_masked():
-    from vayke.brain.providers.base import ChatMessage
+    from voxling.brain.providers.base import ChatMessage
     from tests.test_brain_loop import make, run
 
     brain, _cap, shell, els, _inp, _ev, planner, _checker = make([['done "nothing to do"']])
@@ -174,7 +174,7 @@ class RawScreen:
 
     @staticmethod
     def make():
-        from vayke.win.capture import ScreenCapture
+        from voxling.win.capture import ScreenCapture
 
         class Raw(ScreenCapture):
             def __init__(self):
@@ -198,7 +198,7 @@ def test_c1_the_resolvers_sharp_crops_are_masked_too():
 
 
 def test_c1_the_real_encoder_paints_secret_areas_before_it_encodes():
-    from vayke.win.capture import encode_bgrx
+    from voxling.win.capture import encode_bgrx
 
     raw = bytes([30, 120, 250, 0]) * (400 * 300)
     jpeg, w, h, _thumb = encode_bgrx(raw, 400, 300, max_edge=400, quality=90, region=(1000, 0, 400, 300),
@@ -234,7 +234,7 @@ def test_c1_the_windows_credential_dialogs_are_masked_whole_without_a_read():
 
 
 def test_c1_a_credential_dialog_behind_the_window_in_front_is_masked_whole_too():
-    from vayke.core.access import Layer
+    from voxling.core.access import Layer
 
     layers = [Layer(hwnd=100, rect=(0, 0, 800, 600), pid=7, app="fixture", title="Sign in"),
               Layer(hwnd=300, rect=(1000, 300, 600, 400), pid=9, app="credentialuibroker", title="Windows Security")]
@@ -255,7 +255,7 @@ def test_c1_an_elevated_window_cannot_be_read_so_it_is_masked_whole():
 
 
 def test_c1_a_backend_without_a_secret_read_on_a_real_screen_sends_nothing():
-    from vayke.win.capture import CaptureError, ScreenCapture
+    from voxling.win.capture import CaptureError, ScreenCapture
 
     class Real(ScreenCapture):
         def __init__(self):  # never touches the real screen: grab must not be reached
@@ -275,7 +275,7 @@ def test_c1_a_backend_without_a_secret_read_on_a_real_screen_sends_nothing():
 
 
 def test_c1_the_screenshot_skill_masks_password_fields():
-    from vayke.skills import clipboard
+    from voxling.skills import clipboard
 
     class Raw:
         def displays(self):
@@ -290,7 +290,7 @@ def test_c1_the_screenshot_skill_masks_password_fields():
     grabber = clipboard.WindowsGrabber.__new__(clipboard.WindowsGrabber)
     grabber._cap = Raw()
     els = SecretElements()
-    from vayke.win.secret_mask import SecretMask
+    from voxling.win.secret_mask import SecretMask
 
     grabber._secrets = SecretMask(Shell(), els.secret_areas)
     image = grabber.grab((0, 0, 1920, 1080))
@@ -305,14 +305,14 @@ def test_m7_a_table_read_that_throws_sends_no_frame_and_logs_once_per_spell(capl
 
     async def main():
         h = make()
-        from vayke.brain.live.session import LiveSession
+        from voxling.brain.live.session import LiveSession
 
         els = SecretElements(h.els, answer=RuntimeError("the app's accessibility interface returned an error"))
         inner = PaintedCapture()
         cap, shell, els2 = scoped.wrap(None, inner, h.shell, els)
         session = LiveSession(replace(h.deps, capture=cap, shell=shell, elements=els2))
         await session.start()
-        with caplog.at_level(logging.INFO, logger="vayke"):
+        with caplog.at_level(logging.INFO, logger="voxling"):
             for _ in range(4):
                 cap.secrets.forget()
                 await session._send_frame_now()
@@ -335,7 +335,7 @@ def test_m7_a_table_read_that_times_out_sends_no_frame():
 
     async def main():
         h = make()
-        from vayke.brain.live.session import LiveSession
+        from voxling.brain.live.session import LiveSession
 
         els = SecretElements(h.els)
         els.delay = 1.0
@@ -354,7 +354,7 @@ def test_m7_a_table_read_that_times_out_sends_no_frame():
 
 def test_m7_web_content_that_is_not_read_yet_sends_no_frame():
     cap, _, _ = masked_capture(els=SecretElements(answer=scan_result([], ready=False)))
-    from vayke.win.capture import CaptureError
+    from voxling.win.capture import CaptureError
 
     with pytest.raises(CaptureError):
         cap.grab(None)
@@ -382,7 +382,7 @@ def test_m7_a_camera_frame_is_still_sent_when_the_table_cannot_be_read(monkeypat
 
     async def main():
         h = make(camera_allowed=True)
-        from vayke.brain.live.session import LiveSession
+        from voxling.brain.live.session import LiveSession
 
         els = SecretElements(h.els, answer=RuntimeError("cannot read"))
         cap, shell, els2 = scoped.wrap(None, PaintedCapture(), h.shell, els)
@@ -414,7 +414,7 @@ def test_m7_a_camera_frame_is_still_sent_when_the_table_cannot_be_read(monkeypat
     "Wachtwoord", "Verificatiecode", "Beveiligingscode", "Kaartnummer", "Pincode",
 ])
 def test_m7_a_pin_or_code_named_edit_counts_as_secure_in_five_languages(name):
-    from vayke.win.uia import looks_secret
+    from voxling.win.uia import looks_secret
 
     assert looks_secret(name)
     assert looks_secret("", "", f"{name}")  # said only by the help text (a placeholder)
@@ -423,7 +423,7 @@ def test_m7_a_pin_or_code_named_edit_counts_as_secure_in_five_languages(name):
 @pytest.mark.parametrize("name", ["Search", "Address and search bar", "Palabra clave", "Code postal", "Postcode",
                                   "Name", "Pinned items", "Spinner", "بحث", "Message"])
 def test_m7_ordinary_fields_are_not_secure(name):
-    from vayke.win.uia import looks_secret
+    from voxling.win.uia import looks_secret
 
     assert not looks_secret(name) and not looks_secret("", "", name)
 
@@ -431,13 +431,13 @@ def test_m7_ordinary_fields_are_not_secure(name):
 @pytest.mark.parametrize("automation_id", ["txtPassword", "pinInput", "otp-code", "cardNumber", "card_number",
                                            "cvc", "securityCode", "verificationCode"])
 def test_m7_secret_automation_ids(automation_id):
-    from vayke.win.uia import looks_secret
+    from voxling.win.uia import looks_secret
 
     assert looks_secret("", automation_id)
 
 
 def test_m7_a_revealed_password_still_counts_as_secure():
-    from vayke.win.uia import CT_EDIT, CT_DOCUMENT, secret_field
+    from voxling.win.uia import CT_EDIT, CT_DOCUMENT, secret_field
 
     # Chrome and Edge keep IsPassword on a field whose "show password" eye is on (or a password manager
     # filled it): it is masked like any password box.
@@ -453,7 +453,7 @@ def test_m7_widened_names_reach_the_snapshot_flag_too():
     """The snapshot marks secure with the same rule, so the executor never reads or pastes into such a field."""
     import inspect
 
-    from vayke.win import uia
+    from voxling.win import uia
 
     source = inspect.getsource(uia.UIAElements._walk)
     assert "secret_field(" in source
@@ -463,7 +463,7 @@ def test_m7_widened_names_reach_the_snapshot_flag_too():
 
 
 def test_m7_a_planner_turn_that_cannot_check_the_window_says_so_and_sends_nothing(monkeypatch):
-    from vayke.brain import loop
+    from voxling.brain import loop
     from tests.test_brain_loop import make, run
 
     monkeypatch.setattr(loop, "SECRET_WAIT_S", 0.3)
@@ -477,12 +477,12 @@ def test_m7_a_planner_turn_that_cannot_check_the_window_says_so_and_sends_nothin
 
 
 def test_m7_a_live_look_that_cannot_check_the_window_tells_the_model_why():
-    from vayke.brain.live import tools
+    from voxling.brain.live import tools
     from tests.test_live_session import call_tool, make, run
 
     async def main():
         h = make()
-        from vayke.brain.live.session import LiveSession
+        from voxling.brain.live.session import LiveSession
 
         els = SecretElements(h.els, answer=RuntimeError("busy"))
         cap, shell, els2 = scoped.wrap(None, PaintedCapture(), h.shell, els)
@@ -530,7 +530,7 @@ class FakeWindows:
 
 
 def test_m7_a_classic_dialog_is_answered_by_the_window_manager():
-    from vayke.win.uia import ES_PASSWORD, _classic_secrets
+    from voxling.win.uia import ES_PASSWORD, _classic_secrets
 
     w32 = FakeWindows({
         1: ("Static", 0, 0, "User name", (10, 10, 80, 20)),
@@ -550,7 +550,7 @@ def test_m7_a_classic_dialog_is_answered_by_the_window_manager():
 @pytest.mark.parametrize("cls", ["Chrome_RenderWidgetHostHWND", "DirectUIHWND", "HwndWrapper[app;;]",
                                  "Windows.UI.Core.CoreWindow", "Qt5152QWindowIcon", "TEdit"])
 def test_m7_anything_not_classic_goes_to_ui_automation(cls):
-    from vayke.win.uia import _classic_secrets
+    from voxling.win.uia import _classic_secrets
 
     w32 = FakeWindows({1: ("Button", 0, 0, "OK", (0, 0, 10, 10)), 2: (cls, 0, 0, "", (0, 0, 10, 10))})
     assert _classic_secrets(w32, 99) is None

@@ -20,12 +20,12 @@ from typing import Any
 
 import pytest
 
-from vayke.core.config import Settings
-from vayke.skills import office, office_model
-from vayke.skills.base import REGISTRY, SkillContext
-from vayke.skills.office_model import (INVOKE_FUNC, INVOKE_GET, INVOKE_PUT, Member, ObjType, StepError, check,
+from voxling.core.config import Settings
+from voxling.skills import office, office_model
+from voxling.skills.base import REGISTRY, SkillContext
+from voxling.skills.office_model import (INVOKE_FUNC, INVOKE_GET, INVOKE_PUT, Member, ObjType, StepError, check,
                                        parse_step)
-from vayke.skills.runner import SkillRunner, check_args
+from voxling.skills.runner import SkillRunner, check_args
 
 from .test_skills_office import _gone, _installed
 
@@ -693,11 +693,11 @@ def test_real_powerpoint_fills_a_shape(private_com, ctx):
 
 
 def test_gemini_is_told_when_to_use_it():
-    from vayke.brain import prompt as planner
-    from vayke.brain.live import prompt as live
-    from vayke.brain.live.tools import screen_summary
-    from vayke.brain.live.resolve import Observation
-    from vayke.core.types import WindowInfo
+    from voxling.brain import prompt as planner
+    from voxling.brain.live import prompt as live
+    from voxling.brain.live.tools import screen_summary
+    from voxling.brain.live.resolve import Observation
+    from voxling.core.types import WindowInfo
 
     assert "office.do" in planner.DOCUMENT_WORKFLOW and "anything else: office.do" in planner.DOCUMENT_WORKFLOW
     assert "column widths, number formats): office.do" in live._SKILLS

@@ -20,10 +20,10 @@ from typing import Any, Callable
 
 import pytest
 
-from vayke.core import save_place
-from vayke.skills import base
-from vayke.skills.base import FunctionSkill, Risk, SkillResult
-from vayke.skills.runner import CATALOGUE_BUDGET, DraftTracker, SkillRunner, catalogue
+from voxling.core import save_place
+from voxling.skills import base
+from voxling.skills.base import FunctionSkill, Risk, SkillResult
+from voxling.skills.runner import CATALOGUE_BUDGET, DraftTracker, SkillRunner, catalogue
 
 FIND_READ, EXCEL_WORD, MAIL = "files.find_and_read", "office.excel_to_word", "web.mail_with_files"
 CHAINS = (FIND_READ, EXCEL_WORD, MAIL)
@@ -129,8 +129,8 @@ def test_the_catalogue_lists_the_chains_within_its_budget():
 
 
 def test_both_prompts_say_when_to_use_the_chains():
-    from vayke.brain import prompt
-    from vayke.brain.live import prompt as live_prompt
+    from voxling.brain import prompt
+    from voxling.brain.live import prompt as live_prompt
 
     planner = prompt._SKILLS
     live = live_prompt._SKILLS
@@ -238,7 +238,7 @@ def test_a_text_file_opens_with_its_app_and_is_read_as_text(home):
     assert out.get("verified") is None and "unconfirmed" in out["data"]
 
 
-def test_a_pdf_is_opened_and_the_result_says_vayke_cannot_read_its_text(home):
+def test_a_pdf_is_opened_and_the_result_says_voxling_cannot_read_its_text(home):
     fakes = Fakes()
     pdf = home / "Downloads" / "Invoice.pdf"
     fakes.results["files.find"] = found(pdf)
@@ -601,7 +601,7 @@ def test_mail_with_files_needs_a_file(home):
 
 
 def test_each_step_is_in_the_receipt_once_and_the_chain_adds_no_change_of_its_own(home):
-    from vayke.brain.receipt import CURRENT, JobLedger
+    from voxling.brain.receipt import CURRENT, JobLedger
 
     fakes = Fakes()
     _excel(fakes)
@@ -631,7 +631,7 @@ def test_a_bare_name_without_its_extension_is_found_before_reading(home):
 
 def test_ask_first_for_excel_asks_once_per_excel_step_and_never_for_the_chain_itself(home):
     from tests.test_access import SHEET, gate_for, make_access
-    from vayke.core.config import Settings
+    from voxling.core.config import Settings
 
     s = Settings()
     s.app_permissions = {"excel": "ask"}

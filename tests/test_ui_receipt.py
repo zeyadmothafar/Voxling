@@ -1,13 +1,13 @@
 """The receipt on screen: under the last message in the panel (a typed job's task card, or its own card for a
-Live request) and with the run in the History window. Offscreen Qt, a temporary VAYKE_HOME, English."""
+Live request) and with the run in the History window. Offscreen Qt, a temporary VOXLING_HOME, English."""
 from __future__ import annotations
 
 import time
 
-from vayke.brain.history import RunLog
-from vayke.ui.history import HistoryWindow, receipts_from_rows
-from vayke.ui.panel import Panel
-from vayke.ui.receipt_view import MAX_ROWS, ReceiptView
+from voxling.brain.history import RunLog
+from voxling.ui.history import HistoryWindow, receipts_from_rows
+from voxling.ui.panel import Panel
+from voxling.ui.receipt_view import MAX_ROWS, ReceiptView
 
 from tests.test_ui_shell import Spy, app, ctx, english, home, is_shown, keep, pump, task  # noqa: F401 - fixtures
 
@@ -57,7 +57,7 @@ def test_a_practice_receipt_says_would_have_and_offers_no_undo(app, ctx, keep):
     keep(panel)
     ctx.bridge.taskChanged.emit(task("done", mode="dry-run", receipt=PRACTICE))
     view = panel.task_card.receipt
-    assert view.heading.text() == "Practice: nothing was changed. Vayke would have:"
+    assert view.heading.text() == "Practice: nothing was changed. Voxling would have:"
     assert view.texts() == ["Move report.pdf to Desktop.", "Turn the volume up"]
     assert view._foot.isHidden()
 
