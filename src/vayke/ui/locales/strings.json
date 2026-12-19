@@ -226,7 +226,7 @@
   },
   {
     "text": "Vayke does not do that.",
-    "where": "src/vayke/brain/executor.py:315, src/vayke/brain/executor.py:743, src/vayke/brain/executor.py:378, src/vayke/skills/runner.py:677, src/vayke/skills/runner.py:692",
+    "where": "src/vayke/brain/executor.py:315, src/vayke/brain/executor.py:743, src/vayke/brain/executor.py:378, src/vayke/skills/runner.py:678, src/vayke/skills/runner.py:693",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Vayke did."
   },
   {
@@ -1872,12 +1872,12 @@
   },
   {
     "text": "This can't be undone.",
-    "where": "src/vayke/brain/receipt.py:39",
+    "where": "src/vayke/brain/receipt.py:42",
     "note": "in a receipt: a change Vayke has no way to reverse"
   },
   {
     "text": "Not tried, because an earlier step did not work.",
-    "where": "src/vayke/brain/receipt.py:40",
+    "where": "src/vayke/brain/receipt.py:43",
     "note": "in a receipt: why an undo step did not run"
   },
   {
@@ -2857,7 +2857,7 @@
   },
   {
     "text": "Undo",
-    "where": "src/vayke/core/instant.py:663, src/vayke/ui/receipt_view.py:82",
+    "where": "src/vayke/core/instant.py:663, src/vayke/ui/receipt_view.py:101",
     "note": "Button label: keep it short. a button under a job's receipt: puts back what the job changed"
   },
   {
@@ -3104,7 +3104,7 @@
   },
   {
     "text": "Vayke does not know the mode \"{mode}\", so it will not act.",
-    "where": "src/vayke/core/safety.py:794, src/vayke/skills/runner.py:645",
+    "where": "src/vayke/core/safety.py:794, src/vayke/skills/runner.py:646",
     "note": "Why Vayke asks first or will not do a step: under the confirmation, or under the step. Placeholders {mode} are filled in by Vayke: keep them, you may move them."
   },
   {
@@ -3561,27 +3561,27 @@
   },
   {
     "text": "\"{path}\" is a device path, which Vayke does not use.",
-    "where": "src/vayke/skills/base.py:180",
+    "where": "src/vayke/skills/base.py:185",
     "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "\"{path}\" is on a network share, which Vayke does not use.",
-    "where": "src/vayke/skills/base.py:183",
+    "where": "src/vayke/skills/base.py:188",
     "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "\"{path}\" is not a valid path: a colon may only follow the drive letter.",
-    "where": "src/vayke/skills/base.py:186",
+    "where": "src/vayke/skills/base.py:191",
     "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "\"{name}\" is a name Windows keeps for devices, so Vayke will not use it.",
-    "where": "src/vayke/skills/base.py:191",
+    "where": "src/vayke/skills/base.py:196",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{path}\" holds Vayke's own settings and history, which its skills do not touch.",
-    "where": "src/vayke/skills/base.py:194",
+    "where": "src/vayke/skills/base.py:199",
     "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
@@ -3689,80 +3689,90 @@
   },
   {
     "text": "There is no command to run.",
-    "where": "src/vayke/skills/command.py:497, src/vayke/skills/command.py:796"
+    "where": "src/vayke/skills/command.py:521, src/vayke/skills/command.py:919"
   },
   {
     "text": "This command is longer than {limit} characters, so Vayke will not run it.",
-    "where": "src/vayke/skills/command.py:499, src/vayke/skills/command.py:799",
+    "where": "src/vayke/skills/command.py:523, src/vayke/skills/command.py:922",
     "note": "Placeholders {limit} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Vayke will run this Command Prompt command: {command}",
-    "where": "src/vayke/skills/command.py:524",
+    "where": "src/vayke/skills/command.py:548",
     "note": "{command} is the exact command Placeholders {command} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Vayke will run this PowerShell command: {command}",
-    "where": "src/vayke/skills/command.py:526",
+    "where": "src/vayke/skills/command.py:550",
     "note": "{command} is the exact command Placeholders {command} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "This command is long ({count} characters), so only its start is shown.",
-    "where": "src/vayke/skills/command.py:528",
+    "where": "src/vayke/skills/command.py:552",
     "note": "A sentence shown on its own beside another one (a message and its hint). Placeholders {count} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Vayke will not run commands in a folder of passwords, keys or its own data.",
-    "where": "src/vayke/skills/command.py:550"
+    "where": "src/vayke/skills/command.py:574"
   },
   {
     "text": "Vayke will not run a Command Prompt command in a folder whose name has any of & | < > ^ % ! ( ). Use PowerShell there.",
-    "where": "src/vayke/skills/command.py:554"
+    "where": "src/vayke/skills/command.py:578"
+  },
+  {
+    "text": "Vayke runs a check after a command only when the check just reads (such as Test-Path or Get-ChildItem), so it will not run this one.",
+    "where": "src/vayke/skills/command.py:586",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "Then it runs this check, which only reads: {check}",
+    "where": "src/vayke/skills/command.py:615",
+    "note": "{check} is the exact command Placeholders {check} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "It runs in the folder {folder}.",
-    "where": "src/vayke/skills/command.py:575",
+    "where": "src/vayke/skills/command.py:636",
     "note": "A sentence shown on its own beside another one (a message and its hint). Placeholders {folder} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Run this Command Prompt command, hidden: {command}",
-    "where": "src/vayke/skills/command.py:581",
+    "where": "src/vayke/skills/command.py:642",
     "note": "Placeholders {command} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Run this PowerShell command, hidden: {command}",
-    "where": "src/vayke/skills/command.py:582",
+    "where": "src/vayke/skills/command.py:643",
     "note": "Placeholders {command} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Command Prompt runs one line at a time. Use PowerShell for several lines.",
-    "where": "src/vayke/skills/command.py:806"
+    "where": "src/vayke/skills/command.py:934"
   },
   {
     "text": "The folder to run the command in does not exist.",
-    "where": "src/vayke/skills/command.py:821, src/vayke/skills/command.py:546"
+    "where": "src/vayke/skills/command.py:949, src/vayke/skills/command.py:570"
   },
   {
     "text": "Commands can only run on Windows.",
-    "where": "src/vayke/skills/command.py:823"
+    "where": "src/vayke/skills/command.py:951"
   },
   {
     "text": "Windows could not start {shell}.",
-    "where": "src/vayke/skills/command.py:833",
+    "where": "src/vayke/skills/command.py:961",
     "note": "Placeholders {shell} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "The command was stopped before it finished.",
-    "where": "src/vayke/skills/command.py:841"
+    "where": "src/vayke/skills/command.py:970"
   },
   {
     "text": "The command took longer than {seconds} seconds, so Vayke stopped it.",
-    "where": "src/vayke/skills/command.py:844",
+    "where": "src/vayke/skills/command.py:974",
     "note": "Placeholders {seconds} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "The command ended with exit code {code}.",
-    "where": "src/vayke/skills/command.py:853",
+    "where": "src/vayke/skills/command.py:980",
     "note": "Placeholders {code} are filled in by Vayke: keep them, you may move them."
   },
   {
@@ -5357,16 +5367,16 @@
   },
   {
     "text": "Vayke could not tell how risky this is, so it asks first.",
-    "where": "src/vayke/skills/runner.py:833, src/vayke/skills/runner.py:831"
+    "where": "src/vayke/skills/runner.py:834, src/vayke/skills/runner.py:832"
   },
   {
     "text": "Vayke could not check your app permissions, so it did not do this.",
-    "where": "src/vayke/skills/runner.py:847",
+    "where": "src/vayke/skills/runner.py:848",
     "note": "Why Vayke asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Use {skill}",
-    "where": "src/vayke/skills/runner.py:1009",
+    "where": "src/vayke/skills/runner.py:1010",
     "note": "a step in the list of what Vayke did; {skill} is a skill name such as files.write Placeholders {skill} are filled in by Vayke: keep them, you may move them."
   },
   {
@@ -7926,73 +7936,93 @@
     "where": "src/vayke/ui/panel.py:1645"
   },
   {
+    "text": "Left open: {n} program it started (it closes when Vayke quits)",
+    "where": "src/vayke/ui/receipt_view.py:47",
+    "note": "in a receipt: a command opened a program (a window) and Vayke left it running A count: one of two forms (one / many); {n} is the number. Singular: 'Left open: {n} program it started (it closes when Vayke quits)'; plural: 'Left open: {n} programs it started (they close when Vayke quits)'. Placeholders {n} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "Left open: {n} programs it started (they close when Vayke quits)",
+    "where": "src/vayke/ui/receipt_view.py:48",
+    "note": "in a receipt: a command opened a program (a window) and Vayke left it running A count: one of two forms (one / many); {n} is the number. Singular: 'Left open: {n} program it started (it closes when Vayke quits)'; plural: 'Left open: {n} programs it started (they close when Vayke quits)'. Placeholders {n} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "{n} program it started is still running",
+    "where": "src/vayke/ui/receipt_view.py:51",
+    "note": "in a receipt: Vayke stopped a command but could not end a program it had started A count: one of two forms (one / many); {n} is the number. Singular: '{n} program it started is still running'; plural: '{n} programs it started are still running'. Placeholders {n} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "{n} programs it started are still running",
+    "where": "src/vayke/ui/receipt_view.py:52",
+    "note": "in a receipt: Vayke stopped a command but could not end a program it had started A count: one of two forms (one / many); {n} is the number. Singular: '{n} program it started is still running'; plural: '{n} programs it started are still running'. Placeholders {n} are filled in by Vayke: keep them, you may move them."
+  },
+  {
     "text": "Put back what this job changed",
-    "where": "src/vayke/ui/receipt_view.py:83",
+    "where": "src/vayke/ui/receipt_view.py:102",
     "note": "Tooltip. the Undo button's tooltip"
   },
   {
     "text": "Practice: nothing was changed. Vayke would have:",
-    "where": "src/vayke/ui/receipt_view.py:132",
+    "where": "src/vayke/ui/receipt_view.py:151",
     "note": "heading of a receipt in Practice mode"
   },
   {
     "text": "What was put back",
-    "where": "src/vayke/ui/receipt_view.py:139",
+    "where": "src/vayke/ui/receipt_view.py:158",
     "note": "heading of the receipt of an undo"
   },
   {
     "text": "Nothing was put back",
-    "where": "src/vayke/ui/receipt_view.py:139",
+    "where": "src/vayke/ui/receipt_view.py:158",
     "note": "heading of the receipt of an undo"
   },
   {
     "text": "What changed",
-    "where": "src/vayke/ui/receipt_view.py:141",
+    "where": "src/vayke/ui/receipt_view.py:160",
     "note": "heading of a job's receipt"
   },
   {
     "text": "Nothing was changed",
-    "where": "src/vayke/ui/receipt_view.py:141",
+    "where": "src/vayke/ui/receipt_view.py:160",
     "note": "heading of a job's receipt"
   },
   {
     "text": "Not confirmed",
-    "where": "src/vayke/ui/receipt_view.py:145, src/vayke/ui/receipt_view.py:152",
+    "where": "src/vayke/ui/receipt_view.py:164, src/vayke/ui/receipt_view.py:172",
     "note": "a change in a receipt that nothing read back Tooltip. a change in a receipt was read back"
   },
   {
     "text": "Can't be undone",
-    "where": "src/vayke/ui/receipt_view.py:147",
+    "where": "src/vayke/ui/receipt_view.py:166",
     "note": "a change in a receipt that Vayke cannot reverse"
   },
   {
     "text": "Checked",
-    "where": "src/vayke/ui/receipt_view.py:152",
+    "where": "src/vayke/ui/receipt_view.py:172",
     "note": "Tooltip. a change in a receipt was read back"
   },
   {
     "text": "Not done, or still needs you",
-    "where": "src/vayke/ui/receipt_view.py:157",
+    "where": "src/vayke/ui/receipt_view.py:177",
     "note": "in a receipt, above what failed or was refused"
   },
   {
     "text": "Where to find it",
-    "where": "src/vayke/ui/receipt_view.py:165",
+    "where": "src/vayke/ui/receipt_view.py:185",
     "note": "in a receipt, above the file or app with the result"
   },
   {
     "text": "Only what can be undone goes back.",
-    "where": "src/vayke/ui/receipt_view.py:171",
+    "where": "src/vayke/ui/receipt_view.py:191",
     "note": "beside the Undo button of a receipt"
   },
   {
     "text": "{step} ({n} times)",
-    "where": "src/vayke/ui/receipt_view.py:186",
+    "where": "src/vayke/ui/receipt_view.py:206",
     "note": "a receipt row for the same step done several times Placeholders {n}, {step} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "and {n} more",
-    "where": "src/vayke/ui/receipt_view.py:191",
+    "where": "src/vayke/ui/receipt_view.py:211",
     "note": "under a receipt's rows that are not all shown Placeholders {n} are filled in by Vayke: keep them, you may move them."
   },
   {
