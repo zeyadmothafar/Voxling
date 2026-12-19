@@ -1304,16 +1304,18 @@ class _Find:
 @_skill(
     "files.find",
     "Find files or folders by name, extension or file text. Search a folder and its subfolders or only the current "
-    "folder in File Explorer.",
+    "folder in File Explorer. Give only what you need; extensions is a list: [\"pdf\"].",
     _obj({
         "folder": {**_PATH, "description": "Where to search (default: the user's folder ~). " + _PATH_HELP},
         "scope": {"type": "string", "enum": ["current_folder"],
                   "description": "Search only the active File Explorer folder. Omit folder when using this."},
         "name": {"type": "string", "maxLength": 200,
-                 "description": 'A wildcard pattern ("*.xlsx", "report*") or a part of the name (case ignored).'},
+                 "description": 'The file name: a wildcard pattern ("*.xlsx", "report*") or a part of the name '
+                                '(case ignored). For words inside the file, use text.'},
         "extensions": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 16},
                        "minItems": 1, "maxItems": 20,
-                       "description": 'Match files with any of these extensions, for example ["pptx", "ppt"].'},
+                       "description": 'A list, even for one: match files with any of these extensions, for '
+                                      'example ["pdf"] or ["pptx", "ppt"].'},
         "text": {"type": "string", "minLength": 2, "maxLength": 200,
                  "description": "Text the file must contain (case ignored; text files up to 2 MB only)."},
         "kind": {"type": "string", "enum": ["any", "file", "folder"], "default": "any"},
