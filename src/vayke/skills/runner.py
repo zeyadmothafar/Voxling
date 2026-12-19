@@ -545,7 +545,8 @@ class SkillRunner:
             parsed, _error = parse_args_text(args)
             known = self._skill(skill)
             ledger.skill(skill, self.describe(skill, parsed or {}), out, undo,
-                         read_only=bool(getattr(known, "read_only", False)) or skill.startswith("undo."),
+                         read_only=bool(getattr(known, "read_only", False)) or skill.startswith("undo.")
+                         or out.get("read_only") is True,
                          unasked=unasked)
         except Exception:  # noqa: BLE001 - the receipt must never break a call
             log.debug("noting a skill call for the receipt failed", exc_info=True)
@@ -937,8 +938,8 @@ def _held_to_contract(skill: Skill, name: str, res: SkillResult) -> SkillResult:
     checks before it says done (or says it could not confirm it)."""
     from ..brain.evidence import skill_changes
 
-    if not res.ok or not skill_changes(name) or getattr(skill, "read_only", False) is True:
-        return res
+    if not res.ok or res.read_only or not skill_changes(name) or getattr(skill, "read_only", False) is True:
+        return res  # changed nothing: a read, or a call that only read (a command such as Get-Date)
     if res.verified is False:
         log.info("skill %s said it worked, but its read-back did not see the change", name)
         seen = f" Read back: {res.seen}." if res.seen else ""

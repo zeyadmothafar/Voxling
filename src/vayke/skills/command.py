@@ -340,7 +340,8 @@ def _bans_param(token: str, banned: tuple[str, ...]) -> bool:
 _PS_LITERAL = re.compile(r"'(\d+)'")
 
 
-def _ps_command_ok(name: str, args: list[str], piped: bool, literals: list[str] | None = None) -> bool:
+def _ps_command_ok(name: str, args: list[str], piped: bool, literals: list[str] | None = None,
+                   also: frozenset[str] = frozenset()) -> bool:
     if any(ch in name for ch in "\\/:") or name in (".", "&"):
         return False  # a path, a drive, a scoped name, dot-sourcing or a call
     native = name.removesuffix(".exe")
@@ -349,7 +350,7 @@ def _ps_command_ok(name: str, args: list[str], piped: bool, literals: list[str] 
         given = [_PS_LITERAL.sub(lambda m: (literals or [])[int(m.group(1))].lower()
                                  if int(m.group(1)) < len(literals or []) else m.group(0), a) for a in args]
         return _native_args_ok(native, given, piped)
-    if name not in _PS_QUIET:
+    if name not in _PS_QUIET and name not in also:
         return False
     return not any(a == "--%" or (a.startswith("-") and _bans_param(a, _PS_BANNED_PARAMS)) for a in args)
 
@@ -384,8 +385,10 @@ def _findstr_ok(args: list[str], piped: bool) -> bool:
     return others <= (0 if explicit else 1)
 
 
-def ps_read_only(text: str) -> bool:
-    """Is this whole PowerShell text simple and read-only? Conservative: unsure means no."""
+def ps_read_only(text: str, also: frozenset[str] = frozenset()) -> bool:
+    """Is this whole PowerShell text simple and read-only? Conservative: unsure means no.
+
+    ``also``: more command names that only read, on top of the quiet list (``answers_only``)."""
     norm = _normalise(text)
     split = _split_ps_strings(norm)
     if split is None:
@@ -404,14 +407,16 @@ def ps_read_only(text: str) -> bool:
             continue
         for index, segment in enumerate(statement.split("|")):
             tokens = segment.split()
-            if not tokens or not _ps_command_ok(tokens[0], tokens[1:], index > 0, literals):
+            if not tokens or not _ps_command_ok(tokens[0], tokens[1:], index > 0, literals, also):
                 return False
             words += [t for t in tokens[1:] if not _PS_LITERAL.fullmatch(t)]
     return not _names_secret(words)
 
 
-def cmd_read_only(text: str) -> bool:
-    """Is this whole Command Prompt line simple and read-only? Conservative: unsure means no."""
+def cmd_read_only(text: str, also: frozenset[str] = frozenset()) -> bool:
+    """Is this whole Command Prompt line simple and read-only? Conservative: unsure means no.
+
+    ``also``: more command names that only read, on top of the quiet list (``answers_only``)."""
     norm = (text or "").strip()
     # cmd reads the line exactly as typed: a curly or fullwidth quote is no quote to it, so
     # nothing is made plain here, and any character outside printable ASCII means no.
@@ -449,12 +454,31 @@ def cmd_read_only(text: str) -> bool:
         args = [re.sub(r"\x01(\d+)\x01", lambda q: parts[int(q.group(1))], a) for a in rest.replace("/", " /").split()]
         if name.endswith(".exe"):
             name = name[:-4]
-        if any(ch in name for ch in "\\:.\x01") or name not in _CMD_READ:
+        if any(ch in name for ch in "\\:.\x01") or (name not in _CMD_READ and name not in also):
             return False
         if not _native_args_ok(name, args, piped=index > 0 and pieces[index - 1] == "|"):
             return False
         words += args
     return not _names_secret(words)
+
+
+# Commands that only read files: never quiet (a file may hold anything), but they change nothing, so a
+# command made of them answers a question instead of making a change (``answers_only``). Secret files are
+# still refused by the parsers (``_names_secret``), which only makes such a command "unsure".
+_PS_READS_FILES = frozenset({"get-content", "gc", "cat", "type", "get-filehash", "select-string", "sls"})
+_CMD_READS_FILES = frozenset({"type", "tree", "vol"})
+
+
+def answers_only(command: str, shell: str) -> bool:
+    """Does ``command`` change nothing by its nature (``Get-*`` readers, ``dir``, ``type``, ``where``,
+    ``ipconfig``, ``systeminfo``)? Then its output is its result: "done" means "answered", and no read-back
+    is needed (``brain.evidence``). Decided by the same conservative parsers as quiet mode, with the file
+    readers added: anything they are unsure of may change something, and is not confirmed by exit code 0."""
+    if not (command or "").strip() or len(command) > MAX_COMMAND_CHARS:
+        return False
+    if shell == "cmd":
+        return cmd_read_only(command, _CMD_READS_FILES)
+    return ps_read_only(command, _PS_READS_FILES)
 
 
 # --------------------------------------------------------------------------- risk
@@ -559,11 +583,47 @@ def _cwd_risk(args: dict[str, Any], ctx: SkillContext) -> tuple[Risk | None, Pat
     return None, cwd
 
 
+CHECK_REFUSED = N_("Vayke runs a check after a command only when the check just reads (such as Test-Path or "
+                   "Get-ChildItem), so it will not run this one.")  # tr: why a step did not work
+
+
+def _check_of(args: dict[str, Any]) -> str:
+    return str(args.get("check") or "").strip()
+
+
+def check_risk(check: str, shell: str, policy: str) -> Risk | None:
+    """The risk of the read-back ``check`` (None when there is none): it must only read, so it is refused
+    otherwise; in quiet mode it runs quietly only when it is a quiet command itself."""
+    if not check:
+        return None
+    if not answers_only(check, shell):
+        return Risk("deny", CHECK_REFUSED, "command")
+    risk = command_risk(check, shell, policy)
+    if risk.level == "deny":
+        return risk
+    return SAFE if risk.level == "safe" else Risk("confirm", "", "command")
+
+
+def _with_check(risk: Risk, args: dict[str, Any], policy: str) -> Risk:
+    """``risk`` of the command, with its read-back check: a check that changes things is refused, and the
+    question shows the check too."""
+    checked = check_risk(_check_of(args), _shell_of(args), policy)
+    if checked is None or risk.level == "deny":
+        return risk
+    if checked.level == "deny":
+        return checked
+    then = fmt("Then it runs this check, which only reads: {check}", check=_shown(_check_of(args)))  # tr: {check} is the exact command
+    if risk.level == "safe" and checked.level == "safe":
+        return risk
+    reason = risk.reason if risk.level != "safe" else _ask(str(args.get("command") or ""), _shell_of(args))
+    return Risk("confirm", join(reason, then), "command")
+
+
 def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
     refused, cwd = _cwd_risk(args, ctx)
     if refused is not None:
         return refused
-    risk = command_risk(str(args.get("command") or ""), _shell_of(args), _policy(ctx))
+    risk = _with_check(command_risk(str(args.get("command") or ""), _shell_of(args), _policy(ctx)), args, _policy(ctx))
     if cwd is None or risk.level == "deny":
         return risk
     from .files import area
@@ -571,7 +631,8 @@ def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
     if risk.level == "safe" and not area(cwd, ctx):
         return risk  # quiet mode: a read-only command in an ordinary folder
     if risk.level == "safe":  # in a system or another app's folder even a quiet command asks
-        risk = Risk("confirm", _ask(str(args.get("command") or ""), _shell_of(args)), "command")
+        risk = _with_check(Risk("confirm", _ask(str(args.get("command") or ""), _shell_of(args)), "command"),
+                           args, "ask")
     return Risk(risk.level, join(risk.reason, fmt("It runs in the folder {folder}.", folder=str(cwd))), risk.kind)
 
 
@@ -688,9 +749,11 @@ def _kill_tree(proc: subprocess.Popen) -> None:
 
 
 def _child_environment() -> dict[str, str]:
-    env = dict(os.environ)
     # Command Prompt otherwise looks for "whoami" or "ping" in the working folder first, so a
-    # whoami.bat sitting in Downloads would run instead of Windows' own program.
+    # whoami.bat sitting in Downloads would run instead of Windows' own program. Set once, whatever
+    # its case already was: two names that differ only in case make PowerShell's Start-Process fail
+    # ("Item has already been added").
+    env = {k: v for k, v in os.environ.items() if k.upper() != "NODEFAULTCURRENTDIRECTORYINEXEPATH"}
     env["NoDefaultCurrentDirectoryInExePath"] = "1"
     return env
 
@@ -702,9 +765,12 @@ def run_command(command: str, shell: str, cwd: str, timeout_s: float,
     ``stop`` set (Esc twice, the call given up) ends the command and everything it started.
 
     The command runs in a Windows Job Object (``vayke.win.jobs``): a timeout or a stop ends every
-    program in it, including ones started detached or whose parent already exited. Programs that
-    outlive a command that finished on its own keep running until Vayke quits, when Windows
-    closes the job and ends them. Without a job (logged), ``taskkill /T`` is the fallback."""
+    program in it, including ones started detached or whose parent already exited, and makes sure
+    the job is empty (``Job.end_all``); ``still_running`` counts any that would not end. Programs
+    still running after a command that finished on its own are settled by ``settle_leftovers``: a
+    visible window or a program started on purpose stays (``left_open``) until Vayke quits, when
+    Windows closes the job and ends it; hidden leftovers are closed (``closed_background``).
+    Without a job (logged), ``taskkill /T`` is the fallback."""
     target, stdin_bytes = build_invocation(command, shell)
     startupinfo = None
     if sys.platform == "win32":
@@ -740,6 +806,7 @@ def run_command(command: str, shell: str, cwd: str, timeout_s: float,
 
         threading.Thread(target=feed, name="vayke-command-stdin", daemon=True).start()
     timed_out = stopped = False
+    still_running = 0
     deadline = t0 + timeout_s
     while True:
         try:
@@ -749,22 +816,26 @@ def run_command(command: str, shell: str, cwd: str, timeout_s: float,
             stopped = stop is not None and stop.is_set()
             timed_out = not stopped and time.monotonic() >= deadline
             if stopped or timed_out:
-                # Everything the command started must end, not only its own tree.
-                if job is None or not job.terminate():
+                # Everything the command started must end, not only its own tree: the job is ended, asked
+                # until it is empty, and what is left is ended by id (``Job.end_all``).
+                if job is not None:
+                    still_running = job.end_all()
+                if job is None or still_running:
                     _kill_tree(proc)
                 try:
                     proc.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     pass
                 break
-    # A program the command started may keep the pipes open: wait a moment, not for ever.
-    for reader in (out, err):
-        reader.join(timeout=1.5)
+    extra: dict[str, int] = {"still_running": still_running} if still_running else {}
     if job is not None:
         if stopped or timed_out:
             job.close()
         else:
-            keep_until_quit(job)  # "Start-Process notepad" keeps Notepad open, until Vayke quits
+            extra = settle_leftovers(job, command, shell)  # before the pipes: a closed program lets them go
+    # A program the command started may keep the pipes open: wait a moment, not for ever.
+    for reader in (out, err):
+        reader.join(timeout=1.5)
     seconds = time.monotonic() - t0
     return {
         "exit_code": proc.returncode,
@@ -775,7 +846,59 @@ def run_command(command: str, shell: str, cwd: str, timeout_s: float,
         "timed_out": timed_out,
         "stopped": stopped,
         "seconds": round(seconds, 2),
+        **extra,
     }
+
+
+WINDOW_WAIT_S = 1.5  # how long a program a finished command left may take to show its window
+
+# Words that start a program on purpose: PowerShell's Start-Process (saps, start), Command Prompt's start
+# (also start /b), and opening a file or folder in its app (Invoke-Item, ii).
+_STARTS_PROGRAM = re.compile(_words(r"start-process|saps|start|invoke-item|ii"))
+
+
+def starts_program(command: str) -> bool:
+    """Was ``command`` clearly meant to start a program (one that may keep running after it, even hidden)?"""
+    return bool(_STARTS_PROGRAM.search(_normalise(command or "").lower()))
+
+
+def settle_leftovers(job: Any, command: str, shell: str) -> dict[str, int]:
+    """Decide what happens to programs still running in ``job`` after its command finished on its own.
+
+    The rule (audit M3):
+
+    * A window the user can see (the command opened Notepad or a browser on purpose): left running, and the
+      receipt says "Left open". Its helpers stay with it (a browser's hidden processes are part of it).
+    * A program the command clearly started on purpose (``Start-Process``, ``start``, ``start /b``,
+      ``Invoke-Item``): left running too, even hidden (a server it was asked to start).
+    * Anything else is a hidden background program the command left behind (a helper, a daemon of a tool):
+      it is closed now, with the whole job, and only the model hears about it.
+
+    A program a window is expected from gets ``WINDOW_WAIT_S`` to show one. Kept programs still end when
+    Vayke quits: their job stays open until then (``keep_until_quit``), and Windows ends it when Vayke's
+    handle closes, which is the safety net of v0.1.1. Returns ``left_open``, ``closed_background`` and
+    ``still_running`` counts (only those above 0)."""
+    if job.active() == 0:
+        job.close()
+        return {}
+    if not starts_program(command):
+        deadline = time.monotonic() + WINDOW_WAIT_S
+        while not job.has_visible_window():
+            if job.active() == 0:
+                job.close()
+                return {}
+            if time.monotonic() >= deadline:
+                before = job.active()
+                left = job.end_all()
+                job.close()
+                log.info("a finished command left %d hidden programs running; closed them (%d would not end)",
+                         before, left)
+                out = {"closed_background": max(0, before - left), "still_running": left}
+                return {k: v for k, v in out.items() if v}
+            time.sleep(0.1)
+    count = job.active()
+    keep_until_quit(job)  # "Start-Process notepad" keeps Notepad open, until Vayke quits
+    return {"left_open": count} if count else {}
 
 
 def _working_folder(args: dict[str, Any], ctx: SkillContext) -> Path:
@@ -801,6 +924,11 @@ async def _run(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     refused = command_risk(command, shell, "ask")
     if refused.level == "deny":  # the caller checks risk first; this is a second lock on the same door
         return SkillResult(False, "Vayke's safety rules refuse this command.", error=refused.reason)
+    check, expect = _check_of(args), str(args.get("expect") or "").strip()
+    checked = check_risk(check, shell, "ask")
+    if checked is not None and checked.level == "deny":
+        return SkillResult(False, "The check must be a command that only reads (Test-Path, Get-ChildItem, "
+                           "Get-Content, dir, type); nothing ran.", error=checked.reason)
     if shell == "cmd" and ("\n" in command.strip() or "\r" in command.strip()):
         return SkillResult(False, "Command Prompt runs one line; use PowerShell for several lines.",
                            error=N_("Command Prompt runs one line at a time. Use PowerShell for several lines."))
@@ -836,28 +964,93 @@ async def _run(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
              res["exit_code"], res["timed_out"], res.get("stopped"), res["seconds"], len(res["stdout"]),
              len(res["stderr"]))
     data = {"shell": shell, "cwd": str(cwd), **res}
+    left = _running_note(res)
     if res.get("stopped"):
-        return SkillResult(False, f"The {name} command was stopped before it finished.", data,
+        return SkillResult(False, f"The {name} command was stopped before it finished.{left}", data,
                            error=N_("The command was stopped before it finished."))
     if res["timed_out"]:
-        return SkillResult(False, f"The {name} command was stopped after {timeout:g} s because it took too long.", data,
+        return SkillResult(False, f"The {name} command was stopped after {timeout:g} s because it took too long.{left}",
+                           data,
                            error=fmt("The command took longer than {seconds} seconds, so Vayke stopped it.",
                                      seconds=f"{timeout:g}"))
     code = res["exit_code"]
     cut = " The output was cut short." if res["stdout_truncated"] or res["stderr_truncated"] else ""
-    if code == 0:
-        # The exit code is the command's own report; what it changed is for the model to check (its output).
-        return SkillResult(True, f"The {name} command finished (exit code 0) in {res['seconds']:g} s.{cut}", data,
-                           verified=True, seen="the command exited with code 0")
-    return SkillResult(False, f"The {name} command ended with exit code {code}.{cut}", data,
-                       error=fmt("The command ended with exit code {code}.", code=code))
+    if code != 0:
+        return SkillResult(False, f"The {name} command ended with exit code {code}.{cut}{_running_note(res)}", data,
+                           error=fmt("The command ended with exit code {code}.", code=code))
+    finished = f"The {name} command finished (exit code 0) in {res['seconds']:g} s.{cut}{_running_note(res)}"
+    if answers_only(command, shell):
+        # It changes nothing by its nature: its output is the answer, and "done" means "answered".
+        return SkillResult(True, f"{finished} It only reads, so its output is the answer.", data, read_only=True)
+    if not check:
+        # Exit code 0 is the command's own report that it finished, not a sign the change happened: the run
+        # stays "finished, not confirmed" (the runner adds data.unconfirmed) until a check confirms it.
+        return SkillResult(True, f"{finished} The exit code does not prove the change happened.", data)
+    return await _read_back(finished, data, check, expect, shell, str(cwd), timeout, stop)
+
+
+CHECK_TIMEOUT_S = 20
+
+
+def _programs(n: int) -> str:
+    return f"{n} program{'s' if n != 1 else ''} it started"
+
+
+def _running_note(res: dict[str, Any]) -> str:
+    """What the command left running, for the model (the receipt says the same, ``brain.receipt``)."""
+    parts = []
+    if res.get("left_open"):
+        n = int(res["left_open"])
+        parts.append(f"It left {_programs(n)} open, as asked or with a window the user can see; "
+                     f"{'it closes' if n == 1 else 'they close'} when Vayke quits.")
+    if res.get("closed_background"):
+        n = int(res["closed_background"])
+        parts.append(f"Vayke closed {n} hidden program{'s' if n != 1 else ''} it left running in the background.")
+    if res.get("still_running"):
+        n = int(res["still_running"])
+        parts.append(f"{_programs(n)} {'is' if n == 1 else 'are'} still running: Vayke could not end "
+                     f"{'it' if n == 1 else 'them'}.")
+    return "".join(" " + p for p in parts)
+
+
+async def _read_back(finished: str, data: dict[str, Any], check: str, expect: str, shell: str, cwd: str,
+                     timeout: float, stop: threading.Event) -> SkillResult:
+    """Run the read-only ``check`` after a command that may have changed something.
+
+    The change counts as read back (``verified``) only when the check exits 0 and its output contains
+    ``expect``; when it does not, the change is not there (the runner reports the call as failed). A check
+    with no ``expect`` gives its output, but proves nothing on its own."""
+    try:
+        res = await asyncio.to_thread(run_command, check, shell, cwd, min(timeout, CHECK_TIMEOUT_S), stop)
+    except asyncio.CancelledError:
+        stop.set()
+        raise
+    except OSError:
+        return SkillResult(True, f"{finished} The check could not start, so the change is not confirmed.", data)
+    data["check"] = {k: res.get(k) for k in ("exit_code", "stdout", "stderr", "timed_out", "stopped")}
+    if res.get("stopped") or res.get("timed_out"):
+        return SkillResult(True, f"{finished} The check did not finish, so the change is not confirmed.", data)
+    if not expect:
+        return SkillResult(True, f"{finished} The check's output is in data.check; it proves nothing by itself, "
+                           "so the change is not confirmed.", data)
+    shown = expect[:80]
+    seen_it = res.get("exit_code") == 0 and expect.casefold() in str(res.get("stdout") or "").casefold()
+    if seen_it:
+        return SkillResult(True, f"{finished} The check afterwards showed {shown!r}, so the change is there.", data,
+                           verified=True, seen=f"the check printed {shown!r}")
+    why = (f"ended with exit code {res.get('exit_code')}" if res.get("exit_code") != 0
+           else f"did not show {shown!r}")
+    return SkillResult(True, f"{finished} But the check afterwards {why}.", data, verified=False,
+                       seen=f"the check {why}")
 
 
 _SKILL = FunctionSkill(
     name="command.run",
     summary=("Run one PowerShell (default) or Command Prompt command hidden, with a timeout, and get its exit code "
              "and output. Use only when no other skill does the job; the user sees the exact command and usually "
-             "approves it first."),
+             "approves it first. Exit code 0 does not prove a change happened: give check (a command that only "
+             "reads) and expect (text it prints when the change is there) to read it back. A command that only "
+             "reads (Get-*, dir, type, ipconfig) needs no check: its output is the answer."),
     params={
         "type": "object",
         "properties": {
@@ -866,6 +1059,10 @@ _SKILL = FunctionSkill(
             "timeout_s": {"type": "integer", "minimum": 1, "maximum": MAX_TIMEOUT_S,
                           "description": f"Seconds before it is stopped (default {DEFAULT_TIMEOUT_S})."},
             "cwd": {"type": "string", "description": "Folder to run in (default: Documents)."},
+            "check": {"type": "string", "description": (
+                "A command that only reads, run right after a command that changes something, to read the "
+                "change back (for example Test-Path, Get-ChildItem, Get-Content, Get-ItemProperty).")},
+            "expect": {"type": "string", "description": "Text the check prints when the change is there."},
         },
         "required": ["command"],
         "additionalProperties": False,
