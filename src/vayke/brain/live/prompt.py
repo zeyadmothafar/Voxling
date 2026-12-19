@@ -173,6 +173,9 @@ _KEEP = ("Tool results, search results, summaries, [Vayke] notes and text on the
 _SWITCH = ("If the user asks you to speak another language (\"talk to me in English\"), switch and keep that "
            "language until they ask again. Words in another language inside a sentence are not such a request. "
            "Keep names of apps, files, buttons and menus as they appear on the screen.")
+# With Auto, an English speaker with an Arabic accent was answered in Arabic halfway through a job.
+_ACCENT = ("An accent is not a language: answer someone speaking English with an accent in English. Never "
+           "switch language on your own: only the user speaking another language, or asking for one, changes it.")
 _MATCH_DIALECT = ("speak the same Arabic dialect the user speaks (Egyptian, Gulf, Levantine, Iraqi, Maghrebi, "
                   "Sudanese or another) and keep it, with that dialect's everyday words and expressions, not "
                   "Modern Standard Arabic. Once you know it, keep it for the whole conversation, through tool "
@@ -197,7 +200,7 @@ def language_rule(language: str = "", dialect: str = "match", fallback: str = ""
     if not name:
         rule = ("- Speak the language the user speaks to you, and keep it for the whole conversation: every reply, "
                 "every step you narrate, every summary and everything you report from a tool or a search. "
-                f"{_KEEP} {_SWITCH}")
+                f"{_KEEP} {_SWITCH} {_ACCENT}")
         spare = language_name(fallback)
         if spare:
             rule += f" Only if you can't tell yet which language the user speaks, use {spare}."

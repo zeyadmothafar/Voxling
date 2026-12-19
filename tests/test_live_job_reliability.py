@@ -158,8 +158,9 @@ def test_an_approved_step_whose_note_cut_the_turn_short_still_moves_the_job_on()
         h.backend.push(LiveEvent("tool_cancel", ids=("t9",)))
         h.backend.push(LiveEvent("turn_complete"))
         h.backend.push(LiveEvent("turn_complete"))
-        await until(lambda: NUDGE_TEXT in h.backend.texts, timeout=2.0)
-        assert h.backend.texts.count(NUDGE_TEXT) == 1
+        # The nudge, with the user's language after it ("(Keep speaking English, ...)" once English is heard)
+        await until(lambda: any(t.startswith(NUDGE_TEXT) for t in h.backend.texts), timeout=2.0)
+        assert sum(t.startswith(NUDGE_TEXT) for t in h.backend.texts) == 1
         # The approved step is one of the job's steps: the request check sees it.
         assert any("skill files.list: ok" in asked and "after the user's yes" in asked for asked in judge.asked)
         # Waiting for the model is not quiet: 25 s later the conversation is still open.
