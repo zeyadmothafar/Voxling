@@ -246,7 +246,8 @@ def test_the_prompts_send_new_text_to_word_new_in_the_users_language():
     listing = catalogue(REGISTRY)
     assert len(listing.encode()) <= CATALOGUE_BUDGET
     line = next(x for x in listing.splitlines() if x.startswith("office.word_new("))
-    assert line.startswith("office.word_new(title?, paragraphs?, text?, …): Create a NEW Word document"), line
+    assert line.startswith("office.word_new(title?, paragraphs?, text?, path?"), line  # all its arguments, always
+    assert "): Create a NEW Word document" in line, line
     assert "office.word_new" in REGISTRY["office.word_replace"].summary
 
 

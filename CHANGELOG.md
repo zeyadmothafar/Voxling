@@ -18,6 +18,14 @@ the fixes under "Unreleased" are on `main` and will be in the next version.
 - **Your browser.** Vayke uses the browser you name, else your default, and asks
   when unclear. Gmail and Outlook on the web get file attachments.
 - **"Let screenshots show Vayke"** in Settings > General, on by default.
+- **Where to save.** Vayke asks once per request where to save what it makes,
+  unless you said; Settings > General > Saving files sets the default folder.
+- **Command-line apps as connections:** ready-made Grok, ChatGPT (Codex) and
+  Antigravity entries, and a clearer Connections page with Try it and a guided
+  Add your own.
+- **Code in your editor:** Vayke writes code to a file and opens it in VS Code
+  instead of typing it.
+- **Signs on the orb** explain themselves on hover, and a click changes them.
 
 ### Fixed
 
@@ -28,6 +36,12 @@ the fixes under "Unreleased" are on `main` and will be in the next version.
   is said instead of ending the conversation.
 - YouTube: "go to minute 10" and summaries stay in the tab already playing.
 - Sorting a table keeps the header on top and the totals underneath.
+- A summary of a file goes into a new Word document on the first try.
+- Gmail and Outlook on the web attachments are really attached and checked; a
+  file path can never be typed into To, Cc, Bcc or Subject.
+- Vayke sees windows that are slow to read, like VS Code, again.
+- Vayke keeps the Arabic dialect you speak, and uses Modern Standard Arabic
+  when unsure, instead of drifting into Egyptian.
 
 ### Security and privacy
 

@@ -13,6 +13,55 @@ updated.
 
 ---
 
+## 2026-12-19: Third round of trying Vayke on a real PC
+Found by the user after the Grok audit fixes. Each kind of fix was made in its own session and
+branch with tests written first; each branch passed the full suite on its own, and the merged main
+passed again. None has been re-tried on the user's real screen yet.
+- **Excel summary into a new Word document failed three times.** Status: Pushed, merged in
+  `426fcf9`. The model used `office.word_replace` (replace text in an open document) for new text;
+  it refused at once and its message named no other skill. `office.word_new` is now the one skill for
+  new text (title, headings, bullet points, optional save path), takes the argument shapes Gemini
+  actually sends, sets Arabic paragraphs right to left, and every Office refusal names the skill to
+  use instead. Workbooks can be found by their full path. Not yet tried with real Word, which was
+  open during the work.
+- **Gmail: the file wasn't attached and its path went into To.** Status: Pushed, merged in
+  `1e1f4bf`. The Windows Open dialog's File name box ignores text set through UI Automation, so every
+  attach failed after about 8 s; the model then pasted the path where the cursor was. The path now
+  goes into that dialog's own box by a Windows message and is read back; success needs the
+  attachment chip in the email. Typing a file path into To, Cc, Bcc or Subject is refused by the
+  safety check, even with Allow everything. A failed attach says so and offers the file's folder.
+  Tried with real Chrome, Edge and Brave on a Gmail-like page, not a real Gmail account.
+- **Vayke couldn't see VS Code, and code wasn't saved the first time.** Status: Pushed, merged in
+  `9f22cbc`. The password masking skipped every picture of a window whose controls took over 0.6 s
+  to read (VS Code takes 0.4–0.9 s), and VS Code's page isn't built until something asks. Known
+  windows now wait in proportion to their last read (0.6–2.5 s), a slow read keeps going and serves
+  the next picture, Chromium windows are asked to build their page, and tools retry for up to 3 s.
+  Masking is still fail-closed. A new `files.write_code` writes code to a file exactly and opens it
+  in the editor, instead of typing it.
+- **Vayke saved files without asking where.** Status: Pushed, merged in `6691151`. Every skill that
+  makes a file goes through `core/save_place.py`: a place named in the request wins, otherwise Vayke
+  asks once per request (all five languages), otherwise the folder in Settings → General → Saving
+  files (Documents\Vayke by default; "Ask me where to save each time" is on by default). System
+  folders are refused, existing files get " (2)", and the receipt has an Open folder button.
+- **Grok didn't work as a connection.** Status: Pushed, merged in `895cff7`. The Grok command-line
+  tool was added as an app connection (MCP server), so it could never connect; the `grok` program
+  isn't installed on this PC either. New connection kind "Command-line app", with ready-made Grok,
+  ChatGPT (Codex) and Antigravity entries using each tool's read-only, non-interactive flags; runs
+  hidden in a Job Object, asks once per program, and treats the answer as untrusted. The user's
+  entry migrates. The Connections page has status, Try it, example phrases and a guided Add your
+  own. Only `--help`/`--version` were run against the real tools.
+- **The orange lightning badge on the orb wasn't explained.** Status: Pushed, merged in `e1d3027`.
+  It means Allow everything is on. Every badge now has a hover label, a screen-reader name and a
+  click (Settings → Safety, or turn off private mode or the camera), and Help explains them.
+- **Vayke drifted into Egyptian Arabic after retries.** Status: Pushed, merged in `e1d3027`. Every
+  reminder and tool result said only "Arabic", which the voice takes as Egyptian. The user's dialect
+  is now detected from words only one dialect uses, named in every reminder and after reconnects,
+  and kept for the conversation; when unsure Vayke uses Modern Standard Arabic.
+- **Tests read the user's real connections file.** Status: Pushed, in `bf70d66`. Every test now gets
+  a throwaway Vayke folder.
+
+---
+
 ## 2026-12-19: Outside audit by Grok
 Each kind of fix was made in its own session and branch with tests written first, each branch
 passed the full suite on its own, and the merged main passed again. None has been re-tried on the
