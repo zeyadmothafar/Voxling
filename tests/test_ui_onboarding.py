@@ -910,6 +910,16 @@ def test_doctor_fixes_are_plain_and_point_somewhere():
 # conversations (yes to start). An install that already finished setup is not asked.
 
 
+def _plain(text: str) -> str:
+    """Without the invisible marks that keep the folder name left to right and on one line."""
+    return "".join(ch for ch in text if ch not in "\u2060\u2066\u2067\u2068\u2069")
+
+
+def test_the_folder_name_stays_left_to_right_and_whole():
+    assert _plain(W.DATA_FOLDER) == "%LOCALAPPDATA%\\Vayke"
+    assert W.DATA_FOLDER.startswith("\u2066") and W.DATA_FOLDER.endswith("\u2069")
+
+
 def test_defaults_stay_background_and_memory_on():
     s = Settings()
     assert s.mode == "background" and s.memory_cloud is True and s.onboarded is False
@@ -939,9 +949,9 @@ def test_memory_step_asks_once_with_yes_preselected(app, keep):
                         "on this PC; only the parts that matter go to the AI model with your request.")
     assert ob.memory_yes.isChecked() and ob.memory_yes.badge == "Recommended" and not ob.memory_no.badge
     assert ob.memory_choice() is True and ob.next.isEnabled()
-    assert "%LOCALAPPDATA%\\Vayke" in ob.history_where, "says where history is kept"
-    shown = " ".join(w.text() for w in page.findChildren(QWidget) if hasattr(w, "text") and callable(w.text)
-                     and isinstance(w.text(), str))
+    assert "%LOCALAPPDATA%\\Vayke" in _plain(ob.history_where), "says where history is kept"
+    shown = _plain(" ".join(w.text() for w in page.findChildren(QWidget) if hasattr(w, "text") and callable(w.text)
+                            and isinstance(w.text(), str)))
     assert "%LOCALAPPDATA%\\Vayke" in shown and "Settings > Privacy" in shown and "clear it" in shown
     opened = Spy(ctx.bridge.showSettingsRequested)
     ob.privacy_link.click()
@@ -1029,8 +1039,8 @@ def test_settings_says_where_history_is_kept(app, keep):
     win = SettingsWindow(onboarded_ctx())
     keep(win)
     win.open_page("privacy")
-    shown = " ".join(w.text() for w in win.findChildren(QWidget) if hasattr(w, "text") and callable(w.text)
-                     and isinstance(w.text(), str))
+    shown = _plain(" ".join(w.text() for w in win.findChildren(QWidget) if hasattr(w, "text") and callable(w.text)
+                            and isinstance(w.text(), str)))
     assert "%LOCALAPPDATA%\\Vayke" in shown and "ordinary files" in shown
     assert "Turn this off to stop saving" in shown and "Clear history" in shown
 
