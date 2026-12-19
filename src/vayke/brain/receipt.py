@@ -5,13 +5,16 @@ lands in the job's ``JobLedger`` (``CURRENT`` names it for the code running the 
 (typed, or a request in a Live conversation) the ledger becomes a receipt: a plain dict the panel shows under
 the last message and the History window shows with the run.
 
-    {"id", "practice", "changed": [{"text", "checked", "undo", "count", "unasked"}], "not_done": [{"text", "why"}],
+    {"id", "practice", "changed": [{"text", "checked", "undo", "count", "unasked", "left_open", "still_running"}],
+     "not_done": [{"text", "why", "still_running"}],
      "would": [{"text"}], "where": [str], "undo": "ready" | "none", "summary": str, "undo_run": True (an undo)}
 
 * ``changed``: each change in plain words (the skill's own sentence, or the step's text), ``checked`` when a
   read-back or a check of the screen confirmed it (``brain.evidence``), ``undo`` when "Undo that" can put it
   back (``vayke.brain.undo``), ``unasked`` when it was done without its usual question because Allow
   everything was on (``core.allow_all``). Sent messages, typed text, web actions and commands cannot be undone.
+  ``left_open`` / ``still_running`` (only when above 0): programs a command started that still run after it,
+  left open on purpose (a window the user can see) or not ended after a timeout or a stop (``skills.command``).
 * ``not_done``: what failed, or what safety, a permission or the user refused, with the reason.
 * ``would``: Practice only. In Practice nothing changes, so ``changed`` stays empty.
 * ``where``: files, folders and documents the job made or changed.
@@ -56,6 +59,11 @@ class Entry:
     undo: list[dict[str, Any]] | None = None
     at: float = field(default_factory=time.time)
     unasked: bool = False  # done without its usual question because Allow everything was on
+    # Programs a command started that still run after it (``skills.command``): left open on purpose (a window
+    # the user can see, or a program it was asked to start), or ones Vayke could not end after a timeout or
+    # a stop. Both end when Vayke quits.
+    left_open: int = 0
+    still_running: int = 0
 
 
 def _where(skill: str, data: Any) -> list[str]:
@@ -75,6 +83,18 @@ def _where(skill: str, data: Any) -> list[str]:
         value = data.get(key)
         if isinstance(value, str) and value and not out:
             out.append(f"{app}: {value}")
+    return out
+
+
+def _running(skill: str, data: Any) -> dict[str, int]:
+    """Programs ``command.run`` left running (only that skill says so: never a connected app's data)."""
+    if skill != "command.run" or not isinstance(data, dict):
+        return {}
+    out = {}
+    for key in ("left_open", "still_running"):
+        value = data.get(key)
+        if isinstance(value, int) and not isinstance(value, bool) and 0 < value < 10_000:
+            out[key] = value
     return out
 
 
@@ -107,7 +127,7 @@ class JobLedger:
         keep = undo if status == CHANGED and not self.undoing else None
         self.add(Entry(name, " ".join(str(what or name).split())[:200], status, changes, verified, why,
                        _where(name, out.get("data")) if status == CHANGED else [], keep,
-                       unasked=bool(unasked and status == CHANGED)))
+                       unasked=bool(unasked and status == CHANGED), **_running(name, out.get("data"))))
 
     def screen(self, what: str, ok: bool = True, why: str = "", *, unasked: bool = False) -> None:
         """A mouse or keyboard step on the screen (it can't be undone). ``unasked``: it went through without
@@ -150,6 +170,13 @@ def _merge(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out[:MAX_ITEMS]
 
 
+def _add_running(item: dict[str, Any], e: Entry) -> None:
+    if e.left_open:
+        item["left_open"] = e.left_open  # "Left open: n programs it started (they close when Vayke quits)"
+    if e.still_running:
+        item["still_running"] = e.still_running  # "n programs it started are still running"
+
+
 def build_receipt(entries: list[Entry], *, receipt_id: str = "", practice: bool = False,
                   confirmed: bool = False) -> dict[str, Any]:
     changed: list[dict[str, Any]] = []
@@ -167,6 +194,7 @@ def build_receipt(entries: list[Entry], *, receipt_id: str = "", practice: bool 
             item = {"text": e.what, "checked": bool(e.verified is True or confirmed), "undo": bool(e.undo)}
             if e.unasked:
                 item["unasked"] = True  # "Done without asking (Allow everything)"
+            _add_running(item, e)
             changed.append(item)
             for w in e.where:
                 if w not in where:
@@ -177,7 +205,9 @@ def build_receipt(entries: list[Entry], *, receipt_id: str = "", practice: bool 
             if any(later.status == CHANGED and (later.skill == e.skill if e.skill else later.what == e.what)
                    for later in entries[i + 1:]):
                 continue
-            not_done.append({"text": e.what, "why": e.why, "refused": e.status in REFUSED_STATUSES})
+            item = {"text": e.what, "why": e.why, "refused": e.status in REFUSED_STATUSES}
+            _add_running(item, e)
+            not_done.append(item)
     if practice:
         changed = []
     changed, would = _merge(changed), _merge(would)
