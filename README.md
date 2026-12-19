@@ -16,8 +16,11 @@ talk. Vayke listens, looks at your screen, answers out loud, and clicks, types
 and opens things for you. Or it just shows you where to click.
 
 > **Early preview.** Vayke works end to end and has thousands of automated
-> tests, but few people have used it yet. Start in **Practice** or **Show me
-> how** mode. See [What's tested](#whats-tested-and-known-limits).
+> tests, but few people have used it yet. It starts **In the background**: it
+> does the job for you and asks before risky steps, such as sending, deleting
+> or paying. To try it safely first, pick **Practice** during setup or any time
+> later: it shows what it would do and changes nothing. See
+> [What's tested](#whats-tested-and-known-limits).
 
 ## What Vayke does
 
@@ -121,12 +124,24 @@ To build the installer yourself, see [packaging/README.md](packaging/README.md).
 A short setup opens the first time:
 
 1. **Language.** Pick the language of Vayke's screens.
-2. **What Vayke sends.** Read what leaves your PC, and accept.
-3. **Your key.** Paste your key and press **Test**. Keys are kept in Windows
+2. **Welcome.** Optional: **Try it without a key** plays a short practice run.
+   Nothing on your screen changes.
+3. **What Vayke sends.** Read what leaves your PC, and accept.
+4. **Your key.** Paste your key and press **Test**. Keys are kept in Windows
    Credential Manager, never in a file.
-4. **Listening and acting.** Allow the microphone and the mouse, or choose
-   **Not now** and Vayke asks each time.
-5. **Try it.** Watch a short practice run. Nothing on your screen changes.
+5. **Sound.** Check that Vayke hears you.
+6. **How should Vayke start?** **In the background** (recommended) does it
+   for you and asks before risky steps. **Practice** shows what it would do and
+   changes nothing. **Show me how** points, and you click. Below, choose
+   whether Vayke may use your mouse and your camera (both off to start).
+7. **Your preferences.** Whether Vayke may use your saved preferences and
+   recent conversations in its answers (yes to start). They stay on this PC;
+   only the parts that matter go to the AI model with your request. Setup also
+   says where history is kept and how to turn it off or clear it.
+8. **You're ready.** How to talk and stop, and three things to say first.
+
+Setup asks once. To see it again, use **Settings > About > Show me around
+again**; to change an answer, use the panel or **Settings**.
 
 Vayke then sits in the system tray, with a small orb at the bottom of the
 screen.
@@ -175,7 +190,7 @@ you talk > Hold to talk**.
 A conversation ends by itself after a minute of silence or 20 minutes in
 total. Change both in **Settings > Conversation**.
 
-Things to try in **Practice** mode, where nothing really changes:
+Things to try. To be sure nothing changes, switch to **Practice** first:
 
 - "Open Notepad and write a shopping list with eggs and milk."
 - "What is on my screen right now?"
@@ -183,13 +198,14 @@ Things to try in **Practice** mode, where nothing really changes:
 
 ### The four modes
 
+Vayke starts **In the background** unless you pick another mode in setup.
 Switch any time in the panel under **How Vayke works**.
 
 | Mode | What happens | Your pointer |
 |---|---|---|
+| **In the background** (default) | Vayke presses buttons and fills fields through Windows accessibility and its skills. It asks before risky steps. You keep working. | never moves |
 | **Practice** | Vayke shows what it would do and changes nothing. Nothing is saved. | untouched |
 | **Show me how** | Vayke points and explains. You do the clicking. | untouched |
-| **In the background** | Vayke presses buttons and fills fields through Windows accessibility and its skills. You keep working. | never moves |
 | **Use my mouse** | Vayke uses the real mouse and keyboard, like a person. | moves |
 
 When a background step needs the real mouse, Vayke asks once per session by
@@ -401,10 +417,13 @@ something that's labelled in an unusual way. Use it only while you watch.
   or OpenAI, whichever runs the conversation. Vayke does not save the audio.
 - **Typed and hold-to-talk requests:** go to the service you picked, or stay
   on your PC with a local model.
-- **Memory:** your preference notes and history stay on your PC. With
-  **Settings > Privacy > Let the AI use my memory** on, the model in use gets
-  your notes and a short index of recent conversations. Turn it off to keep
-  them from cloud models.
+- **Memory:** your preference notes and history stay on your PC. Setup asks
+  once whether the AI may use them (yes to start). With **Settings > Privacy >
+  Let the AI use my memory** on, the model in use gets your notes and a short
+  index of recent conversations. Turn it off to keep them from cloud models.
+- **History** is saved as ordinary, unencrypted files in
+  `%LOCALAPPDATA%\Vayke\`. Turn it off with **Settings > Privacy > Keep a
+  history of requests**, or delete it with **Clear history**.
 - **Keys** live in Windows Credential Manager only.
 
 | What | Where |

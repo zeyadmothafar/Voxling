@@ -1,4 +1,4 @@
-"""Setup: seven short steps from install to a first conversation, on one pane
+"""Setup: eight short steps from install to a first conversation, on one pane
 of thick glass. It is the same for a download and a copy from GitHub.
 
 1. Language        Vayke's screens in one of its five languages, first
@@ -8,8 +8,11 @@ of thick glass. It is the same for a download and a copy from GitHub.
                    notices a key on the clipboard, a test with help for what
                    usually goes wrong; other services behind "Other options"
 5. Sound           "say something" with a level meter, a test sentence, the shortcut
-6. How Vayke helps how it acts, the mouse and the camera, one sentence each
-7. Ready           where the orb is, how to talk and stop, three things to say
+6. How Vayke helps how it starts (In the background, Practice or Show me how),
+                   the mouse and the camera, one sentence each
+7. Memory          may the AI use saved preferences and recent conversations,
+                   and where history is kept on this PC
+8. Ready           where the orb is, how to talk and stop, three things to say
 
 Closing the window early is fine: it reopens from the tray menu, and
 Settings > About has "Show me around again". The key goes only to the
@@ -29,7 +32,7 @@ from .bridge import AppContext
 from .help_window import FIRST_THINGS
 from .i18n import N_, tr
 
-STEP_NAMES: tuple[str, ...] = ("language", "welcome", "disclosure", "model", "voice", "acting", "try")
+STEP_NAMES: tuple[str, ...] = ("language", "welcome", "disclosure", "model", "voice", "acting", "memory", "try")
 RECOMMENDED_VENDOR = "gemini"  # Google: one key does everything
 OPEN_MODEL_ROUTES = ("ollama", "lmstudio", "groq")  # services with free, open models: the guide helps pick one
 LANGUAGE_STEP = 0
@@ -39,7 +42,8 @@ MODEL_STEP = 3
 VOICE_STEP = 4
 ACTING_STEP = 5
 CONSENT_STEP = ACTING_STEP  # the mouse question is asked on "How Vayke helps"
-TRY_STEP = 6
+MEMORY_STEP = 6
+TRY_STEP = 7
 PRACTICE_RETURN_MS = 90_000  # setup comes back after a practice run, even if no end is heard
 
 # The languages, named in the interface language under their own name.
@@ -61,7 +65,17 @@ CONSENT_POINTS: tuple[tuple[str, str], ...] = (
 )
 
 # How Vayke starts out, in the order setup offers them; the first is suggested.
-MODE_CHOICES: tuple[str, ...] = ("background", "guide", "drive", "dry-run")
+# "Use my mouse" is not offered here: the mouse switch below the cards gives
+# the same permission, and the panel and Settings still offer the mode.
+MODE_CHOICES: tuple[str, ...] = ("background", "dry-run", "guide")
+# One short line each, for a first choice (the panel and Settings keep their own lines).
+SETUP_MODE_LINES: dict[str, str] = {
+    "background": N_("Does it for you, and asks before risky steps."),  # tr: setup, under "In the background"
+    "dry-run": N_("Shows what it would do and changes nothing."),  # tr: setup, under "Practice"
+    "guide": N_("Points the way, and you click."),  # tr: setup, under "Show me how"
+}
+# Where history and memory are kept, as Windows names the folder (never the real path).
+DATA_FOLDER = "%LOCALAPPDATA%\\Vayke"
 
 GOOGLE_STEPS: tuple[str, ...] = (
     N_("Open Google AI Studio."),  # tr: Google AI Studio is the name of Google's page; keep it
@@ -185,6 +199,7 @@ class Onboarding(W.Window):
         self._others_open = False
         self._key_problem = ""
         self._mode_pick = ""  # the mode picked on "How Vayke helps" (kept across a settings echo)
+        self._kept_mode = ""  # a saved mode setup does not offer ("Use my mouse"), kept unless another is picked
 
         root = QVBoxLayout(self.body)
         root.setContentsMargins(0, 0, 0, 0)
@@ -207,7 +222,7 @@ class Onboarding(W.Window):
         root.addWidget(self.stack, 1)
         self.pages: list[QWidget] = []
         for build in (self._build_language, self._build_welcome, self._build_disclosure, self._build_model,
-                      self._build_voice, self._build_acting, self._build_try):
+                      self._build_voice, self._build_acting, self._build_memory, self._build_try):
             page = build()
             self.pages.append(page)
             self.stack.addWidget(page)
@@ -242,6 +257,7 @@ class Onboarding(W.Window):
         self.apply_theme()
         self.refresh()
         self._load_permissions()
+        self._load_memory_choice()
         self._show_step(0)
         W.register_window(ctx, self)
 
@@ -493,32 +509,22 @@ class Onboarding(W.Window):
         return page
 
     def _build_acting(self) -> QWidget:
-        page, lay = _page(tr("How should Vayke help?"),
+        page, lay = _page(tr("How should Vayke start?"),  # tr: setup step title: the way Vayke works at first
                           tr("You can change all of this any time from the panel or Settings."))
-        grid = QGridLayout()
-        grid.setContentsMargins(0, 0, 0, 0)
-        grid.setHorizontalSpacing(10)
-        grid.setVerticalSpacing(10)
+        cards = QVBoxLayout()
+        cards.setContentsMargins(0, 0, 0, 0)
+        cards.setSpacing(8)
         self.mode_group = QButtonGroup(self)
         self.mode_group.setExclusive(True)
         self.mode_cards: dict[str, W.RadioCard] = {}
-        descriptions = {
-            "background": W.mode_description("background"),
-            "guide": W.mode_description("guide"),
-            "drive": W.mode_description("drive"),
-            "dry-run": W.mode_description("dry-run"),
-        }
-        peers: list[W.RadioCard] = []
-        for i, value in enumerate(MODE_CHOICES):
+        for value in MODE_CHOICES:
             badge = tr("Recommended") if value == "background" else ""  # tr: a small badge on the suggested choice: keep it short
-            cardw = _GridCard(value, W.mode_label(value), descriptions[value], badge, peers=peers)
+            cardw = W.RadioCard(value, W.mode_label(value), tr(SETUP_MODE_LINES[value]), badge)
             cardw.clicked.connect(lambda _=False, v=value: self._on_mode_card(v))
             self.mode_group.addButton(cardw)
             self.mode_cards[value] = cardw
-            grid.addWidget(cardw, i // 2, i % 2)
-        grid.setColumnStretch(0, 1)
-        grid.setColumnStretch(1, 1)
-        lay.addLayout(grid)
+            cards.addWidget(cardw)
+        lay.addLayout(cards)
         lay.addSpacing(4)
         frame, c = W.card(18, 8)
         self.mouse = W.Toggle(False, tr("Use my mouse and keyboard when a job needs it"))
@@ -535,6 +541,44 @@ class Onboarding(W.Window):
         lay.addWidget(frame)
         lay.addStretch(1)
         self.mouse.toggled.connect(self._on_mouse_toggled)
+        return page
+
+    def _build_memory(self) -> QWidget:
+        page, lay = _page(
+            tr("Let Vayke use your saved preferences and recent conversations in its answers?"),  # tr: setup question; Yes or No below
+            tr("They stay on this PC; only the parts that matter go to the AI model with your request."))
+        grid = QGridLayout()
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(10)
+        self.memory_group = QButtonGroup(self)
+        self.memory_group.setExclusive(True)
+        peers: list[W.RadioCard] = []
+        self.memory_yes = _GridCard(
+            "yes", tr("Yes"), tr("Answers fit what you like and what you did lately."),  # tr: setup, under Yes: memory helps answers
+            tr("Recommended"), peers=peers)
+        self.memory_no = _GridCard(
+            "no", tr("No"), tr("The AI model gets only your request. Your preferences stay saved on this PC."),  # tr: setup, under No
+            peers=peers)
+        for i, cardw in enumerate((self.memory_yes, self.memory_no)):
+            cardw.clicked.connect(lambda _=False: self._on_memory_card())
+            self.memory_group.addButton(cardw)
+            grid.addWidget(cardw, 0, i)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        lay.addLayout(grid)
+        lay.addSpacing(4)
+        frame, c = W.card(20, 10)
+        self.history_where = tr(
+            "Vayke keeps a history of what you ask and what it did, as ordinary files on this PC in {folder}. "
+            "They are not sent anywhere.", folder=DATA_FOLDER)  # tr: {folder} is a Windows folder name: keep it as it is
+        c.addWidget(_bullet("info", "accent", self.history_where))
+        c.addWidget(_bullet("shield", "ok", tr(
+            "In Settings > Privacy you can change this answer, stop saving history, or clear it, at any time.")))
+        self.privacy_link = W.LinkButton(tr("Open privacy settings"))  # tr: opens Settings on its Privacy page
+        self.privacy_link.clicked.connect(lambda: self.bridge.showSettingsRequested.emit("privacy"))
+        c.addWidget(self.privacy_link, 0, Qt.AlignmentFlag.AlignLeading)
+        lay.addWidget(frame)
+        lay.addStretch(1)
         return page
 
     def _build_try(self) -> QWidget:
@@ -632,12 +676,27 @@ class Onboarding(W.Window):
         """The mouse and camera switches, from settings: only when setup starts, so a
         settings echo never undoes a choice made on "How Vayke helps"."""
         s = self.ctx.settings
-        self.mouse.set_checked(bool(s.drive_allowed and s.drive_fallback == "always") or self.selected_mode() == "drive")
+        self.mouse.set_checked(bool(s.drive_allowed and s.drive_fallback == "always") or self._kept_mode == "drive")
         self.camera.set_checked(bool(s.camera_allowed) and bool(s.onboarded))  # off until chosen here
 
     def _load_mode_choice(self) -> None:
-        start = self.ctx.settings.mode if self.ctx.settings.mode in self.mode_cards else "background"
-        self.mode_cards[start].setChecked(True)
+        mode = self.ctx.settings.mode
+        self._kept_mode = mode if mode not in self.mode_cards and mode in W.MODE_LABELS else ""
+        if self._kept_mode:  # e.g. "Use my mouse", chosen later: none of the cards, until one is picked
+            checked = self.mode_group.checkedButton()
+            if checked is not None:
+                self.mode_group.setExclusive(False)
+                checked.setChecked(False)
+                self.mode_group.setExclusive(True)
+            return
+        self.mode_cards[mode if mode in self.mode_cards else "background"].setChecked(True)
+
+    def _load_memory_choice(self) -> None:
+        """Yes or No from settings: only when setup starts, like the mouse and camera."""
+        (self.memory_yes if self.ctx.settings.memory_cloud else self.memory_no).setChecked(True)
+
+    def memory_choice(self) -> bool:
+        return not self.memory_no.isChecked()
 
     def refresh_voice_status(self) -> None:
         ok, message = W.mic_status_safe()
@@ -693,6 +752,7 @@ class Onboarding(W.Window):
         self.refresh()
         self._load_mode_choice()
         self._load_permissions()
+        self._load_memory_choice()
         self._show_step(0)
 
     # ------------------------------------------------------------------ welcome: the practice run
@@ -1039,11 +1099,11 @@ class Onboarding(W.Window):
     # ------------------------------------------------------------------ how Vayke helps
     def _on_mode_card(self, mode: str) -> None:
         self._mode_pick = mode
-        if mode == "drive":
-            self.mouse.set_checked(True)  # "Use my mouse" is the permission, as its card says
+        self._kept_mode = ""
 
     def _on_mouse_toggled(self, on: bool) -> None:
-        if not on and self.selected_mode() == "drive":
+        if not on and self._kept_mode == "drive":
+            self._kept_mode = ""  # "Use my mouse" needs the mouse: back to the suggested card
             self.mode_cards["background"].setChecked(True)
             self._mode_pick = "background"
 
@@ -1051,6 +1111,16 @@ class Onboarding(W.Window):
         """Listening while a conversation is on, and the mouse and keyboard when needed."""
         self.mouse.setChecked(True)
         self._save_permissions()
+
+    # ------------------------------------------------------------------ memory
+    def _on_memory_card(self) -> None:
+        self._save_memory()
+
+    def _save_memory(self) -> None:
+        on = self.memory_choice()
+        if bool(self.ctx.settings.memory_cloud) != on:
+            self.ctx.settings.memory_cloud = on
+            self.bridge.settingsSaved.emit()
 
     def _save_permissions(self) -> None:
         s = self.ctx.settings
@@ -1134,6 +1204,8 @@ class Onboarding(W.Window):
             self.bridge.settingsSaved.emit()
         elif self._index == ACTING_STEP:
             self._save_permissions()
+        elif self._index == MEMORY_STEP:
+            self._save_memory()
 
     def go_next(self) -> None:
         if not self.can_advance():
@@ -1165,6 +1237,8 @@ class Onboarding(W.Window):
         return True
 
     def selected_mode(self) -> str:
+        if self._kept_mode:
+            return self._kept_mode
         for value, cardw in self.mode_cards.items():
             if cardw.isChecked():
                 return value
@@ -1175,6 +1249,7 @@ class Onboarding(W.Window):
         if self._index == ACTING_STEP:
             self._save_permissions()
         s = self.ctx.settings
+        s.memory_cloud = self.memory_choice()
         mode = self.selected_mode()
         s.mode = mode
         if mode == "drive":

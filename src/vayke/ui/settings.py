@@ -1505,8 +1505,10 @@ class SettingsWindow(W.Window):
             tr("They stay on this PC in the data folder until you clear history."), closable=False)
         self._rows(
             hist,
-            W.setting_row(tr("Keep a history of requests"), tr("Save what you asked and what Vayke did on this PC. "
-                                                               "Clear history also deletes saved conversations."),
+            W.setting_row(tr("Keep a history of requests"), tr(
+                "Saves what you asked and what Vayke did as ordinary files on this PC, in {folder}. Nothing there "
+                "is sent anywhere. Turn this off to stop saving; Clear history below deletes what is saved, "
+                "conversations too.", folder="%LOCALAPPDATA%\\Vayke"),  # tr: {folder} is a Windows folder name: keep it as it is
                           self.history_enabled),
             W.setting_row(tr("Keep screenshots in history"), tr("Off unless you turn it on. Useful when something goes "
                                                                 "wrong and you want to see why."), self.keep_screenshots),
