@@ -16,6 +16,21 @@ updated.
 
 ---
 
+## 2026-12-20: Vayke is now Voxling (0.5.0)
+Status: Pushed (see the commit after `1790ff9`).
+The user renamed the product to Voxling. Session rename-voxling (`1790ff9`): package `voxling`, command
+`voxling`, every UI string in five languages, the prompts, docs, and the installer (version 0.5.0).
+- **Existing users keep everything:** on first start `%APPDATA%\Vayke` and `%LOCALAPPDATA%\Vayke` become
+  `Voxling` (files only copied when both exist, nothing overwritten, runs once); `Vayke:` keys in Credential
+  Manager move to `Voxling:` on first use; `VAYKE_HOME` is still read; a Vayke startup entry becomes Voxling's;
+  an old Vayke still running gets a message to quit it. A small `vayke` shim keeps old launchers working.
+- **Installer:** same AppId as Vayke, so Voxling upgrades an installed Vayke in place; it installs to
+  `Programs\Voxling` and replaces the old shortcuts and startup entry.
+- **Brand:** logo PNG now reads VOXLING under the unchanged symbol, banner "Just say it. Your PC does it."
+  (both made by Codex on this PC); app icons unchanged (symbol only).
+- GitHub repo renamed to zeyadmothafar/Voxling with the user's yes (old links redirect).
+- Tested: full suite on the branch, 7,312 passed, 0 failed; main's code is identical to it.
+
 ## 2026-12-19: The Voice page's speaking card, and connections that didn't work
 Status: Pushed (see the commit after `f8b5d17`).
 Seen: Settings > Voice showed "Speak with: Windows voices" to a Gemini user, with nothing saying what the card
