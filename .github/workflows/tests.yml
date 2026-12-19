@@ -51,11 +51,20 @@ jobs:
           python-version: "3.11"
           architecture: x64
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: |
+            requirements/lock.txt
+            requirements/lock-dev.txt
 
-      - name: Install Vayke with its test and connection extras
+      - name: Install Vayke with its test and connection extras, at the pinned versions
         shell: pwsh
-        run: python -m pip install --disable-pip-version-check -e ".[dev,connections]"
+        run: |
+          # requirements/lock-dev.txt: every dependency at the exact version the suite passed with, each
+          # file checked against its hash. Then Vayke itself, with nothing more fetched (--no-deps).
+          python -m pip install --disable-pip-version-check --require-hashes -r requirements/lock-dev.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install --disable-pip-version-check --no-deps -e .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip check
 
       - name: Check the translations
         if: matrix.part == 'windows'

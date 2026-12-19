@@ -3,9 +3,10 @@
   Build the Windows download: dist\Vayke-Setup-<version>.exe
 
 .DESCRIPTION
-  1. Makes a clean virtual environment in build\venv (Python 3.11, 64-bit) and installs Vayke
-     with its "connections" extra (the MCP SDK) and the pinned build tools
-     (packaging\requirements-build.txt) into it.
+  1. Makes a clean virtual environment in build\venv (Python 3.11, 64-bit) and installs into it
+     the pinned build tools (packaging\requirements-build.txt), Vayke's dependencies and its
+     "connections" extra (the MCP SDK) at the exact versions its tests passed with, each checked
+     against its hash (requirements\lock.txt), then Vayke itself.
   2. Freezes Vayke with PyInstaller (packaging\vayke.spec) into build\dist\Vayke:
      Vayke.exe (no console) and vayke-cli.exe (console) sharing one _internal folder.
   3. Signs both programs when a signing command is configured (docs\code-signing.md).
@@ -82,10 +83,14 @@ if (-not (Test-Path $VenvPython)) {
 $info = & $VenvPython -c "import sys, struct; print(sys.version_info[:2] >= (3, 11) and struct.calcsize('P') == 8)"
 if ($info -ne "True") { throw "Vayke builds with 64-bit Python 3.11 or newer. Pass -Python with the right one." }
 Invoke-Checked $VenvPython @("-m", "pip", "install", "--disable-pip-version-check", "--quiet", "-r", (Join-Path $PSScriptRoot "requirements-build.txt"))
-# A regular (not editable) install, so the build sees exactly what a user would get.
+# Vayke's dependencies, with the "connections" extra (the MCP SDK that App connections run on), at the
+# versions in requirements\lock.txt: exactly what the tests passed with, every file checked against its hash.
+Invoke-Checked $VenvPython @("-m", "pip", "install", "--disable-pip-version-check", "--quiet", "--require-hashes",
+    "-r", (Join-Path $Root "requirements\lock.txt"))
+# A regular (not editable) install, so the build sees exactly what a user would get. --no-deps: nothing
+# beyond the lock file is fetched.
 Invoke-Checked $VenvPython @("-m", "pip", "install", "--disable-pip-version-check", "--quiet", "--force-reinstall", "--no-deps", $Root)
-# With the "connections" extra: the MCP SDK that App connections (Settings > Connections) run on.
-Invoke-Checked $VenvPython @("-m", "pip", "install", "--disable-pip-version-check", "--quiet", ($Root + "[connections]"))
+Invoke-Checked $VenvPython @("-m", "pip", "check")
 Invoke-Checked $VenvPython @("-c", "import mcp, mcp.client.streamable_http, mcp.client.stdio, mcp.client.auth")
 
 # ---------------------------------------------------------------- PyInstaller

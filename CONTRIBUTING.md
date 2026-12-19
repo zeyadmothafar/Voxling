@@ -39,6 +39,13 @@ time.
    .venv\Scripts\python -m pip install -e ".[connections]"
    ```
 
+   To test with exactly the versions CI uses (`requirements/README.md`):
+
+   ```powershell
+   .venv\Scripts\python -m pip install --require-hashes -r requirements\lock-dev.txt
+   .venv\Scripts\python -m pip install --no-deps -e .
+   ```
+
    Optional: speech-to-text on your own PC.
 
    ```powershell
