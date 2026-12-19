@@ -703,6 +703,21 @@ class OpenAIRealtimeBackend:
         explicit ``input_audio_buffer.commit`` would cut a turn short and fails on an empty buffer.)"""
         return
 
+    async def end_turn(self) -> None:
+        """End the user's turn now: the session heard a whole request, but room noise keeps the service's
+        voice activity detection hearing speech, so it never commits the input and no answer starts.
+        Commit the input ourselves (the service then transcribes it, and Vayke asks for the response as for
+        any committed speech). Only while the service still hears speech and no response runs or is asked
+        for: once it has ended the turn itself there is nothing to commit."""
+        if self._state != "open" or self._closing or not self._voice_active:
+            return
+        if self._response_active or self._response_requested_at is not None or self._open_calls:
+            return
+        self._voice_active = False
+        self._out.append(_Out("commit", self._event("input_audio_buffer.commit")))
+        self._emit(LiveEvent("activity", active=False))
+        self._kick()
+
     async def send_frame(self, jpeg: bytes) -> None:
         """Offer a screen picture; it goes out by the policy at the top of this module."""
         if not jpeg or self._state != "open":

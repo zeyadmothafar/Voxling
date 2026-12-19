@@ -160,7 +160,11 @@ class LiveBackend(Protocol):
         """Microphone audio, ``INPUT_RATE`` PCM. Called about 25 times a second."""
 
     async def send_audio_end(self) -> None:
-        """The microphone went quiet on purpose (muted, or the echo guard closed)."""
+        """The microphone went quiet on purpose (muted, or the echo guard closed).
+
+        A backend may also offer ``async end_turn()``: end the user's turn now, though its voice activity
+        detection still hears sound (room noise after a finished request). Without it, the session
+        calls this method for that too."""
 
     async def send_frame(self, jpeg: bytes) -> None:
         """One screen frame."""
