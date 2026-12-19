@@ -876,3 +876,180 @@ def test_full_pipeline_with_the_real_voice_and_a_fake_player(winrt):
         assert sink.seconds > 1.0 and engine.last_error == ""
     finally:
         engine.close()
+
+
+# --------------------------------------------------------------------------- the conversation's voice (match)
+
+
+GEMINI = "gemini:gemini-4-hydrogen"
+
+
+def gemini_reply(pcm: bytes, *, wav: bool = True, rate: int = 24000) -> dict:
+    import base64
+
+    data = wav_bytes(pcm, rate) if wav else pcm
+    mime = "audio/wav" if wav else f"audio/L16;codec=pcm;rate={rate}"
+    return {"candidates": [{"content": {"role": "model", "parts": [
+        {"inlineData": {"mimeType": mime, "data": base64.b64encode(data).decode()}}]}}]}
+
+
+def gemini_synth(handler, **kw):
+    return tts.GeminiSynth(KEY, transport=httpx.MockTransport(handler), **kw)
+
+
+def test_match_is_the_default_and_follows_the_conversation_provider():
+    assert Settings().tts == "match"
+    assert tts.speech_engine(Settings(provider=GEMINI, live_voice="Kore"), Secrets(gemini=KEY)) == ("gemini", "Kore")
+    assert tts.speech_engine(Settings(provider="openai:gpt-6.1-terra"), Secrets(openai=KEY)) == ("openai", "marin")
+    assert tts.speech_engine(Settings(provider="openai:gpt-6.1-terra", live_voice="cedar"),
+                             Secrets(openai=KEY)) == ("openai", "cedar")
+    # Another cloud provider: conversations use a saved Gemini key, and so does the voice.
+    assert tts.speech_engine(Settings(provider="anthropic:claude-opus-5-5"), Secrets(gemini=KEY))[0] == "gemini"
+    # A model on this PC holds no conversation: the Windows voice reads.
+    assert tts.speech_engine(Settings(provider="ollama:qwen3-vl:8b"), Secrets(gemini=KEY)) == ("windows", "")
+    for explicit in ("windows", "openai:nova", "off"):
+        assert tts.speech_engine(Settings(provider=GEMINI, tts=explicit), Secrets(gemini=KEY))[0] == explicit.split(":")[0]
+
+
+def test_new_install_with_a_gemini_key_speaks_with_the_conversation_voice():
+    synth = FakeSynth()
+    settings = Settings(provider=GEMINI, live_voice="Kore", tts_rate=0.6)
+    engine = make_tts(settings, Secrets(gemini=KEY), synth=synth, player=FakePlayer(hold=True), sapi=FakeSapi())
+    try:
+        cloud = engine._synths[0]
+        assert engine.name == "gemini" and isinstance(cloud, tts.GeminiSynth) and engine._synths[1] is synth
+        assert (cloud.voice, cloud.model, cloud.pace) == ("Kore", tts.GEMINI_TTS_MODEL, "speaking very slowly")
+        assert KEY in engine._scrub_values
+    finally:
+        engine.close()
+
+
+def test_match_without_the_key_speaks_with_windows():
+    synth = FakeSynth()
+    engine = make_tts(Settings(provider=GEMINI), Secrets(), synth=synth, player=FakePlayer(), sapi=FakeSapi())
+    try:
+        assert engine.name == "windows" and engine._synths == [synth]
+    finally:
+        engine.close()
+
+
+def test_match_with_openai_uses_the_openai_voice_path():
+    engine = make_tts(Settings(provider="openai:gpt-6.1-terra", live_voice="cedar"), Secrets(openai=KEY),
+                      synth=FakeSynth(), player=FakePlayer(hold=True), sapi=FakeSapi())
+    try:
+        cloud = engine._synths[0]
+        assert engine.name == "openai" and isinstance(cloud, OpenAISynth) and cloud.voice == "cedar"
+    finally:
+        engine.close()
+
+
+def test_gemini_speech_request_shape():
+    seen: list[httpx.Request] = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(200, json=gemini_reply(bytes(2 * 2400) + loud(4800) + bytes(2 * 24000)))
+
+    audio = gemini_synth(handler, voice="Kore", rate=1.5).synth("Hello there.")
+    assert audio.rate == 24000 and 0.2 <= audio.seconds <= 0.5  # edges trimmed
+    req = seen[0]
+    assert req.method == "POST"
+    assert str(req.url) == f"https://generativelanguage.googleapis.com/v1beta/models/{tts.GEMINI_TTS_MODEL}:generateContent"
+    assert req.headers["x-goog-api-key"] == KEY and KEY not in str(req.url)
+    assert json.loads(req.content) == {
+        "contents": [{"role": "user", "parts": [{"text": "Hello there.", "speech_metadata": {"style": "speaking quickly"}}]}],
+        "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {"voice": "Kore"}}},
+    }
+
+
+def test_gemini_speech_defaults_and_raw_pcm():
+    seen: list[dict] = []
+
+    def handler(request):
+        seen.append(json.loads(request.content))
+        return httpx.Response(200, json=gemini_reply(loud(1600), wav=False, rate=16000))
+
+    audio = gemini_synth(handler, voice="Not-a-voice").synth("Hi.")
+    assert audio.rate == 16000 and audio.pcm
+    assert "speechConfig" not in seen[0]["generationConfig"]  # Google chooses, as in a conversation
+    assert "speech_metadata" not in seen[0]["contents"][0]["parts"][0]
+
+
+def test_gemini_speech_reads_arabic():
+    seen: list[dict] = []
+
+    def handler(request):
+        seen.append(json.loads(request.content))
+        return httpx.Response(200, json=gemini_reply(loud(4800)))
+
+    text = "تم. فتحت المفكرة."
+    assert gemini_synth(handler, voice="Puck").synth(text).pcm
+    assert seen[0]["contents"][0]["parts"][0]["text"] == text  # Google detects the language itself
+
+
+def test_gemini_base_url_override_gets_the_api_version():
+    assert gemini_synth(lambda r: None, base_url="https://proxy.example/").base_url == "https://proxy.example/v1beta"
+    assert gemini_synth(lambda r: None, base_url="https://proxy.example/v1").base_url == "https://proxy.example/v1"
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 404, 429, 500])
+def test_gemini_speech_errors_hide_the_key(status):
+    def handler(request):
+        return httpx.Response(status, json={"error": {"message": f"API key {KEY} not valid"}})
+
+    with pytest.raises(ProviderError) as err:
+        gemini_synth(handler).synth("Hi.")
+    assert KEY not in f"{err.value} {err.value.hint}" and err.value.status == status
+
+
+def test_gemini_speech_without_audio_or_offline_raises():
+    with pytest.raises(ProviderError) as err:
+        gemini_synth(lambda r: httpx.Response(200, json={"candidates": [{"finishReason": "OTHER"}]})).synth("Hi.")
+    assert "no audio" in str(err.value) and "OTHER" in str(err.value)
+
+    def offline(request):
+        raise httpx.ConnectError("offline")
+
+    with pytest.raises(ProviderError) as err:
+        gemini_synth(offline).synth("Hi.")
+    assert "Could not reach Google" in str(err.value)
+
+
+@pytest.mark.parametrize("status", [429, 500])
+def test_gemini_failure_is_spoken_by_the_windows_voice(engines, caplog, status):
+    def handler(request):
+        return httpx.Response(status, json={"error": {"message": "quota"}})
+
+    windows, player = FakeSynth(), FakePlayer()
+    engine = engines([gemini_synth(handler), windows], player, name="gemini")
+    with caplog.at_level("WARNING", logger="vayke.voice.tts"):
+        engine.speak("You still hear me.")
+        assert engine.wait_idle(5)
+    assert player.played == ["You still hear me."] and windows.texts == ["You still hear me."]
+    lines = [r.getMessage() for r in caplog.records]
+    assert len(lines) == 1 and "gemini speech failed; the Windows voice speaks instead" in lines[0]
+    assert KEY not in lines[0] and engine.last_error
+
+
+def test_gemini_offline_is_spoken_by_the_windows_voice(engines):
+    def offline(request):
+        raise httpx.ConnectError("offline")
+
+    windows, player = FakeSynth(), FakePlayer()
+    engine = engines([gemini_synth(offline), windows], player)
+    engine.speak("Still here.")
+    assert engine.wait_idle(5) and player.played == ["Still here."]
+
+
+def test_a_cloud_voice_gets_the_rest_of_a_reply_in_fewer_pieces():
+    sentences = [f"This is sentence number {i} of the reply." for i in range(8)]
+    grouped = tts.group_after_first(sentences, 120)
+    assert grouped[0] == sentences[0] and " ".join(grouped) == " ".join(sentences)
+    assert len(grouped) < len(sentences) and all(len(g) <= 120 for g in grouped)
+    assert tts.group_after_first(sentences, 0) == sentences
+
+
+def test_gemini_pace_follows_the_speed_setting():
+    assert [tts.gemini_pace(r) for r in (0.5, 0.8, 1.0, 1.25, 1.5, 2.0)] == [
+        "speaking very slowly", "speaking slowly", "", "speaking a little faster than usual",
+        "speaking quickly", "speaking very quickly"]

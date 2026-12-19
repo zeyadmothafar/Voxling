@@ -11,8 +11,12 @@ sentence boundaries, and queued. Two daemon threads do the rest:
   synth thread   text -> PCM in memory. Windows voices through WinRT
                  ``SpeechSynthesizer`` (a few milliseconds per sentence), or
                  OpenAI ``/audio/speech`` when ``tts`` is ``openai:<voice>``
-                 (``openai:<voice>@<model>`` picks another model). The
-                 silence voices put around each sentence is trimmed.
+                 (``openai:<voice>@<model>`` picks another model), or Gemini
+                 text-to-speech when ``tts`` is ``gemini:<voice>``. ``match``
+                 (the default) speaks with the conversation's provider and
+                 voice (``live_voice``): Gemini or OpenAI, or the Windows voice
+                 when no conversation can start. The silence voices put
+                 around each sentence is trimmed.
   play thread    PCM -> the speakers through one sounddevice output stream,
                  written in 20 ms blocks so ``stop()`` cuts within ~20 ms and
                  the buffered rest is dropped (``abort``).
@@ -21,7 +25,7 @@ The synth thread runs one sentence ahead of playback, so sentences follow each
 other without gaps and the first words start as soon as the first sentence is
 rendered.
 
-Fallbacks: OpenAI failing -> the Windows voice. WinRT failing, or the output
+Fallbacks: a cloud voice (Gemini, OpenAI) failing -> the Windows voice. WinRT failing, or the output
 stream failing -> SAPI speaks directly (``SAPI.SpVoice``, async and purge
 flags), which needs neither WinRT nor PortAudio.
 
@@ -63,6 +67,22 @@ IDLE_CLOSE_S = 1.0  # release the output device this long after the last word
 OPENAI_TTS_MODEL = "gpt-4o-mini-tts"
 OPENAI_TTS_VOICE = "alloy"
 OPENAI_BASE_URL = "https://api.openai.com/v1"
+# Gemini text-to-speech (Google's speech generation guide, checked 19 December 2026). Flash-Lite is the
+# fast, low-cost one; the reply is a WAV file (24 kHz, mono, 16-bit) by default.
+GEMINI_TTS_MODEL = "gemini-3.8-flash-lite-tts"
+GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+GEMINI_TTS_RATE = 24000  # raw PCM (older models, or a streamed reply) comes at this rate
+# The prebuilt voices of Gemini text-to-speech: the same names a Gemini conversation offers.
+GEMINI_TTS_VOICES = frozenset((
+    "Zephyr", "Puck", "Charon", "Kore", "Fenrir", "Leda", "Orus", "Aoede", "Callirrhoe", "Autonoe", "Enceladus",
+    "Iapetus", "Umbriel", "Algieba", "Despina", "Erinome", "Algenib", "Rasalgethi", "Laomedeia", "Achernar",
+    "Alnilam", "Schedar", "Gacrux", "Pulcherrima", "Achird", "Zubenelgenubi", "Vindemiatrix", "Sadachbia",
+    "Sadaltager", "Sulafat",
+))
+OPENAI_MATCH_VOICE = "marin"  # what an OpenAI conversation speaks with when no voice is chosen
+# A cloud voice gets the rest of a reply in pieces this long (the first sentence goes alone, so it
+# starts soon): fewer requests, which keeps within the free tier's small per-minute limits.
+CLOUD_GROUP_CHARS = 700
 
 
 # --------------------------------------------------------------------------- text
@@ -859,7 +879,182 @@ class OpenAISynth:
             self._client = None
 
 
+# --------------------------------------------------------------------------- Gemini voices
+
+
+def gemini_pace(rate: float) -> str:
+    """The speed setting as the speaking style Gemini text-to-speech takes ("" = its own pace).
+
+    Gemini has no number for speed: a style such as "speaking slowly" goes with the text.
+    """
+    rate = _clamp_rate(rate)
+    if rate < 0.7:
+        return "speaking very slowly"
+    if rate < 0.9:
+        return "speaking slowly"
+    if rate <= 1.1:
+        return ""
+    if rate < 1.4:
+        return "speaking a little faster than usual"
+    if rate < 1.7:
+        return "speaking quickly"
+    return "speaking very quickly"
+
+
+class GeminiSynth:
+    """Gemini text-to-speech (``generateContent`` with audio out) -> PCM. Any failure falls back to the
+    Windows voice. The language is detected from the text, so Arabic replies are read in Arabic."""
+
+    name = "gemini"
+
+    def __init__(
+        self,
+        key: str,
+        voice: str = "",
+        model: str = "",
+        base_url: str = "",
+        rate: float = 1.0,
+        transport: Any = None,
+    ) -> None:
+        voice = (voice or "").strip()
+        self.voice = voice if voice in GEMINI_TTS_VOICES else ""  # "" = Google chooses, as in a conversation
+        self.model = (model or GEMINI_TTS_MODEL).strip().removeprefix("models/")
+        base = (base_url or GEMINI_BASE_URL).rstrip("/")
+        self.base_url = base if re.search(r"/v\d+\w*$", base) else base + "/v1beta"
+        self.pace = gemini_pace(rate)
+        self._key = key
+        self._transport = transport
+        self._client: Any = None
+
+    def _http(self) -> Any:
+        if self._client is None:
+            import httpx
+
+            from ..core.private import httpx_guard_sync
+
+            self._client = httpx.Client(
+                transport=self._transport,
+                # A slow answer is silence: give up sooner than OpenAI's and let the Windows voice speak.
+                timeout=httpx.Timeout(connect=5.0, read=15.0, write=10.0, pool=5.0),
+                event_hooks={"request": [httpx_guard_sync]},  # on this PC only: the Windows voice speaks
+                headers={"user-agent": "vayke"},
+            )
+        return self._client
+
+    def prewarm(self) -> None:
+        """Open the connection ahead of the first sentence. Never raises."""
+        try:
+            self._http().head(self.base_url + "/models", headers={"x-goog-api-key": self._key}, timeout=5.0)
+        except Exception:
+            pass
+
+    def request_body(self, text: str) -> dict[str, Any]:
+        part: dict[str, Any] = {"text": text[:4000]}
+        if self.pace:
+            part["speech_metadata"] = {"style": self.pace}
+        speech: dict[str, Any] = {}
+        if self.voice:
+            speech["voiceConfig"] = {"voice": self.voice}
+        generation: dict[str, Any] = {"responseModalities": ["AUDIO"]}
+        if speech:
+            generation["speechConfig"] = speech
+        return {"contents": [{"role": "user", "parts": [part]}], "generationConfig": generation}
+
+    def synth(self, text: str) -> Audio:
+        import base64
+
+        import httpx
+
+        try:
+            resp = self._http().post(
+                f"{self.base_url}/models/{self.model}:generateContent",
+                json=self.request_body(text),
+                headers={"x-goog-api-key": self._key},
+            )
+        except httpx.HTTPError:
+            raise ProviderError(
+                "Could not reach Google for the voice.", retryable=True, hint="Check your internet connection."
+            ) from None
+        if resp.status_code >= 400:
+            status = resp.status_code
+            detail = _scrub(" ".join(resp.text[:160].split()), self._key)
+            if status in (401, 403) or (status == 400 and "api key" in detail.lower()):
+                raise ProviderError("Google rejected the key.", status=status, hint="Check the Gemini key in Settings.")
+            if status == 429:
+                raise ProviderError(
+                    "Google is rate limiting this key, or its free allowance is used up.",
+                    status=status,
+                    retryable=True,
+                    hint="Wait a moment, or choose Windows voices in Settings.",
+                )
+            raise ProviderError(
+                f"Google could not make the voice (HTTP {status}): {detail}",
+                status=status,
+                retryable=status >= 500,
+                hint="Choose Windows voices in Settings.",
+            )
+        try:
+            payload = resp.json()
+        except ValueError:
+            raise ProviderError("Google sent back something that is not a voice.", retryable=True) from None
+        data, mime = _gemini_audio(payload)
+        if not data:
+            reason = ""
+            try:
+                reason = str(payload["candidates"][0].get("finishReason") or "")
+            except (KeyError, IndexError, TypeError, AttributeError):
+                reason = str((payload.get("promptFeedback") or {}).get("blockReason") or "") if isinstance(payload, dict) else ""
+            raise ProviderError(f"Google sent no audio for this text{f' ({reason})' if reason else ''}.")
+        try:
+            raw = base64.b64decode(data)
+        except ValueError:
+            raise ProviderError("Google sent audio Vayke could not read.") from None
+        if raw[:4] == b"RIFF":
+            audio = parse_wav(raw)
+        else:  # raw 16-bit PCM ("audio/L16;codec=pcm;rate=24000")
+            m = re.search(r"rate=(\d+)", mime)
+            rate = int(m.group(1)) if m else GEMINI_TTS_RATE
+            audio = Audio(raw[: len(raw) // 2 * 2], rate, 1)
+        return trim_edges(audio)
+
+    def close(self) -> None:
+        if self._client is not None:
+            try:
+                self._client.close()
+            except Exception:
+                pass
+            self._client = None
+
+
+def _gemini_audio(payload: Any) -> tuple[str, str]:
+    """(base64 audio, its MIME type) from a ``generateContent`` reply, or ("", "")."""
+    try:
+        parts = payload["candidates"][0]["content"]["parts"]
+    except (KeyError, IndexError, TypeError):
+        return "", ""
+    for part in parts or ():
+        if not isinstance(part, dict):
+            continue
+        inline = part.get("inlineData") or part.get("inline_data")
+        if isinstance(inline, dict) and inline.get("data"):
+            return str(inline["data"]), str(inline.get("mimeType") or inline.get("mime_type") or "")
+    return "", ""
+
+
 # --------------------------------------------------------------------------- the queue
+
+
+def group_after_first(chunks: list[str], limit: int) -> list[str]:
+    """The first chunk alone (so speech starts soon), then the rest joined up to ``limit`` characters."""
+    if limit <= 0 or len(chunks) <= 2:
+        return chunks
+    out = [chunks[0]]
+    for chunk in chunks[1:]:
+        if len(out) > 1 and len(out[-1]) + 1 + len(chunk) <= limit:
+            out[-1] = f"{out[-1]} {chunk}"
+        else:
+            out.append(chunk)
+    return out
 
 
 class SilentTTS:
@@ -900,9 +1095,11 @@ class QueuedTTS:
         sapi: Any = None,
         name: str = "windows",
         max_chars: int = MAX_CHUNK_CHARS,
+        group_chars: int = 0,
         secrets_to_scrub: Sequence[str] = (),
     ) -> None:
         self.name = name
+        self._group_chars = group_chars
         self._synths = list(synths)
         self._player = player
         self._sapi = sapi
@@ -931,7 +1128,7 @@ class QueuedTTS:
 
     def speak(self, text: str) -> None:
         """Queue text to be spoken after whatever is already queued. Never blocks."""
-        chunks = split_sentences(clean_for_speech(text), self._max_chars)
+        chunks = group_after_first(split_sentences(clean_for_speech(text), self._max_chars), self._group_chars)
         if not chunks:
             return
         now = time.perf_counter()
@@ -1000,7 +1197,9 @@ class QueuedTTS:
                 audio = synth.synth(text)
             except Exception as exc:
                 self._fails[id(synth)] = (fails + 1, time.monotonic() + self.COOL_OFF_S)
-                self._note(f"{getattr(synth, 'name', 'voice')} speech failed", exc)
+                later = synth is not self._synths[-1] or self._sapi is not None
+                self._note(f"{getattr(synth, 'name', 'voice')} speech failed"
+                           f"{'; the Windows voice speaks instead' if later else ''}", exc)
                 continue
             self._fails.pop(id(synth), None)
             return audio
@@ -1153,40 +1352,13 @@ def make_tts(
     ``player``, ``synth`` and ``sapi`` replace the real output, Windows voice
     and fallback voice (tests use them to stay silent).
     """
-    spec = (settings.tts or "windows").strip()
-    engine, _, arg = spec.partition(":")
-    engine = engine.strip().lower()
-    if not settings.tts_enabled or engine in ("off", "none", "disabled"):
+    engine, arg = speech_engine(settings, secrets)
+    if not settings.tts_enabled or engine == "off":
         return SilentTTS()
     cloud: Any = None
     key = ""
-    if engine == "openai":
-        try:
-            key = secrets.get("openai") or ""
-        except Exception:
-            key = ""
-        base = (settings.base_urls.get("openai") or "").strip()
-        refused = False
-        if key and base:
-            from ..brain.providers.base import check_base_url
-
-            try:
-                # Plain http only to this PC: the text and the key would cross the network unencrypted.
-                check_base_url("OpenAI", base, explicit=True)
-            except Exception as exc:  # noqa: BLE001
-                log.warning("not using the OpenAI voice; speaking with the Windows voice: %s", exc)
-                refused = True
-        if key and not refused:
-            voice, _, model = arg.strip().partition("@")  # "openai:nova" or "openai:nova@tts-1"
-            cloud = OpenAISynth(
-                key,
-                voice.strip(),
-                model.strip(),
-                settings.base_urls.get("openai", ""),
-                settings.tts_rate,
-            )
-        elif not key:
-            log.info("no OpenAI key is saved; speaking with the Windows voice")
+    if engine in CLOUD_ENGINES:
+        cloud, key = _cloud_synth(engine, arg, settings, secrets)
     elif engine != "windows":
         log.warning("unknown speech engine %r; speaking with the Windows voice", engine)
     windows_ok = sys.platform == "win32"
@@ -1203,9 +1375,71 @@ def make_tts(
         synths,
         player if player is not None else SoundDevicePlayer(),
         sapi=sapi,
-        name="openai" if cloud is not None else "windows",
+        name=cloud.name if cloud is not None else "windows",
+        group_chars=CLOUD_GROUP_CHARS if isinstance(cloud, GeminiSynth) else 0,
         secrets_to_scrub=(key,) if key else (),
     )
+
+
+CLOUD_ENGINES = ("openai", "gemini")
+CLOUD_LABELS = {"openai": "OpenAI", "gemini": "Google Gemini"}
+
+
+def conversation_service(settings: Settings, secrets: SecretStore) -> str:
+    """"gemini" or "openai": who holds this user's conversations, or "" when none can start."""
+    try:
+        from ..brain.live.engines import conversation_vendor
+
+        return conversation_vendor(settings, secrets)
+    except Exception:  # noqa: BLE001 - no conversation engine: the Windows voice
+        log.debug("could not tell the conversation service", exc_info=True)
+        return ""
+
+
+def speech_engine(settings: Settings, secrets: SecretStore) -> tuple[str, str]:
+    """(engine, its argument) the ``tts`` setting means now: ("windows", ""), ("off", ""),
+    ("openai", "<voice>[@<model>]") or ("gemini", "<voice>[@<model>]"). ``match`` becomes the
+    conversation's provider with the conversation's voice, or the Windows voice when there is none."""
+    spec = (settings.tts or "match").strip()
+    engine, _, arg = spec.partition(":")
+    engine = engine.strip().lower()
+    if engine in ("off", "none", "disabled"):
+        return "off", ""
+    if engine == "match":
+        service = conversation_service(settings, secrets)
+        voice = (getattr(settings, "live_voice", "") or "").strip()
+        if service == "openai":
+            return "openai", voice or OPENAI_MATCH_VOICE
+        if service == "gemini":
+            return "gemini", voice
+        return "windows", ""
+    return engine, arg.strip()
+
+
+def _cloud_synth(engine: str, arg: str, settings: Settings, secrets: SecretStore) -> tuple[Any, str]:
+    """The cloud voice for ``engine`` and its key, or (None, "") when it cannot be used (then the
+    Windows voice speaks). Never raises."""
+    label = CLOUD_LABELS[engine]
+    try:
+        key = (secrets.get(engine) or "").strip()
+    except Exception:
+        key = ""
+    if not key:
+        log.info("no %s key is saved; speaking with the Windows voice", label)
+        return None, ""
+    base = (settings.base_urls.get(engine) or "").strip()
+    if base:
+        from ..brain.providers.base import check_base_url
+
+        try:
+            # Plain http only to this PC: the text and the key would cross the network unencrypted.
+            check_base_url(label, base, explicit=True)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("not using the %s voice; speaking with the Windows voice: %s", label, exc)
+            return None, ""
+    voice, _, model = arg.partition("@")  # "nova" or "nova@tts-1"
+    kind = OpenAISynth if engine == "openai" else GeminiSynth
+    return kind(key, voice.strip(), model.strip(), base, settings.tts_rate), key
 
 
 # --------------------------------------------------------------------------- manual check
@@ -1247,7 +1481,8 @@ def _main(argv: list[str] | None = None) -> int:
     parser.add_argument("--bench", default="", help="time synthesis of this text (silent)")
     parser.add_argument("--voice", default="", help="voice id, as printed by --list")
     parser.add_argument("--rate", type=float, default=1.0, help="0.5 to 2.0")
-    parser.add_argument("--engine", default="windows", help="windows, or openai:<voice> (needs a saved key)")
+    parser.add_argument("--engine", default="windows",
+                        help="windows, openai:<voice>, gemini:<voice> or match (cloud voices need a saved key)")
     args = parser.parse_args(argv)
 
     if args.list:
@@ -1256,7 +1491,7 @@ def _main(argv: list[str] | None = None) -> int:
         return 0
     settings = Settings(tts=args.engine, tts_voice=args.voice, tts_rate=args.rate)
     secrets: Any = _NoSecrets()
-    if args.engine.startswith("openai"):
+    if not args.engine.startswith("windows"):
         try:
             from ..win.credentials import CredentialStore
 
