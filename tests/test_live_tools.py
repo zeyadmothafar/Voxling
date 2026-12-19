@@ -427,6 +427,7 @@ def test_the_model_cannot_approve_without_hearing_yes():
         cid = await raise_send(h)
         await say_line(h, "what does that button do")
         out = await call_tool(h, "confirm", call_id="k1", id=cid, approved=True)
+        out.pop("answer_in", None)  # the user's language, named once their English is heard
         assert out == {"ok": False, "error": "I did not hear the user say yes. Ask them."}
         assert h.els.acts == []
         await say_line(h, "ok")  # now the user says it
@@ -648,6 +649,7 @@ def test_mode_switch_needs_the_user_to_have_asked():
             assert h.s.mode == "guide"
             await say_line(h, "please do it yourself, switch to background mode")
             out = await call_tool(h, "mode", "m2", to="background")
+            out.pop("answer_in", None)  # the user's language, named once their English is heard
             assert out == {"ok": True, "mode": "In the background"} and h.s.mode == "background"
             # one request, one switch: a second call needs a new request
             out = await call_tool(h, "mode", "m3", to="practice")

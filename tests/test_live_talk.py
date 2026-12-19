@@ -199,7 +199,7 @@ def test_a_quiet_model_that_stops_after_its_plan_or_after_a_result_is_still_remi
         h.session.nudge_s = 0.05
         h.backend.push(FakeLiveBackend.tool_call("t1", "look"))  # it carries on quietly, then goes silent
         await until(lambda: h.backend.result("t1") is not None)
-        await until(lambda: NUDGE_TEXT in h.backend.texts, timeout=2.0)
+        await until(lambda: any(t.startswith(NUDGE_TEXT) for t in h.backend.texts), timeout=2.0)
         await h.session.stop()
 
     run(main())
