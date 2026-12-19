@@ -51,12 +51,16 @@ GROUP_TIMEOUT_S: dict[str, float] = {"office": 120.0, "images": 180.0}
 # Kinds whose question the setting "Ask before risky actions" may skip. Everything else always asks.
 SKIPPABLE_KINDS = frozenset({"files", "system"})
 ALWAYS_ASK_KINDS = frozenset({"delete", "send", "command", "install", "network", "privacy", "power", "quit"})
-CATALOGUE_BUDGET = 6_760  # bytes of skill catalogue in a prompt (room for office.do and office.excel_total_row: the others stay as they were)
+CATALOGUE_BUDGET = 6_895  # bytes of skill catalogue in a prompt (room for office.do, office.excel_total_row and the three whole-job skills: the others stay as they were)
 MAX_ARGS_TEXT = 20_000  # characters of arguments given as JSON text
 
 Confirm = Callable[[dict], Awaitable[bool]]
 # The calls ``call`` is running skipped their question (Allow everything): its receipt says so.
 _UNASKED: contextvars.ContextVar[list | None] = contextvars.ContextVar("vayke_skill_unasked", default=None)
+# While a call runs: how a whole-job skill (``skills.chains``) runs each of its steps, through this same runner with
+# the same mode and the same way to ask the user, so every step gets every check a single call gets.
+STEP: contextvars.ContextVar[Callable[[str, Any], Awaitable[dict]] | None] = contextvars.ContextVar(
+    "vayke_skill_step", default=None)
 
 # The status of a call, for callers (the executor maps it to its error codes) and the model.
 DONE, PRACTICE, INVALID, UNKNOWN, OFF, REFUSED, DENIED, DECLINED, TIMEOUT, FAILED = (
@@ -300,7 +304,7 @@ def catalogue(registry: dict[str, Skill], *, budget: int = CATALOGUE_BUDGET) -> 
                                       "web.calendar", "office.ppt_new", "office.ppt_update",
                                       "images.generate", "office.add_image", "web.video_time",
                                       "web.video_summary", "web.mail_draft", "web.mail_attach",
-                                      "office.word_new")
+                                      "office.word_new", "office.excel_to_word", "web.mail_with_files")
                 hint = args_hint(s.params or {}, upto=None if keep_all else upto, types=types)
                 lines.append(f"{s.name}({hint}): {_first_sentence(str(s.summary or ''), limit)}")
         return "\n".join(lines)
@@ -516,6 +520,7 @@ class SkillRunner:
         unasked: list = []
         token = _UNASKED.set(unasked)
         job = save_place.JOB.set(getattr(self.drafts, "save", None))
+        step = STEP.set(lambda n, a: self.call(n, a, mode=mode, confirm=confirm))
         try:
             out = await self._call(name, args, mode, confirm)
             level = out.get("risk") or "-"
@@ -530,6 +535,7 @@ class SkillRunner:
                 False, "It failed because of a problem inside Vayke.", error=INTERNAL_ERROR))
             return out
         finally:
+            STEP.reset(step)
             save_place.JOB.reset(job)
             _UNASKED.reset(token)
             undo = self._undo_for.pop(id(out), None) if out is not None else None

@@ -226,7 +226,7 @@
   },
   {
     "text": "Vayke does not do that.",
-    "where": "src/vayke/brain/executor.py:315, src/vayke/brain/executor.py:746, src/vayke/brain/executor.py:378, src/vayke/skills/runner.py:709, src/vayke/skills/runner.py:724",
+    "where": "src/vayke/brain/executor.py:315, src/vayke/brain/executor.py:746, src/vayke/brain/executor.py:378, src/vayke/skills/runner.py:715, src/vayke/skills/runner.py:730",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Vayke did."
   },
   {
@@ -356,7 +356,7 @@
   },
   {
     "text": "You did not allow this step.",
-    "where": "src/vayke/brain/executor.py:755, src/vayke/brain/executor.py:333, src/vayke/brain/screen_worker.py:498, src/vayke/skills/runner.py:68",
+    "where": "src/vayke/brain/executor.py:755, src/vayke/brain/executor.py:333, src/vayke/brain/screen_worker.py:498, src/vayke/skills/runner.py:72",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Vayke did. why a step did not work"
   },
   {
@@ -3308,7 +3308,7 @@
   },
   {
     "text": "Vayke does not know the mode \"{mode}\", so it will not act.",
-    "where": "src/vayke/core/safety.py:833, src/vayke/skills/runner.py:669",
+    "where": "src/vayke/core/safety.py:833, src/vayke/skills/runner.py:675",
     "note": "Why Vayke asks first or will not do a step: under the confirmation, or under the step. Placeholders {mode} are filled in by Vayke: keep them, you may move them."
   },
   {
@@ -3848,6 +3848,51 @@
     "note": "Placeholders {names}, {site} are filled in by Vayke: keep them, you may move them."
   },
   {
+    "text": "Vayke could not find a file like that.",
+    "where": "src/vayke/skills/chains.py:66",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "Say the file's name, its type or where it is.",
+    "where": "src/vayke/skills/chains.py:67",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "Vayke cannot read the text of this kind of file.",
+    "where": "src/vayke/skills/chains.py:68",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "No workbook is open in Excel. Say which file to use.",
+    "where": "src/vayke/skills/chains.py:69",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "Several workbooks are open in Excel. Say which one to use.",
+    "where": "src/vayke/skills/chains.py:70",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "Say which files to attach.",
+    "where": "src/vayke/skills/chains.py:71",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "Vayke stopped part-way through this job.",
+    "where": "src/vayke/skills/chains.py:72",
+    "note": "why a job of several steps did not finish"
+  },
+  {
+    "text": "More than one file has that name. Give its full path.",
+    "where": "src/vayke/skills/chains.py:73",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "That did not work because of a problem inside Vayke.",
+    "where": "src/vayke/skills/chains.py:74, src/vayke/skills/runner.py:75",
+    "note": "why a step did not work"
+  },
+  {
     "text": "The clipboard is only available on Windows.",
     "where": "src/vayke/skills/clipboard.py:43"
   },
@@ -4021,7 +4066,7 @@
   },
   {
     "text": "Vayke could not do that as it was asked.",
-    "where": "src/vayke/skills/draw.py:67, src/vayke/skills/runner.py:73",
+    "where": "src/vayke/skills/draw.py:67, src/vayke/skills/runner.py:77",
     "note": "why a step did not work"
   },
   {
@@ -5609,51 +5654,46 @@
   },
   {
     "text": "Background skills are turned off in Settings > Safety.",
-    "where": "src/vayke/skills/runner.py:66",
-    "note": "why a step did not work"
-  },
-  {
-    "text": "In “Show me how”, Vayke explains and points; it does not do the job itself.",
-    "where": "src/vayke/skills/runner.py:67",
-    "note": "why a step did not work"
-  },
-  {
-    "text": "Nobody answered in time, so Vayke did not do it.",
-    "where": "src/vayke/skills/runner.py:69",
-    "note": "why a step did not work"
-  },
-  {
-    "text": "This step needs your yes, and Vayke had no way to ask.",
     "where": "src/vayke/skills/runner.py:70",
     "note": "why a step did not work"
   },
   {
-    "text": "That did not work because of a problem inside Vayke.",
+    "text": "In “Show me how”, Vayke explains and points; it does not do the job itself.",
     "where": "src/vayke/skills/runner.py:71",
     "note": "why a step did not work"
   },
   {
+    "text": "Nobody answered in time, so Vayke did not do it.",
+    "where": "src/vayke/skills/runner.py:73",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "This step needs your yes, and Vayke had no way to ask.",
+    "where": "src/vayke/skills/runner.py:74",
+    "note": "why a step did not work"
+  },
+  {
     "text": "That took too long, so Vayke stopped waiting for it.",
-    "where": "src/vayke/skills/runner.py:72",
+    "where": "src/vayke/skills/runner.py:76",
     "note": "why a step did not work"
   },
   {
     "text": "Vayke checked afterwards, and the change was not there.",
-    "where": "src/vayke/skills/runner.py:74",
+    "where": "src/vayke/skills/runner.py:78",
     "note": "why a step did not work: the skill said it worked, but reading the result back showed nothing changed"
   },
   {
     "text": "Vayke could not tell how risky this is, so it asks first.",
-    "where": "src/vayke/skills/runner.py:865, src/vayke/skills/runner.py:863"
+    "where": "src/vayke/skills/runner.py:871, src/vayke/skills/runner.py:869"
   },
   {
     "text": "Vayke could not check your app permissions, so it did not do this.",
-    "where": "src/vayke/skills/runner.py:879",
+    "where": "src/vayke/skills/runner.py:885",
     "note": "Why Vayke asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Use {skill}",
-    "where": "src/vayke/skills/runner.py:1041",
+    "where": "src/vayke/skills/runner.py:1047",
     "note": "a step in the list of what Vayke did; {skill} is a skill name such as files.write Placeholders {skill} are filled in by Vayke: keep them, you may move them."
   },
   {

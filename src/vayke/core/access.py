@@ -562,10 +562,17 @@ _SCREEN_SKILLS = frozenset({
 })
 
 
+# Whole-job skills (``skills.chains``): they act only through their steps, each a skill call judged on its own,
+# so the chain itself has no window ("Ask first" asks once per step, as for the single skills, not once more).
+_CHAIN_SKILLS = frozenset({"files.find_and_read", "office.excel_to_word", "web.mail_with_files"})
+
+
 def skill_targets(name: str, args: dict, known: Iterable[str] = ()) -> tuple[str, list[str]]:
     """(kind, apps) for a skill call. kind: "app" (acts in these apps' windows), "screen" (acts in or
     shows some other window) or "none" (no window: files, settings, media, connections)."""
     name = str(name or "")
+    if name in _CHAIN_SKILLS:
+        return "none", []
     group, _, op = name.partition(".")
     apps: list[str] = []
 
