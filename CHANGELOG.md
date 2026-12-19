@@ -29,6 +29,20 @@ the fixes under "Unreleased" are on `main` and will be in the next version.
 - YouTube: "go to minute 10" and summaries stay in the tab already playing.
 - Sorting a table keeps the header on top and the totals underneath.
 
+### Security and privacy
+
+- Password boxes, PIN and code fields and Windows sign-in windows are blacked
+  out of every picture Vayke sends or saves, live pictures included. A window
+  that can't be checked is not sent.
+- With "Ask before risky actions" off, money, passwords, personal data and
+  security changes still ask.
+- If today's spending can't be read, nothing paid starts.
+- A custom app connection shows the exact program it will start and asks once.
+- A command's exit code alone no longer counts as proof that it worked, and
+  programs a command started are checked after a timeout or stop.
+- Setup asks how Vayke should start and whether it may use your saved
+  preferences, and says where history is kept.
+
 ## [0.4.0] - draft release
 
 ### v0.4.0
