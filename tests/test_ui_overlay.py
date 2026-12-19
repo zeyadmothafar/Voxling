@@ -17,12 +17,12 @@ from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from vayke.core.config import Settings
-from vayke.ui import overlay_win32 as win32
-from vayke.ui import theme
-from vayke.ui.bridge import COMPANION_STATES, LIVE_STATES, AppContext, Bridge
-from vayke.ui.overlay import CAPTURE_IDLE_MS, CAPTURE_ORB_MS, CAPTURE_TEXT_MS, Overlay
-from vayke.ui.overlay_geometry import (
+from voxling.core.config import Settings
+from voxling.ui import overlay_win32 as win32
+from voxling.ui import theme
+from voxling.ui.bridge import COMPANION_STATES, LIVE_STATES, AppContext, Bridge
+from voxling.ui.overlay import CAPTURE_IDLE_MS, CAPTURE_ORB_MS, CAPTURE_TEXT_MS, Overlay
+from voxling.ui.overlay_geometry import (
     HOME_GAP,
     Flight,
     Monitor,
@@ -46,7 +46,7 @@ from vayke.ui.overlay_geometry import (
     place_box,
     place_pill,
 )
-from vayke.ui.overlay_model import (
+from voxling.ui.overlay_model import (
     CAPTION_LINGER_MS,
     DONE_LINGER_MS,
     IDLE_D,
@@ -65,7 +65,7 @@ from vayke.ui.overlay_model import (
     parse_ink,
     resolve_state,
 )
-from vayke.ui.overlay_paint import (
+from voxling.ui.overlay_paint import (
     CAPTION_MAX_W,
     caption_font,
     layout_tail,
@@ -73,9 +73,9 @@ from vayke.ui.overlay_paint import (
     orb_bounds,
     orb_outer_radius,
 )
-from vayke.ui.overlay_pill import MARGIN as PILL_MARGIN
-from vayke.ui.overlay_pill import ConfirmPill, primary_text
-from vayke.ui.overlay_win32 import MonitorRect
+from voxling.ui.overlay_pill import MARGIN as PILL_MARGIN
+from voxling.ui.overlay_pill import ConfirmPill, primary_text
+from voxling.ui.overlay_win32 import MonitorRect
 
 
 @pytest.fixture(scope="module")
@@ -96,7 +96,7 @@ def offscreen(qapp):
 def english(monkeypatch):
     """These tests read English: "Follow Windows" means English here whatever
     this PC's display language is, and no test leaves another language behind."""
-    from vayke.ui import i18n
+    from voxling.ui import i18n
 
     monkeypatch.setattr(i18n, "system_language", lambda: "en")
     monkeypatch.delenv(i18n.PSEUDO_ENV, raising=False)
@@ -321,7 +321,7 @@ def test_easing_runs_from_zero_to_one_without_overshoot(ease):
 
 
 def test_the_one_curve_matches_the_theme():
-    from vayke.ui.overlay_geometry import EASE_OUT
+    from voxling.ui.overlay_geometry import EASE_OUT
 
     assert EASE_OUT == theme.EASE_OUT
 
@@ -511,7 +511,7 @@ def _paint_frame(f, radius: float, dark: bool, bg: tuple[int, int, int], dpr: fl
     """Paint one orb frame (the drop at ``radius`` DIPs, frosted) alone on ``bg``; its pixels as an array."""
     import numpy as np
 
-    from vayke.ui.overlay_paint import paint_orb
+    from voxling.ui.overlay_paint import paint_orb
 
     half = radius * 2.0
     size = int(round(2 * half * dpr))
@@ -609,8 +609,8 @@ def test_idle_is_unmistakably_quieter(qapp):
 def test_paint_orb_still_paints_every_state_at_any_size(qapp):
     import numpy as np
 
-    from vayke.ui.overlay_model import still_frame
-    from vayke.ui.overlay_paint import paint_orb_still
+    from voxling.ui.overlay_model import still_frame
+    from voxling.ui.overlay_paint import paint_orb_still
 
     def render(state, radius, dark, center=None, dpr=1.0):
         n = int(radius * 4)
@@ -653,7 +653,7 @@ def test_paint_orb_still_paints_every_state_at_any_size(qapp):
 
 
 def test_the_still_helper_matches_what_a_motion_off_user_sees(qapp):
-    from vayke.ui.overlay_model import still_frame
+    from voxling.ui.overlay_model import still_frame
 
     for state in VISUAL_STATES:
         live = _settled_frame(qapp, state, animations=False)
@@ -663,8 +663,8 @@ def test_the_still_helper_matches_what_a_motion_off_user_sees(qapp):
 
 
 def test_acting_opens_its_hole_into_the_ring_without_a_jump(qapp):
-    from vayke.ui.overlay_model import still_frame
-    from vayke.ui.overlay_paint import HOLLOW_K, orb_path
+    from voxling.ui.overlay_model import still_frame
+    from voxling.ui.overlay_paint import HOLLOW_K, orb_path
 
     f = still_frame("acting", 0.0, 0.0)
     holes = []
@@ -858,9 +858,9 @@ def test_companion_disabled_hides_the_orb_but_not_ink_or_pill(qapp):
         r.settle()
         assert not r.orb.visible(r.clock.t) and r.overlay.orb_frame() is None
         r.bridge.liveState.emit("hearing", "")
-        r.bridge.caption.emit("vayke", "hello", False)
+        r.bridge.caption.emit("voxling", "hello", False)
         r.settle(2000)
-        assert r.overlay.orb_frame() is None and r.overlay.caption_placement("vayke") is None
+        assert r.overlay.orb_frame() is None and r.overlay.caption_placement("voxling") is None
         r.bridge.inkDraw.emit("circle", [500, 500, 40], 0)
         r.bridge.confirmRequested.emit({"id": "c-1", "kind": "risk", "title": "Send", "timeout_s": 30, "x": 500, "y": 500})
         r.run(400)
@@ -943,9 +943,9 @@ def test_motion_off_changes_in_one_step_and_nothing_loops(qapp):
         r.bridge.pointerTarget.emit(500, 400, "here")
         r.overlay.tick()
         assert (r.orb.x, r.orb.y) == (500.0, 400.0) and r.frame().ring == 1.0, "it jumps"
-        r.bridge.caption.emit("vayke", "hello there", True)
+        r.bridge.caption.emit("voxling", "hello there", True)
         r.overlay.tick()
-        t = r.overlay._texts["vayke"]
+        t = r.overlay._texts["voxling"]
         assert t.opacity == 1.0 and t.rise == 0.0
     finally:
         r.close()
@@ -956,17 +956,17 @@ def test_motion_off_changes_in_one_step_and_nothing_loops(qapp):
 
 def test_caption_model_accumulates_lingers_and_fades():
     m = CaptionModel()
-    assert m.update("vayke", "I opened", False, 0.0)
-    assert m.update("vayke", "I opened your mail", False, 100.0)
-    assert m.line("vayke").text == "I opened your mail" and m.line("vayke").expire is None
-    assert m.update("vayke", "I opened your mail.", True, 200.0)
-    assert m.line("vayke").expire == 200.0 + CAPTION_LINGER_MS == 2700.0
+    assert m.update("voxling", "I opened", False, 0.0)
+    assert m.update("voxling", "I opened your mail", False, 100.0)
+    assert m.line("voxling").text == "I opened your mail" and m.line("voxling").expire is None
+    assert m.update("voxling", "I opened your mail.", True, 200.0)
+    assert m.line("voxling").expire == 200.0 + CAPTION_LINGER_MS == 2700.0
     m.advance(2600.0)
-    assert m.line("vayke").opacity(2600.0) == 1.0
+    assert m.line("voxling").opacity(2600.0) == 1.0
     m.advance(2700.0)
-    assert m.line("vayke").fade.target == 0.0, "then it fades"
+    assert m.line("voxling").fade.target == 0.0, "then it fades"
     m.advance(5000.0)
-    assert m.line("vayke").text == ""
+    assert m.line("voxling").text == ""
     assert not m.update("someone", "x", True, 0.0)
     m.update("you", "  open   my mail ", False, 0.0)
     assert m.line("you").text == "open my mail"
@@ -978,24 +978,24 @@ def test_captions_flow_out_of_the_orb_and_never_cover_it(rig):
     words = "I opened your mail and started a new message to Sara".split()
     widths = []
     for i in range(1, len(words) + 1):
-        rig.bridge.caption.emit("vayke", " ".join(words[:i]), False)
+        rig.bridge.caption.emit("voxling", " ".join(words[:i]), False)
         rig.run(250)
-        widths.append(rig.overlay.caption_placement("vayke")[1][2])
+        widths.append(rig.overlay.caption_placement("voxling")[1][2])
     assert widths == sorted(widths) and widths[-1] > widths[0], "it grows with the line"
-    key, vayke = rig.overlay.caption_placement("vayke")
+    key, voxling = rig.overlay.caption_placement("voxling")
     _, you = rig.overlay.caption_placement("you")
     assert key == PRIMARY.key
     ox, oy = PRIMARY.to_local(*HOME_PRIMARY)
     orb = (ox - ORB_D / 2, oy - ORB_D / 2, ORB_D, ORB_D)
-    assert not boxes_overlap(vayke, orb) and not boxes_overlap(you, orb)
-    assert vayke[1] + vayke[3] < oy - ORB_D / 2, "above the orb"
-    assert you[1] + you[3] <= vayke[1], "the user's line sits above Vayke's"
-    assert abs(vayke[0] + vayke[2] / 2 - ox) < 1.0, "centred on the orb"
-    rig.bridge.caption.emit("vayke", " ".join(words), True)
+    assert not boxes_overlap(voxling, orb) and not boxes_overlap(you, orb)
+    assert voxling[1] + voxling[3] < oy - ORB_D / 2, "above the orb"
+    assert you[1] + you[3] <= voxling[1], "the user's line sits above Voxling's"
+    assert abs(voxling[0] + voxling[2] / 2 - ox) < 1.0, "centred on the orb"
+    rig.bridge.caption.emit("voxling", " ".join(words), True)
     rig.run(CAPTION_LINGER_MS - 100)
-    assert rig.overlay.caption_placement("vayke") is not None
+    assert rig.overlay.caption_placement("voxling") is not None
     rig.run(800)
-    assert rig.overlay.caption_placement("vayke") is None, "a final line lingers about 2.5 s, then fades"
+    assert rig.overlay.caption_placement("voxling") is None, "a final line lingers about 2.5 s, then fades"
 
 
 def test_long_captions_keep_the_last_two_lines_and_cap_the_width(qapp):
@@ -1012,13 +1012,13 @@ def test_right_to_left_captions_lay_out_and_mirror(rig):
     arabic = "فتحت بريدك وبدأت رسالة جديدة إلى سارة. أرفقت تقرير يوم الاثنين وكتبت أن الأرقام نهائية، أخبرني إن أردت تغيير شيء."
     assert is_rtl(arabic) and not is_rtl("Hello عالم")
     rig.bridge.liveState.emit("speaking", "")
-    rig.bridge.caption.emit("vayke", " ".join([arabic] * 12), False)
+    rig.bridge.caption.emit("voxling", " ".join([arabic] * 12), False)
     rig.run(600)
-    block = rig.overlay.caption_block("vayke")
+    block = rig.overlay.caption_block("voxling")
     assert block.rtl and block.layout.lineCount() == 2
     assert block.layout.textOption().textDirection() == Qt.LayoutDirection.RightToLeft
     assert block.layout.lineAt(0).naturalTextRect().right() == pytest.approx(block.width, abs=1.5), "lines end at the right"
-    _, box = rig.overlay.caption_placement("vayke")
+    _, box = rig.overlay.caption_placement("voxling")
     assert box[2] <= CAPTION_MAX_W + 0.5
 
 
@@ -1030,11 +1030,11 @@ def test_captions_stay_inside_the_work_area(qapp, mon):
     try:
         r.bridge.liveState.emit("speaking", "")
         r.bridge.caption.emit("you", "write to Sara and attach the report from Monday please " * 4, True)
-        r.bridge.caption.emit("vayke", "I opened your mail and started a new message to Sara. " * 6, False)
+        r.bridge.caption.emit("voxling", "I opened your mail and started a new message to Sara. " * 6, False)
         r.bridge.bubble.emit("Your code is 482 913.", 4000)
         r.run(800)
         work = mon.work_bounds()
-        for name in ("vayke", "you"):
+        for name in ("voxling", "you"):
             key, box = r.overlay.caption_placement(name)
             assert key == mon.key and box_inside(box, work, 0.75), (name, box, work)
             assert box[2] <= CAPTION_MAX_W + 0.5
@@ -1050,10 +1050,10 @@ def test_live_captions_off_shows_nothing(qapp):
     r = Rig(settings=settings)
     try:
         r.bridge.liveState.emit("speaking", "")
-        r.bridge.caption.emit("vayke", "hello", True)
+        r.bridge.caption.emit("voxling", "hello", True)
         r.bridge.transcript.emit("open my mail", True)
         r.run(300)
-        assert r.overlay.caption_placement("vayke") is None and r.overlay.caption_placement("you") is None
+        assert r.overlay.caption_placement("voxling") is None and r.overlay.caption_placement("you") is None
     finally:
         r.close()
 
@@ -1149,7 +1149,7 @@ def test_pill_wording_and_replacement(rig):
     rig.run(200)
     first_w = rig.overlay.pill.visual_size()[0]
     rig.bridge.confirmRequested.emit({"id": "c-2", "kind": "drive", "title": "This step needs the real pointer",
-                                      "detail": "Vayke will move your mouse.", "timeout_s": 30})
+                                      "detail": "Voxling will move your mouse.", "timeout_s": 30})
     assert rig.overlay.pill.request_id == "c-2" and rig.overlay.pill.visual_size()[0] > first_w
     rig.bridge.confirmResolved.emit("c-1")  # the replaced request's resolve must not hide the new one
     rig.run(400)
@@ -1261,10 +1261,10 @@ def test_every_frame_repaints_old_and_new_place_in_flight(rig):
 
 def test_without_capture_everything_is_frosted(rig):
     rig.bridge.liveState.emit("speaking", "")
-    rig.bridge.caption.emit("vayke", "hello", False)
+    rig.bridge.caption.emit("voxling", "hello", False)
     rig.run(600)
     assert not rig.overlay.capture.enabled, "offscreen: no capture exclusion, so no capture"
-    assert rig.overlay._clarity_of("orb") == 0.0 and rig.overlay._clarity_of("vayke") == 0.0
+    assert rig.overlay._clarity_of("orb") == 0.0 and rig.overlay._clarity_of("voxling") == 0.0
     img = QImage(PRIMARY.w, PRIMARY.h, QImage.Format.Format_ARGB32_Premultiplied)
     img.setDevicePixelRatio(PRIMARY.dpr)
     img.fill(Qt.GlobalColor.transparent)
@@ -1273,7 +1273,7 @@ def test_without_capture_everything_is_frosted(rig):
     p.end()
     ox, oy = PRIMARY.to_local(*HOME_PRIMARY)
     assert img.pixelColor(round(ox * PRIMARY.dpr), round(oy * PRIMARY.dpr)).alpha() == 255, "a finished, opaque bead"
-    _, box = rig.overlay.caption_placement("vayke")
+    _, box = rig.overlay.caption_placement("voxling")
     assert img.pixelColor(round((box[0] + 4) * PRIMARY.dpr), round((box[1] + box[3] / 2) * PRIMARY.dpr)).alpha() == 255
 
 
@@ -1302,7 +1302,7 @@ def test_every_glass_element_keeps_a_capture_region_and_gives_it_back(qapp):
         assert set(regions) == {"orb"} and regions["orb"].interval_ms == CAPTURE_IDLE_MS, "the resting orb: 2.5 a second"
         assert regions["orb"].box[2] < 200 and regions["orb"].box[3] < 200, "a small region, not the display"
         r.bridge.liveState.emit("speaking", "")
-        r.bridge.caption.emit("vayke", "I opened your mail", False)
+        r.bridge.caption.emit("voxling", "I opened your mail", False)
         r.bridge.caption.emit("you", "open my mail", True)
         r.bridge.bubble.emit("Your code is 482 913.", 0)
         r.bridge.companionState.emit("working", "")
@@ -1311,16 +1311,16 @@ def test_every_glass_element_keeps_a_capture_region_and_gives_it_back(qapp):
         r.bridge.confirmRequested.emit({"id": "c-1", "kind": "drive", "title": "Drag", "timeout_s": 30, "x": None, "y": None})
         r.run(600)
         regions = r.overlay.capture.regions
-        assert {"orb", "vayke", "you", "say", "label", "pill"} <= set(regions)
+        assert {"orb", "voxling", "you", "say", "label", "pill"} <= set(regions)
         assert regions["orb"].interval_ms == CAPTURE_ORB_MS, "15 a second while live"
-        assert regions["vayke"].interval_ms == CAPTURE_TEXT_MS and regions["pill"].interval_ms == CAPTURE_TEXT_MS
+        assert regions["voxling"].interval_ms == CAPTURE_TEXT_MS and regions["pill"].interval_ms == CAPTURE_TEXT_MS
         for name, region in regions.items():
             assert region.box[2] * region.box[3] < 900 * 300 * 1.25 * 1.25, name
             assert r.overlay.capture.material(name) is not None, name
         r.bridge.confirmResolved.emit("c-1")
         r.bridge.pointerRelease.emit()
         r.bridge.companionState.emit("idle", "")
-        r.bridge.caption.emit("vayke", "", True)
+        r.bridge.caption.emit("voxling", "", True)
         r.bridge.caption.emit("you", "", True)
         r.bridge.liveState.emit("off", "")
         r.settle()
@@ -1583,8 +1583,8 @@ def test_mute_button_shows_only_during_a_conversation_with_the_setting_on(rig):
 
 
 def test_mute_button_is_glass_and_repaints_only_its_own_rectangle(qapp):
-    from vayke.ui.overlay import MUTE_SHADOW_PAD
-    from vayke.ui.overlay_geometry import grow
+    from voxling.ui.overlay import MUTE_SHADOW_PAD
+    from voxling.ui.overlay_geometry import grow
 
     r = Rig(source=desk_source)
     try:
@@ -1605,7 +1605,7 @@ def test_mute_button_is_glass_and_repaints_only_its_own_rectangle(qapp):
 
 
 def test_mute_button_on_the_leading_side_right_to_left(qapp):
-    from vayke.ui import i18n
+    from voxling.ui import i18n
 
     i18n.set_language("ar")
     r = Rig()
@@ -1727,7 +1727,7 @@ def test_muted_orb_is_a_still_cue_without_animation(qapp):
 
 @pytest.mark.parametrize("theme_name", ["light", "dark"])
 def test_mute_button_paints_in_both_themes_and_dpis(qapp, theme_name):
-    from vayke.ui.overlay_paint import paint_mute_button
+    from voxling.ui.overlay_paint import paint_mute_button
 
     pal = theme.palette(theme_name)
     for dpr in (1.0, 1.25):
@@ -1748,7 +1748,7 @@ def test_mute_button_paints_in_both_themes_and_dpis(qapp, theme_name):
 def test_mute_spot_takes_a_click_and_reports_hover(offscreen):
     from PySide6.QtCore import QPoint
 
-    from vayke.ui.overlay_hit import MuteSpot
+    from voxling.ui.overlay_hit import MuteSpot
 
     spot = MuteSpot()
     try:

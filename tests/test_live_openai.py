@@ -26,9 +26,9 @@ from websockets.asyncio.server import serve  # noqa: E402
 from websockets.exceptions import ConnectionClosed, ConnectionClosedError, ConnectionClosedOK  # noqa: E402
 from websockets.frames import Close  # noqa: E402
 
-from vayke.brain.live import openai_realtime as oai  # noqa: E402
-from vayke.brain.live.base import GEMINI_LIVE_PRICES, LiveBackend, LiveEvent, LiveUsage, ToolSpec  # noqa: E402
-from vayke.brain.live.openai_realtime import (  # noqa: E402
+from voxling.brain.live import openai_realtime as oai  # noqa: E402
+from voxling.brain.live.base import GEMINI_LIVE_PRICES, LiveBackend, LiveEvent, LiveUsage, ToolSpec  # noqa: E402
+from voxling.brain.live.openai_realtime import (  # noqa: E402
     DEFAULT_MODEL,
     DEFAULT_URL,
     MINI_MODEL,
@@ -45,7 +45,7 @@ from vayke.brain.live.openai_realtime import (  # noqa: E402
     transcription_usage,
     usage_from,
 )
-from vayke.core.types import ProviderError  # noqa: E402
+from voxling.core.types import ProviderError  # noqa: E402
 
 KEY = "sk-proj-FAKE-openai-live-key-9x8y7z-DO-NOT-LEAK"
 QUIET_LOG = logging.getLogger("tests.live.openai.wire")
@@ -73,7 +73,7 @@ def run(coro: Awaitable[Any]) -> Any:
 
 @pytest.fixture(autouse=True)
 def _fast(monkeypatch, tmp_path):
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path))
     monkeypatch.setattr(OpenAIRealtimeBackend, "BACKOFF", (0.01,))
     monkeypatch.setattr(OpenAIRealtimeBackend, "CONNECT_TIMEOUT", 2.0)
 
@@ -263,7 +263,7 @@ def test_protocol_shape_and_exports():
     assert all(isinstance(c, str) and c and " " not in c for _, c in REALTIME_VOICES)
     assert be.voice == "marin"
     assert callable(be.send_context) and callable(be.write_context)
-    assert oai.log.name == "vayke.live.openai"
+    assert oai.log.name == "voxling.live.openai"
 
 
 def test_live_url():
@@ -284,7 +284,7 @@ def test_session_update_shape():
     async def main() -> tuple[FakeService, OpenAIRealtimeBackend]:
         svc = FakeService()
         be = backend(svc, voice="cedar", language="de-DE")
-        await be.connect("You are Vayke.", TOOLS)
+        await be.connect("You are Voxling.", TOOLS)
         await be.close()
         return svc, be
 
@@ -296,7 +296,7 @@ def test_session_update_shape():
     session = update["session"]
     assert session == {
         "type": "realtime",
-        "instructions": "You are Vayke.",
+        "instructions": "You are Voxling.",
         "output_modalities": ["audio"],
         "audio": {
             "input": {
@@ -1018,7 +1018,7 @@ def test_a_drop_reconnects_with_the_same_setup_and_a_note_of_the_conversation():
         svc = FakeService()
         be = backend(svc)
         rec = Recorder(be)
-        await be.connect("You are Vayke.", TOOLS)
+        await be.connect("You are Voxling.", TOOLS)
         first = svc.ws
         first.push({"type": "input_audio_buffer.committed", "item_id": "u1"},
                    {"type": "conversation.item.input_audio_transcription.completed", "item_id": "u1",
@@ -1045,10 +1045,10 @@ def test_a_drop_reconnects_with_the_same_setup_and_a_note_of_the_conversation():
     assert second.types() == ["session.update", "conversation.item.create", "conversation.item.create",
                               "conversation.item.create", "response.create"]
     texts = [i["content"][0]["text"] for i in second.items()]
-    assert texts[0].startswith("[Vayke] The connection was renewed")
-    assert "User: Open the budget\nVayke: Opening the budget." in texts[0]
+    assert texts[0].startswith("[Voxling] The connection was renewed")
+    assert "User: Open the budget\nVoxling: Opening the budget." in texts[0]
     assert texts[1] == "still there?"
-    assert texts[2].startswith("[Vayke] The result of the act tool") and '{"ok":true}' in texts[2]
+    assert texts[2].startswith("[Voxling] The result of the act tool") and '{"ok":true}' in texts[2]
     assert not second.of("input_audio_buffer.append")
     assert rec.kinds()[:8] == ["ready", "transcript_in", "transcript_in", "transcript_out", "tool_call",
                                "transcript_out", "reconnecting", "ready"]
@@ -1360,7 +1360,7 @@ def test_key_never_appears_in_logs_errors_or_repr(caplog):
 
 def test_live_session_drives_the_backend_end_to_end():
     from tests.test_live_session import make
-    from vayke.brain.live.session import LiveSession
+    from voxling.brain.live.session import LiveSession
 
     async def main() -> tuple[Any, FakeService, OpenAIRealtimeBackend]:
         h = make()
@@ -1373,11 +1373,11 @@ def test_live_session_drives_the_backend_end_to_end():
         await session.start()
         ws = svc.ws
         assert session.running
-        assert ws.of("session.update")[0]["session"]["instructions"] == be._system and "Vayke" in be._system
+        assert ws.of("session.update")[0]["session"]["instructions"] == be._system and "Voxling" in be._system
         tools = {t["name"] for t in ws.of("session.update")[0]["session"]["tools"]}
         assert {"act", "look", "say"} <= tools
 
-        # one spoken turn: the user asks, Vayke answers and looks at the screen
+        # one spoken turn: the user asks, Voxling answers and looks at the screen
         h.mic.feed(pcm16(640, 300))
         await until(lambda: ws.of("input_audio_buffer.append"))
         ws.push({"type": "input_audio_buffer.speech_started", "item_id": "u1"},
@@ -1392,11 +1392,11 @@ def test_live_session_drives_the_backend_end_to_end():
         await until(lambda: ws.types().count("response.create") == 2)
         ws.push(*response("r2", audio_delta("a2"), said("A text editor.", "a2"),
                           usage={"input_tokens": 1000, "output_tokens": 500}))
-        await until(lambda: ("vayke", "A text editor.", True) in h.ev.captions)
+        await until(lambda: ("voxling", "A text editor.", True) in h.ev.captions)
         out = next(i for i in ws.items() if i["type"] == "function_call_output")
         assert out["call_id"] == "c1" and isinstance(json.loads(out["output"]), dict)
         assert ("you", "What's on my screen?", True) in h.ev.captions
-        assert ("vayke", "Let me look.", True) in h.ev.captions
+        assert ("voxling", "Let me look.", True) in h.ev.captions
         assert len(h.speaker.played) == 2
         assert session.usage.prices == PRICES[DEFAULT_MODEL]
         assert session.usage.cost_usd() == pytest.approx((2000 * 32 + 1000 * 64) / 1e6)

@@ -19,8 +19,8 @@ import pytest
 
 from tests.test_skills_office import (FakeExcel, FakeSheet, FakeSort, _gone, _installed, com, ctx,  # noqa: F401
                                       run)
-from vayke.skills import office, office_model
-from vayke.skills.runner import SkillRunner
+from voxling.skills import office, office_model
+from voxling.skills.runner import SkillRunner
 
 YES = office._XL_YES
 
@@ -142,8 +142,8 @@ def test_then_by_breaks_ties_and_each_key_keeps_its_order(com, ctx):
     got = [(ws.grid[(r_, 3)], ws.grid[(r_, 2)]) for r_ in range(2, 10)]
     assert got == sorted(got, key=lambda kv: (kv[0], -kv[1]))
     assert "by column C (ascending), then B (descending)" in r.summary
-    from vayke.skills.base import REGISTRY
-    from vayke.skills.runner import check_args
+    from voxling.skills.base import REGISTRY
+    from voxling.skills.runner import check_args
 
     _, error = check_args(REGISTRY["office.excel_sort"].params,
                           {"column": "A", "then_by": [{"column": c} for c in "BCD"]})
@@ -234,9 +234,9 @@ def test_data_already_in_order_is_still_done(com, ctx):
 
 @pytest.fixture
 def runner(tmp_path, monkeypatch):
-    from vayke.core.config import Settings
+    from voxling.core.config import Settings
 
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path / "vayke"))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path / "voxling"))
     return SkillRunner(Settings())
 
 
@@ -302,7 +302,7 @@ def test_office_do_sends_excel_sorting_to_the_sort_skill():
 
 
 def test_live_runs_a_skill_called_as_group_colon_name():
-    from vayke.brain.live.tools import LiveTools
+    from voxling.brain.live.tools import LiveTools
 
     t = LiveTools.__new__(LiveTools)
     t.skills = SimpleNamespace(names=lambda: ["office.do", "office.excel_sort", "files.open"])
@@ -313,9 +313,9 @@ def test_live_runs_a_skill_called_as_group_colon_name():
 
 
 def test_the_prompts_send_sorting_to_the_skill_and_never_to_dragging():
-    from vayke.brain import prompt
-    from vayke.brain.live import prompt as live_prompt
-    from vayke.brain.live import tools as live_tools
+    from voxling.brain import prompt
+    from voxling.brain.live import prompt as live_prompt
+    from voxling.brain.live import tools as live_tools
 
     for text in (prompt.DOCUMENT_WORKFLOW, live_prompt._SKILLS, live_tools.OFFICE_HINT):
         assert "sorting rows: office.excel_sort" in text
@@ -389,11 +389,11 @@ def test_real_excel_full_request_header_bold_orange_and_sort_in_one_job_and_undo
     """The whole request through the typed brain: office.do styles the header, office.excel_sort sorts by the
     second column, the job is done with both changes checked, and "Undo that" puts the workbook back."""
     from tests.test_receipt_undo import FakeBin, _brain, _do, _job, _undo
-    from vayke.skills import files, undo
-    from vayke.skills.base import REGISTRY, SkillContext, load_all
+    from voxling.skills import files, undo
+    from voxling.skills.base import REGISTRY, SkillContext, load_all
 
     load_all()
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path / "_vayke"))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path / "_voxling"))
     bin_ = FakeBin(tmp_path / "_bin")
     monkeypatch.setattr(files, "RECYCLER", bin_.recycle)
     monkeypatch.setattr(undo, "RESTORER", bin_.restore)

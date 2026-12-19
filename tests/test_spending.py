@@ -1,4 +1,4 @@
-"""What Vayke spends, and the limits on it: the local ledger, the warning at 80%, the stop at
+"""What Voxling spends, and the limits on it: the local ledger, the warning at 80%, the stop at
 100%, the reset at the start of each day and month, the gates on new conversations and typed
 tasks, and the cost the panel and Settings show. No network, no window on screen, no real data:
 every ledger here lives in a temporary folder."""
@@ -12,11 +12,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from vayke.brain.live.base import LiveEvent
-from vayke.brain.live.fake import FakeLiveBackend
-from vayke.core import spending
-from vayke.core.config import Settings, load_settings, save_settings
-from vayke.core.types import Usage
+from voxling.brain.live.base import LiveEvent
+from voxling.brain.live.fake import FakeLiveBackend
+from voxling.core import spending
+from voxling.core.config import Settings, load_settings, save_settings
+from voxling.core.types import Usage
 
 
 def at(y, mo, d, h=12, mi=0) -> float:
@@ -45,7 +45,7 @@ def book(tmp_path):
 
 
 def test_the_ledger_lives_in_the_data_folder_and_holds_no_content(tmp_path, monkeypatch):
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path))
     led = spending.Ledger(clock=lambda: at(2026, 12, 18))
     led.record("task", "gemini:gemini-4-hydrogen", 0.0123, tokens_in=1000, tokens_out=50)
     path = tmp_path / "data" / "spending" / "2026-12.jsonl"
@@ -170,7 +170,7 @@ def test_a_used_up_day_or_month_blocks_new_paid_activity_until_it_resets(book):
 
 
 def test_prices_follow_the_tables_and_local_models_cost_nothing(book):
-    from vayke.brain import prices
+    from voxling.brain import prices
 
     assert prices.text_cost("gemini-4-hydrogen", Usage(1_000_000, 0)) == pytest.approx(1.50)
     assert prices.text_cost("claude-opus-5-5", Usage(1_000_000, 1_000_000, cached_tokens=1_000_000)) == pytest.approx(0.20 + 20)
@@ -190,9 +190,9 @@ def test_prices_follow_the_tables_and_local_models_cost_nothing(book):
 
 
 def test_calls_are_booked_by_what_they_are_for(book):
-    from vayke.brain import prices
-    from vayke.brain.computer_use import _book
-    from vayke.skills.images import _book as book_image
+    from voxling.brain import prices
+    from voxling.brain.computer_use import _book
+    from voxling.skills.images import _book as book_image
 
     with spending.spend_kind("check"):
         prices.book_call(SimpleNamespace(vendor="openai", model="gpt-6-luna", last_usage=Usage(1000, 10)))
@@ -206,8 +206,8 @@ def test_a_typed_task_books_its_model_calls(book):
     """A real provider call through the shared streaming base ends in exactly one ledger line."""
     import httpx
 
-    from vayke.brain.providers.openai_provider import OpenAIProvider
-    from vayke.core.types import ChatMessage
+    from voxling.brain.providers.openai_provider import OpenAIProvider
+    from voxling.core.types import ChatMessage
 
     events = [
         {"type": "response.output_text.delta", "delta": "done"},
@@ -283,7 +283,7 @@ def test_the_practice_demo_costs_nothing_and_is_never_limited(book):
     run(main())
 
 
-def test_at_80_percent_vayke_says_so_once(book):
+def test_at_80_percent_voxling_says_so_once(book):
     from tests.test_live_session import run, until
 
     async def main():
@@ -350,7 +350,7 @@ def test_at_100_percent_the_conversation_ends_even_without_a_goodbye(book):
         await until(lambda: h.session.usage.in_audio > 0)
         await h.session.tick()
         assert h.session.running
-        from vayke.brain.live.session import LIMIT_GOODBYE_S
+        from voxling.brain.live.session import LIMIT_GOODBYE_S
 
         h.clock.advance(LIMIT_GOODBYE_S + 0.5)
         await h.session.tick()
@@ -412,7 +412,7 @@ def test_a_typed_task_is_warned_once_and_stopped_at_the_limit(book):
         assert [n[0] for n in notices] == ["info"] and "today" in notices[0][1] and c.brain.stops == 0
         spending.record("task", "gemini:gemini-4-hydrogen", 0.2)
         await asyncio.sleep(0.01)
-        assert c.brain.stops == 1 and "Vayke stopped because it reached your daily spending limit" in notices[-1][1]
+        assert c.brain.stops == 1 and "Voxling stopped because it reached your daily spending limit" in notices[-1][1]
         c._task.cancel()
         await asyncio.wait({c._task})
 
@@ -425,14 +425,14 @@ def test_a_typed_task_is_warned_once_and_stopped_at_the_limit(book):
 @pytest.fixture
 def ui(book):
     from tests.test_ui_shell import MemSecrets
-    from vayke.ui.bridge import AppContext, Bridge
+    from voxling.ui.bridge import AppContext, Bridge
 
     from PySide6.QtWidgets import QApplication
 
-    app = QApplication.instance() or QApplication(["vayke-tests", "-platform", "offscreen"])
+    app = QApplication.instance() or QApplication(["voxling-tests", "-platform", "offscreen"])
     if app.platformName() != "offscreen":
         pytest.skip("these tests open windows; they only run on Qt's offscreen platform")
-    from vayke.ui import i18n
+    from voxling.ui import i18n
 
     i18n.set_language("en")
     ctx = AppContext(settings=Settings(theme="light", onboarded=True, disclosure_accepted=True),
@@ -446,7 +446,7 @@ def ui(book):
 
 
 def test_the_panel_shows_the_conversations_cost_quietly(ui):
-    from vayke.ui.panel import Panel
+    from voxling.ui.panel import Panel
 
     panel = Panel(ui.ctx)
     ui.keep(panel)
@@ -466,7 +466,7 @@ def test_the_panel_shows_the_conversations_cost_quietly(ui):
 
 
 def test_the_orb_shows_the_cost_on_hover(ui):
-    from vayke.ui.overlay_hit import OrbHitSpot
+    from voxling.ui.overlay_hit import OrbHitSpot
 
     spot = OrbHitSpot()
     ui.keep(spot)
@@ -479,7 +479,7 @@ def test_the_orb_shows_the_cost_on_hover(ui):
 
 def test_the_overlay_puts_the_cost_on_the_orb_during_a_conversation(ui):
     from tests.test_ui_overlay import Clock as OverlayClock
-    from vayke.ui.overlay import Overlay
+    from voxling.ui.overlay import Overlay
 
     ov = Overlay(ui.ctx, clock=OverlayClock(), pointer=lambda: (100.0, 100.0), animations=False)
     ov.start()
@@ -495,8 +495,8 @@ def test_the_overlay_puts_the_cost_on_the_orb_during_a_conversation(ui):
 
 
 def test_settings_shows_today_and_this_month_and_sets_the_limits(ui, book):
-    from vayke.ui import widgets as W
-    from vayke.ui.settings import PAGES, SettingsWindow
+    from voxling.ui import widgets as W
+    from voxling.ui.settings import PAGES, SettingsWindow
 
     book.record("conversation", "gemini-live:gemini-4-live", 0.93)
     book.record("task", "gemini:gemini-4-hydrogen", 0.18)
@@ -531,4 +531,4 @@ def test_the_ledger_never_lands_in_the_real_data_folder():
     """The autouse fixture in conftest points the shared ledger at a temporary folder."""
     real = os.environ.get("LOCALAPPDATA", "")
     folder = str(spending.ledger().folder)
-    assert not real or not folder.lower().startswith(real.lower() + os.sep + "vayke")
+    assert not real or not folder.lower().startswith(real.lower() + os.sep + "voxling")

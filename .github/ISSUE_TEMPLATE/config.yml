@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Report a security problem
-    url: https://github.com/zeyadmothafar/Vayke/blob/main/SECURITY.md
+    url: https://github.com/zeyadmothafar/Voxling/blob/main/SECURITY.md
     about: Please do not open a public issue for a vulnerability. Follow SECURITY.md to report it privately.
   - name: Read the README
-    url: https://github.com/zeyadmothafar/Vayke#readme
+    url: https://github.com/zeyadmothafar/Voxling#readme
     about: Setup, modes, models and known limits.

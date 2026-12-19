@@ -17,8 +17,8 @@ from types import SimpleNamespace
 import pytest
 
 from tests.test_skills_office import FakeBook, FakeCom, FakeComError, FakeExcel, FakeWord, _rels, make_pptx, run
-from vayke.skills import office
-from vayke.skills.base import REGISTRY, SkillContext
+from voxling.skills import office
+from voxling.skills.base import REGISTRY, SkillContext
 
 
 @pytest.fixture
@@ -77,7 +77,7 @@ def test_h18_office_never_opens_or_attaches_key_stores(com, ctx, tmp_path):
 def test_h18_files_in_protected_folders_ask_first_and_ordinary_files_do_not(com, ctx, tmp_path):
     windir = Path(office.os.environ.get("SystemRoot", r"C:\Windows"))
     # "privacy", a kind confirmations never skip (tests/test_audit3_security.py)
-    r = _risk("office.excel_open", ctx, path=str(windir / "vayke-test.csv"))
+    r = _risk("office.excel_open", ctx, path=str(windir / "voxling-test.csv"))
     assert (r.level, r.kind) == ("confirm", "privacy")
     r = _risk("office.outlook_draft", ctx, attachments=[str(windir / "win.ini")])
     assert (r.level, r.kind) == ("confirm", "privacy")

@@ -1,10 +1,10 @@
 {
   "schemaVersion": 2,
   "generatedAt": "2026-12-15T00:00:00Z",
-  "title": "Design System: Vayke",
+  "title": "Design System: Voxling",
   "extensions": {
     "colorMeta": {
-      "brand-orange": { "role": "primary", "displayName": "Vayke orange (the logo)", "canonical": "#FE5014" },
+      "brand-orange": { "role": "primary", "displayName": "Voxling orange (the logo)", "canonical": "#FE5014" },
       "orange-light": { "role": "primary", "displayName": "Orange", "canonical": "#C23F0C", "tonalRamp": ["#4A1503", "#7A2407", "#963210", "#A3340A", "#C23F0C", "#FE5014", "#FF9A70", "#FFE1D2"] },
       "orange-dark": { "role": "primary", "displayName": "Orange (dark theme)", "canonical": "#FE5014" },
       "aurora-lapis": { "role": "tertiary", "displayName": "Aurora Lapis (orb only)", "canonical": "#3D7BFF" },
@@ -70,7 +70,7 @@
       "name": "Stop Button",
       "kind": "button",
       "refersTo": "button-stop",
-      "description": "Red glass capsule; only for stopping Vayke.",
+      "description": "Red glass capsule; only for stopping Voxling.",
       "html": "<button class=\"ds-btn-stop\">Stop</button>",
       "css": ".ds-btn-stop { height: 34px; padding: 0 18px; border: none; border-radius: 17px; background: linear-gradient(#C43030, #A52020); color: #FFFFFF; font: 600 10.5pt 'Segoe UI Variable Text', 'Segoe UI', sans-serif; box-shadow: inset 1px 1px 0 rgba(255,255,255,0.67); transition: filter 200ms cubic-bezier(0.16,1,0.3,1), transform 110ms cubic-bezier(0.16,1,0.3,1); } .ds-btn-stop:hover { filter: brightness(1.06); } .ds-btn-stop:active { transform: scale(0.97); } .ds-btn-stop:focus-visible { outline: none; box-shadow: 0 0 0 1.6px rgba(194,63,12,0.95), 0 0 0 4px rgba(194,63,12,0.20); }"
     },
@@ -117,7 +117,7 @@
   ],
   "narrative": {
     "northStar": "A drop of living glass resting on your desktop",
-    "overview": "Vayke is not a window. Its face is a 56 px glass orb that rests at the bottom centre of the work area, 28 px above the taskbar on whichever display the user is on. Each surface around it (captions, the Ask panel, menus, tooltips, settings, history, setup) is made from one material: the desktop behind it is captured, blurred, made more vivid and bent at a thick lens rim. Light falls on it from the top left, with a soft caustic at the bottom. The opaque chat box and the settings dialog are deliberately not the face of the product. The user's work owns the screen, and Vayke sits on top of it.\n\nColour stays quiet everywhere except one place. The panes are neutral: milk-white glass in light mode, ink glass in dark, following the Windows setting. Vayke orange, the orange of the logo, is the only accent and marks the one main action, the focus ring, the caret, the current row and checked states. The aurora (lapis, cyan, violet, plus mint and orchid in some states) lives only inside the orb. The orb is also the only thing that moves without being asked. All other motion answers something the user did or something that changed.\n\nText sits directly on the glass. The glass adds its own tint until body text holds 4.5:1 over whatever is behind it, so readability is a property of the material and not of the backdrop.",
+    "overview": "Voxling is not a window. Its face is a 56 px glass orb that rests at the bottom centre of the work area, 28 px above the taskbar on whichever display the user is on. Each surface around it (captions, the Ask panel, menus, tooltips, settings, history, setup) is made from one material: the desktop behind it is captured, blurred, made more vivid and bent at a thick lens rim. Light falls on it from the top left, with a soft caustic at the bottom. The opaque chat box and the settings dialog are deliberately not the face of the product. The user's work owns the screen, and Voxling sits on top of it.\n\nColour stays quiet everywhere except one place. The panes are neutral: milk-white glass in light mode, ink glass in dark, following the Windows setting. Voxling orange, the orange of the logo, is the only accent and marks the one main action, the focus ring, the caret, the current row and checked states. The aurora (lapis, cyan, violet, plus mint and orchid in some states) lives only inside the orb. The orb is also the only thing that moves without being asked. All other motion answers something the user did or something that changed.\n\nText sits directly on the glass. The glass adds its own tint until body text holds 4.5:1 over whatever is behind it, so readability is a property of the material and not of the backdrop.",
     "keyCharacteristics": [
       "One material, three thicknesses (thin, regular, thick). It is live when the screen can be captured and frosted when it cannot. Both versions have the same shape and the same light.",
       "Continuous-curvature squircles and capsules. There are no plain-arc corners and no square corners.",

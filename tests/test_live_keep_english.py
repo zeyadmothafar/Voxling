@@ -1,9 +1,9 @@
 """An English speaker stays in English.
 
-The user, speaking English with Vayke's display in English and the speech language on Auto, asked for an
-Excel file to be summarised into a new Word document. Vayke's first line was English; after the Word step
+The user, speaking English with Voxling's display in English and the speech language on Auto, asked for an
+Excel file to be summarised into a new Word document. Voxling's first line was English; after the Word step
 its next two lines were Arabic. A line heard as English named no language (the service sometimes writes
-Arabic speech down as English), so nothing in Vayke's notes, tool results or reconnects held the model to
+Arabic speech down as English), so nothing in Voxling's notes, tool results or reconnects held the model to
 English, and the native-audio model drifted, likely on the user's accent. Now a line heard as English names
 English when that is safe: the display is English and no line of the conversation was heard in Arabic
 script. The opposite case still holds: an Arabic speaker transcribed as English stays in Arabic.
@@ -12,8 +12,8 @@ Transcripts only: no microphone, no speaker, no network.
 """
 from __future__ import annotations
 
-from vayke.brain.live.base import LiveEvent
-from vayke.brain.live.prompt import language_rule, system_instruction
+from voxling.brain.live.base import LiveEvent
+from voxling.brain.live.prompt import language_rule, system_instruction
 
 from tests.test_live_session import call_tool, make, run, say_line, until
 
@@ -43,16 +43,16 @@ def test_english_heard_with_an_english_display_is_kept_through_notes_results_and
         assert out["answer_in"].startswith("English: tell the user about this in English")
         assert "Arabic" not in out["answer_in"] and "dialect" not in out["answer_in"]
 
-        h.session.note("[Vayke] The job finished: made the Word document.")
-        await until(lambda: _notes(h, "[Vayke] The job finished"))
-        assert _notes(h, "[Vayke] The job finished")[0].endswith(
+        h.session.note("[Voxling] The job finished: made the Word document.")
+        await until(lambda: _notes(h, "[Voxling] The job finished"))
+        assert _notes(h, "[Voxling] The job finished")[0].endswith(
             "(Keep speaking English, or the language the user switched to.)")
 
         h.session.context_ok = lambda: True
         h.backend.push(LiveEvent("reconnecting"))
         h.backend.push(LiveEvent("ready"))
         await until(lambda: any("connection was restored" in c for c in contexts))
-        assert contexts[-1] == "[Vayke] The connection was restored. Keep speaking English, as before."
+        assert contexts[-1] == "[Voxling] The connection was restored. Keep speaking English, as before."
         await h.session.stop()
 
     run(main())
@@ -67,9 +67,9 @@ def test_english_heard_with_an_arabic_or_other_display_names_nothing_as_before()
             assert h.session.reply_language() == "", display
             out = await call_tool(h, "say", call_id="s", text="done")
             assert "answer_in" not in out, display
-            h.session.note("[Vayke] The job finished.")
-            await until(lambda: _notes(h, "[Vayke] The job finished"))
-            assert "Keep speaking" not in _notes(h, "[Vayke] The job finished")[0], display
+            h.session.note("[Voxling] The job finished.")
+            await until(lambda: _notes(h, "[Voxling] The job finished"))
+            assert "Keep speaking" not in _notes(h, "[Voxling] The job finished")[0], display
             await h.session.stop()
 
     run(main())
@@ -87,9 +87,9 @@ def test_an_arabic_line_then_an_english_transcript_stays_arabic():
             assert h.session.reply_language() == "Arabic", display
             out = await call_tool(h, "say", call_id="s", text="The table has 12 rows.")
             assert out["answer_in"].startswith("Arabic: tell the user about this in"), display
-            h.session.note("[Vayke] The job finished.")
-            await until(lambda: _notes(h, "[Vayke] The job finished"))
-            note = _notes(h, "[Vayke] The job finished")[0]
+            h.session.note("[Voxling] The job finished.")
+            await until(lambda: _notes(h, "[Voxling] The job finished"))
+            note = _notes(h, "[Voxling] The job finished")[0]
             assert "Arabic" in note and "Keep speaking English" not in note, display
             await h.session.stop()
 
@@ -127,9 +127,9 @@ def test_a_language_chosen_in_settings_is_unchanged():
         assert h.session.reply_language() == "English"
         out = await call_tool(h, "say", call_id="s", text="done")
         assert "answer_in" not in out, "English from Settings is pinned by the instruction, as before"
-        h.session.note("[Vayke] The job finished.")
-        await until(lambda: _notes(h, "[Vayke] The job finished"))
-        assert "Keep speaking" not in _notes(h, "[Vayke] The job finished")[0]
+        h.session.note("[Voxling] The job finished.")
+        await until(lambda: _notes(h, "[Voxling] The job finished"))
+        assert "Keep speaking" not in _notes(h, "[Voxling] The job finished")[0]
         await h.session.stop()
 
         h = make(language="ar", ui_language="en")
@@ -149,7 +149,7 @@ def test_short_lines_that_tell_no_language_keep_english():
         await h.session.start()
         await say_line(h, "Find number of my PDF files in downloads folder")
         assert h.session.reply_language() == "English"
-        for line in ("what's happening", "hello?", "ok", "Vayke"):
+        for line in ("what's happening", "hello?", "ok", "Voxling"):
             await say_line(h, line)
             assert h.session.reply_language() == "English", line
         out = await call_tool(h, "say", call_id="s", text="You have 14 PDF files in Downloads.")
@@ -162,7 +162,7 @@ def test_short_lines_that_tell_no_language_keep_english():
 def test_every_reminder_with_no_reply_says_english():
     """A request heard in English, then silence: the "no reply" reminder, the nudge after a tool result and the
     retry all hold the model to English. After one with nothing in it, the user was answered in Arabic."""
-    from vayke.brain.live.session import NUDGE_TEXT, REPLY_TEXT
+    from voxling.brain.live.session import NUDGE_TEXT, REPLY_TEXT
 
     keep = "(Keep speaking English, or the language the user switched to.)"
 
@@ -183,9 +183,9 @@ def test_every_reminder_with_no_reply_says_english():
         await until(lambda: any(t.startswith(NUDGE_TEXT) for t in h.backend.texts), timeout=2.0)
         assert next(t for t in h.backend.texts if t.startswith(NUDGE_TEXT)) == f"{NUDGE_TEXT} {keep}"
 
-        h.session.note("[Vayke] Retry: the step did not work.")
-        await until(lambda: _notes(h, "[Vayke] Retry"))
-        assert _notes(h, "[Vayke] Retry")[0].endswith(keep)
+        h.session.note("[Voxling] Retry: the step did not work.")
+        await until(lambda: _notes(h, "[Voxling] Retry"))
+        assert _notes(h, "[Voxling] Retry")[0].endswith(keep)
         await h.session.stop()
 
     run(main())
@@ -195,7 +195,7 @@ def test_the_retry_texts_carry_the_english_reminder():
     """RETRY_TEXT and UNFINISHED_TEXT are sent with the same reminder (their senders add _language_reminder)."""
     import inspect
 
-    from vayke.brain.live import session as live
+    from voxling.brain.live import session as live
 
     source = inspect.getsource(live.LiveSession)
     for name in ("REPLY_TEXT", "RETRY_TEXT", "UNFINISHED_TEXT", "NOT_DONE_TEXT", "UNCONFIRMED_TEXT", "ASK_TEXT"):

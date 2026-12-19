@@ -1,5 +1,5 @@
 ---
-name: Vayke
+name: Voxling
 description: A drop of living glass resting on the Windows desktop; a voice-and-screen agent you talk to.
 colors:
   brand-orange: "#FE5014"
@@ -191,17 +191,17 @@ components:
     padding: "12px 16px"
 ---
 
-# Design System: Vayke
+# Design System: Voxling
 
-All values below come from the shipped code: `src/vayke/ui/theme.py`, `glass.py`, `motion.py`, `shell_glass.py`, `shell_live.py`, `widgets.py`, `overlay_paint.py`, `overlay_model.py`, `overlay_glass.py`, `overlay_pill.py`. The renders they were checked against are in `scratch/overlay2/` and `scratch/shell2/`. Sizes are logical (device-independent) px. Type sizes are points, because Qt sets them that way. Where the code and this file disagree, the code wins and this file is out of date.
+All values below come from the shipped code: `src/voxling/ui/theme.py`, `glass.py`, `motion.py`, `shell_glass.py`, `shell_live.py`, `widgets.py`, `overlay_paint.py`, `overlay_model.py`, `overlay_glass.py`, `overlay_pill.py`. The renders they were checked against are in `scratch/overlay2/` and `scratch/shell2/`. Sizes are logical (device-independent) px. Type sizes are points, because Qt sets them that way. Where the code and this file disagree, the code wins and this file is out of date.
 
 ## Overview
 
 **Creative North Star: "A drop of living glass resting on your desktop"**
 
-Vayke is not a window. Its face is a 56 px glass orb that rests at the bottom centre of the work area, 28 px above the taskbar on whichever display the user is on. Each surface around it (captions, the Ask panel, menus, tooltips, settings, history, setup) is made from one material: the desktop behind it is captured, blurred, made more vivid and bent at a thick lens rim. Light falls on it from the top left, with a soft caustic at the bottom. The opaque chat box and the settings dialog are deliberately not the face of the product. The user's work owns the screen, and Vayke sits on top of it.
+Voxling is not a window. Its face is a 56 px glass orb that rests at the bottom centre of the work area, 28 px above the taskbar on whichever display the user is on. Each surface around it (captions, the Ask panel, menus, tooltips, settings, history, setup) is made from one material: the desktop behind it is captured, blurred, made more vivid and bent at a thick lens rim. Light falls on it from the top left, with a soft caustic at the bottom. The opaque chat box and the settings dialog are deliberately not the face of the product. The user's work owns the screen, and Voxling sits on top of it.
 
-Colour stays quiet everywhere except one place. The panes are neutral: milk-white glass in light mode, ink glass in dark, following the Windows setting. Vayke orange, the orange of the logo, is the only accent and marks the one main action, the focus ring, the caret, the current row and checked states. The aurora (lapis, cyan, violet, plus mint and orchid in some states) lives only inside the orb. The orb is also the only thing that moves without being asked. All other motion answers something the user did or something that changed.
+Colour stays quiet everywhere except one place. The panes are neutral: milk-white glass in light mode, ink glass in dark, following the Windows setting. Voxling orange, the orange of the logo, is the only accent and marks the one main action, the focus ring, the caret, the current row and checked states. The aurora (lapis, cyan, violet, plus mint and orchid in some states) lives only inside the orb. The orb is also the only thing that moves without being asked. All other motion answers something the user did or something that changed.
 
 Text sits directly on the glass. The glass adds its own tint until body text holds 4.5:1 over whatever is behind it, so readability is a property of the material and not of the backdrop.
 
@@ -215,10 +215,10 @@ Text sits directly on the glass. The glass adds its own tint until body text hol
 
 ## Colors
 
-The palette is neutral glass with a single orange accent: the orange of the logo (`docs/assets/vayke-logo.png`, sampled `#FE4F14` to `#FE5014`). Status colours are reserved for status, and the aurora exists only inside the orb.
+The palette is neutral glass with a single orange accent: the orange of the logo (`docs/assets/voxling-logo.png`, sampled `#FE4F14` to `#FE5014`). Status colours are reserved for status, and the aurora exists only inside the orb.
 
 ### Primary
-- **Brand orange** (`brand-orange` `#FE5014`, `theme.BRAND`): the logo's own orange. It is a light colour (white on it is only 3.3:1), so it is used as it is only where it is a mark or a stroke, or under near-black words: the window mark (the orange V of the logo), the dark theme's accent and fill, and the ink Vayke draws on the screen.
+- **Brand orange** (`brand-orange` `#FE5014`, `theme.BRAND`): the logo's own orange. It is a light colour (white on it is only 3.3:1), so it is used as it is only where it is a mark or a stroke, or under near-black words: the window mark (the orange V of the logo), the dark theme's accent and fill, and the ink Voxling draws on the screen.
 - **Orange** (`orange-light` `#C23F0C` / `orange-dark` `#FE5014`): the accent from `theme.LIGHT`/`DARK`. It appears as the focus ring (drawn from the palette accent; 3.26:1 against the darkest light glass and 4.28:1 against the lightest dark glass), the selection wash (accent at 0.28 alpha in light, 0.42 in dark) and the countdown ring of the confirmation pill. The light accent is the brand orange deepened to burnt orange so it can carry white (5.24:1).
 - **Orange fill** (`orange-fill-top-*` to `orange-fill-bottom-*`): a vertical gradient that fills the primary button, the on-state of a toggle, the drop of the live button before a conversation, and the 4 x 16 px current-page tick in the nav rail. White on the light fill measures 5.24:1 at the top stop, 6.0:1 at the middle and 6.88:1 at the bottom, and 4.70:1 or more where the resting sheen lies over the words. Near-black `#0B0F1A` on the dark fill measures 5.81 to 6.95:1 (6.07:1 or more under the sheen).
 - **Allow fill** (`orange-allow-fill` `#A3340A`, `overlay_pill.ALLOW_FILL`): the confirmation pill's primary button in both themes; it deepens to `#952F08` hovered and `#882A07` pressed. Its white words hold 4.66:1 on light glass and 5.52:1 on dark at rest, under its sheen.
@@ -228,7 +228,7 @@ The palette is neutral glass with a single orange accent: the orange of the logo
 - **Aurora lapis / cyan / violet** (`#3D7BFF`, `#38D6FF`, `#8B6BFF`): the resting orb's colours (`theme.AURORA`).
 - **Aurora mint** (`#5CF2C8`) and **aurora orchid** (`#C06BFF`) appear in hearing, acting and done (mint) and in thinking (orchid).
 - The orb keeps the aurora while the accent is orange. Its colour says what the conversation is doing, and the warm colours inside it stay reserved for amber (reconnecting, paused), red (error) and green (done): an orange resting orb would read as amber at a glance. The listening ring stays aurora lapis; while the microphone is muted it turns a quiet grey round a struck-through microphone, and the aurora dims.
-- The ink strokes Vayke draws on the screen (circles, arrows, highlights) are the brand orange (`ink-stroke` `#FE5014`) with a pale `#FFE1D2` core over a soft dark under-stroke, so they hold on a white page (3.30:1), on a dark app and over something orange.
+- The ink strokes Voxling draws on the screen (circles, arrows, highlights) are the brand orange (`ink-stroke` `#FE5014`) with a pale `#FFE1D2` core over a soft dark under-stroke, so they hold on a white page (3.30:1), on a dark app and over something orange.
 
 ### Status
 - **Amber** (`state-amber` `#F5A524`, `state-amber-light` `#FFD27A`): reconnecting and paused.
@@ -300,7 +300,7 @@ Depth comes from the material and not from layered opaque cards. Each surface is
 - **Adaptive tint.** The glass measures the 10th and 90th percentile luma of the blurred backdrop. It tints just enough for the finished surface to reach luma 0.80 (light) or 0.17 (dark), clamped to the level's range. Glass that carries text in the overlay may tint up to 0.84.
 - **Lens rim.** Inside a ring as wide as the level's rim, the backdrop is drawn sharper (blur x0.22, vivid x1.08) at 0.78 opacity and magnified about the centre by the rim zoom. This reads as refraction.
 - **Light.** The top sheen runs white alpha 96 (light) / 30 (dark) to 0 over the top 150 px. The bottom caustic is a radial white at 60 / 22. The specular edge is a 1.2 px inner gradient line, brightest at the top left (alpha 235 / 150), down to 50 / 14 at 70%, back up to 150 / 60 at the bottom right. Outside that is a 1 px hairline of black at 34 / 70.
-- **Live or frosted.** `Backdrop` captures the screen under the pane at up to 12 fps and re-renders only when the backdrop changes. This is possible because Vayke's windows are excluded from capture. Without capture, or with "See-through glass" turned off, the same pane is frosted: the frosted base under the tint at the level's frosted opacity, with the same shape and light.
+- **Live or frosted.** `Backdrop` captures the screen under the pane at up to 12 fps and re-renders only when the backdrop changes. This is possible because Voxling's windows are excluded from capture. Without capture, or with "See-through glass" turned off, the same pane is frosted: the frosted base under the tint at the level's frosted opacity, with the same shape and light.
 - **Glass on glass** (`paint_inner`): a control or card inside a pane has no second backdrop. It is drawn as light: a white fill at alpha 96 (light) / 22 (dark) multiplied by `strength`, a top sheen, and a 1 px specular edge. Light glass adds a faint `rgba(20,30,60,0.09)` outer line to hold its edge. `strength` runs from about 0.45 (rail well) through 0.75 (resting button) to 1.6 (current nav row, hover and press).
 
 ### Shadow Vocabulary
@@ -332,7 +332,7 @@ Controls are glass on glass. Hover, press and focus are eased values from 0 to 1
 - **Shape:** capsule, 34 px body inside a 40 px widget, 18 px horizontal padding, 10.5pt.
 - **Primary:** the orange fill with a top sheen and a specular edge, 600 weight. White ink in light, `#0B0F1A` in dark. Hover lifts it 6% lighter and press lifts it 9%. Disabled is 0.45 opacity. There is one per surface.
 - **Secondary:** glass on glass at strength 0.75, rising by 0.45 on hover and 0.5 on press, with an extra sheen on press. Body ink, 400 weight.
-- **Stop:** red glass (danger fill), white 600 text. Used only to stop Vayke.
+- **Stop:** red glass (danger fill), white 600 text. Used only to stop Voxling.
 - **Ghost:** nothing until hovered, then glass on glass. Muted ink turns to body ink on hover. Caption buttons are ghost discs, and the close glyph turns danger red on hover.
 - **Link:** accent ink, underlined on hover.
 - **Busy:** a 14 px spinner beside the label, and clicks are held.
@@ -341,7 +341,7 @@ Controls are glass on glass. Hover, press and focus are eased values from 0 to 1
 A 72 px capsule that sums up the conversation in one line. When off, it is glass with a microphone and the words "Start talking". When on, the capsule fills with orange over 200 ms, the drop on its left shows a stop mark, a 7-bar meter on the right follows the voice, and the elapsed time sits beside it. Its words are listed under Copy below.
 
 ### Inputs / Fields
-- **Style:** a glass well (`kind="field"`, strength 0.85, +0.25 on hover), 14 px radius, 34 px body. The text caret is a 1.8 px orange bar drawn by Vayke.
+- **Style:** a glass well (`kind="field"`, strength 0.85, +0.25 on hover), 14 px radius, 34 px body. The text caret is a 1.8 px orange bar drawn by Voxling.
 - **Focus:** an orange ring on any focus. **Error:** a danger ring. **Disabled:** strength x0.6 and text at 0.45 alpha.
 - **Choice (combo):** the same well with a chevron. Its popup is a regular-glass `GlassMenu`.
 
@@ -379,7 +379,7 @@ Each state blends into the next over `DUR_ORB` 520 ms on the one curve. Sizes ar
 | **listening** | 56 | a slow 4 s breath (±2.5%), barely turning (0.05) | lapis, cyan, violet | 0.80 |
 | **hearing** (user speaking) | 56 | the rim ripples with the microphone (0.08 of radius per unit level, 3/5/2-lobe waves), swells up to +12%, energy rises with the voice | cyan, lapis, mint | 0.84 |
 | **thinking** | 56 | colour gathers to the centre and swirls (0.28 turns/s, a conical swirl and an orchid core) | violet, lapis, orchid | 0.86 |
-| **speaking** | 56 | the inner light rises and falls with Vayke's voice (glow 0.95, swell +6%) | lapis, violet, cyan | 0.74 |
+| **speaking** | 56 | the inner light rises and falls with Voxling's voice (glow 0.95, swell +6%) | lapis, violet, cyan | 0.74 |
 | **acting** | 46 | flies to the target in 420 ms, stretching up to 1.5x along its path, then opens into a 50/26 px ring around the target with the target's label beside it | lapis, mint, cyan | 0.86 |
 | **reconnecting** | 50 | a slow amber pulse (2.4 s, ±0.24 energy, ±2% size) | amber, amber-light, amber | 0.62 |
 | **error** | 50 | one short shake (360 ms, 5 px, decaying) and a painted "!" sign | red, red-light, red | 0.86 |
@@ -389,7 +389,7 @@ Each state blends into the next over `DUR_ORB` 520 ms on the one curve. Sizes ar
 Signs are pressed into the glass so that state never relies on colour alone. In light mode the sign is a deep shade (0.42) of the state colour with a light edge 0.8 px below. In dark mode it is white over a dark edge. Only error, paused and reconnecting show a word label beside the orb; the other states speak through shape. Microphone level is smoothed with a 28 ms attack and 220 ms release, the speaker with 35 / 180 ms.
 
 ### Overlay text
-- **Captions:** thin glass capsules, padding 18/9 (Vayke) and 14/6 (the user), growing word by word. A finished line lingers for 2.5 s and fades over 260 ms.
+- **Captions:** thin glass capsules, padding 18/9 (Voxling) and 14/6 (the user), growing word by word. A finished line lingers for 2.5 s and fades over 260 ms.
 - **Say card:** regular glass at a 22 px radius, with the text in an inset glass well (12 px + 12 px), for things the user must read, such as a code or an address.
 - **Confirm pill:** regular glass at R_PANE, padding 16/12, 34 px buttons ("Not now", and "Allow" or "Use my mouse"), and a 26 px countdown ring. It never takes keyboard focus away from the user's app.
 - **Ink:** strokes 3 px brand orange over an 11 px and a 7 px soft dark under-stroke, with a 1.1 px `#FFE1D2` core. They draw on over 260 ms and fade over 260 ms. Highlights are an orange squircle (radius ≤ 10) filled at 0.14.
@@ -397,7 +397,7 @@ Signs are pressed into the glass so that state never relies on colour alone. In 
 ### Motion
 - **Curve:** `EASE_OUT` cubic-bezier(0.16, 1, 0.3, 1). Frame-by-frame code uses the matching exponential `1 − 2^(−10t)`. There is one curve and no bounce.
 - **Durations:** press 110 ms (`DUR_PRESS`), routine state change 200 ms (`DUR_STATE`: hover, focus, toggles, menus, caption fade-in), pane arrival 380 ms (`DUR_PANE`, leaving in 253 ms), orb state change 520 ms (`DUR_ORB`). The overlay also uses older constants: 120 ms (label detach), 180 ms (label attach), 260 ms (caption, ink and say-card fades, orb disappearing) and 420 ms (orb flight).
-- **What moves and why:** a control acknowledges a press, a pane arrives or leaves, a page changes, and the orb shows what Vayke is doing. Only the orb moves on its own, and only in states that mean something (listening breath, hearing ripple, thinking swirl, speaking light, reconnecting pulse). Idle, error after its shake, and paused are still.
+- **What moves and why:** a control acknowledges a press, a pane arrives or leaves, a page changes, and the orb shows what Voxling is doing. Only the orb moves on its own, and only in states that mean something (listening breath, hearing ripple, thinking swirl, speaking light, reconnecting pulse). Idle, error after its shake, and paused are still.
 - **Reduced motion:** `motion.enabled()` follows Windows' "Show animations" (`SPI_GETCLIENTAREAANIMATION`) unless the user forces it on or off in Settings > General > Animation. When motion is off, every duration is 0 and changes land in one step. The orb jumps straight to its state's look, does not spin, ripple, breathe or shake, and shows voice level as brightness (quantised to 16 steps) instead of a ripple. Flights become jumps, signs are drawn in full, and spinners stop.
 
 ## Copy
@@ -406,7 +406,7 @@ Signs are pressed into the glass so that state never relies on colour alone. In 
 - Each state gets one short line, in sentence case, without exclamation marks. The live button's lines are "Start talking", "Starting", "Listening", "You're speaking", "Thinking", "Speaking", "Working: {what}", "Reconnecting" and "The conversation could not start. Click to try again."
 - Warnings are calm and specific, for example "Ending in {n} s unless you speak".
 - Buttons are short verbs or answers: "Allow", "Not now", "Use my mouse", "Stop", "Replace".
-- Setting descriptions say what will happen to the user, not what the setting is: "Your desktop shows softly through Vayke's windows. Turn it off on a slow PC; the glass turns frosted."
+- Setting descriptions say what will happen to the user, not what the setting is: "Your desktop shows softly through Voxling's windows. Turn it off on a slow PC; the glass turns frosted."
 - Tooltips name the action and its key: "Close (Esc)".
 
 ## Do's and Don'ts

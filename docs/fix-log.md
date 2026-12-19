@@ -1,5 +1,8 @@
 # Fix log
 
+> **Vayke is now Voxling (0.5.0).** Entries below keep the name the app had when they were written:
+> "Vayke" (and "Amrak" before it) means Voxling, and paths such as `src/vayke/...` are now `src/voxling/...`.
+
 Every problem found while using Vayke: what was seen, why it happened, what changed, and where it
 stands. Newest first.
 

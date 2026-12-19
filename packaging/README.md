@@ -1,6 +1,6 @@
 # Building the Windows download
 
-`packaging/build.ps1` turns a checkout into `dist\Vayke-Setup-<version>.exe`, the
+`packaging/build.ps1` turns a checkout into `dist\Voxling-Setup-<version>.exe`, the
 file non-technical users download. `packaging/smoke_test.ps1` checks the result
 without putting anything on screen.
 
@@ -18,11 +18,11 @@ powershell -ExecutionPolicy Bypass -File packaging\smoke_test.ps1
 ```
 
 `build.ps1` makes its own virtual environment in `build\venv` (your `.venv`
-is not touched), installs Vayke there the way a user would get it, with every
+is not touched), installs Voxling there the way a user would get it, with every
 dependency at the exact version in `requirements/lock.txt` (hashes checked; see
 `requirements/README.md`), freezes it
-with PyInstaller into `build\dist\Vayke`, and compiles `packaging\vayke.iss`.
-The version comes from `pyproject.toml`; `src/vayke/__init__.py` must say the
+with PyInstaller into `build\dist\Voxling`, and compiles `packaging\voxling.iss`.
+The version comes from `pyproject.toml`; `src/voxling/__init__.py` must say the
 same (a test checks). `-SkipInstaller` stops after PyInstaller; `-Clean` starts
 from a fresh environment; `-InnoSetup <path>\ISCC.exe` points at a portable Inno
 Setup. `build\` and `dist\` are ignored by git: never commit what they hold.
@@ -30,32 +30,32 @@ Setup. `build\` and `dist\` are ignored by git: never commit what they hold.
 Pushing a tag such as `v0.2.0` runs the same two scripts on GitHub Actions
 (`.github/workflows/release.yml`) and attaches the installer to a **draft**
 release. Nothing is published until someone presses Publish. Nothing is built
-either unless Vayke's whole test suite and the translation check pass first
+either unless Voxling's whole test suite and the translation check pass first
 (`.github/workflows/tests.yml`, the same checks every push to `main` and every
 pull request get), on the Windows image the installer is built on. Tests that
 need what a GitHub runner lacks (Office, a sound device, the real Recycle Bin,
 an interactive desktop if there is none) skip and say why in the log;
-`VAYKE_TESTS_NO_DESKTOP=1` skips the real-window tests on purpose.
+`VOXLING_TESTS_NO_DESKTOP=1` skips the real-window tests on purpose.
 
 ## What is in it
 
 ```
-%LOCALAPPDATA%\Programs\Vayke\
-  Vayke.exe          starts Vayke, no console window (Start menu, desktop, start with Windows)
-  vayke-cli.exe      the same program with a console: --doctor, --version, --verbose
+%LOCALAPPDATA%\Programs\Voxling\
+  Voxling.exe          starts Voxling, no console window (Start menu, desktop, start with Windows)
+  voxling-cli.exe      the same program with a console: --doctor, --version, --verbose
   unins000.exe       the uninstaller
   _internal\         Python 3.11, Qt, and the rest
 ```
 
 The user's data is never in the program folder: settings are in
-`%APPDATA%\Vayke`, history, memory and logs in `%LOCALAPPDATA%\Vayke`, keys in
+`%APPDATA%\Voxling`, history, memory and logs in `%LOCALAPPDATA%\Voxling`, keys in
 Windows Credential Manager. So installing a new version over an old one keeps
 everything, and the uninstaller asks before removing any of it
-(`vayke-cli.exe --remove-user-data` does the removing).
+(`voxling-cli.exe --remove-user-data` does the removing).
 
 ## Why PyInstaller, one folder
 
-The choice was between PyInstaller (one folder) and Nuitka (standalone). Vayke
+The choice was between PyInstaller (one folder) and Nuitka (standalone). Voxling
 leans on things that are fragile to freeze: PySide6, comtypes (which generates
 code at run time), the WinRT projections, sounddevice's PortAudio DLL, numpy
 and OpenCV.
@@ -70,17 +70,17 @@ and OpenCV.
   unpack about 290 MB to `%TEMP%` at every start, and antivirus software scans
   it each time.
 - **Size.** The folder is about 268 MB; Inno Setup's LZMA2 compression makes the
-  download about 88 MB (`Vayke-Setup-0.4.0.exe`), and a silent install takes about 10-20 s.
-  Unused Qt modules are left out (`vayke.spec`), and so is OpenCV's FFmpeg plugin (41 MB, for
+  download about 88 MB (`Voxling-Setup-0.5.0.exe`), and a silent install takes about 10-20 s.
+  Unused Qt modules are left out (`voxling.spec`), and so is OpenCV's FFmpeg plugin (41 MB, for
   video files and streams): the camera opens through DirectShow, built into `cv2.pyd`. App
   connections (the MCP SDK, with pywin32, cryptography and starlette) add about 16 MB.
   The biggest single part is still OpenCV's `cv2.pyd` (86 MB), used only for the camera.
   Grabbing frames through Windows' own `MediaCapture` (WinRT, like the voices and OCR) instead
-  would remove it; that is a rewrite of `vayke.win.camera`, not a packaging change.
+  would remove it; that is a rewrite of `voxling.win.camera`, not a packaging change.
 - **Antivirus.** No UPX packing, which trips heuristics.
 
 Nuitka remains an option if start time ever matters more than build simplicity;
-nothing in Vayke depends on PyInstaller (`vayke.core.frozen` works with both).
+nothing in Voxling depends on PyInstaller (`voxling.core.frozen` works with both).
 
 ## What had to change for a frozen build
 
@@ -90,20 +90,20 @@ fixed and pinned by `tests/test_packaging.py`:
 1. **Skills vanished.** `skills.load_all()` listed the package folder with
    `pkgutil.iter_modules`, which finds nothing inside an archive. It now uses a
    fixed list, `SKILL_MODULES`, and a test keeps it equal to the folder.
-2. **The desktop shortcut failed.** `create_shortcut()` looked for `vaykew.exe`
+2. **The desktop shortcut failed.** `create_shortcut()` looked for `voxlingw.exe`
    and an icon inside PyInstaller's temporary folder. Installed, it now uses
-   `Vayke.exe` for both (`vayke.core.frozen.app_executable()` and `app_icon()`).
-   "Start with Windows" also always points at `Vayke.exe`, even when switched on
-   from `vayke-cli.exe`.
+   `Voxling.exe` for both (`voxling.core.frozen.app_executable()` and `app_icon()`).
+   "Start with Windows" also always points at `Voxling.exe`, even when switched on
+   from `voxling-cli.exe`.
 3. **comtypes wrote into the program folder.** Installed, generated COM wrappers
-   now go to `%LOCALAPPDATA%\Vayke\comtypes_gen` (`prepare_comtypes()`, run
+   now go to `%LOCALAPPDATA%\Voxling\comtypes_gen` (`prepare_comtypes()`, run
    before anything imports `comtypes.client`). They are generated on each PC,
    not shipped, because UIAutomationCore differs between Windows 10 and 11.
 
 Also checked in the frozen build: translations and icons are bundled and found
 (`--doctor` reports "App files"); PortAudio loads; Windows voices and OCR work
 through WinRT; the single-instance mutex works, and Setup uses the same mutex to
-ask the user to quit Vayke before an upgrade.
+ask the user to quit Voxling before an upgrade.
 
 ## Code signing
 

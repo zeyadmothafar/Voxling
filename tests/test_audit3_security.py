@@ -9,8 +9,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from vayke.skills import command as cm
-from vayke.skills.base import REGISTRY, SkillContext
+from voxling.skills import command as cm
+from voxling.skills.base import REGISTRY, SkillContext
 
 PS, CMD = "powershell", "cmd"
 
@@ -140,11 +140,11 @@ def test_an_ordinary_multiline_script_still_only_asks():
 
 # --------------------------------------------------------------------------- C3.1: focus #N is a click
 
-from vayke.brain.executor import Executor, TurnContext  # noqa: E402
-from vayke.core.commands import parse_line  # noqa: E402
-from vayke.core.safety import SafetyGate  # noqa: E402
-from vayke.core.types import Command, Element, ElementTable  # noqa: E402
-from vayke.win.shell import classify_target  # noqa: E402
+from voxling.brain.executor import Executor, TurnContext  # noqa: E402
+from voxling.core.commands import parse_line  # noqa: E402
+from voxling.core.safety import SafetyGate  # noqa: E402
+from voxling.core.types import Command, Element, ElementTable  # noqa: E402
+from voxling.win.shell import classify_target  # noqa: E402
 from tests.test_audit2_safety import FRAME, Input, Shell, executor, send  # noqa: E402
 from tests.test_audit2_safety import run as run_line  # noqa: E402
 
@@ -189,14 +189,14 @@ def test_live_a_bare_click_after_move_reads_what_is_under_the_pointer():
 
 @pytest.mark.parametrize("line", ["click", "double", "hold mouse", "release mouse", "click right"])
 def test_bare_pointer_lines_ask_for_the_element_table(line):
-    from vayke.brain.live.tools import _acts_at_pointer
+    from voxling.brain.live.tools import _acts_at_pointer
 
     assert _acts_at_pointer(line)
 
 
 @pytest.mark.parametrize("line", ['click @"Send"', "press enter", 'type "x"', "move 10 10", "hold shift"])
 def test_other_lines_do_not_need_it_for_the_pointer(line):
-    from vayke.brain.live.tools import _acts_at_pointer
+    from voxling.brain.live.tools import _acts_at_pointer
 
     assert not _acts_at_pointer(line)
 
@@ -305,8 +305,8 @@ import tracemalloc  # noqa: E402
 import zipfile  # noqa: E402
 from pathlib import Path  # noqa: E402
 
-from vayke.core import ziplimit  # noqa: E402
-from vayke.skills import files, office  # noqa: E402
+from voxling.core import ziplimit  # noqa: E402
+from voxling.skills import files, office  # noqa: E402
 
 _BOMB_BYTES = 200 * 1024 * 1024
 
@@ -469,7 +469,7 @@ def test_an_office_package_with_a_bomb_part_is_refused_without_filling_the_memor
 
 
 def test_office_reads_from_protected_folders_ask_with_a_kind_that_is_never_skipped(tmp_path):
-    from vayke.skills.runner import ALWAYS_ASK_KINDS
+    from voxling.skills.runner import ALWAYS_ASK_KINDS
 
     ctx = SkillContext(settings=None, home=tmp_path)
     windir = Path(os.environ.get("SystemRoot", r"C:\Windows"))

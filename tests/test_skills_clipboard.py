@@ -9,9 +9,9 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from vayke.core.types import Display
-from vayke.skills import clipboard
-from vayke.skills.base import REGISTRY, SkillContext
+from voxling.core.types import Display
+from voxling.skills import clipboard
+from voxling.skills.base import REGISTRY, SkillContext
 
 
 class FakeClipboard:

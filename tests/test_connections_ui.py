@@ -7,19 +7,19 @@ import time
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from vayke.connections import manager as M
-from vayke.connections.store import ConnectionsConfig, Vault, load_config
-from vayke.core.config import Settings
-from vayke.ui import motion
-from vayke.ui.bridge import AppContext, Bridge
-from vayke.win.credentials import MemorySecretStore
+from voxling.connections import manager as M
+from voxling.connections.store import ConnectionsConfig, Vault, load_config
+from voxling.core.config import Settings
+from voxling.ui import motion
+from voxling.ui.bridge import AppContext, Bridge
+from voxling.win.credentials import MemorySecretStore
 
 from .test_connections import FakeServer
 
 
 @pytest.fixture(scope="module")
 def app():
-    qapp = QApplication.instance() or QApplication(["vayke-tests", "-platform", "offscreen"])
+    qapp = QApplication.instance() or QApplication(["voxling-tests", "-platform", "offscreen"])
     if qapp.platformName() != "offscreen":
         pytest.skip("these tests open windows; they only run on Qt's offscreen platform")
     return qapp
@@ -27,13 +27,13 @@ def app():
 
 @pytest.fixture
 def window(app, tmp_path, monkeypatch):
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path))
     monkeypatch.setattr(motion, "_system_animations", lambda: False)
     server = FakeServer()
     secrets = MemorySecretStore()
     mgr = M.ConnectionManager(secrets, ConnectionsConfig(), opener=server.opener)
     M.install(mgr)
-    from vayke.ui.settings import SettingsWindow
+    from voxling.ui.settings import SettingsWindow
 
     win = SettingsWindow(AppContext(settings=Settings(), secrets=secrets, bridge=Bridge()))
     win.open_page("connections")
@@ -109,7 +109,7 @@ def _refuse_now(mgr, server, sid):
     """The app stops accepting the stored sign-in, and a call finds out."""
     import asyncio
 
-    from vayke.connections.skills import ConnectionProblem
+    from voxling.connections.skills import ConnectionProblem
 
     server.refused = True
     with pytest.raises(ConnectionProblem) as e:
@@ -173,7 +173,7 @@ def _fake_cli(tmp_path):
 def _only_codex(monkeypatch, tmp_path, mgr=None):
     """Ready-made apps as on a PC with only a fake Codex installed, and Cursor's desktop app without its
     command-line tool (never the real ones)."""
-    from vayke.connections import cli
+    from voxling.connections import cli
 
     fake = tmp_path / "codex.exe"
     fake.write_bytes(b"MZ")
@@ -188,7 +188,7 @@ def _only_codex(monkeypatch, tmp_path, mgr=None):
 
 
 def test_ready_made_apps_show_one_button_for_the_next_step(app, window, monkeypatch, tmp_path):
-    from vayke.ui import widgets as W
+    from voxling.ui import widgets as W
 
     win, mgr, _server = window
     fake = _only_codex(monkeypatch, tmp_path, mgr)
@@ -196,7 +196,7 @@ def test_ready_made_apps_show_one_button_for_the_next_step(app, window, monkeypa
     page.refresh()
     grok, codex, cursor = page._rows["grok"], page._rows["codex"], page._rows["cursor"]
     assert grok["state"].text() == "Not on this PC" and grok["main"].text() == "Get it"
-    assert cursor["state"].text().startswith("The Cursor app is on this PC, but Vayke needs its command-line tool")
+    assert cursor["state"].text().startswith("The Cursor app is on this PC, but Voxling needs its command-line tool")
     opened = []
     monkeypatch.setattr(W, "open_url", lambda url: opened.append(url) or True)
     grok["main"].click()
@@ -221,7 +221,7 @@ def test_ready_made_apps_show_one_button_for_the_next_step(app, window, monkeypa
 def test_turn_on_sign_in_and_try_it(app, window, monkeypatch, tmp_path):
     import threading as _threading
 
-    from vayke.connections import cli
+    from voxling.connections import cli
 
     win, mgr, _server = window
     _only_codex(monkeypatch, tmp_path, mgr)
@@ -256,7 +256,7 @@ def test_turn_on_sign_in_and_try_it(app, window, monkeypatch, tmp_path):
     assert windows == ["codex"]
     assert settle(app, lambda: not row["main"].isEnabled() and "Finish signing in" in row["state"].text())
     signed["now"] = True
-    closed.set()  # the window closed: Vayke asks the app again
+    closed.set()  # the window closed: Voxling asks the app again
     assert settle(app, lambda: row["main"].text() == "Try it" and row["state"].text() == "Ready", 10)
     row["main"].click()
     assert settle(app, lambda: row["answer"].text() == "ChatGPT (Codex) answered: I'm ready.", 10)
@@ -266,8 +266,8 @@ def test_turn_on_sign_in_and_try_it(app, window, monkeypatch, tmp_path):
 
 
 def test_the_missing_part_for_online_apps_is_added_with_one_click(app, window, monkeypatch):
-    from vayke.connections import addon
-    from vayke.ui import connections_page as CP
+    from voxling.connections import addon
+    from voxling.ui import connections_page as CP
 
     win, mgr, _server = window
     page = win.connections
@@ -276,8 +276,8 @@ def test_the_missing_part_for_online_apps_is_added_with_one_click(app, window, m
     page._can_add = True
     page.refresh()
     banner = page.missing
-    assert not banner.isHidden() and banner.message == "Online apps need one more part of Vayke."
-    assert "vayke[connections]" not in banner.hint and banner.action.text() == "Add connections"
+    assert not banner.isHidden() and banner.message == "Online apps need one more part of Voxling."
+    assert "voxling[connections]" not in banner.hint and banner.action.text() == "Add connections"
     gate = __import__("threading").Event()
     monkeypatch.setattr(addon, "add", lambda run=None: gate.wait(10) and addon.Result(False, addon.OFFLINE))
     banner.action.click()
@@ -286,14 +286,14 @@ def test_the_missing_part_for_online_apps_is_added_with_one_click(app, window, m
     assert settle(app, lambda: "Check that this PC is online" in banner.hint and banner.action.isEnabled(), 10)
 
 
-def test_adding_the_part_runs_pip_in_vaykes_own_python(monkeypatch):
+def test_adding_the_part_runs_pip_in_voxlings_own_python(monkeypatch):
     import sys as _sys
 
-    from vayke.connections import addon
+    from voxling.connections import addon
 
     monkeypatch.setattr(addon, "can_add", lambda: True)
     seen = []
-    monkeypatch.setattr("vayke.connections.sdk_available", lambda: True)
+    monkeypatch.setattr("voxling.connections.sdk_available", lambda: True)
     res = addon.add(lambda cmd: seen.append(cmd) or (0, "Successfully installed mcp-2.3.0"))
     assert res.ok and res.message == addon.DONE
     assert seen[0][:4] == [_sys.executable, "-m", "pip", "install"] and seen[0][-1] == "mcp>=2.3,<3"
@@ -364,11 +364,11 @@ def test_a_missing_program_is_explained_with_the_fix(app, window):
 def test_a_migration_note_shows_once(app, tmp_path, monkeypatch):
     import json as _json
 
-    from vayke.core.config import Settings
-    from vayke.ui.bridge import AppContext, Bridge
-    from vayke.ui.settings import SettingsWindow
+    from voxling.core.config import Settings
+    from voxling.ui.bridge import AppContext, Bridge
+    from voxling.ui.settings import SettingsWindow
 
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path))
     monkeypatch.setattr(motion, "_system_animations", lambda: False)
     from .test_connections_cli import USERS_ENTRY
 

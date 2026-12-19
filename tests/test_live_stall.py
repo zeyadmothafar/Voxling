@@ -12,21 +12,21 @@ import time
 
 import pytest
 
-from vayke.brain import stall
-from vayke.brain.live import session as session_mod
-from vayke.brain.live import tools as tools_mod
-from vayke.brain.live.base import LiveEvent
-from vayke.brain.live.fake import FakeLiveBackend, FakeMic, FakeSpeaker
-from vayke.brain.live.tools import STUCK, _ing
-from vayke.core.types import ProviderError
-from vayke.skills.base import FunctionSkill, SkillResult
+from voxling.brain import stall
+from voxling.brain.live import session as session_mod
+from voxling.brain.live import tools as tools_mod
+from voxling.brain.live.base import LiveEvent
+from voxling.brain.live.fake import FakeLiveBackend, FakeMic, FakeSpeaker
+from voxling.brain.live.tools import STUCK, _ing
+from voxling.core.types import ProviderError
+from voxling.skills.base import FunctionSkill, SkillResult
 from tests.test_brain_loop import FakeShell
 from tests.test_live_session import call_tool, make, run, until
 
 
 @pytest.fixture(autouse=True)
 def _home(tmp_path, monkeypatch):
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path))
 
 
 async def stubborn(free: asyncio.Event, out=None):
@@ -345,7 +345,7 @@ def _quick_parts(c):
 
 
 def test_the_shortcut_works_while_the_last_conversation_is_stuck_ending(monkeypatch):
-    from vayke import controller as controller_mod
+    from voxling import controller as controller_mod
     from tests.test_audit_fixes import make_controller
 
     async def main():
@@ -392,7 +392,7 @@ class StuckConnect(FakeLiveBackend):
 
 
 def test_the_shortcut_works_while_the_last_conversation_is_stuck_starting(monkeypatch):
-    from vayke import controller as controller_mod
+    from voxling import controller as controller_mod
     from tests.test_audit_fixes import make_controller
 
     async def main():

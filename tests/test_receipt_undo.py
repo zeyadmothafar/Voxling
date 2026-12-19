@@ -1,6 +1,6 @@
-"""Receipts and "Undo that" (vayke.brain.receipt, vayke.brain.undo, vayke.skills.undo).
+"""Receipts and "Undo that" (voxling.brain.receipt, voxling.brain.undo, voxling.skills.undo).
 
-After every job Vayke shows what it changed (checked or not confirmed), what it did not do and where the
+After every job Voxling shows what it changed (checked or not confirmed), what it did not do and where the
 result is; "Undo that" puts back the last job's reversible changes, newest first, through the normal checks.
 Everything here runs on fakes inside ``tmp_path``: a fake Recycle Bin, fake system and window backends, a fake
 Office, never the user's files, settings, desktop or Recycle Bin.
@@ -17,13 +17,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from vayke.brain import receipt as R
-from vayke.brain.history import RunLog, read_run
-from vayke.brain.undo import (ALREADY_UNDONE, CANNOT_UNDO_ANY, JOURNAL, NOTHING_TO_UNDO, PHRASES, UNDONE,
+from voxling.brain import receipt as R
+from voxling.brain.history import RunLog, read_run
+from voxling.brain.undo import (ALREADY_UNDONE, CANNOT_UNDO_ANY, JOURNAL, NOTHING_TO_UNDO, PHRASES, UNDONE,
                               is_undo_request)
-from vayke.skills import apps, files, office, system, undo
-from vayke.skills.base import REGISTRY, FunctionSkill, SkillContext, SkillResult, load_all
-from vayke.skills.runner import SkillRunner
+from voxling.skills import apps, files, office, system, undo
+from voxling.skills.base import REGISTRY, FunctionSkill, SkillContext, SkillResult, load_all
+from voxling.skills.runner import SkillRunner
 
 from tests import test_brain_loop as typed
 
@@ -35,7 +35,7 @@ load_all()
 
 @pytest.fixture(autouse=True)
 def _home_env(tmp_path, monkeypatch):
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path / "_vayke"))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path / "_voxling"))
 
 
 @pytest.fixture
@@ -148,7 +148,7 @@ def test_a_receipt_lists_checked_and_unconfirmed_changes_failures_refusals_and_w
            "files.copy": _stand_in("files.copy", failed),
            "files.delete": FunctionSkill("files.delete", "x", {"type": "object"},
                                          lambda a, c: None, describe_fn=lambda a: "Delete the drafts",
-                                         risk_fn=lambda a, c: __import__("vayke.skills.base", fromlist=["Risk"]).Risk(
+                                         risk_fn=lambda a, c: __import__("voxling.skills.base", fromlist=["Risk"]).Risk(
                                              "deny", "That folder is protected.", "delete")),
            "files.read": _stand_in("files.read", SkillResult(True, "Read it."))}
     runner = SkillRunner(typed.Settings(), registry=reg)
@@ -221,8 +221,8 @@ def test_the_receipt_goes_into_the_run_history_without_any_undo_data(home, bin, 
     src = home / "Documents" / "a.txt"
     src.write_text("x")
     _job(b, [_do("files.move", paths=[str(src)], to_folder=str(home / "Desktop"))])
-    from vayke.brain.history import list_runs
-    from vayke.ui.history import receipts_from_rows, steps_from_rows
+    from voxling.brain.history import list_runs
+    from voxling.ui.history import receipts_from_rows, steps_from_rows
 
     rows = read_run(list_runs()[0].path)
     receipts = receipts_from_rows(rows)
@@ -232,7 +232,7 @@ def test_the_receipt_goes_into_the_run_history_without_any_undo_data(home, bin, 
 
 
 def test_a_live_conversation_keeps_each_requests_receipt_with_its_run(tmp_path):
-    from vayke.brain.memory import LiveHistory
+    from voxling.brain.memory import LiveHistory
 
     s = typed.Settings()
     s.memory_enabled = s.history_enabled = True
@@ -243,8 +243,8 @@ def test_a_live_conversation_keeps_each_requests_receipt_with_its_run(tmp_path):
     h.receipt({"id": "a", "changed": [{"text": "Move it", "checked": True, "undo": True}], "not_done": [],
                "would": [], "where": ["C:\\x"], "undo": "ready"})  # a newer receipt of the same request
     h.save()
-    from vayke.brain.history import list_runs
-    from vayke.ui.history import receipts_from_rows
+    from voxling.brain.history import list_runs
+    from voxling.ui.history import receipts_from_rows
 
     receipts = receipts_from_rows(read_run(list_runs()[0].path))
     assert len(receipts) == 1 and receipts[0]["where"] == ["C:\\x"]
@@ -260,7 +260,7 @@ def test_undo_phrases_in_every_language_are_recognised(lang):
         assert is_undo_request(phrase.upper() + "!"), phrase
 
 
-@pytest.mark.parametrize("text", ["Undo that, please", "Hey Vayke, undo it.", "تراجع عن ذلك من فضلك", "ألغِ ذلك",
+@pytest.mark.parametrize("text", ["Undo that, please", "Hey Voxling, undo it.", "تراجع عن ذلك من فضلك", "ألغِ ذلك",
                                   "Deshaz eso, por favor", "Annule ça s'il te plaît", "Maak dat ongedaan alsjeblieft"])
 def test_undo_phrases_with_polite_words(text):
     assert is_undo_request(text)
@@ -322,7 +322,7 @@ def test_a_copy_changed_since_is_left_alone(home, bin):
     copy.write_text("the user's own edit")
     out = _undo(b)
     assert out.state == "failed" and copy.read_text() == "the user's own edit"
-    assert "changed after Vayke made it" in json.dumps(out.receipt)
+    assert "changed after Voxling made it" in json.dumps(out.receipt)
     assert JOURNAL.take().steps, "a step that did not work stays, to try again"
 
 
@@ -348,7 +348,7 @@ def test_a_new_file_and_an_overwritten_one_are_put_back(home, bin):
     assert out.state == "done"
     assert not new.exists() and bin.holds(new)
     assert old.read_text() == "the user's text"  # back from the Recycle Bin
-    assert bin.holds(old)  # the text Vayke wrote is in the Recycle Bin, not gone
+    assert bin.holds(old)  # the text Voxling wrote is in the Recycle Bin, not gone
 
 
 def test_a_delete_is_undone_from_the_recycle_bin(home, bin):
@@ -362,7 +362,7 @@ def test_a_delete_is_undone_from_the_recycle_bin(home, bin):
     assert (doomed / "a.txt").read_text() == "x"
 
 
-def test_added_text_is_cut_off_again_only_while_the_file_is_as_vayke_left_it(home, bin):
+def test_added_text_is_cut_off_again_only_while_the_file_is_as_voxling_left_it(home, bin):
     b = _brain(_registry(*FILE_SKILLS), home)
     log = home / "Documents" / "log.txt"
     log.write_text("one\n")
@@ -405,7 +405,7 @@ def test_a_desktop_sort_puts_the_icons_back(home, bin, monkeypatch):
 
 
 def test_desktop_icons_go_back_to_their_places_through_the_folder_view(monkeypatch):
-    from vayke.win import desktop_view as dv
+    from voxling.win import desktop_view as dv
 
     class Desk:
         def __init__(self):
@@ -505,7 +505,7 @@ def test_dark_mode_power_plan_radios_and_brightness_are_put_back(home, sysfake, 
 
 
 def test_the_power_plan_is_put_back(home, sysfake, monkeypatch):
-    from vayke.skills.system import match_plan, parse_power_plans
+    from voxling.skills.system import match_plan, parse_power_plans
 
     plans = parse_power_plans(sysfake.plans)
     before = next(p for p in plans if p["active"])
@@ -747,12 +747,12 @@ def test_the_undo_is_its_own_run_in_history(home, bin):
     (home / "Documents" / "a.txt").write_text("x")
     _job(b, [_do("files.rename", path=str(home / "Documents" / "a.txt"), new_name="b.txt")], request="rename it")
     _undo(b)
-    from vayke.brain.history import list_runs
+    from voxling.brain.history import list_runs
 
     runs = {r.title: r for r in list_runs()}  # both in the same second: either may be listed first
     assert set(runs) == {"Undo that", "rename it"}
     assert runs["Undo that"].provider == "undo" and runs["Undo that"].state == "done"
-    from vayke.ui.history import receipts_from_rows
+    from voxling.ui.history import receipts_from_rows
 
     undone = receipts_from_rows(read_run(runs["Undo that"].path))[0]
     assert undone["changed"] and undone["undo"] == "none" and undone["undo_run"] is True  # not undone again
@@ -778,7 +778,7 @@ def test_a_recycled_item_is_put_back_from_its_dollar_files(tmp_path, monkeypatch
     (bin_folder / "$IOLD999.txt").write_bytes(_info_v2(str(target), now - 3600))  # an older delete of it
     (bin_folder / "$ROLD999.txt").write_text("older")
     monkeypatch.setattr(undo, "_bin_folders", lambda anchor: [bin_folder])
-    (bin_folder / "$ILATER1.txt").write_bytes(_info_v2(str(target), now + 60))  # deleted after Vayke's step
+    (bin_folder / "$ILATER1.txt").write_bytes(_info_v2(str(target), now + 60))  # deleted after Voxling's step
     (bin_folder / "$RLATER1.txt").write_text("later")
     assert undo.restore_windows([target], now - 0.5, now + 0.5) == [target]
     assert target.read_text() == "hello"
@@ -792,8 +792,8 @@ def test_a_recycled_item_is_put_back_from_its_dollar_files(tmp_path, monkeypatch
 
 
 def test_live_has_an_undo_tool_and_its_prompt_keeps_the_spoken_summary_short():
-    from vayke.brain.live import prompt
-    from vayke.brain.live.tools import TOOL_SPECS
+    from voxling.brain.live import prompt
+    from voxling.brain.live.tools import TOOL_SPECS
 
     spec = next(t for t in TOOL_SPECS if t.name == "undo")
     assert "undo that" in spec.description and not spec.blocking
@@ -851,7 +851,7 @@ def test_a_live_undo_runs_as_a_job_of_its_own():
 
 
 def test_a_quick_command_is_one_change_on_the_receipt(home):
-    from vayke.core.instant import describe_instant
+    from voxling.core.instant import describe_instant
 
     b = _brain({}, home)
     out = _job(b, ["press volumeup"] * 5, request="volume up")
@@ -862,9 +862,9 @@ def test_a_quick_command_is_one_change_on_the_receipt(home):
 
 
 def test_a_skill_the_users_app_limits_refuse_is_listed_as_not_done(home):
-    from vayke.core.types import Verdict
+    from voxling.core.types import Verdict
 
-    reason = "Vayke works only in the window you shared."
+    reason = "Voxling works only in the window you shared."
     gate = SimpleNamespace(check_skill=lambda name, args, mode="": Verdict("deny", reason), confirmations=True)
     runner = SkillRunner(typed.Settings(), gate=gate, registry={"files.move": _stand_in(
         "files.move", SkillResult(True, "Moved.", verified=True), what="Move a.txt to Desktop")})
@@ -880,10 +880,10 @@ def test_a_skill_the_users_app_limits_refuse_is_listed_as_not_done(home):
 
 
 def test_a_screen_step_the_users_app_limits_refuse_is_listed_as_not_done(home):
-    from vayke.core.types import Verdict
+    from voxling.core.types import Verdict
 
     b = _brain({}, home)
-    reason = "That window is not one you let Vayke use (Settings > Apps)."
+    reason = "That window is not one you let Voxling use (Settings > Apps)."
     b.brain.d.gate.check = lambda *a, **k: Verdict("deny", reason)
     out = _job(b, ['type "hello"'], request="type hello")
     assert out.state == "failed" and out.receipt["changed"] == []
@@ -896,9 +896,9 @@ def test_a_live_act_line_that_was_refused_is_not_done_until_a_later_try_does_it(
     h = live.make()
     session = h.session
     session._note_screen_steps(session._ledger, "act", {
-        "ok": False, "results": ['Click "Send": failed. Vayke works only in the window you shared.']}, 0)
+        "ok": False, "results": ['Click "Send": failed. Voxling works only in the window you shared.']}, 0)
     r = session._ledger.receipt()
-    assert r["not_done"] == [{"text": 'Click "Send"', "why": "Vayke works only in the window you shared.",
+    assert r["not_done"] == [{"text": 'Click "Send"', "why": "Voxling works only in the window you shared.",
                               "refused": False}]
     session._note_screen_steps(session._ledger, "act", {"ok": True, "results": ['Click "Send": done.']}, 0)
     r = session._ledger.receipt()

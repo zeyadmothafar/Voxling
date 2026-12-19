@@ -3,14 +3,14 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "vayke"
-version = "0.4.0"
-description = "Vayke: an open-source voice and screen agent for Windows 10 and 11. Say it, and it is done."
+name = "voxling"
+version = "0.5.0"
+description = "Voxling: an open-source voice and screen agent for Windows 10 and 11. Say it, and it is done."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
-authors = [{ name = "Vayke contributors" }]
+authors = [{ name = "Voxling contributors" }]
 classifiers = [
   "Operating System :: Microsoft :: Windows :: Windows 10",
   "Operating System :: Microsoft :: Windows :: Windows 11",
@@ -45,25 +45,25 @@ dependencies = [
 [project.optional-dependencies]
 # Speech-to-text on your own machine (no key, nothing leaves the PC).
 local-voice = ["faster-whisper>=1.0"]
-# Kept so "vayke[connections]" still installs: the MCP SDK is now one of the dependencies above.
+# Kept so "voxling[connections]" still installs: the MCP SDK is now one of the dependencies above.
 connections = []
 dev = ["pytest>=8.0"]
 
 [project.urls]
-Homepage = "https://github.com/zeyadmothafar/Vayke"
-Issues = "https://github.com/zeyadmothafar/Vayke/issues"
+Homepage = "https://github.com/zeyadmothafar/Voxling"
+Issues = "https://github.com/zeyadmothafar/Voxling/issues"
 
 [project.scripts]
-vayke = "vayke.__main__:main"
+voxling = "voxling.__main__:main"
 
 [project.gui-scripts]
-vaykew = "vayke.__main__:main"
+voxlingw = "voxling.__main__:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-vayke = ["ui/assets/*", "ui/locales/*.json"]
+voxling = ["ui/assets/*", "ui/locales/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -72,7 +72,7 @@ pythonpath = ["src"]
 addopts = "-q"
 # Parts of a real PC a test needs. tests/conftest.py skips the test, with the reason, where the part
 # is missing (a GitHub runner has no sound device and may have no desktop); elsewhere it runs.
-# Real Office and the real Recycle Bin have their own skips (Office not installed, VAYKE_REAL_RECYCLE).
+# Real Office and the real Recycle Bin have their own skips (Office not installed, VOXLING_REAL_RECYCLE).
 markers = [
   "desktop: shows real windows, reads the screen or uses UI Automation; needs an interactive Windows desktop",
   "audio_output: reads the real speaker volume; needs a sound output device",

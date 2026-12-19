@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from vayke.core.keys import (
+from voxling.core.keys import (
     EXTENDED_KEYS,
     MODIFIERS,
     SIDED_MODIFIERS,
@@ -12,7 +12,7 @@ from vayke.core.keys import (
     display_combo,
     parse_combo,
 )
-from vayke.core.types import CommandError
+from voxling.core.types import CommandError
 
 
 def test_modifiers_are_the_contract_tuple():

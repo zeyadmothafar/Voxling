@@ -1,10 +1,10 @@
 # Connections: apps' own MCP servers
 
-Vayke can work directly in apps that publish an official MCP (Model Context Protocol)
+Voxling can work directly in apps that publish an official MCP (Model Context Protocol)
 server. Asking it to "add buy milk to Todoist" or "make a Jira ticket for this bug" then
 calls the app's own action, instead of clicking through the app's screens.
 
-The code is in `src/vayke/connections/`, and the settings page is in `src/vayke/ui/connections_page.py`.
+The code is in `src/voxling/connections/`, and the settings page is in `src/voxling/ui/connections_page.py`.
 
 ## Which apps (checked 2026-12-17)
 
@@ -15,14 +15,14 @@ a public client, PKCE, and a loopback redirect.
 | App | Server | Sign-in | Why it is on the list |
 |---|---|---|---|
 | Todoist | `https://ai.todoist.net/mcp` | OAuth (DCR + CIMD), free plan works | Tasks suit voice best ("remind me…", "what's due today"). Very active (registry v24, Dec 2026). |
-| Notion | `https://mcp.notion.com/mcp` | OAuth (DCR + CIMD), all plans | The most-used notes and docs app. GA. Refresh tokens rotate, so Vayke saves them immediately, and it uses one fixed loopback port. |
+| Notion | `https://mcp.notion.com/mcp` | OAuth (DCR + CIMD), all plans | The most-used notes and docs app. GA. Refresh tokens rotate, so Voxling saves them immediately, and it uses one fixed loopback port. |
 | Jira and Confluence | `https://mcp.atlassian.com/v2/mcp` | OAuth (DCR); loopback is on Atlassian's default redirect list | A large office user base. An org admin can remove loopback, and some tools spend Rovo credits. |
 | Linear | `https://mcp.linear.app/mcp` | OAuth (DCR + CIMD); API keys also accepted | Well maintained; has a read-only endpoint. |
-| GitHub | `https://api.githubcopilot.com/mcp/` | Personal access token, since GitHub has no open registration | Developers. A later step could register Vayke's own GitHub OAuth App. |
+| GitHub | `https://api.githubcopilot.com/mcp/` | Personal access token, since GitHub has no open registration | Developers. A later step could register Voxling's own GitHub OAuth App. |
 
 These were left out for now, each with its reason:
 
-- **Google Workspace:** Vayke would need its own Google Cloud client and probably Google's app verification.
+- **Google Workspace:** Voxling would need its own Google Cloud client and probably Google's app verification.
 - **Microsoft Work IQ:** needs tenant admin consent and is for work accounts only.
 - **Asana, HubSpot and Zoom:** each needs a per-vendor app registration.
 - **Slack, Dropbox, Figma and Canva:** only approved or listed clients can connect.
@@ -81,7 +81,7 @@ skill tool / do line ──► SkillRunner ──► McpToolSkill (mcp.<app>.<to
 ## Safety model
 
 - **Risk (`policy.py`).**
-  - Tool hints from the server (`readOnlyHint`, `destructiveHint`) are combined with Vayke's own reading of the tool's name, and the stricter answer wins.
+  - Tool hints from the server (`readOnlyHint`, `destructiveHint`) are combined with Voxling's own reading of the tool's name, and the stricter answer wins.
   - A tool runs without asking only when it reads. That means either the server marks it read-only, or the hint is absent and the name starts with a reading verb.
   - Its name must also not say it sends, posts, deletes, pays or changes access.
   - Everything else asks first, by voice or with the pill:
@@ -98,7 +98,7 @@ skill tool / do line ──► SkillRunner ──► McpToolSkill (mcp.<app>.<to
   - Pictures and binary parts are left out with a count, and results are capped at 6,000 characters.
   - The confirmation shows what will be sent (`Use Notion: create-pages (title "…")`), scrubbed and short.
 - **Secrets.**
-  - OAuth tokens, the client registration and access tokens live only in Windows Credential Manager, under `Vayke:mcp/<app>/…`. Long values are split over several entries.
+  - OAuth tokens, the client registration and access tokens live only in Windows Credential Manager, under `Voxling:mcp/<app>/…`. Long values are split over several entries.
   - `connections.json` holds only switches and server addresses.
   - Token values are added to the log scrubber as soon as they are read.
 - **Server choice.**
@@ -115,7 +115,7 @@ skill tool / do line ──► SkillRunner ──► McpToolSkill (mcp.<app>.<to
 Some AI assistants are not MCP servers: they are programs you run with one question and read the answer from. A
 connection of kind `cli` holds the program, an argument template with `{question}`, an optional working folder,
 a time limit, and how to read the answer (plain text, or one JSON field). The model asks one with
-`mcp.<app>.ask {"question": "..."}`; the code is in `src/vayke/connections/cli.py`.
+`mcp.<app>.ask {"question": "..."}`; the code is in `src/voxling/connections/cli.py`.
 
 | App | Arguments | Answer | Sources |
 |---|---|---|---|
@@ -131,7 +131,7 @@ What each needed on the PC checked (2026-12-19):
   (400 `model_not_found`), and loads the user's plugins and MCP servers (one, Canva, failed its OAuth on every
   run). `--ignore-user-config` leaves that file out (the sign-in still comes from `CODEX_HOME`), and the
   `--disable` flags keep plugins, apps and hooks out: a one-word question takes about 5 s. When an account still
-  refuses a model, Vayke asks once more with `-m <model>`, the first model Codex's own `models_cache.json` lists
+  refuses a model, Voxling asks once more with `-m <model>`, the first model Codex's own `models_cache.json` lists
   for the account (only that list is read). An older Codex that does not know an option gets `fallback_args`.
 - **Claude Code** was installed, but its sign-in had expired. `claude auth status` says so in 0.3 s.
 - **Antigravity** was installed and signed in; the card said "Set up" only because it had never been approved.
@@ -151,7 +151,7 @@ Safe defaults:
   `dontAsk`, which says no to anything else.
 - Grok's `dontAsk` mode refuses anything not allowed, and its tools are limited to reading. Cursor runs in `ask`
   mode without `--force`, so it changes no file.
-- Each one runs in an empty folder of Vayke's own (`%APPDATA%\Vayke\apps\<id>`) unless the user picks one.
+- Each one runs in an empty folder of Voxling's own (`%APPDATA%\Voxling\apps\<id>`) unless the user picks one.
 - Not checked: whether Grok's `--sandbox` is enforced on Windows (it is not used here).
 
 Running one: it is found on PATH or in its install folders, and is started only after the same first-run
@@ -169,7 +169,7 @@ Sign-in: once approved, each ready-made app's own quick check runs hidden when t
 10 minutes): `codex login status`, `claude auth status` (`loggedIn`), `agy login --status`, `cursor-agent
 status`. Grok has none, so its credentials file (`~/.grok/auth.json`) or `XAI_API_KEY` is used. "Sign in" opens
 a console window running the app's own sign-in (`codex login`, `claude auth login`, `agy login`, `grok login`,
-`cursor-agent login`); the user signs in there and in their browser, and Vayke asks the app again when the
+`cursor-agent login`); the user signs in there and in their browser, and Voxling asks the app again when the
 window closes.
 
 Detection: each app is looked up when the page opens (then cached for 15 s): its program on PATH and in its
@@ -183,13 +183,13 @@ Real MCP servers are left alone.
 
 ## Installing and testing
 
-- The official SDK (`mcp` 2.3, which on Windows also brings pywin32) is one of Vayke's dependencies; the
-  `connections` extra is kept, empty, so `pip install vayke[connections]` still works. A source install
-  made before that shows "Online apps need one more part of Vayke" with an **Add connections** button,
-  which runs `pip install "mcp>=2.3,<3"` in Vayke's own Python and says how it went; Connect stays off
+- The official SDK (`mcp` 2.3, which on Windows also brings pywin32) is one of Voxling's dependencies; the
+  `connections` extra is kept, empty, so `pip install voxling[connections]` still works. A source install
+  made before that shows "Online apps need one more part of Voxling" with an **Add connections** button,
+  which runs `pip install "mcp>=2.3,<3"` in Voxling's own Python and says how it went; Connect stays off
   until then. The Windows installer includes it
-  (`packaging/build.ps1` installs the extra, `vayke.spec` bundles the SDK's client side), and
-  `vayke --doctor` shows "App connections: available (MCP 2.3.0)".
+  (`packaging/build.ps1` installs the extra, `voxling.spec` bundles the SDK's client side), and
+  `voxling --doctor` shows "App connections: available (MCP 2.3.0)".
 - `tests/test_connections.py` and `tests/test_connections_ui.py` run without the SDK, against a
   stand-in session.
 - `tests/test_connections_mcp.py` runs against `tests/mcp_standin_server.py`, a stand-in notes app

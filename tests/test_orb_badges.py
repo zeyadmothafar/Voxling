@@ -17,18 +17,18 @@ import pytest
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 
-from vayke.core.config import Settings
-from vayke.ui import i18n
-from vayke.ui.bridge import AppContext, Bridge
-from vayke.ui.overlay import Overlay
-from vayke.ui.overlay_hit import BADGE_HIT_DIAMETER, BADGE_WORDS, BADGES, HIT_DIAMETER, BadgeSpot
+from voxling.core.config import Settings
+from voxling.ui import i18n
+from voxling.ui.bridge import AppContext, Bridge
+from voxling.ui.overlay import Overlay
+from voxling.ui.overlay_hit import BADGE_HIT_DIAMETER, BADGE_WORDS, BADGES, HIT_DIAMETER, BadgeSpot
 
 from tests.test_ui_overlay import Clock, english, offscreen, qapp  # noqa: F401 - fixtures
 
 TIPS = {
-    "allow_all": "Allow everything is on: Vayke acts without asking. Money and passwords still ask. Click to change.",
+    "allow_all": "Allow everything is on: Voxling acts without asking. Money and passwords still ask. Click to change.",
     "private": "Private conversation: nothing is saved. Click to turn it off.",
-    "camera": "Vayke can see your camera. Click to turn it off.",
+    "camera": "Voxling can see your camera. Click to turn it off.",
 }
 
 
@@ -61,7 +61,7 @@ def test_each_badge_spot_says_what_it_means_and_takes_only_a_left_click(offscree
             spot.clicked.connect(clicks.append)
             assert spot.toolTip() == TIPS[kind] and spot.accessibleDescription() == TIPS[kind]
             assert spot.accessibleName() == BADGE_WORDS[kind][0]
-            assert spot.property("vaykeGlass"), "its tooltip is Vayke's thin glass, not Windows' yellow box"
+            assert spot.property("voxlingGlass"), "its tooltip is Voxling's thin glass, not Windows' yellow box"
             assert spot.testAttribute(Qt.WidgetAttribute.WA_AlwaysShowToolTips), "the spot is never the active window"
             assert spot.focusPolicy() == Qt.FocusPolicy.NoFocus and spot.width() == BADGE_HIT_DIAMETER
             QTest.mouseClick(spot, Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier, _centre(spot))
@@ -71,7 +71,7 @@ def test_each_badge_spot_says_what_it_means_and_takes_only_a_left_click(offscree
         finally:
             spot.close()
             spot.deleteLater()
-    assert "Allow everything is on: Vayke acts without asking" in TIPS["allow_all"]
+    assert "Allow everything is on: Voxling acts without asking" in TIPS["allow_all"]
 
 
 def test_the_words_follow_the_interface_language(offscreen):
@@ -126,7 +126,7 @@ def test_private_and_camera_offer_to_turn_off(offscreen):
             assert spot is not None and spot.isVisible()
             QTest.mouseClick(spot, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, _centre(spot))
             menu = ov._badge_menu
-            assert menu is not None and menu.isVisible() and menu.property("vaykeGlass")
+            assert menu is not None and menu.isVisible() and menu.property("voxlingGlass")
             assert [a.text() for a in menu.actions()] == [item]
             assert asked == [] or asked[-1] != said, "nothing is turned off by the click alone"
             menu.actions()[0].trigger()

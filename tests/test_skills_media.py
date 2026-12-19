@@ -11,9 +11,9 @@ import sys
 
 import pytest
 
-from vayke.skills import base, media
-from vayke.skills.base import SkillContext
-from vayke.skills.system import BackendError
+from voxling.skills import base, media
+from voxling.skills.base import SkillContext
+from voxling.skills.system import BackendError
 
 
 class FakeMedia:
@@ -42,7 +42,7 @@ def fake(monkeypatch):
         raise AssertionError("a test tried to press a real media key")
 
     monkeypatch.setattr(media.MediaBackend, "press", forbidden)
-    from vayke.win import input as winput
+    from voxling.win import input as winput
 
     monkeypatch.setattr(winput.SendInputBackend, "post", forbidden)
     monkeypatch.setattr(winput, "_send_input", forbidden)
@@ -148,8 +148,8 @@ def test_app_names(aumid, name):
 
 def test_real_press_uses_tagged_media_keys(monkeypatch):
     """MediaBackend.press goes through SendInputBackend with the media key names; nothing is sent."""
-    from vayke.core.types import InputEvent
-    from vayke.win import input as winput
+    from voxling.core.types import InputEvent
+    from voxling.win import input as winput
 
     sent: list[list[InputEvent]] = []
     monkeypatch.setattr(winput.SendInputBackend, "post", lambda self, events: sent.append(list(events)))
@@ -163,10 +163,10 @@ _real_press = media.MediaBackend.press
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
-def test_media_key_events_carry_vaykes_tag():
-    """Translate (never send) a media key: it is extended and tagged as Vayke's own input."""
-    from vayke.core.types import InputEvent
-    from vayke.win import input as winput
+def test_media_key_events_carry_voxlings_tag():
+    """Translate (never send) a media key: it is extended and tagged as Voxling's own input."""
+    from voxling.core.types import InputEvent
+    from voxling.win import input as winput
 
     down = winput.SendInputBackend().translate(InputEvent("key_down", key="playpause"))[0]
     assert down.ki.wVk == 0xB3 and down.ki.dwExtraInfo == winput.OUR_TAG

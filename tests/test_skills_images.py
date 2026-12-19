@@ -12,9 +12,9 @@ import httpx
 import pytest
 from PIL import Image
 
-from vayke.skills import images
-from vayke.skills.base import REGISTRY
-from vayke.skills.runner import DraftTracker, SkillRunner
+from voxling.skills import images
+from voxling.skills.base import REGISTRY
+from voxling.skills.runner import DraftTracker, SkillRunner
 
 
 PROMPT = "A watercolor fox under a street lamp"
@@ -47,9 +47,9 @@ def http(monkeypatch):
 def runner(home, *, provider="gemini:chat", openai=OPENAI_KEY, gemini=GEMINI_KEY, confirmations=True):
     for name in ("Desktop", "Documents", "Pictures"):
         (home / name).mkdir(exist_ok=True)
-    # A request's pictures go to the user's save folder (core.save_place), here the old Pictures\Vayke.
+    # A request's pictures go to the user's save folder (core.save_place), here the old Pictures\Voxling.
     return SkillRunner(SimpleNamespace(provider=provider, confirmations=confirmations, save_ask=False,
-                                       save_folder=str(home / "Pictures" / "Vayke")),
+                                       save_folder=str(home / "Pictures" / "Voxling")),
                        secrets={"openai": openai, "gemini": gemini}, home=home, registry=REGISTRY)
 
 
@@ -107,7 +107,7 @@ def test_gemini_uses_final_image_and_disables_interaction_storage(tmp_path, http
     second = generate(r, {})
     assert first["ok"] and second["ok"]
     saved = [Path(result["data"]["path"]) for result in (first, second)]
-    assert saved[0] != saved[1] and all(path.parent == tmp_path / "Pictures" / "Vayke" for path in saved)
+    assert saved[0] != saved[1] and all(path.parent == tmp_path / "Pictures" / "Voxling" for path in saved)
     assert all(path.read_bytes() == png for path in saved)
     assert len(calls) == 2
     request = calls[0]
@@ -136,7 +136,7 @@ def test_declining_or_practicing_never_calls_the_image_api(tmp_path, http, png):
 
     assert generate(r, {}, confirm=decline)["status"] == "declined"
     assert generate(r, {}, mode="dry-run")["status"] == "practice"
-    assert not calls and not (tmp_path / "Pictures" / "Vayke").exists()
+    assert not calls and not (tmp_path / "Pictures" / "Voxling").exists()
 
 
 def test_rejects_existing_or_protected_destination_before_posting(tmp_path, http, png):
@@ -173,7 +173,7 @@ def test_http_error_is_private_and_never_retried_or_rerouted(tmp_path, http):
     result = generate(runner(tmp_path, provider="openai:chat"), {})
     assert not result["ok"] and "quota or credit" in result["summary"]
     assert OPENAI_KEY not in str(result) and PROMPT not in str(result)
-    assert not (tmp_path / "Pictures" / "Vayke").exists() and len(calls) == 1
+    assert not (tmp_path / "Pictures" / "Voxling").exists() and len(calls) == 1
 
 
 def test_rejects_invalid_image_and_prompt_containing_a_saved_key(tmp_path, http):
@@ -182,7 +182,7 @@ def test_rejects_invalid_image_and_prompt_containing_a_saved_key(tmp_path, http)
     assert not generate(r, {"prompt": f"An image of {OPENAI_KEY}"})["ok"] and not calls
     result = generate(r, {})
     assert not result["ok"] and "no usable PNG" in result["summary"]
-    assert not (tmp_path / "Pictures" / "Vayke").exists() and len(calls) == 1
+    assert not (tmp_path / "Pictures" / "Voxling").exists() and len(calls) == 1
 
 
 def test_five_images_are_one_approval_made_at_the_same_time(tmp_path, http, png):
@@ -200,7 +200,7 @@ def test_five_images_are_one_approval_made_at_the_same_time(tmp_path, http, png)
             return await slow(request)
 
     images_new_client = lambda: _httpx.AsyncClient(transport=_Slow())  # noqa: E731
-    import vayke.skills.images as mod
+    import voxling.skills.images as mod
     original = mod.new_client
     mod.new_client = images_new_client
     try:
@@ -225,7 +225,7 @@ def test_five_images_are_one_approval_made_at_the_same_time(tmp_path, http, png)
     assert all(Path(p).read_bytes() == png for p in paths)
     assert sorted(started) == sorted(prompts)
     assert took < 0.2 * 5 * 0.6, "the images were made one after another"
-    assert all(Path(p).parent == tmp_path / "Pictures" / "Vayke" for p in paths)
+    assert all(Path(p).parent == tmp_path / "Pictures" / "Voxling" for p in paths)
 
 
 def test_near_miss_arguments_from_the_live_model_are_accepted(tmp_path, http, png):
@@ -243,7 +243,7 @@ def test_near_miss_arguments_from_the_live_model_are_accepted(tmp_path, http, pn
 
 
 def test_a_generated_picture_can_open_in_paint(tmp_path, http, png, monkeypatch):
-    from vayke.skills import draw
+    from voxling.skills import draw
 
     http(lambda _: openai_response(png))
     opened = []

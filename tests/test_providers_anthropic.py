@@ -15,17 +15,17 @@ import httpx2
 import pytest
 from anthropic import DefaultAsyncHttpxClient
 
-from vayke.brain.providers import anthropic_provider as ap
-from vayke.brain.providers import base, make_provider
-from vayke.brain.providers.anthropic_provider import (
+from voxling.brain.providers import anthropic_provider as ap
+from voxling.brain.providers import base, make_provider
+from voxling.brain.providers.anthropic_provider import (
     FALLBACK_BETA,
     AnthropicProvider,
     effort_levels,
     fit_image_size,
     image_limits,
 )
-from vayke.core.config import Settings
-from vayke.core.types import ChatMessage, Provider, ProviderError
+from voxling.core.config import Settings
+from voxling.core.types import ChatMessage, Provider, ProviderError
 
 from .test_providers_helpers import JPEG, KEY, MESSAGES, Secrets, collect, deltas, no_key_anywhere, run, split_bytes
 
@@ -526,7 +526,7 @@ def test_make_provider_defaults():
 
 
 def test_base_url_override_obeys_the_cleartext_rule(monkeypatch):
-    monkeypatch.delenv("VAYKE_ALLOW_CLEARTEXT", raising=False)
+    monkeypatch.delenv("VOXLING_ALLOW_CLEARTEXT", raising=False)
     s = Settings()
     s.base_urls["anthropic"] = "http://10.0.0.5:8080"
     with pytest.raises(ProviderError) as ei:
@@ -602,7 +602,7 @@ def test_image_limits_by_model_generation():
 def test_fit_image_size_matches_the_documented_examples():
     assert fit_image_size(1920, 1080, 1568, 1568) == (1456, 819)
     assert fit_image_size(1075, 1520, 1568, 1568) == (924, 1307)
-    # Vayke's default frames are sent as they are, so Claude's pixels are frame pixels.
+    # Voxling's default frames are sent as they are, so Claude's pixels are frame pixels.
     assert fit_image_size(1280, 720, *image_limits("claude-opus-5-5")) == (1280, 720)
     assert fit_image_size(1280, 1024, *image_limits("claude-opus-5-5")) == (1280, 1024)
     assert fit_image_size(1280, 720, *image_limits("claude-haiku-4-5")) == (1280, 720)

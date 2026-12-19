@@ -8,13 +8,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from vayke.brain.live.base import LiveEvent, LiveUsage
-from vayke.brain.live.fake import FakeLiveBackend, FakeMic, FakeSpeaker
-from vayke.brain.live.session import LiveDeps, LiveSession
-from vayke.brain.loop import Outcome
-from vayke.core.config import Settings
-from vayke.core.safety import SafetyGate
-from vayke.core.types import ProviderError
+from voxling.brain.live.base import LiveEvent, LiveUsage
+from voxling.brain.live.fake import FakeLiveBackend, FakeMic, FakeSpeaker
+from voxling.brain.live.session import LiveDeps, LiveSession
+from voxling.brain.loop import Outcome
+from voxling.core.config import Settings
+from voxling.core.safety import SafetyGate
+from voxling.core.types import ProviderError
 from tests.test_brain_loop import FakeCapture, FakeElements, FakeInput, FakeMonitor, FakeShell, ScriptProvider
 
 
@@ -174,7 +174,7 @@ async def _no_sleep(_s: float) -> None:
 
 @pytest.fixture(autouse=True)
 def _home(tmp_path, monkeypatch):
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path))
 
 
 def make(*, mode="background", checker_turns=None, coordinate_space="pixels", echo=True, detector=True,
@@ -243,7 +243,7 @@ def test_start_and_stop_lifecycle_is_idempotent():
         h = make()
         await h.session.start()
         assert h.session.running and h.backend.connected
-        assert "Vayke" in h.backend.system and "Mode: In the background" in h.backend.system
+        assert "Voxling" in h.backend.system and "Mode: In the background" in h.backend.system
         # No camera tool: the camera is off until the user turns it on in Settings.
         assert {t.name for t in h.backend.tools} == {"act", "look", "find", "check", "say", "draw", "confirm", "task",
                                                     "screen_job", "mode", "private", "remember", "undo", "workflow"}
@@ -313,7 +313,7 @@ def test_mic_chunks_reach_the_backend_through_the_echo_guard_from_the_audio_thre
         h.speaker.is_playing, h.speaker.loudness = True, 0.7
         h.mic.feed(b"zz\x00\x00")
         await until(lambda: len(h.backend.audio) == 2)
-        assert h.backend.audio[1] == bytes(4)  # silenced while Vayke speaks
+        assert h.backend.audio[1] == bytes(4)  # silenced while Voxling speaks
         assert h.deps.echo.calls[1][1:] == (True, 0.7)
         await h.session.tick()
         assert h.ev.levels[-1] == (0.4, 0.7)
@@ -401,7 +401,7 @@ def test_audio_events_play_and_an_interruption_flushes_and_finishes_the_caption(
         await until(lambda: h.speaker.flushes == 1)
         assert h.speaker.played == [b"pcm1"]
         # No word-by-word caption: only the finished line.
-        assert h.ev.captions == [("vayke", "Opening it now", True)]
+        assert h.ev.captions == [("voxling", "Opening it now", True)]
         h.backend.push(LiveEvent("turn_complete"))
         h.backend.push(LiveEvent("audio", audio=b"pcm2"))
         await until(lambda: len(h.speaker.played) == 2)
@@ -419,18 +419,18 @@ def test_captions_show_whole_sentences_and_each_step_on_its_own_line():
         for piece in ("The ", "draft email", " is open.", " Anything ", "else"):
             h.backend.push(LiveEvent("transcript_out", text=piece))
         await until(lambda: any(c[1] == "The draft email is open." for c in h.ev.captions))
-        mine = [c for c in h.ev.captions if c[0] == "vayke"]
-        assert mine == [("vayke", "The draft email is open.", False)]  # never "The" or "The draft email"
+        mine = [c for c in h.ev.captions if c[0] == "voxling"]
+        assert mine == [("voxling", "The draft email is open.", False)]  # never "The" or "The draft email"
         h.backend.push(LiveEvent("transcript_out", final=True))
         await until(lambda: h.ev.captions[-1][2])
-        assert h.ev.captions[-1] == ("vayke", "The draft email is open. Anything else", True)
+        assert h.ev.captions[-1] == ("voxling", "The draft email is open. Anything else", True)
         await h.session.stop()
 
     run(main())
 
 
 def test_step_sentences_get_a_space_and_a_tool_call_ends_the_caption_line():
-    from vayke.brain.live.session import _whole_sentences
+    from voxling.brain.live.session import _whole_sentences
 
     assert _whole_sentences("Version 3.5 is") == ""
     assert _whole_sentences("Done. The draft") == "Done."
@@ -441,7 +441,7 @@ def test_step_sentences_get_a_space_and_a_tool_call_ends_the_caption_line():
         h.backend.push(LiveEvent("transcript_out", text="Reading the presentation."))
         h.backend.push(LiveEvent("transcript_out", text="Drafting the email."))
         await until(lambda: any("Drafting" in c[1] for c in h.ev.captions))
-        assert ("vayke", "Reading the presentation. Drafting the email.", False) in h.ev.captions
+        assert ("voxling", "Reading the presentation. Drafting the email.", False) in h.ev.captions
         await h.session.stop()
 
     run(main())
@@ -456,7 +456,7 @@ def test_captions_accumulate_into_whole_lines_with_finals():
         h.backend.push(LiveEvent("transcript_in", text="", final=True))
         h.backend.push(LiveEvent("transcript_out", text="Sure"))
         h.backend.push(LiveEvent("turn_complete"))
-        await until(lambda: ("vayke", "Sure", True) in h.ev.captions)
+        await until(lambda: ("voxling", "Sure", True) in h.ev.captions)
         you = [c for c in h.ev.captions if c[0] == "you"]
         assert you == [("you", "Open", False), ("you", "Open Note", False), ("you", "Open Notepad", False),
                        ("you", "Open Notepad", True)]
@@ -465,7 +465,7 @@ def test_captions_accumulate_into_whole_lines_with_finals():
     run(main())
 
 
-def test_user_line_is_finished_when_vayke_starts_answering():
+def test_user_line_is_finished_when_voxling_starts_answering():
     async def main():
         h = make()
         await h.session.start()
@@ -651,7 +651,7 @@ def test_silence_countdown_reports_then_ends_the_conversation():
 
 @pytest.mark.parametrize("kind", ["partial", "final", "empty_turn", "typed"])
 def test_silent_first_request_gets_one_retry_then_a_fresh_idle_period(kind, caplog):
-    from vayke.brain.live.session import REPLY_TEXT
+    from voxling.brain.live.session import REPLY_TEXT
 
     async def main():
         h = make(live_silence_end_s=20)
@@ -678,7 +678,7 @@ def test_silent_first_request_gets_one_retry_then_a_fresh_idle_period(kind, capl
         await until(lambda: "off" in h.ev.state_names)
         assert "reason=silence" in caplog.text and secret not in caplog.text
 
-    with caplog.at_level("INFO", logger="vayke.live"):
+    with caplog.at_level("INFO", logger="voxling.live"):
         run(main())
 
 
@@ -735,7 +735,7 @@ def test_speech_and_tools_reset_the_silence_countdown():
         h.clock.advance(59)
         await h.session.tick()
         assert h.session.running
-        h.speaker.is_playing = True  # Vayke speaking counts as activity too
+        h.speaker.is_playing = True  # Voxling speaking counts as activity too
         h.clock.advance(100)
         await h.session.tick()
         assert h.session.running
@@ -911,7 +911,7 @@ def test_a_tool_that_raises_becomes_an_error_result():
 
         h.session.tools.look = broken
         out = await call_tool(h, "look")
-        assert out["ok"] is False and "problem inside Vayke" in out["error"]
+        assert out["ok"] is False and "problem inside Voxling" in out["error"]
         assert h.session.running
         await h.session.stop()
 
@@ -1005,7 +1005,7 @@ def test_the_strong_noise_filter_sends_only_speech_with_a_lead_in():
 
 
 def test_a_model_quiet_after_a_tool_result_is_reminded_once_to_carry_on():
-    from vayke.brain.live.session import NUDGE_TEXT
+    from voxling.brain.live.session import NUDGE_TEXT
 
     async def main():
         h = make()
@@ -1024,7 +1024,7 @@ def test_a_model_quiet_after_a_tool_result_is_reminded_once_to_carry_on():
 
 
 def test_no_reminder_when_the_model_answers_after_the_tool_result():
-    from vayke.brain.live.session import NUDGE_TEXT
+    from voxling.brain.live.session import NUDGE_TEXT
 
     async def main():
         h = make()
@@ -1044,18 +1044,18 @@ class _AnnouncedDecider:
         self.yes, self.asked = yes, []
 
     async def ask(self, jpeg, context, questions):
-        from vayke.brain.decide import Answer
+        from voxling.brain.decide import Answer
 
         self.asked.append(context)
         return {q.key: Answer("yes_no", yes=self.yes, confidence=max(self.yes, 1 - self.yes)) for q in questions}
 
 
 def _reminders(h) -> list[str]:
-    return [t for t in h.backend.texts if t.startswith("(Vayke: the user's request is not finished yet")]
+    return [t for t in h.backend.texts if t.startswith("(Voxling: the user's request is not finished yet")]
 
 
 def test_slow_tools_get_one_reminder_even_after_the_stall_deadline():
-    from vayke.brain.live.session import NUDGE_TEXT
+    from voxling.brain.live.session import NUDGE_TEXT
 
     async def main():
         h = make()
@@ -1084,7 +1084,7 @@ def test_slow_tools_get_one_reminder_even_after_the_stall_deadline():
 
 @pytest.mark.parametrize("change", ["typed", "spoken", "interrupted", "stop"])
 def test_an_old_tool_result_never_prompts_after_the_user_takes_over(change):
-    from vayke.brain.live.session import NUDGE_TEXT
+    from voxling.brain.live.session import NUDGE_TEXT
 
     async def main():
         h = make()
@@ -1227,7 +1227,7 @@ def test_a_model_that_goes_quiet_mid_sentence_is_checked_and_reminded():
 
 
 def test_a_lost_end_of_speech_signal_does_not_keep_the_conversation_open():
-    from vayke.brain.live.base import LiveEvent
+    from voxling.brain.live.base import LiveEvent
 
     async def main():
         h = make(live_silence_end_s=60)
@@ -1260,7 +1260,7 @@ def test_the_quiet_spell_starts_when_a_wait_ends():
 def test_a_black_capture_is_reported_once_and_its_end_too():
     from types import SimpleNamespace
 
-    from vayke.brain.live.session import frame_is_black
+    from voxling.brain.live.session import frame_is_black
 
     assert frame_is_black(SimpleNamespace(thumb=bytes(64)))
     assert not frame_is_black(SimpleNamespace(thumb=bytes([8] * 60 + [200] * 4)))  # a dark scene with a light
@@ -1270,7 +1270,7 @@ def test_a_black_capture_is_reported_once_and_its_end_too():
 def test_the_camera_turns_on_only_when_asked_shows_instead_of_the_screen_and_always_closes(monkeypatch):
     from types import SimpleNamespace
 
-    import vayke.win.camera as camera_mod
+    import voxling.win.camera as camera_mod
 
     made = []
 
@@ -1328,7 +1328,7 @@ class _DoneClaimDecider:
         self.asked = []
 
     async def ask(self, jpeg, context, questions):
-        from vayke.brain.decide import Answer
+        from voxling.brain.decide import Answer
 
         self.asked.append([q.key for q in questions])
         yes = {"unfinished": 0.1, "claims_done": 0.9}
@@ -1336,7 +1336,7 @@ class _DoneClaimDecider:
 
 
 def _not_done(h) -> list[str]:
-    return [t for t in h.backend.texts if t.startswith("(Vayke: you said it is done, but the screen does not show")]
+    return [t for t in h.backend.texts if t.startswith("(Voxling: you said it is done, but the screen does not show")]
 
 
 @pytest.mark.parametrize("screen, last_step", [("no", "act"), ("yes", "act"), ("no", "skill"), ("no", "check"),
@@ -1398,7 +1398,7 @@ def test_a_done_claim_after_unconfirmed_clicks_is_checked_on_screen(screen, last
 
 
 def test_unverified_change_reads_the_steps():
-    from vayke.brain.live.session import unverified_change
+    from voxling.brain.live.session import unverified_change
 
     assert unverified_change(["act: ok. done"])
     assert not unverified_change(["look: ok.", "draw: ok. drawn"])  # the overlay changes nothing

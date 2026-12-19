@@ -1,33 +1,43 @@
 # Changelog
 
-All notable changes to Vayke are listed here. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Vayke uses
-[semantic versioning](https://semver.org/).
+All notable changes to Voxling (called Vayke up to 0.4.0, and Amrak before that)
+are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Voxling uses
+[semantic versioning](https://semver.org/). Older sections keep the name the app
+had then.
 
-No version has been released on GitHub yet. Version 0.4.0 has a draft release;
-the fixes under "Unreleased" are on `main` and will be in the next version.
+No version has been released on GitHub yet. Versions 0.4.0 and 0.5.0 have draft
+releases.
 
 ## [Unreleased]
 
+## [0.5.0] - draft release
+
+**Vayke is now Voxling.** Same app, same logo, new name. Installing 0.5.0 over
+Vayke replaces it in place: your settings, history, memory, workflows and saved
+keys move to the new name by themselves on first start (`%APPDATA%\Voxling`,
+`%LOCALAPPDATA%\Voxling`, `Voxling:` in Credential Manager), the old Start menu
+and startup entries are replaced, and "Vayke" still works as a name to call it by.
+
 ### Added
 
-- **Allow everything (expert).** Settings > Safety can stop Vayke asking before
+- **Allow everything (expert).** Settings > Safety can stop Voxling asking before
   ordinary risky actions. Money, passwords and codes, sensitive personal data
   and security changes still ask every time.
 - **Excel total rows**, and sorting by any column (number, header or letter).
-- **Your browser.** Vayke uses the browser you name, else your default, and asks
+- **Your browser.** Voxling uses the browser you name, else your default, and asks
   when unclear. Gmail and Outlook on the web get file attachments.
-- **"Let screenshots show Vayke"** in Settings > General, on by default.
-- **Where to save.** Vayke asks once per request where to save what it makes,
+- **"Let screenshots show Voxling"** in Settings > General, on by default.
+- **Where to save.** Voxling asks once per request where to save what it makes,
   unless you said; Settings > General > Saving files sets the default folder.
 - **Command-line apps as connections:** ready-made Grok, ChatGPT (Codex) and
   Antigravity entries, and a clearer Connections page with Try it and a guided
   Add your own.
-- **Code in your editor:** Vayke writes code to a file and opens it in VS Code
+- **Code in your editor:** Voxling writes code to a file and opens it in VS Code
   instead of typing it.
 - **Signs on the orb** explain themselves on hover, and a click changes them.
 - **Talk while working** in Settings > Conversation. "A little" (the default):
-  Vayke says its plan, speaks only at long steps, problems or questions, then
+  Voxling says its plan, speaks only at long steps, problems or questions, then
   says the result; every step still shows above the orb. "A lot" narrates each
   step as before.
 - **One step for common jobs:** find, open and read a file; Excel data into a
@@ -49,19 +59,19 @@ the fixes under "Unreleased" are on `main` and will be in the next version.
   invalid mode is gone. New Claude and Cursor entries. Each app has one card
   with one button for the next step (Get it, Turn on, Sign in, Try it), errors
   in plain words, and the technical part under Details. Online apps no longer
-  need the "vayke[connections]" extra: it is a normal part of Vayke, and an
+  need the "voxling[connections]" extra: it is a normal part of Voxling, and an
   older source install gets an Add connections button.
-- Vayke stays in English when you speak English, even with an accent, through
+- Voxling stays in English when you speak English, even with an accent, through
   long jobs and its own reminders. Arabic speakers still get Arabic.
-- In a noisy room, Vayke answers about 2 seconds after you finish a request
+- In a noisy room, Voxling answers about 2 seconds after you finish a request
   instead of waiting for the noise to stop.
 - "How many" questions get the true count of files, say whether subfolders
   were included, and say "at least" when counting stopped early.
 - A file still open in PowerPoint, Word or Excel can be attached to an email:
-  Vayke attaches a copy with the same name and leaves your document open. When
-  Windows says a file is in use, Vayke attaches a copy instead, or says why it
+  Voxling attaches a copy with the same name and leaves your document open. When
+  Windows says a file is in use, Voxling attaches a copy instead, or says why it
   could not and what to do.
-- "Make a presentation and email it" is faster: Vayke attaches the deck it just
+- "Make a presentation and email it" is faster: Voxling attaches the deck it just
   made by name instead of searching the disk for it, and remembers which way of
   pressing the attach button works in your browser.
 - Finding files is much faster: Windows Search first, then your usual folders,
@@ -70,27 +80,27 @@ the fixes under "Unreleased" are on `main` and will be in the next version.
 - Small slips in how the model writes a request are fixed when the meaning is
   certain; anything else is refused with the right names, never guessed.
 - Private mode can be left by voice, in all five languages.
-- Vayke stays in your language and dialect, and stops talking when you talk.
-- At a conversation spending limit, Vayke asks whether to raise it.
+- Voxling stays in your language and dialect, and stops talking when you talk.
+- At a conversation spending limit, Voxling asks whether to raise it.
 - Jobs no longer go silent in a noisy room; approvals are asked aloud; an error
   is said instead of ending the conversation.
 - YouTube: "go to minute 10" and summaries stay in the tab already playing.
 - Sorting a table keeps the header on top and the totals underneath.
 - A summary of a file goes into a new Word document on the first try.
-- Files Vayke has just made now attach to email drafts. A Word, Excel or PowerPoint file that
+- Files Voxling has just made now attach to email drafts. A Word, Excel or PowerPoint file that
   was never saved is saved first, and that file is attached. Outlook on this PC is used first
-  when it's set up. In the browser, Vayke waits for the page to finish loading before pressing
+  when it's set up. In the browser, Voxling waits for the page to finish loading before pressing
   the paperclip, then retries, and asks once before using the real mouse as a last try.
 - Gmail and Outlook on the web attachments are really attached and checked; a
   file path can never be typed into To, Cc, Bcc or Subject.
-- Vayke sees windows that are slow to read, like VS Code, again.
-- Vayke keeps the Arabic dialect you speak, and uses Modern Standard Arabic
+- Voxling sees windows that are slow to read, like VS Code, again.
+- Voxling keeps the Arabic dialect you speak, and uses Modern Standard Arabic
   when unsure, instead of drifting into Egyptian.
 
 ### Security and privacy
 
 - Password boxes, PIN and code fields and Windows sign-in windows are blacked
-  out of every picture Vayke sends or saves, live pictures included. A window
+  out of every picture Voxling sends or saves, live pictures included. A window
   that can't be checked is not sent.
 - With "Ask before risky actions" off, money, passwords, personal data and
   security changes still ask.
@@ -98,7 +108,7 @@ the fixes under "Unreleased" are on `main` and will be in the next version.
 - A custom app connection shows the exact program it will start and asks once.
 - A command's exit code alone no longer counts as proof that it worked, and
   programs a command started are checked after a timeout or stop.
-- Setup asks how Vayke should start and whether it may use your saved
+- Setup asks how Voxling should start and whether it may use your saved
   preferences, and says where history is kept.
 
 ## [0.4.0] - draft release

@@ -2,16 +2,16 @@
 
 `pyproject.toml` asks for lower bounds only (`pillow>=10.0`), so installing from
 source keeps working as packages move on. The files here pin every package, its
-dependencies included, at the exact version Vayke's tests last passed with, and
+dependencies included, at the exact version Voxling's tests last passed with, and
 list the sha256 of every file PyPI publishes for that version:
 
 | File | What it pins | Used by |
 |---|---|---|
-| `lock.txt` | what the installed app runs on: Vayke's dependencies and the `connections` extra (the MCP SDK, which the installer always ships) | `packaging/build.ps1`, so the release workflow |
+| `lock.txt` | what the installed app runs on: Voxling's dependencies and the `connections` extra (the MCP SDK, which the installer always ships) | `packaging/build.ps1`, so the release workflow |
 | `lock-dev.txt` | everything in `lock.txt` and the test tools (the `dev` extra) | `.github/workflows/tests.yml` |
 
 They are for 64-bit CPython 3.11 on Windows: platform markers were worked out
-for that. Install from them with hash checking, then Vayke itself without its
+for that. Install from them with hash checking, then Voxling itself without its
 dependencies, so nothing beyond the lock file is fetched:
 
 ```powershell

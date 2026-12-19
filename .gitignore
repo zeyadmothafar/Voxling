@@ -8,9 +8,11 @@ dist/
 *.log
 .env
 /scratch/
-# Local profiles and run transcripts, including portable VAYKE_HOME folders
+# Local profiles and run transcripts, including portable VOXLING_HOME folders (and the old names' files)
+voxling-memory.json*
 vayke-memory.json*
 **/data/runs/
+**/data/voxling.log*
 **/data/vayke.log*
 /runs/
 /settings.json

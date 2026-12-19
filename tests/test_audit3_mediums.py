@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import math
 
-from vayke.core.config import Settings, load_settings
+from voxling.core.config import Settings, load_settings
 
 
 def _load(tmp_path, raw: str):
@@ -62,12 +62,12 @@ def test_known_choice_values_in_settings_are_kept(tmp_path):
 
 
 def test_the_settings_choice_lists_match_the_modules_that_use_them():
-    from vayke.brain.decide import DECIDERS
-    from vayke.brain.live.prompt import ARABIC_DIALECTS
-    from vayke.brain.providers.base import EFFORT_SCALE
-    from vayke.core.config import CHOICES
-    from vayke.core.types import MODES
-    from vayke.ui import settings as ui
+    from voxling.brain.decide import DECIDERS
+    from voxling.brain.live.prompt import ARABIC_DIALECTS
+    from voxling.brain.providers.base import EFFORT_SCALE
+    from voxling.core.config import CHOICES
+    from voxling.core.types import MODES
+    from voxling.ui import settings as ui
 
     assert CHOICES["mode"] == MODES and CHOICES["decider"] == DECIDERS and CHOICES["effort"] == EFFORT_SCALE
     assert set(CHOICES["arabic_dialect"]) == {"match", *ARABIC_DIALECTS}
@@ -83,8 +83,8 @@ def test_open_with_never_starts_the_app_in_the_file_s_folder(tmp_path, monkeypat
     """A DLL planted next to a downloaded file must not be loaded by the app that opens it."""
     from types import SimpleNamespace
 
-    from vayke.skills import apps
-    from vayke.win import shell as sh
+    from voxling.skills import apps
+    from voxling.win import shell as sh
 
     program = tmp_path / "Program Files" / "Editor" / "editor.exe"
     program.parent.mkdir(parents=True)
@@ -127,7 +127,7 @@ def test_private_word_is_not_called_into_after_it_quit():
     (RPC_S_CALL_FAILED, 0x800706be, which faulthandler prints as a fatal exception)."""
     import ctypes
 
-    from vayke.skills import office
+    from voxling.skills import office
 
     events: list[str] = []
 
@@ -168,7 +168,7 @@ def test_private_word_is_not_called_into_after_it_quit():
 def test_private_word_that_did_not_quit_is_still_released():
     import ctypes
 
-    from vayke.skills import office
+    from voxling.skills import office
 
     events: list[str] = []
 

@@ -13,8 +13,8 @@
 ## Translations
 
 - [ ] No user-facing text changed
-- [ ] User-facing text changed, and I ran `python -m vayke.ui.i18n --extract`
-- [ ] `python -m vayke.ui.i18n --check --strict` passes
+- [ ] User-facing text changed, and I ran `python -m voxling.ui.i18n --extract`
+- [ ] `python -m voxling.ui.i18n --check --strict` passes
 
 ## Safety
 

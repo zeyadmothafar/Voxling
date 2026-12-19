@@ -17,17 +17,17 @@ from PIL import Image
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QRect, QRectF, Qt
 from PySide6.QtWidgets import QApplication, QLabel, QMenu, QWidget
 
-from vayke.core.config import Settings
-from vayke.ui import autostart, glass, motion
-from vayke.ui import overlay_win32 as win32
-from vayke.ui import shell_glass as SG
-from vayke.ui import widgets as W
-from vayke.ui.bridge import AppContext, Bridge
+from voxling.core.config import Settings
+from voxling.ui import autostart, glass, motion
+from voxling.ui import overlay_win32 as win32
+from voxling.ui import shell_glass as SG
+from voxling.ui import widgets as W
+from voxling.ui.bridge import AppContext, Bridge
 
 
 @pytest.fixture(scope="module")
 def app():
-    qapp = QApplication.instance() or QApplication(["vayke-tests", "-platform", "offscreen"])
+    qapp = QApplication.instance() or QApplication(["voxling-tests", "-platform", "offscreen"])
     if qapp.platformName() != "offscreen":
         pytest.skip("these tests open windows; they only run on Qt's offscreen platform")
     return qapp
@@ -35,7 +35,7 @@ def app():
 
 @pytest.fixture(autouse=True)
 def home(tmp_path, monkeypatch):
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path))
     monkeypatch.setattr(motion, "_system_animations", lambda: False)
     monkeypatch.setattr(motion, "_preference", "system")
 
@@ -141,7 +141,7 @@ def fake_capture(monkeypatch):
 
 
 def _glass_threads() -> list[threading.Thread]:
-    return [t for t in threading.enumerate() if t.name == "vayke-glass" and t.is_alive()]
+    return [t for t in threading.enumerate() if t.name == "voxling-glass" and t.is_alive()]
 
 
 def _wait(cond, timeout=2.0) -> bool:
@@ -196,7 +196,7 @@ def test_backdrop_worker_is_joined_when_its_widget_goes(app, keep, fake_capture)
 def test_backdrop_slows_down_while_nothing_changes(app, keep, fake_capture):
     """H31, M8: a backdrop that has found nothing new for a second is asked about 1.5 times a
     second; a move brings the full rate back."""
-    from vayke.ui import glass_hub
+    from voxling.ui import glass_hub
 
     w = _surface(keep)
     b = glass.Backdrop(w, lambda: QRectF(w.rect()), 12)
@@ -245,11 +245,11 @@ class FakeAffinity:
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows display affinity")
 def test_capture_exclusion_falls_back_to_monitor(app, keep, monkeypatch):
-    """H27: with "Let screenshots show Vayke" off, where WDA_EXCLUDEFROMCAPTURE is refused, the window
+    """H27: with "Let screenshots show Voxling" off, where WDA_EXCLUDEFROMCAPTURE is refused, the window
     is still kept out as a black box (WDA_MONITOR)."""
     from PySide6.QtGui import QGuiApplication
 
-    from vayke.win import capture
+    from voxling.win import capture
 
     w = _surface(keep)
     monkeypatch.setattr(QGuiApplication, "platformName", staticmethod(lambda: "windows"))
@@ -293,7 +293,7 @@ def test_glass_tip_hides_from_capture_as_it_shows(app, keep, monkeypatch):
 
 def test_overlay_excludes_every_window_even_after_a_failure(monkeypatch):
     """H27: all(...) stopped at the first window that failed; every window must still be asked."""
-    from vayke.ui.overlay import Overlay
+    from voxling.ui.overlay import Overlay
 
     asked: list = []
     modes = {"a": "frosted", "b": "live", "c": "live"}
@@ -381,7 +381,7 @@ def test_win32_prototypes_are_set_once():
 
 
 def test_tray_on_left_check_runs():
-    from vayke.ui.panel import windows_tray_on_left
+    from voxling.ui.panel import windows_tray_on_left
 
     assert windows_tray_on_left() in (True, False)
 
@@ -465,7 +465,7 @@ def test_fade_stack_two_quick_switches_leave_no_blank_page(app, keep, monkeypatc
 
 def test_notice_timer_is_tied_to_the_notice(app, keep, monkeypatch):
     """H30: the 9 s timer that drops an info notice dies with the notice (a language change rebuilds the panel)."""
-    from vayke.ui import panel as P
+    from voxling.ui import panel as P
 
     shots: list = []
 
@@ -484,7 +484,7 @@ def test_notice_timer_is_tied_to_the_notice(app, keep, monkeypatch):
 
 def test_tray_stop_stops_its_timers_and_listens_no_more(app):
     """H30: after stop() the done timer is off and the bridge no longer reaches the tray."""
-    from vayke.ui.tray import Tray
+    from voxling.ui.tray import Tray
 
     ctx = make_ctx()
     tray = Tray(ctx)
@@ -522,14 +522,14 @@ def test_busy_button_stops_spinning_while_hidden(app, keep, monkeypatch):
 
 def test_autostart_left_by_a_moved_install_reads_as_off(monkeypatch, tmp_path):
     """Polish row: a Run value pointing at a program that is gone starts nothing, so it is not shown as on."""
-    real = tmp_path / "Vayke.exe"
+    real = tmp_path / "Voxling.exe"
     real.write_bytes(b"")
     for registered, want in (
         (None, False),
-        ('"C:\\Old place\\Vayke\\Vayke.exe"', False),
+        ('"C:\\Old place\\Voxling\\Voxling.exe"', False),
         (f'"{real}"', True),
-        (f'"{real}" -m vayke', True),
-        ("vayke.exe", True),
+        (f'"{real}" -m voxling', True),
+        ("voxling.exe", True),
     ):
         monkeypatch.setattr(autostart, "current_command", lambda key_path=None, r=registered: r)
         assert autostart.is_enabled() is want, registered
@@ -557,8 +557,8 @@ def test_key_field_hides_a_shown_key_again(app, keep):
 
 def test_history_reload_reads_only_new_run_files(app, monkeypatch):
     """Polish row: reloading History after each request read every run file again on the UI thread."""
-    from vayke.brain import history as H
-    from vayke.ui import history as UH
+    from voxling.brain import history as H
+    from voxling.ui import history as UH
 
     for i in range(3):
         H.RunLog(f"Request {i}", "guide", "demo:").close("done", "Shown.")
@@ -580,7 +580,7 @@ def test_history_reload_reads_only_new_run_files(app, monkeypatch):
 
 def test_capture_hub_worker_has_its_own_stop_token(app, monkeypatch):
     """C7.2 for the overlay's hub: a restarted worker never shares the old one's stop flag."""
-    from vayke.ui.overlay_backdrop import CaptureHub
+    from voxling.ui.overlay_backdrop import CaptureHub
 
     monkeypatch.setattr(win32, "ScreenGrabber", FakeGrabber)
     hub = CaptureHub()
@@ -596,8 +596,8 @@ def test_capture_hub_worker_has_its_own_stop_token(app, monkeypatch):
 def test_capture_hub_sleeps_without_regions(app, monkeypatch):
     """H31: with nothing to capture (the overlay hidden, no glass showing) the shared glass
     worker waits for a region instead of waking once a second; disabled, the hub takes no part."""
-    from vayke.ui import glass_hub
-    from vayke.ui.overlay_backdrop import CaptureHub
+    from voxling.ui import glass_hub
+    from voxling.ui.overlay_backdrop import CaptureHub
 
     monkeypatch.setattr(win32, "ScreenGrabber", FakeGrabber)
     shared = glass_hub.shared()
@@ -621,9 +621,9 @@ def test_capture_hub_sleeps_without_regions(app, monkeypatch):
 
 def test_pill_shows_the_whole_command_it_asks_about(app):
     """The detail (often the command or path being approved) is no longer cut at two lines."""
-    from vayke.ui import i18n, theme
-    from vayke.ui.overlay_paint import _clean
-    from vayke.ui.overlay_pill import DETAIL_LINES, ConfirmPill
+    from voxling.ui import i18n, theme
+    from voxling.ui.overlay_paint import _clean
+    from voxling.ui.overlay_pill import DETAIL_LINES, ConfirmPill
 
     path = r"del /q C:\Users\someone\Documents\Projects\Quarterly report 2026\archive\old-drafts\*.docx"
     pill = ConfirmPill(theme.palette("light"))

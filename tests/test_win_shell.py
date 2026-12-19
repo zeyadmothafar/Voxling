@@ -1,4 +1,4 @@
-"""Tests for vayke.win.shell.
+"""Tests for voxling.win.shell.
 
 Nothing is launched and no window of the user's is activated: launching is
 replaced for the whole module, and the live tests only read window state or
@@ -14,9 +14,9 @@ from ctypes import wintypes
 
 import pytest
 
-from vayke.core.types import ShellBackend, WindowInfo
-from vayke.win import shell as sh
-from vayke.win.shell import (
+from voxling.core.types import ShellBackend, WindowInfo
+from voxling.win import shell as sh
+from voxling.win.shell import (
     AppEntry,
     AppIndex,
     WindowsShell,
@@ -330,7 +330,7 @@ def test_app_index_scans_once_off_thread_and_caches(monkeypatch):
     assert index.find("blender").value == "b.lnk"
     assert index.find("krita").kind == "aumid"
     assert index.find("nothing like it") is None
-    assert scans == ["vayke-app-index"]  # one scan, on its own thread
+    assert scans == ["voxling-app-index"]  # one scan, on its own thread
     assert index.age() < 5
     index.refresh().wait(5)
     assert len(scans) == 2
@@ -415,8 +415,8 @@ def test_live_foreground_is_a_real_window_and_never_ours():
 @windows_only
 @pytest.mark.desktop
 def test_live_own_windows_are_skipped(monkeypatch):
-    from vayke.win import dpi
-    from vayke.win.capture import ScreenCapture
+    from voxling.win import dpi
+    from voxling.win.capture import ScreenCapture
     from tests.test_win_capture import ColourWindow
 
     dpi.ensure_dpi_aware()
@@ -453,7 +453,7 @@ def test_live_own_windows_are_skipped(monkeypatch):
 
 @windows_only
 def test_live_window_at_pointer():
-    from vayke.win.capture import ScreenCapture
+    from voxling.win.capture import ScreenCapture
 
     s = WindowsShell(warm_index=False)
     x, y = ScreenCapture().cursor_pos()

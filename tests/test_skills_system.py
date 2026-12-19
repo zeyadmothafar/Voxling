@@ -13,9 +13,9 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from vayke.skills import base
-from vayke.skills import system
-from vayke.skills.base import SkillContext
+from voxling.skills import base
+from voxling.skills import system
+from voxling.skills.base import SkillContext
 
 
 # --------------------------------------------------------------------------- fakes and guards
@@ -319,7 +319,7 @@ def test_power_actions_always_ask(name, kind):
 def test_radio_off_asks_but_on_does_not():
     assert risk("system.wifi", on=False).level == "confirm"
     assert risk("system.wifi", on=False).kind == "network"
-    assert "Vayke" in risk("system.wifi", on=False).reason
+    assert "Voxling" in risk("system.wifi", on=False).reason
     assert risk("system.bluetooth", on=False).level == "confirm"
     assert risk("system.wifi", on=True).level == "safe"
     assert risk("system.bluetooth", on=True).level == "safe"

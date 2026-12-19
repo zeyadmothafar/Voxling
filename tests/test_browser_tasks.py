@@ -15,11 +15,11 @@ from typing import Any
 
 import pytest
 
-from vayke.core import private
-from vayke.core.config import load_settings
-from vayke.core.types import ActionResult, Element, WindowInfo
-from vayke.skills import browsers, video, web, webmail
-from vayke.skills.base import REGISTRY, SkillContext, load_all
+from voxling.core import private
+from voxling.core.config import load_settings
+from voxling.core.types import ActionResult, Element, WindowInfo
+from voxling.skills import browsers, video, web, webmail
+from voxling.skills.base import REGISTRY, SkillContext, load_all
 
 load_all()
 
@@ -482,8 +482,8 @@ def test_mail_draft_that_does_not_load_says_so(monkeypatch, fast, launched, deck
 
 
 def test_web_mail_skills_are_screen_skills_and_in_the_catalogue():
-    from vayke.core.access import _SCREEN_SKILLS
-    from vayke.skills.runner import CATALOGUE_BUDGET, catalogue
+    from voxling.core.access import _SCREEN_SKILLS
+    from voxling.skills.runner import CATALOGUE_BUDGET, catalogue
 
     assert {"web.mail_draft", "web.mail_attach"} <= _SCREEN_SKILLS
     listing = catalogue(REGISTRY)
@@ -500,8 +500,8 @@ def address(url: str) -> list[Element]:
 
 @pytest.fixture
 def screen(monkeypatch):
-    """Vayke's own window in front; a Brave window behind it plays the video."""
-    state = SimpleNamespace(front=WindowInfo(hwnd=1, app="vayke", title="Vayke"),
+    """Voxling's own window in front; a Brave window behind it plays the video."""
+    state = SimpleNamespace(front=WindowInfo(hwnd=1, app="voxling", title="Voxling"),
                             windows=[window(7, "brave", "Talk - YouTube - Brave")],
                             pages={7: address(f"youtube.com/watch?v={ID}")}, seeks=[], activated=[],
                             seek_answer=None, tabs={})
@@ -585,7 +585,7 @@ def test_the_video_in_front_still_wins(screen):
     assert "aaaaaaaaaaa" in result.data["url"] and not screen.activated  # already in front
 
 
-def test_the_summary_finds_the_video_behind_vaykes_window(screen):
+def test_the_summary_finds_the_video_behind_voxlings_window(screen):
     tab = video.find_video()
     assert tab.video.id == ID and tab.hwnd == 7 and not tab.front
     assert not screen.seeks and not screen.activated  # finding it changes nothing
@@ -599,7 +599,7 @@ def test_no_youtube_anywhere(screen):
 
 
 def test_the_seek_script_never_holds_the_title_as_code(monkeypatch):
-    from vayke.skills import system
+    from voxling.skills import system
 
     scripts = []
     monkeypatch.setattr(system, "powershell_json", lambda script, **kw: scripts.append(script) or None)
@@ -628,7 +628,7 @@ def test_the_seek_script_parses(tmp_path):
 
 
 # =========================================================================== attaching for real (v0.4.0 report)
-# Vayke made a deck, asked which browser, then web.mail_attach failed three times: UI Automation cannot write
+# Voxling made a deck, asked which browser, then web.mail_attach failed three times: UI Automation cannot write
 # the Windows Open dialog's "File name" combo box, so the skill closed the dialog. The model then fell back to
 # act steps and pasted the deck's path into Gmail's To box.
 
@@ -636,7 +636,7 @@ def test_the_seek_script_parses(tmp_path):
 def test_the_path_goes_only_into_the_dialogs_own_file_name_box(monkeypatch, fast, deck, tmp_path, caplog):
     fake = FakeMail()  # its combo box ignores UI Automation text, like the real dialog
     monkeypatch.setattr(webmail, "MAIL_UI", lambda: fake)
-    caplog.set_level("INFO", logger="vayke.skills.webmail")
+    caplog.set_level("INFO", logger="voxling.skills.webmail")
     result = run("web.mail_attach", {"attachments": [str(deck)]}, mail_ctx(tmp_path))
     assert result.ok and result.verified is True and fake.attached == [deck.name]
     assert fake.typed == str(deck.resolve())
@@ -663,7 +663,7 @@ def test_a_failed_attachment_is_honest_and_offers_the_folder(monkeypatch, fast, 
                                                               reason):
     fake = FakeMail(**setup)
     monkeypatch.setattr(webmail, "MAIL_UI", lambda: fake)
-    caplog.set_level("INFO", logger="vayke.skills.webmail")
+    caplog.set_level("INFO", logger="voxling.skills.webmail")
     result = run("web.mail_attach", {"attachments": [str(deck)]}, mail_ctx(tmp_path))
     assert not result.ok and result.verified is not True and result.data["reason"] == reason
     assert f"reason={reason}" in caplog.text
@@ -711,9 +711,9 @@ def test_ordinary_recipients_and_subjects_still_go_through():
 
 # ---- the act layer: the model's own steps cannot put a path in To, Cc, Bcc or Subject either
 
-from vayke.core.commands import parse_line  # noqa: E402
-from vayke.core.safety import PATH_IN_MAIL_FIELD, SafetyGate, is_mail_field, looks_like_path  # noqa: E402
-from vayke.core.types import WindowInfo  # noqa: E402
+from voxling.core.commands import parse_line  # noqa: E402
+from voxling.core.safety import PATH_IN_MAIL_FIELD, SafetyGate, is_mail_field, looks_like_path  # noqa: E402
+from voxling.core.types import WindowInfo  # noqa: E402
 
 GMAIL_COMPOSE = WindowInfo(hwnd=5, app="brave", title="Compose Mail - sam@example.com - Gmail - Brave")
 OUTLOOK_APP = WindowInfo(hwnd=6, app="OUTLOOK", title="Untitled - Message (HTML)")

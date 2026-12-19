@@ -1,4 +1,4 @@
-"""Command-line apps as connections (``vayke.connections.cli``), with fake programs: small Python scripts
+"""Command-line apps as connections (``voxling.connections.cli``), with fake programs: small Python scripts
 in a temporary folder. Never the real Grok, Codex or Antigravity: those are only found, never run."""
 from __future__ import annotations
 
@@ -13,13 +13,13 @@ from pathlib import Path
 
 import pytest
 
-from vayke.connections import cli, programs
-from vayke.connections import manager as M
-from vayke.connections.catalog import CLI_PRESETS, QUESTION, Catalog, CliPreset, ServerSpec, cli_preset, problem
-from vayke.connections.skills import CliAskSkill, catalogue, make_skills
-from vayke.connections.store import ConnectionsConfig, load_config, save_config
-from vayke.skills.base import SkillContext
-from vayke.win.credentials import MemorySecretStore
+from voxling.connections import cli, programs
+from voxling.connections import manager as M
+from voxling.connections.catalog import CLI_PRESETS, QUESTION, Catalog, CliPreset, ServerSpec, cli_preset, problem
+from voxling.connections.skills import CliAskSkill, catalogue, make_skills
+from voxling.connections.store import ConnectionsConfig, load_config, save_config
+from voxling.skills.base import SkillContext
+from voxling.win.credentials import MemorySecretStore
 
 from .test_job_objects import gone_within
 
@@ -92,7 +92,7 @@ FAKE = textwrap.dedent('''
 
 @pytest.fixture
 def home(tmp_path, monkeypatch):
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path / "home"))
     folder = tmp_path / "apps"
     folder.mkdir()
     script = folder / "fake.py"
@@ -135,7 +135,7 @@ def test_cli_specs_check_out_and_presets_are_safe_by_default():
     for preset in CLI_PRESETS:
         if preset.fallback_args:
             assert sum(a.count(QUESTION) for a in preset.fallback_args) == 1
-        assert preset.login_args, preset.id  # every ready-made app can be signed in from Vayke
+        assert preset.login_args, preset.id  # every ready-made app can be signed in from Voxling
     assert "--dangerously-skip-permissions" not in agy.args and "--yolo" not in cli_preset("grok").args
     grok = cli_preset("grok").spec()
     assert grok.output == "json" and grok.json_field == "text" and "dontAsk" in grok.args
@@ -387,7 +387,7 @@ def test_the_ask_skill_says_when_an_app_is_missing_or_signed_out(home, monkeypat
 
 
 def test_private_mode_on_this_pc_only_blocks_command_line_apps(mgr, monkeypatch):
-    from vayke.core import private
+    from voxling.core import private
 
     mgr.approve("fake", mgr.program("fake"))
     monkeypatch.setattr(private, "local_only", lambda: True)
@@ -436,7 +436,7 @@ def test_errors_are_said_in_plain_words(home, monkeypatch):
 def test_the_log_gets_the_programs_words_without_secrets_or_the_question(home, monkeypatch, caplog):
     spec = spec_for(home)
     monkeypatch.setenv("FAKE_MODE", "weird")
-    with caplog.at_level("WARNING", logger="vayke.connections.cli"):
+    with caplog.at_level("WARNING", logger="voxling.connections.cli"):
         cli.ask(spec, "my private question", key(spec))
     text = caplog.text
     assert "something odd happened" in text and "sk-abcdefghijklmnopqrstuvwxyz0123456789" not in text

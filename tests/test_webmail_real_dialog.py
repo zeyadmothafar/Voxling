@@ -1,8 +1,8 @@
 """web.mail_attach against a real browser and the real Windows Open dialog, out of sight.
 
-Opt-in (it starts browsers): set ``VAYKE_REAL_BROWSER_TESTS=1``. Each installed Chromium browser (Chrome,
+Opt-in (it starts browsers): set ``VOXLING_REAL_BROWSER_TESTS=1``. Each installed Chromium browser (Chrome,
 Edge, Brave) opens a local mock of Gmail's compose window (also one whose scripts are late, as Gmail's are) with a throwaway profile (Edge in InPrivate, so it
-never signs in), on a hidden desktop (``vayke.bench.desktop``): nothing shows on the screen and the real mouse
+never signs in), on a hidden desktop (``voxling.bench.desktop``): nothing shows on the screen and the real mouse
 and keyboard are never used. No Gmail account, nothing is sent, and only the processes the test started are
 stopped. The inner run is this file run as a script on that desktop."""
 from __future__ import annotations
@@ -51,36 +51,36 @@ document.getElementById('file').addEventListener('change', (ev) => {
 });
 </script></body></html>"""
 
-ENABLED = sys.platform == "win32" and os.environ.get("VAYKE_REAL_BROWSER_TESTS") == "1"
+ENABLED = sys.platform == "win32" and os.environ.get("VOXLING_REAL_BROWSER_TESTS") == "1"
 
 
 def _browsers() -> list[tuple[str, str]]:
     if not ENABLED:
         return []
-    from vayke.skills import browsers
+    from voxling.skills import browsers
 
     return [(b.key, b.exe) for b in browsers.installed() if b.key in ("chrome", "msedge", "brave") and b.exe
             and Path(b.exe).is_file()]
 
 
-@pytest.mark.skipif(not ENABLED, reason="starts real browsers: set VAYKE_REAL_BROWSER_TESTS=1")
+@pytest.mark.skipif(not ENABLED, reason="starts real browsers: set VOXLING_REAL_BROWSER_TESTS=1")
 @pytest.mark.parametrize("mode", ["plain", "late", "posted", "locked", "locked_read"])
 @pytest.mark.parametrize("key, exe", _browsers() or [pytest.param("", "", marks=pytest.mark.skip("no browser"))])
 def test_attach_through_the_real_open_dialog(tmp_path, key, exe, mode):
     """plain: the paperclip works at once. late: a press before the page's scripts are ready opens nothing
     (the user's 14:05 Gmail failure: one press, then no_dialog); the second press opens the file window.
     posted: the click posted as window messages (no real input) opens the file window by itself.
-    locked: another program holds the file with no sharing at all: the file window says it is in use; Vayke closes
+    locked: another program holds the file with no sharing at all: the file window says it is in use; Voxling closes
     that message and the window and, as no copy can be read either, says so (file_in_use), leaving nothing open.
     locked_read: the file is held the way an open Office document is (others may read it): it is attached, as
     the file itself or as a copy."""
-    from vayke.bench.desktop import HiddenDesktop
+    from voxling.bench.desktop import HiddenDesktop
 
     out = tmp_path / "result.json"
     env = dict(os.environ)
     env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
-    env["VAYKE_HOME"] = str(tmp_path / "home")
-    with HiddenDesktop(f"VaykeMailTest{os.getpid()}") as desk:
+    env["VOXLING_HOME"] = str(tmp_path / "home")
+    with HiddenDesktop(f"VoxlingMailTest{os.getpid()}") as desk:
         code = desk.run([sys.executable, __file__, str(out), key, exe, mode], env=env, timeout_s=150)
     result = json.loads(out.read_text(encoding="utf-8"))
     assert code == 0, result
@@ -99,7 +99,7 @@ def test_attach_through_the_real_open_dialog(tmp_path, key, exe, mode):
 
 
 def _inner(out: Path, key: str, exe: str, mode: str = "plain") -> int:
-    from vayke.bench.desktop import on_hidden_desktop
+    from voxling.bench.desktop import on_hidden_desktop
 
     report: dict = {}
 
@@ -110,7 +110,7 @@ def _inner(out: Path, key: str, exe: str, mode: str = "plain") -> int:
         report["error"] = "not on the hidden desktop"
         save()
         return 2
-    tmp = Path(tempfile.mkdtemp(prefix="vayke-mailtest-"))
+    tmp = Path(tempfile.mkdtemp(prefix="voxling-mailtest-"))
     page = tmp / "compose.html"
     page.write_text(MOCK.replace("__MODE__", "late" if mode == "late" else "plain"), encoding="utf-8")
     deck = tmp / "Deck One.pptx"
@@ -119,8 +119,8 @@ def _inner(out: Path, key: str, exe: str, mode: str = "plain") -> int:
             "--disable-sync", "--new-window"] + (["--inprivate"] if key == "msedge" else []) + [page.as_uri()]
     browser = subprocess.Popen(args)
     try:
-        from vayke.skills import webmail
-        from vayke.skills.base import SkillContext
+        from voxling.skills import webmail
+        from voxling.skills.base import SkillContext
 
         found = None
         for _ in range(80):  # the page loading

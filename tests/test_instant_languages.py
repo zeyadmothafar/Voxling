@@ -9,11 +9,11 @@ from __future__ import annotations
 
 import pytest
 
-from vayke.core.commands import parse_line
-from vayke.core.instant import (
+from voxling.core.commands import parse_line
+from voxling.core.instant import (
     LANGUAGES, LINE_REPEATS, InstantState, _LINE_TEXT, describe_instant, match_instant, normalise,
 )
-from vayke.core.safety import SafetyGate
+from voxling.core.safety import SafetyGate
 
 from .test_brain_loop import make, run
 
@@ -425,7 +425,7 @@ def test_normalise():
 @pytest.mark.parametrize("said, lines", [
     ("por favor, next tab", ["press ctrl+tab"]),
     ("please افتح كروم", ['open "chrome"']),
-    ("Vayke، افتح كروم", ['open "chrome"']),
+    ("Voxling، افتح كروم", ['open "chrome"']),
     ("افتح notepad", ['open "notepad"']),
     ("s'il te plaît, scroll down", ["scroll 0 3"]),
     ("next tab لو سمحت", ["press ctrl+tab"]),
@@ -522,7 +522,7 @@ def test_an_instant_step_names_the_action_not_the_keys():
     ("nl", "Tabblad sluiten", '"chrome" openen'),
 ])
 def test_step_text_reads_in_the_interface_language(code, close_tab, opened):
-    from vayke.ui import i18n
+    from voxling.ui import i18n
 
     try:
         i18n.set_language(code)

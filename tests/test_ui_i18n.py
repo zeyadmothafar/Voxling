@@ -2,7 +2,7 @@
 plurals, the string catalogue, nothing left untranslated in the windows,
 switching language without a restart, and right-to-left mirroring.
 
-Everything runs on Qt's offscreen platform against a temporary VAYKE_HOME and
+Everything runs on Qt's offscreen platform against a temporary VOXLING_HOME and
 an in-memory secret store, like test_ui_shell. Catalogue tests use a small
 fixture catalogue in a temporary folder; the real catalogues are only read.
 """
@@ -27,10 +27,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from vayke.core.config import Settings
-from vayke.ui import autostart, i18n, motion
-from vayke.ui import widgets as W
-from vayke.ui.bridge import AppContext, Bridge
+from voxling.core.config import Settings
+from voxling.ui import autostart, i18n, motion
+from voxling.ui import widgets as W
+from voxling.ui.bridge import AppContext, Bridge
 
 UI = Path(i18n.__file__).resolve().parent
 
@@ -51,7 +51,7 @@ class MemSecrets:
 
 @pytest.fixture(scope="session")
 def app():
-    qapp = QApplication.instance() or QApplication(["vayke-tests", "-platform", "offscreen"])
+    qapp = QApplication.instance() or QApplication(["voxling-tests", "-platform", "offscreen"])
     if qapp.platformName() != "offscreen":
         pytest.skip("these tests open windows; they only run on Qt's offscreen platform")
     return qapp
@@ -60,8 +60,8 @@ def app():
 @pytest.fixture(autouse=True)
 def english(tmp_path, monkeypatch):
     """English to start with, whatever this PC's display language, and English
-    again afterwards; a throwaway VAYKE_HOME; no audio, no autostart, no motion."""
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
+    again afterwards; a throwaway VOXLING_HOME; no audio, no autostart, no motion."""
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path))
     monkeypatch.delenv(i18n.PSEUDO_ENV, raising=False)
     monkeypatch.setattr(i18n, "system_language", lambda: "en")
     monkeypatch.setattr(autostart, "set_enabled", lambda enabled, key_path=None: True)
@@ -161,7 +161,7 @@ def test_lookup_uses_the_catalogue_and_falls_back_to_english(catalogues):
     assert i18n.tr("") == ""
     assert i18n.set_language("es") is False, "the same language again changes nothing"
     i18n.set_language("de")
-    assert i18n.current() == "en", "a language Vayke does not speak means English"
+    assert i18n.current() == "en", "a language Voxling does not speak means English"
 
 
 def test_placeholders_are_filled_after_lookup(catalogues):
@@ -186,7 +186,7 @@ def test_plurals_follow_each_language(catalogues):
 
 
 def test_messages_from_outside_the_ui_are_translated_whole(catalogues):
-    from vayke.core.text import N_, fmt, fmt_n, join, marked
+    from voxling.core.text import N_, fmt, fmt_n, join, marked
 
     (catalogues / "es.json").write_text(json.dumps({
         "Could not reach {service}.": "No se pudo conectar con {service}.",
@@ -252,13 +252,13 @@ def test_pseudo_language_is_longer_bracketed_and_keeps_placeholders():
 # --------------------------------------------------------------------------- the catalogue
 
 
-SRC = UI.parent  # src/vayke: text outside the UI is marked with vayke.core.text (N_, fmt, fmt_n)
+SRC = UI.parent  # src/voxling: text outside the UI is marked with voxling.core.text (N_, fmt, fmt_n)
 _MARKED = {"tr": 1, "tr_n": 2, "N_": 1, "fmt": 1, "fmt_n": 2}  # marker -> how many leading arguments are text
 
 
 def _tr_calls():
     """(file, line, function, first argument node) of every tr/tr_n/N_ call in the UI and every
-    N_/fmt/fmt_n call in the rest of src/vayke."""
+    N_/fmt/fmt_n call in the rest of src/voxling."""
     skip = {"ui/i18n.py", "ui/demo_shell.py", "ui/demo_overlay.py", "core/text.py"}
     for path in sorted(SRC.rglob("*.py")):
         rel = path.relative_to(SRC).as_posix()
@@ -283,7 +283,7 @@ def test_every_wrapped_string_is_in_strings_json_and_every_catalogue():
             if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
                 source_texts.add(arg.value)
     missing = sorted(source_texts - listed)
-    assert not missing, f"run `python -m vayke.ui.i18n --extract`: {missing[:10]}"
+    assert not missing, f"run `python -m voxling.ui.i18n --extract`: {missing[:10]}"
     assert not sorted(listed - source_texts), "strings.json lists text the source no longer uses"
     assert len(listed) > 400
     for code in i18n.TRANSLATED:
@@ -322,7 +322,7 @@ def test_arabic_catalogue_offers_the_extra_plural_forms():
 
 
 def _sample_runs() -> None:
-    from vayke.core.config import runs_dir
+    from voxling.core.config import runs_dir
 
     now = time.time()
     rows = [{"kind": "start", "t": now - 60, "title": "Open my Downloads folder", "mode": "background"},
@@ -355,11 +355,11 @@ def _visible_texts(root: QWidget) -> list[tuple[str, str, str]]:
 def _is_value(text: str) -> bool:
     """Words that are not the interface's: the brand, names, numbers, ids."""
     t = text.strip()
-    names = {"Vayke", "MIT"} | {name for _, name in i18n.available()}
+    names = {"Voxling", "MIT"} | {name for _, name in i18n.available()}
     names |= {info.label for info in W.catalog()} | set(W.PROVIDER_LABELS.values())  # product names
-    from vayke.connections.catalog import CLI_PRESETS, CURATED
+    from voxling.connections.catalog import CLI_PRESETS, CURATED
 
-    names |= {s.name for s in CURATED if s.name != "Jira and Confluence"}  # apps Vayke connects to
+    names |= {s.name for s in CURATED if s.name != "Jira and Confluence"}  # apps Voxling connects to
     names |= {p.name for p in CLI_PRESETS if p.name != "ChatGPT (Codex)"}  # command-line apps it asks
     return (t in names or re.fullmatch(r"[\d\s:.,%+×/-]+", t) is not None
             or re.fullmatch(r"<? ?\$[\d,.]+", t) is not None  # amounts of money, such as $0.04
@@ -370,10 +370,10 @@ def _is_value(text: str) -> bool:
 
 
 def test_no_user_visible_string_is_left_unwrapped(app, ctx, keep):
-    from vayke.ui.history import HistoryWindow
-    from vayke.ui.onboarding import Onboarding
-    from vayke.ui.panel import Panel
-    from vayke.ui.settings import SettingsWindow
+    from voxling.ui.history import HistoryWindow
+    from voxling.ui.onboarding import Onboarding
+    from voxling.ui.panel import Panel
+    from voxling.ui.settings import SettingsWindow
 
     _sample_runs()
     i18n.set_language("xx")
@@ -393,7 +393,7 @@ def test_no_user_visible_string_is_left_unwrapped(app, ctx, keep):
 
 
 def test_switching_language_rebuilds_windows_and_the_tray_menu(app, ctx, keep):
-    from vayke.ui.tray import Tray
+    from voxling.ui.tray import Tray
 
     tray = Tray(ctx)
     tray.start()
@@ -402,7 +402,7 @@ def test_switching_language_rebuilds_windows_and_the_tray_menu(app, ctx, keep):
     old_settings, old_panel, old_menu = tray.settings_window, tray.panel, tray.menu
     keep(old_settings)
     page = old_settings.page()
-    assert [a.text() for a in tray.menu.actions()][-1] == "Quit Vayke"
+    assert [a.text() for a in tray.menu.actions()][-1] == "Quit Voxling"
     assert ctx.settings.ui_language == "system" and old_settings.ui_language.data() == "system"
 
     # the Language row: pick the long pseudo-language (as a user picks Français)
@@ -426,14 +426,14 @@ def test_switching_language_rebuilds_windows_and_the_tray_menu(app, ctx, keep):
     keep(tray.settings_window)
     keep(tray.panel)
     assert i18n.current() == "en"
-    assert [a.text() for a in tray.menu.actions() if not a.isSeparator()][-1] == "Quit Vayke"
-    assert tray.settings_window.windowTitle() == "Vayke settings"
+    assert [a.text() for a in tray.menu.actions() if not a.isSeparator()][-1] == "Quit Voxling"
+    assert tray.settings_window.windowTitle() == "Voxling settings"
     tray.stop()
 
 
 def test_settings_and_setup_have_a_language_row(app, ctx, keep):
-    from vayke.ui.onboarding import Onboarding
-    from vayke.ui.settings import SettingsWindow
+    from voxling.ui.onboarding import Onboarding
+    from voxling.ui.settings import SettingsWindow
 
     win = SettingsWindow(ctx)
     keep(win)
@@ -461,7 +461,7 @@ def _x_in(window: QWidget, widget: QWidget) -> float:
 
 @pytest.mark.parametrize("lang", ["xx-rtl", "ar"])
 def test_right_to_left_mirrors_the_header_and_the_segmented_control(app, ctx, keep, lang):
-    from vayke.ui.settings import SettingsWindow
+    from voxling.ui.settings import SettingsWindow
 
     ltr = SettingsWindow(ctx)
     keep(ltr)
@@ -501,7 +501,7 @@ def test_right_to_left_mirrors_the_header_and_the_segmented_control(app, ctx, ke
 
 
 def test_arabic_uses_a_font_with_arabic_letters(app):
-    from vayke.ui import theme
+    from voxling.ui import theme
 
     i18n.set_language("ar")
     assert theme.font(10).family() in theme.ARABIC_FAMILIES

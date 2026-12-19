@@ -8,8 +8,8 @@ import sys
 import httpx
 import pytest
 
-import vayke.brain.providers as providers
-from vayke.brain.providers import (
+import voxling.brain.providers as providers
+from voxling.brain.providers import (
     CATALOG,
     FakeProvider,
     fast_spec_for,
@@ -18,13 +18,13 @@ from vayke.brain.providers import (
     make_provider,
     split_spec,
 )
-from vayke.brain.providers import base
-from vayke.brain.providers.compatible import CompatibleProvider
-from vayke.brain.providers.fake import demo_script
-from vayke.brain.providers.gemini_provider import GeminiProvider
-from vayke.brain.providers.openai_provider import OpenAIProvider
-from vayke.core.config import Settings
-from vayke.core.types import ChatMessage, Provider, ProviderError, ProviderInfo
+from voxling.brain.providers import base
+from voxling.brain.providers.compatible import CompatibleProvider
+from voxling.brain.providers.fake import demo_script
+from voxling.brain.providers.gemini_provider import GeminiProvider
+from voxling.brain.providers.openai_provider import OpenAIProvider
+from voxling.core.config import Settings
+from voxling.core.types import ChatMessage, Provider, ProviderError, ProviderInfo
 
 from .test_providers_helpers import JPEG, KEY, MESSAGES, Secrets, collect, deltas, no_key_anywhere, run
 
@@ -100,7 +100,7 @@ def test_split_spec():
 
 
 def test_importing_the_package_does_not_load_an_sdk():
-    code = "import sys, vayke.brain.providers as p; assert p.CATALOG; print('anthropic' in sys.modules)"
+    code = "import sys, voxling.brain.providers as p; assert p.CATALOG; print('anthropic' in sys.modules)"
     import subprocess
 
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
@@ -197,7 +197,7 @@ def test_base_url_override_is_used():
 
 
 def test_hosted_vendors_refuse_cleartext(monkeypatch):
-    monkeypatch.delenv("VAYKE_ALLOW_CLEARTEXT", raising=False)
+    monkeypatch.delenv("VOXLING_ALLOW_CLEARTEXT", raising=False)
     for vendor in ("openai", "gemini", "openrouter", "groq"):
         s = Settings()
         s.base_urls[vendor] = "http://proxy.example.com/v1"
@@ -350,13 +350,13 @@ def test_fake_check_close_and_options():
 
 def _demo_messages(mode_line: str, size: str = "1280 x 720") -> list[ChatMessage]:
     return [
-        ChatMessage("system", f"You are Vayke.\nCommands\n...\n{mode_line}\n"),
+        ChatMessage("system", f"You are Voxling.\nCommands\n...\n{mode_line}\n"),
         ChatMessage("user", f"Request: show me\n\nScreenshot: attached, {size} pixels.\n", images=[JPEG]),
     ]
 
 
 def _commands(text: str):
-    from vayke.core.commands import parse_line
+    from voxling.core.commands import parse_line
 
     return [parse_line(line) for line in text.splitlines() if line.strip()]
 
@@ -422,7 +422,7 @@ def test_demo_streams_in_small_pieces_with_delays():
 
 
 def test_demo_lines_parse_with_the_real_grammar():
-    pytest.importorskip("vayke.core.commands")  # written by another module; skip until it lands
+    pytest.importorskip("voxling.core.commands")  # written by another module; skip until it lands
     for acting in (True, False):
         cmds = _commands("\n".join(demo_script(1280, 720, acting=acting)))
         assert cmds[0].verb == "say" and cmds[-1].verb == "done"
