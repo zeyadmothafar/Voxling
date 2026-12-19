@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from vayke.connections import policy
-from vayke.connections.catalog import CURATED, ServerSpec, problem
+from vayke.connections.catalog import CLI_PRESETS, CURATED, ServerSpec, problem
 from vayke.connections.manager import (
     CONNECTED, ERROR, OFF, REAUTH, SIGNED_OUT, ConnectionManager, NeedsSignIn, install,
 )
@@ -135,7 +135,8 @@ def test_config_round_trip_has_no_secrets(tmp_path):
     back = load_config(p)
     assert back.own == [] and back.enabled == {}
     # own servers appear only after the user allowed them
-    assert [s.id for s in ConnectionsConfig(own=cfg.own).catalog().all()] == [s.id for s in CURATED]
+    assert [s.id for s in ConnectionsConfig(own=cfg.own).catalog().all()] == \
+        [s.id for s in CURATED] + [p.id for p in CLI_PRESETS]
 
 
 def test_vault_splits_long_values_over_entries():

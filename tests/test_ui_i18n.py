@@ -357,9 +357,10 @@ def _is_value(text: str) -> bool:
     t = text.strip()
     names = {"Vayke", "MIT"} | {name for _, name in i18n.available()}
     names |= {info.label for info in W.catalog()} | set(W.PROVIDER_LABELS.values())  # product names
-    from vayke.connections.catalog import CURATED
+    from vayke.connections.catalog import CLI_PRESETS, CURATED
 
     names |= {s.name for s in CURATED if s.name != "Jira and Confluence"}  # apps Vayke connects to
+    names |= {p.name for p in CLI_PRESETS if p.name != "ChatGPT (Codex)"}  # command-line apps it asks
     return (t in names or re.fullmatch(r"[\d\s:.,%+×/-]+", t) is not None
             or re.fullmatch(r"<? ?\$[\d,.]+", t) is not None  # amounts of money, such as $0.04
             or re.match(r"https?://", t) is not None

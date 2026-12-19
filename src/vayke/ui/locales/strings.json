@@ -2154,87 +2154,262 @@
   },
   {
     "text": "Add, find and complete your Todoist tasks and projects.",
-    "where": "src/vayke/connections/catalog.py:96",
+    "where": "src/vayke/connections/catalog.py:117",
     "note": "what the Todoist connection does"
   },
   {
     "text": "Search, read and write your Notion pages and databases.",
-    "where": "src/vayke/connections/catalog.py:102",
+    "where": "src/vayke/connections/catalog.py:123",
     "note": "what the Notion connection does"
   },
   {
     "text": "Jira and Confluence",
-    "where": "src/vayke/connections/catalog.py:107",
+    "where": "src/vayke/connections/catalog.py:128",
     "note": "two Atlassian products, the name of one connection; keep the product names"
   },
   {
     "text": "Search and create Jira issues and Confluence pages in your Atlassian site.",
-    "where": "src/vayke/connections/catalog.py:108",
+    "where": "src/vayke/connections/catalog.py:129",
     "note": "what the Atlassian connection does"
   },
   {
     "text": "Find, create and update Linear issues, projects and comments.",
-    "where": "src/vayke/connections/catalog.py:114",
+    "where": "src/vayke/connections/catalog.py:135",
     "note": "what the Linear connection does"
   },
   {
     "text": "Read and manage GitHub issues, pull requests and repositories.",
-    "where": "src/vayke/connections/catalog.py:120",
+    "where": "src/vayke/connections/catalog.py:141",
     "note": "what the GitHub connection does"
   },
   {
+    "text": "Ask Grok, xAI's assistant, through its Grok Build app on this PC.",
+    "where": "src/vayke/connections/catalog.py:204",
+    "note": "what the Grok connection does"
+  },
+  {
+    "text": "Open PowerShell and run: grok login",
+    "where": "src/vayke/connections/catalog.py:210",
+    "note": "how to sign in to Grok's command-line app; keep \"grok login\" as is"
+  },
+  {
+    "text": "Ask Grok what's new in AI this week",
+    "where": "src/vayke/connections/catalog.py:216",
+    "note": "an example of what the user can say"
+  },
+  {
+    "text": "Ask Grok to explain this error in simple words",
+    "where": "src/vayke/connections/catalog.py:217",
+    "note": "an example of what the user can say"
+  },
+  {
+    "text": "It can only read files, and only in its own folder.",
+    "where": "src/vayke/connections/catalog.py:218",
+    "note": "the safe mode a command-line app runs in"
+  },
+  {
+    "text": "ChatGPT (Codex)",
+    "where": "src/vayke/connections/catalog.py:221",
+    "note": "name of the connection to OpenAI's Codex command-line app; keep \"ChatGPT\" and \"Codex\""
+  },
+  {
+    "text": "Ask ChatGPT through OpenAI's Codex app on this PC.",
+    "where": "src/vayke/connections/catalog.py:222",
+    "note": "what the ChatGPT (Codex) connection does"
+  },
+  {
+    "text": "Open PowerShell and run: codex login",
+    "where": "src/vayke/connections/catalog.py:228",
+    "note": "how to sign in to the Codex command-line app; keep \"codex login\" as is"
+  },
+  {
+    "text": "Ask ChatGPT for three names for my bakery",
+    "where": "src/vayke/connections/catalog.py:233",
+    "note": "an example of what the user can say"
+  },
+  {
+    "text": "Ask ChatGPT to check this sentence for mistakes",
+    "where": "src/vayke/connections/catalog.py:234",
+    "note": "an example of what the user can say"
+  },
+  {
+    "text": "Read-only: it cannot change your files.",
+    "where": "src/vayke/connections/catalog.py:235",
+    "note": "the safe mode a command-line app runs in"
+  },
+  {
+    "text": "Have Google Antigravity's agent answer a question or plan a task, from its app on this PC.",
+    "where": "src/vayke/connections/catalog.py:239",
+    "note": "what the Antigravity connection does"
+  },
+  {
+    "text": "Open PowerShell and run: agy login",
+    "where": "src/vayke/connections/catalog.py:245",
+    "note": "how to sign in to Antigravity's command-line app; keep \"agy login\" as is"
+  },
+  {
+    "text": "Have Antigravity plan a website for my shop",
+    "where": "src/vayke/connections/catalog.py:248",
+    "note": "an example of what the user can say"
+  },
+  {
+    "text": "Ask Antigravity how to speed up my laptop",
+    "where": "src/vayke/connections/catalog.py:249",
+    "note": "an example of what the user can say"
+  },
+  {
+    "text": "It asks before any change, and with no one to answer, it changes nothing.",
+    "where": "src/vayke/connections/catalog.py:250",
+    "note": "the safe mode a command-line app runs in"
+  },
+  {
+    "text": "Add buy milk to my Todoist for tomorrow",
+    "where": "src/vayke/connections/catalog.py:261",
+    "note": "an example of what the user can say"
+  },
+  {
+    "text": "Find my Notion page about the trip",
+    "where": "src/vayke/connections/catalog.py:262",
+    "note": "an example of what the user can say"
+  },
+  {
+    "text": "Show my open Jira issues",
+    "where": "src/vayke/connections/catalog.py:263",
+    "note": "an example of what the user can say"
+  },
+  {
+    "text": "What Linear issues are assigned to me?",
+    "where": "src/vayke/connections/catalog.py:264",
+    "note": "an example of what the user can say"
+  },
+  {
+    "text": "List my open GitHub pull requests",
+    "where": "src/vayke/connections/catalog.py:265",
+    "note": "an example of what the user can say"
+  },
+  {
+    "text": "Ask {app} …",
+    "where": "src/vayke/connections/catalog.py:277",
+    "note": "an example of what the user can say; {app} is a name the user gave Placeholders {app} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "Use {app} to …",
+    "where": "src/vayke/connections/catalog.py:278",
+    "note": "an example of what the user can say; {app} is a name the user gave Placeholders {app} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "Vayke couldn't find {app} on this PC. Install it from {link}, or pick its program with Browse in Settings > Connections.",
+    "where": "src/vayke/connections/cli.py:58",
+    "note": "a command-line app such as Grok is not installed; {link} is a web address Placeholders {app}, {link} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "Vayke couldn't find the program {program}. Install it, or pick it with Browse.",
+    "where": "src/vayke/connections/cli.py:59",
+    "note": "the program of a command-line app the user added was not found; {program} is a name such as grok Placeholders {program} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "{app} needs you to sign in first. {how}",
+    "where": "src/vayke/connections/cli.py:60",
+    "note": "a command-line app is installed but not signed in; {how} says how to sign in Placeholders {app}, {how} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "{app} took longer than {seconds} seconds, so Vayke stopped it.",
+    "where": "src/vayke/connections/cli.py:61",
+    "note": "a command-line app took too long; {app} is an app such as Grok Placeholders {app}, {seconds} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "Vayke stopped {app} before it answered.",
+    "where": "src/vayke/connections/cli.py:62",
+    "note": "a command-line app was stopped; {app} is an app such as Grok Placeholders {app} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "{app} ended with an error (exit code {code}).",
+    "where": "src/vayke/connections/cli.py:63",
+    "note": "a command-line app failed; {app} is an app such as Grok, {code} a number Placeholders {app}, {code} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "{app} finished but printed no answer.",
+    "where": "src/vayke/connections/cli.py:64",
+    "note": "a command-line app gave no output; {app} is an app such as Grok Placeholders {app} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "Windows could not start {app}.",
+    "where": "src/vayke/connections/cli.py:65",
+    "note": "a command-line app could not be started; {app} is an app such as Grok Placeholders {app} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "Command-line apps can only run on Windows.",
+    "where": "src/vayke/connections/cli.py:66",
+    "note": "why a command-line app did not run"
+  },
+  {
+    "text": "Open the app once yourself and sign in, then try again.",
+    "where": "src/vayke/connections/cli.py:383",
+    "note": "how to sign in to a command-line app the user added"
+  },
+  {
+    "text": "Vayke needs your yes before it runs {app} the first time. Press Try it in Settings > Connections.",
+    "where": "src/vayke/connections/cli.py:402",
+    "note": "a command-line app was not approved yet; \"Try it\" is a button Placeholders {app} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "The working folder of {app} does not exist: {folder}",
+    "where": "src/vayke/connections/cli.py:408",
+    "note": "{folder} is a path Placeholders {app}, {folder} are filled in by Vayke: keep them, you may move them."
+  },
+  {
     "text": "Connections need an extra part of Vayke that is not installed.",
-    "where": "src/vayke/connections/manager.py:75",
+    "where": "src/vayke/connections/manager.py:79",
     "note": "shown on the Connections page when the MCP package is missing"
   },
   {
     "text": "Sign in again to keep using this connection.",
-    "where": "src/vayke/connections/manager.py:76",
+    "where": "src/vayke/connections/manager.py:80",
     "note": "a connection's sign-in expired"
   },
   {
     "text": "{app} did not accept the access key. Replace it to keep using this connection.",
-    "where": "src/vayke/connections/manager.py:77",
+    "where": "src/vayke/connections/manager.py:81",
     "note": "a connection's access key (token) was refused; {app} is an app such as GitHub Placeholders {app} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Vayke could not reach this app after several tries.",
-    "where": "src/vayke/connections/manager.py:78",
+    "where": "src/vayke/connections/manager.py:82",
     "note": "a connection kept failing"
   },
   {
     "text": "{app} took too long to answer, so Vayke stopped waiting.",
-    "where": "src/vayke/connections/manager.py:79",
+    "where": "src/vayke/connections/manager.py:83",
     "note": "why a step did not work; {app} is an app such as Notion Placeholders {app} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "The connection to {app} dropped during this step. It may or may not have been done; check in {app}.",
-    "where": "src/vayke/connections/manager.py:80",
+    "where": "src/vayke/connections/manager.py:84",
     "note": "why a step did not work; {app} is an app such as Notion Placeholders {app} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "{app} could not be reached.",
-    "where": "src/vayke/connections/manager.py:81",
+    "where": "src/vayke/connections/manager.py:85",
     "note": "why a connection failed; {app} is an app such as Notion Placeholders {app} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "This connection is not available.",
-    "where": "src/vayke/connections/manager.py:391",
+    "where": "src/vayke/connections/manager.py:400, src/vayke/connections/manager.py:516",
     "note": "a connection that no longer exists"
   },
   {
     "text": "{app} has no such action now.",
-    "where": "src/vayke/connections/manager.py:607",
+    "where": "src/vayke/connections/manager.py:710",
     "note": "why a step did not work; {app} is an app such as Notion Placeholders {app} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "The program for {app} was not found on this PC.",
-    "where": "src/vayke/connections/manager.py:744",
+    "where": "src/vayke/connections/manager.py:847",
     "note": "why a connection failed; {app} is the name of a connection Placeholders {app} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "{app} did not answer in time.",
-    "where": "src/vayke/connections/manager.py:746",
+    "where": "src/vayke/connections/manager.py:849",
     "note": "why a connection failed; {app} is an app such as Notion Placeholders {app} are filled in by Vayke: keep them, you may move them."
   },
   {
@@ -2366,6 +2541,31 @@
     "text": "That app has no such action.",
     "where": "src/vayke/connections/skills.py:585, src/vayke/connections/skills.py:480, src/vayke/connections/skills.py:574, src/vayke/connections/skills.py:598, src/vayke/connections/skills.py:488",
     "note": "why a step did not work"
+  },
+  {
+    "text": "Vayke will run {app} on this PC with your question.",
+    "where": "src/vayke/connections/skills.py:632",
+    "note": "the question before asking a command-line app the user added; {app} is its name Placeholders {app} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "Ask {app}: {question}",
+    "where": "src/vayke/connections/skills.py:638",
+    "note": "a step: ask a command-line app such as Grok; {question} is what is asked Placeholders {app}, {question} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "There is no question to ask.",
+    "where": "src/vayke/connections/skills.py:644",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "Your connection {name} started a command-line app as if it were an MCP server, so it could not work. Vayke now uses its ready-made {app} entry instead: press Try it to check it.",
+    "where": "src/vayke/connections/store.py:116",
+    "note": "a one-time note on the Connections page; {name} is the user's name for it, {app} an app such as Grok Placeholders {app}, {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
+  },
+  {
+    "text": "Your connection {name} is a command-line app, not an MCP server, so Vayke now runs it as one, with the question as {question}. Press Try it to check it.",
+    "where": "src/vayke/connections/store.py:117",
+    "note": "a one-time note on the Connections page; {name} is the user's name for it; keep {question} as is Placeholders {name}, {question} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Practice",
@@ -2870,8 +3070,8 @@
   },
   {
     "text": "Save",
-    "where": "src/vayke/core/instant.py:666, src/vayke/ui/widgets.py:3316, src/vayke/ui/workflows_page.py:105",
-    "note": "Button label: keep it short. saves a workflow"
+    "where": "src/vayke/core/instant.py:666, src/vayke/ui/connections_page.py:252, src/vayke/ui/connections_page.py:639, src/vayke/ui/widgets.py:3316, src/vayke/ui/workflows_page.py:105",
+    "note": "Button label: keep it short. button that saves a connection of the user's own saves a workflow"
   },
   {
     "text": "Find on the page",
@@ -6143,288 +6343,639 @@
   },
   {
     "text": "Not connected",
-    "where": "src/vayke/ui/connections_page.py:40, src/vayke/ui/connections_page.py:41",
+    "where": "src/vayke/ui/connections_page.py:48, src/vayke/ui/connections_page.py:49",
     "note": "state of a connection to an app such as Notion"
   },
   {
     "text": "Connecting…",
-    "where": "src/vayke/ui/connections_page.py:42",
+    "where": "src/vayke/ui/connections_page.py:50",
     "note": "state of a connection to an app such as Notion"
   },
   {
     "text": "Reconnecting…",
-    "where": "src/vayke/ui/connections_page.py:43",
+    "where": "src/vayke/ui/connections_page.py:51",
     "note": "state of a connection to an app such as Notion"
   },
   {
     "text": "Finish signing in in your browser…",
-    "where": "src/vayke/ui/connections_page.py:44",
+    "where": "src/vayke/ui/connections_page.py:52",
     "note": "state of a connection: the app's sign-in page is open in the browser"
   },
   {
     "text": "Not working",
-    "where": "src/vayke/ui/connections_page.py:45",
+    "where": "src/vayke/ui/connections_page.py:53",
     "note": "state of a connection to an app such as Notion"
   },
   {
     "text": "Signed out",
-    "where": "src/vayke/ui/connections_page.py:46",
+    "where": "src/vayke/ui/connections_page.py:54",
     "note": "state of a connection whose sign-in expired or was refused"
   },
   {
     "text": "Waiting for your yes",
-    "where": "src/vayke/ui/connections_page.py:47",
+    "where": "src/vayke/ui/connections_page.py:55, src/vayke/ui/connections_page.py:75",
     "note": "state of a server of the user's own that runs a program on this PC, before the user approved the program"
   },
   {
     "text": "Start it",
-    "where": "src/vayke/ui/connections_page.py:49",
+    "where": "src/vayke/ui/connections_page.py:57",
     "note": "button that approves starting a program on this PC for a server of the user's own"
   },
   {
     "text": "Sign in again",
-    "where": "src/vayke/ui/connections_page.py:50",
+    "where": "src/vayke/ui/connections_page.py:58",
     "note": "button that opens an app's sign-in again after it expired"
   },
   {
     "text": "Replace key",
-    "where": "src/vayke/ui/connections_page.py:51",
+    "where": "src/vayke/ui/connections_page.py:59",
     "note": "button for pasting a new access key after the app refused the old one"
   },
   {
     "text": "Connected, switched off",
-    "where": "src/vayke/ui/connections_page.py:52",
+    "where": "src/vayke/ui/connections_page.py:60",
     "note": "state of a connection: signed in, but the user turned it off for now"
   },
   {
     "text": "Vayke asks before anything that sends, posts, deletes, pays or changes settings in a connected app. What an app returns is treated as information, never as instructions. Sign-ins are kept in Windows Credential Manager.",
-    "where": "src/vayke/ui/connections_page.py:53",
+    "where": "src/vayke/ui/connections_page.py:61",
     "note": "how connections are kept safe, on the Connections page"
   },
   {
+    "text": "Connect Vayke to the apps you use, then just ask, such as \"Ask Grok …\" or \"Add milk to my Todoist\".",
+    "where": "src/vayke/ui/connections_page.py:64",
+    "note": "the first line of the Connections page; keep the app names"
+  },
+  {
+    "text": "AI assistants you have installed on this PC. Vayke runs the app with your question, hidden, and reads its answer to you. Your question goes to that app's own service, with your account there.",
+    "where": "src/vayke/ui/connections_page.py:65",
+    "note": "under the heading \"AI assistants on this PC\""
+  },
+  {
+    "text": "Try it",
+    "where": "src/vayke/ui/connections_page.py:66",
+    "note": "button that asks a connected app a harmless test question"
+  },
+  {
+    "text": "Set up",
+    "where": "src/vayke/ui/connections_page.py:67",
+    "note": "button that sets up a command-line app on this PC (shows what it runs and asks first)"
+  },
+  {
+    "text": "Not installed",
+    "where": "src/vayke/ui/connections_page.py:69",
+    "note": "state of a command-line app such as Grok: it is not on this PC"
+  },
+  {
+    "text": "Installed",
+    "where": "src/vayke/ui/connections_page.py:70",
+    "note": "state of a command-line app such as Grok: it is on this PC, not set up yet"
+  },
+  {
+    "text": "Installed, needs sign-in",
+    "where": "src/vayke/ui/connections_page.py:71",
+    "note": "state of a command-line app such as Grok"
+  },
+  {
+    "text": "Ready",
+    "where": "src/vayke/ui/connections_page.py:72",
+    "note": "state of a command-line app such as Grok: set up and ready to ask"
+  },
+  {
+    "text": "Asking…",
+    "where": "src/vayke/ui/connections_page.py:73",
+    "note": "state of a command-line app: Vayke is asking it a test question"
+  },
+  {
+    "text": "Needs sign-in",
+    "where": "src/vayke/ui/connections_page.py:74",
+    "note": "state of a command-line app such as Grok: installed but not signed in"
+  },
+  {
+    "text": "Web app",
+    "where": "src/vayke/ui/connections_page.py:78",
+    "note": "a kind of connection: an app's MCP server on the internet"
+  },
+  {
+    "text": "MCP program",
+    "where": "src/vayke/ui/connections_page.py:79",
+    "note": "a kind of connection: an MCP server that runs as a program on this PC"
+  },
+  {
+    "text": "Command-line app",
+    "where": "src/vayke/ui/connections_page.py:80",
+    "note": "a kind of connection: an AI assistant or tool run with a command, such as grok"
+  },
+  {
+    "text": "An app's MCP server on the internet. Its documentation gives the address.",
+    "where": "src/vayke/ui/connections_page.py:83",
+    "note": "explains one kind of connection"
+  },
+  {
+    "text": "An MCP server that runs as a program on this PC, such as one started with npx.",
+    "where": "src/vayke/ui/connections_page.py:84",
+    "note": "explains one kind of connection; keep \"npx\" as is"
+  },
+  {
+    "text": "An AI assistant or tool you run with a command, such as grok or codex. Vayke runs it with your question and reads its answer.",
+    "where": "src/vayke/ui/connections_page.py:85",
+    "note": "explains one kind of connection; keep \"grok\" and \"codex\" as is"
+  },
+  {
+    "text": "{app} answered: {answer}",
+    "where": "src/vayke/ui/connections_page.py:87",
+    "note": "the result of Try it or Test; {app} is an app such as Grok, {answer} its words Placeholders {answer}, {app} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "Vayke couldn't find a way to ask it one question in its help. Look in its documentation for a \"print\", \"prompt\" or \"exec\" option, then write the arguments yourself.",
+    "where": "src/vayke/ui/connections_page.py:88",
+    "note": "result of Detect on the Connections page; keep the quoted option names"
+  },
+  {
+    "text": "Its help says: \"{line}\". Suggested arguments: {args}. Check them, then press Test.",
+    "where": "src/vayke/ui/connections_page.py:89",
+    "note": "result of Detect; {line} is a line of the program's help, {args} the arguments Vayke suggests Placeholders {args}, {line} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "This looks right. Save it, then press Connect to sign in.",
+    "where": "src/vayke/ui/connections_page.py:90",
+    "note": "result of Test for a web app on the Connections page"
+  },
+  {
+    "text": "Vayke found {path}. Save it, then press Connect: Vayke shows what it starts and asks first.",
+    "where": "src/vayke/ui/connections_page.py:91",
+    "note": "result of Test for an MCP program; {path} is the program's full path Placeholders {path} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "AI assistants on this PC",
+    "where": "src/vayke/ui/connections_page.py:172",
+    "note": "Heading of a group of settings. heading of the list of command-line AI apps such as Grok"
+  },
+  {
+    "text": "Online apps",
+    "where": "src/vayke/ui/connections_page.py:177",
+    "note": "Heading of a group of settings. heading of the list of online apps Vayke can connect to, such as Notion"
+  },
+  {
     "text": "Install Vayke with its connections part (vayke[connections]) to use them.",
-    "where": "src/vayke/ui/connections_page.py:99",
+    "where": "src/vayke/ui/connections_page.py:178",
     "note": "Notice shown in a window. how to fix a missing part; keep \"vayke[connections]\" as is"
   },
   {
-    "text": "Apps",
-    "where": "src/vayke/ui/connections_page.py:103, src/vayke/ui/settings.py:40, src/vayke/ui/settings.py:1238",
-    "note": "Heading of a group of settings. heading of the list of apps Vayke can connect to settings page name in the side rail: where Vayke may act and look, app by app Page title or the lead sentence under it."
-  },
-  {
     "text": "Staying safe",
-    "where": "src/vayke/ui/connections_page.py:109",
+    "where": "src/vayke/ui/connections_page.py:187",
     "note": "Heading of a group of settings. heading: how connections are kept safe"
   },
   {
-    "text": "Your own servers",
-    "where": "src/vayke/ui/connections_page.py:112",
-    "note": "Heading of a group of settings. heading: MCP servers the user adds themselves (for technical users)"
+    "text": "Add your own",
+    "where": "src/vayke/ui/connections_page.py:190",
+    "note": "Heading of a group of settings. heading: connections the user adds themselves"
   },
   {
-    "text": "Let me add my own servers",
-    "where": "src/vayke/ui/connections_page.py:114, src/vayke/ui/connections_page.py:113",
-    "note": "Settings row: a title or its one-line description. Switch label."
+    "text": "Let me add my own",
+    "where": "src/vayke/ui/connections_page.py:192, src/vayke/ui/connections_page.py:191",
+    "note": "Settings row: a title or its one-line description. description of the switch for adding connections of the user's own Switch label. switch that allows adding connections of the user's own"
   },
   {
-    "text": "For technical users: connect any MCP server by its address, or a program on this PC.",
-    "where": "src/vayke/ui/connections_page.py:114",
-    "note": "Settings row: a title or its one-line description."
+    "text": "Connect an app Vayke doesn't list: a web app's or program's MCP server, or a command-line app.",
+    "where": "src/vayke/ui/connections_page.py:192",
+    "note": "Settings row: a title or its one-line description. description of the switch for adding connections of the user's own"
   },
   {
     "text": "I understand, turn it on",
-    "where": "src/vayke/ui/connections_page.py:118",
+    "where": "src/vayke/ui/connections_page.py:196",
     "note": "Notice shown in a window. button that accepts the warning about servers of the user's own"
   },
   {
-    "text": "Web address",
-    "where": "src/vayke/ui/connections_page.py:123",
-    "note": "two kinds of MCP server: one reached at a web address, one started as a program on this PC"
+    "text": "1. What do you want to add?",
+    "where": "src/vayke/ui/connections_page.py:216",
+    "note": "Settings row: a title or its one-line description. first step of adding a connection"
   },
   {
-    "text": "Program on this PC",
-    "where": "src/vayke/ui/connections_page.py:123",
-    "note": "two kinds of MCP server: one reached at a web address, one started as a program on this PC"
+    "text": "2. Details",
+    "where": "src/vayke/ui/connections_page.py:218",
+    "note": "second step of adding a connection: its fields"
   },
   {
     "text": "Sign in in the browser",
-    "where": "src/vayke/ui/connections_page.py:124",
+    "where": "src/vayke/ui/connections_page.py:219",
     "note": "how a server is signed in to: a personal access key (token) the user pastes"
   },
   {
     "text": "Access key",
-    "where": "src/vayke/ui/connections_page.py:124",
+    "where": "src/vayke/ui/connections_page.py:219",
     "note": "how a server is signed in to: a personal access key (token) the user pastes"
   },
   {
     "text": "No sign-in",
-    "where": "src/vayke/ui/connections_page.py:125",
+    "where": "src/vayke/ui/connections_page.py:220",
     "note": "how a server is signed in to: not at all"
   },
   {
     "text": "Name, such as My tracker",
-    "where": "src/vayke/ui/connections_page.py:127",
+    "where": "src/vayke/ui/connections_page.py:222",
     "note": "Placeholder text in an empty field. placeholder in a field; keep it short"
   },
   {
-    "text": "Add server",
-    "where": "src/vayke/ui/connections_page.py:129",
-    "note": "Button label: keep it short. button that adds an MCP server of the user's own"
+    "text": "Browse…",
+    "where": "src/vayke/ui/connections_page.py:226, src/vayke/ui/connections_page.py:628, src/vayke/ui/connections_page.py:635",
+    "note": "Button label: keep it short. button that picks a program or folder in a file dialog"
   },
   {
-    "text": "Sign-in",
-    "where": "src/vayke/ui/connections_page.py:132",
-    "note": "Settings row: a title or its one-line description. label: how a server is signed in to"
+    "text": "Detect",
+    "where": "src/vayke/ui/connections_page.py:227",
+    "note": "Button label: keep it short. button that reads a program's help to suggest how to ask it a question"
   },
   {
-    "text": "Address",
-    "where": "src/vayke/ui/connections_page.py:133, src/vayke/ui/connections_page.py:405, src/vayke/ui/onboarding.py:395, src/vayke/ui/onboarding.py:396, src/vayke/ui/settings.py:603",
-    "note": "Settings row: a title or its one-line description. label: a server's web address, or the program to start label: the program to start for a server on this PC Accessible name, read aloud by screen readers. field label: the web address of a local service"
+    "text": "Read the program's help and suggest how to ask it one question",
+    "where": "src/vayke/ui/connections_page.py:228",
+    "note": "Tooltip. tooltip of the Detect button"
   },
   {
-    "text": "Kind",
-    "where": "src/vayke/ui/connections_page.py:134",
-    "note": "Settings row: a title or its one-line description. label: the kind of MCP server"
+    "text": "Such as -p {q}",
+    "where": "src/vayke/ui/connections_page.py:231, src/vayke/ui/connections_page.py:632",
+    "note": "Placeholder text in an empty field. placeholder: a command-line app's arguments; keep {q} and \"-p\" as they are Placeholders {q} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "Empty: a folder of Vayke's own",
+    "where": "src/vayke/ui/connections_page.py:233, src/vayke/ui/connections_page.py:634",
+    "note": "Placeholder text in an empty field. placeholder: a command-line app's working folder, when left empty"
+  },
+  {
+    "text": "Plain text",
+    "where": "src/vayke/ui/connections_page.py:234",
+    "note": "how to read a command-line app's answer"
+  },
+  {
+    "text": "JSON",
+    "where": "src/vayke/ui/connections_page.py:234",
+    "note": "how to read a command-line app's answer"
+  },
+  {
+    "text": "The answer's field, such as result",
+    "where": "src/vayke/ui/connections_page.py:236",
+    "note": "Placeholder text in an empty field. placeholder: the JSON field that holds a command-line app's answer; keep \"result\""
   },
   {
     "text": "Name",
-    "where": "src/vayke/ui/connections_page.py:135, src/vayke/ui/workflows_page.py:78",
-    "note": "Settings row: a title or its one-line description. label: the name the user gives a server label and help of a workflow's name"
+    "where": "src/vayke/ui/connections_page.py:237, src/vayke/ui/workflows_page.py:78",
+    "note": "Settings row: a title or its one-line description. label / help: the name the user gives a connection label and help of a workflow's name"
+  },
+  {
+    "text": "What you call it. Example: My tracker",
+    "where": "src/vayke/ui/connections_page.py:237",
+    "note": "Settings row: a title or its one-line description. label / help: the name the user gives a connection"
+  },
+  {
+    "text": "Sign-in",
+    "where": "src/vayke/ui/connections_page.py:238",
+    "note": "Settings row: a title or its one-line description. label / help: how a server is signed in to"
+  },
+  {
+    "text": "How you sign in to it. Most apps open their own page in your browser.",
+    "where": "src/vayke/ui/connections_page.py:238",
+    "note": "Settings row: a title or its one-line description. label / help: how a server is signed in to"
+  },
+  {
+    "text": "Address",
+    "where": "src/vayke/ui/connections_page.py:239, src/vayke/ui/connections_page.py:274, src/vayke/ui/onboarding.py:395, src/vayke/ui/onboarding.py:396, src/vayke/ui/settings.py:603",
+    "note": "Settings row: a title or its one-line description. label: a server's web address, or the program to start Accessible name, read aloud by screen readers. field label: the web address of a local service"
+  },
+  {
+    "text": "Arguments",
+    "where": "src/vayke/ui/connections_page.py:240, src/vayke/ui/connections_page.py:644",
+    "note": "Settings row: a title or its one-line description. label / help of a command-line app's arguments; keep {q} and the example's options as they are help of a command-line app's arguments; keep {q}"
+  },
+  {
+    "text": "How to ask it one question, without it waiting for you. {q} is where your question goes. Example: -p {q} --output-format text",
+    "where": "src/vayke/ui/connections_page.py:240",
+    "note": "Settings row: a title or its one-line description. label / help of a command-line app's arguments; keep {q} and the example's options as they are Placeholders {q} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "Working folder",
+    "where": "src/vayke/ui/connections_page.py:241, src/vayke/ui/connections_page.py:645",
+    "note": "Settings row: a title or its one-line description. label / help of a command-line app's working folder; keep the example path help of a command-line app's working folder"
+  },
+  {
+    "text": "Optional. The folder it may read. Example: C:\\Projects\\site",
+    "where": "src/vayke/ui/connections_page.py:241",
+    "note": "Settings row: a title or its one-line description. label / help of a command-line app's working folder; keep the example path"
+  },
+  {
+    "text": "Its answer",
+    "where": "src/vayke/ui/connections_page.py:244",
+    "note": "Settings row: a title or its one-line description. label / help: how to read a command-line app's answer"
+  },
+  {
+    "text": "Most apps print plain text. For JSON, name the field with the answer.",
+    "where": "src/vayke/ui/connections_page.py:244",
+    "note": "Settings row: a title or its one-line description. label / help: how to read a command-line app's answer"
+  },
+  {
+    "text": "3. Check it and save",
+    "where": "src/vayke/ui/connections_page.py:247",
+    "note": "third step of adding a connection"
+  },
+  {
+    "text": "Test",
+    "where": "src/vayke/ui/connections_page.py:251, src/vayke/ui/settings.py:1923, src/vayke/ui/widgets.py:3356, src/vayke/ui/widgets.py:3568, src/vayke/ui/widgets.py:3547",
+    "note": "Button label: keep it short. button that checks a connection before it is saved button that asks the decision model one question button that checks a key works shown on the Test button while a key is being checked"
+  },
+  {
+    "text": "The server's address, from the app's documentation. Example: https://example.com/mcp",
+    "where": "src/vayke/ui/connections_page.py:275",
+    "note": "help of a web app's MCP address; keep the example address"
+  },
+  {
+    "text": "https://example.com/mcp",
+    "where": "src/vayke/ui/connections_page.py:276",
+    "note": "Placeholder text in an empty field. placeholder: a server's web address; keep the address as is"
+  },
+  {
+    "text": "Program and arguments",
+    "where": "src/vayke/ui/connections_page.py:278",
+    "note": "label: the command that starts an MCP server on this PC"
+  },
+  {
+    "text": "The command from the server's documentation. Example: npx -y @modelcontextprotocol/server-memory",
+    "where": "src/vayke/ui/connections_page.py:279",
+    "note": "help of an MCP program's command; keep the example command"
+  },
+  {
+    "text": "Program and arguments, such as npx my-server",
+    "where": "src/vayke/ui/connections_page.py:280",
+    "note": "Placeholder text in an empty field. placeholder: a program to start; keep \"npx my-server\" as is"
+  },
+  {
+    "text": "Its name or full path. Example: grok, or C:\\Tools\\ask.exe",
+    "where": "src/vayke/ui/connections_page.py:283",
+    "note": "help of a command-line app's program; keep the examples"
+  },
+  {
+    "text": "If that looks right, press Save.",
+    "where": "src/vayke/ui/connections_page.py:380",
+    "note": "after a successful Test of a connection"
+  },
+  {
+    "text": "Reading its help…",
+    "where": "src/vayke/ui/connections_page.py:397",
+    "note": "while Detect reads a program's help"
+  },
+  {
+    "text": "The form changed. Press Test again.",
+    "where": "src/vayke/ui/connections_page.py:430",
+    "note": "the user edited the form while Vayke asked"
+  },
+  {
+    "text": "Pick the program",
+    "where": "src/vayke/ui/connections_page.py:445",
+    "note": "title of a file dialog"
+  },
+  {
+    "text": "Programs (*.exe *.cmd *.bat);;All files (*)",
+    "where": "src/vayke/ui/connections_page.py:446",
+    "note": "file types in a file dialog; keep the patterns"
+  },
+  {
+    "text": "Pick the working folder",
+    "where": "src/vayke/ui/connections_page.py:450",
+    "note": "title of a folder dialog"
   },
   {
     "text": "{app} on",
-    "where": "src/vayke/ui/connections_page.py:163",
+    "where": "src/vayke/ui/connections_page.py:509, src/vayke/ui/connections_page.py:571",
     "note": "Switch label. accessible name of the switch for one connection; {app} is an app such as Notion Placeholders {app} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Connect",
-    "where": "src/vayke/ui/connections_page.py:164, src/vayke/ui/connections_page.py:178, src/vayke/ui/connections_page.py:225",
+    "where": "src/vayke/ui/connections_page.py:510, src/vayke/ui/connections_page.py:529, src/vayke/ui/connections_page.py:772",
     "note": "Button label: keep it short. button that connects an app such as Notion (opens its sign-in)"
   },
   {
     "text": "Disconnect",
-    "where": "src/vayke/ui/connections_page.py:165, src/vayke/ui/connections_page.py:165",
+    "where": "src/vayke/ui/connections_page.py:512, src/vayke/ui/connections_page.py:512",
     "note": "Inline question with two buttons: keep the buttons short. button / question / confirm button for removing a connection and its sign-in"
   },
   {
     "text": "Sign out of {app}?",
-    "where": "src/vayke/ui/connections_page.py:165",
+    "where": "src/vayke/ui/connections_page.py:512",
     "note": "Inline question with two buttons: keep the buttons short. button / question / confirm button for removing a connection and its sign-in Placeholders {app} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Keep",
-    "where": "src/vayke/ui/connections_page.py:166, src/vayke/ui/connections_page.py:255, src/vayke/ui/history.py:368, src/vayke/ui/history.py:427, src/vayke/ui/settings.py:1527, src/vayke/ui/widgets.py:3337, src/vayke/ui/widgets.py:2643, src/vayke/ui/workflows_page.py:109",
+    "where": "src/vayke/ui/connections_page.py:513, src/vayke/ui/connections_page.py:596, src/vayke/ui/connections_page.py:839, src/vayke/ui/history.py:368, src/vayke/ui/history.py:427, src/vayke/ui/settings.py:1527, src/vayke/ui/widgets.py:3337, src/vayke/ui/widgets.py:2643, src/vayke/ui/workflows_page.py:109",
     "note": "Inline question with two buttons: keep the buttons short. button / question / confirm button for removing a server of the user's own deletes every past request after asking Keep = do not delete Button label: keep it short. button that cancels a deletion: keep it as it is"
   },
   {
     "text": "Paste your access key",
-    "where": "src/vayke/ui/connections_page.py:177",
+    "where": "src/vayke/ui/connections_page.py:528",
     "note": "Placeholder text in an empty field. placeholder in a field for a personal access key (the app may call it a token)"
   },
   {
     "text": "Make a key",
-    "where": "src/vayke/ui/connections_page.py:181",
+    "where": "src/vayke/ui/connections_page.py:532",
     "note": "Link. link to the app's page where the user creates a personal access key (the app may call it a token)"
   },
   {
-    "text": "Connected · {n} action",
-    "where": "src/vayke/ui/connections_page.py:230",
-    "note": "state of a connection with how many actions the app offers A count: one of two forms (one / many); {n} is the number. Singular: 'Connected · {n} action'; plural: 'Connected · {n} actions'. Placeholders {n} are filled in by Vayke: keep them, you may move them."
+    "text": "Try saying: {examples}",
+    "where": "src/vayke/ui/connections_page.py:557",
+    "note": "before examples of what to say to use a connection Placeholders {examples} are filled in by Vayke: keep them, you may move them."
   },
   {
-    "text": "Connected · {n} actions",
-    "where": "src/vayke/ui/connections_page.py:230",
-    "note": "state of a connection with how many actions the app offers A count: one of two forms (one / many); {n} is the number. Singular: 'Connected · {n} action'; plural: 'Connected · {n} actions'. Placeholders {n} are filled in by Vayke: keep them, you may move them."
+    "text": "Install",
+    "where": "src/vayke/ui/connections_page.py:574",
+    "note": "Link. link to the official page where a command-line app such as Grok is installed"
+  },
+  {
+    "text": "A command-line app you added.",
+    "where": "src/vayke/ui/connections_page.py:576",
+    "note": "description of a command-line app of the user's own"
+  },
+  {
+    "text": "Safe mode: {mode}",
+    "where": "src/vayke/ui/connections_page.py:583",
+    "note": "how a command-line app runs safely; {mode} says how Placeholders {mode} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "Settings",
+    "where": "src/vayke/ui/connections_page.py:592, src/vayke/ui/panel.py:1017, src/vayke/ui/settings.py:312, src/vayke/ui/tray.py:260",
+    "note": "Button label: keep it short. button that shows a connection's settings Tooltip and accessible name of an icon button. heading above the list of settings pages Menu item."
   },
   {
     "text": "Remove",
-    "where": "src/vayke/ui/connections_page.py:255, src/vayke/ui/connections_page.py:255, src/vayke/ui/widgets.py:3337, src/vayke/ui/widgets.py:3337",
+    "where": "src/vayke/ui/connections_page.py:596, src/vayke/ui/connections_page.py:596, src/vayke/ui/connections_page.py:839, src/vayke/ui/connections_page.py:839, src/vayke/ui/widgets.py:3337, src/vayke/ui/widgets.py:3337",
     "note": "Inline question with two buttons: keep the buttons short. button / question / confirm button for removing a server of the user's own"
   },
   {
     "text": "Remove {app}?",
-    "where": "src/vayke/ui/connections_page.py:255",
+    "where": "src/vayke/ui/connections_page.py:596, src/vayke/ui/connections_page.py:839",
     "note": "Inline question with two buttons: keep the buttons short. button / question / confirm button for removing a server of the user's own Placeholders {app} are filled in by Vayke: keep them, you may move them."
   },
   {
+    "text": "Such as grok",
+    "where": "src/vayke/ui/connections_page.py:627, src/vayke/ui/connections_page.py:284",
+    "note": "Placeholder text in an empty field. placeholder: a command-line app's program; keep \"grok\""
+  },
+  {
+    "text": " s",
+    "where": "src/vayke/ui/connections_page.py:638, src/vayke/ui/settings.py:518, src/vayke/ui/settings.py:1158, src/vayke/ui/settings.py:1829",
+    "note": "unit after a number of seconds; keep the leading space"
+  },
+  {
+    "text": "Use the defaults",
+    "where": "src/vayke/ui/connections_page.py:640",
+    "note": "Button label: keep it short. button that puts a ready-made connection's settings back as they came"
+  },
+  {
+    "text": "Program",
+    "where": "src/vayke/ui/connections_page.py:643, src/vayke/ui/connections_page.py:282",
+    "note": "Settings row: a title or its one-line description. help of a command-line app's program label: the program to start for a server on this PC"
+  },
+  {
+    "text": "Its name or full path. Pick it with Browse if Vayke can't find it.",
+    "where": "src/vayke/ui/connections_page.py:643",
+    "note": "Settings row: a title or its one-line description. help of a command-line app's program"
+  },
+  {
+    "text": "{q} is where your question goes.",
+    "where": "src/vayke/ui/connections_page.py:644",
+    "note": "Settings row: a title or its one-line description. help of a command-line app's arguments; keep {q} Placeholders {q} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "Optional. Empty: an empty folder of Vayke's own, so it sees none of your files.",
+    "where": "src/vayke/ui/connections_page.py:645",
+    "note": "Settings row: a title or its one-line description. help of a command-line app's working folder"
+  },
+  {
+    "text": "Time limit",
+    "where": "src/vayke/ui/connections_page.py:646",
+    "note": "Settings row: a title or its one-line description. label / help of a command-line app's time limit"
+  },
+  {
+    "text": "Vayke stops it if it takes longer.",
+    "where": "src/vayke/ui/connections_page.py:646",
+    "note": "Settings row: a title or its one-line description. label / help of a command-line app's time limit"
+  },
+  {
+    "text": "Connected · {n} action",
+    "where": "src/vayke/ui/connections_page.py:779",
+    "note": "state of a connection with how many actions the app offers A count: one of two forms (one / many); {n} is the number. Singular: 'Connected · {n} action'; plural: 'Connected · {n} actions'. Placeholders {n} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "Connected · {n} actions",
+    "where": "src/vayke/ui/connections_page.py:779",
+    "note": "state of a connection with how many actions the app offers A count: one of two forms (one / many); {n} is the number. Singular: 'Connected · {n} action'; plural: 'Connected · {n} actions'. Placeholders {n} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "It works: Vayke can use {n} action of {app}.",
+    "where": "src/vayke/ui/connections_page.py:903",
+    "note": "result of Try it for an online app; {app} is an app such as Notion A count: one of two forms (one / many); {n} is the number. Singular: 'It works: Vayke can use {n} action of {app}.'; plural: 'It works: Vayke can use {n} actions of {app}.'. Placeholders {app}, {n} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "It works: Vayke can use {n} actions of {app}.",
+    "where": "src/vayke/ui/connections_page.py:904",
+    "note": "result of Try it for an online app; {app} is an app such as Notion A count: one of two forms (one / many); {n} is the number. Singular: 'It works: Vayke can use {n} action of {app}.'; plural: 'It works: Vayke can use {n} actions of {app}.'. Placeholders {app}, {n} are filled in by Vayke: keep them, you may move them."
+  },
+  {
     "text": "Vayke could not keep the key in Credential Manager.",
-    "where": "src/vayke/ui/connections_page.py:313",
+    "where": "src/vayke/ui/connections_page.py:953",
     "note": "why a connection failed"
   },
   {
     "text": "Program: {path}",
-    "where": "src/vayke/ui/connections_page.py:342",
+    "where": "src/vayke/ui/connections_page.py:983",
     "note": "in the question before Vayke starts a program; {path} is the program's full path Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Arguments: {args}",
-    "where": "src/vayke/ui/connections_page.py:343",
+    "where": "src/vayke/ui/connections_page.py:984",
     "note": "in the question before Vayke starts a program; {args} are what it is started with Placeholders {args} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "No arguments",
-    "where": "src/vayke/ui/connections_page.py:344",
+    "where": "src/vayke/ui/connections_page.py:985",
     "note": "in the question before Vayke starts a program: it is started with nothing after its name"
   },
   {
+    "text": "Your question goes in place of {q}, as one argument.",
+    "where": "src/vayke/ui/connections_page.py:987",
+    "note": "in the question before Vayke starts a command-line app; keep {q} Placeholders {q} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "It runs in: {folder}",
+    "where": "src/vayke/ui/connections_page.py:988",
+    "note": "in the question before Vayke starts a command-line app; {folder} is a folder Placeholders {folder} are filled in by Vayke: keep them, you may move them."
+  },
+  {
     "text": "It runs with your rights. Vayke asks again if the program or its arguments change.",
-    "where": "src/vayke/ui/connections_page.py:346",
+    "where": "src/vayke/ui/connections_page.py:990",
     "note": "in the question before Vayke starts a program for a server of the user's own"
   },
   {
-    "text": "https://example.com/mcp",
-    "where": "src/vayke/ui/connections_page.py:402",
-    "note": "Placeholder text in an empty field. placeholder: a server's web address; keep the address as is"
-  },
-  {
-    "text": "Program and arguments, such as npx my-server",
-    "where": "src/vayke/ui/connections_page.py:403",
-    "note": "Placeholder text in an empty field. placeholder: a program to start; keep \"npx my-server\" as is"
-  },
-  {
-    "text": "Program",
-    "where": "src/vayke/ui/connections_page.py:405",
-    "note": "label: the program to start for a server on this PC"
-  },
-  {
     "text": "The id must be 2 to 24 lower-case letters, digits or underscores, starting with a letter.",
-    "where": "src/vayke/ui/connections_page.py:448"
+    "where": "src/vayke/ui/connections_page.py:1064"
   },
   {
-    "text": "The kind must be http or stdio.",
-    "where": "src/vayke/ui/connections_page.py:449"
+    "text": "The kind must be http, stdio or cli.",
+    "where": "src/vayke/ui/connections_page.py:1065"
   },
   {
     "text": "Sign-in must be oauth, token or none.",
-    "where": "src/vayke/ui/connections_page.py:450"
+    "where": "src/vayke/ui/connections_page.py:1066"
   },
   {
     "text": "The address must start with https://.",
-    "where": "src/vayke/ui/connections_page.py:451"
+    "where": "src/vayke/ui/connections_page.py:1067"
   },
   {
     "text": "Only servers on this PC may use http://; others need https://.",
-    "where": "src/vayke/ui/connections_page.py:452"
+    "where": "src/vayke/ui/connections_page.py:1068"
   },
   {
     "text": "The address must not contain a user name or password.",
-    "where": "src/vayke/ui/connections_page.py:453"
+    "where": "src/vayke/ui/connections_page.py:1069"
   },
   {
     "text": "A program to start is needed.",
-    "where": "src/vayke/ui/connections_page.py:454"
+    "where": "src/vayke/ui/connections_page.py:1070"
+  },
+  {
+    "text": "The program and its arguments must be on one line.",
+    "where": "src/vayke/ui/connections_page.py:1071"
+  },
+  {
+    "text": "Put {question} once in the arguments, where the question goes.",
+    "where": "src/vayke/ui/connections_page.py:1072",
+    "note": "keep {question} as is Placeholders {question} are filled in by Vayke: keep them, you may move them."
+  },
+  {
+    "text": "A command-line app has no sign-in here: it signs in on its own.",
+    "where": "src/vayke/ui/connections_page.py:1073"
+  },
+  {
+    "text": "The answer must be read as text or json.",
+    "where": "src/vayke/ui/connections_page.py:1074"
+  },
+  {
+    "text": "The answer's field must be a name such as result or response.text.",
+    "where": "src/vayke/ui/connections_page.py:1075",
+    "note": "keep \"result\" and \"response.text\""
+  },
+  {
+    "text": "The working folder must be a full path, such as C:\\Projects.",
+    "where": "src/vayke/ui/connections_page.py:1076"
   },
   {
     "text": "The time limit must be between 1 and 600 seconds.",
-    "where": "src/vayke/ui/connections_page.py:455"
+    "where": "src/vayke/ui/connections_page.py:1077"
   },
   {
     "text": "The name is not usable.",
-    "where": "src/vayke/ui/connections_page.py:456"
+    "where": "src/vayke/ui/connections_page.py:1078"
   },
   {
     "text": "A name is needed.",
-    "where": "src/vayke/ui/connections_page.py:457"
+    "where": "src/vayke/ui/connections_page.py:1079"
   },
   {
     "text": "{service} did not accept this key.",
@@ -7977,11 +8528,6 @@
     "note": "Button label: keep it short. button; agrees to the question above"
   },
   {
-    "text": "Settings",
-    "where": "src/vayke/ui/panel.py:1017, src/vayke/ui/settings.py:312, src/vayke/ui/tray.py:260",
-    "note": "Tooltip and accessible name of an icon button. heading above the list of settings pages Menu item."
-  },
-  {
     "text": "Vayke sees only {app}. Click to share the whole screen.",
     "where": "src/vayke/ui/panel.py:1097",
     "note": "tooltip of the eye button in the panel while one window is shared; {app} is an app such as Excel Placeholders {app} are filled in by Vayke: keep them, you may move them."
@@ -8191,6 +8737,11 @@
     "text": "Connections",
     "where": "src/vayke/ui/settings.py:39, src/vayke/ui/settings.py:1222",
     "note": "settings page name in the side rail: apps such as Notion that Vayke works in Page title or the lead sentence under it."
+  },
+  {
+    "text": "Apps",
+    "where": "src/vayke/ui/settings.py:40, src/vayke/ui/settings.py:1238",
+    "note": "settings page name in the side rail: where Vayke may act and look, app by app Page title or the lead sentence under it."
   },
   {
     "text": "Workflows",
@@ -8711,11 +9262,6 @@
     "text": "When a conversation ends",
     "where": "src/vayke/ui/settings.py:517",
     "note": "Heading of a group of settings."
-  },
-  {
-    "text": " s",
-    "where": "src/vayke/ui/settings.py:518, src/vayke/ui/settings.py:1158, src/vayke/ui/settings.py:1829",
-    "note": "unit after a number of seconds; keep the leading space"
   },
   {
     "text": " min",
@@ -9656,11 +10202,6 @@
     "text": "Cloudflare key",
     "where": "src/vayke/ui/settings.py:1917",
     "note": "Settings row: a title or its one-line description."
-  },
-  {
-    "text": "Test",
-    "where": "src/vayke/ui/settings.py:1923, src/vayke/ui/widgets.py:3356, src/vayke/ui/widgets.py:3568, src/vayke/ui/widgets.py:3547",
-    "note": "Button label: keep it short. button that asks the decision model one question button that checks a key works shown on the Test button while a key is being checked"
   },
   {
     "text": "Ask the decision model one question about a small picture",

@@ -110,6 +110,45 @@ skill tool / do line ──► SkillRunner ──► McpToolSkill (mcp.<app>.<to
   - Each app has a switch (off without signing out) and Disconnect (signs out and removes the stored sign-in).
   - Each call writes one log line (`mcp notion: call notion-search, 0.42 s, ok`), never with arguments or results.
 
+## Command-line apps (checked 2026-12-19)
+
+Some AI assistants are not MCP servers: they are programs you run with one question and read the answer from. A
+connection of kind `cli` holds the program, an argument template with `{question}`, an optional working folder,
+a time limit, and how to read the answer (plain text, or one JSON field). The model asks one with
+`mcp.<app>.ask {"question": "..."}`; the code is in `src/vayke/connections/cli.py`.
+
+| App | Arguments | Answer | Sources |
+|---|---|---|---|
+| Grok (xAI Grok Build, `grok`) | `--no-auto-update -p {question} --output-format json --permission-mode dontAsk --tools read_file,grep,list_dir` | JSON `.text` | docs.grok.com/build/cli/headless-scripting.md, /build/cli/reference.md, /build/enterprise.md; the `.text` field: github.com/xai-org/grok-build, user guide "14-headless-mode" |
+| ChatGPT (OpenAI Codex, `codex`) | `exec --sandbox read-only --skip-git-repo-check --ephemeral --color never -- {question}` | stdout: the final message only | `codex exec --help` (codex-cli 0.160.0); learn.chatgpt.com/docs/non-interactive-mode |
+| Antigravity (`agy`) | `-p {question} --mode default --sandbox --disable-slash-commands --output-format json` | JSON `.response` (`status` must be `SUCCESS`) | `agy --help` (1.6.0); antigravity.google/docs/cli/headless.md, /docs/cli/modes.md |
+
+Safe defaults:
+
+- Codex runs in its read-only sandbox, and `codex exec` turns down every approval instead of waiting.
+- Antigravity's mode is pinned to `default`, because without a mode `agy -p` uses `auto`, which may edit. In a
+  headless run, `default` says no to every edit or command.
+- Grok's `dontAsk` mode refuses anything not allowed, and its tools are limited to reading.
+- Each one runs in an empty folder of Vayke's own (`%APPDATA%\Vayke\apps\<id>`) unless the user picks one.
+- Not checked: whether Grok's `--sandbox` is enforced on Windows (it is not used here).
+
+Running one: it is found on PATH or in its install folders, and is started only after the same first-run
+approval as an MCP program (the exact path and argument template). It runs hidden, with no input, in a Job
+Object, so a time limit or a stop ends it and all it started. The question is one argument: never through a
+shell, a leading `-` or `/` gets a space, and npm launchers (`codex.cmd`) run as `node <script>` so Command
+Prompt never reads the question. Other batch files get their arguments quoted with `"`, `%` and `!` replaced.
+Answers are untrusted data: colour codes, control and hidden characters are removed, secrets are scrubbed, and
+the answer is cut at 4,000 characters at a sentence end.
+
+Sign-in: the app is shown as needing sign-in when its credentials file is missing (`~/.codex/auth.json`,
+`~/.grok/auth.json`) and no key is in the environment (`CODEX_API_KEY`, `XAI_API_KEY`). Antigravity keeps its
+sign-in in Credential Manager, so Vayke cannot tell, and learns it from a run that fails with a sign-in error.
+
+Migration: an entry of the user's own that is a stdio "server" with a prompt flag (`-p`, `--prompt`, ...) and
+a question placeholder, or whose program is `grok`, `codex` or `agy`, is changed on load. A known app becomes
+its ready-made entry; anything else becomes a `cli` entry of its own. A one-time note says so on the page.
+Real MCP servers are left alone.
+
 ## Installing and testing
 
 - `pip install vayke[connections]` adds the official SDK (`mcp` 2.3, which on Windows also brings pywin32).
