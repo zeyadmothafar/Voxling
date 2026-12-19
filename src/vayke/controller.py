@@ -700,12 +700,17 @@ class Controller(QObject):
         return not self_hosted((provider_spec or self.settings.provider or "").strip(), self.settings)
 
     def _spending_blocked(self) -> bool:
-        """The day or month spending limit is used up: say so and return True (nothing paid starts)."""
+        """The day or month spending limit is used up: say so and return True (nothing paid starts).
+
+        Fails closed: when the limits cannot be checked (the spending record cannot be read), it says so
+        and returns True as well."""
         try:
             status = spending.blocked(self.settings)
         except Exception:
             log.warning("checking the spending limits failed", exc_info=True)
-            return False
+            message, hint = spending.unreadable_words()
+            self.bridge.notice.emit("warn", message, hint)
+            return True
         if status is None:
             return False
         message, hint = spending.blocked_words(status)
