@@ -60,8 +60,11 @@ NOT_FOUND_OWN = N_("Vayke couldn't find the program {program}. Install it, or pi
 NEEDS_SIGN_IN = N_("{app} needs you to sign in first. {how}")  # tr: a command-line app is installed but not signed in; {how} says how to sign in
 TIMED_OUT = N_("{app} took longer than {seconds} seconds, so Vayke stopped it.")  # tr: a command-line app took too long; {app} is an app such as Grok
 STOPPED = N_("Vayke stopped {app} before it answered.")  # tr: a command-line app was stopped; {app} is an app such as Grok
-FAILED = N_("{app} ended with an error (exit code {code}).")  # tr: a command-line app failed; {app} is an app such as Grok, {code} a number
-NO_ANSWER = N_("{app} finished but printed no answer.")  # tr: a command-line app gave no output; {app} is an app such as Grok
+FAILED = N_("{app} couldn't answer this time. Try again in a moment; the details are in Vayke's log.")  # tr: a command-line app failed for a reason Vayke doesn't know; {app} is an app such as Grok
+MODEL_REFUSED = N_("{app} is set to an AI model your account can't use, and Vayke couldn't find one it can.")  # tr: a command-line app refused its model; {app} is an app such as ChatGPT (Codex)
+LIMIT = N_("{app} says you've used up what your plan allows for now. Try again later, or check your plan with {app}.")  # tr: a command-line app hit its usage limit; {app} is an app such as Grok
+OFFLINE = N_("{app} couldn't reach its service. Check that this PC is online, then try again.")  # tr: a command-line app could not connect; {app} is an app such as Grok
+NO_ANSWER = N_("{app} finished but gave no answer.")  # tr: a command-line app gave no output; {app} is an app such as Grok
 CANT_START = N_("Windows could not start {app}.")  # tr: a command-line app could not be started; {app} is an app such as Grok
 NOT_WINDOWS = N_("Command-line apps can only run on Windows.")  # tr: why a command-line app did not run
 
@@ -70,9 +73,39 @@ _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)
 # What a program prints when it is not signed in (any of the apps, in English)
 _SIGN_IN_WORDS = re.compile(
     r"not (?:logged|signed) in|please (?:log|sign) ?in|(?:log|sign) ?in (?:first|required|to continue)|"
-    r"run [`'\"]?\S+ login|unauthori[sz]ed|\b401\b|authentication (?:failed|required|error)|"
+    r"run [`'\"]?\S+ (?:auth )?login|unauthori[sz]ed|\b401\b|authentication (?:failed|required|error)|"
+    r"failed to authenticate|(?:oauth|login) session (?:has )?expired|session expired|"
     r"(?:missing|no|invalid) (?:api[ _-]?key|credentials)|api[ _-]?key (?:is )?(?:missing|not set|required|invalid)|"
     r"not authenticated|credentials? (?:not found|expired)|expired (?:token|session|credentials)", re.I)
+# The account may not use the model the app is set to ("The 'x' model is not supported when using Codex with a
+# ChatGPT account", model_not_found)
+_MODEL_WORDS = re.compile(
+    r"model\b[^\n]{0,60}\b(?:is )?not supported|model_not_found|model_not_in_accessible_catalog|"
+    r"(?:unknown|invalid|unsupported) model|model [^\n]{0,60}(?:does not exist|is not available|not available to)|"
+    r"do(?:es)? not have access to (?:the )?model", re.I)
+_LIMIT_WORDS = re.compile(
+    r"usage limit|rate[ _-]?limit|quota|\b429\b|too many requests|out of credits|insufficient (?:credits|balance|quota)|"
+    r"credit balance|limit (?:reached|exceeded)|(?:hit|reached) your (?:usage )?limit", re.I)
+_OFFLINE_WORDS = re.compile(
+    r"could not resolve|name resolution|getaddrinfo|ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|"
+    r"network (?:is )?unreachable|no internet|you are offline|error sending request|failed to connect|"
+    r"connection (?:refused|reset|timed out)|stream disconnected|dns error|tls handshake", re.I)
+# An option this version of the program does not know (it is older than the ready-made entry)
+_OPTION_WORDS = re.compile(
+    r"unexpected argument|unknown (?:option|argument|flag|feature flag)|unrecognized (?:option|argument)|"
+    r"flag provided but not defined|invalid value '[^']*' for '--", re.I)
+
+SIGN_IN, MODEL, LIMIT_HIT, OFFLINE_KIND, OPTIONS = "sign_in", "model", "limit", "offline", "options"
+
+
+def classify(stderr: str, stdout: str = "") -> str:
+    """What kind of failure a program's output shows: options, model, limit, sign_in, offline, or ""."""
+    text = f"{stderr[-6000:]}\n{stdout[-2000:]}"
+    for kind, words in ((OPTIONS, _OPTION_WORDS), (MODEL, _MODEL_WORDS), (LIMIT_HIT, _LIMIT_WORDS),
+                        (SIGN_IN, _SIGN_IN_WORDS), (OFFLINE_KIND, _OFFLINE_WORDS)):
+        if words.search(text):
+            return kind
+    return ""
 
 
 # --------------------------------------------------------------------------- finding the program
@@ -83,10 +116,36 @@ class Found:
 
     state: str  # INSTALLED | MISSING | SIGN_IN
     path: str = ""  # its full path ("" when missing)
+    desktop: str = ""  # MISSING: its desktop app, which is installed but cannot answer Vayke (path or shortcut)
 
 
 def _expand(path: str) -> str:
     return os.path.expandvars(os.path.expanduser(path))
+
+
+def _start_menus() -> list[str]:
+    out = []
+    for base in (os.environ.get("APPDATA", ""), os.environ.get("ProgramData", "")):
+        if base:
+            out.append(os.path.join(base, "Microsoft", "Windows", "Start Menu", "Programs"))
+    return out
+
+
+def desktop_app(preset: CliPreset | None) -> str:
+    """The ready-made app's desktop app, when it is installed (its program, or its Start menu shortcut): it
+    cannot answer Vayke, but it tells the user that only the command-line part is missing. "" when none."""
+    if preset is None or not preset.desktop_name:
+        return ""
+    for candidate in preset.desktop_paths:
+        path = _expand(candidate)
+        if "%" not in path and os.path.isfile(path):
+            return os.path.abspath(path)
+    for base in _start_menus():
+        for shortcut in preset.desktop_shortcuts:
+            path = os.path.join(base, shortcut)
+            if os.path.isfile(path):
+                return path
+    return ""
 
 
 def locate(spec: ServerSpec) -> str:
@@ -120,9 +179,9 @@ def signed_in(preset: CliPreset | None) -> bool | None:
 
 def detect(spec: ServerSpec) -> Found:
     path = locate(spec)
-    if not path:
-        return Found(MISSING)
     preset = cli_preset(spec.id) if spec.curated else None
+    if not path:
+        return Found(MISSING, desktop=desktop_app(preset))
     return Found(SIGN_IN if signed_in(preset) is False else INSTALLED, path)
 
 
@@ -208,11 +267,12 @@ class Outcome:
     ok: bool
     answer: str = ""  # the app's answer, cleaned (empty when not ok)
     message: str = ""  # a plain sentence (N_/fmt) when not ok
-    code: str = ""  # "" | missing | approve | sign_in | timeout | stopped | failed | empty | start
+    code: str = ""  # "" | missing | approve | sign_in | model | limit | offline | timeout | stopped | failed | empty | start
     exit_code: int | None = None
     seconds: float = 0.0
     cut: bool = False  # the answer was longer than ANSWER_LIMIT
     raw: str = field(default="", repr=False)  # what it printed (for Detect), never logged
+    retried: str = ""  # "" | options (an older version: the plainer arguments) | model:<name> (another model)
 
 
 def _scratch(spec: ServerSpec) -> str:
@@ -350,7 +410,8 @@ def json_failure(text: str) -> str:
         return ""
     status = str(doc.get("status", "") or "").lower()
     if str(doc.get("type", "")).lower() == "error" or status in _FAILED_STATES or doc.get("is_error") is True:
-        return str(doc.get("message") or doc.get("error") or status or "error")[:500]
+        found = doc.get("message") or doc.get("error") or (doc.get("result") if doc.get("is_error") is True else "")
+        return str(found or status or "error")[:500]
     return ""
 
 
@@ -393,7 +454,11 @@ def missing_message(spec: ServerSpec) -> str:
 def ask(spec: ServerSpec, question: str, approved_key: str | None, *, stop: threading.Event | None = None,
         timeout_s: float | None = None) -> Outcome:
     """Run the app once with ``question`` and read its answer. Blocking. Never raises for the app's own
-    failures: the ``Outcome`` says what happened in a plain sentence."""
+    failures: the ``Outcome`` says what happened in a plain sentence.
+
+    A ready-made app gets at most two more runs, each for a failure that says how to fix it: an older
+    version that does not know one of its options runs with the plainer ``fallback_args``, and an account
+    that may not use the model the app is set to runs once with a model from the app's own list."""
     app = spec.name
     found = program(spec)
     if found is None:
@@ -407,39 +472,189 @@ def ask(spec: ServerSpec, question: str, approved_key: str | None, *, stop: thre
     if not os.path.isdir(cwd):
         return Outcome(False, message=fmt(N_("The working folder of {app} does not exist: {folder}"), app=app,  # tr: {folder} is a path
                                           folder=cwd[:200]), code="start")
-    try:
-        target = build_command(found.path, found.args, question)
-    except ValueError:
-        return Outcome(False, message=fmt(CANT_START, app=app), code="start")
+    preset = cli_preset(spec.id) if spec.curated else None
+    template: tuple[str, ...] = tuple(found.args)
+    retried = ""
+    tried: set[str] = set()
     limit = float(timeout_s or spec.timeout_s)
+    started = time.monotonic()
+    while True:
+        outcome, kind = _ask_once(spec, found.path, template, question, cwd, limit, stop)
+        outcome.retried = retried
+        if outcome.ok or outcome.code in ("stopped", "timeout", "start") or preset is None:
+            break
+        left = limit - (time.monotonic() - started)
+        if left < 5:
+            break
+        if kind == OPTIONS and OPTIONS not in tried and preset.fallback_args and template == tuple(preset.args):
+            tried.add(OPTIONS)
+            template, retried, limit = tuple(preset.fallback_args), OPTIONS, left
+            log.info("cli %s: this version does not know an option; asking again with the plainer arguments", spec.id)
+            continue
+        if kind == MODEL and MODEL not in tried and preset.model_flag and preset.model_flag not in template:
+            tried.add(MODEL)
+            model = usable_model(preset)
+            if model:
+                template, retried, limit = with_model(template, preset.model_flag, model), f"model:{model}", left
+                log.info("cli %s: the account may not use its model; asking again with %s", spec.id, model)
+                continue
+        break
+    outcome.seconds = round(time.monotonic() - started, 2)
+    return outcome
+
+
+def _ask_once(spec: ServerSpec, path: str, template: tuple[str, ...], question: str, cwd: str, limit: float,
+              stop: threading.Event | None) -> tuple[Outcome, str]:
+    """One run: (what it gave, the kind of failure its output shows)."""
+    app = spec.name
+    try:
+        target = build_command(path, template, question)
+    except ValueError:
+        return Outcome(False, message=fmt(CANT_START, app=app), code="start"), ""
     try:
         res = run(target, cwd, limit, stop)
     except OSError as exc:
         log.warning("cli %s: could not start (error %s)", spec.id, getattr(exc, "winerror", None) or exc.errno)
-        return Outcome(False, message=fmt(CANT_START, app=app), code="start")
+        return Outcome(False, message=fmt(CANT_START, app=app), code="start"), ""
     # Counts and timings only: never the question or the answer.
     log.info("cli %s: exit=%s timed_out=%s stopped=%s %.2f s, %d/%d chars out/err", spec.id, res["exit_code"],
              res["timed_out"], res["stopped"], res["seconds"], len(res["stdout"]), len(res["stderr"]))
     base = {"exit_code": res["exit_code"], "seconds": res["seconds"], "raw": res["stdout"]}
     if res["stopped"]:
-        return Outcome(False, message=fmt(STOPPED, app=app), code="stopped", **base)
+        return Outcome(False, message=fmt(STOPPED, app=app), code="stopped", **base), ""
     if res["timed_out"]:
-        return Outcome(False, message=fmt(TIMED_OUT, app=app, seconds=f"{limit:g}"), code="timeout", **base)
-    if res["exit_code"] != 0:
-        if looks_signed_out(res["stderr"], res["stdout"]):
-            return Outcome(False, message=fmt(NEEDS_SIGN_IN, app=app, how=sign_in_how(spec)), code="sign_in", **base)
-        return Outcome(False, message=fmt(FAILED, app=app, code=res["exit_code"]), code="failed", **base)
+        return Outcome(False, message=fmt(TIMED_OUT, app=app, seconds=f"{limit:g}"), code="timeout", **base), ""
     failure = json_failure(res["stdout"]) if spec.output == "json" else ""
-    if failure:
-        if looks_signed_out(failure, res["stderr"]):
-            return Outcome(False, message=fmt(NEEDS_SIGN_IN, app=app, how=sign_in_how(spec)), code="sign_in", **base)
-        return Outcome(False, message=fmt(FAILED, app=app, code=res["exit_code"]), code="failed", **base)
+    if res["exit_code"] != 0 or failure:
+        kind = classify(f"{res['stderr']}\n{failure}", res["stdout"])
+        _log_failure(spec, res, kind, question)
+        return _failed(spec, kind, base), kind
     answer, cut = clean_answer(read_answer(res["stdout"], spec.output, spec.json_field))
     if not answer:
-        if looks_signed_out(res["stderr"]):
-            return Outcome(False, message=fmt(NEEDS_SIGN_IN, app=app, how=sign_in_how(spec)), code="sign_in", **base)
-        return Outcome(False, message=fmt(NO_ANSWER, app=app), code="empty", **base)
-    return Outcome(True, answer=answer, cut=cut, **base)
+        kind = classify(res["stderr"])
+        _log_failure(spec, res, kind or "empty", question)
+        if kind:
+            return _failed(spec, kind, base), kind
+        return Outcome(False, message=fmt(NO_ANSWER, app=app), code="empty", **base), ""
+    return Outcome(True, answer=answer, cut=cut, **base), ""
+
+
+def _failed(spec: ServerSpec, kind: str, base: dict[str, Any]) -> Outcome:
+    """A failed run in plain words: what kind of failure it was, and what the user can do."""
+    app = spec.name
+    if kind == SIGN_IN:
+        return Outcome(False, message=fmt(NEEDS_SIGN_IN, app=app, how=sign_in_how(spec)), code="sign_in", **base)
+    if kind == MODEL:
+        return Outcome(False, message=fmt(MODEL_REFUSED, app=app), code="model", **base)
+    if kind == LIMIT_HIT:
+        return Outcome(False, message=fmt(LIMIT, app=app), code="limit", **base)
+    if kind == OFFLINE_KIND:
+        return Outcome(False, message=fmt(OFFLINE, app=app), code="offline", **base)
+    return Outcome(False, message=fmt(FAILED, app=app), code="failed", **base)
+
+
+def _log_failure(spec: ServerSpec, res: dict[str, Any], kind: str, question: str) -> None:
+    """What the program said when it failed, for the log: secrets scrubbed, the question left out, cut short."""
+    from ..core.redact import scrub
+
+    said = res["stderr"].strip() or res["stdout"].strip()
+    q = clean_question(question).strip()
+    if len(q) >= 4:
+        said = said.replace(q, "<the question>")
+    said = scrub(_ANSI.sub("", said))[-1500:]
+    log.warning("cli %s: failed (%s), exit %s; it said: %s", spec.id, kind or "unknown", res["exit_code"], said)
+
+
+def with_model(template: tuple[str, ...], flag: str, model: str) -> tuple[str, ...]:
+    """The arguments with ``flag model`` added: before ``--`` when there is one, else at the end."""
+    args = list(template)
+    at = args.index("--") if "--" in args else len(args)
+    return tuple(args[:at] + [flag, model] + args[at:])
+
+
+_MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:\-]{0,63}")
+
+
+def usable_model(preset: CliPreset) -> str:
+    """The first model the app's own list (``models_files``) shows to the user, by its priority; "" when none.
+    Only the list is read: never the app's settings or sign-in."""
+    for candidate in preset.models_files:
+        path = _expand(candidate)
+        if "%" in path or not os.path.isfile(path):
+            continue
+        try:
+            if os.path.getsize(path) > 8 * 1024 * 1024:
+                continue
+            doc = json.loads(Path(path).read_text(encoding="utf-8", errors="replace"))
+        except (OSError, ValueError):
+            continue
+        models = doc.get("models") if isinstance(doc, dict) else doc
+        if not isinstance(models, list):
+            continue
+        shown = [m for m in models if isinstance(m, dict) and m.get("visibility", "list") == "list"
+                 and isinstance(m.get("slug"), str) and _MODEL_NAME.fullmatch(m["slug"])]
+        shown.sort(key=lambda m: m.get("priority") if isinstance(m.get("priority"), (int, float)) else 1e9)
+        if shown:
+            return shown[0]["slug"]
+    return ""
+
+
+# --------------------------------------------------------------------------- signing in
+
+STATUS_TIMEOUT_S = 15.0
+
+
+def sign_in_state(spec: ServerSpec, stop: threading.Event | None = None) -> bool | None:
+    """Is the app signed in, by its own quick check (``status_args``, run hidden)? True or False, or None
+    when there is no such check or it did not tell (an older version, a time-out). Blocking."""
+    preset = cli_preset(spec.id) if spec.curated else None
+    path = locate(spec)
+    if preset is None or not preset.status_args or not path or sys.platform != "win32":
+        return None
+    try:
+        res = run(build_command(path, preset.status_args, ""), working_folder(spec), STATUS_TIMEOUT_S, stop)
+    except (OSError, ValueError):
+        return None
+    if res["timed_out"] or res["stopped"]:
+        return None
+    try:
+        doc = json.loads(res["stdout"])
+    except ValueError:
+        doc = None
+    if isinstance(doc, dict) and isinstance(doc.get("loggedIn"), bool):
+        return doc["loggedIn"]
+    said = f"{res['stdout']}\n{res['stderr']}"
+    if res["exit_code"] == 0:
+        return not looks_signed_out(said)
+    return None if _OPTION_WORDS.search(said) else False
+
+
+def sign_in_command(spec: ServerSpec) -> str | None:
+    """The Command Prompt line that runs the app's own sign-in in a window the user sees, and waits for a key
+    once it ends, so its last words stay readable. None when the app has no sign-in command or is missing."""
+    preset = cli_preset(spec.id) if spec.curated else None
+    path = locate(spec)
+    if preset is None or not preset.login_args or not path:
+        return None
+    line = " ".join(_cmd_arg(p) for p in (path, *preset.login_args))
+    cmd = os.path.join(_system_root(), "System32", "cmd.exe")
+    return f'"{cmd}" /d /s /c "title Vayke & {line} & echo. & pause"'
+
+
+def open_sign_in(spec: ServerSpec) -> subprocess.Popen | None:
+    """Open a console window running the app's sign-in (``login_args``). The user signs in there, in their
+    browser; Vayke never sees what they type. None when it could not be opened."""
+    target = sign_in_command(spec)
+    if target is None or sys.platform != "win32":
+        return None
+    env = {k: v for k, v in os.environ.items() if k.upper() not in ("PYTHONPATH", "PYTHONHOME")}
+    try:
+        return subprocess.Popen(target, cwd=working_folder(spec), env=env,
+                                creationflags=0x00000010)  # CREATE_NEW_CONSOLE: a window of its own
+    except OSError as exc:
+        log.warning("cli %s: the sign-in window did not open (error %s)", spec.id,
+                    getattr(exc, "winerror", None) or exc.errno)
+        return None
 
 
 # --------------------------------------------------------------------------- Detect: suggesting the flags
@@ -496,6 +711,7 @@ def read_help(path: str, cwd: str, stop: threading.Event | None = None) -> str:
     return f"{res['stdout']}\n{res['stderr']}"
 
 
-__all__ = ["Found", "Outcome", "Suggestion", "ask", "build_command", "clean_answer", "clean_question", "detect",
-           "locate", "program", "read_answer", "read_help", "signed_in", "suggest", "working_folder", "INSTALLED",
+__all__ = ["Found", "Outcome", "Suggestion", "ask", "build_command", "classify", "clean_answer", "clean_question",
+           "desktop_app", "detect", "locate", "open_sign_in", "program", "read_answer", "read_help", "sign_in_command",
+           "sign_in_state", "signed_in", "suggest", "usable_model", "with_model", "working_folder", "INSTALLED",
            "MISSING", "SIGN_IN"]

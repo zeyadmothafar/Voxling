@@ -15,7 +15,7 @@ import pytest
 
 from vayke.connections import cli, programs
 from vayke.connections import manager as M
-from vayke.connections.catalog import CLI_PRESETS, QUESTION, Catalog, ServerSpec, cli_preset, problem
+from vayke.connections.catalog import CLI_PRESETS, QUESTION, Catalog, CliPreset, ServerSpec, cli_preset, problem
 from vayke.connections.skills import CliAskSkill, catalogue, make_skills
 from vayke.connections.store import ConnectionsConfig, load_config, save_config
 from vayke.skills.base import SkillContext
@@ -36,6 +36,35 @@ FAKE = textwrap.dedent('''
         sys.exit(0)
     q = args[args.index("-p") + 1] if "-p" in args else ""
     mode = os.environ.get("FAKE_MODE", "")
+    if args and args[0] == "status":
+        print(json.dumps({"loggedIn": mode != "signed_out"}))
+        sys.exit(0 if mode != "signed_out" else 1)
+    if "--new-flag" in args:
+        print("error: unexpected argument '--new-flag' found", file=sys.stderr)
+        sys.exit(2)
+    if mode == "model" and "-m" not in args:
+        print("ERROR: " + json.dumps({"status": 400, "error": {"message": "The 'gpt-x' model is not supported "
+              "when using Codex with a ChatGPT account.", "code": "model_not_found"}}), file=sys.stderr)
+        sys.exit(1)
+    if mode == "model":
+        print("You asked with model " + args[args.index("-m") + 1] + ": " + q)
+        sys.exit(0)
+    if mode == "stdin":
+        print("stdin gave " + str(len(sys.stdin.read())) + " characters")
+        sys.exit(0)
+    if mode == "claude_signed_out":
+        print(json.dumps({"type": "result", "subtype": "success", "is_error": True,
+                          "result": "Failed to authenticate: OAuth session expired and could not be refreshed"}))
+        sys.exit(1)
+    if mode == "limit":
+        print("ERROR: You've hit your usage limit. Upgrade or try again later.", file=sys.stderr)
+        sys.exit(1)
+    if mode == "offline":
+        print("error sending request for url (https://api.example.com/v1/responses): dns error", file=sys.stderr)
+        sys.exit(1)
+    if mode == "weird":
+        print("panic: something odd happened, token sk-abcdefghijklmnopqrstuvwxyz0123456789", file=sys.stderr)
+        sys.exit(3)
     if q.startswith("sleep"):
         pidfile = q.split(":", 1)[1]
         subprocess.Popen([sys.executable, "-c",
@@ -93,8 +122,20 @@ def test_cli_specs_check_out_and_presets_are_safe_by_default():
         assert sum(a.count(QUESTION) for a in spec.args) == 1
     codex = cli_preset("codex").spec()
     assert codex.args[codex.args.index("--sandbox") + 1] == "read-only" and "--" in codex.args
+    assert "--ignore-user-config" in codex.args and "--disable" in codex.args  # not the user's model, MCP servers or plugins
     agy = cli_preset("antigravity").spec()
-    assert agy.args[agy.args.index("--mode") + 1] == "default" and "--disable-slash-commands" in agy.args
+    assert "--mode" not in agy.args and "--disable-slash-commands" in agy.args  # 1.6.1 knows no "default" mode
+    claude = cli_preset("claude").spec()
+    assert claude.output == "json" and claude.json_field == "result" and "--safe-mode" in claude.args
+    assert "--tools=Read,Grep,Glob" in claude.args and claude.args[claude.args.index("--permission-mode") + 1] == "dontAsk"
+    assert "bypassPermissions" not in claude.args and "--dangerously-skip-permissions" not in claude.args
+    cursor = cli_preset("cursor").spec()
+    assert cursor.json_field == "result" and cursor.args[cursor.args.index("--mode") + 1] == "ask"
+    assert "--force" not in cursor.args and "--yolo" not in cursor.args
+    for preset in CLI_PRESETS:
+        if preset.fallback_args:
+            assert sum(a.count(QUESTION) for a in preset.fallback_args) == 1
+        assert preset.login_args, preset.id  # every ready-made app can be signed in from Vayke
     assert "--dangerously-skip-permissions" not in agy.args and "--yolo" not in cli_preset("grok").args
     grok = cli_preset("grok").spec()
     assert grok.output == "json" and grok.json_field == "text" and "dontAsk" in grok.args
@@ -352,3 +393,165 @@ def test_private_mode_on_this_pc_only_blocks_command_line_apps(mgr, monkeypatch)
     monkeypatch.setattr(private, "local_only", lambda: True)
     out = run(mgr.ask("fake", "hi"))
     assert out.code == "private" and not out.ok
+
+
+# --------------------------------------------------------------------------- what went wrong, retries, sign-in
+
+
+def preset_for(folder: Path, **changes) -> "CliPreset":
+    """A ready-made app whose program is the fake (so ``ask`` treats it as one: retries, sign-in check)."""
+    from dataclasses import replace as _replace
+
+    base = CliPreset("codex", "ChatGPT (Codex)", "about", sys.executable,
+                     (str(folder / "fake.py"), "-p", QUESTION, "--new-flag"), install_url="https://example.com",
+                     sign_in_hint="Press Sign in.", fallback_args=(str(folder / "fake.py"), "-p", QUESTION),
+                     model_flag="-m", login_args=("login",), status_args=(str(folder / "fake.py"), "status"))
+    return _replace(base, **changes)
+
+
+def use_preset(monkeypatch, preset) -> ServerSpec:
+    monkeypatch.setattr(cli, "cli_preset", lambda sid: preset if sid == preset.id else None)
+    return preset.spec()
+
+
+def test_errors_are_said_in_plain_words(home, monkeypatch):
+    spec = spec_for(home)
+    for mode, code, words in (("limit", "limit", "used up what your plan allows"),
+                              ("offline", "offline", "couldn't reach its service"),
+                              ("weird", "failed", "couldn't answer this time")):
+        monkeypatch.setenv("FAKE_MODE", mode)
+        out = cli.ask(spec, "q", key(spec))
+        assert not out.ok and out.code == code and words in str(out.message), mode
+        assert "exit code" not in str(out.message)
+    monkeypatch.setenv("FAKE_MODE", "claude_signed_out")  # Claude Code's JSON error, with exit code 1
+    json_spec = spec_for(home, output="json", field="result")
+    out = cli.ask(json_spec, "q", key(json_spec))
+    assert out.code == "sign_in" and "sign in" in str(out.message)
+    assert cli.classify("warning: Model metadata not found\nERROR: The 'gpt-6.2-sol' model is not supported when "
+                        "using Codex with a ChatGPT account.") == cli.MODEL
+    assert cli.classify("Error: Unknown feature flag: plugins") == cli.OPTIONS
+    assert cli.classify("worker quit: AuthRequired(... error=\"invalid_token\")") == ""  # an MCP server's noise is not a sign-in
+
+
+def test_the_log_gets_the_programs_words_without_secrets_or_the_question(home, monkeypatch, caplog):
+    spec = spec_for(home)
+    monkeypatch.setenv("FAKE_MODE", "weird")
+    with caplog.at_level("WARNING", logger="vayke.connections.cli"):
+        cli.ask(spec, "my private question", key(spec))
+    text = caplog.text
+    assert "something odd happened" in text and "sk-abcdefghijklmnopqrstuvwxyz0123456789" not in text
+
+
+def test_stdin_is_closed(home, monkeypatch):
+    monkeypatch.setenv("FAKE_MODE", "stdin")
+    spec = spec_for(home, timeout=10)
+    started = time.monotonic()
+    out = cli.ask(spec, "q", key(spec))
+    assert out.ok and out.answer == "stdin gave 0 characters" and time.monotonic() - started < 8
+
+
+def test_a_model_the_account_cannot_use_is_retried_once_with_one_it_can(home, monkeypatch, tmp_path):
+    models = tmp_path / "models_cache.json"
+    models.write_text(json.dumps({"models": [
+        {"slug": "gpt-hidden", "visibility": "hide", "priority": 1},
+        {"slug": "gpt-good", "visibility": "list", "priority": 2},
+        {"slug": "gpt-other", "visibility": "list", "priority": 3}]}), encoding="utf-8")
+    preset = preset_for(home, args=(str(home / "fake.py"), "-p", QUESTION), models_files=(str(models),))
+    spec = use_preset(monkeypatch, preset)
+    monkeypatch.setenv("FAKE_MODE", "model")
+    out = cli.ask(spec, "hello", key(spec))
+    assert out.ok and out.answer == "You asked with model gpt-good: hello" and out.retried == "model:gpt-good"
+    assert cli.usable_model(preset) == "gpt-good"
+    assert cli.with_model(("exec", "--", QUESTION), "-m", "x") == ("exec", "-m", "x", "--", QUESTION)
+    models.unlink()  # no list of models: said plainly, not retried blindly
+    out = cli.ask(spec, "hello", key(spec))
+    assert out.code == "model" and "model your account can't use" in str(out.message)
+
+
+def test_an_older_version_gets_the_plainer_arguments(home, monkeypatch):
+    spec = use_preset(monkeypatch, preset_for(home))
+    out = cli.ask(spec, "hello", key(spec))
+    assert out.ok and out.answer == "You asked: hello" and out.retried == "options"
+    own = replace_args(spec, (str(home / "fake.py"), "-p", QUESTION, "--new-flag", "--x"))
+    out = cli.ask(own, "hello", key(own))  # the user's own arguments are never swapped for others
+    assert not out.ok and out.retried == ""
+
+
+def replace_args(spec: ServerSpec, args) -> ServerSpec:
+    from dataclasses import replace as _replace
+
+    return _replace(spec, args=tuple(args))
+
+
+def test_the_sign_in_check_and_the_sign_in_window(home, monkeypatch):
+    spec = use_preset(monkeypatch, preset_for(home))
+    assert cli.sign_in_state(spec) is True
+    monkeypatch.setenv("FAKE_MODE", "signed_out")
+    assert cli.sign_in_state(spec) is False
+    line = cli.sign_in_command(spec)
+    assert line is not None and '"login"' in line and "pause" in line and sys.executable in line
+    started = []
+    monkeypatch.setattr(cli.subprocess, "Popen", lambda target, **kw: started.append((target, kw)) or "proc")
+    assert cli.open_sign_in(spec) == "proc"
+    assert started[0][1]["creationflags"] == 0x10  # a console window the user sees, never hidden
+    assert cli.sign_in_state(spec_for(home)) is None  # an app of the user's own has no such check
+
+
+def test_detection_by_known_path_path_and_start_menu(tmp_path, monkeypatch):
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
+    monkeypatch.setenv("ProgramData", str(tmp_path / "programdata"))
+    monkeypatch.delenv("GROK_HOME", raising=False)
+    monkeypatch.setattr(programs, "resolve", lambda command, args=(): None)
+    cursor, grok = cli_preset("cursor"), cli_preset("grok")
+    assert cli.detect(cursor.spec()) == cli.Found(cli.MISSING)
+    menu = tmp_path / "roaming" / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Grok Build"
+    menu.mkdir(parents=True)
+    (menu / "Grok Build.lnk").write_bytes(b"L")
+    found = cli.detect(grok.spec())  # only the desktop app: still missing, and the card says so
+    assert found.state == cli.MISSING and found.desktop.endswith("Grok Build.lnk")
+    desktop = tmp_path / "local" / "Programs" / "cursor" / "Cursor.exe"
+    desktop.parent.mkdir(parents=True)
+    desktop.write_bytes(b"MZ")
+    assert cli.detect(cursor.spec()).desktop == str(desktop)
+    agent = tmp_path / "local" / "cursor-agent" / "cursor-agent.cmd"
+    agent.parent.mkdir(parents=True)
+    agent.write_text("@echo off\r\n", encoding="utf-8")
+    assert cli.detect(cursor.spec()) == cli.Found(cli.INSTALLED, str(agent))  # its known install folder
+    on_path = tmp_path / "bin" / "grok.exe"
+    monkeypatch.setattr(programs, "resolve", lambda command, args=(): programs.Program(str(on_path), ())
+                        if command == "grok" else None)
+    assert cli.detect(grok.spec()).path == str(on_path)  # on PATH
+
+
+def test_the_manager_checks_sign_in_after_the_yes_and_caches_what_it_found(home, monkeypatch):
+    spec = use_preset(monkeypatch, preset_for(home))
+    monkeypatch.setattr(cli, "locate", lambda s: sys.executable if s.id == "codex" else "")
+    calls = []
+    monkeypatch.setattr(cli, "sign_in_state", lambda s, stop=None: calls.append(s.id) or False)
+    cfg = ConnectionsConfig(enabled={"codex": True})
+    m = M.ConnectionManager(MemorySecretStore(), cfg, save=None)
+    monkeypatch.setattr(m.config.catalog().__class__, "get", lambda self, sid: spec if sid == "codex" else None)
+    m.start()
+    try:
+        assert m.check_sign_in("codex") is None and calls == []  # nothing runs before the user's yes
+        m.approve("codex", m.program("codex"))
+        assert wait(lambda: m.status("codex").state == M.NEEDS_SIGN_IN) and calls == ["codex"]
+        assert m.sign_in_known("codex") is False and m.check_sign_in("codex") is None  # asked lately
+        first = m.found("codex")
+        monkeypatch.setattr(cli, "detect", lambda s: (_ for _ in ()).throw(AssertionError("not cached")))
+        assert m.found("codex") is first
+        m.rescan()
+        monkeypatch.setattr(cli, "detect", lambda s: cli.Found(cli.MISSING))
+        assert m.found("codex").state == cli.MISSING
+    finally:
+        m.shutdown()
+
+
+def test_the_catalogue_says_which_apps_need_sign_in(mgr):
+    mgr.approve("fake", mgr.program("fake"))
+    srv = mgr._cli_srv(mgr.spec("fake"))
+    mgr._set(srv, M.NEEDS_SIGN_IN, "x")
+    text = catalogue(make_skills(mgr))
+    assert "mcp.fake.ask (Fake): needs sign-in" in text and "ask Claude" in text and "ask Cursor" in text

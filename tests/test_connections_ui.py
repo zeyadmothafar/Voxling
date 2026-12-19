@@ -170,36 +170,137 @@ def _fake_cli(tmp_path):
     return script
 
 
-def _only_codex(monkeypatch, tmp_path):
-    """Ready-made apps as on a PC with only a fake Codex installed (never the real ones)."""
+def _only_codex(monkeypatch, tmp_path, mgr=None):
+    """Ready-made apps as on a PC with only a fake Codex installed, and Cursor's desktop app without its
+    command-line tool (never the real ones)."""
     from vayke.connections import cli
 
     fake = tmp_path / "codex.exe"
     fake.write_bytes(b"MZ")
     monkeypatch.setattr(cli, "locate", lambda spec: str(fake) if spec.id == "codex" else "")
     monkeypatch.setattr(cli, "signed_in", lambda preset: True)
+    monkeypatch.setattr(cli, "desktop_app", lambda preset: "C:\\Apps\\Cursor.exe" if preset and preset.id == "cursor"
+                        else "")
+    monkeypatch.setattr(cli, "sign_in_state", lambda spec, stop=None: None)  # never runs a real program
+    if mgr is not None:
+        mgr.rescan()
     return fake
 
 
-def test_ready_made_apps_show_install_state_examples_and_safe_mode(app, window, monkeypatch, tmp_path):
+def test_ready_made_apps_show_one_button_for_the_next_step(app, window, monkeypatch, tmp_path):
+    from vayke.ui import widgets as W
+
     win, mgr, _server = window
-    fake = _only_codex(monkeypatch, tmp_path)
+    fake = _only_codex(monkeypatch, tmp_path, mgr)
     page = win.connections
     page.refresh()
-    grok, codex = page._rows["grok"], page._rows["codex"]
-    assert grok["state"].text().startswith("Not installed") and "docs.grok.com" in grok["state"].text()
-    assert not grok["install"].isHidden() and grok["try"].isHidden() and grok["connect"].isHidden()
-    assert codex["state"].text().startswith("Installed") and str(fake) in codex["state"].text()
-    assert not codex["connect"].isHidden() and codex["install"].isHidden() and codex["try"].isHidden()
+    grok, codex, cursor = page._rows["grok"], page._rows["codex"], page._rows["cursor"]
+    assert grok["state"].text() == "Not on this PC" and grok["main"].text() == "Get it"
+    assert cursor["state"].text().startswith("The Cursor app is on this PC, but Vayke needs its command-line tool")
+    opened = []
+    monkeypatch.setattr(W, "open_url", lambda url: opened.append(url) or True)
+    grok["main"].click()
+    assert opened == ["https://docs.grok.com/build/overview#install"]
+    assert codex["state"].text().startswith("On this PC") and codex["main"].text() == "Turn on"
     texts = [w.text() for w in codex["box"].findChildren(type(codex["state"]))]
-    assert any("Ask ChatGPT for three names" in t for t in texts)
-    assert any(t.startswith("Safe mode: Read-only") for t in texts)
-    codex["connect"].click()  # Set up: shows exactly what it would run, and asks
+    assert sum("Try saying" in t for t in texts) == 1 and any("Ask ChatGPT for three names" in t for t in texts)
+    assert not any("Ask ChatGPT to check this sentence" in t for t in texts)  # one example, one line
+    # the technical part is under Details, folded
+    assert codex["details_box"].isHidden() and str(fake) not in codex["state"].text()
+    codex["details"].click()
+    assert not codex["details_box"].isHidden()
+    facts = codex["facts"].text()
+    assert str(fake) in facts and "--sandbox read-only" in facts and "Safe mode: Read-only" in facts
+    codex["main"].click()  # Turn on: says plainly what it will do, and asks
     assert not codex["approve"].isHidden()
-    shown = codex["approve"].hint
-    assert str(fake) in shown and "--sandbox read-only" in shown and "{question}" in shown
+    assert str(fake) in codex["approve"].hint and "Read-only" in codex["approve"].hint
     codex["approve"].dismissed.emit()  # no: nothing is approved or run
     assert codex["approve"].isHidden() and mgr.needs_approval("codex")
+
+
+def test_turn_on_sign_in_and_try_it(app, window, monkeypatch, tmp_path):
+    import threading as _threading
+
+    from vayke.connections import cli
+
+    win, mgr, _server = window
+    _only_codex(monkeypatch, tmp_path, mgr)
+    signed = {"now": False}
+    monkeypatch.setattr(cli, "sign_in_state", lambda spec, stop=None: signed["now"])
+    asked = []
+
+    def fake_ask(spec, question, approved_key, **kw):
+        asked.append(spec.id)
+        if not signed["now"]:
+            return cli.Outcome(False, message=cli.fmt(cli.NEEDS_SIGN_IN, app=spec.name, how=cli.sign_in_how(spec)),
+                               code="sign_in", exit_code=1)
+        return cli.Outcome(True, answer="I'm ready.", seconds=4.2, exit_code=0)
+
+    monkeypatch.setattr(cli, "ask", fake_ask)
+    closed = _threading.Event()
+
+    class Window:  # the sign-in window: "closes" when the test says so
+        def wait(self):
+            closed.wait(10)
+
+    windows = []
+    monkeypatch.setattr(cli, "open_sign_in", lambda spec: windows.append(spec.id) or Window())
+    page = win.connections
+    page.refresh()
+    row = page._rows["codex"]
+    row["main"].click()
+    row["approve"].actionClicked.emit()  # yes: its own check says signed out
+    assert settle(app, lambda: row["main"].text() == "Sign in" and row["state"].text().startswith("Needs sign-in"), 10)
+    assert "a window opens where Codex signs you in" in row["state"].text()
+    row["main"].click()
+    assert windows == ["codex"]
+    assert settle(app, lambda: not row["main"].isEnabled() and "Finish signing in" in row["state"].text())
+    signed["now"] = True
+    closed.set()  # the window closed: Vayke asks the app again
+    assert settle(app, lambda: row["main"].text() == "Try it" and row["state"].text() == "Ready", 10)
+    row["main"].click()
+    assert settle(app, lambda: row["answer"].text() == "ChatGPT (Codex) answered: I'm ready.", 10)
+    assert "Last answer took 4.2 s." in row["facts"].text()
+    row["turn_off"].click()
+    assert settle(app, lambda: row["main"].text() == "Turn on" and not mgr.config.is_on("codex"))
+
+
+def test_the_missing_part_for_online_apps_is_added_with_one_click(app, window, monkeypatch):
+    from vayke.connections import addon
+    from vayke.ui import connections_page as CP
+
+    win, mgr, _server = window
+    page = win.connections
+    monkeypatch.setattr(CP, "sdk_available", lambda: False)
+    monkeypatch.setattr(mgr, "_opener", None)
+    page._can_add = True
+    page.refresh()
+    banner = page.missing
+    assert not banner.isHidden() and banner.message == "Online apps need one more part of Vayke."
+    assert "vayke[connections]" not in banner.hint and banner.action.text() == "Add connections"
+    gate = __import__("threading").Event()
+    monkeypatch.setattr(addon, "add", lambda run=None: gate.wait(10) and addon.Result(False, addon.OFFLINE))
+    banner.action.click()
+    assert settle(app, lambda: "Adding connections" in banner.hint and not banner.action.isEnabled())
+    gate.set()
+    assert settle(app, lambda: "Check that this PC is online" in banner.hint and banner.action.isEnabled(), 10)
+
+
+def test_adding_the_part_runs_pip_in_vaykes_own_python(monkeypatch):
+    import sys as _sys
+
+    from vayke.connections import addon
+
+    monkeypatch.setattr(addon, "can_add", lambda: True)
+    seen = []
+    monkeypatch.setattr("vayke.connections.sdk_available", lambda: True)
+    res = addon.add(lambda cmd: seen.append(cmd) or (0, "Successfully installed mcp-2.3.0"))
+    assert res.ok and res.message == addon.DONE
+    assert seen[0][:4] == [_sys.executable, "-m", "pip", "install"] and seen[0][-1] == "mcp>=2.3,<3"
+    assert addon.add(lambda cmd: (1, "ERROR: [Errno 13] Permission denied")).message == addon.NO_RIGHTS
+    assert addon.add(lambda cmd: (1, "Could not find a version that satisfies")).message == addon.OFFLINE
+    monkeypatch.setattr(addon, "can_add", lambda: False)  # the installed app never runs pip
+    assert addon.add(lambda cmd: (_ for _ in ()).throw(AssertionError("ran pip"))).message == addon.HOW_INSTALLED
 
 
 def test_add_a_command_line_app_test_it_save_it_and_try_it(app, window, tmp_path):
@@ -224,8 +325,8 @@ def test_add_a_command_line_app_test_it_save_it_and_try_it(app, window, tmp_path
     assert [s.id for s in mgr.config.own] == ["helper"] and mgr.config.is_on("helper")
     assert not mgr.needs_approval("helper")  # the yes given in Test counts: asked once
     row = page._rows["helper"]
-    assert settle(app, lambda: not row["try"].isHidden() and row["state"].text().startswith("Ready"))
-    row["try"].click()
+    assert settle(app, lambda: row["main"].text() == "Try it" and row["state"].text().startswith("Ready"))
+    row["main"].click()
     assert settle(app, lambda: row["answer"].text().startswith("Helper answered: You asked: Reply"), 20)
 
 

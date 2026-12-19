@@ -73,6 +73,8 @@ OFF, SIGNED_OUT, CONNECTING, CONNECTED, RECONNECTING, ERROR, SIGNING_IN, REAUTH,
 READY, NEEDS_SIGN_IN, MISSING, ASKING = "ready", "needs_sign_in", "missing", "asking"
 BUSY = (CONNECTING, RECONNECTING, SIGNING_IN, ASKING)
 TEST_QUESTION = "Reply with one short sentence saying that you are ready. Do not use any tools."
+FOUND_TTL_S = 15.0  # a command-line app's place on this PC is looked up again after this long
+SIGNED_TTL_S = 600.0  # its own sign-in check is asked again after this long (or after a sign-in window)
 MAX_LIST_PAGES = 500  # pages of tools/list followed (a server that never ends its list is cut here)
 MAX_TOOLS = 5_000  # tools kept of one server
 
@@ -135,6 +137,9 @@ class ConnectionManager:
         self._started = threading.Event()
         self._inflight: dict[str, asyncio.Task] = {}  # server id -> the connect under way (manager's loop only)
         self._generation: dict[str, int] = {}  # server id -> bumped by every disconnect
+        self._found: dict[str, tuple[ServerSpec, float, cli.Found]] = {}  # command-line apps found lately
+        self._signed: dict[str, tuple[float, bool | None]] = {}  # their own sign-in check, when it ran
+        self._checking: set[str] = set()  # sign-in checks under way
         if self.config.migrated:  # an entry of the user's own was a command-line app: keep what it became
             self.config.migrated = False
             self._persist()
@@ -300,6 +305,8 @@ class ConnectionManager:
         self.config.approved[server_id] = found.key
         self._persist()
         log.info("mcp %s: the user approved its program", server_id)
+        if self._loop is not None:
+            self.check_sign_in(server_id, force=True)  # a command-line app: is it signed in?
         return found
 
     # ------------------------------------------------------------------ switching
@@ -448,9 +455,99 @@ class ConnectionManager:
         return [s for s in self.specs() if s.transport == "cli" and self.config.is_on(s.id)]
 
     def found(self, server_id: str) -> "cli.Found":
-        """Where a command-line app is on this PC, and whether it seems signed in."""
+        """Where a command-line app is on this PC, and whether it seems signed in. Looked up again after
+        ``FOUND_TTL_S`` or a ``rescan``: the page refreshes often, and finding a program walks PATH."""
         spec = self.spec(server_id)
-        return cli.detect(spec) if spec is not None and spec.transport == "cli" else cli.Found(cli.MISSING)
+        if spec is None or spec.transport != "cli":
+            return cli.Found(cli.MISSING)
+        now = time.monotonic()
+        with self._lock:
+            hit = self._found.get(server_id)
+            if hit is not None and hit[0] == spec and now - hit[1] < FOUND_TTL_S:
+                return hit[2]
+        found = cli.detect(spec)
+        with self._lock:
+            self._found[server_id] = (spec, now, found)
+        return found
+
+    def rescan(self) -> None:
+        """Look for every command-line app again (the Connections page opened, or a sign-in window closed),
+        and ask the approved ones whether they are signed in."""
+        with self._lock:
+            self._found.clear()
+            self._signed.clear()
+
+    def sign_in_known(self, server_id: str) -> "bool | None":
+        """What the app's own check said about its sign-in, while still fresh: True, False or None."""
+        with self._lock:
+            hit = self._signed.get(server_id)
+        return hit[1] if hit is not None and time.monotonic() - hit[0] < SIGNED_TTL_S else None
+
+    def check_sign_in(self, server_id: str, *, force: bool = False) -> concurrent.futures.Future | None:
+        """Ask an approved command-line app whether it is signed in (its own quick check, hidden), unless that
+        was asked lately or is under way. Afterwards the app is READY or NEEDS_SIGN_IN. None: nothing to do."""
+        spec = self.spec(server_id)
+        preset = cli.cli_preset(server_id) if spec is not None and spec.curated else None
+        if spec is None or spec.transport != "cli" or preset is None or not preset.status_args:
+            return None
+        if self.needs_approval(server_id):  # nothing runs before the user's yes
+            return None
+        with self._lock:
+            hit = self._signed.get(server_id)
+            if server_id in self._checking or (not force and hit is not None
+                                               and time.monotonic() - hit[0] < SIGNED_TTL_S):
+                return None
+            self._checking.add(server_id)
+
+        async def go() -> "bool | None":
+            try:
+                state = await asyncio.to_thread(cli.sign_in_state, spec)
+            finally:
+                with self._lock:
+                    self._checking.discard(server_id)
+            with self._lock:
+                self._signed[server_id] = (time.monotonic(), state)
+            log.info("cli %s: its own check says signed in: %s", server_id, state)
+            srv = self._cli_srv(spec)
+            if srv.status.state == ASKING:
+                return state
+            if state is False:
+                self._set(srv, NEEDS_SIGN_IN, fmt(cli.NEEDS_SIGN_IN, app=spec.name, how=cli.sign_in_how(spec)))
+            elif state is True and srv.status.state in (NEEDS_SIGN_IN, SIGNING_IN, OFF, APPROVE):
+                self._set(srv, READY)
+            else:
+                self._changed()
+            return state
+
+        return self._submit(go())
+
+    def open_sign_in(self, server_id: str) -> bool:
+        """"Sign in" on the Connections page: the app's own sign-in in a window the user sees. When that
+        window closes, Vayke asks the app again whether it is signed in. False: no window could open."""
+        spec = self.spec(server_id)
+        if spec is None or spec.transport != "cli":
+            return False
+        proc = cli.open_sign_in(spec)
+        if proc is None:
+            return False
+        log.info("cli %s: the sign-in window opened", server_id)
+        srv = self._cli_srv(spec)
+        self._set(srv, SIGNING_IN)
+
+        def watch() -> None:
+            try:
+                proc.wait()
+            except Exception:  # noqa: BLE001
+                pass
+            with self._lock:
+                self._found.pop(server_id, None)
+            if srv.status.state == SIGNING_IN:
+                self._set(srv, OFF)
+            if self._loop is not None:
+                self.check_sign_in(server_id, force=True)
+
+        threading.Thread(target=watch, name=f"vayke-sign-in-{server_id}", daemon=True).start()
+        return True
 
     def _cli_srv(self, spec: ServerSpec) -> _Server:
         srv = self._servers.get(spec.id)
@@ -470,9 +567,13 @@ class ConnectionManager:
         if self.config.approved.get(spec.id) != program.key:
             self._set(srv, APPROVE, programs.NEEDS_YES)
             return programs.NEEDS_YES
-        if srv.status.state == READY:  # it answered before: its own sign-in works, whatever the files say
+        known = self.sign_in_known(spec.id)
+        if known is None and srv.status.state == READY:  # it answered before: its own sign-in works, whatever the files say
             return ""
-        if found.state == cli.SIGN_IN:
+        if known is True:
+            self._set(srv, READY)
+            return ""
+        if known is False or found.state == cli.SIGN_IN:
             message = fmt(cli.NEEDS_SIGN_IN, app=spec.name, how=cli.sign_in_how(spec))
             self._set(srv, NEEDS_SIGN_IN, message)
             return message
@@ -481,6 +582,9 @@ class ConnectionManager:
 
     def _after_ask(self, spec: ServerSpec, outcome: "cli.Outcome") -> None:
         srv = self._cli_srv(spec)
+        if outcome.ok or outcome.code in ("sign_in", "model", "limit"):  # it reached its service: signed in or not
+            with self._lock:
+                self._signed[spec.id] = (time.monotonic(), outcome.code != "sign_in")
         state = {"": READY, "missing": MISSING, "approve": APPROVE, "sign_in": NEEDS_SIGN_IN}.get(
             outcome.code, srv.status.state if srv.status.state != ASKING else READY)
         self._set(srv, state, "" if outcome.ok else outcome.message)
