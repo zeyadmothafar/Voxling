@@ -137,6 +137,9 @@ class Settings:
     live_captions: bool = True  # show what was said on screen
     live_mute_button: bool = True  # a mute button beside the orb while a conversation is on
     live_noise_filter: str = "standard"  # standard | strong: how much background noise to ignore
+    # Talk while working (Settings > Conversation): "little" says the plan, real milestones and the result;
+    # "lot" says every step aloud (brain/live/prompt.talk_rule). Applied when a conversation starts.
+    live_talk: str = "little"
 
     # shortcuts
     hotkey_talk: str = "ctrl+win"  # live: press to start or end a conversation. push: hold to talk
@@ -211,6 +214,7 @@ CHOICES: dict[str, tuple[str, ...]] = {
     "interaction": ("live", "push"),
     "live_speaker": ("auto", "headphones", "speakers"),
     "live_noise_filter": ("standard", "strong"),
+    "live_talk": ("little", "lot"),  # brain.live.prompt.TALK_CHOICES
     "theme": ("system", "light", "dark"),
     "motion": ("system", "on", "off"),
     "arabic_dialect": ("match", "egyptian", "gulf", "levantine", "iraqi", "maghrebi", "sudanese", "msa"),
