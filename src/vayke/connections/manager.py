@@ -47,7 +47,7 @@ from typing import Any, Callable
 
 from ..core.redact import scrub
 from ..core.text import N_, fmt
-from . import programs
+from . import cli, programs
 from .catalog import ServerSpec
 from .policy import ToolFacts
 from .skills import NOT_CONNECTED, RECONNECT, ConnectionProblem
@@ -68,7 +68,11 @@ STOP_WAIT_S = 5.0
 # What the Connections page shows. Messages are plain sentences (N_ / fmt) the page translates.
 OFF, SIGNED_OUT, CONNECTING, CONNECTED, RECONNECTING, ERROR, SIGNING_IN, REAUTH, APPROVE = (
     "off", "signed_out", "connecting", "connected", "reconnecting", "error", "signing_in", "reauth", "approve")
-BUSY = (CONNECTING, RECONNECTING, SIGNING_IN)
+# Command-line apps (``cli``): set up and ready to ask, installed but not signed in, not on this PC, a question
+# under way (Try it)
+READY, NEEDS_SIGN_IN, MISSING, ASKING = "ready", "needs_sign_in", "missing", "asking"
+BUSY = (CONNECTING, RECONNECTING, SIGNING_IN, ASKING)
+TEST_QUESTION = "Reply with one short sentence saying that you are ready. Do not use any tools."
 MAX_LIST_PAGES = 500  # pages of tools/list followed (a server that never ends its list is cut here)
 MAX_TOOLS = 5_000  # tools kept of one server
 
@@ -131,6 +135,9 @@ class ConnectionManager:
         self._started = threading.Event()
         self._inflight: dict[str, asyncio.Task] = {}  # server id -> the connect under way (manager's loop only)
         self._generation: dict[str, int] = {}  # server id -> bumped by every disconnect
+        if self.config.migrated:  # an entry of the user's own was a command-line app: keep what it became
+            self.config.migrated = False
+            self._persist()
 
     # ------------------------------------------------------------------ the thread
 
@@ -266,17 +273,19 @@ class ConnectionManager:
     # ------------------------------------------------------------------ programs on this PC
 
     def program(self, server_id: str) -> "programs.Program | None":
-        """What a server that runs on this PC would start (full path and arguments), or None (not such a
-        server, or the program cannot be found)."""
+        """What a server that runs on this PC would start (full path and arguments; for a command-line app,
+        its argument template), or None (not such a server, or the program cannot be found)."""
         spec = self.spec(server_id)
-        if spec is None or spec.transport != "stdio":
+        if spec is None or spec.transport not in ("stdio", "cli"):
             return None
+        if spec.transport == "cli":
+            return cli.program(spec)
         return programs.resolve(spec.command, spec.args)
 
     def needs_approval(self, server_id: str) -> bool:
         """A server that runs a program on this PC, which the user has not said yes to as it is now."""
         spec = self.spec(server_id)
-        if spec is None or spec.transport != "stdio":
+        if spec is None or spec.transport not in ("stdio", "cli"):
             return False
         found = self.program(server_id)
         return found is None or self.config.approved.get(server_id) != found.key
@@ -389,6 +398,8 @@ class ConnectionManager:
         spec = self.spec(server_id)
         if spec is None:
             return N_("This connection is not available.")  # tr: a connection that no longer exists
+        if spec.transport == "cli":
+            return self._check_cli(spec)
         if not self._have_sdk():
             srv = self._servers.setdefault(server_id, _Server(spec))
             self._set(srv, ERROR, NO_SDK)
@@ -429,6 +440,98 @@ class ConnectionManager:
             return await asyncio.wait_for(asyncio.shield(first), limit)
         except asyncio.TimeoutError:
             return srv.status.message or fmt(APP_FAILED, app=spec.name)
+
+    # ------------------------------------------------------------------ command-line apps
+
+    def cli_apps(self) -> list[ServerSpec]:
+        """Command-line apps that are switched on (their ``ask`` skills are offered)."""
+        return [s for s in self.specs() if s.transport == "cli" and self.config.is_on(s.id)]
+
+    def found(self, server_id: str) -> "cli.Found":
+        """Where a command-line app is on this PC, and whether it seems signed in."""
+        spec = self.spec(server_id)
+        return cli.detect(spec) if spec is not None and spec.transport == "cli" else cli.Found(cli.MISSING)
+
+    def _cli_srv(self, spec: ServerSpec) -> _Server:
+        srv = self._servers.get(spec.id)
+        if srv is None or srv.spec != spec:
+            srv = self._servers[spec.id] = _Server(spec, status=srv.status if srv is not None else Status())
+        return srv
+
+    def _check_cli(self, spec: ServerSpec) -> str:
+        """A command-line app switched on: is it there, approved as it is now, and signed in? Starts nothing."""
+        srv = self._cli_srv(spec)
+        found = cli.detect(spec)
+        program = cli.program(spec)
+        if program is None:
+            message = cli.missing_message(spec)
+            self._set(srv, MISSING, message)
+            return message
+        if self.config.approved.get(spec.id) != program.key:
+            self._set(srv, APPROVE, programs.NEEDS_YES)
+            return programs.NEEDS_YES
+        if srv.status.state == READY:  # it answered before: its own sign-in works, whatever the files say
+            return ""
+        if found.state == cli.SIGN_IN:
+            message = fmt(cli.NEEDS_SIGN_IN, app=spec.name, how=cli.sign_in_how(spec))
+            self._set(srv, NEEDS_SIGN_IN, message)
+            return message
+        self._set(srv, READY)
+        return ""
+
+    def _after_ask(self, spec: ServerSpec, outcome: "cli.Outcome") -> None:
+        srv = self._cli_srv(spec)
+        state = {"": READY, "missing": MISSING, "approve": APPROVE, "sign_in": NEEDS_SIGN_IN}.get(
+            outcome.code, srv.status.state if srv.status.state != ASKING else READY)
+        self._set(srv, state, "" if outcome.ok else outcome.message)
+
+    async def ask(self, server_id: str, question: str, *, stop: threading.Event | None = None,
+                  timeout_s: float | None = None) -> "cli.Outcome":
+        """Ask a switched-on command-line app one question (from any loop); never raises for the app's
+        own failures. Private mode on this PC only refuses: these apps send the question online."""
+        spec = self.spec(server_id)
+        app = spec.name if spec is not None else server_id
+        if spec is None or spec.transport != "cli" or not self.config.is_on(server_id):
+            return cli.Outcome(False, message=fmt(NOT_CONNECTED, app=app), code="not_connected")
+        from ..core import private
+
+        if private.local_only():
+            return cli.Outcome(False, message=private.BLOCKED, code="private")
+        stop = stop or threading.Event()
+        try:
+            outcome = await asyncio.to_thread(cli.ask, spec, question, self.config.approved.get(server_id),
+                                              stop=stop, timeout_s=timeout_s)
+        except asyncio.CancelledError:
+            stop.set()  # the thread lives on after a cancel: it ends the app and all it started now
+            raise
+        self._after_ask(spec, outcome)
+        return outcome
+
+    def try_it(self, server_id: str) -> concurrent.futures.Future:
+        """"Try it" on the Connections page: a harmless question; the future's result is a ``cli.Outcome``."""
+        spec = self.spec(server_id)
+
+        async def go() -> "cli.Outcome":
+            if spec is None:
+                return cli.Outcome(False, message=N_("This connection is not available."), code="missing")
+            if not self.config.is_on(server_id):
+                self.config.enabled[server_id] = True
+                self._persist()
+            message = self._check_cli(spec)
+            srv = self._cli_srv(spec)
+            if srv.status.state in (MISSING, APPROVE):
+                return cli.Outcome(False, message=message, code="missing" if srv.status.state == MISSING else "approve")
+            self._set(srv, ASKING)
+            return await self.ask(server_id, TEST_QUESTION, timeout_s=min(spec.timeout_s, 120.0))
+
+        return self._submit(go())
+
+    def run_blocking(self, fn: Callable[..., Any], *args: Any) -> concurrent.futures.Future:
+        """Run ``fn(*args)`` on a worker thread (the page's Test and Detect); the future has its result."""
+        async def go() -> Any:
+            return await asyncio.to_thread(fn, *args)
+
+        return self._submit(go())
 
     def _have_sdk(self) -> bool:
         if self._opener is not None:
