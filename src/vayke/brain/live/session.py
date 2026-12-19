@@ -152,6 +152,15 @@ JOB_REMINDERS = 4  # reminders for one request at most: a model that keeps stopp
 FRAGMENT_S = 3.0  # a line finished this soon after the last one may be the rest of the same sentence
 TIMING_FRESH_S = 15.0  # a sign the user stopped speaking older than this is not about the line just finished
 NOISE_S = 15.0  # the local detector says "speaking" but no word was heard this long: noise, for the reminders
+# A spoken request was heard to its end (a final line), but room noise keeps the speech detectors "on", so
+# the service never ends the user's turn and never answers (the PDF count sat 43 s in silence until the user
+# asked "what's happening"). With no new word this long after the line, and no reply begun, Vayke ends the
+# turn itself (Gemini: audioStreamEnd; OpenAI: commit the input). A line that finished within FRAGMENT_S of
+# the one before may be a slow speaker's next piece: it waits FRAGMENT_S instead.
+LINE_GAP_S = 2.0
+TURN_END_REPLY_S = 3.0  # after Vayke ended the turn, no reply this long: the usual reminder
+TURN_END_HOLD_S = 6.0  # ... and the room's noise goes out as silence this long at most (see _holding_audio)
+LINE_NOISE_S = 5.0  # after a finished line, "speaking" with no new word this long is the room, not the user
 ASK_TEXT = ("(Vayke: a step is waiting for the user's answer: \"{what}\". Ask them now, aloud, in one short "
             "sentence, and wait for their answer. Do not answer for them.)")
 STOP_STEP_S = 2.0  # each step of stop(): the tools, the running tasks, releasing keys, closing the connection
@@ -375,6 +384,11 @@ class LiveSession:
         self._prompt_kind = ""  # what the outstanding prompt was: "reply", "nudge" or "job" (a job reminder)
         self._answer_owed = False  # a step the user approved ended after its call: the model owes the next step
         self._heard_at = 0.0  # when the service last sent words the user said
+        self._line_at: float | None = None  # when the user's last line was finished (a final transcript)
+        self._line_piece = False  # ... within FRAGMENT_S of the line before it: maybe one sentence in pieces
+        self._out_since_line = False  # the model said or did something since that line
+        self._turn_end_due = False  # a spoken request waits for its first reply: Vayke may end the turn once
+        self._turn_end_at: float | None = None  # Vayke ended the user's turn then; no reply has begun since
         self._noise_logged = False
         self._unheard_since: float | None = None
         self._heard_speech = False
@@ -998,6 +1012,7 @@ class LiveSession:
                     self._timing_speech(change == "start", self.clock())
                 if change == "start":
                     self._barge_in("the user started speaking")
+                    self._turn_end_at = None  # a new start: the user speaks again, so their audio goes out
                     self._heard_speech = True
                     self._unheard_since = self.clock()
                     self._awaiting = False
@@ -1021,6 +1036,8 @@ class LiveSession:
                     # bounded queue would otherwise drop the older write before the writer ran.
                     out = b"".join(self._preroll) + out
                     self._preroll.clear()
+            if self._holding_audio():
+                out = bytes(len(out))  # see _holding_audio
             try:
                 await d.backend.send_audio(out)
             except asyncio.CancelledError:
@@ -1074,8 +1091,14 @@ class LiveSession:
                 self._reply_prompted = False
                 self._heard_at = now
                 self._noise_logged = False
+                self._turn_end_at = None  # new words: the user goes on
             line = " ".join(self._in_line.split())
             if ev.final:
+                if line:
+                    self._line_piece = (self._line_at is not None and now - self._line_at <= FRAGMENT_S
+                                        and not self._out_since_line)
+                    self._line_at = now
+                    self._out_since_line = False
                 self._finish_in()
                 self._awaiting = self._reply_since is not None
             elif line:
@@ -1169,6 +1192,9 @@ class LiveSession:
             self._unheard_since = None
             self._got_output = True
             self._answer_owed = False
+            self._turn_end_due = False
+            self._turn_end_at = None
+            self._out_since_line = True
         self._timing_event(ev, now)
         self._update_state()
 
@@ -1512,6 +1538,8 @@ class LiveSession:
         self._unheard_since = None
         self._reply_prompted = False
         self._answer_owed = False
+        self._turn_end_due = how == "voice"
+        self._turn_end_at = None
 
     def _watch_reply(self, now: float) -> None:
         """Recover a missing first answer, including a transcript with no final marker.
@@ -1522,8 +1550,9 @@ class LiveSession:
         since = self._reply_since
         if self._reconnecting or self._speaker_has_audio():
             return
-        if self._talking() if since is not None else self._user_speaking():
-            return
+        ended = self._turn_end_at if since is not None and not self._reply_prompted else None
+        if ended is None and (self._talking() if since is not None else self._user_speaking()):
+            return  # (once Vayke ended the turn itself, the detectors' "speaking" is the room's noise)
         if (self._busy or self._tool_tasks_running() or self.tools.pending or self.tools.job_running
                 or self.tools.screen_running or self.halted):
             self._reply_since = None
@@ -1546,14 +1575,21 @@ class LiveSession:
                 if self._timing is not None:
                     self._timing.gave_up(now)  # waiting for that answer was part of the request
                 self._reply_since = None
+                self._turn_end_at = None
                 self._awaiting = False
                 self._stall_checked = self._progress
                 self._last_activity = now
                 self.d.events.notice("warn", N_("No answer yet. Check your internet connection and try again."))
             return
-        noise = self._user_speaking() and not self._talking()  # the room, not the user: see _talking
-        if now - max(since, self._heard_at if noise else self._last_activity) < self.nudge_s:
-            return
+        if ended is not None:
+            if now - ended < TURN_END_REPLY_S:
+                return
+        else:
+            # From the user's last word or stop of speech, not from _last_activity: while a reply is owed the
+            # cost guard moves that to every tick, so a quiet room's missing answer was never asked for.
+            noise = self._user_speaking() and not self._talking()  # the room, not the user: see _talking
+            if now - max(since, self._heard_at if noise else max(self._heard_at, self._quiet_at)) < self.nudge_s:
+                return
         self._finish_in()
         if not self._job_request or self._interrupted:
             self._reply_since = None
@@ -1564,7 +1600,7 @@ class LiveSession:
         self._prompt_kind = "reply"
         self._awaiting = True
         self._stall_checked = self._progress
-        self._spawn(self._request_reply(self._job_steps))
+        self._spawn(self._request_reply(self._job_steps, room_noise=ended is not None))
 
     def _remind_again(self, now: float) -> bool:
         """A reminder in the middle of a job (after a tool result, or because the job looked unfinished)
@@ -1586,11 +1622,56 @@ class LiveSession:
         self._spawn(self._send_text_safe(RETRY_TEXT.format(request=request) + self._language_reminder()))
         return True
 
-    async def _request_reply(self, steps: list[str]) -> None:
+    async def _request_reply(self, steps: list[str], *, room_noise: bool = False) -> None:
+        """``room_noise``: Vayke ended the turn itself, so the detectors' "speaking" is the room's noise."""
         if (self._reply_since is not None and self._reply_prompted and steps is self._job_steps
-                and self._can_remind(self._progress) and not self._speaker_has_audio()):
+                and self._can_remind(self._progress, room_noise=room_noise) and not self._speaker_has_audio()):
             self._timing_reminded()
             await self._send_text_safe(REPLY_TEXT)
+
+    def _watch_turn_end(self, now: float) -> None:
+        """A spoken request was heard to its end, but no reply has begun and the speech detectors still say
+        "speaking" with no new words: room noise holds the user's turn open, and the service waits for it to
+        end. After LINE_GAP_S of no new words (FRAGMENT_S when the line may be part of a sentence said in
+        pieces), end the turn: once per request, never over Vayke's voice, a muted microphone, an answer
+        under way, or words still coming in."""
+        if not self._turn_end_due or self._reply_since is None or self._reply_prompted or self._line_at is None:
+            return
+        if not self._running or self._stopping or self.muted or self._reconnecting or self._interrupted:
+            return
+        if self._model_turn_open or self._speaker_has_audio() or self._in_line.strip():
+            return
+        if (self._busy or self._tool_tasks_running() or self.tools.pending is not None or self.tools.job_running
+                or self.tools.screen_running or self.halted):
+            return
+        if not self._user_speaking():
+            return  # the service ends a turn on silence by itself; a slow answer gets the usual reminder
+        waited = now - max(self._line_at, self._heard_at)
+        if waited < (FRAGMENT_S if self._line_piece else LINE_GAP_S):
+            return
+        self._turn_end_due = False
+        self._turn_end_at = now
+        log.info("live: request heard, no reply in %.1f s while the room is noisy: ended the turn", waited)
+        if self._timing is not None:
+            self._timing.turn_ends += 1
+        self._spawn(self._end_turn())
+
+    async def _end_turn(self) -> None:
+        """Tell the service the user's turn is over (``end_turn``, else ``send_audio_end``)."""
+        backend = self.d.backend
+        end = getattr(backend, "end_turn", None)
+        try:
+            await (end() if callable(end) else backend.send_audio_end())
+        except Exception:
+            log.debug("ending the user's turn failed", exc_info=True)
+
+    def _holding_audio(self) -> bool:
+        """Just after Vayke ended the user's turn, the microphone's noise goes out as silence until the reply
+        begins, for TURN_END_HOLD_S at most (through the reminder, if one is needed): sent on, it reopens the
+        turn the service just closed and the answer never starts (a live probe: Gemini heard "speaking" again
+        0.6 s after audioStreamEnd). New words or a new start from the local detector end the hold."""
+        at = self._turn_end_at
+        return at is not None and self.clock() - at < TURN_END_HOLD_S
 
     def _watch_stall(self, now: float) -> None:
         """Gemini Live sometimes stops dead mid-request: half a sentence ("Finding the"), then
@@ -1614,10 +1695,10 @@ class LiveSession:
         once they ran out (that check reminds no more: it records that Vayke gave up)."""
         return self._job_reminders < JOB_REMINDERS or not self._job_gave_up_checked
 
-    def _can_remind(self, progress: int) -> bool:
+    def _can_remind(self, progress: int, *, room_noise: bool = False) -> bool:
         return (self._running and not self._stopping and self._progress == progress
                 and not self._busy and not self._reconnecting and not self._interrupted
-                and not self._talking() and not self._in_line and not self._tool_tasks_running()
+                and (room_noise or not self._talking()) and not self._in_line and not self._tool_tasks_running()
                 and self.tools.pending is None and not self.tools.job_running
                 and not self.tools.screen_running and not self.halted)
 
@@ -1936,11 +2017,8 @@ class LiveSession:
             return "user"  # a step waits for the user's yes
         if self._busy or tools.job_running or tools.screen_running:
             return "tool"
-        if self._activity:
-            return "user"
-        det = self.d.detector
-        if det is not None and getattr(det, "speaking", False) is True and self.clock() - self._heard_at < NOISE_S:
-            return "user"
+        if self._turn_end_at is None and self._talking(quiet=True):
+            return "user"  # the user speaking, not the room's noise (see _talking)
         return "idle"
 
     def _timing_mark(self, *, touch: bool = False) -> None:
@@ -2097,21 +2175,29 @@ class LiveSession:
                 speaking = False
         return speaking or self._activity
 
-    def _talking(self) -> bool:
+    def _talking(self, *, quiet: bool = False) -> bool:
         """The user is speaking, as far as the reminders and the reply watch go: the service's own voice
         activity, or the local speech detector, unless it has said "speaking" with no word heard for
         NOISE_S. Room noise (a fan, a TV) held that detector on and kept every reminder back: the
         presentation request sat 40 s in silence until the user asked what was happening. (A transcript
-        left without its final marker is not speech: the reply watch finishes it, as before.)"""
-        if self._activity:
-            return True
+        left without its final marker is not speech: the reply watch finishes it, as before.)
+
+        Once the user's line has been finished (a final transcript, nothing heard since), either detector
+        saying "speaking" with no new word for LINE_NOISE_S is the room too: the user stopped, and
+        a slow speaker's next piece comes within FRAGMENT_S. A start of speech after the line is the user
+        again, under the rules above."""
         if not self._user_speaking():
             return False
-        if self.clock() - self._heard_at < NOISE_S:
+        line_done = (self._line_at is not None and self._line_at >= self._heard_at and self._speech_at <= self._line_at
+                     and not self._in_line.strip())
+        if not line_done and self._activity:
             return True
-        if not self._noise_logged:
+        limit = LINE_NOISE_S if line_done else NOISE_S
+        if self.clock() - self._heard_at < limit:
+            return True
+        if not self._noise_logged and not quiet:
             self._noise_logged = True
-            log.info("live: the speech detector hears sound but no words came for %.0f s; not waiting on it", NOISE_S)
+            log.info("live: the speech detector hears sound but no words came for %.0f s; not waiting on it", limit)
         return False
 
     def _speaker_playing(self) -> bool:
@@ -2157,6 +2243,7 @@ class LiveSession:
         if (self._user_speaking() or self._speaker_has_audio() or self._busy or self.tools.job_running
                 or self.tools.screen_running):
             self._last_activity = now
+        self._watch_turn_end(now)
         self._watch_reply(now)
         self._update_state()
         self._watch_stall(now)
