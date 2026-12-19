@@ -105,6 +105,7 @@ class Bridge(QObject):
     modeSelected = Signal(str)  # the user picked a mode
     liveToggleRequested = Signal()  # start a live conversation, or end the one that is on
     muteToggleRequested = Signal()  # mute or unmute the microphone in the conversation
+    cameraOffRequested = Signal()  # the camera badge by the orb: stop looking through the camera
     privateRequested = Signal(str)  # "on", "local" (on this PC only), "off" or "toggle" (core.private)
     showOpenModelsRequested = Signal()  # open the open models guide (to set up an AI on this PC)
     shareRequested = Signal(str)  # "window" (share only the window in front) or "screen" (the whole screen)

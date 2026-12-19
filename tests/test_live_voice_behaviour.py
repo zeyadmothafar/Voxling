@@ -91,13 +91,13 @@ def test_arabic_in_means_arabic_out_through_results_notes_and_the_summary():
         assert h.session.reply_language() == "Arabic"
         out = await call_skill(h, call_id="v", name="web.video_summary", args="{}")
         assert seen == [{"language": "Arabic"}], "the summary is written in the user's language"
-        assert out["ok"] is True and out["answer_in"].startswith("Arabic: tell the user about this in Arabic")
+        assert out["ok"] is True and out["answer_in"].startswith("Arabic: tell the user about this in Egyptian Arabic")
         out = await call_skill(h, call_id="v2", name="web.video_summary", args={"language": "French"})
         assert seen[-1] == {"language": "French"}, "a language the model passed on is kept"
         h.session.note("[Vayke] The job finished: Sent the report.")
         await until(lambda: any(t.startswith("[Vayke] The job finished") for t in h.backend.texts))
         note = next(t for t in h.backend.texts if t.startswith("[Vayke] The job finished"))
-        assert note.endswith("(Keep speaking Arabic, or the language the user switched to.)")
+        assert note.endswith("(Keep speaking Egyptian Arabic, or the language the user switched to.)")  # the user's dialect
         await h.session.stop()
 
     run(main())
