@@ -13,6 +13,47 @@ updated.
 
 ---
 
+## 2026-12-19: Outside audit by Grok
+Each kind of fix was made in its own session and branch with tests written first, each branch
+passed the full suite on its own, and the merged main passed again. None has been re-tried on the
+user's real screen yet.
+- **C1/M7: passwords could reach the model in live pictures.** Status: Pushed, merged in `27ebd20`.
+  Live frames were sent without masking password fields. Now every screen picture goes through one
+  place (`win/scoped.py` with the new `win/secret_mask.py`) that paints over password boxes, boxes
+  named password, PIN, code, CVV or card number (five languages), and Windows sign-in and UAC
+  windows whole. When the window in front can't be checked within 0.6 s, no picture is taken.
+  The camera is never masked.
+- **H1: "Ask before risky actions" off approved everything.** Status: Pushed, merged in `98c98c2`.
+  With it off, money, passwords, personal data leaving the PC and security changes still ask, as
+  with Allow everything.
+- **M4: spending limits let work through when the ledger couldn't be read.** Status: Pushed, merged
+  in `98c98c2`. Paid work now stops with a plain notice; local models are never blocked.
+- **H5: a custom app connection could start a local program after a warning.** Status: Pushed,
+  merged in `98c98c2`. Vayke shows the program's full path, arguments and signature and asks once
+  for that exact program; one it can't find is refused. Programs that ran before ask once again.
+- **H2 (part): spotting money and sign-in pages.** Status: Pushed, merged in `98c98c2`. Wider
+  checkout, payment, wallet and password-reset words in five languages (Arabic dialects included)
+  and page addresses such as `/checkout`, `/login` and `/2fa`.
+- **M1-M3: command results overclaimed.** Status: Pushed, merged in `c38c87d`. Exit code 0 is no
+  longer proof: a command that may change something ends "not confirmed" unless its own read-only
+  check shows the change. After a timeout or stop, Vayke confirms every program it started has
+  ended and says if any are still running. Hidden leftovers close when the command finishes;
+  windows the command meant to open stay open. Also fixed: `Start-Process` failing when
+  `NoDefaultCurrentDirectoryInExePath` was set.
+- **M5/M6/M9: setup, Settings and the README disagreed.** Status: Pushed, merged in `b94ac6f`.
+  Vayke still starts in the background; setup asks how it should start (In the background,
+  Practice, Show me how) and asks once whether it may use saved preferences and recent
+  conversations, Yes suggested. Setup and Settings say history is kept as plain files in
+  `%LOCALAPPDATA%\Vayke` and how to stop or clear it. The README matches. History is not
+  encrypted yet.
+- **M8: each glass pane copied the screen up to 12 times a second.** Status: Pushed, merged in
+  `bd72768`. Panes that are close share one capture; a still background is read once a second;
+  hidden, covered or locked panes read nothing. Measured: panel and resting orb 17.4 -> 6.9 ms of
+  CPU per second, Settings + panel + tray + orb 45.1 -> 24.3, locked 18.8 -> 0.
+- **L3: package versions were only lower bounds.** Status: Pushed, merged in `bd72768`.
+  `requirements/lock.txt` (runtime and app connections) and `lock-dev.txt` (tests) pin exact
+  versions with hashes; the installer build and GitHub's test run install from them.
+
 ## 2026-12-19: Problems found while trying v0.4.0 on a real PC
 Each kind of problem was fixed in its own session and branch. Each branch passed the full suite on
 its own; they were merged one at a time (both sides kept where two changed the same lines) and the
