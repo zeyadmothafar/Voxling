@@ -1,7 +1,7 @@
 """Tests for the shell UI: tray, ask panel, setup, settings, history, the
 glass vocabulary, shared widgets and autostart.
 
-Everything runs on Qt's offscreen platform against a temporary VAYKE_HOME and
+Everything runs on Qt's offscreen platform against a temporary VOXLING_HOME and
 an in-memory secret store. No tray icon is shown, nothing is spoken, and the
 real settings file and the real Run key are never touched. Animation is off
 unless a test turns it on, so every change lands in one step.
@@ -34,14 +34,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from vayke.core.config import Settings
-from vayke.ui import autostart, glass, motion, theme
-from vayke.ui import shell_glass as SG
-from vayke.ui import shell_live as L
-from vayke.ui import widgets as W
-from vayke.ui.bridge import LIVE_STATES, AppContext, Bridge
-from vayke.ui.history import HistoryWindow, steps_from_rows, when_text
-from vayke.ui.onboarding import (
+from voxling.core.config import Settings
+from voxling.ui import autostart, glass, motion, theme
+from voxling.ui import shell_glass as SG
+from voxling.ui import shell_live as L
+from voxling.ui import widgets as W
+from voxling.ui.bridge import LIVE_STATES, AppContext, Bridge
+from voxling.ui.history import HistoryWindow, steps_from_rows, when_text
+from voxling.ui.onboarding import (
     ACTING_STEP,
     DISCLOSURE_STEP,
     MODEL_STEP,
@@ -51,7 +51,7 @@ from vayke.ui.onboarding import (
     WELCOME_STEP,
     Onboarding,
 )
-from vayke.ui.panel import (
+from voxling.ui.panel import (
     EXAMPLES,
     ORB_CLEARANCE,
     SHADOW,
@@ -61,8 +61,8 @@ from vayke.ui.panel import (
     settings_action,
     taskbar_edge,
 )
-from vayke.ui.settings import PAGES, POINTER_ASSISTIVE, SettingsWindow
-from vayke.ui.tray import Tray
+from voxling.ui.settings import PAGES, POINTER_ASSISTIVE, SettingsWindow
+from voxling.ui.tray import Tray
 
 SECRET = "sk-test-THIS-IS-A-SECRET-0123456789"
 REAL_OPEN_URL = W.open_url  # the autouse fixture below replaces the module attribute
@@ -103,7 +103,7 @@ def app():
     # The offscreen platform is asked for on the command line, not through
     # QT_QPA_PLATFORM: an environment variable would leak into every program
     # other tests start (the UI Automation tests launch a real window).
-    qapp = QApplication.instance() or QApplication(["vayke-tests", "-platform", "offscreen"])
+    qapp = QApplication.instance() or QApplication(["voxling-tests", "-platform", "offscreen"])
     if qapp.platformName() != "offscreen":
         pytest.skip("these tests open windows; they only run on Qt's offscreen platform")
     return qapp
@@ -111,8 +111,8 @@ def app():
 
 @pytest.fixture(autouse=True)
 def home(tmp_path, monkeypatch):
-    """A throwaway VAYKE_HOME, and an autostart that only remembers."""
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
+    """A throwaway VOXLING_HOME, and an autostart that only remembers."""
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path))
     state = {"on": False, "calls": []}
 
     def fake_set(enabled: bool, key_path=None) -> bool:
@@ -139,7 +139,7 @@ def home(tmp_path, monkeypatch):
 def english(monkeypatch):
     """These tests read English: "Follow Windows" means English here whatever
     this PC's display language is, and no test leaves another language behind."""
-    from vayke.ui import i18n
+    from voxling.ui import i18n
 
     monkeypatch.setattr(i18n, "system_language", lambda: "en")
     monkeypatch.delenv(i18n.PSEUDO_ENV, raising=False)
@@ -423,7 +423,7 @@ def test_mode_switch_emits_and_follows(app, ctx, keep):
     assert panel.mode.values() == ["dry-run", "background", "drive", "guide"]
     assert panel.mode.value() == "background"
     assert panel.mode_help.text() == "In the background: works inside the app. Your mouse stays free."
-    # nothing to choose before the first conversation: the choice waits, closed, under "How Vayke works"
+    # nothing to choose before the first conversation: the choice waits, closed, under "How Voxling works"
     assert panel.mode_box.isHidden() and panel.mode_toggle.value_text == "In the background"
     panel.mode_toggle.click()
     assert is_shown(panel.mode_box)
@@ -437,7 +437,7 @@ def test_mode_switch_emits_and_follows(app, ctx, keep):
 
     ctx.bridge.modeChanged.emit("dry-run")
     assert panel.mode.value() == "dry-run" and panel.current_mode() == "dry-run"
-    assert panel.mode_help.text() == "Practice: Vayke shows what it would do and changes nothing."
+    assert panel.mode_help.text() == "Practice: Voxling shows what it would do and changes nothing."
     assert len(selected) == 1, "following the controller does not echo back"
     panel.mode.cards["guide"].click()
     assert selected.last == ("guide",)
@@ -469,7 +469,7 @@ def test_first_drive_asks_for_consent_once(app, ctx, keep):
     assert selected.calls == [("drive",)]
     assert panel.mode.value() == "drive" and panel.consent.isHidden()
     assert panel.mode_help.text().startswith("Use my mouse: moves your mouse and types like a person.")
-    assert panel.consent_allow.text() == "Let Vayke use my mouse"
+    assert panel.consent_allow.text() == "Let Voxling use my mouse"
 
     panel.mode.set_value("background", emit=True)
     assert panel.request_mode("drive") is True, "the question is asked only once"
@@ -587,7 +587,7 @@ def test_settings_action_parsing():
     assert settings_action("x", "Open Settings > Your key") == ("Open Settings > Your key", "models")
     assert settings_action("x", "Check it in Settings > Your key.") == ("Open Settings > Your key", "models")
     assert settings_action("x", "Open Settings > Models") == ("Open Settings > Your key", "models")
-    assert settings_action("x", "Let Vayke use your mouse in Settings > Safety.") == ("Open Settings > Safety", "safety")
+    assert settings_action("x", "Let Voxling use your mouse in Settings > Safety.") == ("Open Settings > Safety", "safety")
     assert settings_action("x", "Change it in settings.") == ("Open Settings", "")
     assert settings_action("x", "See History for details.") == ("Open History", "history")
     assert settings_action("x", "Try again in a minute.") == ("", "")
@@ -604,7 +604,7 @@ def test_footer_says_where_the_screen_goes(app, ctx, keep, monkeypatch):
         "In a conversation your screen and voice go to Google Gemini; typed requests go to Anthropic.")
     ctx.settings.interaction = "push"
     ctx.bridge.settingsChanged.emit()
-    assert panel.privacy.text() == "Screen and voice go to Anthropic while Vayke works."
+    assert panel.privacy.text() == "Screen and voice go to Anthropic while Voxling works."
     ctx.settings.provider = "ollama:qwen3-vl:8b"
     ctx.bridge.settingsChanged.emit()
     assert "stay on this PC" in panel.privacy.text() and "Ollama" in panel.privacy.text()
@@ -621,10 +621,10 @@ def test_footer_says_where_the_screen_goes(app, ctx, keep, monkeypatch):
 def test_privacy_sentence_is_accurate_about_voice(monkeypatch):
     s = Settings(provider="anthropic:claude-opus-5-5", interaction="push")
     for voice, expected in (
-        ("anthropic", "Screen and voice go to Anthropic while Vayke works."),
-        ("openai", "Screen goes to Anthropic and voice to OpenAI while Vayke works."),
-        ("local", "Your screen goes to Anthropic while Vayke works. Voice stays on this PC."),
-        ("", "Your screen goes to Anthropic while Vayke works."),
+        ("anthropic", "Screen and voice go to Anthropic while Voxling works."),
+        ("openai", "Screen goes to Anthropic and voice to OpenAI while Voxling works."),
+        ("local", "Your screen goes to Anthropic while Voxling works. Voice stays on this PC."),
+        ("", "Your screen goes to Anthropic while Voxling works."),
     ):
         monkeypatch.setattr(W, "voice_vendor", lambda settings, secrets=None, v=voice: v)
         assert W.privacy_sentence(s) == expected
@@ -753,7 +753,7 @@ def test_key_save_replace_remove_goes_through_the_secret_store(app, ctx, keep, t
         for edit in win.findChildren(QLineEdit):
             assert SECRET not in edit.text() and SECRET not in edit.displayText()
 
-    from vayke.core.config import save_settings
+    from voxling.core.config import save_settings
 
     save_settings(ctx.settings)
     nowhere_else()
@@ -948,7 +948,7 @@ def test_shortcut_helpers():
 
 
 def test_settings_edits_apply_at_once(app, ctx, keep, home, monkeypatch):
-    from vayke.brain.providers import open_models
+    from voxling.brain.providers import open_models
 
     # Picking Ollama pre-fills the model that suits this PC: make it an everyday (balanced) one.
     monkeypatch.setattr(open_models, "detect_hardware", lambda: open_models.Hardware(16.0, 8.0, ""))
@@ -1093,7 +1093,7 @@ def test_background_skills_rows_on_the_safety_page(app, ctx, keep, home):
 
 
 def test_an_unknown_command_policy_is_read_as_ask(tmp_path):
-    from vayke.core.config import load_settings
+    from voxling.core.config import load_settings
 
     path = tmp_path / "settings.json"
     path.write_text(json.dumps({"command_policy": "never-ask", "skills_enabled": False}), encoding="utf-8")
@@ -1120,9 +1120,9 @@ def test_refreshing_settings_does_not_save(app, ctx, keep):
 def test_every_setting_is_reachable_from_the_window():
     import inspect
 
-    from vayke.ui import apps_page
-    from vayke.ui import settings as settings_module
-    from vayke.ui import spending_page
+    from voxling.ui import apps_page
+    from voxling.ui import settings as settings_module
+    from voxling.ui import spending_page
 
     source = (inspect.getsource(settings_module) + inspect.getsource(apps_page)  # pages built in their own module
               + inspect.getsource(spending_page))
@@ -1135,7 +1135,7 @@ def test_every_setting_is_reachable_from_the_window():
 
 
 def test_the_decision_model_group_on_the_advanced_page(app, ctx, keep, monkeypatch):
-    import vayke.brain.decide as decide
+    import voxling.brain.decide as decide
 
     win = SettingsWindow(ctx)
     keep(win)
@@ -1220,7 +1220,7 @@ def test_about_and_privacy_content(app, ctx, keep, home, tmp_path):
 
 
 def test_clear_history_from_settings_asks_first(app, ctx, keep):
-    from vayke.brain.history import RunLog, list_runs
+    from voxling.brain.history import RunLog, list_runs
 
     for i in range(3):
         log = RunLog(f"request {i}", "background", "demo:")
@@ -1239,7 +1239,7 @@ def test_clear_history_from_settings_asks_first(app, ctx, keep):
 
 
 def test_memory_settings_save_toggles_and_keep_an_unsaved_preference_draft(app, ctx, keep):
-    from vayke.brain.memory import read_preferences
+    from voxling.brain.memory import read_preferences
 
     win = SettingsWindow(ctx)
     keep(win)
@@ -1267,7 +1267,7 @@ def test_memory_settings_save_toggles_and_keep_an_unsaved_preference_draft(app, 
 
 
 def test_privacy_can_clear_saved_preferences_after_confirmation(app, ctx, keep):
-    from vayke.brain.memory import read_preferences, save_preferences
+    from voxling.brain.memory import read_preferences, save_preferences
 
     draft = "Use British English."
     assert save_preferences(draft)
@@ -1293,8 +1293,8 @@ def test_privacy_can_clear_saved_preferences_after_confirmation(app, ctx, keep):
 
 
 def test_privacy_actions_fit_a_narrow_window_with_long_translations(app, ctx, keep):
-    from vayke.brain.memory import save_preferences
-    from vayke.ui import i18n
+    from voxling.brain.memory import save_preferences
+    from voxling.ui import i18n
 
     assert save_preferences("Use British English.")
     i18n.set_language("xx")
@@ -1392,7 +1392,7 @@ def test_onboarding_model_step_key_test_and_demo(app, keep):
     ob.key.test.click()
     ctx.bridge.keyCheckResult.emit("anthropic", True, "Anthropic is ready with claude-opus-5-5.")
     assert ob.key.result.state == "ok" and ob.key_help.isHidden()
-    assert ob.key.result.text.text() == "It works. Vayke is connected to Anthropic.", "no model names on success"
+    assert ob.key.result.text.text() == "It works. Voxling is connected to Anthropic.", "no model names on success"
     assert ctx.secrets.get("anthropic") == SECRET and ob.key.stack.currentIndex() == 1
     assert ob.key.edit.text() == ""
     assert SECRET not in json.dumps(asdict(ctx.settings))
@@ -1534,7 +1534,7 @@ def test_onboarding_can_be_closed_early_and_reopened(app, keep):
 
 
 def make_runs() -> None:
-    from vayke.brain.history import RunLog
+    from voxling.brain.history import RunLog
 
     log = RunLog("Open my Downloads folder and sort by date", "background", "anthropic:claude-opus-5-5")
     log.event("step", text="Open “Downloads”", ok=True)
@@ -1585,7 +1585,7 @@ def test_history_lists_searches_and_replays(app, ctx, keep):
 
 
 def test_history_delete_clear_and_refresh(app, ctx, keep):
-    from vayke.brain.history import RunLog, list_runs
+    from voxling.brain.history import RunLog, list_runs
 
     make_runs()
     hist = HistoryWindow(ctx)
@@ -1670,10 +1670,10 @@ def test_tray_menu_state_and_windows(app, ctx, keep):
     tray.start()
     assert tray.onboarding is None, "an onboarded user is not interrupted"
     titles = [a.text() for a in tray.menu.actions() if not a.isSeparator()]
-    assert titles == ["Start talking", "Mute microphone", "Ask Vayke…", "Finish setting up…", "What can I say?",
+    assert titles == ["Start talking", "Mute microphone", "Ask Voxling…", "Finish setting up…", "What can I say?",
                       "Share only this window", "Private conversation", "Private and on this PC only",
-                      "Allow everything (expert)", "How Vayke works: In the background", "Stop", "History", "Settings",
-                      "Download the new version of Vayke…", "Quit Vayke"]
+                      "Allow everything (expert)", "How Voxling works: In the background", "Stop", "History", "Settings",
+                      "Download the new version of Voxling…", "Quit Voxling"]
     assert not tray.update_action.isVisible(), "the download item shows only when a new version is out"
     assert isinstance(tray.menu, SG.GlassMenu) and isinstance(tray.mode_menu, SG.GlassMenu)
     assert not tray.setup_action.isVisible()
@@ -1681,7 +1681,7 @@ def test_tray_menu_state_and_windows(app, ctx, keep):
     assert [a.text() for a in tray.mode_menu.actions()] == ["Practice", "In the background", "Use my mouse",
                                                             "Show me how"]
     assert [a.isChecked() for a in tray.mode_menu.actions()] == [False, True, False, False]
-    assert tray.state() == "idle" and tray.tooltip() == "Vayke: idle. Press Ctrl+Win to start talking."
+    assert tray.state() == "idle" and tray.tooltip() == "Voxling: idle. Press Ctrl+Win to start talking."
     assert not tray.stop_action.isEnabled()
 
     # state follows the bridge
@@ -1711,7 +1711,7 @@ def test_tray_menu_state_and_windows(app, ctx, keep):
     tray._mode_actions["guide"].trigger()
     assert selected.last == ("guide",) and tray._mode_actions["guide"].isChecked()
     ctx.bridge.modeChanged.emit("dry-run")
-    assert tray._mode_actions["dry-run"].isChecked() and tray.mode_menu.title() == "How Vayke works: Practice"
+    assert tray._mode_actions["dry-run"].isChecked() and tray.mode_menu.title() == "How Voxling works: Practice"
     tray._mode_actions["drive"].trigger()
     assert selected.last == ("guide",), "using the mouse waits for consent"
     assert tray.panel.isVisible() and is_shown(tray.panel.consent)
@@ -1744,10 +1744,10 @@ def test_tray_menu_state_and_windows(app, ctx, keep):
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="named kernel objects are Windows'")
-def test_starting_vayke_again_opens_the_running_panel(app, ctx, keep):
+def test_starting_voxling_again_opens_the_running_panel(app, ctx, keep):
     """The wiring app.main uses: a second start sets the event, the waiting thread emits the
     bridge's signal, and the panel opens on the Qt thread."""
-    from vayke.win import instance
+    from voxling.win import instance
 
     tray = Tray(ctx)
     tray.start()
@@ -1777,7 +1777,7 @@ def test_tray_toasts_only_for_trouble_while_the_panel_is_closed(app, ctx, keep):
     ctx.bridge.notice.emit("info", "Copied.", "")
     assert tray.toasts == []
     ctx.bridge.notice.emit("error", "The key was rejected.", "Check it in Settings > Your key.")
-    assert tray.toasts == [("error", "Vayke ran into a problem", "The key was rejected. Check it in Settings > Your key.")]
+    assert tray.toasts == [("error", "Voxling ran into a problem", "The key was rejected. Check it in Settings > Your key.")]
     assert tray.state() == "error" and "did not finish" in tray.tooltip()
     ctx.bridge.taskChanged.emit(task("failed", summary="It could not finish."))
     assert len(tray.toasts) == 1, "one problem, one toast"
@@ -1793,7 +1793,7 @@ def test_tray_toasts_only_for_trouble_while_the_panel_is_closed(app, ctx, keep):
     tray._last_toast = 0.0
     ctx.bridge.taskChanged.emit(task("running", id="t-7"))
     ctx.bridge.taskChanged.emit(task("failed", id="t-7", title="Send the report", summary="The window closed."))
-    assert tray.toasts[-1] == ("error", "Vayke could not finish", "The window closed.")
+    assert tray.toasts[-1] == ("error", "Voxling could not finish", "The window closed.")
 
 
 def test_tray_click_toggles_the_panel(app, ctx, keep):
@@ -1819,7 +1819,7 @@ def test_autostart_against_a_throwaway_registry_key(monkeypatch, tmp_path):
     import winreg
 
     set_enabled, is_enabled = REAL_SET_ENABLED, REAL_IS_ENABLED  # the real functions, not the fixture's fakes
-    parent = rf"Software\VaykeTests-{uuid.uuid4().hex}"
+    parent = rf"Software\VoxlingTests-{uuid.uuid4().hex}"
     key_path = parent + r"\Run"
     try:
         assert autostart.RUN_KEY == r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -1829,9 +1829,9 @@ def test_autostart_against_a_throwaway_registry_key(monkeypatch, tmp_path):
         assert set_enabled(True, key_path) is True
         assert is_enabled(key_path) is True and autostart.is_current(key_path) is True
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path) as key:
-            value, kind = winreg.QueryValueEx(key, "Vayke")
+            value, kind = winreg.QueryValueEx(key, "Voxling")
         assert kind == winreg.REG_SZ and value == autostart.command()
-        assert value.endswith(" -m vayke") and value.startswith('"')
+        assert value.endswith(" -m voxling") and value.startswith('"')
         assert "python" in value.lower()
 
         assert set_enabled(True, key_path) is True, "twice is the same as once"
@@ -1839,7 +1839,7 @@ def test_autostart_against_a_throwaway_registry_key(monkeypatch, tmp_path):
         assert is_enabled(key_path) is False and autostart.current_command(key_path) is None
 
         monkeypatch.setattr(sys, "frozen", True, raising=False)
-        program = tmp_path / "Vayke" / "Vayke.exe"  # installed (tests/test_packaging.py has vayke-cli.exe)
+        program = tmp_path / "Voxling" / "Voxling.exe"  # installed (tests/test_packaging.py has voxling-cli.exe)
         program.parent.mkdir()
         program.write_bytes(b"MZ")
         monkeypatch.setattr(sys, "executable", str(program))
@@ -1880,7 +1880,7 @@ def test_live_button_says_each_state_and_asks_to_toggle(app, ctx, keep):
     expected = {
         "off": "Start talking", "connecting": "Starting", "listening": "Listening", "hearing": "You're speaking",
         "thinking": "Thinking", "speaking": "Speaking", "acting": 'Working: Clicking "Send"',
-        "reconnecting": "Reconnecting", "error": "Vayke could not connect. Check your internet and try again.",
+        "reconnecting": "Reconnecting", "error": "Voxling could not connect. Check your internet and try again.",
     }
     for state in LIVE_STATES:
         label = {"acting": 'Clicking "Send"', "error": expected["error"]}.get(state, "")
@@ -1911,7 +1911,7 @@ def test_voice_level_drives_the_orb_only_while_a_conversation_is_on(app, ctx, ke
     assert panel.live.orb.mic.target == pytest.approx(0.8)
     ctx.bridge.liveState.emit("speaking", "")
     ctx.bridge.voiceLevel.emit(0.1, 0.6)
-    assert panel.live.levels()[1] == pytest.approx(0.6), "while Vayke speaks it follows the speaker"
+    assert panel.live.levels()[1] == pytest.approx(0.6), "while Voxling speaks it follows the speaker"
     assert panel.live.orb.spk.target == pytest.approx(0.6)
     ctx.bridge.liveState.emit("off", "")
     assert panel.live.levels() == (0.0, 0.0) and panel.live.orb.live == "off"
@@ -1927,15 +1927,15 @@ def test_captions_build_a_short_conversation(app, ctx, keep):
     ctx.bridge.caption.emit("you", "Open my downloads", False)
     assert panel.captions.lines() == [("you", "Open my downloads", False)], "the whole line so far replaces the last"
     ctx.bridge.caption.emit("you", "Open my downloads folder", True)
-    ctx.bridge.caption.emit("vayke", "Opening it", False)
-    ctx.bridge.caption.emit("vayke", "Opening it now.", True)
+    ctx.bridge.caption.emit("voxling", "Opening it", False)
+    ctx.bridge.caption.emit("voxling", "Opening it now.", True)
     ctx.bridge.caption.emit("you", "thanks", True)
-    assert panel.captions.lines() == [("you", "Open my downloads folder", True), ("vayke", "Opening it now.", True),
+    assert panel.captions.lines() == [("you", "Open my downloads folder", True), ("voxling", "Opening it now.", True),
                                       ("you", "thanks", True)]
     assert is_shown(panel.captions)
     assert 0 < panel.captions.heightForWidth(400) <= L.CaptionsView.MAX_HEIGHT
     for i in range(30):
-        ctx.bridge.caption.emit("vayke" if i % 2 else "you", f"line {i}", True)
+        ctx.bridge.caption.emit("voxling" if i % 2 else "you", f"line {i}", True)
     assert len(panel.captions.lines()) == L.CaptionsView.KEEP, "only the recent conversation is kept"
     assert panel.captions.heightForWidth(400) <= L.CaptionsView.MAX_HEIGHT + 2, "older lines leave at the top"
     image = W.render(panel.captions, 1.0).toImage()
@@ -1955,7 +1955,7 @@ def test_captions_read_right_to_left(app, ctx, keep):
     view = L.CaptionsView()
     keep(view)
     view.add("you", arabic, True)
-    view.add("vayke", "Done.", True)
+    view.add("voxling", "Done.", True)
     layout = view._layout(view.entries[0], 300)
     option = layout.textOption()
     assert option.textDirection() == Qt.LayoutDirection.RightToLeft
@@ -1999,9 +1999,9 @@ def test_typing_still_works_while_talking(app, ctx, keep):
 # --------------------------------------------------------------------------- settings: the new fields
 
 
-def test_let_screenshots_show_vayke_applies_and_saves(app, ctx, keep, monkeypatch):
+def test_let_screenshots_show_voxling_applies_and_saves(app, ctx, keep, monkeypatch):
     """Settings > General: the switch reaches every window at once and is saved; on by default."""
-    from vayke.win import capture
+    from voxling.win import capture
 
     applied: list[bool] = []
     monkeypatch.setattr(capture, "set_own_windows_shown", applied.append)
@@ -2010,9 +2010,9 @@ def test_let_screenshots_show_vayke_applies_and_saves(app, ctx, keep, monkeypatc
     saved = Spy(ctx.bridge.settingsSaved)
     assert win.screenshots.isChecked() is True
     win.screenshots.click()
-    assert ctx.settings.screenshots_show_vayke is False and applied == [False] and len(saved) == 1
+    assert ctx.settings.screenshots_show_voxling is False and applied == [False] and len(saved) == 1
     win.screenshots.click()
-    assert ctx.settings.screenshots_show_vayke is True and applied == [False, True]
+    assert ctx.settings.screenshots_show_voxling is True and applied == [False, True]
 
 
 def test_conversation_and_look_settings_apply_at_once(app, ctx, keep):
@@ -2043,7 +2043,7 @@ def test_conversation_and_look_settings_apply_at_once(app, ctx, keep):
         changed(lambda v=value: win.live_speaker.set_value(v, emit=True), "live_speaker", value)
         assert win.speaker_row.description_label.text().endswith(".")
     assert len({win_text for win_text in (
-        __import__("vayke.ui.settings", fromlist=["SPEAKER_HELP"]).SPEAKER_HELP.values())}) == 3
+        __import__("voxling.ui.settings", fromlist=["SPEAKER_HELP"]).SPEAKER_HELP.values())}) == 3
     changed(win.live_captions.click, "live_captions", False)
     changed(win.live_silence_end_s.plus.click, "live_silence_end_s", 70)
     changed(win.live_max_minutes.minus.click, "live_max_minutes", 19)
@@ -2087,7 +2087,7 @@ def test_no_jargon_where_a_user_reads(app, ctx, keep):
             words.append(b.text())
     words += [W.provider_note(info) for info in W.catalog()]
     # Another program's own button, named in quotes so it can be found ("Create API key" on
-    # Google's page), is not Vayke's jargon.
+    # Google's page), is not Voxling's jargon.
     text = re.sub(r'"[^"]*"', "", " ".join(words))
     for bad in (" API", "token", "WebSocket", "VAD", "model spec"):
         assert bad not in text, bad
@@ -2104,7 +2104,7 @@ def test_setup_asks_consent_to_listen_and_act(app, keep):
     assert ob.go_to(ACTING_STEP) and ob.step_name() == "acting"
     assert ob.next.text() == "Next" and ob.next.isEnabled()
     assert not ob.mouse.isChecked() and not ob.camera.isChecked(), "the mouse and the camera start off"
-    # Going on with both off changes nothing: Vayke keeps asking once a session
+    # Going on with both off changes nothing: Voxling keeps asking once a session
     ob.next.click()
     assert ob.step_name() == "memory"
     assert ctx.settings.drive_allowed is False and ctx.settings.drive_fallback == "session"
@@ -2159,7 +2159,7 @@ def test_tray_starts_and_ends_a_conversation(app, ctx, keep):
     ctx.settings.interaction = "push"
     ctx.bridge.settingsChanged.emit()
     assert not tray.live_action.isVisible(), "hold to talk has no conversation to start"
-    assert tray.tooltip() == "Vayke: idle. Hold Ctrl+Win to talk."
+    assert tray.tooltip() == "Voxling: idle. Hold Ctrl+Win to talk."
 
 
 # --------------------------------------------------------------------------- motion
@@ -2263,7 +2263,7 @@ def test_windows_are_frameless_glass_with_their_own_captions(app, ctx, keep):
         assert w.windowFlags() & Qt.WindowType.FramelessWindowHint, cls.__name__
         assert w.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         assert w.layout().contentsMargins().left() == glass.shadow_margin(), "room for the shadow"
-        assert w.property("vaykeGlass") is True
+        assert w.property("voxlingGlass") is True
         assert w.close_button is not None
     win = SettingsWindow(ctx)
     keep(win)
@@ -2327,7 +2327,7 @@ def test_no_stock_control_inside_a_pane(app, ctx, keep):
         for child in w.findChildren(QWidget):
             if isinstance(child, STOCK) and not isinstance(child, GLASS_OK) and not inside_combo(child):
                 if isinstance(child, QListWidget) and child is getattr(w, "list", None):
-                    assert isinstance(child.itemDelegate(), __import__("vayke.ui.history", fromlist=["RunRows"]).RunRows)
+                    assert isinstance(child.itemDelegate(), __import__("voxling.ui.history", fromlist=["RunRows"]).RunRows)
                     assert isinstance(child.verticalScrollBar(), SG.GlassScrollBar)
                     continue
                 pytest.fail(f"{type(w).__name__} shows a stock {type(child).__name__}: {child.objectName()!r}")
@@ -2423,7 +2423,7 @@ def test_menus_and_tooltips_are_glass(app, ctx, keep):
 def test_text_fields_have_a_lapis_caret(app):
     f = W.GlassLineEdit("abc")
     assert f.style().pixelMetric(SG.QStyle.PixelMetric.PM_TextCursorWidth, None, f) == 0, "Qt's caret is hidden"
-    panel_edit = __import__("vayke.ui.panel", fromlist=["AskEdit"]).AskEdit()
+    panel_edit = __import__("voxling.ui.panel", fromlist=["AskEdit"]).AskEdit()
     assert panel_edit.cursorWidth() == 0
     assert SG.selection_color(theme.LIGHT).alpha() < 255, "selection is a tint of lapis, not a block"
 
@@ -2436,7 +2436,7 @@ def test_transcript_text_is_never_painted_faded(app, keep, monkeypatch):
     view = L.CaptionsView()
     keep(view)
     for i in range(L.CaptionsView.KEEP):
-        who = "you" if i % 2 else "vayke"
+        who = "you" if i % 2 else "voxling"
         view.add(who, f"Turn {i}: " + "a fairly long sentence that wraps over more than one line " * 2, True)
     view.add("you", "and one still being heard", False)
     view.resize(400, view.heightForWidth(400))
@@ -2507,7 +2507,7 @@ def _user_strings(module_name: str) -> list[str]:
     import ast
     import inspect
 
-    module = __import__(f"vayke.ui.{module_name}", fromlist=["x"])
+    module = __import__(f"voxling.ui.{module_name}", fromlist=["x"])
     tree = ast.parse(inspect.getsource(module))
     docstrings = set()
     for node in ast.walk(tree):
@@ -2654,9 +2654,9 @@ def test_building_a_window_never_flashes_its_pieces_as_windows(app, ctx, keep):
     moment: a flash on screen, and slow (Settings took six seconds). Building
     any window must show nothing."""
     from PySide6.QtCore import QEvent, QObject
-    from vayke.ui.history import HistoryWindow
-    from vayke.ui.onboarding import Onboarding
-    from vayke.ui.panel import Panel
+    from voxling.ui.history import HistoryWindow
+    from voxling.ui.onboarding import Onboarding
+    from voxling.ui.panel import Panel
 
     shown: list[str] = []
 
@@ -2680,7 +2680,7 @@ def test_building_a_window_never_flashes_its_pieces_as_windows(app, ctx, keep):
 def test_the_glass_tooltip_never_takes_the_mouse(app):
     """Its shadow margin reaches under the pointer: if it took the mouse, the
     widget under it would lose hover and the tip would blink on and off."""
-    from vayke.ui.shell_glass import GlassTip
+    from voxling.ui.shell_glass import GlassTip
 
     tip = GlassTip()
     assert tip.windowFlags() & Qt.WindowType.WindowTransparentForInput
@@ -2714,7 +2714,7 @@ def test_the_accent_is_the_logo_orange_and_holds_its_contrast():
         return c.hsvHueF() * 360.0
 
     brand = QColor(theme.BRAND)
-    assert 10.0 <= hue(brand) <= 22.0 and brand.red() == 254, "the orange of docs/assets/vayke-logo.png"
+    assert 10.0 <= hue(brand) <= 22.0 and brand.red() == 254, "the orange of docs/assets/voxling-logo.png"
     white, black = QColor("#FFFFFF"), QColor(theme.DARK.accent_text)
     worst_light = QColor.fromRgbF(glass.TARGET_LUMA_LIGHT, glass.TARGET_LUMA_LIGHT, glass.TARGET_LUMA_LIGHT)
     worst_dark = QColor.fromRgbF(glass.TARGET_LUMA_DARK, glass.TARGET_LUMA_DARK, glass.TARGET_LUMA_DARK)
@@ -2743,8 +2743,8 @@ def test_the_accent_is_the_logo_orange_and_holds_its_contrast():
 
 
 def test_the_pill_and_the_ink_use_the_orange():
-    from vayke.ui import overlay_paint as OP
-    from vayke.ui import overlay_pill as PILL
+    from voxling.ui import overlay_paint as OP
+    from voxling.ui import overlay_pill as PILL
 
     white = QColor("#FFFFFF")
     for state, hex_color in PILL.ALLOW_FILL.items():
@@ -2846,7 +2846,7 @@ def test_panel_mute_button_during_a_conversation(app, ctx, keep):
 
 
 def test_mute_button_mirrors_right_to_left(app, keep):
-    from vayke.ui import i18n
+    from voxling.ui import i18n
 
     b = L.MuteButton()
     keep(b)
@@ -2903,7 +2903,7 @@ def test_the_conversation_model_follows_the_provider(app, ctx, keep):
 
 
 def test_the_voice_page_follows_the_provider_and_keys(app, ctx, keep, monkeypatch):
-    import vayke.voice.stt as stt
+    import voxling.voice.stt as stt
 
     monkeypatch.setattr(stt, "local_available", lambda: False)
     ctx.settings.provider = "gemini:gemini-4-hydrogen"
@@ -2942,7 +2942,7 @@ def _items(combo) -> list[tuple[str, str]]:
 def test_the_speaking_card_says_what_it_is_for_with_gemini(app, ctx, keep):
     win = _voice_page(ctx, keep, "gemini:gemini-4-hydrogen", gemini="saved-gemini-key")
     assert win.tts_enabled_row.description_label.text() == (
-        "For typed requests and hold-to-talk. In a conversation, Vayke uses the Google Gemini voice from the "
+        "For typed requests and hold-to-talk. In a conversation, Voxling uses the Google Gemini voice from the "
         "Conversation page.")
     assert is_shown(win.open_conversation_voice)
     assert win.tts_engine.data() == "match"  # never chosen: the conversation's voice
@@ -3014,7 +3014,7 @@ class _FakeVoice:
         self.texts: list[str] = []
 
     def synth(self, text):
-        from vayke.voice.tts import Audio
+        from voxling.voice.tts import Audio
 
         self.texts.append(text)
         return Audio(b"\1\0" * 400, 16000, 1)
@@ -3037,8 +3037,8 @@ class _SilentPlayer:
 
 @pytest.mark.parametrize("fails", [False, True])
 def test_test_voice_uses_the_chosen_engine(app, ctx, keep, monkeypatch, fails):
-    from vayke.core.types import ProviderError
-    from vayke.voice import tts
+    from voxling.core.types import ProviderError
+    from voxling.voice import tts
 
     spoken: list[tuple[str, str]] = []
 
@@ -3062,13 +3062,13 @@ def test_test_voice_uses_the_chosen_engine(app, ctx, keep, monkeypatch, fails):
     # Waits without a nested event loop (QTest.qWait): that would run the deferred deletes earlier
     # tests left, which can crash. The speech threads need no events; the note's timer fires below.
     assert win._tts.wait_idle(5)
-    assert spoken == [("Kore", "Hello. This is how Vayke sounds.")]
+    assert spoken == [("Kore", "Hello. This is how Voxling sounds.")]
     deadline = time.monotonic() + 2.0
     while time.monotonic() < deadline and (not fails or "did not answer" not in note.text()):
         app.processEvents()
         time.sleep(0.02)
     if fails:
-        assert windows.texts == ["Hello. This is how Vayke sounds."]
+        assert windows.texts == ["Hello. This is how Voxling sounds."]
         assert note.text() == "Google Gemini did not answer, so a Windows voice spoke instead."
     else:
         assert windows.texts == []

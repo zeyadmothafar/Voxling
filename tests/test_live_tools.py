@@ -6,11 +6,11 @@ import json
 import re
 
 
-from vayke.brain.live.base import LiveEvent
-from vayke.brain.live.prompt import parse_check, parse_point, system_instruction
-from vayke.brain.live.resolve import Observation, match_element, parse_query
-from vayke.brain.live.tools import TOOL_SPECS, element_line, spoken_answer
-from vayke.core.types import ActionResult, Element, ElementTable, Frame, WindowInfo
+from voxling.brain.live.base import LiveEvent
+from voxling.brain.live.prompt import parse_check, parse_point, system_instruction
+from voxling.brain.live.resolve import Observation, match_element, parse_query
+from voxling.brain.live.tools import TOOL_SPECS, element_line, spoken_answer
+from voxling.core.types import ActionResult, Element, ElementTable, Frame, WindowInfo
 from tests.test_brain_loop import FakeElements
 from tests.test_live_session import call_tool, make, run, say_line, until
 
@@ -572,7 +572,7 @@ def test_delegate_status_and_completion_note():
         busy = await call_tool(h, "act", call_id="a", lines=['click @"Search"'])
         assert busy["ok"] is False and h.els.acts == []
         h.brain.finish()
-        await until(lambda: "[Vayke] The job finished: Sent the report" in h.backend.texts)
+        await until(lambda: "[Voxling] The job finished: Sent the report" in h.backend.texts)
         status = await call_tool(h, "task", call_id="s2", op="status")
         assert status["running"] is False and "Sent the report" in status["last"]
         await h.session.stop()
@@ -587,12 +587,12 @@ def test_task_stop_and_stop_actions_stop_the_job():
         await until(lambda: h.brain.runs)
         out = await call_tool(h, "task", call_id="x", op="stop")
         assert out == {"stopped": True}
-        await until(lambda: "[Vayke] The job was stopped." in h.backend.texts)
+        await until(lambda: "[Voxling] The job was stopped." in h.backend.texts)
         assert (await call_tool(h, "task", call_id="y", op="stop"))["stopped"] is False
         await call_tool(h, "task", call_id="d2", op="delegate", text="another job")
         await until(lambda: len(h.brain.runs) == 2)
         h.session.stop_actions()
-        await until(lambda: h.backend.texts.count("[Vayke] The job was stopped.") == 2)
+        await until(lambda: h.backend.texts.count("[Voxling] The job was stopped.") == 2)
         await h.session.stop()
 
     run(main())
@@ -601,13 +601,13 @@ def test_task_stop_and_stop_actions_stop_the_job():
 def test_a_failed_job_is_reported():
     async def main():
         h = await started()
-        from vayke.brain.loop import Outcome
+        from voxling.brain.loop import Outcome
 
         h.brain.outcome = Outcome("failed", "The site would not load.")
         await call_tool(h, "task", call_id="d", op="delegate", text="book a table")
         await until(lambda: h.brain.runs)
         h.brain.finish()
-        await until(lambda: "[Vayke] The job failed: The site would not load." in h.backend.texts)
+        await until(lambda: "[Voxling] The job failed: The site would not load." in h.backend.texts)
         await h.session.stop()
 
     run(main())
@@ -625,7 +625,7 @@ def test_stopping_the_conversation_stops_the_job():
 
 
 def FakeLiveBackend_call(call_id, name, **args):
-    from vayke.brain.live.fake import FakeLiveBackend
+    from voxling.brain.live.fake import FakeLiveBackend
 
     return FakeLiveBackend.tool_call(call_id, name, **args)
 
@@ -724,7 +724,7 @@ def test_a_table_goes_in_with_one_paste_line():
         out = await call_tool(h, "act", lines=["press ctrl+home", r'paste "Name\tAge\nAda\t36"'])
         assert out["ok"] is True, out
         assert [e for e in h.inp.events if e.kind == "paste"] == [
-            __import__("vayke.core.types", fromlist=["InputEvent"]).InputEvent("paste", text="Name\tAge\nAda\t36")]
+            __import__("voxling.core.types", fromlist=["InputEvent"]).InputEvent("paste", text="Name\tAge\nAda\t36")]
         assert out["results"][1].startswith('Paste "Name Age Ada 36"')
         await h.session.stop()
 
@@ -829,7 +829,7 @@ def test_settle_after_open_waits_for_the_window_to_appear():
 def test_each_tool_call_logs_one_line_without_screen_text(caplog):
     import logging
 
-    caplog.set_level(logging.INFO, logger="vayke.live.tools")
+    caplog.set_level(logging.INFO, logger="voxling.live.tools")
 
     async def main():
         h = await started()
@@ -851,9 +851,9 @@ def test_each_tool_call_logs_one_line_without_screen_text(caplog):
 def test_a_slow_tool_call_logs_where_the_time_went(caplog, monkeypatch):
     import logging
 
-    from vayke.brain.live import tools as tools_module
+    from voxling.brain.live import tools as tools_module
 
-    caplog.set_level(logging.INFO, logger="vayke.live.tools")
+    caplog.set_level(logging.INFO, logger="voxling.live.tools")
     monkeypatch.setattr(tools_module, "SLOW_CALL_S", 0.0)
 
     async def main():
@@ -870,7 +870,7 @@ def test_a_slow_tool_call_logs_where_the_time_went(caplog, monkeypatch):
 
 
 def test_pasting_has_its_own_progress_word():
-    from vayke.brain.live.tools import _ing
+    from voxling.brain.live.tools import _ing
 
     assert _ing('Paste "Name Age"') == 'Pasting "Name Age"'
     assert _ing("Paste") == "Pasting"
@@ -886,8 +886,8 @@ def test_the_live_instruction_teaches_fast_spreadsheet_filling_and_doing_jobs_it
 
 
 def test_tab_between_cells_does_not_wait_for_the_screen_but_ctrl_tab_does():
-    from vayke.brain.live.tools import _changes_screen
-    from vayke.core.commands import parse_line
+    from voxling.brain.live.tools import _changes_screen
+    from voxling.core.commands import parse_line
 
     assert not _changes_screen(parse_line("press tab")) and not _changes_screen(parse_line("press shift+tab"))
     assert _changes_screen(parse_line("press ctrl+tab")) and _changes_screen(parse_line("press enter"))
@@ -908,7 +908,7 @@ class ChoiceDecider:
         self.asked = []
 
     async def ask(self, jpeg, context, questions):
-        from vayke.brain.decide import Answer
+        from voxling.brain.decide import Answer
 
         self.asked.append((jpeg, context, questions))
         if self.fail is not None:
@@ -925,7 +925,7 @@ class ChoiceDecider:
 
 def test_check_falls_back_to_the_decision_model_and_maps_its_probability():
     """The check model answers first (it reads exact text best); the decision model answers when it fails."""
-    from vayke.core.types import ProviderError
+    from voxling.core.types import ProviderError
 
     async def main():
         h = await started()
@@ -952,7 +952,7 @@ def test_check_falls_back_to_the_decision_model_and_maps_its_probability():
 
 
 def test_check_asks_the_check_model_before_the_decision_model():
-    from vayke.core.types import ProviderError
+    from voxling.core.types import ProviderError
 
     async def main():
         h = await started(checker_turns=[["no: a dialog is open"]])
@@ -993,7 +993,7 @@ def test_the_resolver_lets_the_decision_model_choose_between_close_matches():
 
 
 def test_the_resolver_ignores_an_unsure_or_none_of_these_answer():
-    from vayke.core.types import ProviderError
+    from voxling.core.types import ProviderError
 
     for dec in (ChoiceDecider(pick="e1", confidence=0.45), ChoiceDecider(pick="other", confidence=0.99),
                 ChoiceDecider(fail=ProviderError("Cloudflare could not answer (error 500)."))):
@@ -1024,7 +1024,7 @@ def test_the_decision_model_is_not_asked_for_a_clear_winner_or_no_candidates():
 
 
 def test_choice_options_never_carry_a_password():
-    from vayke.brain.live.resolve import option_text, rank_elements
+    from voxling.brain.live.resolve import option_text, rank_elements
 
     frame = Frame(jpeg=b"j", width=1280, height=720, region=(0, 0, 1280, 720))
     table = ElementTable(elements=[el(1, "field", "Password", value="hunter2", secure=True, rect=(10, 10, 100, 20)),
@@ -1111,7 +1111,7 @@ def test_resolving_one_live_control_does_not_revive_old_point_on_changed_page():
 
 
 def test_stuck_coordinate_provider_releases_the_action_without_clicking(monkeypatch):
-    from vayke.brain.live import resolve
+    from voxling.brain.live import resolve
 
     async def main():
         h = await started(mode="drive")
@@ -1130,7 +1130,7 @@ def test_stuck_coordinate_provider_releases_the_action_without_clicking(monkeypa
 
 
 def test_a_new_act_does_not_throw_away_a_question_the_user_has_not_answered():
-    """Gemini acted again 4 s after Vayke asked for the mouse; the user's Allow was lost as 'Cancelled'."""
+    """Gemini acted again 4 s after Voxling asked for the mouse; the user's Allow was lost as 'Cancelled'."""
     async def main():
         h = await started()
         out = await call_tool(h, "act", call_id="a1", lines=["press ctrl+t"])
@@ -1300,7 +1300,7 @@ def test_a_denied_skill_is_refused_without_asking():
         calls, h = skilled()
         h = await h
         out = await call_skill(h, name="system.format")
-        assert out["ok"] is False and out["status"] == "denied" and out["error"] == "Vayke never formats a drive."
+        assert out["ok"] is False and out["status"] == "denied" and out["error"] == "Voxling never formats a drive."
         assert h.ev.confirms == [] and h.session.tools.pending is None and calls.ran == []
         await h.session.stop()
 
@@ -1390,7 +1390,7 @@ def test_a_skill_call_logs_its_name_but_never_its_arguments(caplog):
 
     with caplog.at_level(logging.INFO):
         run(main())
-    tool_lines = [r.getMessage() for r in caplog.records if r.name == "vayke.live.tools"]
+    tool_lines = [r.getMessage() for r in caplog.records if r.name == "voxling.live.tools"]
     assert any(line.startswith("live tool skill: files.echo, ") and line.endswith("ok") for line in tool_lines)
     assert "private words" not in caplog.text and "Echoed" not in caplog.text
 
@@ -1404,7 +1404,7 @@ def test_questions_and_refusals_are_never_taken_as_yes():
 
 
 def test_only_the_named_mode_counts_as_a_mode_request():
-    from vayke.brain.live.tools import asks_for_mode
+    from voxling.brain.live.tools import asks_for_mode
 
     for line in ("Open Google Drive", "Show me my inbox", "Move the mouse pointer away", "what's the mode of this data"):
         assert not asks_for_mode(line), line
@@ -1420,7 +1420,7 @@ def test_moving_the_mouse_after_an_action_finished_is_not_taking_over():
     import asyncio as _a
     from types import SimpleNamespace
 
-    from vayke.brain.live.tools import LiveTools
+    from voxling.brain.live.tools import LiveTools
 
     t = LiveTools.__new__(LiveTools)
     t.cur_ctx = SimpleNamespace(posted_input=True)  # the paste that already ran
@@ -1444,7 +1444,7 @@ def test_moving_the_mouse_after_an_action_finished_is_not_taking_over():
 
 
 def _charts(monkeypatch, answer):
-    from vayke.skills import office
+    from voxling.skills import office
     asked = []
 
     async def chart_at(sx, sy, timeout=1.5):

@@ -8,10 +8,10 @@ import time
 import numpy as np
 import pytest
 
-from vayke.voice import mic
-from vayke.voice import stream as st
-from vayke.voice.mic import MicError, level_from_db, rms_dbfs
-from vayke.voice.stream import EchoGuard, MicStream, SpeakerError, SpeakerStream, SpeechDetector
+from voxling.voice import mic
+from voxling.voice import stream as st
+from voxling.voice.mic import MicError, level_from_db, rms_dbfs
+from voxling.voice.stream import EchoGuard, MicStream, SpeakerError, SpeakerStream, SpeechDetector
 
 # --------------------------------------------------------------------------- signals
 
@@ -724,7 +724,7 @@ def test_loud_speech_over_echo_opens_fast_and_stays_open_to_the_end(coupling):
             assert out != bytes(len(out))  # the chunk itself is let through
     assert opened_at is not None and opened_at <= 4
     assert all(states[opened_at:])  # syllable gaps do not close it
-    # The user stops; Vayke keeps talking: the gate closes again within about half a second.
+    # The user stops; Voxling keeps talking: the gate closes again within about half a second.
     after = []
     for i in range(learn + len(user), learn + len(user) + 25):
         out = guard.process(echo[i], True, levels[i])
@@ -841,7 +841,7 @@ def test_stream_status_says_what_is_missing():
 
 def _rescan_while(sd, during):
     """Run a device re-scan on another thread; ``during`` runs while the speakers are paused for it."""
-    from vayke.voice import stream as voice_stream
+    from voxling.voice import stream as voice_stream
 
     paused, go_on = threading.Event(), threading.Event()
 

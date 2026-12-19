@@ -9,10 +9,10 @@ from __future__ import annotations
 import asyncio
 import json
 
-from vayke.brain.live.base import LiveEvent
-from vayke.brain.live.fake import FakeLiveBackend
-from vayke.brain.live.prompt import TALK_CHOICES, system_instruction, talk_rule
-from vayke.core.config import CHOICES, Settings, load_settings, save_settings
+from voxling.brain.live.base import LiveEvent
+from voxling.brain.live.fake import FakeLiveBackend
+from voxling.brain.live.prompt import TALK_CHOICES, system_instruction, talk_rule
+from voxling.core.config import CHOICES, Settings, load_settings, save_settings
 from tests.test_live_session import _AnnouncedDecider, _reminders, call_tool, make, run, say_line, until
 from tests.test_ui_shell import Spy, app, ctx, english, home, keep, pump  # noqa: F401 - fixtures
 
@@ -123,7 +123,7 @@ def test_every_step_still_shows_above_the_orb_when_the_model_says_nothing():
         assert "Reading the screen" in labels
         assert any(label.startswith("Looking for") and "Name field" in label for label in labels)
         assert "Checking the screen" in labels
-        assert not [c for c in h.ev.captions if c[0] == "vayke"], "the model said nothing at all"
+        assert not [c for c in h.ev.captions if c[0] == "voxling"], "the model said nothing at all"
         await h.session.stop()
 
     run(main())
@@ -134,7 +134,7 @@ def test_every_step_still_shows_above_the_orb_when_the_model_says_nothing():
 
 def test_a_quiet_model_is_not_reminded_during_a_long_tool_but_is_when_it_really_stops():
     """A typed request (the Ask panel during a conversation) follows the same rule as a spoken one."""
-    from vayke.brain.live.session import NUDGE_TEXT, STALL_S
+    from voxling.brain.live.session import NUDGE_TEXT, STALL_S
 
     async def main():
         h = make()
@@ -177,7 +177,7 @@ def test_a_quiet_model_is_not_reminded_during_a_long_tool_but_is_when_it_really_
 def test_a_quiet_model_that_stops_after_its_plan_or_after_a_result_is_still_reminded():
     """The plan sentence, then nothing (no tool, no turn end): the stall check runs after STALL_S, as before.
     A tool result with no answer at all: the result watchdog reminds it, as before."""
-    from vayke.brain.live.session import NUDGE_TEXT, STALL_S
+    from voxling.brain.live.session import NUDGE_TEXT, STALL_S
 
     async def main():
         h = make()
@@ -209,7 +209,7 @@ def test_a_quiet_model_that_stops_after_its_plan_or_after_a_result_is_still_remi
 
 
 def test_settings_offer_talk_while_working_next_to_the_conversation_options(app, ctx, keep):
-    from vayke.ui.settings import TALK_HELP, SettingsWindow
+    from voxling.ui.settings import TALK_HELP, SettingsWindow
 
     win = SettingsWindow(ctx)
     keep(win)

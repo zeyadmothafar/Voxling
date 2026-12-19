@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import pytest
 
-from vayke.core.commands import parse_line
-from vayke.core.safety import RISK_WORDS, SafetyGate, label_risk
-from vayke.core.types import ACTING_VERBS, MODES, Command, Element, Verdict, WindowInfo
+from voxling.core.commands import parse_line
+from voxling.core.safety import RISK_WORDS, SafetyGate, label_risk
+from voxling.core.types import ACTING_VERBS, MODES, Command, Element, Verdict, WindowInfo
 
 GATE = SafetyGate()
 NOTEPAD = WindowInfo(hwnd=1, app="notepad", title="Untitled - Notepad")
@@ -42,7 +42,7 @@ def test_the_acting_lines_cover_every_acting_verb():
 def test_do_goes_through_to_the_skill_runner_in_every_mode(mode):
     """The gate lets a background skill through; the SkillRunner applies the mode and the skill's own risk."""
     for window in (None, NOTEPAD, WindowInfo(hwnd=9, app="regedit", elevated=True),
-                   WindowInfo(hwnd=8, app="vayke", own=True)):
+                   WindowInfo(hwnd=8, app="voxling", own=True)):
         assert check(SKILL_LINE, mode=mode, window=window) == Verdict("allow", "", "")
     assert SafetyGate(confirmations=False).check(parse_line(SKILL_LINE), mode=mode).decision == "allow"
 
@@ -69,7 +69,7 @@ def test_elevated_windows_are_refused(line, mode):
 
 @pytest.mark.parametrize("line", ACTING_LINES)
 def test_own_windows_are_refused(line):
-    verdict = check(line, window=WindowInfo(hwnd=9, app="vayke", own=True))
+    verdict = check(line, window=WindowInfo(hwnd=9, app="voxling", own=True))
     assert verdict.decision == "deny" and "own windows" in verdict.reason
 
 
@@ -183,7 +183,7 @@ def test_destructive_text_is_denied(text):
     for mode in ("drive", "background", "dry-run"):
         verdict = typed(text, mode=mode, window=TERMINAL)
         assert verdict.decision == "deny", text
-        assert verdict.reason.startswith("Vayke will not type this because it looks like a command")
+        assert verdict.reason.startswith("Voxling will not type this because it looks like a command")
     assert SafetyGate(confirmations=False).check(Command("type", text=text), mode="drive").decision == "deny"
     assert GATE.check(Command("open", text=text.replace("\n", " ")), mode="drive").decision == "deny"
 

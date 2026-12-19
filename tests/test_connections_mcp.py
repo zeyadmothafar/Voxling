@@ -1,6 +1,6 @@
 """Connections against a real local MCP server built with the official SDK (stdio and streamable HTTP).
 
-Skipped when the ``mcp`` SDK is not installed (a dependency of Vayke, missing only in an older source install).
+Skipped when the ``mcp`` SDK is not installed (a dependency of Voxling, missing only in an older source install).
 No real accounts: ``mcp_standin_server.py`` is a stand-in notes app on this PC."""
 from __future__ import annotations
 
@@ -19,13 +19,13 @@ import pytest
 
 pytest.importorskip("mcp")
 
-from vayke.connections import catalog  # noqa: E402
-from vayke.connections import manager as M  # noqa: E402
-from vayke.connections.catalog import ServerSpec  # noqa: E402
-from vayke.connections.skills import ConnectionProblem, catalogue, make_skills  # noqa: E402
-from vayke.connections.store import ConnectionsConfig, Vault  # noqa: E402
-from vayke.skills.runner import SkillRunner  # noqa: E402
-from vayke.win.credentials import MemorySecretStore  # noqa: E402
+from voxling.connections import catalog  # noqa: E402
+from voxling.connections import manager as M  # noqa: E402
+from voxling.connections.catalog import ServerSpec  # noqa: E402
+from voxling.connections.skills import ConnectionProblem, catalogue, make_skills  # noqa: E402
+from voxling.connections.store import ConnectionsConfig, Vault  # noqa: E402
+from voxling.skills.runner import SkillRunner  # noqa: E402
+from voxling.win.credentials import MemorySecretStore  # noqa: E402
 
 SERVER = str(Path(__file__).with_name("mcp_standin_server.py"))
 
@@ -120,7 +120,7 @@ def test_time_limit_and_crash_then_reconnect(stdio_notes):
 
 
 def test_missing_program_fails_plainly():
-    spec = ServerSpec("ghost", "Ghost", transport="stdio", command="no-such-program-vayke.exe", auth="none",
+    spec = ServerSpec("ghost", "Ghost", transport="stdio", command="no-such-program-voxling.exe", auth="none",
                       curated=False)
     mgr = manager_for(spec)
     try:
@@ -199,7 +199,7 @@ def test_curated_entries_are_vendor_https_servers():
 
 
 def test_background_oauth_never_opens_the_browser(http_server, monkeypatch):
-    from vayke.connections import oauth
+    from voxling.connections import oauth
 
     opened = []
     monkeypatch.setattr(oauth, "open_browser", lambda url: opened.append(url) or True)
@@ -221,8 +221,8 @@ def test_background_oauth_never_opens_the_browser(http_server, monkeypatch):
 def test_tokens_round_trip_through_credential_storage_and_are_scrubbed():
     from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 
-    from vayke.connections._sdk import VaultTokenStorage
-    from vayke.core.redact import forget_secrets, scrub
+    from voxling.connections._sdk import VaultTokenStorage
+    from voxling.core.redact import forget_secrets, scrub
 
     forget_secrets()
     store = VaultTokenStorage(Vault(MemorySecretStore(), "notion"))
@@ -234,7 +234,7 @@ def test_tokens_round_trip_through_credential_storage_and_are_scrubbed():
     info = OAuthClientInformationFull(client_id="cid-1", redirect_uris=["http://127.0.0.1:33418/callback"])
     asyncio.run(store.set_client_info(info))
     assert asyncio.run(store.get_client_info()).client_id == "cid-1"
-    from vayke.connections.oauth import registered_port
+    from voxling.connections.oauth import registered_port
 
     assert registered_port(store.vault) == 33418
     forget_secrets()
@@ -243,7 +243,7 @@ def test_tokens_round_trip_through_credential_storage_and_are_scrubbed():
 def test_connect_and_disconnect_cleanly(stdio_notes, caplog):
     import logging
 
-    caplog.set_level(logging.INFO, logger="vayke.connections")
+    caplog.set_level(logging.INFO, logger="voxling.connections")
     mgr = stdio_notes
     assert wait_for(lambda: mgr.status("notes").state == M.CONNECTED)
     mgr.connect("notes").result(30)  # restart: the old session is closed in the task that opened it
@@ -282,9 +282,9 @@ def test_a_key_revoked_mid_session_says_reconnect_in_settings():
 
 
 def test_every_tool_of_a_big_server_is_reachable_and_long_schemas_stay_valid_json():
-    from vayke.brain.live.tools import tool_specs
-    from vayke.connections import skills as S
-    from vayke.skills.runner import short_result
+    from voxling.brain.live.tools import tool_specs
+    from voxling.connections import skills as S
+    from voxling.skills.runner import short_result
 
     with standin_http("--extra", "300", token=None) as (port, _token):
         spec = ServerSpec("web", "Web notes", url=f"http://127.0.0.1:{port}/mcp", auth="none", curated=False,

@@ -7,7 +7,7 @@ from typing import Any, Callable
 
 import httpx
 
-from vayke.core.types import ChatMessage
+from voxling.core.types import ChatMessage
 
 JPEG = b"\xff\xd8\xff\xe0fake-jpeg-bytes\xff\xd9"
 KEY = "sk-test-SECRET-0123456789"
@@ -143,5 +143,5 @@ def all_sleeps_instant(monkeypatch) -> Callable[[], None]:
     async def fast(delay, *args, **kwargs):
         return await real(0)
 
-    monkeypatch.setattr("vayke.brain.providers.base.asyncio.sleep", fast)
+    monkeypatch.setattr("voxling.brain.providers.base.asyncio.sleep", fast)
     return lambda: None

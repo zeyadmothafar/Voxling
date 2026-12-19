@@ -8,8 +8,8 @@ import uuid
 
 import pytest
 
-from vayke.core.types import SecretStore
-from vayke.win.credentials import TARGET_PREFIX, CredentialStore, MemorySecretStore
+from voxling.core.types import SecretStore
+from voxling.win.credentials import TARGET_PREFIX, CredentialStore, MemorySecretStore
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows Credential Manager")
 
@@ -53,7 +53,7 @@ def test_names_are_checked(bad: str) -> None:
 def test_credential_store_is_importable_everywhere() -> None:
     store = CredentialStore()
     assert isinstance(store, SecretStore)
-    assert TARGET_PREFIX == "Vayke:"
+    assert TARGET_PREFIX == "Voxling:"
     if sys.platform != "win32":
         with pytest.raises(RuntimeError):
             store.get("anything")
@@ -123,8 +123,8 @@ def test_credential_manager_target_name_and_no_logging(
     with caplog.at_level(logging.DEBUG):
         store.set(name, secret)
         assert store.get(name) == secret
-        # A store with another prefix does not see it: the target really is "Vayke:<name>".
-        assert CredentialStore(prefix="VaykeTestOther:").get(name) is None
+        # A store with another prefix does not see it: the target really is "Voxling:<name>".
+        assert CredentialStore(prefix="VoxlingTestOther:").get(name) is None
         store.delete(name)
     assert secret not in caplog.text
     assert secret not in repr(store)

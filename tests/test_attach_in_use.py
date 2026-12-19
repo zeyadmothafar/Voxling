@@ -1,14 +1,14 @@
 """Attaching a file that is still open in PowerPoint, Word or Excel, and the speed of "make a deck and email it".
 
-On 19 Dec (vayke.log 17:49-17:50) a deck office.ppt_new had just made (open in PowerPoint, never saved) took
+On 19 Dec (voxling.log 17:49-17:50) a deck office.ppt_new had just made (open in PowerPoint, never saved) took
 files.find 10 s to find nothing; once saved, the attach button took about 16 s (Invoke, Invoke again, a posted
 click, then the real click that worked) and then Windows said the file was in use and nothing was attached.
 
 * A file open in Office is attached as a copy with the same name (SaveCopyAs, or a plain copy for Word), from
-  Vayke's own attach folder; only when no copy can be made is the document saved and closed, once, and said.
+  Voxling's own attach folder; only when no copy can be made is the document saved and closed, once, and said.
 * The file window's "in use" message is closed with the window, and a copy of the file is attached instead.
 * A press that opened the file window after Invoke did not is tried first next time (same browser and site).
-* files.find looks at the files Vayke made in this conversation first; a repeat of the same call searches the disk.
+* files.find looks at the files Voxling made in this conversation first; a repeat of the same call searches the disk.
 
 Office is the fake COM of ``test_skills_office``; the browser is the fake of ``test_browser_tasks``. Nothing starts
 a browser, moves the mouse, opens a dialog or touches the user's Office or files. A file is locked for real (no
@@ -27,9 +27,9 @@ import pytest
 
 from tests.test_browser_tasks import BRAVE, CHROME, FakeMail, deck, fast, launched, pc, window  # noqa: F401
 from tests.test_skills_office import Collection, FakeCom, FakeComError, FakeOutlook
-from vayke.skills import office, webmail
-from vayke.skills.base import REGISTRY, SkillContext, load_all
-from vayke.skills.runner import CATALOGUE_BUDGET, DONE, DraftTracker, SkillRunner, catalogue
+from voxling.skills import office, webmail
+from voxling.skills.base import REGISTRY, SkillContext, load_all
+from voxling.skills.runner import CATALOGUE_BUDGET, DONE, DraftTracker, SkillRunner, catalogue
 
 load_all()
 
@@ -72,7 +72,7 @@ def run(name: str, args: dict, ctx: SkillContext):
 
 @pytest.fixture(autouse=True)
 def no_session_mouse(monkeypatch):
-    from vayke.brain.executor import SESSION
+    from voxling.brain.executor import SESSION
 
     monkeypatch.setattr(SESSION, "mouse_ok", False)
     monkeypatch.setattr(webmail, "OUTLOOK_DESKTOP", lambda: False, raising=False)
@@ -282,7 +282,7 @@ class InUseMail(FakeMail):
 
 def test_the_in_use_message_is_closed_and_a_copy_is_attached(monkeypatch, fast, deck, tmp_path, caplog):
     fake = InUseMail(locked=(deck,))
-    caplog.set_level("INFO", logger="vayke.skills.webmail")
+    caplog.set_level("INFO", logger="voxling.skills.webmail")
     result = attach(monkeypatch, tmp_path, deck, fake)
     assert result.ok and result.verified is True and fake.attached == [deck.name]
     first, second = fake.opened_files
@@ -327,7 +327,7 @@ def presses(fake) -> list[str]:
 
 
 def test_a_press_that_worked_after_invoke_did_not_comes_first_next_time(monkeypatch, fast, deck, tmp_path, caplog):
-    caplog.set_level("INFO", logger="vayke.skills.webmail")
+    caplog.set_level("INFO", logger="voxling.skills.webmail")
     first = FakeMail(on_screen=True, opens_with=("post_click", "mouse_click"))
     assert attach(monkeypatch, tmp_path, deck, first).ok
     assert presses(first) == ["invoke", "invoke", "post_click"]
@@ -456,13 +456,13 @@ def call(r: SkillRunner, name: str, args: dict) -> dict:
     return asyncio.run(r.call(name, args, mode="background"))
 
 
-def test_files_find_answers_at_once_for_a_deck_vayke_made_and_never_saved(tmp_path, layer, monkeypatch, caplog):
+def test_files_find_answers_at_once_for_a_deck_voxling_made_and_never_saved(tmp_path, layer, monkeypatch, caplog):
     layer()
     r = make_runner(tmp_path)
     made = call(r, "office.ppt_new", {"slides": [{"title": "Solar power"}, {"title": "Costs", "bullets": ["x"]}]})
     assert made["status"] == DONE
     walked: list = []
-    from vayke.skills import files
+    from voxling.skills import files
 
     monkeypatch.setattr(files._Find, "scan", lambda self, *a, **kw: walked.append(1))
     caplog.set_level("INFO")
@@ -470,7 +470,7 @@ def test_files_find_answers_at_once_for_a_deck_vayke_made_and_never_saved(tmp_pa
     assert out["status"] == DONE and out["data"]["source"] == "made" and not walked
     assert out["data"]["open_unsaved"] == [{"name": "Presentation1", "app": "PowerPoint", "title": "Solar power"}]
     assert 'put "Presentation1" in attachments' in out["summary"] and "office.ppt_save" in out["summary"]
-    assert "answered by the files Vayke made in this conversation" in caplog.text
+    assert "answered by the files Voxling made in this conversation" in caplog.text
     by_title = call(r, "files.find", {"name": "*solar*"})
     assert by_title["data"]["source"] == "made"
     again = call(r, "files.find", {"extensions": ["pptx"]})  # the same call again: the disk is searched
@@ -488,7 +488,7 @@ def test_files_find_looks_at_the_disk_for_other_files_text_and_folders(tmp_path,
         assert (out.get("data") or {}).get("source") != "made", args
 
 
-def test_a_saved_file_vayke_made_is_found_by_its_name_and_attached_by_its_bare_name(tmp_path, layer):
+def test_a_saved_file_voxling_made_is_found_by_its_name_and_attached_by_its_bare_name(tmp_path, layer):
     layer()
     r = make_runner(tmp_path)
     folder = tmp_path / "Work"
@@ -517,7 +517,7 @@ def savable(com: FakeCom) -> None:
 
 
 def test_the_made_files_use_the_same_key_as_office():
-    from vayke.skills import runner
+    from voxling.skills import runner
 
     assert runner.SAVED_FIRST_KEY == office.SAVED_FIRST_KEY
 
@@ -534,9 +534,9 @@ def test_a_saved_deck_is_no_longer_reported_as_never_saved(tmp_path, layer):
     assert "open_unsaved" not in out["data"] and out["data"]["count"] == 1
 
 
-def test_mail_with_files_attaches_the_deck_vayke_just_made_without_a_search(monkeypatch, fast, launched, tmp_path,
+def test_mail_with_files_attaches_the_deck_voxling_just_made_without_a_search(monkeypatch, fast, launched, tmp_path,
                                                                            layer):
-    """The 19 Dec job, done the fast way: the whole-job skill finds the unsaved deck by what Vayke made, the
+    """The 19 Dec job, done the fast way: the whole-job skill finds the unsaved deck by what Voxling made, the
     mail skill saves it first, and the file open in PowerPoint goes in as a copy with its name."""
     com = layer()
     pc(monkeypatch, installed=(CHROME,))
@@ -548,7 +548,7 @@ def test_mail_with_files_attaches_the_deck_vayke_just_made_without_a_search(monk
     out = call(r, "web.mail_with_files", {"service": "gmail", "find": [{"type": "powerpoint"}],
                                           "subject": "The deck"})
     assert out["status"] == DONE and out["ok"], out["summary"]
-    saved = tmp_path / "Documents" / "Vayke" / "Solar power.pptx"  # named after its first slide's title
+    saved = tmp_path / "Documents" / "Voxling" / "Solar power.pptx"  # named after its first slide's title
     assert saved.is_file() and fake.attached == [saved.name]
     assert in_attach_folder(fake.typed)  # still open in PowerPoint: a copy went in
     assert Path(fake.typed).read_bytes() == b"PK\x03\x04copy of the open deck"
@@ -564,14 +564,14 @@ def test_mail_with_files_attaches_the_deck_vayke_just_made_without_a_search(monk
 
 
 def test_the_prompts_say_to_attach_a_made_deck_by_name_and_that_open_files_are_fine():
-    from vayke.brain.live.prompt import _SKILLS as LIVE_SKILLS
-    from vayke.brain.prompt import DOCUMENT_WORKFLOW, _SKILLS
+    from voxling.brain.live.prompt import _SKILLS as LIVE_SKILLS
+    from voxling.brain.prompt import DOCUMENT_WORKFLOW, _SKILLS
 
     text = " ".join(DOCUMENT_WORKFLOW.split())
     assert "office.ppt_new" in text and "data.presentation" in text and "Presentation1" in text
-    assert "Vayke attaches a copy" in text and "Never search (files.find) for a file Vayke made" in text
+    assert "Voxling attaches a copy" in text and "Never search (files.find) for a file Voxling made" in text
     for line in (_SKILLS, LIVE_SKILLS):
-        assert "use it for any email with a file Vayke made" in " ".join(line.split())
+        assert "use it for any email with a file Voxling made" in " ".join(line.split())
 
 
 def test_the_catalogue_stays_within_its_budget():

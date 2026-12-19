@@ -18,7 +18,7 @@ from tests.test_live_openai import (  # noqa: E402
     FakeService,
     FakeSocket,
     Recorder,
-    _fast,  # noqa: F401  (autouse fixture: quick backoff, a private VAYKE_HOME)
+    _fast,  # noqa: F401  (autouse fixture: quick backoff, a private VOXLING_HOME)
     backend,
     call,
     response,
@@ -165,7 +165,7 @@ def test_the_renewal_note_never_makes_the_model_speak_after_two_reconnects():
     svc = run(main())
     third = svc.sockets[-1]
     texts = [i["content"][0]["text"] for i in third.items()]
-    assert len(texts) == 1 and texts[0].startswith("[Vayke] The connection was renewed")
+    assert len(texts) == 1 and texts[0].startswith("[Voxling] The connection was renewed")
     assert "response.create" not in third.types()
 
 
@@ -242,13 +242,13 @@ async def _started(elements, mode="background", **kw):
 
 def test_h6_a_password_typed_into_the_focused_field_never_titles_the_question():
     async def main():
-        from vayke.core.redact import forget_secrets
+        from voxling.core.redact import forget_secrets
 
         forget_secrets()
         els = TableElements([el(1, "field", "User"), el(2, "field", "Password", secure=True)])
         els.focused = el(2, "field", "Password", secure=True)
         h = await _started(els, mode="drive")
-        h.shell.front = 5  # another window in front: the focus is read only after Vayke brings the target up
+        h.shell.front = 5  # another window in front: the focus is read only after Voxling brings the target up
         out = await _call_tool(h, "act", call_id="a", lines=['type "hunter2-secret"'])
         await h.session.stop()
         return h, out
@@ -308,7 +308,7 @@ def test_h6_a_step_stopped_while_its_question_is_raised_leaves_no_pill_or_waitin
             return await real(request)
 
         h.ev.confirm = confirm
-        h.backend.push(__import__("vayke.brain.live.fake", fromlist=["FakeLiveBackend"]).FakeLiveBackend.tool_call(
+        h.backend.push(__import__("voxling.brain.live.fake", fromlist=["FakeLiveBackend"]).FakeLiveBackend.tool_call(
             "a", "act", lines=['click @"Send button"']))
         await _until(lambda: h.ev.confirms)
         await _until(lambda: h.session.tools.pending is None, timeout=2.0)
@@ -384,7 +384,7 @@ class _Chat:
 
 
 def _ask(reply: str, questions):
-    from vayke.brain.decide import GenerativeDecider
+    from voxling.brain.decide import GenerativeDecider
 
     return asyncio.run(GenerativeDecider(_Chat(reply)).ask(None, "", questions))
 
@@ -393,14 +393,14 @@ def _ask(reply: str, questions):
                                        ("yes", 1.0), ("Yes, it is open", 1.0), ("unsure", 0.5),
                                        ("none of them", 0.5), ("yesterday", 0.5)])
 def test_h6_a_yes_or_no_answer_is_read_by_its_first_word(said, yes):
-    from vayke.brain.decide import Question
+    from voxling.brain.decide import Question
 
     out = _ask(f"done: {said}", [Question("done", "yes_no", "Is it done?")])
     assert out["done"].yes == yes
 
 
 def test_h6_a_choice_answer_matches_the_whole_key():
-    from vayke.brain.decide import Question
+    from voxling.brain.decide import Question
 
     q = Question("pick", "choice", "Which one?", options={f"e{i}": "" for i in range(1, 13)})
     assert _ask("pick: e10", [q])["pick"].choice == "e10"
@@ -413,7 +413,7 @@ def test_h6_a_choice_answer_matches_the_whole_key():
 # --------------------------------------------------------------------------- H10: Esc twice, then a new conversation
 
 
-class _SlowClose(__import__("vayke.brain.live.fake", fromlist=["FakeLiveBackend"]).FakeLiveBackend):
+class _SlowClose(__import__("voxling.brain.live.fake", fromlist=["FakeLiveBackend"]).FakeLiveBackend):
     """A conversation whose ending takes a while (the service is slow to close)."""
 
     def __init__(self) -> None:
@@ -428,7 +428,7 @@ class _SlowClose(__import__("vayke.brain.live.fake", fromlist=["FakeLiveBackend"
 
 
 def test_h10_an_old_conversation_ending_late_never_turns_off_a_new_one():
-    from vayke.brain.live.fake import FakeLiveBackend, FakeMic, FakeSpeaker
+    from voxling.brain.live.fake import FakeLiveBackend, FakeMic, FakeSpeaker
     from tests.test_audit_fixes import make_controller
 
     async def main():
@@ -460,7 +460,7 @@ def test_h10_an_old_conversation_ending_late_never_turns_off_a_new_one():
 
 
 def test_s4_only_a_check_that_saw_it_done_verifies_a_change():
-    from vayke.brain.live.session import unverified_change
+    from voxling.brain.live.session import unverified_change
 
     assert not unverified_change(["look: ok.", "draw: ok. drawn"])  # the overlay changes nothing
     assert not unverified_change(["draw: ok. drawn"])
@@ -590,7 +590,7 @@ def test_s4_the_users_input_wins_between_the_lines_of_one_act():
                                   "what do you mean ok", "why sure", "can you go ahead",
                                   "هل انت متاكد", "est-ce que c'est ok"])
 def test_s4_a_question_without_a_question_mark_is_not_an_answer(line):
-    from vayke.brain.live.tools import spoken_answer
+    from voxling.brain.live.tools import spoken_answer
 
     assert spoken_answer(line) is None
 
@@ -598,7 +598,7 @@ def test_s4_a_question_without_a_question_mark_is_not_an_answer(line):
 @pytest.mark.parametrize("line, want", [("yes", "yes"), ("Sure, go ahead", "yes"), ("ok do it", "yes"),
                                         ("no", "no"), ("yes, no wait", "no"), ("نعم", "yes")])
 def test_s4_plain_answers_still_count(line, want):
-    from vayke.brain.live.tools import spoken_answer
+    from voxling.brain.live.tools import spoken_answer
 
     assert spoken_answer(line) == want
 
@@ -607,7 +607,7 @@ def test_s4_plain_answers_still_count(line, want):
                                   "please don't use my mouse for this", "no practice", "لا تستخدم الماوس",
                                   "n'utilise pas ma souris", "no usa mi ratón", "gebruik mijn muis niet"])
 def test_s4_a_mode_the_user_says_not_to_use_is_not_asked_for(line):
-    from vayke.brain.live.tools import asks_for_mode
+    from voxling.brain.live.tools import asks_for_mode
 
     assert not asks_for_mode(line, "drive")
     assert not asks_for_mode(line)
@@ -617,17 +617,17 @@ def test_s4_a_mode_the_user_says_not_to_use_is_not_asked_for(line):
                                           ("switch to practice", "dry-run"), ("do it in the background", "background"),
                                           ("استخدم الماوس", "drive")])
 def test_s4_a_mode_the_user_asks_for_still_counts(line, target):
-    from vayke.brain.live.tools import asks_for_mode
+    from voxling.brain.live.tools import asks_for_mode
 
     assert asks_for_mode(line, target)
 
 
 def test_s4_a_saved_conversation_names_the_engine_that_held_it(monkeypatch, tmp_path):
-    from vayke.brain.live.openai_realtime import OpenAIRealtimeBackend
-    from vayke.brain.memory import LiveHistory
-    from vayke.core.config import Settings, runs_dir
+    from voxling.brain.live.openai_realtime import OpenAIRealtimeBackend
+    from voxling.brain.memory import LiveHistory
+    from voxling.core.config import Settings, runs_dir
 
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path))
     s = Settings()
     s.memory_enabled = s.history_enabled = True
     hist = LiveHistory(s, engine="openai-realtime:gpt-realtime-2.1")
@@ -639,6 +639,6 @@ def test_s4_a_saved_conversation_names_the_engine_that_held_it(monkeypatch, tmp_
 
     h = _make()
     h.deps.backend.name = OpenAIRealtimeBackend(api_key="sk-test").name
-    from vayke.brain.live.session import LiveSession
+    from voxling.brain.live.session import LiveSession
 
     assert LiveSession(h.deps)._history.engine == "openai-realtime:gpt-realtime-2.1"

@@ -1,9 +1,9 @@
 """A request heard to its end while room noise keeps the speech detectors "on" (2026-12-19).
 
 "How many PDF files do I have in my Downloads folder?" was heard as a final line, then nothing happened for 43 s:
-the noise kept Gemini's voice activity detection and Vayke's local detector saying "speaking", so the
-service never ended the user's turn and never answered, and Vayke's own guards waited on the detectors. Now,
-with no new word for LINE_GAP_S after a finished line and no reply begun, Vayke ends the turn itself, once,
+the noise kept Gemini's voice activity detection and Voxling's local detector saying "speaking", so the
+service never ended the user's turn and never answered, and Voxling's own guards waited on the detectors. Now,
+with no new word for LINE_GAP_S after a finished line and no reply begun, Voxling ends the turn itself, once,
 and falls back to the usual reminder TURN_END_REPLY_S later.
 
 All fakes and a fake clock: no window, no sound, no microphone, no network.
@@ -13,11 +13,11 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from vayke.brain.live import session as session_mod
-from vayke.brain.live.base import LiveEvent
-from vayke.brain.live.fake import FakeLiveBackend
-from vayke.brain.live.session import FRAGMENT_S, LINE_GAP_S, LINE_NOISE_S, REPLY_TEXT, TURN_END_REPLY_S
-from vayke.brain.live.timing import parse
+from voxling.brain.live import session as session_mod
+from voxling.brain.live.base import LiveEvent
+from voxling.brain.live.fake import FakeLiveBackend
+from voxling.brain.live.session import FRAGMENT_S, LINE_GAP_S, LINE_NOISE_S, REPLY_TEXT, TURN_END_REPLY_S
+from voxling.brain.live.timing import parse
 from tests.test_live_session import make, run, say_line, until
 
 REQUEST = "Find the number of my PDF files in the downloads folder"
@@ -61,13 +61,13 @@ def test_noise_after_a_finished_request_ends_the_turn_within_about_two_seconds_t
         # The service answers the closed turn: the reply begins, no reminder goes out.
         h.backend.push(LiveEvent("transcript_out", text="You have 52 PDF files there.", final=True))
         h.backend.push(LiveEvent("turn_complete"))
-        await until(lambda: any(c[0] == "vayke" for c in h.ev.captions))
+        await until(lambda: any(c[0] == "voxling" for c in h.ev.captions))
         await _ticks(h, 10)
         assert h.backend.audio_ends == 1 and not _reminded(h)
         assert h.session.running
         await h.session.stop()
 
-    with caplog.at_level(logging.INFO, logger="vayke.live"):
+    with caplog.at_level(logging.INFO, logger="voxling.live"):
         run(main())
     assert "request heard, no reply in 2.0 s while the room is noisy: ended the turn" in caplog.text
     assert "PDF" not in caplog.text  # the log never holds what the user asked
@@ -110,7 +110,7 @@ def test_the_services_own_detection_held_on_by_noise_is_ended_too():
 
 
 def test_the_reminder_still_goes_out_when_the_service_reports_speech_again_after_the_line():
-    """Noise can make the service say "speaking" again after the line (a new start): once Vayke has ended the turn
+    """Noise can make the service say "speaking" again after the line (a new start): once Voxling has ended the turn
     itself, that does not hold the reminder back."""
     async def main():
         h = make(live_silence_end_s=20)
@@ -182,7 +182,7 @@ def test_a_slow_speakers_next_piece_gets_the_longer_wait():
     run(main())
 
 
-def test_nothing_is_sent_while_vayke_speaks():
+def test_nothing_is_sent_while_voxling_speaks():
     async def main():
         h = make(live_silence_end_s=60)
         await h.session.start()
@@ -248,7 +248,7 @@ def test_each_new_request_may_end_its_turn_once():
         await until(lambda: h.backend.audio_ends == 1)
         h.backend.push(LiveEvent("transcript_out", text="52 files.", final=True))
         h.backend.push(LiveEvent("turn_complete"))
-        await until(lambda: any(c[0] == "vayke" for c in h.ev.captions))
+        await until(lambda: any(c[0] == "voxling" for c in h.ev.captions))
         await _ticks(h, 1)
         await _noisy_request(h, "And how many Word files")
         await _ticks(h, LINE_GAP_S)
@@ -307,7 +307,7 @@ def test_after_a_finished_line_a_new_start_of_speech_still_counts_as_the_user():
         await say_line(h, REQUEST)
         h.backend.push(LiveEvent("transcript_out", text="52 files.", final=True))
         h.backend.push(LiveEvent("turn_complete"))
-        await until(lambda: any(c[0] == "vayke" for c in h.ev.captions))
+        await until(lambda: any(c[0] == "voxling" for c in h.ev.captions))
         await _ticks(h, LINE_NOISE_S + 2)
         assert not h.session._talking()
         h.backend.push(LiveEvent("activity", active=True))
@@ -363,7 +363,7 @@ def test_a_backend_with_its_own_turn_end_gets_that_instead_of_the_audio_end():
 
 
 def test_openai_commits_the_input_only_while_its_detection_still_hears_speech():
-    """OpenAI Realtime's own turn end: commit the input buffer (Vayke then asks for the response as for any
+    """OpenAI Realtime's own turn end: commit the input buffer (Voxling then asks for the response as for any
     committed speech), only while the service still hears speech and no response runs or is asked for."""
     from tests.test_live_openai import FakeService, Recorder, backend
 

@@ -1,4 +1,4 @@
-"""Tests for vayke.win.input. SendInput is replaced: nothing here posts real input."""
+"""Tests for voxling.win.input. SendInput is replaced: nothing here posts real input."""
 from __future__ import annotations
 
 import ctypes
@@ -7,9 +7,9 @@ import time
 
 import pytest
 
-from vayke.core.types import CommandError, InputBackend, InputBlocked, InputEvent
-from vayke.win import input as inp
-from vayke.win.input import (
+from voxling.core.types import CommandError, InputBackend, InputBlocked, InputEvent
+from voxling.win import input as inp
+from voxling.win.input import (
     INPUT,
     INPUT_KEYBOARD,
     INPUT_MOUSE,
@@ -32,7 +32,7 @@ from vayke.win.input import (
 )
 
 try:  # the canonical table, when the core module is there
-    from vayke.core.keys import VK as _VK
+    from voxling.core.keys import VK as _VK
 except Exception:  # pragma: no cover - fallback while core.keys does not exist
     _VK = inp._FALLBACK_VK
 
@@ -506,7 +506,7 @@ def test_password_box_check_works_without_the_ptr_export_on_32_bit_python(monkey
     """32-bit Python's user32 has no GetWindowLongPtrW: GetWindowLongW stands in."""
     import ctypes as real_ctypes
 
-    from vayke.win import input as input_module
+    from voxling.win import input as input_module
 
     class Fn:
         def __init__(self, body):

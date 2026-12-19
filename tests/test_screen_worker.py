@@ -10,7 +10,7 @@ import io
 import pytest
 from PIL import Image, ImageDraw
 
-from vayke.brain.computer_use import (
+from voxling.brain.computer_use import (
     Action,
     GeminiComputerUse,
     OpenAIComputerUse,
@@ -19,12 +19,12 @@ from vayke.brain.computer_use import (
     Turn,
     make_client,
 )
-from vayke.brain.executor import Executor
-from vayke.brain.screen_worker import ScreenWorker, changed_box
-from vayke.core.config import Settings
-from vayke.core.safety import SafetyGate
-from vayke.core.types import ActionResult, Display, Element, ElementTable, Frame, WindowInfo
-from vayke.core.types import Usage
+from voxling.brain.executor import Executor
+from voxling.brain.screen_worker import ScreenWorker, changed_box
+from voxling.core.config import Settings
+from voxling.core.safety import SafetyGate
+from voxling.core.types import ActionResult, Display, Element, ElementTable, Frame, WindowInfo
+from voxling.core.types import Usage
 
 WIN = WindowInfo(hwnd=7, pid=1, app="app", title="Canvas", rect=(100, 50, 400, 300))
 
@@ -332,7 +332,7 @@ def test_gemini_actions_are_scaled_from_0_999_to_picture_pixels_and_safety_is_ke
     assert turn.usage.input_tokens == 1000
 
 
-def test_gemini_request_declares_the_desktop_computer_use_tool_and_vaykes_functions():
+def test_gemini_request_declares_the_desktop_computer_use_tool_and_voxlings_functions():
     body = GeminiComputerUse("k").body("JOB", [Picture(b"png", 10, 10)])
     tools = body["tools"]
     assert tools[0]["type"] == "computer_use" and tools[0]["environment"] == "desktop"
@@ -430,7 +430,7 @@ def test_screen_job_runs_the_worker_and_reports_back_with_a_note():
         async def yes(job, before, now, state):
             return "yes", "it is"
 
-        import vayke.brain.screen_worker as sw
+        import voxling.brain.screen_worker as sw
         orig = sw.model_checker
         sw.model_checker = lambda *a, **k: yes
         try:

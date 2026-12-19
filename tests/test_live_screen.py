@@ -5,18 +5,18 @@ from __future__ import annotations
 import asyncio
 import time
 
-from vayke.brain.live.fake import FakeLiveBackend
-from vayke.brain.live.prompt import system_instruction
-from vayke.brain.live.resolve import Observation
-from vayke.brain.live.tools import (
+from voxling.brain.live.fake import FakeLiveBackend
+from voxling.brain.live.prompt import system_instruction
+from voxling.brain.live.resolve import Observation
+from voxling.brain.live.tools import (
     SUMMARY_LIMIT,
     control_keys,
     screen_summary,
     similar,
     summary_controls,
 )
-from vayke.core.types import Element, ElementTable, Frame, WindowInfo
-from vayke.win.events import Changes
+from voxling.core.types import Element, ElementTable, Frame, WindowInfo
+from voxling.win.events import Changes
 from tests.test_brain_loop import FakeElements, _elements
 from tests.test_live_session import call_tool, make, run, until
 
@@ -83,7 +83,7 @@ def test_summary_lists_focused_then_fields_buttons_tabs_and_never_a_password():
     assert lines[1:4] == ['e4 field "Formula Bar" = "=SUM(A1:A3)"', 'e5 field "Password" (password)', 'e2 button "Bold"']
     assert lines[4:] == ['e1 tab "Home"', 'e10 link "Help"'] and more == 0
     text = screen_summary(Observation(frame=FRAME, table=table, window=EXCEL))
-    assert text.startswith('[Vayke] In front: excel, window "Book1 - Excel". Move, resize or recolor a chart here '
+    assert text.startswith('[Voxling] In front: excel, window "Book1 - Excel". Move, resize or recolor a chart here '
                            'with the skill office.excel_chart_update')
     assert 'never drag it. Controls: e6 row "A1" (focused); ' in text
     assert "hunter2" not in text and "Some label" not in text and "Greyed" not in text and "Gone" not in text
@@ -114,7 +114,7 @@ def test_the_live_instruction_avoids_fragmented_narration_and_teaches_the_summar
     text = system_instruction("background", talk="lot")  # "Talk while working: A lot"
     assert "acknowledge the user's goal aloud" in text and "Never restart the sentence" in text
     assert "Narrate each meaningful step aloud" in text and "Respect requests to work quietly" in text
-    assert "[Vayke] In front:" in text and "without calling look first" in text
+    assert "[Voxling] In front:" in text and "without calling look first" in text
     text = system_instruction("background")  # the default, "A little" (tests/test_live_talk.py)
     assert "plan in one short sentence" in text and "Never restart a sentence" in text
     assert "Narrate each meaningful step aloud" not in text and "Respect requests to work quietly" in text
@@ -129,7 +129,7 @@ def test_start_sends_the_summary_as_quiet_context_and_its_refs_work_without_look
         await h.session.start()
         assert len(h.backend.contexts) == 1 and h.backend.texts == []
         summary = h.backend.contexts[0]
-        assert summary.startswith('[Vayke] In front: fixture, window "Fixture". Controls: e2 field "Name"')
+        assert summary.startswith('[Voxling] In front: fixture, window "Fixture". Controls: e2 field "Name"')
         snaps = len(h.els.frames)
         out = await call_tool(h, "act", lines=['type @e2 "Sam"', "click @e1"])
         assert out["ok"] is True, out
@@ -195,7 +195,7 @@ def test_a_new_window_is_summarised_when_the_model_is_quiet():
         h.session._awaiting = False
         await tools.watch_screen(False)
         await until(lambda: len(h.backend.contexts) == 2)
-        assert h.backend.contexts[1].startswith('[Vayke] In front: excel, window "Book1 - Excel". Move, resize or '
+        assert h.backend.contexts[1].startswith('[Voxling] In front: excel, window "Book1 - Excel". Move, resize or '
                                                 'recolor a chart here with the skill office.excel_chart_update')
         assert 'never drag it. Controls: e1 combobox' in h.backend.contexts[1]
         await tools.watch_screen(False)

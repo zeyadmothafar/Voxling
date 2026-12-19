@@ -1,13 +1,11 @@
-"""`python -m vayke` and the `vayke` command."""
+"""`python -m vayke` and the old `vayke` / `vaykew` launchers: start Voxling."""
 from __future__ import annotations
-
-import sys
 
 
 def main() -> int:
-    from .app import main as app_main
+    from voxling.__main__ import main as voxling_main
 
-    return app_main(sys.argv[1:])
+    return voxling_main()
 
 
 if __name__ == "__main__":

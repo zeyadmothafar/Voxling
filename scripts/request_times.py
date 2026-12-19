@@ -1,13 +1,13 @@
-"""Medians and 90th percentiles of Vayke's ``request timing:`` log lines, over all days and per day.
+"""Medians and 90th percentiles of Voxling's ``request timing:`` log lines, over all days and per day.
 
 Usage (from the repository folder)::
 
-    python scripts/request_times.py                 # reads %LOCALAPPDATA%\\Vayke\\vayke.log
-    python scripts/request_times.py path\\to\\vayke.log
+    python scripts/request_times.py                 # reads %LOCALAPPDATA%\\Voxling\\voxling.log
+    python scripts/request_times.py path\\to\\voxling.log
 
-The rotated logs next to it (``vayke.log.1``, ``vayke.log.2``) are read too, oldest first. Only the
+The rotated logs next to it (``voxling.log.1``, ``voxling.log.2``) are read too, oldest first. Only the
 timing lines are read; nothing else in the log is printed. Each line holds times and counts only (see
-``src/vayke/brain/live/timing.py`` for what every field means). The 90th percentile is the nearest-rank
+``src/voxling/brain/live/timing.py`` for what every field means). The 90th percentile is the nearest-rank
 one: the smallest value that at least 90% of the requests are at or under.
 """
 from __future__ import annotations
@@ -30,12 +30,12 @@ ORDER = (
 )
 NOT_NUMBERS = frozenset({"id"})  # a number, but not a measurement
 WORDS = ("end", "how", "engine", "model", "slowest")  # counted, not averaged
-_LINE = re.compile(r"^(\d{4}-\d{2}-\d{2})[ T]\S+ \S+ vayke\.live: " + re.escape(PREFIX) + r" (.*)$")
+_LINE = re.compile(r"^(\d{4}-\d{2}-\d{2})[ T]\S+ \S+ voxling\.live: " + re.escape(PREFIX) + r" (.*)$")
 
 
 def default_log() -> Path:
     base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-    return Path(base) / "Vayke" / "vayke.log"
+    return Path(base) / "Voxling" / "voxling.log"
 
 
 def log_files(path: Path) -> list[Path]:
@@ -99,7 +99,7 @@ def summary(rows: list[dict[str, str]]) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("log", nargs="?", type=Path, default=None, help="vayke.log (default: Vayke's own)")
+    parser.add_argument("log", nargs="?", type=Path, default=None, help="voxling.log (default: Voxling's own)")
     args = parser.parse_args(argv)
     path = args.log or default_log()
     paths = log_files(path)

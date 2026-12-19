@@ -1,9 +1,9 @@
-# Runs Vayke's whole test suite on Windows: on every push to main, on every pull request, by hand,
+# Runs Voxling's whole test suite on Windows: on every push to main, on every pull request, by hand,
 # and from release.yml before any installer is built (a failure here stops the release).
 #
 # Tests that need something a GitHub runner does not have skip themselves and say why (the log
 # lists every skip, `-rs`): real Office (Excel, Word, PowerPoint), a sound output device, the real
-# Recycle Bin (VAYKE_REAL_RECYCLE), and, if the runner has no interactive desktop, the tests that
+# Recycle Bin (VOXLING_REAL_RECYCLE), and, if the runner has no interactive desktop, the tests that
 # show real windows or read the screen. The microphone and the camera are always fakes in tests.
 name: Tests
 
@@ -55,11 +55,11 @@ jobs:
             requirements/lock.txt
             requirements/lock-dev.txt
 
-      - name: Install Vayke with its test and connection extras, at the pinned versions
+      - name: Install Voxling with its test and connection extras, at the pinned versions
         shell: pwsh
         run: |
           # requirements/lock-dev.txt: every dependency at the exact version the suite passed with, each
-          # file checked against its hash. Then Vayke itself, with nothing more fetched (--no-deps).
+          # file checked against its hash. Then Voxling itself, with nothing more fetched (--no-deps).
           python -m pip install --disable-pip-version-check --require-hashes -r requirements/lock-dev.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip install --disable-pip-version-check --no-deps -e .
@@ -69,14 +69,14 @@ jobs:
       - name: Check the translations
         if: matrix.part == 'windows'
         shell: pwsh
-        run: python -m vayke.ui.i18n --check --strict
+        run: python -m voxling.ui.i18n --check --strict
 
       - name: Run the tests
         shell: pwsh
         run: |
           # Settings, history and logs of the run go to a throwaway folder, never the runner's profile.
-          $env:VAYKE_HOME = Join-Path $env:RUNNER_TEMP "vayke-home"
-          New-Item -ItemType Directory -Force $env:VAYKE_HOME | Out-Null
+          $env:VOXLING_HOME = Join-Path $env:RUNNER_TEMP "voxling-home"
+          New-Item -ItemType Directory -Force $env:VOXLING_HOME | Out-Null
           # The two halves come from one list, so no file can fall between them. Both keep the
           # alphabetical order of a full local run: some window tests are sensitive to what the
           # files before them left behind, so the order they pass in locally is the order here.

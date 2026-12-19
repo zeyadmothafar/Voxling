@@ -15,11 +15,11 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-from vayke.core.types import WindowInfo
-from vayke.skills import apps, clipboard, draw, files, images, media, system
-from vayke.skills.base import REGISTRY, SkillContext, load_all
-from vayke.skills.runner import SkillRunner
-from vayke.win import paint as live_paint
+from voxling.core.types import WindowInfo
+from voxling.skills import apps, clipboard, draw, files, images, media, system
+from voxling.skills.base import REGISTRY, SkillContext, load_all
+from voxling.skills.runner import SkillRunner
+from voxling.win import paint as live_paint
 
 load_all()
 
@@ -29,8 +29,8 @@ load_all()
 
 @pytest.fixture(autouse=True)
 def private(monkeypatch, tmp_path):
-    """Vayke's data in tmp_path; no test may reach the real Recycle Bin, opener, Explorer or desktop."""
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path / "_vayke"))
+    """Voxling's data in tmp_path; no test may reach the real Recycle Bin, opener, Explorer or desktop."""
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path / "_voxling"))
     bin_dir = tmp_path / "_recycle_bin"
 
     def fake_recycle(paths):
@@ -91,8 +91,8 @@ def test_a_move_that_left_the_file_behind_is_not_done(home, monkeypatch):
     out = through_runner(home, "files.move", {"paths": [str(src)], "to_folder": str(home / "Archive")})
     assert not out["ok"] and out["verified"] is False
     assert out["seen"] == f'"report.txt" is still in "{home / "Documents"}" (1 of 1 left)'
-    assert out["summary"].startswith("Not done: Vayke read it back")
-    assert out["error"] == "Vayke checked afterwards, and the change was not there."
+    assert out["summary"].startswith("Not done: Voxling read it back")
+    assert out["error"] == "Voxling checked afterwards, and the change was not there."
 
 
 def test_a_read_back_that_fails_leaves_the_result_unverified(home, ctx, monkeypatch):

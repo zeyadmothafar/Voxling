@@ -10,11 +10,11 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 
-from vayke.core.commands import parse_line
-from vayke.core.types import Element, WindowInfo
-from vayke.skills import video
-from vayke.skills.base import REGISTRY, load_all
-from vayke.skills.runner import SkillRunner, catalogue, CATALOGUE_BUDGET
+from voxling.core.commands import parse_line
+from voxling.core.types import Element, WindowInfo
+from voxling.skills import video
+from voxling.skills.base import REGISTRY, load_all
+from voxling.skills.runner import SkillRunner, catalogue, CATALOGUE_BUDGET
 
 ID = "dQw4w9WgXcQ"
 GEMINI_KEY = "mock-gemini-api-key"

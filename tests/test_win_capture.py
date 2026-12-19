@@ -1,4 +1,4 @@
-"""Tests for vayke.win.dpi and vayke.win.capture.
+"""Tests for voxling.win.dpi and voxling.win.capture.
 
 The live tests only read the screen. One of them shows a small, topmost,
 non-activating coloured window for about a second to check that windows
@@ -15,9 +15,9 @@ from ctypes import wintypes
 
 import pytest
 
-from vayke.core.types import CaptureBackend, Display, Frame, frame_diff
-from vayke.win import capture, dpi
-from vayke.win.capture import ScreenCapture, encode_bgrx, fit_size, nearest_display
+from voxling.core.types import CaptureBackend, Display, Frame, frame_diff
+from voxling.win import capture, dpi
+from voxling.win.capture import ScreenCapture, encode_bgrx, fit_size, nearest_display
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="needs Windows")
 
@@ -70,7 +70,7 @@ class ColourWindow:
         k.GetModuleHandleW.restype = wintypes.HMODULE
 
         hinst = k.GetModuleHandleW(None)
-        class_name = "VaykeTestWindow_%02x%02x%02x" % rgb
+        class_name = "VoxlingTestWindow_%02x%02x%02x" % rgb
         if class_name not in ColourWindow._registered:
             proc = WNDPROC(lambda hwnd, msg, wp, lp: u.DefWindowProcW(hwnd, msg, wp, lp))
             wc = WNDCLASSEXW()
@@ -86,7 +86,7 @@ class ColourWindow:
         WS_EX_TOPMOST, WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE = 0x8, 0x80, 0x08000000
         self.rect = (x, y, w, h)
         self.hwnd = u.CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, class_name, "vayke test window", WS_POPUP,
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, class_name, "voxling test window", WS_POPUP,
             x, y, w, h, None, None, hinst, None,
         )
         if not self.hwnd:
@@ -353,7 +353,7 @@ def test_excluded_window_is_absent_from_frames(monkeypatch):
     """SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE) must be honoured by the capture method."""
     import contextlib
 
-    from vayke.win.shell import WDA_EXCLUDEFROMCAPTURE, exclude_from_capture
+    from voxling.win.shell import WDA_EXCLUDEFROMCAPTURE, exclude_from_capture
 
     # Without the guard that hides this process's windows for each grab: this test window must show first.
     monkeypatch.setattr(capture, "own_windows_hidden", contextlib.nullcontext)
@@ -383,7 +383,7 @@ def test_excluded_window_is_absent_from_frames(monkeypatch):
 @windows_only
 @pytest.mark.desktop
 def test_own_windows_absent_from_frames_but_not_screenshots(monkeypatch):
-    """A window of this process (as Vayke's are) is left out of ScreenCapture's frames, yet a plain
+    """A window of this process (as Voxling's are) is left out of ScreenCapture's frames, yet a plain
     screen copy right after (what Snipping Tool, Win+Shift+S or PrintScreen make) shows it."""
     import mss
 
@@ -406,7 +406,7 @@ def test_own_windows_absent_from_frames_but_not_screenshots(monkeypatch):
         if not _is_magenta(screenshot()):
             pytest.skip("the test window is covered by another topmost window")
         frame = cap.grab(primary, max_edge=100000, quality=92)
-        assert not _is_magenta(_mean_colour(frame, win.rect)), "Vayke's own frame shows its own window"
+        assert not _is_magenta(_mean_colour(frame, win.rect)), "Voxling's own frame shows its own window"
         assert win.affinity() == capture.WDA_NONE, "put back after the grab"
         assert _is_magenta(screenshot()), "the user's screenshot still shows it"
     cap.close()

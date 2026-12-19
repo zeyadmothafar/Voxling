@@ -4,8 +4,8 @@ import threading
 
 import pytest
 
-from vayke.core import redact
-from vayke.core.redact import MARK, forget_secrets, remember_secret, scrub
+from voxling.core import redact
+from voxling.core.redact import MARK, forget_secrets, remember_secret, scrub
 
 
 @pytest.fixture(autouse=True)
@@ -110,7 +110,7 @@ def test_the_rest_of_the_message_survives(text, expected):
     "monkey=banana", "https://example.com/search?q=keyboard&page=2", "Bearer of bad news", "a bearer token is needed",
     "Bearer tokens are needed", "Basic authentication failed.", "use Basic authentication", "Authorization: required",
     "invalid api_key: missing", "the api_key is not set", "access_token: expired",
-    "model: claude-opus-5-5, max_tokens: 1200", "C:\\Users\\me\\AppData\\Roaming\\Vayke\\settings.json",
+    "model: claude-opus-5-5, max_tokens: 1200", "C:\\Users\\me\\AppData\\Roaming\\Voxling\\settings.json",
     "Click \"Send\" at (120, 340)", "\u0645\u0631\u062d\u0628\u0627 \u0628\u0627\u0644\u0639\u0627\u0644\u0645",
 ])
 def test_ordinary_text_is_untouched(text):

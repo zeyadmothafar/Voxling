@@ -1,9 +1,9 @@
-"""Tests for the apps and windows skills (vayke.skills.apps).
+"""Tests for the apps and windows skills (voxling.skills.apps).
 
 The owner is at this PC, so no real window of theirs is ever moved, closed,
 minimised, focused or listed into an action, and no app is opened: every skill
 runs against a scripted ``FakeBackend``. The live checks of the Windows
-backend use only Vayke's own test window (``tests/fixture_app.py --win32
+backend use only Voxling's own test window (``tests/fixture_app.py --win32
 --ghost``: almost transparent, off the taskbar, never activated), addressed by
 its handle.
 """
@@ -20,9 +20,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from vayke.core.types import ActionResult, WindowInfo
-from vayke.skills import apps
-from vayke.skills.apps import (
+from voxling.core.types import ActionResult, WindowInfo
+from voxling.skills import apps
+from voxling.skills.apps import (
     POSITIONS,
     Screen,
     is_system_tool_name,
@@ -35,7 +35,7 @@ from vayke.skills.apps import (
     screen_of,
     short_title,
 )
-from vayke.skills.base import REGISTRY, SkillContext
+from voxling.skills.base import REGISTRY, SkillContext
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="needs Windows")
 FIXTURE = Path(__file__).with_name("fixture_app.py")
@@ -67,7 +67,7 @@ class FakeBackend:
 
     # reading
     def windows(self):
-        return [w for w in self.wins if not w.own]  # the real backend never lists Vayke's own
+        return [w for w in self.wins if not w.own]  # the real backend never lists Voxling's own
 
     def foreground(self):
         return self.front
@@ -96,7 +96,7 @@ class FakeBackend:
     # acting
     def _check(self, hwnd):
         w = self.window_info(hwnd)
-        assert w is not None and not w.own, "a skill tried to act on Vayke's own window"
+        assert w is not None and not w.own, "a skill tried to act on Voxling's own window"
 
     def open(self, name):
         self.calls.append(("open", name))
@@ -145,7 +145,7 @@ class FakeBackend:
         return [c[0] for c in self.calls]
 
 
-OWN = W(1, "python", "Vayke", pid=ME, own=True)
+OWN = W(1, "python", "Voxling", pid=ME, own=True)
 CHROME1 = W(11, "chrome", "Inbox - Mail - Google Chrome", rect=(10, 10, 1200, 900))
 CHROME2 = W(12, "chrome", "Weather report - Google Chrome", rect=(-1800, 50, 1000, 700))
 NOTEPAD = W(21, "notepad", "notes.txt - Notepad", rect=(300, 200, 700, 500))
@@ -220,9 +220,9 @@ def test_match_windows_by_app_title_alias_and_id():
     assert match_windows("nothing like this", wins) == ([], "")
 
 
-def test_match_windows_never_returns_vaykes_own():
+def test_match_windows_never_returns_voxlings_own():
     assert match_windows("python", [OWN]) == ([], "")
-    assert match_windows("Vayke", [OWN, NOTEPAD]) == ([], "")
+    assert match_windows("Voxling", [OWN, NOTEPAD]) == ([], "")
     assert match_windows("#1", [OWN]) == ([], "")
 
 
@@ -392,11 +392,11 @@ def test_close_reports_windows_that_ask_about_unsaved_work(fake, monkeypatch):
     assert "terminate" not in fake.actions()
 
 
-def test_close_never_touches_vaykes_own_or_admin_windows(fake):
+def test_close_never_touches_voxlings_own_or_admin_windows(fake):
     fake.front = OWN
     res = call("apps.close", {})
     assert not res.ok and fake.calls == []
-    res = call("apps.close", {"target": "Vayke"})
+    res = call("apps.close", {"target": "Voxling"})
     assert not res.ok and fake.calls == []
     res = call("apps.close", {"target": "registry editor"})
     assert not res.ok and "administrator" in res.error and fake.calls == []
@@ -409,7 +409,7 @@ def test_force_quit_asks_and_ends_the_processes(fake):
     assert res.ok and sorted(c[1] for c in fake.calls if c[0] == "terminate") == [110, 120]
 
 
-def test_force_quit_refuses_vayke_and_windows_itself(fake):
+def test_force_quit_refuses_voxling_and_windows_itself(fake):
     fake.wins.append(W(61, "explorer", "Downloads"))
     res = call("apps.force_quit", {"target": "explorer"})
     assert not res.ok and "Windows" in res.error and fake.calls == []
@@ -422,7 +422,7 @@ def test_switch_to_activates_the_front_most_match(fake):
     assert res.ok and fake.calls == [("activate", 11)]
     res = call("apps.switch_to", {"target": "nothing like this"})
     assert not res.ok and "nothing like this" in res.error
-    res = call("apps.switch_to", {"target": "Vayke"})
+    res = call("apps.switch_to", {"target": "Voxling"})
     assert not res.ok and len(fake.calls) == 1
 
 
@@ -462,7 +462,7 @@ def test_show_desktop_and_undo(fake):
     fake.states[31] = "minimized"
     res = call("apps.show_desktop")
     minimised = [c[1] for c in fake.calls if c[0] == "show" and c[2] == "minimize"]
-    assert res.ok and minimised == [11, 21, 12, 51]  # not Vayke's, not the admin one, not already minimised
+    assert res.ok and minimised == [11, 21, 12, 51]  # not Voxling's, not the admin one, not already minimised
     res = call("apps.show_desktop", {"undo": True})
     shown = [c[1] for c in fake.calls if c[0] == "show" and c[2] == "show"]
     assert res.ok and shown == [51, 12, 21, 11] and res.data["restored"] == 4
@@ -567,11 +567,11 @@ def test_errors_from_the_backend_become_plain_sentences(fake, caplog):
     assert not res.ok and "own windows" in res.error
 
 
-# --------------------------------------------------------------------------- the Windows backend, live, on Vayke's own test window
+# --------------------------------------------------------------------------- the Windows backend, live, on Voxling's own test window
 
 
 class Win32Fixture:
-    """tests/fixture_app.py --win32 --ghost: Vayke's own small window, near-transparent, never activated."""
+    """tests/fixture_app.py --win32 --ghost: Voxling's own small window, near-transparent, never activated."""
 
     def __init__(self, folder: Path, lifetime: float = 40.0) -> None:
         import ctypes
@@ -624,8 +624,8 @@ class Win32Fixture:
 @pytest.fixture
 def real_backend(monkeypatch):
     monkeypatch.undo()  # the real class is needed here; it is used directly, never through a skill
-    from vayke.skills.apps import WindowsAppsBackend
-    from vayke.win.shell import WindowsShell
+    from voxling.skills.apps import WindowsAppsBackend
+    from voxling.win.shell import WindowsShell
 
     class NoActivateShell(WindowsShell):
         def activate(self, hwnd):
@@ -642,7 +642,7 @@ def real_backend(monkeypatch):
 
 @windows_only
 @pytest.mark.desktop
-def test_live_listing_reads_only_and_never_lists_vayke(real_backend):
+def test_live_listing_reads_only_and_never_lists_voxling(real_backend):
     wins = real_backend.windows()
     assert all(not w.own and w.pid != ME for w in wins)
     front = real_backend.foreground()
@@ -678,10 +678,10 @@ def test_live_fixture_window_move_topmost_minimise_close(real_backend, tmp_path)
 
 
 @windows_only
-def test_live_backend_refuses_vaykes_own_windows(real_backend):
+def test_live_backend_refuses_voxlings_own_windows(real_backend):
     import ctypes
 
-    from vayke.skills.apps import OwnWindowError
+    from voxling.skills.apps import OwnWindowError
 
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     user32.CreateWindowExW.restype = ctypes.c_void_p
@@ -689,8 +689,8 @@ def test_live_backend_refuses_vaykes_own_windows(real_backend):
                                        ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
                                        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
     user32.DestroyWindow.argtypes = [ctypes.c_void_p]
-    hwnd = user32.CreateWindowExW(0, "STATIC", "vayke-own-probe", 0, 0, 0, 10, 10, None, None, None, None)
-    assert hwnd  # a hidden window of this process: one of "Vayke's own"
+    hwnd = user32.CreateWindowExW(0, "STATIC", "voxling-own-probe", 0, 0, 0, 10, 10, None, None, None, None)
+    assert hwnd  # a hidden window of this process: one of "Voxling's own"
     try:
         for act in (lambda: real_backend.close(hwnd), lambda: real_backend.move(hwnd, (0, 0, 50, 50)),
                     lambda: real_backend.set_topmost(hwnd, True), lambda: real_backend.show(hwnd, "minimize")):

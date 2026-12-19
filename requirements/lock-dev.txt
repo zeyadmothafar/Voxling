@@ -1,5 +1,5 @@
 # Everything lock.txt pins, and the test tools (the dev extra).
-# Made by requirements/lock.py from the packages installed where Vayke's tests passed:
+# Made by requirements/lock.py from the packages installed where Voxling's tests passed:
 # CPython 3.11.1 (64bit) on Windows. Refresh: requirements/README.md.
 # Install: python -m pip install --require-hashes -r requirements/lock-dev.txt
 
@@ -28,4 +28,4 @@ pygments==2.21.0 \
 pytest==9.2.0 \
     --hash=sha256:07acdcf88ec174f907dc01af70bf52d49b014bbab03faeeade31c96b18c2e588 \
     --hash=sha256:97c4f3b1f3c7414aa36465e09b8220f1d03627993bd51b1282e193753c80557b
-    # via vayke
+    # via voxling

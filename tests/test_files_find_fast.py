@@ -1,7 +1,7 @@
 """files.find, fast: the Windows Search index first, then the known folders, then the walk.
 
 No test here reaches the real Windows Search index (``files.SEARCH_INDEX`` is a fake), except
-``test_real_index_answers_for_a_temp_folder``, which runs only with VAYKE_TEST_REAL_INDEX=1 and only
+``test_real_index_answers_for_a_temp_folder``, which runs only with VOXLING_TEST_REAL_INDEX=1 and only
 searches a temporary folder it makes itself.
 """
 from __future__ import annotations
@@ -15,9 +15,9 @@ from pathlib import Path
 
 import pytest
 
-from vayke.skills import files
-from vayke.skills.base import REGISTRY, SkillContext
-from vayke.win import search_index
+from voxling.skills import files
+from voxling.skills.base import REGISTRY, SkillContext
+from voxling.win import search_index
 
 
 @pytest.fixture
@@ -100,8 +100,8 @@ def test_index_gets_the_extensions_and_the_limit_holds(monkeypatch, ctx, home):
 
 def test_index_hits_the_walk_would_refuse_are_dropped(monkeypatch, ctx, home):
     good = touch(home / "Projects" / "budget.txt")
-    vayke_home = home / "VaykeHome"
-    monkeypatch.setenv("VAYKE_HOME", str(vayke_home))
+    voxling_home = home / "VoxlingHome"
+    monkeypatch.setenv("VOXLING_HOME", str(voxling_home))
     hidden_file = touch(home / "Projects" / "budget hidden.txt")
     make_hidden(hidden_file)
     hidden_folder = home / "Secret stuff"
@@ -114,7 +114,7 @@ def test_index_hits_the_walk_would_refuse_are_dropped(monkeypatch, ctx, home):
         home / "AppData" / "Roaming" / "Mozilla" / "Firefox" / "budget.txt",  # browser profile
         home / "AppData" / "Local" / "Other" / "budget.txt",  # another app's data
         home / "Documents" / "node_modules" / "budget.txt",  # a folder the walk skips
-        vayke_home / "data" / "budget.txt",  # Vayke's own data
+        voxling_home / "data" / "budget.txt",  # Voxling's own data
         home / ".config" / "budget.txt",  # dot folder: hidden
     ]
     for p in refused:
@@ -164,7 +164,7 @@ def test_index_is_asked_about_the_named_folder_only(monkeypatch, ctx, home):
 
 def test_a_file_saved_seconds_ago_is_found_beside_the_index_hits(monkeypatch, ctx, home):
     indexed = touch(home / "Projects" / "summary.docx", age_s=86400)
-    just_saved = touch(home / "Documents" / "Vayke" / "summary 2.docx")  # not in the index yet
+    just_saved = touch(home / "Documents" / "Voxling" / "summary 2.docx")  # not in the index yet
     on_desktop = touch(home / "Desktop" / "summary draft.docx", age_s=60)
     use_index(monkeypatch, [indexed])
     result = run({"name": "summary"}, ctx)
@@ -264,9 +264,9 @@ def test_text_search_and_current_folder_never_ask_the_index(monkeypatch, ctx, ho
 def test_search_logs_stage_names_and_counts_only(monkeypatch, ctx, home, caplog):
     hit = touch(home / "Projects" / "secretname.txt")
     use_index(monkeypatch, [hit])
-    caplog.set_level("INFO", logger="vayke.skills.files")
+    caplog.set_level("INFO", logger="voxling.skills.files")
     run({"name": "secretname"}, ctx)
-    lines = [r.getMessage() for r in caplog.records if r.name == "vayke.skills.files"]
+    lines = [r.getMessage() for r in caplog.records if r.name == "voxling.skills.files"]
     assert any("index" in line for line in lines)
     assert not any("secretname" in line or str(home) in line for line in lines)
 
@@ -275,13 +275,13 @@ def test_search_logs_stage_names_and_counts_only(monkeypatch, ctx, home, caplog)
 
 
 def test_fast_area_and_secret_checks_match_the_originals(monkeypatch, ctx, home):
-    monkeypatch.setenv("VAYKE_HOME", str(home / "VaykeHome"))
+    monkeypatch.setenv("VOXLING_HOME", str(home / "VoxlingHome"))
     drive = os.environ.get("SystemDrive", "C:")
     samples = [home, home / "Documents", home / "AppData", home / "AppData" / "Local" / "Temp" / "x",
                home / "AppData" / "Roaming", home / ".ssh", home / "a" / ".ssh" / "b",
                home / "AppData" / "Local" / "Google" / "Chrome" / "User Data",
                home / "x" / "google" / "chrome", home / "x" / "google" / "chrome" / "user data",
-               home / "VaykeHome" / "data", home / "VaykeHome" / "settings.json.tmp",
+               home / "VoxlingHome" / "data", home / "VoxlingHome" / "settings.json.tmp",
                Path(drive + "\\"), Path(drive + "\\Windows\\System32"), Path(drive + "\\Users"),
                Path(drive + "\\Users\\someone else"), Path(drive + "\\stuff"), Path(drive + "\\stuff\\more"),
                Path(os.environ.get("ProgramData", drive + "\\ProgramData")) / "x"]
@@ -420,13 +420,13 @@ def test_the_walk_is_faster_than_before(monkeypatch, tmp_path):
 # --------------------------------------------------------------------------- the real index (opt-in)
 
 
-@pytest.mark.skipif(not os.environ.get("VAYKE_TEST_REAL_INDEX"),
-                    reason="set VAYKE_TEST_REAL_INDEX=1 to ask the real index")
+@pytest.mark.skipif(not os.environ.get("VOXLING_TEST_REAL_INDEX"),
+                    reason="set VOXLING_TEST_REAL_INDEX=1 to ask the real index")
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows Search")
 def test_real_index_answers_for_a_temp_folder(tmp_path):
-    touch(tmp_path / "vayke-index-probe.txt")
+    touch(tmp_path / "voxling-index-probe.txt")
     t = time.perf_counter()
-    rows = search_index.query(str(tmp_path), name="vayke-index-probe", extensions=[], since=None, top=10,
+    rows = search_index.query(str(tmp_path), name="voxling-index-probe", extensions=[], since=None, top=10,
                               timeout=1.0)
     took = time.perf_counter() - t
     assert took < 2.0

@@ -1,6 +1,6 @@
 """Workflows (brain/workflows.py, workflow_control.py, live/workflow_tool.py): saved, run, checked.
 
-Everything runs on fakes in a temporary VAYKE_HOME: no screen, no input, no model, no real files.
+Everything runs on fakes in a temporary VOXLING_HOME: no screen, no input, no model, no real files.
 """
 from __future__ import annotations
 
@@ -10,16 +10,16 @@ import time
 
 import pytest
 
-from vayke.brain import workflows as WF
-from vayke.brain.history import list_runs, read_run
-from vayke.skills.base import FunctionSkill, Risk, SkillResult
+from voxling.brain import workflows as WF
+from voxling.brain.history import list_runs, read_run
+from voxling.skills.base import FunctionSkill, Risk, SkillResult
 
 from .test_brain_loop import make
 
 
 @pytest.fixture(autouse=True)
 def _home(tmp_path, monkeypatch):
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path))
 
 
 def run(coro):
@@ -90,10 +90,10 @@ def test_export_and_import(tmp_path):
     store = WF.WorkflowStore()
     store.add(wf_of("Tidy", 'do files.sort_desktop {"by": "type"}'))
     store.add(wf_of("Report", "Open {file}", variables={"file": "report.docx"}))
-    path = tmp_path / "out.vayke-workflow.json"
+    path = tmp_path / "out.voxling-workflow.json"
     WF.export_file(path, store.all())
     data = json.loads(path.read_text(encoding="utf-8"))
-    assert data["format"] == "vayke-workflow" and "id" not in data["workflows"][0]
+    assert data["format"] == "voxling-workflow" and "id" not in data["workflows"][0]
 
     found = WF.parse_import(path.read_bytes(), registry=_skills())
     assert [w.name for w in found] == ["Tidy", "Report"] and all(w.source == "imported" for w in found)
@@ -178,7 +178,7 @@ def test_run_phrases_in_every_language():
 
 
 def test_starter_names_match_in_every_language():
-    from vayke.ui.i18n import load_catalogue
+    from voxling.ui.i18n import load_catalogue
 
     items = [WF.make_template("workday", variables={"apps": "Outlook"}), WF.make_template("tidy")]
     assert WF.match_run("start my workday", items).workflow.template == "workday"
@@ -297,7 +297,7 @@ class _Controller:
 
 
 def _control(turns, **kw):
-    from vayke.workflow_control import WorkflowControl
+    from voxling.workflow_control import WorkflowControl
 
     brain, *_rest = make(turns, **kw)
     s = brain.d.settings
@@ -307,7 +307,7 @@ def _control(turns, **kw):
 
 
 def test_save_that_keeps_the_job_that_just_finished():
-    from vayke.brain.loop import Outcome
+    from voxling.brain.loop import Outcome
 
     ctl, c, _brain = _control([['done "ok"']])
     assert not run(ctl.handle_typed("save that as my morning routine"))  # nothing finished yet: the planner's
@@ -502,7 +502,7 @@ class _Host:
 
 class _Tools:
     def __init__(self, brain, events, settings):
-        from vayke.skills.runner import DraftTracker
+        from voxling.skills.runner import DraftTracker
 
         self.h = _Host(brain, events)
         self.settings = settings
@@ -526,7 +526,7 @@ class _Tools:
 
 
 def test_live_tool_lists_saves_and_runs():
-    from vayke.brain.live.workflow_tool import LiveWorkflows, workflow_spec
+    from voxling.brain.live.workflow_tool import LiveWorkflows, workflow_spec
 
     assert workflow_spec().name == "workflow"
     calls = []
@@ -557,7 +557,7 @@ def test_live_tool_lists_saves_and_runs():
 
 
 def test_live_tool_reports_the_failed_step_and_can_go_on():
-    from vayke.brain.live.workflow_tool import LiveWorkflows
+    from voxling.brain.live.workflow_tool import LiveWorkflows
 
     calls = []
     brain, *_r, ev, planner, _ = make([['done "x"']], approve=False, skills=_risky_skills(calls))
@@ -579,8 +579,8 @@ def test_live_tool_reports_the_failed_step_and_can_go_on():
 
 
 def test_live_conversation_offers_the_tool_and_the_rule():
-    from vayke.brain.live import tools as T
-    from vayke.brain.live.workflow_tool import INSTRUCTION
+    from voxling.brain.live import tools as T
+    from voxling.brain.live.workflow_tool import INSTRUCTION
 
     assert "workflow" in T._TOOL_NAMES
     assert "at most once in a conversation" in INSTRUCTION and "never on a schedule" in INSTRUCTION
@@ -600,7 +600,7 @@ def _excel_skill(calls):
 
 
 def _gate_with_apps(brain, permissions, layers=()):
-    from vayke.core.safety import SafetyGate
+    from voxling.core.safety import SafetyGate
 
     from .test_access import make_access
 
@@ -626,7 +626,7 @@ def test_settings_apps_permissions_apply_to_workflow_steps(level):
 
 
 def test_one_window_sharing_applies_to_workflow_steps():
-    from vayke.core.access import Layer
+    from voxling.core.access import Layer
 
     calls = []
     brain, *_r, ev, planner, _ = make([['done "x"']], skills=_excel_skill(calls))
@@ -652,7 +652,7 @@ def test_a_used_up_spending_limit_does_not_start_a_paid_workflow():
 
 
 def test_reaching_the_spending_limit_ends_the_workflow_clearly():
-    from vayke.core.spending import Status
+    from voxling.core.spending import Status
 
     ctl, c, brain = _control([['done "x"']])
     stopped = []

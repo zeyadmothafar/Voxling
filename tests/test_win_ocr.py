@@ -1,4 +1,4 @@
-"""Windows OCR (vayke.win.ocr): matching, box mapping and language choice against a fake WinRT layer,
+"""Windows OCR (voxling.win.ocr): matching, box mapping and language choice against a fake WinRT layer,
 plus one real recognition of a synthetic picture when Windows has OCR installed."""
 from __future__ import annotations
 
@@ -11,8 +11,8 @@ from pathlib import Path
 import pytest
 from PIL import Image, ImageDraw, ImageFont
 
-from vayke.win import ocr
-from vayke.win.ocr import OcrLine, OcrResult, OcrWord, norm, similar
+from voxling.win import ocr
+from voxling.win.ocr import OcrLine, OcrResult, OcrWord, norm, similar
 
 
 # --------------------------------------------------------------------------- matching (pure)

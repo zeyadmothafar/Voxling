@@ -13,20 +13,20 @@ from types import SimpleNamespace
 
 import pytest
 
-from vayke.connections import policy
-from vayke.connections.catalog import CLI_PRESETS, CURATED, ServerSpec, problem
-from vayke.connections.manager import (
+from voxling.connections import policy
+from voxling.connections.catalog import CLI_PRESETS, CURATED, ServerSpec, problem
+from voxling.connections.manager import (
     CONNECTED, ERROR, OFF, REAUTH, SIGNED_OUT, ConnectionManager, NeedsSignIn, install,
 )
-from vayke.connections.policy import ToolFacts
-from vayke.connections.skills import (
+from voxling.connections.policy import ToolFacts
+from voxling.connections.skills import (
     HELP_SKILL, ConnectionProblem, McpToolSkill, catalogue, make_skills, split_name,
 )
-from vayke.connections.store import CHUNK, ConnectionsConfig, Vault, load_config, save_config
-from vayke.core.redact import forget_secrets, remember_secret
-from vayke.skills.base import SkillContext
-from vayke.skills.runner import SkillRunner
-from vayke.win.credentials import MemorySecretStore
+from voxling.connections.store import CHUNK, ConnectionsConfig, Vault, load_config, save_config
+from voxling.core.redact import forget_secrets, remember_secret
+from voxling.skills.base import SkillContext
+from voxling.skills.runner import SkillRunner
+from voxling.win.credentials import MemorySecretStore
 
 
 def facts(name, *, read_only=None, destructive=None, title="", app="Notion", server="notion"):
@@ -63,7 +63,7 @@ def test_classify(name, ro, destr, kind):
 
 
 def test_risk_levels_and_kinds_always_ask():
-    from vayke.skills.runner import SKIPPABLE_KINDS
+    from voxling.skills.runner import SKIPPABLE_KINDS
 
     assert policy.risk(facts("notion-fetch", read_only=True)).level == "safe"
     for name in ("create_page", "delete_page", "send_message", "create_refund", "update_member_role"):
@@ -384,7 +384,7 @@ def test_skill_reports_problems_plainly(fake):
 
 def test_reconnects_after_a_failed_ping(fake, monkeypatch):
     server, mgr = fake
-    from vayke.connections import manager as m
+    from voxling.connections import manager as m
 
     assert wait_for(lambda: mgr.status("notion").state == CONNECTED)
     monkeypatch.setattr(m, "PING_EVERY_S", 0.05)
@@ -451,7 +451,7 @@ def test_skill_describe_is_short_and_scrubbed():
 def test_loopback_takes_one_redirect_with_code_state_and_issuer():
     import urllib.request
 
-    from vayke.connections.oauth import Loopback, SignInFailed, open_browser
+    from voxling.connections.oauth import Loopback, SignInFailed, open_browser
 
     lb = Loopback(preferred_port=0)
     try:
@@ -583,8 +583,8 @@ def many(n):
 
 
 def test_every_tool_is_kept_and_callable_while_the_prompt_stays_bounded():
-    from vayke.brain.live.tools import tool_specs
-    from vayke.connections import skills as S
+    from voxling.brain.live.tools import tool_specs
+    from voxling.connections import skills as S
 
     sizes = {}
     for n in (40, 400):
@@ -634,8 +634,8 @@ def test_every_tool_is_kept_and_callable_while_the_prompt_stays_bounded():
 
 
 def test_listing_pages_cover_every_tool_in_whole_entries():
-    from vayke.connections import skills as S
-    from vayke.skills.runner import short_result
+    from voxling.connections import skills as S
+    from voxling.skills.runner import short_result
 
     server = many(120)
     secrets = MemorySecretStore()
@@ -685,7 +685,7 @@ def big_schema(n_optional=40, n_required=3):
 
 @pytest.mark.parametrize("n_optional,n_required", [(0, 1), (5, 2), (40, 3), (300, 3), (0, 400)])
 def test_long_schemas_are_shortened_by_structure_into_valid_json(n_optional, n_required):
-    from vayke.connections.skills import SCHEMA_BUDGET, shorten_schema
+    from voxling.connections.skills import SCHEMA_BUDGET, shorten_schema
 
     schema = big_schema(n_optional, n_required)
     short, notes = shorten_schema(schema)
@@ -705,7 +705,7 @@ def test_long_schemas_are_shortened_by_structure_into_valid_json(n_optional, n_r
 
 
 def test_help_skill_shortens_a_long_schema_and_gives_one_argument_in_full(fake):
-    from vayke.connections import skills as S
+    from voxling.connections import skills as S
 
     server, mgr = fake
     server.tools.append({"name": "bulk_edit", "inputSchema": big_schema(40, 3), "description": "Edit. " * 500,

@@ -1,23 +1,23 @@
-Vayke
-Copyright (c) 2026 Vayke contributors
+Voxling
+Copyright (c) 2026 Voxling contributors
 Licensed under the MIT License (see LICENSE).
 
-Vayke is an independent project. It is not affiliated with, endorsed by or
+Voxling is an independent project. It is not affiliated with, endorsed by or
 maintained by the Freefall project or its contributors.
 
 
 Freefall
 --------
 
-Vayke's design follows Freefall (https://github.com/walidboulanouar/freefall):
+Voxling's design follows Freefall (https://github.com/walidboulanouar/freefall):
 line commands dispatched as they stream, the change-gated screen, the numbered
-element table, the mode set and the safety rules. Parts of Vayke's code were
+element table, the mode set and the safety rules. Parts of Voxling's code were
 written with the Freefall source as a reference and adapt its approach. No
 Freefall file is included unchanged.
 
-Freefall files that Vayke code adapts:
+Freefall files that Voxling code adapts:
 
-  Commands, keys, planning, safety gate, instant commands (src/vayke/core/)
+  Commands, keys, planning, safety gate, instant commands (src/voxling/core/)
     src/freefall/commands.py
     src/freefall/act/keys.py
     src/freefall/act/events.py
@@ -25,12 +25,12 @@ Freefall files that Vayke code adapts:
     src/freefall/instant.py
     src/freefall/redact.py
 
-  Voice (src/vayke/voice/)
+  Voice (src/voxling/voice/)
     src/freefall/audio/stt.py
     src/freefall/audio/sources.py
     src/freefall/audio/vad.py
 
-  Windows input, hooks, capture and windows (src/vayke/win/)
+  Windows input, hooks, capture and windows (src/voxling/win/)
     src/freefall/act/windows.py
     src/freefall/act/interrupt_win.py
     src/freefall/capture/displays_win.py
@@ -65,13 +65,13 @@ Freefall is distributed under the MIT License:
 Design credit (no code copied): the live conversation's tool set (act, find,
 check, say, draw, task), naming on-screen targets as @"description", and the
 change-gated screen frames follow the design of Freefall's live agent
-(src/freefall/live/agent.py). Vayke's implementation in src/vayke/brain/live/
+(src/freefall/live/agent.py). Voxling's implementation in src/voxling/brain/live/
 was written separately.
 
 Third-party libraries
 ---------------------
 
-Vayke depends on these libraries at run time. They are installed separately
+Voxling depends on these libraries at run time. They are installed separately
 and are not included in this repository. Each is under its own licence.
 
   PySide6 (Qt for Python)     LGPL-3.0 / GPL / commercial

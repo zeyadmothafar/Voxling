@@ -1,6 +1,6 @@
-# Contributing to Vayke
+# Contributing to Voxling
 
-Thanks for helping. Vayke controls people's computers, so the bar for changes
+Thanks for helping. Voxling controls people's computers, so the bar for changes
 is "safe first, then useful".
 
 ## Set up
@@ -13,11 +13,11 @@ time.
 1. Fork the repository on GitHub, then clone your fork:
 
    ```powershell
-   git clone https://github.com/<your-account>/Vayke.git
+   git clone https://github.com/<your-account>/Voxling.git
    ```
 
    ```powershell
-   cd Vayke
+   cd Voxling
    ```
 
 2. Make a virtual environment:
@@ -26,7 +26,7 @@ time.
    py -3.11 -m venv .venv
    ```
 
-3. Install Vayke with the test tools:
+3. Install Voxling with the test tools:
 
    ```powershell
    .venv\Scripts\python -m pip install -e ".[dev]"
@@ -55,10 +55,10 @@ time.
 5. Check your PC:
 
    ```powershell
-   .venv\Scripts\vayke --doctor
+   .venv\Scripts\voxling --doctor
    ```
 
-Run the app from source with `.venv\Scripts\vayke`. Add `--verbose` to see
+Run the app from source with `.venv\Scripts\voxling`. Add `--verbose` to see
 the log in the console.
 
 ## Run the tests
@@ -82,8 +82,8 @@ Or one file:
 ```
 
 Some tests need parts of a real PC: real Office, a sound output device, an
-interactive desktop, or the real Recycle Bin (`VAYKE_REAL_RECYCLE`). Where a
-part is missing, the test skips and says why. Set `VAYKE_TESTS_NO_DESKTOP=1`
+interactive desktop, or the real Recycle Bin (`VOXLING_REAL_RECYCLE`). Where a
+part is missing, the test skips and says why. Set `VOXLING_TESTS_NO_DESKTOP=1`
 to skip the tests that show real windows or read the screen.
 
 GitHub runs the same suite on Windows for every push to `main` and every pull
@@ -94,24 +94,24 @@ built.
 
 Every sentence a user can read goes through `tr(...)` (or `N_(...)` for
 module constants). The English sentence is the key. See the top of
-`src/vayke/ui/i18n.py` for the details.
+`src/voxling/ui/i18n.py` for the details.
 
 When you add or change user-facing text:
 
 1. Rewrite the string list and add the new keys to every language:
 
    ```powershell
-   .venv\Scripts\python -m vayke.ui.i18n --extract
+   .venv\Scripts\python -m voxling.ui.i18n --extract
    ```
 
-2. Translate the new keys in `src/vayke/ui/locales/ar.json`, `es.json`,
+2. Translate the new keys in `src/voxling/ui/locales/ar.json`, `es.json`,
    `fr.json` and `nl.json`. If you cannot, say so in the pull request and
    someone will help.
 
 3. Check that nothing is missing. CI runs this and fails on any gap:
 
    ```powershell
-   .venv\Scripts\python -m vayke.ui.i18n --check --strict
+   .venv\Scripts\python -m voxling.ui.i18n --check --strict
    ```
 
 A `# tr: <note>` comment on the line of the call gives translators context,
@@ -120,7 +120,7 @@ such as "a button" or a length limit.
 ## How the code is organised
 
 Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) first. In short, under
-`src/vayke/`:
+`src/voxling/`:
 
 - `core/` is pure logic with no Windows calls: the command grammar, the safety
   gate, quick commands, settings. It is the easiest place to start.
@@ -137,7 +137,7 @@ Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) first. In short, under
 
 1. **Tests never touch the real machine.** No real clicks or key presses, no
    microphone, no sound, no model calls, no writes to the real settings or
-   registry. Use the fakes and `VAYKE_HOME`.
+   registry. Use the fakes and `VOXLING_HOME`.
 2. **Nothing bypasses the safety gate.** Every acting command goes through
    `SafetyGate.check`. A new way to act needs a matching rule and tests.
 3. **The hook callbacks stay tiny.** Windows silently removes a slow low-level
@@ -162,12 +162,12 @@ Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) first. In short, under
 ## Reporting bugs
 
 Open an issue with the bug report form. It asks for the output of
-`vayke --doctor`, your Windows version, the mode and the steps. Security
+`voxling --doctor`, your Windows version, the mode and the steps. Security
 problems go through [SECURITY.md](SECURITY.md), never a public issue.
 
 ## Good first areas
 
 - More apps and folders for `open "..."`.
-- Quick commands in more languages (`src/vayke/core/instant_phrases.py`).
+- Quick commands in more languages (`src/voxling/core/instant_phrases.py`).
 - Safety-gate word lists for more Windows display languages.
 - UI Automation quirks of specific apps (with a note on what you observed).
