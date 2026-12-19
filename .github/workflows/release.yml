@@ -45,6 +45,8 @@ jobs:
         run: choco install innosetup --no-progress -y
 
       - name: Build
+        # build.ps1 installs Vayke's dependencies from requirements/lock.txt (exact versions, hashes
+        # checked): the installer ships what the tests above passed with.
         shell: pwsh
         env:
           # Optional: set this secret to sign (docs/code-signing.md). Without it the build is unsigned.

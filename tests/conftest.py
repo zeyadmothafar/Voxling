@@ -165,3 +165,16 @@ def _never_read_the_real_windows_for_secrets(monkeypatch):
             return None
 
     monkeypatch.setattr(secret_mask, "for_this_pc", lambda: secret_mask.SecretMask(_NoFront(), None))
+
+
+@pytest.fixture(autouse=True)
+def _glass_sees_an_unlocked_session(monkeypatch):
+    """The glass stops capturing while the session is locked (glass_hub.screen_locked). Tests run
+    whether or not someone locked this PC meanwhile; the lock tests set their own answer on top."""
+    from vayke.ui import glass_hub
+
+    monkeypatch.setattr(glass_hub, "screen_locked", lambda: False)
+    shared = glass_hub.shared()
+    shared._locked, shared._lock_read = False, -1e9
+    yield
+    shared._locked, shared._lock_read = False, -1e9

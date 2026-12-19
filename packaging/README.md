@@ -18,7 +18,9 @@ powershell -ExecutionPolicy Bypass -File packaging\smoke_test.ps1
 ```
 
 `build.ps1` makes its own virtual environment in `build\venv` (your `.venv`
-is not touched), installs Vayke there the way a user would get it, freezes it
+is not touched), installs Vayke there the way a user would get it, with every
+dependency at the exact version in `requirements/lock.txt` (hashes checked; see
+`requirements/README.md`), freezes it
 with PyInstaller into `build\dist\Vayke`, and compiles `packaging\vayke.iss`.
 The version comes from `pyproject.toml`; `src/vayke/__init__.py` must say the
 same (a test checks). `-SkipInstaller` stops after PyInstaller; `-Clean` starts
