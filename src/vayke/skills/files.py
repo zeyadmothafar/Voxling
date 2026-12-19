@@ -1220,6 +1220,153 @@ def write_file(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     return _undoable(result, _created_undo([path], [path] if replaced else [], since, made))
 
 
+# =========================================================================== files.write_code
+# Code for an editor goes to a file first and is then opened in the editor. Typing it into the editor
+# key by key gets mangled (auto-indent, closing brackets typed twice, autocomplete), and saving it
+# then needs the Save As dialog; a file written here is exact, and the editor opens it saved.
+
+VSCODE_NAMES = frozenset({"vs code", "vscode", "visual studio code", "code", "vs-code", "visual studio code editor"})
+# Tried in order when no editor is named: the first one installed opens the file.
+DEFAULT_EDITORS = ("Visual Studio Code", "Notepad++", "Notepad")
+EDITOR_WAIT_S = 6.0  # how long write_code looks for the editor window showing the file
+
+
+def default_save_folder(ctx: SkillContext) -> Path:
+    """Where a file the user names without a folder is saved: today the Documents folder. The one place
+    for a "save to" choice to plug in (files.write_code; other relative paths follow ``resolve_path``)."""
+    return ctx.known_folder("Documents")
+
+
+def _code_path(ctx: SkillContext, raw: Any) -> Path:
+    text = str(raw or "").strip().strip("\"'")
+    if text and not any(sep in text for sep in ("\\", "/", ":")) and not text.startswith("~") \
+            and text.lower() not in (k.lower() for k in KNOWN_FOLDERS):
+        text = str(default_save_folder(ctx) / text)  # a bare name: the default save folder
+    return _resolve(ctx, text)
+
+
+def vscode_program(which: Callable[[str], str | None] | None = None) -> str:
+    """Code.exe behind the ``code`` command on PATH ("" when there is none). The command is a batch
+    file that hands its arguments to Code.exe; Vayke starts Code.exe itself, so a path is never
+    parsed by cmd.exe."""
+    found = (which or shutil.which)("code") or ""
+    if not found:
+        return ""
+    cli = Path(found)
+    if cli.name.lower() == "code.exe":
+        return str(cli)
+    exe = cli.parent.parent / "Code.exe"  # <install>\bin\code.cmd -> <install>\Code.exe
+    return str(exe) if exe.is_file() else ""
+
+
+def editor_launch(editor: str, path: Path, which: Callable[[str], str | None] | None = None) -> tuple[list[str], str]:
+    """(the command line Vayke runs, the editor's name) for opening ``path`` in ``editor`` with the
+    ``code`` command; ([], name) when the editor is opened through the installed-apps index instead."""
+    name = (editor or "").strip().lower()
+    if name in VSCODE_NAMES:
+        program = vscode_program(which)
+        if program:
+            return [program, str(path)], "Visual Studio Code"
+        return [], "Visual Studio Code"
+    return [], (editor or "").strip()
+
+
+def _open_in_editor(path: Path, editor: str, ctx: SkillContext) -> tuple[bool, str, str]:
+    """Open ``path`` in ``editor`` (the first installed of ``DEFAULT_EDITORS`` when empty). Returns
+    (opened, the editor's name, why not)."""
+    from . import apps
+
+    names = [editor] if editor.strip() else list(DEFAULT_EDITORS)
+    why = ""
+    for name in names:
+        command, display = editor_launch(name, path)
+        if command:
+            try:
+                apps.backend().open_with("exe", command[0], command[1])
+                log.info("write_code: opened with the code command")
+                return True, display, ""
+            except (OSError, ValueError) as exc:
+                log.info("write_code: the code command failed (%s); trying the app", type(exc).__name__)
+        result = apps._open_with({"path": str(path), "app": display or name}, ctx)
+        if result.ok:
+            return True, str(result.data.get("app") or display or name), ""
+        why = result.error or result.summary
+        if editor.strip():
+            break
+    return False, editor.strip() or DEFAULT_EDITORS[0], why
+
+
+def _editor_shows(path: Path, timeout: float = EDITOR_WAIT_S) -> bool:
+    """Whether a window titled with the file's name is open (editors put it first in the title)."""
+    from . import apps
+
+    name = path.name.casefold()
+    until = time.monotonic() + timeout
+    try:
+        b = apps.backend()
+        while True:
+            if any(name in (w.title or "").casefold() for w in b.windows()):
+                return True
+            if time.monotonic() >= until:
+                return False
+            time.sleep(0.25)
+    except Exception as exc:  # a display check never fails the skill
+        log.info("editor window check failed (%s)", type(exc).__name__)
+        return False
+
+
+EDITOR_OPENER: Callable[[Path, str, SkillContext], tuple[bool, str, str]] = _open_in_editor
+EDITOR_SHOWS: Callable[[Path], bool] = _editor_shows
+
+
+def _write_code_risk(args, ctx):
+    from .apps import is_system_tool_name
+
+    editor = str(args.get("editor") or "").strip()
+    if editor and is_system_tool_name(editor):
+        return Risk("deny", fmt('"{name}" is not a code editor.', name=editor[:40]), "command")
+    return _write_risk({**args, "path": str(_code_path(ctx, args.get("path")))}, ctx)
+
+
+@_skill(
+    "files.write_code",
+    "Write code or any text file (HTML, CSS, JavaScript, Python, JSON...) exactly as given, then open it in a "
+    "code editor: the one named (VS Code, Notepad++, Notepad...), or VS Code when installed. Use it whenever the "
+    "user asks to write or create code in an editor; never type code into an editor or use its Save As dialog. "
+    "A bare file name goes in the Documents folder. Fails if the file exists unless overwrite is true.",
+    _obj({"path": {**_PATH, "description": 'The file, with its extension, e.g. "landing.html" or '
+                                           '"Desktop\\site\\index.html". ' + _PATH_HELP},
+          "text": {"type": "string", "maxLength": WRITE_MAX_CHARS, "description": "The whole file, exactly."},
+          "editor": {"type": "string", "maxLength": 80,
+                     "description": "The editor the user named (e.g. \"VS Code\", \"Notepad++\"); empty: VS Code "
+                                    "if installed, otherwise Notepad++ or Notepad."},
+          "overwrite": {"type": "boolean", "default": False}}, ["path", "text"]),
+    risk=_write_code_risk,
+    describe=lambda a: (f"Write {len(str(a.get('text') or ''))} characters to {_describe_path(a)} and open it in "
+                        f"{str(a.get('editor') or '').strip() or 'a code editor'}."),
+)
+def write_code(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    path = _code_path(ctx, args.get("path"))
+    written = write_file({**args, "path": str(path)}, ctx)
+    if not written.ok:
+        return written
+    editor = str(args.get("editor") or "").strip()
+    opened, display, why = EDITOR_OPENER(path, editor, ctx)
+    data = {**written.data, "editor": display, "opened": opened}
+    if not opened:
+        written.summary = (f'{written.summary} The file is saved, but {display} could not open it'
+                           f'{": " + why if why else "."} Tell the user where the file is.')
+        written.data = data
+        return written
+    shown = EDITOR_SHOWS(path)
+    data["editor_shows_file"] = shown
+    written.data = data
+    written.summary = (f'{written.summary} Opened it in {display}.' if shown else
+                       f'{written.summary} Asked {display} to open it; its window was not seen yet. Do not open '
+                       f'it again: look at the screen if you need to confirm.')
+    return written
+
+
 def _append_risk(args, ctx):
     path = _resolve(ctx, args.get("path"))
     denied = _deny_write(path, ctx)

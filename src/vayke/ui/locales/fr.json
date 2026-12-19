@@ -31,6 +31,7 @@
   "\"{name}\" is larger than 25 MB, too big to attach to an email. Share it from OneDrive or Google Drive instead.": "« {name} » dépasse 25 Mo, c’est trop lourd pour être joint à un e-mail. Partagez-le plutôt depuis OneDrive ou Google Drive.",
   "\"{name}\" is no longer in the Recycle Bin.": "« {name} » n’est plus dans la Corbeille.",
   "\"{name}\" is not a browser installed on this PC. Installed: {names}.": "« {name} » n’est pas un navigateur installé sur ce PC. Installés : {names}.",
+  "\"{name}\" is not a code editor.": "« {name} » n’est pas un éditeur de code.",
   "\"{name}\" is not a file Vayke can find. Give its full path.": "Vayke ne trouve pas le fichier « {name} ». Indiquez son chemin complet.",
   "\"{name}\" is not a text file ({ext}), so Vayke cannot read it as text.": "« {name} » n’est pas un fichier texte ({ext}), Vayke ne peut donc pas le lire comme du texte.",
   "\"{name}\" is not a text file, so Vayke cannot read it as text.": "« {name} » n’est pas un fichier texte, Vayke ne peut donc pas le lire comme du texte.",
