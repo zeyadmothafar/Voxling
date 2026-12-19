@@ -280,6 +280,7 @@ class Controller(QObject):
         b.speakTestRequested.connect(self.on_speak_test)
         b.liveToggleRequested.connect(self.on_live_toggle)
         b.muteToggleRequested.connect(self.on_mute_toggle)
+        b.cameraOffRequested.connect(self.on_camera_off)
         b.workflowRunRequested.connect(self.workflows.on_run_requested)
         b.privateRequested.connect(self.on_private_requested)
         b.shareRequested.connect(self.on_share_requested)
@@ -1060,6 +1061,17 @@ class Controller(QObject):
             self.bridge.liveMuted.emit(muted)
 
         self.loop.call_soon_threadsafe(toggle)
+
+    def on_camera_off(self) -> None:
+        """The camera badge by the orb: stop looking through the camera in the conversation that is on."""
+        def off() -> None:
+            live = self.live
+            if live is None or not self.live_running():
+                self.bridge.liveCamera.emit(False)  # nothing to turn off: the badge goes
+                return
+            asyncio.ensure_future(live.camera_off_by_user())
+
+        self.loop.call_soon_threadsafe(off)
 
     def live_running(self) -> bool:
         live = self.live
