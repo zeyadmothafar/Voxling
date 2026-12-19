@@ -100,6 +100,8 @@ STUCK = "That step got stuck; Windows did not answer."
 SECRETS_UNKNOWN = ("Vayke could not check the window in front for password fields, so no picture of the screen was "
                    "taken. Wait a moment and try again; if it keeps happening, tell the user the window is not "
                    "answering.")
+SECRET_WAIT_S = 3.0  # how long a picture for a tool waits for the window in front to be checked for password fields
+SECRET_RETRY_S = 0.1  # between two tries meanwhile (the read goes on in the background)
 INFLIGHT_WAIT_S = 3.0  # how long a tool call waits for the ticker's screen read before reading itself
 UNANSWERED_RUN_S = 2.0  # how long a refused step gets to wind down
 SHUTDOWN_WAIT_S = 0.8  # shutdown(): for the cancelled tasks, then for the change watcher to stop
@@ -1582,11 +1584,28 @@ class LiveTools:
             return None
 
     def grab(self, window: WindowInfo | None, max_edge: int) -> Frame:
-        """A frame of the display the window is on, as ``Brain._grab`` takes it."""
-        return self._grab_on(self._display_for(window), max_edge)
+        """A frame of the display the window is on, as ``Brain._grab`` takes it. For the Live stream: a
+        picture that cannot be checked for password fields is skipped at once (``SecretsUnknown``), the
+        next one a second later uses the read that went on meanwhile."""
+        return self._grab_on(self._display_for(window), max_edge, patient=False)
 
-    def _grab_on(self, display: Any, max_edge: int) -> Frame:
-        return self.h.deps.capture.grab(display, max_edge=max_edge, quality=self.settings.jpeg_quality)
+    def _grab_on(self, display: Any, max_edge: int, patient: bool = True) -> Frame:
+        """A picture of ``display``. While the window in front cannot be checked for password fields yet
+        (a slow app such as VS Code, a page still building) it tries again for up to ``SECRET_WAIT_S``
+        (``patient``): the read goes on in the background and serves the next try, and no picture is
+        taken meanwhile. Raises ``SecretsUnknown`` after that."""
+        capture = self.h.deps.capture
+        deadline = time.monotonic() + (SECRET_WAIT_S if patient else 0.0)
+        first: bool | None = None
+        while True:
+            try:
+                return capture.grab(display, max_edge=max_edge, quality=self.settings.jpeg_quality)
+            except SecretsUnknown as exc:
+                first = exc.repeated if first is None else first
+                if time.monotonic() + SECRET_RETRY_S >= deadline or self.h.halted:
+                    exc.repeated = first  # the first try says whether this window was reported already
+                    raise
+            time.sleep(SECRET_RETRY_S)
 
     def _frame_like(self, display: Any, max_edge: int) -> Frame | None:
         """A frame with the size and place the next grab of ``display`` will have and no picture, so the
@@ -1606,10 +1625,17 @@ class LiveTools:
         except Exception:
             return None
 
-    def _grab_small(self, like: Frame) -> Frame:
+    def _grab_small(self, like: Frame) -> Frame | None:
+        """A small picture for change detection, or None while the window in front cannot be checked for
+        password fields (no picture is taken then; the settle goes on by time)."""
         cap = self.h.deps.capture
         display = next((d for d in cap.displays() if d.id == like.display_id), None)
-        return cap.grab(display, max_edge=320, quality=30)
+        try:
+            return cap.grab(display, max_edge=320, quality=30)
+        except SecretsUnknown as exc:
+            if not exc.repeated:
+                log.info("settle: %s It goes on by time.", exc)
+            return None
 
     async def observe(self, *, elements: bool = True) -> Observation:
         """Frame, element table and foreground window, as ``Brain._observe`` gets them.
@@ -1820,13 +1846,17 @@ class LiveTools:
         await self.h.sleep(0.15)  # the app takes the input
         try:
             prev = await asyncio.to_thread(self._grab_small, like)
-            changed = not opens or frame_diff(like, prev) >= 0.4
+            changed = not opens or (prev is not None and frame_diff(like, prev) >= 0.4)
             stable = 0
             for _ in range(int(math.ceil(timeout / 0.09)) + 1):
                 if self.h.clock() >= deadline or self.h.halted:
                     return
                 await self.h.sleep(0.09)
                 cur = await asyncio.to_thread(self._grab_small, like)
+                if cur is None or prev is None:
+                    # No picture could be checked: nothing to compare, so wait on (the deadline ends it).
+                    stable, prev = 0, cur
+                    continue
                 if not changed:
                     changed = frame_diff(like, cur) >= 0.4
                 elif frame_diff(prev, cur) < 0.4:
@@ -1890,6 +1920,9 @@ class LiveTools:
             obs = await self.observe()
         except asyncio.CancelledError:
             raise
+        except SecretsUnknown as exc:
+            self._summary_unchecked(exc)
+            return None
         except Exception:
             log.warning("reading the screen for a summary failed", exc_info=True)
             return None
@@ -1897,6 +1930,12 @@ class LiveTools:
             return None
         self._tell(obs)
         return screen_summary(obs)
+
+    @staticmethod
+    def _summary_unchecked(exc: SecretsUnknown) -> None:
+        """No summary this time: the window in front could not be checked for password fields yet."""
+        if not exc.repeated:  # once per window, without a traceback: it is expected and temporary
+            log.info("screen summary waits: %s", exc)
 
     async def watch_screen(self, changed: bool) -> None:
         """The ticker: keep the model's picture of the window in front up to date.
@@ -1930,6 +1969,9 @@ class LiveTools:
                 obs = await self._background_observe()
             except asyncio.CancelledError:
                 raise
+            except SecretsUnknown as exc:
+                self._summary_unchecked(exc)  # the window is still new: the next beat tries again
+                return
             except Exception:
                 log.warning("reading the screen for a summary failed", exc_info=True)
                 return

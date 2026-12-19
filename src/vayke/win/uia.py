@@ -1042,6 +1042,9 @@ def _classic_secrets(w32: _Win32, hwnd: int) -> SecretScan | None:
     return SecretScan(rects, len(edits), True)
 
 
+_SECRET_WARM_PAUSES = (0.1, 0.15, 0.25)  # after switching a Chromium window's web content on, read again
+
+
 def _scan_secrets(ctx: _Ctx, hwnd: int) -> SecretScan:
     """One window and the popups on top of it: every password box, and every text box whose name, id or
     help text says it holds a secret. Raises when the window cannot be read (UIAError, COMError)."""
@@ -1050,14 +1053,44 @@ def _scan_secrets(ctx: _Ctx, hwnd: int) -> SecretScan:
         raise UIAError("There is no window to read.")
     if not w32.responsive(hwnd, 150):
         raise UIAError("The app is not responding.")
-    cond, req = _secret_tools(ctx)
-    rects: list[Rect] = []
-    fields = docs = 0
     tops = [hwnd]
     try:
         tops += w32.owned_popups(hwnd)
     except OSError:
         pass
+    rects, fields, docs = _scan_tops(ctx, w32, tops)
+    # Chromium builds its web content tree only once an accessibility client shows up: until then a
+    # browser window has a renderer and no document, and a login form on the page would go unseen.
+    renderer = w32.child_with_class(hwnd, "Chrome_RenderWidgetHostHWND") if docs == 0 else 0
+    if renderer:
+        # Ask for it, as the element snapshot does, and read again: a window that just opened (VS Code,
+        # a browser) is then readable on this read, not only once something else has asked.
+        warmed = getattr(ctx, "_secret_warmed", None)
+        if warmed is None:
+            warmed = ctx._secret_warmed = {}  # type: ignore[attr-defined]
+        now = time.monotonic()
+        if now - warmed.get(hwnd, 0.0) > WARM_RETRY_S:
+            warmed[hwnd] = now
+            if len(warmed) > 64:
+                for h in [h for h in warmed if not w32.is_window(h)]:
+                    warmed.pop(h, None)
+            try:
+                ctx.auto.ElementFromHandle(renderer)  # the request that switches it on
+            except (ctx.COMError, OSError):
+                pass
+            for pause in _SECRET_WARM_PAUSES:
+                time.sleep(pause)
+                rects, fields, docs = _scan_tops(ctx, w32, tops)
+                if docs:
+                    break
+    return SecretScan(rects, fields, docs > 0 or not renderer)
+
+
+def _scan_tops(ctx: _Ctx, w32: Any, tops: list[int]) -> tuple[list[Rect], int, int]:
+    """(secret rects, text-entry controls, web documents) of these top-level windows."""
+    cond, req = _secret_tools(ctx)
+    rects: list[Rect] = []
+    fields = docs = 0
     for top in tops:
         classic = _classic_secrets(w32, top)
         if classic is not None:
@@ -1084,10 +1117,7 @@ def _scan_secrets(ctx: _Ctx, hwnd: int) -> SecretScan:
             r = c.CachedBoundingRectangle
             if r.right > r.left and r.bottom > r.top:
                 rects.append((int(r.left), int(r.top), int(r.right - r.left), int(r.bottom - r.top)))
-    # Chromium builds its web content tree only once an accessibility client shows up: until then a
-    # browser window has a renderer and no document, and a login form on the page would go unseen.
-    ready = docs > 0 or not w32.child_with_class(hwnd, "Chrome_RenderWidgetHostHWND")
-    return SecretScan(rects, fields, ready)
+    return rects, fields, docs
 
 
 # --------------------------------------------------------------------------- the backend

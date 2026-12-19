@@ -31,6 +31,7 @@
   "\"{name}\" is larger than 25 MB, too big to attach to an email. Share it from OneDrive or Google Drive instead.": "\"{name}\" is groter dan 25 MB, te groot om bij een e-mail te voegen. Deel het in plaats daarvan via OneDrive of Google Drive.",
   "\"{name}\" is no longer in the Recycle Bin.": "\"{name}\" staat niet meer in de Prullenbak.",
   "\"{name}\" is not a browser installed on this PC. Installed: {names}.": "\"{name}\" is geen browser die op deze pc is geïnstalleerd. Geïnstalleerd: {names}.",
+  "\"{name}\" is not a code editor.": "\"{name}\" is geen code-editor.",
   "\"{name}\" is not a file Vayke can find. Give its full path.": "Vayke kan het bestand \"{name}\" niet vinden. Geef het volledige pad.",
   "\"{name}\" is not a text file ({ext}), so Vayke cannot read it as text.": "\"{name}\" is geen tekstbestand ({ext}), dus Vayke kan het niet als tekst lezen.",
   "\"{name}\" is not a text file, so Vayke cannot read it as text.": "\"{name}\" is geen tekstbestand, dus Vayke kan het niet als tekst lezen.",

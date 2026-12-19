@@ -31,6 +31,7 @@
   "\"{name}\" is larger than 25 MB, too big to attach to an email. Share it from OneDrive or Google Drive instead.": "حجم «{name}» أكبر من 25 MB، وهو أكبر من أن يُرفق برسالة. شاركه من OneDrive أو Google Drive بدلًا من ذلك.",
   "\"{name}\" is no longer in the Recycle Bin.": "لم يعد \"{name}\" في سلة المحذوفات.",
   "\"{name}\" is not a browser installed on this PC. Installed: {names}.": "«{name}» ليس متصفحًا مثبّتًا على هذا الكمبيوتر. المثبّت: {names}.",
+  "\"{name}\" is not a code editor.": "«{name}» ليس محرر شيفرة.",
   "\"{name}\" is not a file Vayke can find. Give its full path.": "لا يجد Vayke ملفًا باسم «{name}». أدخل مساره الكامل.",
   "\"{name}\" is not a text file ({ext}), so Vayke cannot read it as text.": "الملف «{name}» ليس ملفًا نصيًا ({ext})، لذا لا يستطيع Vayke قراءته كنص.",
   "\"{name}\" is not a text file, so Vayke cannot read it as text.": "الملف «{name}» ليس ملفًا نصيًا، لذا لا يستطيع Vayke قراءته كنص.",

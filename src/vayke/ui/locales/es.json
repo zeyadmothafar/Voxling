@@ -31,6 +31,7 @@
   "\"{name}\" is larger than 25 MB, too big to attach to an email. Share it from OneDrive or Google Drive instead.": "\"{name}\" ocupa más de 25 MB, demasiado para adjuntarlo a un correo. Compártelo desde OneDrive o Google Drive.",
   "\"{name}\" is no longer in the Recycle Bin.": "\"{name}\" ya no está en la Papelera de reciclaje.",
   "\"{name}\" is not a browser installed on this PC. Installed: {names}.": "\"{name}\" no es un navegador instalado en este equipo. Instalados: {names}.",
+  "\"{name}\" is not a code editor.": "\"{name}\" no es un editor de código.",
   "\"{name}\" is not a file Vayke can find. Give its full path.": "Vayke no encuentra el archivo \"{name}\". Indica su ruta completa.",
   "\"{name}\" is not a text file ({ext}), so Vayke cannot read it as text.": "“{name}” no es un archivo de texto ({ext}), así que Vayke no puede leerlo como texto.",
   "\"{name}\" is not a text file, so Vayke cannot read it as text.": "“{name}” no es un archivo de texto, así que Vayke no puede leerlo como texto.",
