@@ -37,6 +37,13 @@ the fixes under "Unreleased" are on `main` and will be in the next version.
 
 ### Fixed
 
+- A file still open in PowerPoint, Word or Excel can be attached to an email:
+  Vayke attaches a copy with the same name and leaves your document open. When
+  Windows says a file is in use, Vayke attaches a copy instead, or says why it
+  could not and what to do.
+- "Make a presentation and email it" is faster: Vayke attaches the deck it just
+  made by name instead of searching the disk for it, and remembers which way of
+  pressing the attach button works in your browser.
 - Finding files is much faster: Windows Search first, then your usual folders,
   then a full search, with the same privacy rules. Searches by file type no
   longer come back empty.

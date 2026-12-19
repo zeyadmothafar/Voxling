@@ -222,9 +222,12 @@ def _what(spec: dict[str, Any]) -> str:
     return what + (f" in {folder}" if folder else "")
 
 
-async def _locate(steps: _Steps, spec: dict[str, Any], again: str) -> tuple[str, SkillResult | None]:
+async def _locate(steps: _Steps, spec: dict[str, Any], again: str,
+                  open_ok: bool = False) -> tuple[str, SkillResult | None]:
     """``(path, None)`` for the one file that matches, or ``("", result)`` to return: not found, several to
-    choose from, or a failed search. ``again``: how to call again once the user has chosen."""
+    choose from, or a failed search. ``again``: how to call again once the user has chosen. ``open_ok``: a
+    document Vayke made in this conversation and never saved may be the answer, by its name (an attachment:
+    the mail skills save it first)."""
     args = _find_args(spec)
     if args is None:
         return "", SkillResult(False, "Not done: give the file's name, its type or a path.", {"done": steps.names},
@@ -235,6 +238,17 @@ async def _locate(steps: _Steps, spec: dict[str, Any], again: str) -> tuple[str,
     data = _data(out)
     matches = [m for m in data.get("matches") or [] if isinstance(m, dict) and m.get("path")
                and m.get("kind", "file") == "file"]
+    if not matches and data.get("source") == "made":
+        unsaved = [u for u in data.get("open_unsaved") or [] if isinstance(u, dict) and u.get("name")]
+        if open_ok and len(unsaved) == 1:
+            steps.said(f"found {unsaved[0]['name']}, open in {unsaved[0].get('app') or 'Office'} and never saved")
+            return str(unsaved[0]["name"]), None
+        out = await steps.do("files.find", args)  # the same call again searches the disk
+        if not _worked(out):
+            return "", steps.stopped("files.find", out)
+        data = _data(out)
+        matches = [m for m in data.get("matches") or [] if isinstance(m, dict) and m.get("path")
+                   and m.get("kind", "file") == "file"]
     complete = data.get("complete", True) is not False
     what = _what(spec)
     if not matches:
@@ -531,7 +545,7 @@ async def _mail_with_files(args: dict[str, Any], ctx: SkillContext) -> SkillResu
                            {"done": []}, error=NO_FILES)
     for spec in wanted:
         path, held = await _locate(steps, spec, f"call {MAIL_FILES} again with that file's path in attachments "
-                                                "(instead of its find entry)")
+                                                "(instead of its find entry)", open_ok=True)
         if not path:
             return _choice_or_failure(held)
         if path not in files:

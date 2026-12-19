@@ -93,7 +93,13 @@ SETTLE_S = 8.0  # the compose page still changing (Gmail loads its scripts after
 SETTLE_STEP_S = 1.0
 DIALOG_WAIT_S = 12.0  # the file dialog appearing after the menu item (Chrome starts a helper process for it)
 # How long each way of pressing the attach button waits for the file dialog (or Outlook's menu).
-PRESS_WAITS: dict[str, float] = {"invoke": 6.0, "invoke_again": 5.0, "post_click": 4.0, "mouse_click": 8.0}
+# The dialog shows within about a second when a press works (Chrome, Edge and Brave on a hidden desktop), and a
+# late one is still taken: before each next press, and after the mouse question, Vayke looks for it again. The
+# presses before the mouse stay about 9 s apart in all (was 11 s): a page whose scripts come late (Gmail's, 9 s
+# in the mock of test_webmail_real_dialog) must be ready by the posted click. Later attaches skip straight to the
+# press that worked (``_PRESS_WORKED``), which is where most of the time is saved.
+PRESS_WAITS: dict[str, float] = {"invoke": 5.0, "invoke_again": 4.0, "post_click": 3.0, "mouse_click": 6.0}
+PRESSES = ("invoke", "invoke_again", "post_click", "mouse_click")
 DIALOG_CLOSE_S = 8.0  # the file dialog closing after Open
 CHIP_WAIT_S = 30.0  # the attachment chip appearing (the upload starts)
 STEP_S = 0.4
@@ -122,6 +128,8 @@ ASK_MOUSE_ONCE = N_("The browser did not open the window for choosing a file. Va
 NO_FILE_BOX = N_("Vayke could not fill in the window for choosing a file, so it closed it.")
 FILE_NOT_TAKEN = N_("The window for choosing a file did not take the file, so Vayke closed it.")
 NOT_SEEN = N_("The new email does not show the file as attached.")
+FILE_IN_USE = N_("The window for choosing a file said the file is in use by another program, and Vayke could not "
+                 "make a copy of it to attach instead. Close it in that program, then ask Vayke to attach it again.")
 COMPOSE_NOT_READY = N_("The new email opened, but Vayke did not find it ready in the browser. If it asks you to "
                        "sign in, sign in first.")
 NOT_ATTACHED = N_('"{name}" is not attached. The email is open and not sent: drag the file into it, or ask Vayke '
@@ -148,6 +156,9 @@ _REASONS: dict[str, str] = {
                     "attach button safely (the browser was not in front, or something covered the button)",
     "no_file_box": "the file name could not be filled in the Windows window for choosing a file (it was closed)",
     "file_not_taken": "the Windows window for choosing a file did not take the file (it was closed)",
+    "file_in_use": "Windows said the file is in use by another program (it is open there and locked), and no copy "
+                   "of it could be made to attach instead. Tell the user to close it in that program (save it "
+                   "first), then ask again",
     "not_seen": "the file window took the file, but the email does not show it as attached",
     "compose_not_ready": "the new email did not show up ready in the browser (still loading, or a sign-in page)",
 }
@@ -318,10 +329,11 @@ def _press_open_windows(dialog: int) -> bool:
     return bool(_user32().PostMessageW(dialog, WM_COMMAND, OPEN_ID, parts[1]))
 
 
-def _cancel_dialog_windows(dialog: int) -> None:
-    """Close what the dialog shows on top (a "file not found" message) and cancel it."""
+def _popups_windows(dialog: int) -> list[int]:
+    """Visible windows the file dialog shows on top of itself: a message such as "the file is in use by another
+    program" or "file not found", shown instead of taking the file."""
     if sys.platform != "win32":
-        return
+        return []
     u = _user32()
     popups: list[int] = []
 
@@ -332,6 +344,15 @@ def _cancel_dialog_windows(dialog: int) -> None:
         return True
 
     u.EnumWindows(u.EnumWindowsProc(visit), 0)
+    return popups
+
+
+def _cancel_dialog_windows(dialog: int) -> None:
+    """Close what the dialog shows on top (a "file not found" message) and cancel it."""
+    if sys.platform != "win32":
+        return
+    u = _user32()
+    popups = _popups_windows(dialog)
     for h in popups:
         u.PostMessageW(h, WM_CLOSE, 0, 0)
     if popups:
@@ -505,6 +526,9 @@ class MailUI:
     def cancel_dialog(self, dialog: int) -> None:
         _cancel_dialog_windows(dialog)
 
+    def popups(self, dialog: int) -> list[int]:
+        return _popups_windows(dialog)
+
     def is_current(self, element: Any) -> bool:
         return bool(self._uia.is_current(element))
 
@@ -626,16 +650,35 @@ def settle(ui: Any, hwnd: int, seconds: float = SETTLE_S) -> None:
 
 Mouse = Callable[[], str]  # asks for the user's mouse approval when needed: "" = yes, else a reason code
 
+# (browser, service, what was pressed) -> the press that opened the file window there after Invoke did not, in this
+# run of Vayke. The next time, that press comes first: on the 19 Dec PC, Invoke and the posted click opened nothing
+# on Gmail in Brave and only the real click did, about 16 s of waiting each time.
+_PRESS_WORKED: dict[tuple[str, str, str], str] = {}
+
+
+def forget_presses() -> None:
+    """Forget which presses worked (tests; Vayke itself keeps them until it closes)."""
+    _PRESS_WORKED.clear()
+
 
 def press(ui: Any, hwnd: int, control: Any, opened: Callable[[], Any], what: str,
-          refind: Callable[[], Any] | None = None, mouse: Mouse | None = None) -> Any:
+          refind: Callable[[], Any] | None = None, mouse: Mouse | None = None,
+          where: tuple[str, str] | None = None) -> Any:
     """Press ``control`` (the attach button, or Outlook's "Browse this computer") until ``opened()`` returns
-    something: Invoke, Invoke again, a posted click, then one real click (``mouse`` asks first). Returns what
+    something: Invoke, Invoke again, a posted click, then one real click (``mouse`` asks first). When another
+    press than Invoke opened it before in this browser and service (``where``), that one comes first. Returns what
     ``opened`` returned; raises ``AttachFailed`` (no_dialog, mouse_off, mouse_declined, mouse_unsafe)."""
     before = ui.top_windows()
     tried: list[str] = []
-    for how in ("invoke", "invoke_again", "post_click", "mouse_click"):
-        if how != "invoke":
+    key = (where[0], where[1], what) if where else None
+    order = list(PRESSES)
+    first = _PRESS_WORKED.get(key) if key else None
+    if first in order:
+        order.remove(first)
+        order.insert(0, first)
+        log.info("attach: %s first on the %s (Invoke did not open it here before)", first, what)
+    for i, how in enumerate(order):
+        if i:
             found = opened()  # a late answer to the last press
             if found:
                 return found
@@ -646,16 +689,16 @@ def press(ui: Any, hwnd: int, control: Any, opened: Callable[[], Any], what: str
             control = fresh
         if how in ("invoke", "invoke_again"):
             done = bool(getattr(ui.act(control, "invoke"), "ok", False))
-            if not done and how == "invoke" and not _clickable(control):
+            if not done and not tried and not _clickable(control):
                 raise AttachFailed("attach_button_failed", ATTACH_BUTTON_FAILED)
         elif not _clickable(control):
             log.info("attach: the %s has no place on the screen to click", what)
-            break
+            continue
         elif how == "post_click":
             done = bool(ui.post_click(hwnd, control))
         else:
             if mouse is None:
-                break
+                continue
             refusal = mouse()
             if refusal:
                 log.info("attach: %s: %s", how, refusal)
@@ -681,6 +724,11 @@ def press(ui: Any, hwnd: int, control: Any, opened: Callable[[], Any], what: str
         log.info("attach: %s on the %s %s", how, what,
                  "opened it" if found else ("was done, nothing opened" if done else "was not taken"))
         if found:
+            if key is not None:
+                if how in ("post_click", "mouse_click"):
+                    _PRESS_WORKED[key] = how
+                else:
+                    _PRESS_WORKED.pop(key, None)
             return found
     log.info("attach: nothing opened after %s", ", ".join(tried) or "no press")
     _log_windows(ui, before)
@@ -700,9 +748,17 @@ def _log_windows(ui: Any, before: set[int]) -> None:
     log.info("attach: windows that appeared: %s", ", ".join(new) or "none")
 
 
-def attach_one(ui: Any, hwnd: int, service: str, path: Path, mouse: Mouse | None = None) -> None:
-    """Attach ``path`` to the new email in window ``hwnd``. Returns once the email shows the attachment chip;
-    raises ``AttachFailed`` saying why otherwise (a file dialog it opened is then cancelled)."""
+def _popups(ui: Any, dialog: int) -> list[int]:
+    try:
+        return list(ui.popups(dialog)) if hasattr(ui, "popups") else []
+    except Exception:  # noqa: BLE001 - the dialog closed meanwhile
+        return []
+
+
+def attach_one(ui: Any, hwnd: int, service: str, path: Path, mouse: Mouse | None = None, app: str = "") -> None:
+    """Attach ``path`` to the new email in window ``hwnd`` (a window of the browser ``app``). Returns once the
+    email shows the attachment chip; raises ``AttachFailed`` saying why otherwise (a file dialog it opened is then
+    cancelled; ``file_in_use`` when the dialog said the file is in use instead of taking it)."""
     for stale in ui.file_dialogs(hwnd):
         # A file dialog already open in this browser (an earlier try, a click): nobody filled it in, it
         # blocks the window, and which page opened it is unknown, so the path never goes into it.
@@ -733,11 +789,12 @@ def attach_one(ui: Any, hwnd: int, service: str, path: Path, mouse: Mouse | None
                 return ("menu", item)
         return None
 
+    where = (app or "?", service)
     found = press(ui, hwnd, controls[0], dialog_or_menu, "attach button",
-                  lambda: one(attach_controls(ui.elements(hwnd), service)), mouse)
+                  lambda: one(attach_controls(ui.elements(hwnd), service)), mouse, where)
     if found[0] == "menu":
         dialogs = press(ui, hwnd, found[1], lambda: ui.file_dialogs(hwnd), "browse item",
-                        lambda: _browse_item(ui.elements(hwnd)), mouse)
+                        lambda: _browse_item(ui.elements(hwnd)), mouse, where)
         found = ("dialog", dialogs[0])
     dialog = found[1]
     if not ui.fill_file_name(dialog, str(path)):
@@ -746,7 +803,20 @@ def attach_one(ui: Any, hwnd: int, service: str, path: Path, mouse: Mouse | None
     if not ui.press_open(dialog):
         _cancel(ui, dialog)
         raise AttachFailed("file_not_taken", FILE_NOT_TAKEN)
-    if not _wait(lambda: dialog not in ui.file_dialogs(hwnd), DIALOG_CLOSE_S):
+    def closed_or_refused() -> str:
+        if dialog not in ui.file_dialogs(hwnd):
+            return "closed"
+        # The dialog shows a message on top instead of closing: Windows says the file is in use by another
+        # program (or cannot be read). It is closed, then the dialog, and the caller tries a copy of the file.
+        return "refused" if _popups(ui, dialog) else ""
+
+    taken = _wait(closed_or_refused, DIALOG_CLOSE_S)
+    if taken == "refused":
+        log.info("attach: the file window showed a message instead of taking the file; closing both")
+        _cancel(ui, dialog)
+        _wait(lambda: dialog not in ui.file_dialogs(hwnd), DIALOG_CLOSE_S)
+        raise AttachFailed("file_in_use", FILE_IN_USE)
+    if not taken:
         _cancel(ui, dialog)
         raise AttachFailed("file_not_taken", FILE_NOT_TAKEN)
     if not _wait(lambda: chip_count(ui.elements(hwnd), path.name) > before, CHIP_WAIT_S):
@@ -820,20 +890,76 @@ def _not_attached(name: str, failed: Path, exc: AttachFailed, seen: list[str], r
     return SkillResult(False, summary, data, error, verified=False if exc.code == "not_seen" else None)
 
 
+def _app_of(ui: Any, hwnd: int) -> str:
+    """The browser (chrome, edge, brave...) of window ``hwnd``."""
+    try:
+        return next((str(getattr(w, "app", "") or "").lower() for w in ui.windows() if int(w.hwnd) == int(hwnd)), "")
+    except Exception:  # noqa: BLE001 - only for remembering which press worked
+        return ""
+
+
+def _ready(files: list[Path]) -> tuple[list[Path], str, AttachFailed | None, Path | None, dict[Path, Path]]:
+    """The files to attach: a file open in Word, Excel or PowerPoint becomes a copy of it (``office.ready_to_attach``).
+    Returns the files, what the result says about the copies, the failure for a file that is open and could be
+    neither copied nor saved and closed (with that file), and each copy's original."""
+    from . import office
+
+    ready, notes = office.ready_to_attach(files)
+    originals = {Path(n["path"]): Path(n["original"]) for n in notes if n.get("path") != n.get("original")}
+    stuck = office.in_use_by_office(notes)
+    if stuck is not None:
+        message = fmt(office.FILE_IN_USE, name=stuck["name"], app=stuck["app"])
+        return ready, "", AttachFailed("file_in_use", message), Path(stuck["original"]), originals
+    return ready, office.open_copies_note(notes), None, None, originals
+
+
+def _attach_with_copy(ui: Any, hwnd: int, service: str, path: Path, mouse: Mouse | None, app: str) -> Path:
+    """Attach ``path``; when the file window says it is in use, attach a copy of it instead (once). Returns the
+    file that was attached."""
+    try:
+        attach_one(ui, hwnd, service, path, mouse, app)
+        return path
+    except AttachFailed as exc:
+        if exc.code != "file_in_use":
+            raise
+    from . import office
+
+    copy = office.plain_copy_for_attach(path)
+    if copy is None:
+        raise AttachFailed("file_in_use", FILE_IN_USE)
+    log.info("attach: trying again with a copy of the file in use")
+    attach_one(ui, hwnd, service, copy, mouse, app)
+    return copy
+
+
 def _attach_all(ui: Any, hwnd: int, service: str, files: list[Path], opened: str = "",
-                where: str = "", mouse: Mouse | None = None) -> SkillResult:
+                where: str = "", mouse: Mouse | None = None, app: str = "") -> SkillResult:
     seen: list[str] = []
     name = SERVICES[service][0]
+    app = app or _app_of(ui, hwnd)
+    files, copied, stuck, stuck_path, originals = _ready(files)
+    if stuck is not None:
+        return _not_attached(name, stuck_path or files[0], stuck, [], [p for p in files if p != stuck_path],
+                             opened)
     settle(ui, hwnd)
+    in_use_copies: list[str] = []
     for i, path in enumerate(files):
         try:
-            attach_one(ui, hwnd, service, path, mouse)
+            attached = _attach_with_copy(ui, hwnd, service, path, mouse, app)
         except AttachFailed as exc:
-            return _not_attached(name, path, exc, seen, files[i + 1:], opened)
+            # The user's own file is the one to show in its folder, not Vayke's copy of it.
+            result = _not_attached(name, originals.get(path, path), exc, seen,
+                                   [originals.get(p, p) for p in files[i + 1:]], opened)
+            result.summary = copied + result.summary
+            return result
+        if attached != path:
+            in_use_copies.append(path.name)
         seen.append(path.name)
     result = _attached(name, seen, where)
-    if opened:
-        result.summary = opened + result.summary
+    if in_use_copies:
+        copied += (f"Windows said {', '.join(in_use_copies)} {'is' if len(in_use_copies) == 1 else 'are'} in use by "
+                   "another program, so Vayke attached a copy saved just now, with the same name. ")
+    result.summary = opened + copied + result.summary
     return result
 
 
@@ -859,7 +985,7 @@ def _mail_attach(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = 
         if found is None:
             raise AttachFailed("no_compose", NO_COMPOSE)
         hwnd, kind = found
-        result = _attach_all(ui, hwnd, kind, files, mouse=mouse)
+        result = _attach_all(ui, hwnd, kind, files, mouse=mouse, app=app)
     result.summary = saved + result.summary
     return result
 
@@ -937,7 +1063,7 @@ def _mail_draft(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = N
                                "web.mail_attach with the files, not web.mail_draft again.")
         else:
             hwnd, kind = found
-            result = _attach_all(ui, hwnd, kind, files, opened, mouse=mouse)
+            result = _attach_all(ui, hwnd, kind, files, opened, mouse=mouse, app=app)
     result.data = {**data, **result.data}
     return result
 

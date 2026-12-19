@@ -5513,6 +5513,18 @@ def _file_name_from(text: str) -> str:
     return " ".join(name.split())[:60].strip()
 
 
+def _first_slide_title(pres: Any) -> str:
+    """A file name from the first slide's title ("" when it has none)."""
+    try:
+        slide = pres.Slides.Item(1)
+        for shape in slide.Shapes:
+            if shape.HasTextFrame == _MSO_TRUE and _ppt_text_role(shape) == "title":
+                return _file_name_from(str(shape.TextFrame.TextRange.Text)[:200])
+    except Exception:  # noqa: BLE001 - the presentation's own name will do
+        pass
+    return ""
+
+
 def _unsaved_open(com: ComLayer, wanted: str) -> tuple[str, str, str, str] | None:
     """``(save skill, its document argument, the open document's name, file name)`` for an open Office document
     called ``wanted`` (with or without an extension) that has never been saved; None when there is none."""
@@ -5538,6 +5550,8 @@ def _unsaved_open(com: ComLayer, wanted: str) -> tuple[str, str, str, str] | Non
                     title = _file_name_from(str(doc.Content.Text)[:400])
                 except Exception:  # noqa: BLE001 - the document's own name will do
                     title = ""
+            elif progid == POWERPOINT:
+                title = _first_slide_title(doc)  # "Solar power.pptx", not "Presentation1.pptx"
             return skill, key, name, f"{title or name}.{ext}"
     return None
 
@@ -5609,8 +5623,223 @@ def saved_first_note(args: dict[str, Any]) -> str:
 
 
 async def _prepare_attachments(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any] | SkillResult:
-    prepared = await _prepare_sources(args, ctx)
+    prepared = await _prepare_sources(await asyncio.to_thread(_made_attachments, args, ctx), ctx)
     return await save_unsaved_attachments(prepared, ctx)
+
+
+def _made_attachments(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any]:
+    """An attachment given by the bare name of a file Vayke made in this conversation ("Sales deck.pptx", or
+    without its extension) and that is no file Vayke can find by that name: the full path of the one it made."""
+    made = [Path(p) for p in getattr(ctx, "made", ()) or () if p]
+    raws = args.get("attachments")
+    if not made or not isinstance(raws, list):
+        return args
+    out = None
+    for i, raw in enumerate(raws):
+        text = str(raw or "").strip().strip("\"'")
+        if not text or any(sep in text for sep in ("\\", "/", ":")) or _is_a_file(text, ctx):
+            continue
+        wanted = text.casefold()
+        hits = [p for p in made if wanted in (p.name.casefold(), p.stem.casefold()) and p.is_file()]
+        if len({str(p).casefold() for p in hits}) == 1:
+            out = out or {**args, "attachments": list(raws)}
+            out["attachments"][i] = str(hits[-1])
+    return out or args
+
+
+# =========================================================================== a file open in Office, attached
+#
+# A file the user (or Vayke) has open in Word, Excel or PowerPoint is in use: the browser's file window then says
+# so and takes nothing, and Outlook may not read it either. Before attaching, each Office file is looked for among
+# the documents the running Office apps have open (Vayke's own instances included); an open one is attached as a
+# copy with the same name, in a folder of Vayke's own (``attach_dir``): Excel and PowerPoint save it with
+# SaveCopyAs, which holds edits not saved yet and leaves the open document as it is; Word, which has no
+# SaveCopyAs, as a plain copy of the file (the version last saved). Only when no copy can be made is the document
+# saved and closed, that one time, and the file itself attached; the result says so.
+
+_OPEN_KINDS: dict[str, str] = {
+    **{e: WORD for e in (".docx", ".docm", ".doc", ".dotx", ".dotm", ".rtf", ".odt")},
+    **{e: EXCEL for e in (".xlsx", ".xlsm", ".xlsb", ".xls", ".csv", ".ods")},
+    **{e: POWERPOINT for e in (".pptx", ".pptm", ".ppt", ".ppsx", ".ppsm", ".pps", ".odp")},
+}
+_OPEN_COLLECTIONS = {WORD: "Documents", EXCEL: "Workbooks", POWERPOINT: "Presentations"}
+# PowerPoint's SaveCopyAs format for each extension (the copy keeps the original's format).
+_PP_COPY_FORMATS = {".pptx": 24, ".pptm": 25, ".ppt": 1, ".ppsx": 28, ".ppsm": 29, ".pps": 7}
+ATTACH_KEEP_S = 2 * 86400  # copies made for attaching are kept two days (a web upload may still be reading one)
+
+
+def attach_dir() -> Path:
+    """Where copies made for attaching go: the attach folder in Vayke's own data folder."""
+    from ..core.config import data_dir
+
+    return data_dir() / "attach"
+
+
+def fresh_attach_folder() -> Path:
+    """A new, empty folder for one attaching's copies (each keeps its own name); old ones are removed."""
+    root = attach_dir()
+    root.mkdir(parents=True, exist_ok=True)
+    cutoff = time.time() - ATTACH_KEEP_S
+    try:
+        for old in root.iterdir():
+            try:
+                if old.is_dir() and old.stat().st_mtime < cutoff:
+                    shutil.rmtree(old, ignore_errors=True)
+            except OSError:
+                continue
+    except OSError:
+        pass
+    folder = root / f"{time.strftime('%Y%m%d-%H%M%S')}-{os.urandom(3).hex()}"
+    folder.mkdir()
+    return folder
+
+
+def plain_copy_for_attach(path: Path) -> Path | None:
+    """A copy of ``path`` (same name) in a fresh attach folder; None when the file cannot be read (locked)."""
+    try:
+        folder = fresh_attach_folder()
+        dest = folder / path.name
+        shutil.copy2(path, dest)
+        return dest
+    except OSError as exc:
+        log.info("attach: no copy of a file in use could be made (%s)", type(exc).__name__)
+        return None
+
+
+def _open_document(com: ComLayer, path: Path) -> tuple[str, Any] | None:
+    """``(app, document)`` when ``path`` is open in the running Word, Excel or PowerPoint; never starts one."""
+    progid = _OPEN_KINDS.get(path.suffix.lower())
+    if progid is None:
+        return None
+    try:
+        app = com.active(progid)
+    except Exception:  # noqa: BLE001 - not installed, not answering: not open there
+        return None
+    if app is None:
+        return None
+    try:
+        docs = list(getattr(app, _OPEN_COLLECTIONS[progid]))
+    except Exception:  # noqa: BLE001 - busy (a dialog open in it): treated as not open; the dialog check follows
+        return None
+    for doc in docs:
+        try:
+            if _same_file(str(getattr(doc, "FullName", "") or ""), path):
+                return progid, doc
+        except Exception:  # noqa: BLE001
+            continue
+    return None
+
+
+def _copy_open_document(com: ComLayer, path: Path, folder: Callable[[], Path]) -> dict[str, Any] | None:
+    """A copy of ``path`` to attach when it is open in Office (see above); None when it is not open."""
+    hit = _open_document(com, path)
+    if hit is None:
+        return None
+    progid, doc = hit
+    label = _LABELS[progid]
+    out: dict[str, Any] = {"name": path.name, "app": label, "original": str(path)}
+    dest = folder() / path.name
+    if progid in (EXCEL, POWERPOINT):
+        try:
+            if progid == POWERPOINT and path.suffix.lower() in _PP_COPY_FORMATS:
+                doc.SaveCopyAs(str(dest), _PP_COPY_FORMATS[path.suffix.lower()])
+            else:
+                doc.SaveCopyAs(str(dest))
+        except Exception as exc:  # noqa: BLE001 - a plain copy next
+            log.info("attach: %s would not save a copy (%s)", label, type(exc).__name__)
+        if dest.is_file() and dest.stat().st_size > 0:
+            return {**out, "how": "save_copy", "path": str(dest)}
+        try:
+            dest.unlink()
+        except OSError:
+            pass
+    try:
+        stale = progid == WORD and not bool(doc.Saved)
+    except Exception:  # noqa: BLE001
+        stale = False
+    try:
+        shutil.copy2(path, dest)
+        return {**out, "how": "copy", "path": str(dest), "stale": stale}
+    except OSError as exc:
+        log.info("attach: no plain copy of an open %s file (%s)", label, type(exc).__name__)
+    # No copy at all: save it and close it, this once, and attach the file itself.
+    try:
+        if progid == WORD:
+            doc.Close(-1)  # wdSaveChanges
+        elif progid == EXCEL:
+            doc.Close(True)
+        else:
+            doc.Save()
+            doc.Close()
+    except Exception as exc:  # noqa: BLE001
+        log.info("attach: %s would not save and close the file (%s)", label, type(exc).__name__)
+        return {**out, "how": "in_use", "path": str(path)}
+    return {**out, "how": "closed", "path": str(path)}
+
+
+def _attach_com() -> ComLayer | None:
+    return com_layer()
+
+
+# Tests replace this (conftest: never the user's own running Office): the COM layer to look for open documents in.
+ATTACH_COM: Callable[[], ComLayer | None] = _attach_com
+
+
+def ready_to_attach(paths: list[Path], timeout: float = CALL_TIMEOUT_S) -> tuple[list[Path], list[dict[str, Any]]]:
+    """``paths`` with each file that is open in Word, Excel or PowerPoint replaced by a copy to attach (see
+    above), and what was done for each (``how``: save_copy, copy, closed or in_use). Blocking: call it off the
+    event loop. Files of other kinds, and Office files that are not open, are left as they are."""
+    office_files = [p for p in paths if p.suffix.lower() in _OPEN_KINDS]
+    com = ATTACH_COM() if office_files else None
+    if com is None:
+        return list(paths), []
+    made: list[Path] = []
+
+    def folder() -> Path:
+        if not made:
+            made.append(fresh_attach_folder())
+        return made[0]
+
+    def work() -> list[dict[str, Any] | None]:
+        return [_copy_open_document(com, p, folder) for p in office_files]
+
+    try:
+        found = com.call(work, timeout)
+    except Exception as exc:  # noqa: BLE001 - attaching goes on; the file window's own answer is checked
+        log.info("attach: could not check which files are open in Office (%s)", type(exc).__name__)
+        return list(paths), []
+    swap = {str(p): f for p, f in zip(office_files, found) if f}
+    notes = [f for f in found if f]
+    if notes:
+        log.info("attach: %s", ", ".join(f"open in {f['app']}: {f['how']}" for f in notes))
+    return [Path(swap[str(p)]["path"]) if str(p) in swap else p for p in paths], notes
+
+
+def open_copies_note(notes: list[dict[str, Any]]) -> str:
+    """What the result says about files that were open in Office when they were attached."""
+    out = []
+    for n in notes:
+        if n.get("how") in ("save_copy", "copy"):
+            out.append(f"{n['name']} is open in {n['app']}, so Vayke attached a copy of it saved just now, with the "
+                       "same name; the open document is left as it is.")
+            if n.get("stale"):
+                out.append(f"{n['app']} had changes to it that are not saved yet, so the copy is the version last "
+                           "saved: tell the user.")
+        elif n.get("how") == "closed":
+            out.append(f"{n['name']} was open in {n['app']} and no copy of it could be made, so Vayke saved it and "
+                       "closed it this once, then attached it: tell the user it was closed.")
+    return " ".join(out) + (" " if out else "")
+
+
+def in_use_by_office(notes: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The first file that is open in Office and could be neither copied nor saved and closed."""
+    return next((n for n in notes if n.get("how") == "in_use"), None)
+
+
+FILE_IN_USE = N_('"{name}" is open in {app}, which keeps it locked, and Vayke could not make a copy of it. Save and '
+                 "close it there, then ask Vayke to attach it again.")
+FILE_IN_USE_ELSEWHERE = N_('"{name}" is open in another program, which keeps it locked, and Vayke could not make a '
+                           "copy of it. Close it there, then ask Vayke to attach it again.")
 
 
 def _outlook_desktop_windows() -> bool:
@@ -5682,6 +5911,16 @@ async def _outlook_draft_inner(args: dict[str, Any], ctx: SkillContext) -> Skill
             raise OfficeError(fmt("There is no file to attach at {path}.", path=str(p)))
         _refuse_secret(p)  # a draft is one click from being sent
         files.append(p)
+    # A file open in Word, Excel or PowerPoint goes in as a copy (it may be locked, or hold edits not saved yet).
+    files, open_notes = await asyncio.to_thread(ready_to_attach, files)
+    stuck = in_use_by_office(open_notes)
+    if stuck is not None:
+        message = fmt(FILE_IN_USE, name=stuck["name"], app=stuck["app"])
+        return SkillResult(False, f"Not done: {stuck['name']} is open in {stuck['app']}, which keeps it locked, and "
+                           "no copy of it could be made. No draft was opened. Tell the user to save and close it "
+                           "there, then ask again.", {"draft_state": "not_displayed", "reason": "file_in_use"},
+                           error=message)
+    copied_note = open_copies_note(open_notes)
 
     display_error = N_("Outlook may have opened the draft. Check the compose window before opening another.")
     unverified = SkillResult(False, display_error, {"draft_state": "uncertain"}, error=display_error)
@@ -5708,7 +5947,22 @@ async def _outlook_draft_inner(args: dict[str, Any], ctx: SkillContext) -> Skill
             if body:
                 mail.Body = body.replace("\r\n", "\n").replace("\n", "\r\n")
             for p in files:
-                mail.Attachments.Add(str(p))
+                try:
+                    mail.Attachments.Add(str(p))
+                except Exception:  # noqa: BLE001 - locked by another program: its copy, once
+                    copy = plain_copy_for_attach(p)
+                    if copy is None:
+                        message = fmt(FILE_IN_USE_ELSEWHERE, name=p.name)
+                        try:
+                            mail.Close(1)  # olDiscard: the draft was never shown
+                        except Exception:  # noqa: BLE001
+                            pass
+                        return SkillResult(False, f"Not done: Outlook could not read {p.name}; it is probably open "
+                                           "in another program that keeps it locked, and no copy of it could be "
+                                           "made. No draft was opened. Tell the user to close it there, then ask "
+                                           "again.", {"draft_state": "not_displayed", "reason": "file_in_use"},
+                                           error=message)
+                    mail.Attachments.Add(str(copy))
         except Exception as exc:  # noqa: BLE001
             message = _explain(com, exc, "Outlook")
             return SkillResult(False, message, {"draft_state": "not_displayed"}, error=message)
@@ -5728,8 +5982,8 @@ async def _outlook_draft_inner(args: dict[str, Any], ctx: SkillContext) -> Skill
             return not sent and now_subject.strip() == subject.strip() and attached == len(files), seen
 
         verified, seen = _look("office.outlook_draft", read)
-        return SkillResult(True, "The draft email is open in Outlook for the user to review. It has not been sent.",
-                           data, verified=verified, seen=seen)
+        return SkillResult(True, copied_note + "The draft email is open in Outlook for the user to review. It has "
+                           "not been sent.", data, verified=verified, seen=seen)
 
     try:
         return await _job("Outlook", work)
