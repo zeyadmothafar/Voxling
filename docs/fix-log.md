@@ -30,6 +30,9 @@ The user renamed the product to Voxling. Session rename-voxling (`1790ff9`): pac
   (both made by Codex on this PC); app icons unchanged (symbol only).
 - GitHub repo renamed to zeyadmothafar/Voxling with the user's yes (old links redirect).
 - Tested: full suite on the branch, 7,312 passed, 0 failed; main's code is identical to it.
+- **Installer 0.5.0:** built here (`Voxling-Setup-0.5.0.exe`, 89.9 MB; every frozen-app check passed; the install
+  step was refused on purpose because Vayke 0.4.0 is installed on this PC). Tag `v0.5.0` on GitHub: full tests,
+  the build and the clean install test passed, and the installer is on a private draft release, not published.
 
 ## 2026-12-19: The Voice page's speaking card, and connections that didn't work
 Status: Pushed (see the commit after `f8b5d17`).
