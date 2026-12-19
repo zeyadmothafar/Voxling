@@ -106,9 +106,10 @@ def test_arabic_in_means_arabic_out_through_results_notes_and_the_summary():
 def test_english_lines_do_not_pin_english_and_a_chosen_language_stays_pinned():
     async def main():
         seen: list[dict] = []
-        h = make(language="", skills=_summary_registry(seen))
+        h = make(language="", ui_language="ar", skills=_summary_registry(seen))
         await h.session.start()
-        # A line heard as English may be the service's English transcript of other speech: it names nothing.
+        # With an Arabic display, a line heard as English may be the service's English transcript of
+        # Arabic speech: it names nothing. (With an English display it names English: test_live_keep_english.)
         await say_line(h, "Can you give me a summary of this video please?")
         assert h.session.reply_language() == ""
         out = await call_skill(h, call_id="v", name="web.video_summary", args="{}")
