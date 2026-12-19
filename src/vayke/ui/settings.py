@@ -15,7 +15,7 @@ import threading
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QFontMetricsF
-from PySide6.QtWidgets import QHBoxLayout, QPlainTextEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QPlainTextEdit, QVBoxLayout, QWidget
 
 from ..core import allow_all
 from ..core.config import Settings, data_dir, log_path
@@ -1707,6 +1707,7 @@ class SettingsWindow(W.Window):
             W.setting_row(tr("Browser for web tasks"), tr("Where Vayke opens pages, Gmail and YouTube when you "
                                                           "don't name a browser."), self.web_browser),
         )
+        self._build_saving(page)
         helpcard = self._card(page, tr("Help"))  # tr: a group of settings about getting help
         self.tips = W.Toggle(name=tr("Show tips"))
         self.tour = W.button(tr("Show me around again"))  # tr: opens setup again, from the first step
@@ -1732,6 +1733,97 @@ class SettingsWindow(W.Window):
         self.autostart.toggled.connect(self._on_autostart)
         self.web_browser.currentIndexChanged.connect(lambda _i: self._on_web_browser())
 
+    def _build_saving(self, page: QVBoxLayout) -> None:
+        """Where new files go (``core.save_place``): a folder, and whether Vayke asks each time."""
+        card = self._card(page, tr("Saving files"))  # tr: a group of settings about where Vayke saves the files it makes
+        self.save_folder_path = W.label("", "muted", wrap=True, selectable=True)
+        self.save_folder_pick = W.button(tr("Change folder"))  # tr: opens a folder picker for where Vayke saves new files
+        self.save_folder_open = W.button(tr("Open"), "ghost")  # tr: opens the folder where Vayke saves new files
+        self.save_folder_reset = W.button(tr("Use the Vayke folder"), "ghost")  # tr: goes back to Documents\Vayke
+        controls = QWidget()
+        column = QVBoxLayout(controls)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(8)
+        column.addWidget(self.save_folder_path)  # the folder itself, then what to do with it
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(8)
+        column.addLayout(row)
+        row.addWidget(self.save_folder_pick)
+        row.addWidget(self.save_folder_open)
+        row.addWidget(self.save_folder_reset)
+        row.addStretch(1)
+        self.save_ask = W.Toggle(name=tr("Ask me where to save each time"))
+        self.save_status = W.StatusLine()
+        self.save_status.set("", "")
+        self._rows(
+            card,
+            W.setting_row(tr("Save new files to"),
+                          tr("Documents, pictures, slides and other files Vayke makes for you go here, unless you "
+                             "say another place."), controls, below=True),
+        )
+        card.addWidget(self.save_status)
+        self._rows(
+            card,
+            W.setting_row(tr("Ask me where to save each time"),
+                          tr("Before saving something it made, Vayke asks once: your Vayke folder, the desktop, or "
+                             "somewhere else. Off: it saves straight into the folder above. Saying a place in your "
+                             "request always works."), self.save_ask),
+        )
+        self.pick_save_folder = lambda start: QFileDialog.getExistingDirectory(  # tests replace this
+            self, tr("Save new files to"), start)
+        self.save_folder_pick.clicked.connect(self._on_pick_save_folder)
+        self.save_folder_open.clicked.connect(self._open_save_folder)
+        self.save_folder_reset.clicked.connect(lambda: self._set_save_folder(""))
+        self.save_ask.toggled.connect(lambda on: self._set("save_ask", bool(on)))
+
+    def _save_context(self):
+        from ..skills.base import SkillContext
+
+        return SkillContext(settings=self.ctx.settings, home=getattr(self, "save_home", None))
+
+    def _current_save_folder(self):
+        from ..core import save_place
+
+        return save_place.default_folder(self.ctx.settings, self._save_context())
+
+    def _load_saving(self) -> None:
+        s = self.ctx.settings
+        self.save_ask.set_checked(bool(getattr(s, "save_ask", True)))
+        folder = self._current_save_folder()
+        custom = bool(str(getattr(s, "save_folder", "") or "").strip())
+        self.save_folder_path.setText(str(folder))
+        self.save_folder_reset.setVisible(custom)
+
+    def _on_pick_save_folder(self) -> None:
+        chosen = self.pick_save_folder(str(self._current_save_folder()))
+        if chosen:
+            self._set_save_folder(str(chosen))
+
+    def _set_save_folder(self, chosen: str) -> None:
+        """Keep ``chosen`` (or "" for Documents\\Vayke) when it is one of the user's own folders."""
+        from pathlib import Path
+
+        from ..core import save_place
+
+        if chosen:
+            try:
+                save_place.check_folder(Path(chosen), self._save_context())
+            except save_place.PlaceRefused as exc:
+                self.save_status.set("error", tr(exc.message))
+                return
+        self.save_status.set("", "")
+        self._set("save_folder", chosen)
+        self._load_saving()
+
+    def _open_save_folder(self) -> None:
+        folder = self._current_save_folder()
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+        W.open_folder(folder)
+
     def _load_general(self) -> None:
         s = self.ctx.settings
         language = s.ui_language if s.ui_language in i18n.SUPPORTED else "system"
@@ -1748,6 +1840,7 @@ class SettingsWindow(W.Window):
         self.companion.set_checked(s.companion_enabled)
         self.screenshots.set_checked(bool(getattr(s, "screenshots_show_vayke", True)))
         self._load_web_browser()
+        self._load_saving()
         self.tips.set_checked(bool(getattr(s, "tips", True)))
         # The registry is the truth: a reinstall or a cleanup tool may have changed it.
         self.autostart.set_checked(autostart.is_enabled())
