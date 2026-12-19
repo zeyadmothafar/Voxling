@@ -27,6 +27,7 @@ from vayke.ui.onboarding import (
     ACTING_STEP,
     DISCLOSURE_STEP,
     LANGUAGE_STEP,
+    MEMORY_STEP,
     MODEL_STEP,
     STEP_NAMES,
     TRY_STEP,
@@ -309,9 +310,10 @@ def test_mic_check_runs_off_the_ui_thread(app):
 # --------------------------------------------------------------------------- setup: the steps
 
 
-def test_setup_has_seven_steps_language_first():
-    assert STEP_NAMES == ("language", "welcome", "disclosure", "model", "voice", "acting", "try")
-    assert (LANGUAGE_STEP, WELCOME_STEP, DISCLOSURE_STEP, MODEL_STEP, VOICE_STEP, ACTING_STEP, TRY_STEP) == tuple(range(7))
+def test_setup_has_eight_steps_language_first():
+    assert STEP_NAMES == ("language", "welcome", "disclosure", "model", "voice", "acting", "memory", "try")
+    assert (LANGUAGE_STEP, WELCOME_STEP, DISCLOSURE_STEP, MODEL_STEP, VOICE_STEP, ACTING_STEP, MEMORY_STEP,
+            TRY_STEP) == tuple(range(8))
 
 
 def test_language_step_offers_every_language(app, keep, monkeypatch):
@@ -590,22 +592,23 @@ def test_sound_step_plays_a_test_sentence(app, keep):
     assert said.last == ("Hello. This is how Vayke sounds.",)
 
 
-def test_acting_step_offers_four_ways_and_two_permissions(app, keep):
+def test_acting_step_offers_three_ways_to_start_and_two_permissions(app, keep):
     ctx = first_run_ctx(disclosure_accepted=True, provider="demo:")
     ob = Onboarding(ctx)
     keep(ob)
     assert ob.go_to(ACTING_STEP)
-    assert list(ob.mode_cards) == ["background", "guide", "drive", "dry-run"]
+    assert ob.pages[ACTING_STEP].inner.title_label.text() == "How should Vayke start?"
+    assert list(ob.mode_cards) == ["background", "dry-run", "guide"]
     assert ob.mode_cards["background"].badge == "Recommended" and ob.selected_mode() == "background"
-    W.settle_layouts(ob)
-    assert len({c.heightForWidth(300) for c in ob.mode_cards.values()}) == 1, "the cards line up"
+    assert [c.badge for c in ob.mode_cards.values()][1:] == ["", ""], "one suggestion only"
+    assert [c.description for c in ob.mode_cards.values()] == [
+        "Does it for you, and asks before risky steps.",
+        "Shows what it would do and changes nothing.",
+        "Points the way, and you click.",
+    ]
     assert not ob.mouse.isChecked() and not ob.camera.isChecked()
     for row in (ob.mouse_row, ob.camera_row):
         assert row.description_label.text(), "one sentence on what it means for privacy"
-    ob.mode_cards["drive"].click()
-    assert ob.mouse.isChecked(), "Use my mouse turns the permission on"
-    ob.mouse.click()
-    assert ob.selected_mode() == "background", "and turning the permission off leaves Use my mouse"
     ob.mode_cards["guide"].click()
     ob.go_next()
     ob.finish()
@@ -898,3 +901,158 @@ def test_doctor_fixes_are_plain_and_point_somewhere():
 
     text = MISSING_PARTS.format(part="PySide6")
     assert "pip install -e ." in text and "Repair" in text and "--doctor" in text
+
+
+# --------------------------------------------------------------------------- setup: how Vayke starts, and memory
+# Audit findings M5, M6 and M9: setup, Settings and the README agree. Vayke starts
+# In the background (asking before risky steps); setup offers Practice and Show me
+# how beside it, and asks once whether the AI may use saved preferences and recent
+# conversations (yes to start). An install that already finished setup is not asked.
+
+
+def _plain(text: str) -> str:
+    """Without the invisible marks that keep the folder name left to right and on one line."""
+    return "".join(ch for ch in text if ch not in "\u2060\u2066\u2067\u2068\u2069")
+
+
+def test_the_folder_name_stays_left_to_right_and_whole():
+    assert _plain(W.DATA_FOLDER) == "%LOCALAPPDATA%\\Vayke"
+    assert W.DATA_FOLDER.startswith("\u2066") and W.DATA_FOLDER.endswith("\u2069")
+
+
+def test_defaults_stay_background_and_memory_on():
+    s = Settings()
+    assert s.mode == "background" and s.memory_cloud is True and s.onboarded is False
+
+
+@pytest.mark.parametrize("mode", ["background", "dry-run", "guide"])
+def test_the_start_choice_is_saved_as_the_mode(app, keep, mode):
+    ctx = first_run_ctx(disclosure_accepted=True, provider="demo:")
+    ob = Onboarding(ctx)
+    keep(ob)
+    assert ob.go_to(ACTING_STEP)
+    ob.mode_cards[mode].click()
+    selected = Spy(ctx.bridge.modeSelected)
+    assert ob.go_to(TRY_STEP)
+    ob.next.click()  # Finish
+    assert ctx.settings.mode == mode and selected.last == (mode,) and ctx.settings.onboarded
+
+
+def test_memory_step_asks_once_with_yes_preselected(app, keep):
+    ctx = first_run_ctx(disclosure_accepted=True, provider="demo:")
+    ob = Onboarding(ctx)
+    keep(ob)
+    assert ob.go_to(MEMORY_STEP) and ob.step_name() == "memory"
+    page = ob.pages[MEMORY_STEP].inner
+    question = page.title_label.text() + " " + page.lead_label.text()
+    assert question == ("Let Vayke use your saved preferences and recent conversations in its answers? They stay "
+                        "on this PC; only the parts that matter go to the AI model with your request.")
+    assert ob.memory_yes.isChecked() and ob.memory_yes.badge == "Recommended" and not ob.memory_no.badge
+    assert ob.memory_choice() is True and ob.next.isEnabled()
+    assert "%LOCALAPPDATA%\\Vayke" in _plain(ob.history_where), "says where history is kept"
+    shown = _plain(" ".join(w.text() for w in page.findChildren(QWidget) if hasattr(w, "text") and callable(w.text)
+                            and isinstance(w.text(), str)))
+    assert "%LOCALAPPDATA%\\Vayke" in shown and "Settings > Privacy" in shown and "clear it" in shown
+    opened = Spy(ctx.bridge.showSettingsRequested)
+    ob.privacy_link.click()
+    assert opened.last == ("privacy",), "a link to where it changes later"
+
+
+def test_memory_no_turns_memory_cloud_off_and_yes_on(app, keep):
+    ctx = first_run_ctx(disclosure_accepted=True, provider="demo:")
+    ctx.bridge.settingsSaved.connect(ctx.bridge.settingsChanged)  # the real controller echoes every save
+    ob = Onboarding(ctx)
+    keep(ob)
+    ob.go_to(MEMORY_STEP)
+    ob.memory_no.click()
+    assert ctx.settings.memory_cloud is False and ob.memory_no.isChecked(), "No survives the settings echo"
+    ob.next.click()
+    assert ob.step_name() == "try" and ctx.settings.memory_cloud is False
+    ob.back.click()
+    assert ob.memory_no.isChecked(), "going back shows what was chosen"
+    ob.memory_yes.click()
+    ob.go_to(TRY_STEP)
+    ob.next.click()
+    assert ctx.settings.memory_cloud is True and ctx.settings.onboarded
+
+
+def test_finishing_setup_saves_mode_and_memory_together(app, keep):
+    ctx = first_run_ctx(disclosure_accepted=True, provider="demo:")
+    ob = Onboarding(ctx)
+    keep(ob)
+    ob.go_to(ACTING_STEP)
+    ob.mode_cards["dry-run"].click()
+    ob.go_to(MEMORY_STEP)
+    ob.memory_no.click()
+    ob.go_to(TRY_STEP)
+    ob.first_things[0].click()  # finishing from a first request saves the same
+    assert (ctx.settings.mode, ctx.settings.memory_cloud, ctx.settings.onboarded) == ("dry-run", False, True)
+
+
+def test_setup_again_keeps_a_mode_it_does_not_offer(app, keep):
+    """"Show me around again" with Use my mouse on: no card is ticked, and the mode
+    stays unless another is picked (or the mouse is turned off)."""
+    ctx = onboarded_ctx(mode="drive", drive_allowed=True, drive_fallback="always", memory_cloud=False)
+    ob = Onboarding(ctx)
+    keep(ob)
+    assert ob.selected_mode() == "drive" and not any(c.isChecked() for c in ob.mode_cards.values())
+    assert ob.mouse.isChecked() and ob.memory_no.isChecked(), "setup shows the saved answers"
+    ob.go_to(TRY_STEP)
+    ob.next.click()
+    assert ctx.settings.mode == "drive" and ctx.settings.memory_cloud is False
+    ob.restart()
+    ob.go_to(ACTING_STEP)
+    ob.mouse.click()
+    assert ob.selected_mode() == "background" and ob.mode_cards["background"].isChecked()
+    ob.mode_cards["guide"].click()
+    assert ob.selected_mode() == "guide"
+
+
+def test_an_existing_settings_file_is_not_asked_again(app, keep, tmp_path):
+    """An install that finished setup before the memory question existed keeps its
+    answers, and setup does not open again by itself."""
+    from vayke.core.config import load_settings, settings_path
+    from vayke.ui.tray import Tray
+
+    path = settings_path()
+    path.write_text(json.dumps({"onboarded": True, "disclosure_accepted": True, "mode": "guide",
+                                "provider": "demo:", "theme": "light", "settings_version": 3}), encoding="utf-8")
+    s = load_settings()
+    assert s.onboarded is True and s.mode == "guide" and s.memory_cloud is True, "no memory answer: the default"
+    path.write_text(json.dumps({"onboarded": True, "memory_cloud": False, "provider": "demo:"}), encoding="utf-8")
+    s = load_settings()
+    assert s.onboarded is True and s.memory_cloud is False, "an earlier No stays No"
+    tray = Tray(AppContext(s, MemSecrets(), Bridge()))
+    tray.start()
+    try:
+        assert tray.onboarding is None, "setup does not open for an install that finished it"
+        assert s.memory_cloud is False
+    finally:
+        for w in tray.windows():
+            keep(w)
+        tray.stop()
+
+
+def test_settings_says_where_history_is_kept(app, keep):
+    from vayke.ui.settings import SettingsWindow
+
+    win = SettingsWindow(onboarded_ctx())
+    keep(win)
+    win.open_page("privacy")
+    shown = _plain(" ".join(w.text() for w in win.findChildren(QWidget) if hasattr(w, "text") and callable(w.text)
+                            and isinstance(w.text(), str)))
+    assert "%LOCALAPPDATA%\\Vayke" in shown and "ordinary files" in shown
+    assert "Turn this off to stop saving" in shown and "Clear history" in shown
+
+
+def test_readme_says_vayke_starts_in_the_background():
+    from pathlib import Path
+
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    flat = " ".join(readme.split())
+    assert "Start in **Practice**" not in flat and "Start in Practice" not in flat
+    assert "It starts **In the background**" in flat and "asks before risky steps" in flat
+    assert "pick **Practice** during setup or any time" in flat
+    assert "| **In the background** (default) |" in readme, "the mode table leads with the default"
+    assert "**How should Vayke start?**" in flat and "**Your preferences.**" in flat
+    assert "`%LOCALAPPDATA%\\Vayke\\`" in flat and "Clear history" in flat

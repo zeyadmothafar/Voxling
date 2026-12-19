@@ -1501,9 +1501,9 @@ def test_onboarding_finish_sets_onboarded_and_opens_the_panel(app, keep):
     ob.use_demo()
     assert ob.go_to(ACTING_STEP)
     assert ob.selected_mode() == "background"
-    ob.mode_cards["drive"].click()
-    assert ob.selected_mode() == "drive" and not ob.mode_cards["background"].isChecked()
-    assert ob.mouse.isChecked(), "picking Use my mouse turns the mouse permission on with it"
+    ob.mode_cards["guide"].click()
+    assert ob.selected_mode() == "guide" and not ob.mode_cards["background"].isChecked()
+    ob.mouse.click()
     assert ctx.settings.drive_allowed is False, "nothing is allowed before the step is left"
     assert ob.go_to(TRY_STEP) and ob.step_name() == "try"
     assert ob.next.text() == "Finish"
@@ -1513,8 +1513,8 @@ def test_onboarding_finish_sets_onboarded_and_opens_the_panel(app, keep):
     selected, finished = Spy(ctx.bridge.modeSelected), Spy(ob.finished)
     ob.next.click()
     assert ctx.settings.onboarded is True and ctx.settings.disclosure_accepted is True
-    assert ctx.settings.mode == "drive" and ctx.settings.drive_allowed is True
-    assert len(saved) >= 1 and len(panel) == 1 and selected.last == ("drive",) and len(finished) == 1
+    assert ctx.settings.mode == "guide" and ctx.settings.drive_allowed is True
+    assert len(saved) >= 1 and len(panel) == 1 and selected.last == ("guide",) and len(finished) == 1
     assert not ob.isVisible()
 
 
@@ -2106,7 +2106,7 @@ def test_setup_asks_consent_to_listen_and_act(app, keep):
     assert not ob.mouse.isChecked() and not ob.camera.isChecked(), "the mouse and the camera start off"
     # Going on with both off changes nothing: Vayke keeps asking once a session
     ob.next.click()
-    assert ob.step_name() == "try"
+    assert ob.step_name() == "memory"
     assert ctx.settings.drive_allowed is False and ctx.settings.drive_fallback == "session"
     assert ctx.settings.camera_allowed is False
     ob.back.click()
@@ -2539,7 +2539,7 @@ def test_modes_have_plain_names_everywhere_a_user_reads(app, ctx, keep):
     assert win.page() == "models"
     ob = Onboarding(ctx)
     keep(ob)
-    assert {c.title for c in ob.mode_cards.values()} == {"In the background", "Use my mouse", "Practice", "Show me how"}
+    assert {c.title for c in ob.mode_cards.values()} == {"In the background", "Practice", "Show me how"}
     shown = " ".join(w.text() for w in ob.findChildren(QWidget) if hasattr(w, "text") and callable(w.text)
                      and isinstance(w.text(), str))
     assert not jargon.search(shown) and "dry run" not in shown.lower()
