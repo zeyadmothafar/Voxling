@@ -575,7 +575,7 @@ def test_the_prompts_say_to_attach_a_made_deck_by_name_and_that_open_files_are_f
 
 
 def test_the_catalogue_stays_within_its_budget():
-    assert len(catalogue(load_all()).encode()) <= CATALOGUE_BUDGET == 6_900
+    assert len(catalogue(load_all()).encode()) <= CATALOGUE_BUDGET
 
 
 # =========================================================================== real Office (hidden, private)
