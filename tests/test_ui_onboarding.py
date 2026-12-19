@@ -705,6 +705,25 @@ def test_examples_window_lists_kinds_and_puts_one_in_the_box(app, keep):
     assert picked.last == (win.buttons[0].text(),) and not win.isVisible()
 
 
+def test_what_can_i_say_explains_the_signs_on_the_orb(app, keep):
+    from vayke.ui.help_window import BADGE_LINES, BadgeIcon
+
+    ctx = onboarded_ctx()
+    win = ExamplesWindow(ctx)
+    keep(win)
+    win.show()
+    assert [k for k, _ in BADGE_LINES] == ["allow_all", "private", "camera"]
+    assert [lab.text() for lab in win.badge_lines] == [
+        "Allow everything is on: Vayke acts without asking. Money and passwords still ask.",
+        "Private conversation: nothing is saved.",
+        "Vayke can see your camera.",
+    ]
+    icons = win.findChildren(BadgeIcon)
+    assert sorted(i.kind for i in icons) == ["allow_all", "camera", "private"]
+    img = icons[0].grab().toImage()
+    assert img.pixelColor(icons[0].width() // 2, 3).alpha() > 0, "the badge is drawn as the orb draws it"
+
+
 def test_tray_menu_and_panel_open_what_can_i_say(app, keep):
     from vayke.ui.tray import Tray
 

@@ -10,6 +10,9 @@ while the orb rests at home:
 * ``MuteSpot`` over the mute button turns a click into "mute or unmute the
   microphone", and says when the pointer is over it or pressing it, so the
   overlay can paint the button's hover and press.
+* ``BadgeSpot`` over each small badge on the orb's rim (Allow everything,
+  private, camera) says what the badge means in a glass tooltip and to screen
+  readers, and turns a click into "change it".
 
 They never take focus and are hidden from screen capture like every other
 Vayke window. They paint nothing you can see: the overlay underneath draws
@@ -21,10 +24,30 @@ from PySide6.QtCore import QPointF, Qt, Signal
 from PySide6.QtGui import QColor, QMouseEvent, QPainter, QPainterPath
 from PySide6.QtWidgets import QWidget
 
-from .i18n import tr
+from .i18n import N_, tr
 
 HIT_DIAMETER = 60  # DIPs: a little larger than the 56 px orb, so it is easy to hit
 MUTE_HIT_DIAMETER = 36  # DIPs: the 32 px mute button and a little room around it
+BADGE_HIT_DIAMETER = 24  # DIPs: a 20 px badge and a little room; it covers only a sliver of the orb's rim
+
+# What each badge on the orb says: (name screen readers hear, what it means and what a click does).
+# English here, shown through tr().
+BADGE_WORDS: dict[str, tuple[str, str]] = {
+    "allow_all": (
+        N_("Allow everything is on"),  # tr: screen-reader name of the orange lightning badge on Vayke's orb
+        N_("Allow everything is on: Vayke acts without asking. Money and passwords still ask. "
+           "Click to change."),  # tr: the tooltip of the orange lightning badge on the orb; a click opens Settings > Safety
+    ),
+    "private": (
+        N_("Private conversation"),  # tr: screen-reader name of the orange shield badge on Vayke's orb
+        N_("Private conversation: nothing is saved. Click to turn it off."),  # tr: the tooltip of the shield badge on the orb
+    ),
+    "camera": (
+        N_("Camera on"),  # tr: screen-reader name of the red camera badge on Vayke's orb
+        N_("Vayke can see your camera. Click to turn it off."),  # tr: the tooltip of the red camera badge on the orb
+    ),
+}
+BADGES = tuple(BADGE_WORDS)
 
 
 class _ClickSpot(QWidget):
@@ -156,3 +179,28 @@ class MuteSpot(_ClickSpot):
     def _released(self, button: Qt.MouseButton) -> None:
         if button == Qt.MouseButton.LeftButton:
             self.clicked.emit()
+
+
+class BadgeSpot(_ClickSpot):
+    """Over one badge on the orb's rim. The pointer on it shows what the badge means (a glass
+    tooltip: the window is marked as Vayke's glass); a click asks the overlay to change it."""
+
+    clicked = Signal(str)  # the badge's kind: "allow_all", "private" or "camera"
+
+    def __init__(self, kind: str) -> None:
+        super().__init__(BADGE_HIT_DIAMETER)
+        self.kind = kind
+        self.setProperty("vaykeGlass", True)  # its tooltip is thin glass, like every tooltip of Vayke's
+        self.setAttribute(Qt.WidgetAttribute.WA_AlwaysShowToolTips, True)  # the spot is never the active window
+        self.retranslate()
+
+    def retranslate(self) -> None:
+        """The words follow the interface language (the Overlay calls this when it changes)."""
+        name, means = BADGE_WORDS[self.kind]
+        self.setAccessibleName(tr(name))
+        self.setAccessibleDescription(tr(means))
+        self.setToolTip(tr(means))
+
+    def _released(self, button: Qt.MouseButton) -> None:
+        if button == Qt.MouseButton.LeftButton:
+            self.clicked.emit(self.kind)
