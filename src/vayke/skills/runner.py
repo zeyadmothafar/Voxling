@@ -15,7 +15,8 @@ the planner's ``do`` line), with the same checks every time.
 confirmation, the typed path's pill. The request has the executor's shape:
 ``{"kind": risk kind, "title": describe(args), "detail": reason, "x": None,
 "y": None, "skill": name}``. The setting ``confirmations`` off skips the
-question only for the kinds "files" and "system"; deleting, sending, commands,
+question only for the kinds "files" and "system", and not even those when the call
+is in a protected area (``allow_all.skill_category``); deleting, sending, commands,
 installing, network and privacy always ask. Allow everything (``core.allow_all``)
 skips every question except the protected ones (``allow_all.skill_category``:
 money, credentials, personal data or files leaving the PC, security, unclear),
@@ -693,10 +694,11 @@ class SkillRunner:
         if risk.level == "confirm":
             ask, category = self._question(skill, name, args, risk, limit_asks)
             if ask:
-                if category:  # Allow everything is on, and this one is protected: say why it still asks
+                if category:  # Allow everything or "Ask before risky actions" off, and this one is protected
                     from ..core.allow_all import note
 
-                    risk = Risk("confirm", note(category, risk.reason), risk.kind)
+                    risk = Risk("confirm", note(category, risk.reason, confirmations_off=not self._allow_all()),
+                                risk.kind)
                 answer = await self._ask(skill, name, what, risk, confirm)
                 if answer is not True:
                     return answer
@@ -859,15 +861,23 @@ class SkillRunner:
         if limit_asks:
             return True, ""  # Settings > Apps "Ask first" is the user's own rule: it always asks
         if self._allow_all():
-            from ..core.allow_all import skill_category
-
-            try:
-                category = skill_category(name, args, risk.kind, facts=getattr(skill, "facts", None))
-            except Exception as exc:  # a check that fails asks
-                log.warning("skill %s: the Allow everything check failed: %s", name, type(exc).__name__)
-                category = "unclear"
+            category = self._category(skill, name, args, risk)
             return bool(category), category
-        return self._must_ask(risk), ""
+        if self._must_ask(risk):
+            return True, ""
+        # "Ask before risky actions" off skips files and system questions, but never a protected one.
+        category = self._category(skill, name, args, risk)
+        return bool(category), category
+
+    def _category(self, skill: Skill, name: str, args: dict, risk: Risk) -> str:
+        """The protected area of one call (``allow_all.skill_category``), or ""; "unclear" when the check fails."""
+        from ..core.allow_all import skill_category
+
+        try:
+            return skill_category(name, args, risk.kind, facts=getattr(skill, "facts", None))
+        except Exception as exc:  # a check that fails asks
+            log.warning("skill %s: the protected-area check failed: %s", name, type(exc).__name__)
+            return "unclear"
 
     async def _ask(self, skill: Skill, name: str, what: str, risk: Risk, confirm: Confirm | None) -> bool | dict:
         """True on a yes; otherwise the refusal to return."""

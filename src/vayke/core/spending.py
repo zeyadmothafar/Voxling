@@ -18,6 +18,11 @@ typed task): every charge recorded while it is open counts toward it, and it say
 of a limit is reached ("warn") and once when it is reached ("over"). ``blocked`` says whether a
 new paid activity may start at all.
 
+Limits fail closed: when a day or month limit is set and this month's ledger cannot be read,
+``blocked`` raises ``LedgerUnreadable`` and the caller starts nothing paid (``unreadable_words``
+says so). A ``Watch`` already running then counts what its own activity spent toward the day and
+month limits, so the work in progress still stops at a limit it alone reaches.
+
 Imports nothing heavy (no Qt, no providers): any module may record a charge.
 """
 from __future__ import annotations
@@ -40,6 +45,12 @@ KINDS: tuple[str, ...] = ("conversation", "task", "screen", "check", "image", "v
 PERIODS: tuple[str, ...] = ("conversation", "day", "month")
 MAX_LIMIT_USD = 10_000.0
 RAISE_STEP_MAX_USD = 5.0  # at a conversation's limit, Vayke offers to double it, by this much at most
+
+
+
+class LedgerUnreadable(OSError):
+    """This month's spending record exists but could not be read, so what was spent is not known."""
+
 
 # What a paid call is for, when its caller says so (``spend_kind``). Unset: a typed task.
 _KIND: contextvars.ContextVar[str] = contextvars.ContextVar("vayke_spend_kind", default="")
@@ -166,6 +177,7 @@ class Ledger:
         self._charges: list[Charge] = []
         self._listeners: list[Callable[[Charge], None]] = []
         self.warned: set[str] = set()  # "day:2026-12-18", "month:2026-12": said once per period
+        self.unreadable = False  # the last read of a month's file failed (it is read again next time)
 
     # -- where
 
@@ -198,6 +210,11 @@ class Ledger:
             pass
         except OSError:
             log.warning("the spending ledger could not be read", exc_info=True)
+            # Not held: what was spent is unknown, so ``spent(strict=True)`` refuses and the next call reads again.
+            self._month, self._month_folder, self._charges = "", None, []
+            self.unreadable = True
+            return
+        self.unreadable = False
         self._month, self._month_folder, self._charges = month, folder, charges
 
     def charges(self, now: float | None = None) -> list[Charge]:
@@ -207,12 +224,17 @@ class Ledger:
             self._load(_month(now))
             return list(self._charges)
 
-    def spent(self, period: str, now: float | None = None) -> float:
-        """What was spent in the calendar ``period`` ("day" or "month") that holds ``now``."""
+    def spent(self, period: str, now: float | None = None, *, strict: bool = False) -> float:
+        """What was spent in the calendar ``period`` ("day" or "month") that holds ``now``.
+
+        ``strict``: raise ``LedgerUnreadable`` when the month's file could not be read, instead of
+        counting nothing."""
         now = self.clock() if now is None else now
         day, month = _day(now), _month(now)
         with self._lock:
             self._load(month)
+            if strict and self.unreadable:
+                raise LedgerUnreadable(f"the spending record for {month} could not be read")
             if period == "month":
                 return sum(c.usd for c in self._charges)
             return sum(c.usd for c in self._charges if _day(c.at) == day)
@@ -368,11 +390,17 @@ def worst(*statuses: Status) -> Status:
 
 
 def blocked(settings: Any, book: Ledger | None = None, now: float | None = None) -> Status | None:
-    """The day or month limit that is used up, or None: may a new paid conversation or task start?"""
-    book = book or ledger()
+    """The day or month limit that is used up, or None: may a new paid conversation or task start?
+
+    Raises (``LedgerUnreadable`` or whatever else went wrong) when a day or month limit is set and
+    what was spent cannot be known: the caller must then start nothing paid. With no day or month
+    limit the ledger is not read."""
     limits = Limits.from_settings(settings)
-    s = worst(status_of("day", limits.day, book.spent("day", now)),
-              status_of("month", limits.month, book.spent("month", now)))
+    if limits.day <= 0 and limits.month <= 0:
+        return None
+    book = book or ledger()
+    s = worst(status_of("day", limits.day, book.spent("day", now, strict=True)),
+              status_of("month", limits.month, book.spent("month", now, strict=True)))
     return s if s.level == "over" else None
 
 
@@ -401,6 +429,7 @@ class Watch:
         self.raised = 0.0  # this conversation's limit, raised by the user for it alone (0: the setting's)
         self._pending: list[Status] = []
         self._open = True
+        self._unread_logged = False
         self.book.listen(self._on_charge)
 
     def close(self) -> None:
@@ -436,10 +465,20 @@ class Watch:
         with self._lock:
             return sum(v for k, v in self.by_kind.items() if k != "conversation")
 
+    def _period_spent(self, period: str, now: float | None) -> float:
+        """What the day or month spent; when the ledger cannot be read, at least what this activity spent."""
+        try:
+            return self.book.spent(period, now, strict=True)
+        except Exception:
+            if not self._unread_logged:
+                self._unread_logged = True
+                log.warning("the spending ledger could not be read; counting this activity's own spending")
+            return self.total()
+
     def status(self, now: float | None = None) -> Status:
         limits = Limits.from_settings(self.settings)
-        parts = [status_of("day", limits.day, self.book.spent("day", now)),
-                 status_of("month", limits.month, self.book.spent("month", now))]
+        parts = [status_of("day", limits.day, self._period_spent("day", now)),
+                 status_of("month", limits.month, self._period_spent("month", now))]
         if self.conversation:
             # Raised by voice for this conversation; a higher setting (or "No limit") still wins.
             limit = max(self.raised, limits.conversation) if limits.conversation > 0 else 0.0
@@ -552,6 +591,15 @@ def blocked_words(status: Status) -> tuple[Any, Any]:
                 N_("Raise the limit in Settings > Spending, or wait until next month. Models on this PC still work."))
     return (fmt("Vayke reached your daily spending limit of {limit}, so it does not start anything paid.", limit=limit),  # tr: {limit} is an amount of money, such as $5.00
             N_("Raise the limit in Settings > Spending, or wait until tomorrow. Models on this PC still work."))
+
+
+def unreadable_words() -> tuple[Any, Any]:
+    """(message, hint) when a new paid conversation or task may not start because the spending record
+    could not be read (limits fail closed)."""
+    from .text import N_
+
+    return (N_("Vayke couldn't read today's spending, so nothing paid starts."),  # tr: a notice when the record of what Vayke spent cannot be read
+            N_("Try again, or check Settings > Spending. Models on this PC still work."))  # tr: under "Vayke couldn't read today's spending"
 
 
 def sanitize_limit(value: Any) -> float:

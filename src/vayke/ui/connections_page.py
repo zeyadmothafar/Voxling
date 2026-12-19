@@ -9,7 +9,9 @@ that no longer works), the button is there again as "Sign in again" or "Replace 
 
 Below, for technical users: "Let me add my own servers", which shows a plain warning
 about what a server can do before it turns on, then a small form for a server's
-address (or a program to start on this PC).
+address (or a program to start on this PC). Before such a program starts for the first
+time, and whenever what it would start changes, its row asks: the program's full path,
+its arguments and whether it is signed, with "Start it" (``connections.programs``).
 
 The manager reports changes from its own thread; ``_Relay`` carries them over to the
 Qt thread as signals.
@@ -26,7 +28,7 @@ from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from ..connections import manager as M
-from ..connections import policy, sdk_available
+from ..connections import policy, programs, sdk_available
 from ..connections.catalog import CURATED, ID_RE, ServerSpec, problem
 from ..connections.store import save_config
 from . import widgets as W
@@ -42,7 +44,9 @@ STATE_TEXT = {
     M.SIGNING_IN: N_("Finish signing in in your browser…"),  # tr: state of a connection: the app's sign-in page is open in the browser
     M.ERROR: N_("Not working"),  # tr: state of a connection to an app such as Notion
     M.REAUTH: N_("Signed out"),  # tr: state of a connection whose sign-in expired or was refused
+    M.APPROVE: N_("Waiting for your yes"),  # tr: state of a server of the user's own that runs a program on this PC, before the user approved the program
 }
+START_IT = N_("Start it")  # tr: button that approves starting a program on this PC for a server of the user's own
 SIGN_IN_AGAIN_BUTTON = N_("Sign in again")  # tr: button that opens an app's sign-in again after it expired
 REPLACE_KEY_BUTTON = N_("Replace key")  # tr: button for pasting a new access key after the app refused the old one
 PAUSED = N_("Connected, switched off")  # tr: state of a connection: signed in, but the user turned it off for now
@@ -177,11 +181,16 @@ class ConnectionsPage(QObject):
             t.addWidget(W.LinkButton(tr("Make a key"), spec.token_url))  # tr: link to the app's page where the user creates a personal access key (the app may call it a token)
         token.hide()
         lay.addWidget(token)
+        approve = W.InlineNotice("warn", tr(programs.QUESTION), "", tr(START_IT))
+        approve.hide()
+        lay.addWidget(approve)
         if self.apps_box.count():
             self.apps_box.addWidget(W.separator())
         self.apps_box.addWidget(box)
         row = {"box": box, "switch": switch, "connect": connect, "disconnect": disconnect, "state": state,
-               "token": token, "field": field, "head": head}
+               "token": token, "field": field, "head": head, "approve": approve, "program": None}
+        approve.actionClicked.connect(lambda sid=spec.id: self._approve(sid))
+        approve.dismissed.connect(lambda sid=spec.id: self._hide_approval(sid))
         switch.toggled.connect(lambda on, sid=spec.id: self._on_switch(sid, on))
         connect.clicked.connect(lambda _=False, s=spec: self._on_connect(s))
         disconnect.confirmed.connect(lambda sid=spec.id: self._on_disconnect(sid))
@@ -207,13 +216,14 @@ class ConnectionsPage(QObject):
             signed = mgr.signed_in(spec.id) and spec.auth != "none"
             busy = st.state in (M.CONNECTING, M.RECONNECTING, M.SIGNING_IN)
             reauth = st.state == M.REAUTH  # the app refused the sign-in it has: always offer a new one
+            needs_yes = st.state == M.APPROVE  # a program on this PC, not approved as it is now
             row["switch"].blockSignals(True)
             row["switch"].set_checked(on)
             row["switch"].blockSignals(False)
             row["switch"].setVisible(signed or spec.auth == "none" and on)
             row["connect"].setText(tr(REPLACE_KEY_BUTTON) if reauth and spec.auth == "token" else
                                    tr(SIGN_IN_AGAIN_BUTTON) if reauth else tr("Connect"))
-            row["connect"].setVisible(reauth or not signed and not (spec.auth == "none" and on))
+            row["connect"].setVisible(reauth or needs_yes or not signed and not (spec.auth == "none" and on))
             row["connect"].setEnabled(have_sdk and not busy)
             row["disconnect"].setVisible(signed)
             if st.state == M.CONNECTED:
@@ -278,6 +288,9 @@ class ConnectionsPage(QObject):
 
     def _on_connect(self, spec: ServerSpec) -> None:
         self._messages.pop(spec.id, None)
+        if self.manager.needs_approval(spec.id):
+            self._ask_approval(spec)
+            return
         if spec.auth == "token":
             row = self._rows[spec.id]
             row["token"].setVisible(True)
@@ -302,7 +315,57 @@ class ConnectionsPage(QObject):
 
     def _on_switch(self, sid: str, on: bool) -> None:
         self.manager.set_enabled(sid, on)
+        spec = self.manager.spec(sid)
+        if on and spec is not None and self.manager.needs_approval(sid):
+            self._ask_approval(spec)
         self.refresh()
+
+    # A program on this PC: show what would really start, and start it only on "Start it".
+
+    def _ask_approval(self, spec: ServerSpec) -> None:
+        row = self._rows.get(spec.id)
+        if row is None:
+            return
+        found = self.manager.program(spec.id)
+        if found is None:
+            row["approve"].hide()
+            self._messages[spec.id] = tr(programs.NOT_FOUND, program=spec.command[:80])
+            self.refresh()
+            return
+        row["program"] = found
+        row["approve"].set_text(tr(programs.QUESTION), self._program_text(found))
+        row["approve"].setVisible(True)
+
+    @staticmethod
+    def _program_text(found: "programs.Program") -> str:
+        args = found.args_line()
+        lines = [tr("Program: {path}", path=found.path),  # tr: in the question before Vayke starts a program; {path} is the program's full path
+                 tr("Arguments: {args}", args=args) if args else  # tr: in the question before Vayke starts a program; {args} are what it is started with
+                 tr("No arguments"),  # tr: in the question before Vayke starts a program: it is started with nothing after its name
+                 tr(programs.SIGNATURE_TEXT[programs.signature(found.path)]),
+                 tr("It runs with your rights. Vayke asks again if the program or its arguments change.")]  # tr: in the question before Vayke starts a program for a server of the user's own
+        return "\n".join(lines)
+
+    def _approve(self, sid: str) -> None:
+        row = self._rows.get(sid)
+        if row is None:
+            return
+        shown, row["program"] = row["program"], None
+        row["approve"].hide()
+        if shown is None or self.manager.approve(sid, shown) is None:
+            spec = self.manager.spec(sid)
+            if spec is not None:
+                self._ask_approval(spec)  # what it would start changed (or is gone): show it again
+            return
+        self._messages.pop(sid, None)
+        self._watch(sid, self.manager.sign_in(sid))
+        self.refresh()
+
+    def _hide_approval(self, sid: str) -> None:
+        row = self._rows.get(sid)
+        if row is not None:
+            row["program"] = None
+            row["approve"].hide()
 
     def _on_disconnect(self, sid: str) -> None:
         self._messages.pop(sid, None)

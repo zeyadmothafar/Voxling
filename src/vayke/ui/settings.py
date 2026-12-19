@@ -1152,13 +1152,16 @@ class SettingsWindow(W.Window):
         confirm = self._card(page, tr("Confirmations"))
         self.confirmations = W.Toggle(name=tr("Ask before risky actions"))
         self.confirm_warning = W.InlineNotice(
-            "warn", tr("Vayke will send, delete and pay without asking first."),
-            tr("Turn this back on unless you are watching every step."), closable=False)
+            "warn", tr("Vayke will send, delete and run programs without asking first."),
+            tr("Money, passwords, personal data leaving this PC and security changes still ask. Turn this back on "
+               "unless you are watching every step."), closable=False)
         self.confirm_timeout = W.Stepper(5, 300, 30, 5, tr(" s"))  # tr: unit after a number of seconds; keep the leading space
         self._rows(
             confirm,
             W.setting_row(tr("Ask before risky actions"), tr("Sending, deleting, paying, signing in and system changes "
-                                                             "wait for your yes."), self.confirmations),
+                                                             "wait for your yes. Off, Vayke still asks before money, "
+                                                             "passwords, personal data and security changes."),
+                          self.confirmations),
             W.setting_row(tr("Wait for an answer"), tr("After this long with no answer, Vayke takes it as a no."),
                           self.confirm_timeout),
         )

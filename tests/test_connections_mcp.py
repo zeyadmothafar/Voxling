@@ -42,6 +42,9 @@ def wait_for(cond, timeout=20.0):
 def manager_for(*specs: ServerSpec, secrets=None) -> M.ConnectionManager:
     cfg = ConnectionsConfig(enabled={s.id: True for s in specs}, allow_own=True, own=list(specs))
     mgr = M.ConnectionManager(secrets or MemorySecretStore(), cfg, save=None)
+    for s in specs:
+        if s.transport == "stdio":
+            mgr.approve(s.id)  # the user said yes to the program (None, and no yes, when it is not found)
     M.install(mgr)
     mgr.start()
     return mgr
@@ -360,6 +363,7 @@ def test_a_connect_while_a_program_is_starting_starts_it_once(tmp_path):
                       args=(SERVER, "stdio", "--count", str(count)), auth="none", curated=False, timeout_s=10)
     cfg = ConnectionsConfig(enabled={}, allow_own=True, own=[spec])
     mgr = M.ConnectionManager(MemorySecretStore(), cfg, save=None)
+    assert mgr.approve("notes") is not None
     try:
         mgr.start()
         cfg.enabled["notes"] = True

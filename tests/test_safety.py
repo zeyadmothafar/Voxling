@@ -483,11 +483,16 @@ CONFIRM_CASES = [
 ]
 
 
+# Deleting for good and typing into a password field are protected (core.allow_all): they still ask.
+_PROTECTED = {"press shift+delete", 'type #1 "pw-value-123"'}
+
+
 @pytest.mark.parametrize("line, kw, risk", CONFIRM_CASES)
 def test_confirmations_off_turns_confirm_into_allow(line, kw, risk):
     assert check(line, **kw).decision == "confirm"
     verdict = check(line, gate=SafetyGate(confirmations=False), **kw)
-    assert (verdict.decision, verdict.risk) == ("allow", risk)
+    expected = "confirm" if line in _PROTECTED else "allow"
+    assert (verdict.decision, verdict.risk) == (expected, risk)
     assert verdict.reason
 
 
