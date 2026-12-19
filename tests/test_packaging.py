@@ -438,7 +438,7 @@ def test_doctor_reports_app_connections(capsys, monkeypatch):
     r = doctor._Report()
     doctor._connections(r)
     out = capsys.readouterr().out
-    assert r.failed == 0 and "[ off] App connections" in out and "[connections]" in out
+    assert r.failed == 0 and "[ off] App connections" in out and "Add connections" in out
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     r = doctor._Report()
     doctor._connections(r)

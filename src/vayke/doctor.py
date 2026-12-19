@@ -443,14 +443,15 @@ def _camera(r: _Report) -> None:
 
 
 def _connections(r: _Report) -> None:
-    """App connections (Settings > Connections) need the optional ``mcp`` SDK; the installer ships it."""
+    """App connections (Settings > Connections) need the ``mcp`` SDK: a dependency, and the installer ships it."""
     from .connections import sdk_available
 
     if not sdk_available():
         if _frozen():
             r.fail("App connections", "the part that talks to apps (MCP) is missing", _how_to_reinstall())
         else:
-            r.off("App connections", 'the optional part is not installed; add it with  pip install -e ".[connections]"')
+            r.off("App connections", "the MCP package is not installed; press Add connections in Settings > "
+                  "Connections, or run  pip install -e .")
         return
     try:
         # What opening a connection imports, so a build that left a piece out shows up here.
