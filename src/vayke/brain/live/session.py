@@ -1229,7 +1229,8 @@ class LiveSession:
             self.d.events.notice("warn", N_("The camera stopped sending pictures. Vayke sees your screen again."),
                                  N_("It may have been unplugged or taken by another app."))
             self._spawn(self.write_context("[Vayke] The camera stopped sending pictures (unplugged, or taken by another "
-                                           "app), so it is off and you see the screen again. Tell the user."))
+                                           "app), so it is off and you see the screen again. Tell the user."
+                                           + self._language_reminder()))
         elif old is not None:
             log.info("live: camera off")
             self.d.events.notice("info", N_("The camera is off. Vayke sees your screen again."), "")
@@ -1616,7 +1617,7 @@ class LiveSession:
         if (self._reply_since is not None and self._reply_prompted and steps is self._job_steps
                 and self._can_remind(self._progress) and not self._speaker_has_audio()):
             self._timing_reminded()
-            await self._send_text_safe(REPLY_TEXT)
+            await self._send_text_safe(REPLY_TEXT + self._language_reminder())
 
     def _watch_stall(self, now: float) -> None:
         """Gemini Live sometimes stops dead mid-request: half a sentence ("Finding the"), then
@@ -2454,7 +2455,8 @@ class LiveSession:
             title = (getattr(window, "title", "") or "the window in front")[:80]
             note = (f"[Vayke] The picture of {title} is black: it is probably a protected video or a game in "
                     "exclusive full-screen, which Windows won't let Vayke see. Don't guess what is on it; tell "
-                    "the user if it matters." if black else "[Vayke] The screen is visible again.")
+                    "the user if it matters." + self._language_reminder() if black
+                    else "[Vayke] The screen is visible again.")
             log.info("live: the screen capture is %s", "black (protected or exclusive full-screen)" if black else "visible again")
             self._spawn(self.write_context(note))
         if self._last_frame is not None and frame_diff(self._last_frame, frame) < SAME_FRAME:
