@@ -409,7 +409,7 @@
   },
   {
     "text": "Check your internet connection and try again.",
-    "where": "src/vayke/brain/live/gemini.py:89, src/vayke/brain/live/openai_realtime.py:167, src/vayke/brain/live/session.py:482, src/vayke/voice/stt.py:273",
+    "where": "src/vayke/brain/live/gemini.py:89, src/vayke/brain/live/openai_realtime.py:167, src/vayke/brain/live/session.py:486, src/vayke/voice/stt.py:273",
     "note": "hint under an error in a conversation Hint under a notice or an error: what the user can do about it."
   },
   {
@@ -714,92 +714,92 @@
   },
   {
     "text": "Vayke could not start the conversation.",
-    "where": "src/vayke/brain/live/session.py:482",
+    "where": "src/vayke/brain/live/session.py:486",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Vayke could not open the microphone or the speakers.",
-    "where": "src/vayke/brain/live/session.py:500",
+    "where": "src/vayke/brain/live/session.py:504",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Check that a microphone is connected and that Windows lets apps use it.",
-    "where": "src/vayke/brain/live/session.py:501",
+    "where": "src/vayke/brain/live/session.py:505",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation was cut off.",
-    "where": "src/vayke/brain/live/session.py:1029",
+    "where": "src/vayke/brain/live/session.py:1033",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Start it again in a moment.",
-    "where": "src/vayke/brain/live/session.py:1029",
+    "where": "src/vayke/brain/live/session.py:1033",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation hit a problem.",
-    "where": "src/vayke/brain/live/session.py:1141, src/vayke/brain/live/session.py:1143",
+    "where": "src/vayke/brain/live/session.py:1147, src/vayke/brain/live/session.py:1149",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "The camera is on. Vayke sees it instead of your screen.",
-    "where": "src/vayke/brain/live/session.py:1196",
+    "where": "src/vayke/brain/live/session.py:1202",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Say \"stop the camera\" when you're done.",
-    "where": "src/vayke/brain/live/session.py:1197",
+    "where": "src/vayke/brain/live/session.py:1203",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The camera stopped sending pictures. Vayke sees your screen again.",
-    "where": "src/vayke/brain/live/session.py:1200",
-    "note": "Notice in the panel (and a Windows notification): what happened."
-  },
-  {
-    "text": "It may have been unplugged or taken by another app.",
-    "where": "src/vayke/brain/live/session.py:1201",
-    "note": "Hint under a notice or an error: what the user can do about it."
-  },
-  {
-    "text": "The camera is off. Vayke sees your screen again.",
     "where": "src/vayke/brain/live/session.py:1206",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
+    "text": "It may have been unplugged or taken by another app.",
+    "where": "src/vayke/brain/live/session.py:1207",
+    "note": "Hint under a notice or an error: what the user can do about it."
+  },
+  {
+    "text": "The camera is off. Vayke sees your screen again.",
+    "where": "src/vayke/brain/live/session.py:1212",
+    "note": "Notice in the panel (and a Windows notification): what happened."
+  },
+  {
     "text": "Could not hear that",
-    "where": "src/vayke/brain/live/session.py:1476, src/vayke/controller.py:1493, src/vayke/controller.py:1500",
+    "where": "src/vayke/brain/live/session.py:1512, src/vayke/controller.py:1505, src/vayke/controller.py:1512",
     "note": "Notice in the panel (and a Windows notification): what happened. Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
     "text": "No answer yet. Check your internet connection and try again.",
-    "where": "src/vayke/brain/live/session.py:1488, src/vayke/ui/widgets.py:3556",
+    "where": "src/vayke/brain/live/session.py:1524, src/vayke/ui/widgets.py:3556",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "The conversation ended after {span} of quiet.",
-    "where": "src/vayke/brain/live/session.py:1976",
+    "where": "src/vayke/brain/live/session.py:2012",
     "note": "Notice in the panel (and a Windows notification): what happened. {span} is a length of time, such as \"a minute\" Placeholders {span} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Start it again whenever you want to talk.",
-    "where": "src/vayke/brain/live/session.py:1977",
+    "where": "src/vayke/brain/live/session.py:2013",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation ended because it reached {span}.",
-    "where": "src/vayke/brain/live/session.py:1983",
+    "where": "src/vayke/brain/live/session.py:2019",
     "note": "Notice in the panel (and a Windows notification): what happened. {span} is the time limit, such as \"20 minutes\" Placeholders {span} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Start a new one whenever you want to keep going.",
-    "where": "src/vayke/brain/live/session.py:1984",
+    "where": "src/vayke/brain/live/session.py:2020",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Working",
-    "where": "src/vayke/brain/live/session.py:2229, src/vayke/ui/panel.py:73, src/vayke/ui/shell_live.py:49",
+    "where": "src/vayke/brain/live/session.py:2265, src/vayke/ui/panel.py:73, src/vayke/ui/shell_live.py:49",
     "note": "a one-word state beside the name Vayke at the top of the panel the live button while Vayke acts on the PC; best under ~22 characters"
   },
   {
@@ -1073,7 +1073,7 @@
   },
   {
     "text": "The details are in the log file.",
-    "where": "src/vayke/brain/loop.py:403, src/vayke/controller.py:1281",
+    "where": "src/vayke/brain/loop.py:403, src/vayke/controller.py:1293",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
@@ -1083,7 +1083,7 @@
   },
   {
     "text": "Stopped",
-    "where": "src/vayke/brain/loop.py:450, src/vayke/brain/workflows.py:1240, src/vayke/controller.py:985",
+    "where": "src/vayke/brain/loop.py:450, src/vayke/brain/workflows.py:1240, src/vayke/controller.py:986",
     "note": "Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
@@ -1648,7 +1648,7 @@
   },
   {
     "text": "Spoken replies",
-    "where": "src/vayke/brain/providers/open_models.py:83, src/vayke/controller.py:403, src/vayke/controller.py:1759, src/vayke/ui/onboarding.py:485, src/vayke/ui/onboarding.py:489, src/vayke/ui/settings.py:855, src/vayke/ui/settings.py:883",
+    "where": "src/vayke/brain/providers/open_models.py:83, src/vayke/controller.py:404, src/vayke/controller.py:1771, src/vayke/ui/onboarding.py:485, src/vayke/ui/onboarding.py:489, src/vayke/ui/settings.py:855, src/vayke/ui/settings.py:883",
     "note": "heading in the open models guide A part of Vayke, in the notice \"{part} is not available (...)\". Switch label. Settings row: a title or its one-line description."
   },
   {
@@ -2392,289 +2392,289 @@
   },
   {
     "text": "{part} is not available ({error}).",
-    "where": "src/vayke/controller.py:336",
+    "where": "src/vayke/controller.py:337",
     "note": "{part} is a part of Vayke, such as \"Screen capture\"; {error} is a technical reason Placeholders {error}, {part} are filled in by Vayke: keep them, you may move them. {error} is a technical name or reason, usually in English."
   },
   {
     "text": "High-DPI support",
-    "where": "src/vayke/controller.py:346",
+    "where": "src/vayke/controller.py:347",
     "note": "A part of Vayke, in the notice \"{part} is not available (...)\"."
   },
   {
     "text": "Screen capture",
-    "where": "src/vayke/controller.py:389",
-    "note": "A part of Vayke, in the notice \"{part} is not available (...)\"."
-  },
-  {
-    "text": "Window control",
     "where": "src/vayke/controller.py:390",
     "note": "A part of Vayke, in the notice \"{part} is not available (...)\"."
   },
   {
+    "text": "Window control",
+    "where": "src/vayke/controller.py:391",
+    "note": "A part of Vayke, in the notice \"{part} is not available (...)\"."
+  },
+  {
     "text": "Accessibility (UI Automation)",
-    "where": "src/vayke/controller.py:398",
+    "where": "src/vayke/controller.py:399",
     "note": "A part of Vayke, in the notice \"{part} is not available (...)\"."
   },
   {
     "text": "Mouse and keyboard control",
-    "where": "src/vayke/controller.py:400",
-    "note": "A part of Vayke, in the notice \"{part} is not available (...)\"."
-  },
-  {
-    "text": "The stop shortcut and hold-to-talk",
     "where": "src/vayke/controller.py:401",
     "note": "A part of Vayke, in the notice \"{part} is not available (...)\"."
   },
   {
-    "text": "The microphone",
+    "text": "The stop shortcut and hold-to-talk",
     "where": "src/vayke/controller.py:402",
     "note": "A part of Vayke, in the notice \"{part} is not available (...)\"."
   },
   {
-    "text": "Vayke can see the whole screen again.",
-    "where": "src/vayke/controller.py:437"
+    "text": "The microphone",
+    "where": "src/vayke/controller.py:403",
+    "note": "A part of Vayke, in the notice \"{part} is not available (...)\"."
   },
   {
-    "text": "Vayke already sees the whole screen.",
+    "text": "Vayke can see the whole screen again.",
     "where": "src/vayke/controller.py:438"
   },
   {
+    "text": "Vayke already sees the whole screen.",
+    "where": "src/vayke/controller.py:439"
+  },
+  {
     "text": "Vayke could not start its screen and window access.",
-    "where": "src/vayke/controller.py:441, src/vayke/controller.py:807, src/vayke/controller.py:1159, src/vayke/workflow_control.py:147",
+    "where": "src/vayke/controller.py:442, src/vayke/controller.py:808, src/vayke/controller.py:1171, src/vayke/workflow_control.py:147",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Vayke could not find a window for \"{name}\". Open it first.",
-    "where": "src/vayke/controller.py:448",
+    "where": "src/vayke/controller.py:449",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Vayke could not find that window.",
-    "where": "src/vayke/controller.py:453"
+    "where": "src/vayke/controller.py:454"
   },
   {
     "text": "Vayke now sees only {app}, and acts only there. Say \"share the whole screen\" to widen it.",
-    "where": "src/vayke/controller.py:461",
+    "where": "src/vayke/controller.py:462",
     "note": "Placeholders {app} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "{app} is closed or minimised, so Vayke is not sending any picture of the screen.",
-    "where": "src/vayke/controller.py:469",
+    "where": "src/vayke/controller.py:470",
     "note": "Notice in the panel (and a Windows notification): what happened. Placeholders {app} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Open it again, or say \"share the whole screen\".",
-    "where": "src/vayke/controller.py:471",
+    "where": "src/vayke/controller.py:472",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Restart Vayke. The log file has details.",
-    "where": "src/vayke/controller.py:808, src/vayke/controller.py:1160, src/vayke/workflow_control.py:148",
+    "where": "src/vayke/controller.py:809, src/vayke/controller.py:1172, src/vayke/workflow_control.py:148",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Before Vayke can look at your screen, it needs you to accept what it sends to the AI service.",
-    "where": "src/vayke/controller.py:853, src/vayke/workflow_control.py:153",
+    "where": "src/vayke/controller.py:854, src/vayke/workflow_control.py:153",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Waiting for you",
-    "where": "src/vayke/controller.py:1006",
+    "where": "src/vayke/controller.py:1007",
     "note": "Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
     "text": "The conversation stopped responding, so Vayke closed it.",
-    "where": "src/vayke/controller.py:1137",
+    "where": "src/vayke/controller.py:1149",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Start a new one. If this keeps happening, restart Vayke.",
-    "where": "src/vayke/controller.py:1138",
+    "where": "src/vayke/controller.py:1150",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "This conversation is private and stays on this PC, so Vayke does not start a conversation online.",
-    "where": "src/vayke/controller.py:1166",
+    "where": "src/vayke/controller.py:1178",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Hold the shortcut to talk, or type your request.",
-    "where": "src/vayke/controller.py:1168",
+    "where": "src/vayke/controller.py:1180",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Conversations go online, so Vayke does not start one while an AI on this PC is selected.",
-    "where": "src/vayke/controller.py:1177",
+    "where": "src/vayke/controller.py:1189",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "To talk with Vayke, pick Google or OpenAI in Settings > Your key. Or choose \"Hold to talk\" in Settings > Conversation and speak one request at a time.",
-    "where": "src/vayke/controller.py:1178",
+    "where": "src/vayke/controller.py:1190",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Before Vayke can listen and look at your screen, it needs you to accept what it sends to the AI service.",
-    "where": "src/vayke/controller.py:1186",
+    "where": "src/vayke/controller.py:1198",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Finish setup to continue.",
-    "where": "src/vayke/controller.py:1187, src/vayke/controller.py:854, src/vayke/workflow_control.py:154",
+    "where": "src/vayke/controller.py:1199, src/vayke/controller.py:855, src/vayke/workflow_control.py:154",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Could not start",
-    "where": "src/vayke/controller.py:1267, src/vayke/controller.py:1283",
+    "where": "src/vayke/controller.py:1279, src/vayke/controller.py:1295",
     "note": "Status of a live conversation, beside the orb and on the live button: keep it short."
   },
   {
     "text": "Check your microphone in Settings > Voice.",
-    "where": "src/vayke/controller.py:1277",
+    "where": "src/vayke/controller.py:1289",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation could not start ({error}).",
-    "where": "src/vayke/controller.py:1280",
+    "where": "src/vayke/controller.py:1292",
     "note": "Notice in the panel (and a Windows notification): what happened. Placeholders {error} are filled in by Vayke: keep them, you may move them. {error} is a technical name or reason, usually in English."
   },
   {
     "text": "No microphone was found.",
-    "where": "src/vayke/controller.py:1379",
+    "where": "src/vayke/controller.py:1391",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Plug one in, or type your request instead.",
-    "where": "src/vayke/controller.py:1379",
+    "where": "src/vayke/controller.py:1391",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The microphone could not be opened.",
-    "where": "src/vayke/controller.py:1386",
+    "where": "src/vayke/controller.py:1398",
     "note": "A sentence shown on its own beside another one (a message and its hint)."
   },
   {
     "text": "Speech-to-text could not start.",
-    "where": "src/vayke/controller.py:1457",
+    "where": "src/vayke/controller.py:1469",
     "note": "A sentence shown on its own beside another one (a message and its hint)."
   },
   {
     "text": "Check Settings > Voice.",
-    "where": "src/vayke/controller.py:1458, src/vayke/controller.py:1387",
+    "where": "src/vayke/controller.py:1470, src/vayke/controller.py:1399",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "This conversation stays on this PC, and speech is turned into text online.",
-    "where": "src/vayke/controller.py:1464",
+    "where": "src/vayke/controller.py:1476",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Type your request, or choose speech to text on this PC in Settings > Voice.",
-    "where": "src/vayke/controller.py:1465",
+    "where": "src/vayke/controller.py:1477",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Voice is not set up yet.",
-    "where": "src/vayke/controller.py:1469",
+    "where": "src/vayke/controller.py:1481",
     "note": "a notice"
   },
   {
     "text": "Open Settings > Voice, or type your request.",
-    "where": "src/vayke/controller.py:1476",
+    "where": "src/vayke/controller.py:1488",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Turning speech into text",
-    "where": "src/vayke/controller.py:1481",
+    "where": "src/vayke/controller.py:1493",
     "note": "Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
     "text": "Speech-to-text failed ({error}).",
-    "where": "src/vayke/controller.py:1498",
+    "where": "src/vayke/controller.py:1510",
     "note": "Notice in the panel (and a Windows notification): what happened. Placeholders {error} are filled in by Vayke: keep them, you may move them. {error} is a technical name or reason, usually in English."
   },
   {
     "text": "Try again, or type your request.",
-    "where": "src/vayke/controller.py:1499",
+    "where": "src/vayke/controller.py:1511",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "You took over",
-    "where": "src/vayke/controller.py:1558, src/vayke/controller.py:1549",
+    "where": "src/vayke/controller.py:1570, src/vayke/controller.py:1561",
     "note": "Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
     "text": "Vayke cannot use your mouse until you allow it.",
-    "where": "src/vayke/controller.py:1572",
+    "where": "src/vayke/controller.py:1584",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Turn it on in Settings > Safety.",
-    "where": "src/vayke/controller.py:1572",
+    "where": "src/vayke/controller.py:1584",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Private mode is off.",
-    "where": "src/vayke/controller.py:1615"
+    "where": "src/vayke/controller.py:1627"
   },
   {
     "text": "\"On this PC only\" is already off.",
-    "where": "src/vayke/controller.py:1621"
+    "where": "src/vayke/controller.py:1633"
   },
   {
     "text": "To keep a conversation on this PC, Vayke needs an AI on this PC. None is set up yet.",
-    "where": "src/vayke/controller.py:1625",
+    "where": "src/vayke/controller.py:1637",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "The open models guide shows how to set one up for free.",
-    "where": "src/vayke/controller.py:1626",
+    "where": "src/vayke/controller.py:1638",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Vayke asks before risky actions again.",
-    "where": "src/vayke/controller.py:1638"
+    "where": "src/vayke/controller.py:1650"
   },
   {
     "text": "Allow everything is already on. Turn it off from the tray menu.",
-    "where": "src/vayke/controller.py:1641"
+    "where": "src/vayke/controller.py:1653"
   },
   {
     "text": "To keep it off the internet too, choose Private and on this PC only.",
-    "where": "src/vayke/controller.py:1683"
+    "where": "src/vayke/controller.py:1695"
   },
   {
     "text": "Settings could not be saved ({error}).",
-    "where": "src/vayke/controller.py:1737",
+    "where": "src/vayke/controller.py:1749",
     "note": "Notice in the panel (and a Windows notification): what happened. Placeholders {error} are filled in by Vayke: keep them, you may move them. {error} is a technical name or reason, usually in English."
   },
   {
     "text": "That shortcut could not be used ({error}).",
-    "where": "src/vayke/controller.py:1742",
+    "where": "src/vayke/controller.py:1754",
     "note": "Notice in the panel (and a Windows notification): what happened. Placeholders {error} are filled in by Vayke: keep them, you may move them. {error} is a technical name or reason, usually in English."
   },
   {
     "text": "Pick another in Settings > Shortcuts.",
-    "where": "src/vayke/controller.py:1743",
+    "where": "src/vayke/controller.py:1755",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation ended because you picked an AI on this PC. Conversations go through Google.",
-    "where": "src/vayke/controller.py:1778",
+    "where": "src/vayke/controller.py:1790",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "To keep talking, choose \"Hold to talk\" in Settings > Conversation.",
-    "where": "src/vayke/controller.py:1779",
+    "where": "src/vayke/controller.py:1791",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The provider did not answer in time.",
-    "where": "src/vayke/controller.py:1810",
+    "where": "src/vayke/controller.py:1822",
     "note": "the result of checking a key"
   },
   {
     "text": "The check could not run ({error}).",
-    "where": "src/vayke/controller.py:1813",
+    "where": "src/vayke/controller.py:1825",
     "note": "the result of checking a key Placeholders {error} are filled in by Vayke: keep them, you may move them. {error} is a technical name or reason, usually in English."
   },
   {
@@ -6447,160 +6447,185 @@
   },
   {
     "text": "What's on my screen?",
-    "where": "src/vayke/ui/help_window.py:26, src/vayke/ui/help_window.py:34",
+    "where": "src/vayke/ui/help_window.py:27, src/vayke/ui/help_window.py:35",
     "note": "an example of something to say to Vayke"
   },
   {
     "text": "Open Notepad and write a shopping list",
-    "where": "src/vayke/ui/help_window.py:27, src/vayke/ui/help_window.py:39",
+    "where": "src/vayke/ui/help_window.py:28, src/vayke/ui/help_window.py:40",
     "note": "an example of something to say to Vayke"
   },
   {
     "text": "Make a small Excel sheet of my weekly expenses",
-    "where": "src/vayke/ui/help_window.py:28, src/vayke/ui/help_window.py:44",
+    "where": "src/vayke/ui/help_window.py:29, src/vayke/ui/help_window.py:45",
     "note": "an example of something to say to Vayke"
   },
   {
     "text": "Your screen",
-    "where": "src/vayke/ui/help_window.py:33",
+    "where": "src/vayke/ui/help_window.py:34",
     "note": "a heading over example requests"
   },
   {
     "text": "Explain this error message",
-    "where": "src/vayke/ui/help_window.py:35",
-    "note": "an example of something to say to Vayke"
-  },
-  {
-    "text": "Summarise this page in three lines",
     "where": "src/vayke/ui/help_window.py:36",
     "note": "an example of something to say to Vayke"
   },
   {
+    "text": "Summarise this page in three lines",
+    "where": "src/vayke/ui/help_window.py:37",
+    "note": "an example of something to say to Vayke"
+  },
+  {
     "text": "Apps and files",
-    "where": "src/vayke/ui/help_window.py:38",
+    "where": "src/vayke/ui/help_window.py:39",
     "note": "a heading over example requests"
   },
   {
     "text": "Open my Downloads folder and sort by date",
-    "where": "src/vayke/ui/help_window.py:40",
-    "note": "an example of something to say to Vayke"
-  },
-  {
-    "text": "Find the PDF I downloaded yesterday",
     "where": "src/vayke/ui/help_window.py:41",
     "note": "an example of something to say to Vayke"
   },
   {
+    "text": "Find the PDF I downloaded yesterday",
+    "where": "src/vayke/ui/help_window.py:42",
+    "note": "an example of something to say to Vayke"
+  },
+  {
     "text": "Office",
-    "where": "src/vayke/ui/help_window.py:43",
+    "where": "src/vayke/ui/help_window.py:44",
     "note": "a heading over example requests (Word, Excel, PowerPoint)"
   },
   {
     "text": "Write a short thank-you letter in Word",
-    "where": "src/vayke/ui/help_window.py:45",
-    "note": "an example of something to say to Vayke"
-  },
-  {
-    "text": "Make a five-slide presentation about healthy breakfasts",
     "where": "src/vayke/ui/help_window.py:46",
     "note": "an example of something to say to Vayke"
   },
   {
+    "text": "Make a five-slide presentation about healthy breakfasts",
+    "where": "src/vayke/ui/help_window.py:47",
+    "note": "an example of something to say to Vayke"
+  },
+  {
     "text": "The web",
-    "where": "src/vayke/ui/help_window.py:48",
+    "where": "src/vayke/ui/help_window.py:49",
     "note": "a heading over example requests"
   },
   {
     "text": "What's the weather tomorrow?",
-    "where": "src/vayke/ui/help_window.py:49",
-    "note": "an example of something to say to Vayke"
-  },
-  {
-    "text": "Play relaxing music on YouTube",
     "where": "src/vayke/ui/help_window.py:50",
     "note": "an example of something to say to Vayke"
   },
   {
+    "text": "Play relaxing music on YouTube",
+    "where": "src/vayke/ui/help_window.py:51",
+    "note": "an example of something to say to Vayke"
+  },
+  {
     "text": "Learn your PC",
-    "where": "src/vayke/ui/help_window.py:52",
+    "where": "src/vayke/ui/help_window.py:53",
     "note": "a heading over example requests"
   },
   {
     "text": "Show me how to take a screenshot",
-    "where": "src/vayke/ui/help_window.py:53",
-    "note": "an example of something to say to Vayke"
-  },
-  {
-    "text": "Show me how to change my wallpaper",
     "where": "src/vayke/ui/help_window.py:54",
     "note": "an example of something to say to Vayke"
   },
   {
-    "text": "Turn the volume down a little",
+    "text": "Show me how to change my wallpaper",
     "where": "src/vayke/ui/help_window.py:55",
     "note": "an example of something to say to Vayke"
   },
   {
+    "text": "Turn the volume down a little",
+    "where": "src/vayke/ui/help_window.py:56",
+    "note": "an example of something to say to Vayke"
+  },
+  {
     "text": "For fun",
-    "where": "src/vayke/ui/help_window.py:57",
+    "where": "src/vayke/ui/help_window.py:58",
     "note": "a heading over example requests"
   },
   {
     "text": "Draw a cat in Paint",
-    "where": "src/vayke/ui/help_window.py:58",
-    "note": "an example of something to say to Vayke"
-  },
-  {
-    "text": "Tell me a short joke",
     "where": "src/vayke/ui/help_window.py:59",
     "note": "an example of something to say to Vayke"
   },
   {
+    "text": "Tell me a short joke",
+    "where": "src/vayke/ui/help_window.py:60",
+    "note": "an example of something to say to Vayke"
+  },
+  {
+    "text": "Allow everything is on: Vayke acts without asking. Money and passwords still ask.",
+    "where": "src/vayke/ui/help_window.py:67",
+    "note": "help line beside the orange lightning badge on the orb"
+  },
+  {
+    "text": "Private conversation: nothing is saved.",
+    "where": "src/vayke/ui/help_window.py:68",
+    "note": "help line beside the orange shield badge on the orb"
+  },
+  {
+    "text": "Vayke can see your camera.",
+    "where": "src/vayke/ui/help_window.py:69",
+    "note": "help line beside the red camera badge on the orb"
+  },
+  {
     "text": "What can I say?",
-    "where": "src/vayke/ui/help_window.py:74, src/vayke/ui/help_window.py:83, src/vayke/ui/history.py:463, src/vayke/ui/panel.py:1645, src/vayke/ui/settings.py:1713, src/vayke/ui/tray.py:218",
+    "where": "src/vayke/ui/help_window.py:104, src/vayke/ui/help_window.py:113, src/vayke/ui/history.py:463, src/vayke/ui/panel.py:1645, src/vayke/ui/settings.py:1713, src/vayke/ui/tray.py:218",
     "note": "Link. opens a list of example requests Button label: keep it short. Menu item. menu item; opens a list of example requests"
   },
   {
     "text": "Talk to Vayke the way you would to a person. These work well to start with.",
-    "where": "src/vayke/ui/help_window.py:93"
+    "where": "src/vayke/ui/help_window.py:123"
   },
   {
     "text": "Press {keys} and say one, or click one to put it in the ask box.",
-    "where": "src/vayke/ui/help_window.py:97",
+    "where": "src/vayke/ui/help_window.py:127",
     "note": "{keys} is a shortcut such as Ctrl+Win Placeholders {keys} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Click one to put it in the ask box, or click the orb and say it.",
-    "where": "src/vayke/ui/help_window.py:98"
+    "where": "src/vayke/ui/help_window.py:128"
   },
   {
     "text": "Put this in the box",
-    "where": "src/vayke/ui/help_window.py:106, src/vayke/ui/onboarding.py:610, src/vayke/ui/panel.py:955",
+    "where": "src/vayke/ui/help_window.py:136, src/vayke/ui/onboarding.py:610, src/vayke/ui/panel.py:955",
     "note": "Tooltip. tooltip of an example request"
   },
   {
+    "text": "Signs on the orb",
+    "where": "src/vayke/ui/help_window.py:141",
+    "note": "a heading over what the small badges on Vayke's orb mean"
+  },
+  {
+    "text": "Point at a sign to see what it means. Click it to change it.",
+    "where": "src/vayke/ui/help_window.py:151",
+    "note": "below the help lines about the badges on the orb"
+  },
+  {
     "text": "Vayke asks before anything risky, and Esc twice stops it at any time.",
-    "where": "src/vayke/ui/help_window.py:112"
+    "where": "src/vayke/ui/help_window.py:154"
   },
   {
     "text": "Talk normally, the way you would to a person. When you stop talking for a minute, the conversation ends by itself.",
-    "where": "src/vayke/ui/help_window.py:129"
+    "where": "src/vayke/ui/help_window.py:171"
   },
   {
     "text": "Vayke asks before anything risky. Say yes or click Allow to go ahead; say no, or just wait, and nothing happens.",
-    "where": "src/vayke/ui/help_window.py:131"
+    "where": "src/vayke/ui/help_window.py:173"
   },
   {
     "text": "When something goes wrong, tell Vayke what you see, or pick Show me how and do it together.",
-    "where": "src/vayke/ui/help_window.py:133"
+    "where": "src/vayke/ui/help_window.py:175"
   },
   {
     "text": "You can also just talk: click the orb, or use the talk shortcut.",
-    "where": "src/vayke/ui/help_window.py:134"
+    "where": "src/vayke/ui/help_window.py:176"
   },
   {
     "text": "Move your mouse at any time to take over. Esc twice stops everything.",
-    "where": "src/vayke/ui/help_window.py:135"
+    "where": "src/vayke/ui/help_window.py:177"
   },
   {
     "text": "Finished",
@@ -7640,27 +7665,67 @@
   },
   {
     "text": "Vayke overlay",
-    "where": "src/vayke/ui/overlay.py:182",
+    "where": "src/vayke/ui/overlay.py:184",
     "note": "Window title. Name of the invisible, click-through window that shows Vayke's orb and captions."
   },
   {
+    "text": "Turn off private conversation",
+    "where": "src/vayke/ui/overlay.py:997",
+    "note": "the one item of the menu a click on the shield badge by the orb opens"
+  },
+  {
+    "text": "Turn off the camera",
+    "where": "src/vayke/ui/overlay.py:999",
+    "note": "the one item of the menu a click on the camera badge by the orb opens"
+  },
+  {
+    "text": "Allow everything is on",
+    "where": "src/vayke/ui/overlay_hit.py:37, src/vayke/ui/panel.py:481",
+    "note": "screen-reader name of the orange lightning badge on Vayke's orb read aloud by screen readers: the setting \"Allow everything\" is on"
+  },
+  {
+    "text": "Allow everything is on: Vayke acts without asking. Money and passwords still ask. Click to change.",
+    "where": "src/vayke/ui/overlay_hit.py:38",
+    "note": "the tooltip of the orange lightning badge on the orb; a click opens Settings > Safety"
+  },
+  {
+    "text": "Private conversation",
+    "where": "src/vayke/ui/overlay_hit.py:42, src/vayke/ui/panel.py:425, src/vayke/ui/tray.py:224",
+    "note": "screen-reader name of the orange shield badge on Vayke's orb Menu item. menu item; turns private mode on or off"
+  },
+  {
+    "text": "Private conversation: nothing is saved. Click to turn it off.",
+    "where": "src/vayke/ui/overlay_hit.py:43",
+    "note": "the tooltip of the shield badge on the orb"
+  },
+  {
+    "text": "Camera on",
+    "where": "src/vayke/ui/overlay_hit.py:46",
+    "note": "screen-reader name of the red camera badge on Vayke's orb"
+  },
+  {
+    "text": "Vayke can see your camera. Click to turn it off.",
+    "where": "src/vayke/ui/overlay_hit.py:47",
+    "note": "the tooltip of the red camera badge on the orb"
+  },
+  {
     "text": "Click to start or end a conversation. Right-click to type instead.",
-    "where": "src/vayke/ui/overlay_hit.py:97",
+    "where": "src/vayke/ui/overlay_hit.py:120",
     "note": "Read by screen readers for Vayke's resting orb on the desktop."
   },
   {
     "text": "Unmute microphone",
-    "where": "src/vayke/ui/overlay_hit.py:135, src/vayke/ui/shell_live.py:408",
+    "where": "src/vayke/ui/overlay_hit.py:158, src/vayke/ui/shell_live.py:408",
     "note": "Accessible name, read aloud by screen readers. the small button beside the orb (and a menu item) while the microphone is muted in a conversation"
   },
   {
     "text": "Mute microphone",
-    "where": "src/vayke/ui/overlay_hit.py:137, src/vayke/ui/shell_live.py:409",
+    "where": "src/vayke/ui/overlay_hit.py:160, src/vayke/ui/shell_live.py:409",
     "note": "Accessible name, read aloud by screen readers. the small button beside the orb (and a menu item) during a conversation; Vayke stops hearing you until you unmute"
   },
   {
     "text": "Vayke does not hear you while the microphone is muted.",
-    "where": "src/vayke/ui/overlay_hit.py:138, src/vayke/ui/shell_live.py:442",
+    "where": "src/vayke/ui/overlay_hit.py:161, src/vayke/ui/shell_live.py:442",
     "note": "Accessible description, read aloud by screen readers. Read by screen readers for the mute button beside the orb Tooltip."
   },
   {
@@ -7724,11 +7789,6 @@
     "note": "Accessible name, read aloud by screen readers. Window title."
   },
   {
-    "text": "Private conversation",
-    "where": "src/vayke/ui/panel.py:425, src/vayke/ui/tray.py:224",
-    "note": "Menu item. menu item; turns private mode on or off"
-  },
-  {
     "text": "Private, this PC only",
     "where": "src/vayke/ui/panel.py:429",
     "note": "a short tag at the top of the panel: a private conversation that stays on this PC"
@@ -7737,11 +7797,6 @@
     "text": "Private",
     "where": "src/vayke/ui/panel.py:430",
     "note": "a one-word tag at the top of the panel: this conversation is private"
-  },
-  {
-    "text": "Allow everything is on",
-    "where": "src/vayke/ui/panel.py:481",
-    "note": "read aloud by screen readers: the setting \"Allow everything\" is on"
   },
   {
     "text": "Allow everything",

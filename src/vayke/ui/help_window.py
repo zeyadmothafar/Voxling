@@ -13,7 +13,8 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from . import widgets as W
@@ -59,6 +60,35 @@ EXAMPLE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
         N_("Tell me a short joke"),  # tr: an example of something to say to Vayke
     )),
 )
+
+
+# The small badges on the orb's rim, in the order they are explained here: (kind, what it means).
+BADGE_LINES: tuple[tuple[str, str], ...] = (
+    ("allow_all", N_("Allow everything is on: Vayke acts without asking. Money and passwords still ask.")),  # tr: help line beside the orange lightning badge on the orb
+    ("private", N_("Private conversation: nothing is saved.")),  # tr: help line beside the orange shield badge on the orb
+    ("camera", N_("Vayke can see your camera.")),  # tr: help line beside the red camera badge on the orb
+)
+
+
+class BadgeIcon(QWidget):
+    """One of the orb's badges, drawn the way the orb draws it, beside its help line."""
+
+    SIZE = 22
+
+    def __init__(self, kind: str) -> None:
+        super().__init__()
+        self.kind = kind
+        self.setFixedSize(QSize(self.SIZE, self.SIZE))
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        from .overlay_paint import paint_allow_all_badge, paint_camera_badge, paint_private_badge
+
+        paint = {"allow_all": paint_allow_all_badge, "private": paint_private_badge,
+                 "camera": paint_camera_badge}[self.kind]
+        p = QPainter(self)
+        paint(p, (1.0, 1.0, 20.0, 20.0))
+        p.end()
 
 
 def all_examples() -> list[str]:
@@ -108,6 +138,18 @@ class ExamplesWindow(W.Window):
                 self.buttons.append(b)
                 lay.addWidget(b)
             lay.addSpacing(4)
+        lay.addWidget(W.label(tr("Signs on the orb"), "section", wrap=True))  # tr: a heading over what the small badges on Vayke's orb mean
+        self.badge_lines: list = []
+        for kind, text in BADGE_LINES:
+            row = QHBoxLayout()
+            row.setSpacing(10)
+            row.addWidget(BadgeIcon(kind), 0, Qt.AlignmentFlag.AlignTop)
+            line = W.label(tr(text), "", wrap=True)
+            self.badge_lines.append(line)
+            row.addWidget(line, 1)
+            lay.addLayout(row)
+        lay.addWidget(W.label(tr("Point at a sign to see what it means. Click it to change it."), "muted", wrap=True))  # tr: below the help lines about the badges on the orb
+        lay.addSpacing(4)
         lay.addWidget(W.label(
             tr("Vayke asks before anything risky, and Esc twice stops it at any time."), "caption", wrap=True))
         lay.addStretch(1)

@@ -1211,6 +1211,15 @@ class LiveSession:
             log.info("live: camera off")
             self.d.events.notice("info", N_("The camera is off. Vayke sees your screen again."), "")
 
+    async def camera_off_by_user(self) -> None:
+        """The user clicked the camera badge by the orb: back to the screen, and the model is told."""
+        if self._camera is None:
+            self._camera_shown(False)
+            return
+        await self.set_camera(None)
+        await self.write_context("[Vayke] The user turned the camera off by clicking the orb's camera badge. "
+                                 "You see the screen again.")
+
     def reply_language(self) -> str:
         """The name of the language Vayke answers in ("Arabic"), or "" when it can't be named here.
 

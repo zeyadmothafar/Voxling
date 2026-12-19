@@ -11,7 +11,9 @@ One transparent, click-through window per display paints everything except
 the pill, which takes clicks and is therefore its own small window. During a
 conversation a small glass button beside the resting orb mutes the
 microphone; the overlay paints it and a small invisible window over it
-(``overlay_hit``) takes its clicks, as one does for the resting orb. All state
+(``overlay_hit``) takes its clicks, as one does for the resting orb and for
+each small badge on its rim (Allow everything, private, camera: pointing at
+one says what it means, clicking it changes it). All state
 lives in physical screen px (what the Bridge speaks); each window converts to
 its own display's device-independent pixels when it paints, and asks to
 repaint only the rectangles around what changed.
@@ -37,7 +39,7 @@ import time
 import warnings
 from typing import Callable, NamedTuple, Sequence
 
-from PySide6.QtCore import QObject, QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QPoint, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QCursor, QGuiApplication, QPainter, QPaintEvent, QScreen
 from PySide6.QtWidgets import QWidget
 
@@ -242,6 +244,9 @@ class Overlay(QObject):
         self._camera_place: tuple[int, Box] | None = None  # the camera badge (display key, local DIPs) while on
         self._private_place: tuple[int, Box] | None = None  # the private badge (display key, local DIPs) while on
         self._allow_all_place: tuple[int, Box] | None = None  # the Allow everything badge, while it is on
+        self._badges: dict = {}  # kind -> the badge's click spot (BadgeSpot), made when it first shows, real windows only
+        self._badge_rects: dict[str, tuple] = {}  # kind -> (physical rect, the orb spot's rect) it was last put at
+        self._badge_menu = None  # the small menu a click on the private or camera badge opens
         self._mute_fade = Tween(0.0)
         self._mute_hover = Tween(0.0)
         self._mute_press = False
@@ -488,6 +493,16 @@ class Overlay(QObject):
             self._mute.deleteLater()
             self._mute = None
             self._mute_rect = None
+        for spot in self._badges.values():
+            spot.hide()
+            spot.close()
+            spot.deleteLater()
+        self._badges.clear()
+        self._badge_rects.clear()
+        if self._badge_menu is not None:
+            self._badge_menu.close()
+            self._badge_menu.deleteLater()
+            self._badge_menu = None
         self._mute_place = None
         self._pill_request = None
         self._pill_place = None
@@ -816,7 +831,9 @@ class Overlay(QObject):
         # Every window, not up to the first that fails: the setting ("Let screenshots
         # show Vayke") must reach each of them.
         modes = [glass.capture_mode(w) for w in self._windows.values()]
-        for spot in (getattr(self, "_hit", None), getattr(self, "_mute", None), getattr(self, "_pill", None)):
+        spots = (getattr(self, "_hit", None), getattr(self, "_mute", None), getattr(self, "_pill", None),
+                 *getattr(self, "_badges", {}).values())
+        for spot in spots:
             if spot is not None:
                 glass.capture_mode(spot)
         self._windows_hidden = all(m == "live" for m in modes)
@@ -897,6 +914,103 @@ class Overlay(QObject):
     def camera_shown(self) -> bool:
         """The camera badge is by the orb."""
         return self._camera_place is not None
+
+    def badge_spot(self, kind: str):
+        """The click spot over a badge ("allow_all", "private" or "camera"), once made; None in headless use."""
+        return self._badges.get(kind)
+
+    def badge_placement(self, kind: str) -> tuple[int, Box] | None:
+        """Where a badge is painted (display key, local DIPs), or None while it is off."""
+        return {"allow_all": self._allow_all_place, "private": self._private_place,
+                "camera": self._camera_place}.get(kind)
+
+    def _make_badge_spot(self, kind: str):
+        """The click spot over one badge, made the first time it shows at home."""
+        try:
+            from .overlay_hit import BadgeSpot
+
+            spot = BadgeSpot(kind)
+            spot.clicked.connect(self._badge_clicked)
+            hwnd = int(spot.winId())
+            if self._native():
+                win32.ensure_ex_style(hwnd, win32.PILL_EX_STYLE)
+            self._register(spot, hwnd)
+            if self._native():
+                glass.hidden_from_capture(spot)
+            self._badges[kind] = spot
+            return spot
+        except Exception:
+            log.exception("a badge's click spot could not be created")
+            return None
+
+    def _sync_badge_spots(self, f) -> None:
+        """Keep a click spot over each badge while the orb rests at home; hide the rest. A spot sits
+        above the orb's own spot (it overlaps the orb's rim a little), so it is raised again whenever
+        the orb's spot moved."""
+        if self._headless:
+            return
+        home = self._at_home(f)
+        for kind in ("allow_all", "private", "camera"):
+            place = self.badge_placement(kind)
+            mon = self._monitor(place[0]) if place is not None else None
+            spot = self._badges.get(kind)
+            if not home or mon is None:
+                if spot is not None and spot.isVisible():
+                    spot.hide()
+                self._badge_rects.pop(kind, None)
+                continue
+            if spot is None:
+                spot = self._make_badge_spot(kind)
+                if spot is None:
+                    continue
+            x, y, w, h = place[1]  # type: ignore[index]
+            px, py = mon.to_physical(x + w / 2.0, y + h / 2.0)
+            size = round(spot.width() * mon.dpr)
+            rect = (int(round(px - size / 2)), int(round(py - size / 2)), size, size)
+            key = (rect, self._hit_rect)
+            if key == self._badge_rects.get(kind) and spot.isVisible():
+                continue
+            self._badge_rects[kind] = key
+            qscreen = self._qscreens.get(mon.key)
+            handle = spot.windowHandle()
+            if qscreen is not None and handle is not None and handle.screen() is not qscreen:
+                handle.setScreen(qscreen)
+            lx, ly = mon.to_local(rect[0], rect[1])
+            spot.move(int(mon.qt_x + lx), int(mon.qt_y + ly))
+            if not spot.isVisible():
+                spot.show()
+            spot.raise_()
+            if self._native():
+                hwnd = int(spot.winId())
+                win32.ensure_ex_style(hwnd, win32.PILL_EX_STYLE)
+                win32.set_window_rect(hwnd, *rect)
+                win32.raise_topmost(hwnd)
+
+    def _badge_clicked(self, kind: str) -> None:
+        """A badge was clicked: Allow everything opens its place in Settings; private and the camera
+        offer to turn themselves off (a small glass menu by the badge)."""
+        b = self._ctx.bridge
+        if kind == "allow_all":
+            b.showSettingsRequested.emit("safety")
+            return
+        if kind == "private" and self.private_shown():
+            self._offer_off(tr("Turn off private conversation"), lambda: b.privateRequested.emit("off"))  # tr: the one item of the menu a click on the shield badge by the orb opens
+        elif kind == "camera" and self.camera_shown():
+            self._offer_off(tr("Turn off the camera"), b.cameraOffRequested.emit)  # tr: the one item of the menu a click on the camera badge by the orb opens
+
+    def _offer_off(self, text: str, turn_off: Callable[[], None]) -> None:
+        """A small glass menu above the pointer with one item that turns the badge's mode off."""
+        from . import shell_glass as SG
+
+        if self._badge_menu is not None:
+            self._badge_menu.close()
+            self._badge_menu.deleteLater()
+        menu = self._badge_menu = SG.GlassMenu()
+        action = menu.addAction(text)
+        action.triggered.connect(turn_off)
+        pane_h = menu.sizeHint().height() - 2 * menu.M
+        at = QCursor.pos()
+        menu.popup_at(at - QPoint(0, pane_h + 10))
 
     def _mute_clicked(self) -> None:
         """The mute button was clicked: ask the controller; the look follows ``liveMuted``."""
@@ -996,6 +1110,8 @@ class Overlay(QObject):
             self._hit.retranslate()
         if self._mute is not None:
             self._mute.retranslate()
+        for spot in self._badges.values():
+            spot.retranslate()
         if self._pill is not None:
             self._pill.retranslate()
             if self._pill.active:
@@ -1203,6 +1319,7 @@ class Overlay(QObject):
             box = clamp_box(allow_all_badge_box(f, m, rtl=i18n.is_rtl()), inset(m.work_bounds(), 2.0))
             self._allow_all_place = (m.key, snap_box(box, m.dpr))
             avoid(*self._allow_all_place)
+        self._sync_badge_spots(f)
         if self._pill_place is not None and self._pill is not None and self._pill.active:
             avoid(self._pill_place[0].key, self._pill_place[1])
 
