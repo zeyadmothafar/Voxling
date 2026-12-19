@@ -1744,6 +1744,8 @@
   "Vayke confirmation": "Confirmación de Vayke",
   "Vayke could not bring that window to the front, so it did not click or type anything. Click the window once, then ask again.": "Vayke no pudo traer esa ventana al frente, así que no hizo clic ni escribió nada. Haz clic una vez en la ventana y vuelve a pedirlo.",
   "Vayke could not bring the browser window with the video to the front.": "Vayke no pudo traer al frente la ventana del navegador con el vídeo.",
+  "Vayke could not check the window in front for password fields, so it did not look at the screen. Try again in a moment.": "Vayke no pudo comprobar si la ventana en primer plano tiene campos de contraseña, así que no miró la pantalla. Inténtalo de nuevo en un momento.",
+  "Vayke could not check the window in front for password fields, so it took no screenshot. Try again in a moment.": "Vayke no pudo comprobar si la ventana en primer plano tiene campos de contraseña, así que no hizo la captura de pantalla. Inténtalo de nuevo en un momento.",
   "Vayke could not check these files first, so it asks.": "Vayke no pudo revisar antes estos archivos, así que pregunta.",
   "Vayke could not check your app permissions, so it did not do this.": "Vayke no pudo comprobar los permisos de tus apps, así que no lo hizo.",
   "Vayke could not do that as it was asked.": "Vayke no pudo hacerlo tal como se pidió.",

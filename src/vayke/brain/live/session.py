@@ -2138,6 +2138,8 @@ class LiveSession:
         except TimeoutError:
             # Left behind so the next beat can check again; a tool call never waits for it either.
             log.warning("checking the screen for a summary took over %.0f s; skipped", WATCH_LIMIT_S)
+        except CaptureError:
+            pass  # no picture (a locked screen, a window not checked for password fields): the next beat looks again
         except Exception:
             log.warning("checking the screen for a summary failed", exc_info=True)
 
