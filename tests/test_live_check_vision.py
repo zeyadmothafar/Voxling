@@ -6,12 +6,12 @@ import io
 
 from PIL import Image
 
-from vayke.brain.live import tools as tools_mod
-from vayke.brain.live.prompt import check_messages, parse_check
-from vayke.brain.live.tools import (
+from voxling.brain.live import tools as tools_mod
+from voxling.brain.live.prompt import check_messages, parse_check
+from voxling.brain.live.tools import (
     CHECK_STATE_CHARS, _Before, asks_about_change, blind_areas, crop_frame, place, state_text,
 )
-from vayke.core.types import Element, ElementTable, Frame, WindowInfo
+from voxling.core.types import Element, ElementTable, Frame, WindowInfo
 from tests.test_brain_loop import FakeCapture, FakeElements
 from tests.test_live_session import call_tool, make, run
 from tests.test_live_tools import ChoiceDecider, TableElements, el
@@ -74,7 +74,7 @@ class Result:
 
 
 class FakeOcr:
-    """``vayke.win.ocr`` stand-in: reads ``lines`` (text, (x1, y1, x2, y2) in the picture's px)."""
+    """``voxling.win.ocr`` stand-in: reads ``lines`` (text, (x1, y1, x2, y2) in the picture's px)."""
 
     def __init__(self, lines=(), *, delay=0.0, fail=None):
         self.lines, self.delay, self.fail = (lines if callable(lines) else list(lines)), delay, fail
@@ -171,7 +171,7 @@ def test_check_sends_exact_state_first_then_the_window_at_full_resolution():
 def test_check_picture_is_capped_and_sent_without_controls_when_the_window_is_elevated():
     async def main():
         h = await started(["no: nothing there"], img=picture((10, 10, 10), (2560, 1440)))
-        h.cap.displays = lambda: [__import__("vayke.core.types", fromlist=["Display"]).Display(
+        h.cap.displays = lambda: [__import__("voxling.core.types", fromlist=["Display"]).Display(
             id=1, x=0, y=0, width=2560, height=1440, primary=True)]
         h.shell.window = WindowInfo(hwnd=100, pid=1, app="admin", title="Admin", rect=(0, 0, 2560, 1440),
                                     elevated=True)

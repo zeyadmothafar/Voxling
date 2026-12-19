@@ -7,8 +7,8 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
 
-from vayke.skills import web
-from vayke.skills.base import REGISTRY, SkillContext
+from voxling.skills import web
+from voxling.skills.base import REGISTRY, SkillContext
 
 
 @pytest.fixture

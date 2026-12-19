@@ -20,8 +20,8 @@ from types import SimpleNamespace
 import pytest
 
 from tests.test_skills_office import FakeExcel, FakeSheet, _gone, _installed, com, ctx, run  # noqa: F401
-from vayke.skills import office
-from vayke.skills.base import REGISTRY, FunctionSkill, SkillResult, load_all
+from voxling.skills import office
+from voxling.skills.base import REGISTRY, FunctionSkill, SkillResult, load_all
 
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 SALES = [12400, 11800, 13950, 14200, 15100, 16800, 17250, 16900, 15400, 14800, 16100, 19800]
@@ -155,9 +155,9 @@ def test_sorting_leaves_a_total_row_in_place(com, ctx):
 
 
 def test_the_prompts_send_a_total_row_to_its_skill():
-    from vayke.brain import prompt
-    from vayke.brain.live import prompt as live_prompt
-    from vayke.brain.live import tools as live_tools
+    from voxling.brain import prompt
+    from voxling.brain.live import prompt as live_prompt
+    from voxling.brain.live import tools as live_tools
 
     for text in (prompt.DOCUMENT_WORKFLOW, live_prompt._SKILLS):
         assert "office.excel_total_row (never office.excel_fill" in text
@@ -198,7 +198,7 @@ def test_the_whole_request_is_one_job_with_the_total_row_out_of_the_chart(com, t
     from tests.test_receipt_undo import _brain, _job
 
     load_all()
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path / "_vayke"))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path / "_voxling"))
     styled = []
 
     async def style(args, ctx):
@@ -254,7 +254,7 @@ def test_real_excel_the_whole_request_in_one_job(private_com, tmp_path, monkeypa
     from tests.test_receipt_undo import _brain, _job
 
     load_all()
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path / "_vayke"))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path / "_voxling"))
     home = tmp_path / "profile"
     (home / "Documents").mkdir(parents=True)
     names = ("office.excel_new", "office.excel_total_row", "office.excel_chart", "office.excel_chart_update")

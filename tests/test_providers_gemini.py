@@ -7,9 +7,9 @@ import base64
 import httpx
 import pytest
 
-from vayke.brain.providers import base
-from vayke.brain.providers.gemini_provider import GeminiProvider, sort_gemini_models, thinking_levels
-from vayke.core.types import ChatMessage, Provider, ProviderError
+from voxling.brain.providers import base
+from voxling.brain.providers.gemini_provider import GeminiProvider, sort_gemini_models, thinking_levels
+from voxling.core.types import ChatMessage, Provider, ProviderError
 
 from .test_providers_helpers import (
     JPEG,

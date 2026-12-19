@@ -1,9 +1,9 @@
-# Vayke architecture
+# Voxling architecture
 
-Vayke is a voice and screen agent for Windows 10 (version 2004 or later) and
+Voxling is a voice and screen agent for Windows 10 (version 2004 or later) and
 Windows 11. You say or type what you want; a model looks at your screen and a
 numbered list of the controls in the window you are using, writes one command
-per line, and Vayke carries each line out the moment it is complete.
+per line, and Voxling carries each line out the moment it is complete.
 
 It is one Python process (3.11+). There is no server and no second runtime.
 
@@ -33,12 +33,13 @@ Each file has one owner. Do not edit a file you do not own; if a contract
 needs to change, say so in your report instead.
 
 ```
-src/vayke/
+src/voxling/
   __init__.py  __main__.py  app.py  controller.py        lead
   workflow_control.py                                     lead (typed workflow requests)
   core/
     types.py     shared dataclasses and Protocols          lead (the contract: read it first)
     config.py    Settings, file locations                  lead
+    rename.py    move Vayke/Amrak folders to Voxling, once  lead
     commands.py  the command grammar: parser, formatter    core
     keys.py      canonical key names, VK table             core
     plan.py      Command -> list[InputEvent] (pure)        core
@@ -71,7 +72,7 @@ tests/           each owner writes tests for their own files
 
 ## The live conversation
 
-The main way to use Vayke. One realtime model (Gemini Live) hears the
+The main way to use Voxling. One realtime model (Gemini Live) hears the
 microphone, sees the screen at about one frame a second, speaks, and acts only
 by calling tools.
 
@@ -99,8 +100,8 @@ Rules that keep it safe and cheap:
   element table, and only falls back to a grounding model for a point when the
   table has no confident match.
 - Every action still goes through `Executor` and `SafetyGate`. A step the gate
-  wants confirmed is held by Vayke, not by the model: a spoken yes counts only
-  if Vayke's own code saw a user transcript line meaning yes after the request
+  wants confirmed is held by Voxling, not by the model: a spoken yes counts only
+  if Voxling's own code saw a user transcript line meaning yes after the request
   was raised. The model saying "approved" is not enough.
 - A conversation is billed while it is open, so the session ends itself after
   `live_silence_end_s` of silence and after `live_max_minutes` at most. Frames
@@ -117,9 +118,9 @@ Rules that keep it safe and cheap:
   interrupts that turn.
 - The conversation speaks the language chosen in Settings > Voice, or with
   Auto the language the user speaks (the display language only until that can
-  be told). Tool results then carry `answer_in`, Vayke's notes a reminder, and
+  be told). Tool results then carry `answer_in`, Voxling's notes a reminder, and
   skills with a `language` argument (the video summary) get it filled in.
-- At the conversation's spending limit nothing more runs and Vayke asks, aloud
+- At the conversation's spending limit nothing more runs and Voxling asks, aloud
   and on the pill (`kind: "limit"`), whether to raise it for this conversation
   (`spending.raise_step`); a no or no answer ends it. Day and month limits end
   it and change only in Settings > Spending.
@@ -150,7 +151,7 @@ screen_job start ──► ScreenWorker (brain/screen_worker.py)
    loop: Shot (full-resolution picture of the window in front + its accessible controls)
          ──► computer-use model (brain/computer_use.py) ──► actions
          ──► Hand / control ──► Executor (gate, kill switch, mode) ──► new Shot, what changed
-   finish ──► done-check (before vs now, the check model) ──► [Vayke] note
+   finish ──► done-check (before vs now, the check model) ──► [Voxling] note
 ```
 
 - **Model.** `computer_use.make_client`: Google's Interactions API with the
@@ -182,14 +183,14 @@ screen_job start ──► ScreenWorker (brain/screen_worker.py)
 
 ## The screen benchmark
 
-`python -m vayke.bench --agent live|worker|live+worker` (package `vayke/bench`)
+`python -m voxling.bench --agent live|worker|live+worker` (package `voxling/bench`)
 runs everyday screen tasks (reorder a list by dragging, a slider, a shape on a
 canvas, a form, a splitter, a drawn menu, a chart title, a video timeline) on
 throwaway Qt windows on a hidden desktop (`CreateDesktopW`; never shown, never
 touched by the real mouse). Screenshots come from `PrintWindow`, and the hand's
 press / move / release stream is posted as window messages that the apps turn
 back into Qt events (`bench/apps.py`, `MessageAdapter`). Each app writes its
-state to a file, so pass or fail never depends on what Vayke claims. Background
+state to a file, so pass or fail never depends on what Voxling claims. Background
 skills are off during a run. The live agents cost money on the saved key.
 
 ## Speed
@@ -411,7 +412,7 @@ for both paths:
   PowerShell windows; anything else a command would do goes through the
   command skill. A `confirm` risk is parked exactly like a risky `act` line:
   `skill` returns `needs_confirmation` at once, the pill shows, and the call
-  runs only after a click, a yes Vayke's own transcript heard after asking,
+  runs only after a click, a yes Voxling's own transcript heard after asking,
   or `confirm` once such a yes was heard. A new acting call while the question
   is open and the user has not spoken returns "still waiting"; Esc twice,
   moving on or the timeout make it a no.
@@ -431,7 +432,7 @@ asking, and everything else still asks. The command skill reads it in its
 
 ## Workflows
 
-A **workflow** is something Vayke did, kept under a name and run again on request
+A **workflow** is something Voxling did, kept under a name and run again on request
 ("save that as my morning routine", later "start my morning routine" or
 "شغّل روتين الصباح"). `brain/workflows.py` has the model, the store, the phrases
 and the runner; `workflow_control.py` handles typed and hold-to-talk requests;
@@ -466,7 +467,7 @@ and the runner; `workflow_control.py` handles typed and hold-to-talk requests;
   `op run` with `from_step`. Esc twice stops it, also between steps. Practice
   rehearses every step. A live run needs a line from the user in the last
   three minutes: workflows never run unattended or on a schedule.
-- **Export and import.** A file (`format: vayke-workflow`) with a checksum. An
+- **Export and import.** A file (`format: voxling-workflow`) with a checksum. An
   import is refused when the checksum does not match, a field is unknown, a
   step is neither a request nor a skill call, a skill's arguments do not fit
   its parameters, or anything looks like a key. There is no field that could
@@ -499,14 +500,14 @@ delegated job.
    conversation that is connecting and a recording that is being transcribed;
    nothing that finishes afterwards may start a task.
 2. **Your input wins.** In Drive and Dry-run, real mouse or keyboard input
-   from the user (not Vayke's own tagged events) stops the current task.
+   from the user (not Voxling's own tagged events) stops the current task.
    **No real input without the hooks:** if the input monitor (the kill switch)
    is missing or dead, no mouse or keyboard event is posted; UI Automation
    actions may still run. **No input into the wrong window:** right before
    posting, the target window (or its own dialog) must be in front; if it
    cannot be brought forward, nothing is posted.
 3. **Password fields are never read.** `Element.secure` elements carry no
-   value, their descendants are not listed, and Vayke never types into them
+   value, their descendants are not listed, and Voxling never types into them
    without an explicit confirmation. A field is secure when UI Automation
    says it is a password box, or when it is a text box whose name, help text
    or automation id says password, PIN, code, card number or key (English,
@@ -542,16 +543,16 @@ delegated job.
    most of its words come from the user's own lines in this conversation).
    With it off, only loopback planners receive saved notes. Clear history invalidates buffered live transcripts.
    Image generation uses a separate network confirmation per request.
-8. **Vayke's own windows are never targets** and are never in Vayke's own
-   pictures: each grab (`vayke.win.capture.ScreenCapture._grab_raw`) runs inside
+8. **Voxling's own windows are never targets** and are never in Voxling's own
+   pictures: each grab (`voxling.win.capture.ScreenCapture._grab_raw`) runs inside
    `own_windows_hidden()`, which sets `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`
    on the windows that are showing for the length of that grab only. The user's
    own screenshots and screen sharing do show them, unless "Let screenshots show
-   Vayke" (Settings > General) is off: then every window is excluded all the time.
+   Voxling" (Settings > General) is off: then every window is excluded all the time.
    The glass is then made from the screen around each window (`glass.ambient_behind`).
    Windows refuses that call (error 8) for a see-through window drawn through
    `UpdateLayeredWindow`, which is Qt's default for translucent widgets. So
-   `vayke.ui.prepare_qt()` sets `QT_WIDGETS_RHI=1` before the `QApplication`
+   `voxling.ui.prepare_qt()` sets `QT_WIDGETS_RHI=1` before the `QApplication`
    exists; widgets are then composed on the GPU and the call succeeds. Any new
    entry point that shows a window must call `prepare_qt()` first.
 
@@ -637,7 +638,7 @@ class InputMonitor:
 # shell.py
 class WindowsShell:                                       # implements ShellBackend
     def exclude_from_capture(self, hwnd: int) -> bool
-    def is_elevated(self) -> bool                         # is Vayke itself elevated
+    def is_elevated(self) -> bool                         # is Voxling itself elevated
 
 # uia.py
 class UIAElements:                                        # implements ElementsBackend
@@ -651,7 +652,7 @@ class MemorySecretStore:                                  # dict-backed, for tes
 ### voice (owner: voice)
 
 ```python
-from vayke.voice import make_stt, make_tts, list_voices, MicRecorder
+from voxling.voice import make_stt, make_tts, list_voices, MicRecorder
 def make_stt(spec: str, settings: Settings, secrets: SecretStore) -> STT | None    # None = no usable STT
 def stt_status(settings: Settings, secrets: SecretStore) -> tuple[bool, str]       # (usable, one sentence)
 def make_tts(settings: Settings, secrets: SecretStore) -> TTS                      # a silent TTS when off
@@ -664,7 +665,7 @@ class MicRecorder:                                                              
 ### brain.providers (owner: providers)
 
 ```python
-from vayke.brain.providers import make_provider, fast_spec_for, CATALOG, info, list_models, FakeProvider
+from voxling.brain.providers import make_provider, fast_spec_for, CATALOG, info, list_models, FakeProvider
 def make_provider(spec: str, settings: Settings, secrets: SecretStore) -> Provider   # raises ProviderError
 def fast_spec_for(spec: str, settings: Settings) -> str                              # the quick-check model
 CATALOG: tuple[ProviderInfo, ...]
@@ -676,13 +677,13 @@ class FakeProvider:                                       # "demo:" / "fake:" sc
 ### ui (owners: overlay, shell-ui)
 
 ```python
-from vayke.ui.overlay import Overlay
+from voxling.ui.overlay import Overlay
 class Overlay(QObject):
     def __init__(self, ctx: AppContext): ...
     def start(self) -> None                               # create the per-display overlay windows
     def stop(self) -> None
 
-from vayke.ui.tray import Tray
+from voxling.ui.tray import Tray
 class Tray(QObject):
     def __init__(self, ctx: AppContext): ...
     def start(self) -> None                               # tray icon, menu, panel, windows on demand
@@ -700,7 +701,7 @@ Everything the UI shows or asks for goes through `ui/bridge.py`.
 - Every module imports cleanly on any OS and fails with a clear message only
   when a Windows-only function is actually called; guard with
   `sys.platform == "win32"` at call time, not at import time.
-- Logging through `logging.getLogger("vayke.<module>")`. Never log keys,
+- Logging through `logging.getLogger("voxling.<module>")`. Never log keys,
   screenshots, typed text or element values.
 - Tests never post real input, open the microphone, speak aloud or call a
   real model. They run with `.venv\Scripts\python.exe -m pytest`.
@@ -709,7 +710,7 @@ Everything the UI shows or asks for goes through `ui/bridge.py`.
 
 ## Credit
 
-Vayke's design (line commands dispatched as they stream, the change-gated
+Voxling's design (line commands dispatched as they stream, the change-gated
 screen, the numbered element table, the mode set and the safety rules) follows
 [Freefall](https://github.com/walidboulanouar/freefall) (MIT). Code adapted
 from it is listed in `NOTICE`.

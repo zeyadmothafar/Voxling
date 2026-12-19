@@ -1,4 +1,4 @@
-"""vayke.win.paint: a picture planned as Paint operations, reordered, and drawn through posted mouse
+"""voxling.win.paint: a picture planned as Paint operations, reordered, and drawn through posted mouse
 messages. Paint is never touched: the ribbon, the dialogs and PostMessage are fakes that record."""
 from __future__ import annotations
 
@@ -8,8 +8,8 @@ import threading
 import pytest
 from PIL import Image, ImageChops, ImageDraw
 
-from vayke.win import paint
-from vayke.win.paint import (MK_LBUTTON, MK_RBUTTON, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+from voxling.win import paint
+from voxling.win.paint import (MK_LBUTTON, MK_RBUTTON, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
                              WM_RBUTTONDOWN, WM_RBUTTONUP, Geometry, Op, Pace, Painter, Part)
 
 RED, BLUE, GREEN, INK = (220, 40, 40), (40, 40, 220), (40, 180, 40), (30, 30, 40)
@@ -416,7 +416,7 @@ from types import SimpleNamespace  # noqa: E402
 
 
 class FakeShell:
-    """vayke.win.shell's window facts, per window (the pid of each fake window is its hwnd)."""
+    """voxling.win.shell's window facts, per window (the pid of each fake window is its hwnd)."""
 
     def __init__(self, facts):
         self.facts = facts
@@ -434,7 +434,7 @@ class FakeShell:
 @pytest.fixture
 def paint_windows(monkeypatch):
     """Six classic Paint windows, front to back; only the last one can be drawn in."""
-    from vayke.win import shell
+    from voxling.win import shell
 
     facts = {1: {"elevated": True}, 2: {"own": True}, 3: {"app": "notpaint"}, 4: {"minimised": True},
              5: {"cloaked": True}, 6: {}}
@@ -451,7 +451,7 @@ def paint_windows(monkeypatch):
 
 
 def test_find_paint_skips_windows_it_cannot_draw_in(paint_windows):
-    """Elevated (UIPI drops its input), Vayke's own, not mspaint.exe, minimised, on another desktop."""
+    """Elevated (UIPI drops its input), Voxling's own, not mspaint.exe, minimised, on another desktop."""
     win = paint.find_paint()
     assert win is not None and win.hwnd == 6
     assert [h for h in paint_windows if paint.drivable(h)] == [6]
@@ -498,7 +498,7 @@ def test_run_live_stops_and_says_so_when_the_user_takes_over(fake_paint, monkeyp
     monkeypatch.setattr(paint, "_last_input", lambda: tick[0])
     monkeypatch.setattr(paint, "_cursor", lambda: (10, 10))
 
-    def activate(hwnd):  # bringing Paint to the front injects input of Vayke's own: not the user
+    def activate(hwnd):  # bringing Paint to the front injects input of Voxling's own: not the user
         tick[0] += 1
 
     report = paint.run_live((400, 300), car_parts, program="", stop=threading.Event(), pace=Pace(0, 10, 0),
@@ -632,7 +632,7 @@ def test_colours_are_typed_with_a_timeout_and_the_dialog_is_closed(dialog):
     assert ("post", 0x500, paint.WM_COMMAND, paint.IDOK) in user32.calls and 0x500 not in user32.open
 
 
-def test_a_hung_paint_never_freezes_vayke_and_its_dialog_comes_back_on_screen(dialog):
+def test_a_hung_paint_never_freezes_voxling_and_its_dialog_comes_back_on_screen(dialog):
     ribbon, user32 = dialog(hangs=True)
     with pytest.raises(paint.PaintError):
         ribbon.colour(1, (10, 20, 30))

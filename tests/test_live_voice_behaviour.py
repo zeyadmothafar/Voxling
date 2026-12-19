@@ -1,11 +1,11 @@
 """Three things the user found in real conversations with 0.4.0, each checked with stand-ins (no microphone,
 no camera, no speaker, no network, no window on screen):
 
-- the language: Arabic in means Arabic out, through tool results, Vayke's notes and the video summary, even
-  when Vayke itself is in English;
-- barge-in: talking over Vayke stops its voice at once, also when the whole answer already sits in the
-  speaker's queue (after a search or a tool, with the camera on), and Vayke's own echo still doesn't;
-- the spending limit: at a conversation's limit Vayke asks whether to raise it; yes goes on, no or silence
+- the language: Arabic in means Arabic out, through tool results, Voxling's notes and the video summary, even
+  when Voxling itself is in English;
+- barge-in: talking over Voxling stops its voice at once, also when the whole answer already sits in the
+  speaker's queue (after a search or a tool, with the camera on), and Voxling's own echo still doesn't;
+- the spending limit: at a conversation's limit Voxling asks whether to raise it; yes goes on, no or silence
   ends it, and a day's or a month's limit can't be raised by voice.
 """
 from __future__ import annotations
@@ -16,14 +16,14 @@ import time
 import numpy as np
 import pytest
 
-from vayke.brain.live.base import LiveEvent
-from vayke.brain.live.prompt import language_rule, spoken_language, system_instruction
-from vayke.brain.live.session import conversation_language
-from vayke.core import spending
-from vayke.core.config import Settings
-from vayke.skills.base import FunctionSkill, SkillResult
-from vayke.voice.mic import level_from_db, rms_dbfs
-from vayke.voice.stream import EchoGuard
+from voxling.brain.live.base import LiveEvent
+from voxling.brain.live.prompt import language_rule, spoken_language, system_instruction
+from voxling.brain.live.session import conversation_language
+from voxling.core import spending
+from voxling.core.config import Settings
+from voxling.skills.base import FunctionSkill, SkillResult
+from voxling.voice.mic import level_from_db, rms_dbfs
+from voxling.voice.stream import EchoGuard
 
 from tests.test_live_session import call_tool, make, run, say_line, until
 from tests.test_live_tools import call_skill
@@ -53,7 +53,7 @@ def test_the_language_of_a_line_is_told_by_its_script_and_common_words(line, cod
 def test_auto_follows_the_user_not_the_display_language():
     s = Settings()
     s.language, s.ui_language = "", "en"
-    assert conversation_language(s) == ""  # Auto: the user's own language, not Vayke's English
+    assert conversation_language(s) == ""  # Auto: the user's own language, not Voxling's English
     s.language = "ar"
     assert conversation_language(s) == "ar"
     rule = language_rule("", "match", fallback="en")
@@ -94,9 +94,9 @@ def test_arabic_in_means_arabic_out_through_results_notes_and_the_summary():
         assert out["ok"] is True and out["answer_in"].startswith("Arabic: tell the user about this in Egyptian Arabic")
         out = await call_skill(h, call_id="v2", name="web.video_summary", args={"language": "French"})
         assert seen[-1] == {"language": "French"}, "a language the model passed on is kept"
-        h.session.note("[Vayke] The job finished: Sent the report.")
-        await until(lambda: any(t.startswith("[Vayke] The job finished") for t in h.backend.texts))
-        note = next(t for t in h.backend.texts if t.startswith("[Vayke] The job finished"))
+        h.session.note("[Voxling] The job finished: Sent the report.")
+        await until(lambda: any(t.startswith("[Voxling] The job finished") for t in h.backend.texts))
+        note = next(t for t in h.backend.texts if t.startswith("[Voxling] The job finished"))
         assert note.endswith("(Keep speaking Egyptian Arabic, or the language the user switched to.)")  # the user's dialect
         await h.session.stop()
 
@@ -231,7 +231,7 @@ def test_talking_over_an_answer_still_arriving_drops_the_rest_of_it():
         played = len(h.speaker.played)
         h.backend.push(LiveEvent("audio", audio=bytes(48_000)))  # the service has not stopped it yet
         h.backend.push(LiveEvent("transcript_out", text="and then", final=False))
-        await until(lambda: any(c[0] == "vayke" for c in h.ev.captions) or h.session._out_line)
+        await until(lambda: any(c[0] == "voxling" for c in h.ev.captions) or h.session._out_line)
         await asyncio.sleep(0.02)
         assert len(h.speaker.played) == played and h.speaker.queued_ms == 0
         h.backend.push(LiveEvent("interrupted"))
@@ -254,7 +254,7 @@ def test_the_service_hearing_the_user_also_stops_a_queued_answer():
     run(main())
 
 
-def test_with_speakers_the_user_stops_vayke_within_200_ms_and_its_own_echo_never_does():
+def test_with_speakers_the_user_stops_voxling_within_200_ms_and_its_own_echo_never_does():
     async def main():
         guard = CountingGuard("speakers")
         h = _with_speaker(QueueSpeaker(), detector=False)
@@ -271,7 +271,7 @@ def test_with_speakers_the_user_stops_vayke_within_200_ms_and_its_own_echo_never
             h.mic.feed(pcm)
             await until(lambda: guard.n == n + 1, timeout=1.0)
 
-        learn = 100  # 4 s of Vayke's echo alone: it never stops itself
+        learn = 100  # 4 s of Voxling's echo alone: it never stops itself
         for m, lv in zip(echo[:learn], levels[:learn]):
             await feed(m, lv)
         assert h.speaker.flushes == 0
@@ -285,7 +285,7 @@ def test_with_speakers_the_user_stops_vayke_within_200_ms_and_its_own_echo_never
     run(main())
 
 
-def test_a_user_talking_softly_over_vayke_does_not_teach_the_guard_that_they_are_echo():
+def test_a_user_talking_softly_over_voxling_does_not_teach_the_guard_that_they_are_echo():
     guard = EchoGuard("speakers")
     _, echo, levels = conversation(12.0, coupling_db=-18.0)
     for m, lv in zip(echo[:75], levels[:75]):
@@ -329,7 +329,7 @@ def book(tmp_path):
 
 
 def _usage(dollars: float) -> LiveEvent:
-    from vayke.brain.live.fake import FakeLiveBackend
+    from voxling.brain.live.fake import FakeLiveBackend
 
     return FakeLiveBackend.usage(in_audio=int(round(dollars / 3.0 * 1e6)))
 
@@ -374,7 +374,7 @@ def test_a_spoken_yes_raises_the_limit_for_this_conversation_and_goes_on(book):
         assert any("This conversation's limit is now $0.20." in n[1] for n in h.ev.notices)
         out = await call_tool(h, "say", call_id="ok", text="go on")
         assert out["ok"] is True, "tools run again"
-        from vayke.brain.live.session import LIMIT_GOODBYE_S
+        from voxling.brain.live.session import LIMIT_GOODBYE_S
 
         h.clock.advance(LIMIT_GOODBYE_S + 1)
         await h.session.tick()

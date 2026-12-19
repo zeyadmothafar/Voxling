@@ -22,10 +22,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from vayke.core.types import WindowInfo
-from vayke.win import scoped, secret_mask
-from vayke.win.capture import SecretsUnknown
-from vayke.win.secret_mask import SecretMask
+from voxling.core.types import WindowInfo
+from voxling.win import scoped, secret_mask
+from voxling.win.capture import SecretsUnknown
+from voxling.win.secret_mask import SecretMask
 from tests.test_mask_pictures import PASSWORD, SCREEN, PaintedCapture, SecretElements, Shell, masked, pixel, \
     scan_result
 
@@ -162,7 +162,7 @@ def test_a_window_is_reported_once_however_often_it_fails_and_recovers(caplog):
     scan = SlowScan(0.0, answer=RuntimeError("busy"))
     mask = SecretMask(Shell(VSCODE), scan)
     flags = []
-    with caplog.at_level(logging.INFO, logger="vayke.secret_mask"):
+    with caplog.at_level(logging.INFO, logger="voxling.secret_mask"):
         for _ in range(3):
             for _ in range(2):
                 try:
@@ -237,7 +237,7 @@ def _el(ct, password=False, name=""):
 def test_the_secret_read_switches_a_new_chromium_window_on_and_reads_it_again(monkeypatch):
     """The log: "reading the screen for a summary failed ... the page is not read yet" right after VS
     Code opened, because only the element snapshot ever asked Chromium to build its tree."""
-    from vayke.win import uia
+    from voxling.win import uia
 
     built = {"on": False, "asked": []}
 
@@ -268,7 +268,7 @@ def test_the_secret_read_switches_a_new_chromium_window_on_and_reads_it_again(mo
 
 
 def test_a_tool_picture_waits_for_a_slow_read_instead_of_failing():
-    from vayke.brain.live import tools as live_tools
+    from voxling.brain.live import tools as live_tools
     from tests.test_live_session import make, run
 
     async def main():
@@ -308,7 +308,7 @@ def test_the_settle_goes_on_by_time_without_a_traceback(caplog):
             raise SecretsUnknown(secret_mask.UNKNOWN, repeated=calls["n"] > 1)
 
         h.cap.grab = unchecked
-        with caplog.at_level(logging.INFO, logger="vayke"):
+        with caplog.at_level(logging.INFO, logger="voxling"):
             await tools.settle(frame, quick=True, opens=True)
         assert calls["n"] > 2  # it did not stop at the first unchecked picture: it waited to its deadline
         assert not [r for r in caplog.records if r.levelno >= logging.WARNING or r.exc_info]
@@ -319,7 +319,7 @@ def test_the_settle_goes_on_by_time_without_a_traceback(caplog):
 
 
 def test_the_screen_summary_waits_quietly_and_tries_again(caplog, monkeypatch):
-    from vayke.brain.live import tools as live_tools
+    from voxling.brain.live import tools as live_tools
     from tests.test_live_screen import made
     from tests.test_live_session import run
 
@@ -340,7 +340,7 @@ def test_the_screen_summary_waits_quietly_and_tries_again(caplog, monkeypatch):
 
         h.cap.grab = maybe
         h.shell.window = VSCODE
-        with caplog.at_level(logging.INFO, logger="vayke"):
+        with caplog.at_level(logging.INFO, logger="voxling"):
             await tools.watch_screen(False)
             await tools.watch_screen(False)
             assert tools._told_hwnd != VSCODE.hwnd
@@ -366,7 +366,7 @@ def home(tmp_path):
 
 @pytest.fixture
 def ctx(home):
-    from vayke.skills.base import SkillContext
+    from voxling.skills.base import SkillContext
 
     return SkillContext(settings=None, home=home)
 
@@ -374,7 +374,7 @@ def ctx(home):
 @pytest.fixture
 def editors(monkeypatch):
     """No editor is started and nothing reaches the Recycle Bin."""
-    from vayke.skills import files
+    from voxling.skills import files
 
     opened = []
 
@@ -389,7 +389,7 @@ def editors(monkeypatch):
 
 
 def run_skill(name, args, ctx):
-    from vayke.skills.base import REGISTRY
+    from voxling.skills.base import REGISTRY
 
     return asyncio.run(REGISTRY[name].run(args, ctx))
 
@@ -408,7 +408,7 @@ def test_code_is_written_exactly_to_the_default_folder_and_opened_in_the_editor(
 
 
 def test_the_default_save_folder_is_one_place(ctx, home, editors, monkeypatch):
-    from vayke.skills import files
+    from voxling.skills import files
 
     monkeypatch.setattr(files, "default_save_folder", lambda c: home / "Desktop")
     run_skill("files.write_code", {"path": "a.css", "text": "p{}"}, ctx)
@@ -425,7 +425,7 @@ def test_an_existing_file_is_not_replaced_and_no_editor_opens(ctx, home, editors
 
 
 def test_an_editor_that_cannot_open_still_leaves_the_file_and_says_where(ctx, home, monkeypatch):
-    from vayke.skills import files
+    from voxling.skills import files
 
     monkeypatch.setattr(files, "EDITOR_OPENER", lambda p, e, c: (False, "Notepad++", "not installed"))
     out = run_skill("files.write_code", {"path": "x.py", "text": "print(1)\n", "editor": "Notepad++"}, ctx)
@@ -434,7 +434,7 @@ def test_an_editor_that_cannot_open_still_leaves_the_file_and_says_where(ctx, ho
 
 
 def test_write_code_asks_first_for_a_script_and_refuses_a_shell_as_editor(ctx):
-    from vayke.skills.base import REGISTRY
+    from voxling.skills.base import REGISTRY
 
     skill = REGISTRY["files.write_code"]
     assert skill.risk({"path": "landing.html", "text": PAGE}, ctx).level == "safe"
@@ -443,7 +443,7 @@ def test_write_code_asks_first_for_a_script_and_refuses_a_shell_as_editor(ctx):
 
 
 def test_the_code_command_starts_code_exe_with_the_file(tmp_path):
-    from vayke.skills import files
+    from voxling.skills import files
 
     install = tmp_path / "Microsoft VS Code"
     (install / "bin").mkdir(parents=True)
@@ -458,7 +458,7 @@ def test_the_code_command_starts_code_exe_with_the_file(tmp_path):
 
 
 def test_opening_in_the_editor_uses_the_code_command_then_the_installed_apps(tmp_path, ctx, monkeypatch):
-    from vayke.skills import apps, files
+    from voxling.skills import apps, files
     from tests.test_skills_apps import FakeBackend
 
     install = tmp_path / "VSCode"
@@ -487,7 +487,7 @@ def test_this_pcs_code_command_leads_to_code_exe():
     """The real PATH, read only: when the code command is installed it leads to an existing Code.exe."""
     import shutil
 
-    from vayke.skills import files
+    from voxling.skills import files
 
     if not shutil.which("code"):
         pytest.skip("the code command is not on PATH here")
@@ -496,8 +496,8 @@ def test_this_pcs_code_command_leads_to_code_exe():
 
 
 def test_both_prompts_send_code_for_an_editor_to_the_skill():
-    from vayke.brain import prompt
-    from vayke.brain.live import prompt as live_prompt
+    from voxling.brain import prompt
+    from voxling.brain.live import prompt as live_prompt
 
     for text in (live_prompt.system_instruction("background", skills="x"),
                  prompt.system_prompt("background", "pixels", "g", skills="x")):

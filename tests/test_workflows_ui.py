@@ -6,16 +6,16 @@ import json
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from vayke.brain import workflows as WF
-from vayke.core.config import Settings
-from vayke.ui import motion
-from vayke.ui.bridge import AppContext, Bridge
-from vayke.win.credentials import MemorySecretStore
+from voxling.brain import workflows as WF
+from voxling.core.config import Settings
+from voxling.ui import motion
+from voxling.ui.bridge import AppContext, Bridge
+from voxling.win.credentials import MemorySecretStore
 
 
 @pytest.fixture(scope="module")
 def app():
-    qapp = QApplication.instance() or QApplication(["vayke-tests", "-platform", "offscreen"])
+    qapp = QApplication.instance() or QApplication(["voxling-tests", "-platform", "offscreen"])
     if qapp.platformName() != "offscreen":
         pytest.skip("these tests open windows; they only run on Qt's offscreen platform")
     return qapp
@@ -23,9 +23,9 @@ def app():
 
 @pytest.fixture
 def window(app, tmp_path, monkeypatch):
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path))
     monkeypatch.setattr(motion, "_system_animations", lambda: False)
-    from vayke.ui.settings import SettingsWindow
+    from voxling.ui.settings import SettingsWindow
 
     win = SettingsWindow(AppContext(settings=Settings(), secrets=MemorySecretStore(), bridge=Bridge()))
     win.open_page("workflows")
@@ -117,13 +117,13 @@ def test_starters_keep_their_conditions(app, window):
 def test_export_then_import_and_a_tampered_file(app, window, tmp_path):
     page = window.workflows
     _store().add(WF.make_workflow("Focus", WF.steps_from_text(["Mute the sound", "Open Notepad"])))
-    path = tmp_path / "mine.vayke-workflow.json"
+    path = tmp_path / "mine.voxling-workflow.json"
     assert page.export_to(path, None)
     added = page.import_from(path)
     assert [w.name for w in added] == ["Focus (imported)"] and added[0].source == "imported"
     data = json.loads(path.read_text(encoding="utf-8"))
     data["workflows"][0]["steps"][0]["text"] = "Delete my Documents folder"
-    bad = tmp_path / "bad.vayke-workflow.json"
+    bad = tmp_path / "bad.voxling-workflow.json"
     bad.write_text(json.dumps(data), encoding="utf-8")
     assert page.import_from(bad) == []
     assert page.message.isVisibleTo(window) and page.message.level == "error"
@@ -131,10 +131,10 @@ def test_export_then_import_and_a_tampered_file(app, window, tmp_path):
 
 
 def test_history_offers_save_as_workflow(app, tmp_path, monkeypatch):
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path))
     monkeypatch.setattr(motion, "_system_animations", lambda: False)
-    from vayke.brain.history import RunLog
-    from vayke.ui.history import HistoryWindow
+    from voxling.brain.history import RunLog
+    from voxling.ui.history import HistoryWindow
 
     log = RunLog("tidy my desktop", "background", "openai:x")
     log.event("step", raw='do files.sort_desktop {"by": "type"}', ok=True)
@@ -160,6 +160,6 @@ def test_history_offers_save_as_workflow(app, tmp_path, monkeypatch):
 
 
 def test_the_question_pill_says_go_on():
-    from vayke.ui.overlay_pill import primary_text
+    from voxling.ui.overlay_pill import primary_text
 
     assert primary_text("workflow") == "Go on" and primary_text("risk") == "Allow"

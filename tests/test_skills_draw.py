@@ -9,10 +9,10 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-from vayke.skills import apps, draw
-from vayke.skills.base import GROUPS, REGISTRY, load_all
-from vayke.skills.runner import SkillRunner, catalogue
-from vayke.win import paint as live_paint
+from voxling.skills import apps, draw
+from voxling.skills.base import GROUPS, REGISTRY, load_all
+from voxling.skills.runner import SkillRunner, catalogue
+from voxling.win import paint as live_paint
 
 RED, BLUE, GREEN, YELLOW, PURPLE = (255, 0, 0), (0, 0, 255), (0, 128, 0), (255, 255, 0), (128, 0, 128)
 WHITE, BLACK, ORANGE, GOLD = (255, 255, 255), (0, 0, 0), (255, 165, 0), (255, 215, 0)
@@ -237,16 +237,16 @@ def test_bad_shapes_and_colours_are_skipped_and_reported(tmp_path):
 def test_nothing_drawable_saves_nothing_and_explains_the_format(tmp_path, paint):
     result = call(runner(tmp_path), {"shapes": [{"type": "blob"}, {"type": "circle"}]})
     assert not result["ok"] and result["data"]["shapes_drawn"] == 0 and len(result["data"]["skipped"]) == 2
-    assert '"type": rect|' in result["summary"] and result["error"] == "Vayke could not do that as it was asked."
-    assert not (tmp_path / "Pictures" / "Vayke").exists() and not paint
+    assert '"type": rect|' in result["summary"] and result["error"] == "Voxling could not do that as it was asked."
+    assert not (tmp_path / "Pictures" / "Voxling").exists() and not paint
 
 
-def test_files_are_new_pngs_in_pictures_vayke_named_by_title(tmp_path):
+def test_files_are_new_pngs_in_pictures_voxling_named_by_title(tmp_path):
     r = runner(tmp_path)
     args = {"shapes": [{"type": "rect", "box": [0, 0, 500, 500], "fill": "red"}], "title": "Red car: v1",
             "open_in": "none"}
     first, second = call(r, args), call(r, args)
-    folder = tmp_path / "Pictures" / "Vayke"
+    folder = tmp_path / "Pictures" / "Voxling"
     assert Path(first["data"]["path"]) == folder / "Red car v1.png"
     assert Path(second["data"]["path"]) == folder / "Red car v1 2.png"
     untitled = call(r, {"shapes": args["shapes"], "open_in": "none"})
@@ -271,13 +271,13 @@ def test_unsafe_or_taken_destinations_are_refused(tmp_path, paint):
         result = call(r, {"shapes": shapes, "path": bad})
         assert not result["ok"], bad
     assert not paint and not (tmp_path / ".ssh" / "car.png").exists()
-    assert not (tmp_path / "Pictures" / "Vayke").exists()
+    assert not (tmp_path / "Pictures" / "Voxling").exists()
 
 
 def test_practice_mode_writes_nothing(tmp_path, paint):
     result = call(runner(tmp_path), {"shapes": [{"type": "rect", "box": [0, 0, 5, 5]}]}, mode="dry-run")
     assert result["status"] == "practice" and "Paint" in result["summary"]
-    assert not (tmp_path / "Pictures" / "Vayke").exists() and not paint
+    assert not (tmp_path / "Pictures" / "Voxling").exists() and not paint
 
 
 def test_the_picture_opens_in_paint_unless_told_not_to(tmp_path, paint, live):
@@ -333,7 +333,7 @@ def test_registered_in_its_own_group_and_listed_in_the_catalogue():
 
 from PIL import ImageChops, ImageOps  # noqa: E402
 
-from vayke.skills import clipboard  # noqa: E402
+from voxling.skills import clipboard  # noqa: E402
 
 
 class FakeClipboard(clipboard.WindowsClipboard):
@@ -549,7 +549,7 @@ def test_practice_mode_says_it_will_use_the_clipboard(tmp_path, fake_clipboard):
     result = call(runner(tmp_path), {"shapes": [{"type": "car", "box": [0, 0, 500, 500]}], "open_in": "clipboard"},
                   mode="dry-run")
     assert result["status"] == "practice" and "clipboard" in result["summary"]
-    assert not fake_clipboard.put and not (tmp_path / "Pictures" / "Vayke").exists()
+    assert not fake_clipboard.put and not (tmp_path / "Pictures" / "Voxling").exists()
 
 
 # --------------------------------------------------------------------------- drawing live in Paint
@@ -634,7 +634,7 @@ def test_the_ways_of_showing_it_are_understood():
 def test_practice_mode_says_it_will_draw_in_paint(tmp_path, live):
     result = call(runner(tmp_path), {"shapes": [{"type": "car", "box": [0, 0, 500, 500]}]}, mode="dry-run")
     assert result["status"] == "practice" and "in Paint, stroke by stroke" in result["summary"]
-    assert not live.calls and not (tmp_path / "Pictures" / "Vayke").exists()
+    assert not live.calls and not (tmp_path / "Pictures" / "Voxling").exists()
 
 
 def test_cancelling_stops_the_live_drawing_and_lets_go_of_the_button(monkeypatch):
@@ -783,7 +783,7 @@ def test_clearing_the_picture_in_an_open_paint_asks_first(tmp_path, monkeypatch,
 
 
 def test_a_new_canvas_with_no_paint_open_asks_nothing(tmp_path, monkeypatch, live):
-    monkeypatch.setattr(draw, "_paint_open", lambda: False)  # Vayke starts a new, blank Paint
+    monkeypatch.setattr(draw, "_paint_open", lambda: False)  # Voxling starts a new, blank Paint
     live.report = done_report()
     result, asked = ask(runner(tmp_path), {"shapes": [{"type": "sun"}], "new_canvas": True}, False)
     assert not asked and result["ok"]

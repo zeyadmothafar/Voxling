@@ -9,9 +9,9 @@ import logging
 
 import pytest
 
-from vayke.core.config import Settings
-from vayke.skills.base import REGISTRY, FunctionSkill, Risk, SkillResult, load_all
-from vayke.skills.runner import ARG_ALIASES, SkillRunner, check_args, settle_args
+from voxling.core.config import Settings
+from voxling.skills.base import REGISTRY, FunctionSkill, Risk, SkillResult, load_all
+from voxling.skills.runner import ARG_ALIASES, SkillRunner, check_args, settle_args
 
 SECRET = "hunter2-private-folder"
 
@@ -131,7 +131,7 @@ def make_runner(**settings) -> tuple[SkillRunner, Calls]:
 
     def never(args, ctx):
         calls.risked.append(dict(args))
-        return Risk("deny", "Vayke never touches that folder.", "files")
+        return Risk("deny", "Voxling never touches that folder.", "files")
 
     skills = [
         FunctionSkill("files.remove", "Move a file to the Recycle Bin.",
@@ -215,13 +215,13 @@ def test_a_call_with_nothing_to_fix_has_no_note():
 
 def test_the_log_names_the_field_and_the_problem_never_the_value(caplog):
     r, _ = make_runner()
-    with caplog.at_level(logging.INFO, logger="vayke.skills"):
+    with caplog.at_level(logging.INFO, logger="voxling.skills"):
         run(r.call("files.remove", {"path": SECRET, "count": SECRET}, mode="background"))
         run(r.call("files.remove", {"count": 1}, mode="background"))
         run(r.call("files.remove", {"path": "x", "hunter2_key": SECRET}, mode="background"))
         run(r.call("files.remove", {"path": "x", "my password is " + SECRET: 1}, mode="background"))
         run(r.call("files.tag", {"file_paths": SECRET, "loud": "true"}, mode="background"))
-    lines = [rec.getMessage() for rec in caplog.records if rec.name == "vayke.skills.runner"]
+    lines = [rec.getMessage() for rec in caplog.records if rec.name == "voxling.skills.runner"]
     assert len(lines) == 5, lines
     assert lines[0].endswith("failed (invalid: count wrong type)"), lines[0]
     assert lines[1].endswith("failed (invalid: path missing)"), lines[1]

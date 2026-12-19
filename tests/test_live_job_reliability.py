@@ -1,7 +1,7 @@
-"""Live jobs that stalled or ended halfway in real conversations (Vayke 0.4.0), with stand-ins.
+"""Live jobs that stalled or ended halfway in real conversations (Voxling 0.4.0), with stand-ins.
 
 1. "Create a folder called Test, put three text files in it, move it into Documents": the folder was made,
-   the model said what it would do next and stopped; the one job reminder got no answer at all, and Vayke
+   the model said what it would do next and stopped; the one job reminder got no answer at all, and Voxling
    went back to listening with three reminders unused. The user had to ask again.
 2. "Open the Excel file in my Downloads, summarise it, put the summary in Word": the model named a profile
    folder that does not exist, and "not found" sent it to list "Downloads" there, which asked for a yes. The user approved; the step's
@@ -16,13 +16,13 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
-from vayke.brain.live.base import LiveEvent
-from vayke.skills.base import FunctionSkill, Risk, SkillResult
+from voxling.brain.live.base import LiveEvent
+from voxling.skills.base import FunctionSkill, Risk, SkillResult
 from tests.test_live_session import _AnnouncedDecider, _reminders, make, run, say_line, until
 
 
 def _retries(h) -> list[str]:
-    return [t for t in h.backend.texts if t.startswith("(Vayke: there was no answer to the last note")]
+    return [t for t in h.backend.texts if t.startswith("(Voxling: there was no answer to the last note")]
 
 
 async def _call_skill(h, call_id, **args):
@@ -62,7 +62,7 @@ def test_an_unanswered_job_reminder_is_sent_again_while_reminders_are_left(caplo
         assert h.session.running
         await h.session.stop()
 
-    with caplog.at_level("INFO", logger="vayke.live"):
+    with caplog.at_level("INFO", logger="voxling.live"):
         run(main())
     assert "reminding it again (4 of 4)" in caplog.text
     assert "Test folder" not in caplog.text  # the log never holds what the user asked
@@ -135,7 +135,7 @@ def _registry(gate: _Gate, *, wait: bool = False) -> dict:
 
 
 def test_an_approved_step_whose_note_cut_the_turn_short_still_moves_the_job_on():
-    from vayke.brain.live.session import NUDGE_TEXT
+    from voxling.brain.live.session import NUDGE_TEXT
 
     async def main():
         gate = _Gate()
@@ -150,7 +150,7 @@ def test_an_approved_step_whose_note_cut_the_turn_short_still_moves_the_job_on()
         h.backend.push(LiveEvent("transcript_out", text="I need your permission to look in Downloads."))
         await until(lambda: h.ev.pill is not None and not h.ev.pill.done())
         h.ev.click(True)  # the user approves on the screen
-        await until(lambda: any(t.startswith("[Vayke] The user said yes") for t in h.backend.texts))
+        await until(lambda: any(t.startswith("[Voxling] The user said yes") for t in h.backend.texts))
         assert gate.ran
         # The note interrupted the model's turn: the service withdraws a call it had just made, and the
         # turn after the note says and does nothing.
@@ -194,7 +194,7 @@ def test_a_withdrawn_confirm_call_does_not_lose_the_approved_steps_result():
         await until(lambda: "k1" not in h.session._tool_tasks)
         gate.release.set()
         await until(lambda: gate.ran)
-        await until(lambda: any(t.startswith("[Vayke] The user said yes") for t in h.backend.texts), timeout=2.0)
+        await until(lambda: any(t.startswith("[Voxling] The user said yes") for t in h.backend.texts), timeout=2.0)
         assert h.backend.result("k1") is None  # a withdrawn call gets no answer
         assert any(s.startswith("skill files.list: ok") for s in h.session._job_steps)
         await h.session.stop()
@@ -209,9 +209,9 @@ def test_a_file_in_a_profile_that_does_not_exist_says_how_to_name_the_users_own_
     """The model opened "C:\\Users\\<a name it guessed>\\Downloads\\Calculations.xlsx"; "Search for it with
     files.find" sent it to search and list that folder, which asked the user first. Now the error names the
     real way to the file, and a profile that exists keeps the plain message."""
-    from vayke.skills import files
-    from vayke.skills.base import REGISTRY
-    from vayke.skills.runner import SkillRunner
+    from voxling.skills import files
+    from voxling.skills.base import REGISTRY
+    from voxling.skills.runner import SkillRunner
 
     for name in ("Desktop", "Documents", "Downloads"):
         (tmp_path / name).mkdir()
@@ -220,13 +220,13 @@ def test_a_file_in_a_profile_that_does_not_exist_says_how_to_name_the_users_own_
     monkeypatch.setattr(files, "OPENER", lambda path: (opened.append(Path(path)), (True, "Opened"))[1])
     runner = SkillRunner(SimpleNamespace(), home=tmp_path, registry=REGISTRY)
     drive = os.environ.get("SystemDrive", "C:")
-    guessed = f"{drive}\\Users\\NoSuchVaykeUser\\Downloads\\Calculations.xlsx"
+    guessed = f"{drive}\\Users\\NoSuchVoxlingUser\\Downloads\\Calculations.xlsx"
     out = asyncio.run(runner.call("files.open", {"path": guessed}, mode="background"))
     assert not out["ok"] and not opened
     assert 'there is no user folder' in out["error"] and '"Downloads\\Calculations.xlsx"' in out["error"]
     out = asyncio.run(runner.call("files.open", {"path": "Downloads\\Calculations.xlsx"}, mode="background"))
     assert out["ok"] and opened == [(tmp_path / "Downloads" / "Calculations.xlsx").resolve()]
-    real = Path(os.environ.get("USERPROFILE") or Path.home()) / "Downloads" / "no-such-vayke-file.xlsx"
+    real = Path(os.environ.get("USERPROFILE") or Path.home()) / "Downloads" / "no-such-voxling-file.xlsx"
     out = asyncio.run(runner.call("files.open", {"path": str(real)}, mode="background"))
     assert not out["ok"] and "there is no user folder" not in out.get("error", "")
 
@@ -235,15 +235,15 @@ def test_a_file_in_a_profile_that_does_not_exist_says_how_to_name_the_users_own_
 
 
 def _asks(h) -> list[str]:
-    return [t for t in h.backend.texts if t.startswith("(Vayke: a step is waiting for the user's answer")]
+    return [t for t in h.backend.texts if t.startswith("(Voxling: a step is waiting for the user's answer")]
 
 
 def test_room_noise_on_the_local_detector_does_not_hold_back_the_reply_watch(caplog):
     """The presentation request: after the user finished, nothing happened for 40 s and no watchdog fired, until
     the user asked "what's happening?". The local speech detector saying "speaking" (with no words heard) held
-    every reminder back. After a finished line it counts for LINE_NOISE_S at most: Vayke ends the turn
+    every reminder back. After a finished line it counts for LINE_NOISE_S at most: Voxling ends the turn
     itself after LINE_GAP_S, and reminds the model TURN_END_REPLY_S later if no reply has begun."""
-    from vayke.brain.live.session import REPLY_TEXT
+    from voxling.brain.live.session import REPLY_TEXT
 
     async def main():
         h = make(live_silence_end_s=20)
@@ -262,13 +262,13 @@ def test_room_noise_on_the_local_detector_does_not_hold_back_the_reply_watch(cap
         assert h.session.running
         await h.session.stop()
 
-    with caplog.at_level("INFO", logger="vayke.live"):
+    with caplog.at_level("INFO", logger="voxling.live"):
         run(main())
     assert "ended the turn" in caplog.text and "presentation" not in caplog.text
 
 
 def test_words_still_arriving_keep_the_reply_watch_waiting():
-    from vayke.brain.live.session import REPLY_TEXT
+    from voxling.brain.live.session import REPLY_TEXT
 
     async def main():
         h = make(live_silence_end_s=60)
@@ -297,7 +297,7 @@ def test_a_step_that_needs_a_yes_is_shown_on_the_orb_and_asked_aloud():
         nc = out["needs_confirmation"]
         assert "Ask the user aloud now" in nc["ask"]
         await until(lambda: h.ev.states and h.ev.states[-1] == ("listening", nc["what"]))
-        # The model talks about something else and never asks: Vayke tells it to ask, once.
+        # The model talks about something else and never asks: Voxling tells it to ask, once.
         h.backend.push(LiveEvent("transcript_out", text="I'm fixing the image request.", final=True))
         h.backend.push(LiveEvent("turn_complete"))
         await until(lambda: _asks(h), timeout=2.0)

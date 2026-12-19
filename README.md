@@ -1,28 +1,33 @@
 <p align="center">
-  <img src="docs/assets/vayke-banner.png" alt="Vayke. Say it. Watch it happen. Open-source voice control for Windows." width="100%">
+  <img src="docs/assets/voxling-banner.png" alt="Voxling. Just say it. Your PC does it. Free and open source, for Windows 10 and 11." width="100%">
 </p>
 
-# Vayke
+# Voxling
 
-**Tell your PC what to do. Vayke sees the screen and does it.**
+**Tell your PC what to do. Voxling sees the screen and does it.**
 
-[![Tests](https://github.com/zeyadmothafar/Vayke/actions/workflows/tests.yml/badge.svg)](https://github.com/zeyadmothafar/Vayke/actions/workflows/tests.yml)
+[![Tests](https://github.com/zeyadmothafar/Voxling/actions/workflows/tests.yml/badge.svg)](https://github.com/zeyadmothafar/Voxling/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4.svg)
 ![Python 3.11](https://img.shields.io/badge/python-3.11-3776AB.svg)
 
-Vayke is a free, open-source assistant for Windows 10 and 11. Press a key and
-talk. Vayke listens, looks at your screen, answers out loud, and clicks, types
+Voxling is a free, open-source assistant for Windows 10 and 11. Press a key and
+talk. Voxling listens, looks at your screen, answers out loud, and clicks, types
 and opens things for you. Or it just shows you where to click.
 
-> **Early preview.** Vayke works end to end and has thousands of automated
+> **Voxling was called Vayke** up to version 0.4.0. Install Voxling over Vayke
+> and everything carries over by itself: settings, history, memory, workflows
+> and saved keys. From source, run `.venv\Scripts\python -m pip install -e .`
+> again after pulling, then start it with `python -m voxling`.
+
+> **Early preview.** Voxling works end to end and has thousands of automated
 > tests, but few people have used it yet. It starts **In the background**: it
 > does the job for you and asks before risky steps, such as sending, deleting
 > or paying. To try it safely first, pick **Practice** during setup or any time
 > later: it shows what it would do and changes nothing. See
 > [What's tested](#whats-tested-and-known-limits).
 
-## What Vayke does
+## What Voxling does
 
 - **Talks with you.** A live voice conversation you can interrupt, with an orb
   on screen. You can also type, or hold a key to talk.
@@ -31,7 +36,7 @@ and opens things for you. Or it just shows you where to click.
   system settings, media and YouTube, the web, sorting your desktop, and
   commands (it asks first).
 - **Works in your apps.** Connect Todoist, Notion, Jira and Confluence, Linear
-  or GitHub, and Vayke uses the app's own actions.
+  or GitHub, and Voxling uses the app's own actions.
 - **Makes pictures** with Gemini or OpenAI and puts them in your slides.
 - **Remembers what you like**, on your PC only.
 - **Looks through your camera** when you ask. The camera is off until you
@@ -42,7 +47,7 @@ and opens things for you. Or it just shows you where to click.
   **Finished, not confirmed**.
 - **Shows what it costs**, and stops at the limit you set.
 - **Sees only what you allow.** Share one window instead of the whole screen,
-  and choose which apps Vayke may use.
+  and choose which apps Voxling may use.
 - **Shows what it changed, and undoes it.** Every job ends with a short
   receipt. Say "undo that" to put back what can be put back.
 - **Remembers routines.** Save a job as a workflow ("save that as my morning
@@ -59,23 +64,23 @@ You need:
   free tier available) or **OpenAI**
   ([get one](https://platform.openai.com/api-keys)). Other services work for
   typed requests; see [Models and keys](#models-and-keys).
-- A microphone. Headphones make it easier to interrupt Vayke.
+- A microphone. Headphones make it easier to interrupt Voxling.
 
 ### Download for Windows
 
 > **The first release is still being prepared.** There is no download on the
-> [releases page](https://github.com/zeyadmothafar/Vayke/releases) yet. Until
+> [releases page](https://github.com/zeyadmothafar/Voxling/releases) yet. Until
 > there is, use [Run from source](#run-from-source).
 
 When it is out:
 
-1. Download **Vayke-Setup-*version*.exe** from the
-   [latest release](https://github.com/zeyadmothafar/Vayke/releases/latest).
+1. Download **Voxling-Setup-*version*.exe** from the
+   [latest release](https://github.com/zeyadmothafar/Voxling/releases/latest).
 2. Open it. The installer is not signed yet, so Windows may say **"Windows
    protected your PC"**. Choose **More info**, then **Run anyway**.
-3. Choose **Install**. Vayke installs for you only and never asks for
+3. Choose **Install**. Voxling installs for you only and never asks for
    administrator rights.
-4. Vayke starts and opens its setup. Later, start it from the Start menu.
+4. Voxling starts and opens its setup. Later, start it from the Start menu.
 
 ### Run from source
 
@@ -85,12 +90,12 @@ commands one at a time.
 
 1. Get the code:
    ```powershell
-   git clone https://github.com/zeyadmothafar/Vayke.git
+   git clone https://github.com/zeyadmothafar/Voxling.git
    ```
 
 2. Go into the folder:
    ```powershell
-   cd Vayke
+   cd Voxling
    ```
 
 3. Make a private Python environment:
@@ -98,23 +103,23 @@ commands one at a time.
    py -3.11 -m venv .venv
    ```
 
-4. Install Vayke:
+4. Install Voxling:
    ```powershell
    .venv\Scripts\python -m pip install -e .
    ```
 
 5. Start it:
    ```powershell
-   .venv\Scripts\vayke
+   .venv\Scripts\voxling
    ```
 
 If PowerShell does not know `py`, reinstall Python from python.org and keep
 **py launcher** ticked.
 
-Optional: put a Vayke shortcut on your desktop.
+Optional: put a Voxling shortcut on your desktop.
 
 ```powershell
-.venv\Scripts\vayke --shortcut
+.venv\Scripts\voxling --shortcut
 ```
 
 To build the installer yourself, see [packaging/README.md](packaging/README.md).
@@ -123,18 +128,18 @@ To build the installer yourself, see [packaging/README.md](packaging/README.md).
 
 A short setup opens the first time:
 
-1. **Language.** Pick the language of Vayke's screens.
+1. **Language.** Pick the language of Voxling's screens.
 2. **Welcome.** Optional: **Try it without a key** plays a short practice run.
    Nothing on your screen changes.
-3. **What Vayke sends.** Read what leaves your PC, and accept.
+3. **What Voxling sends.** Read what leaves your PC, and accept.
 4. **Your key.** Paste your key and press **Test**. Keys are kept in Windows
    Credential Manager, never in a file.
-5. **Sound.** Check that Vayke hears you.
-6. **How should Vayke start?** **In the background** (recommended) does it
+5. **Sound.** Check that Voxling hears you.
+6. **How should Voxling start?** **In the background** (recommended) does it
    for you and asks before risky steps. **Practice** shows what it would do and
    changes nothing. **Show me how** points, and you click. Below, choose
-   whether Vayke may use your mouse and your camera (both off to start).
-7. **Your preferences.** Whether Vayke may use your saved preferences and
+   whether Voxling may use your mouse and your camera (both off to start).
+7. **Your preferences.** Whether Voxling may use your saved preferences and
    recent conversations in its answers (yes to start). They stay on this PC;
    only the parts that matter go to the AI model with your request. Setup also
    says where history is kept and how to turn it off or clear it.
@@ -143,7 +148,7 @@ A short setup opens the first time:
 Setup asks once. To see it again, use **Settings > About > Show me around
 again**; to change an answer, use the panel or **Settings**.
 
-Vayke then sits in the system tray, with a small orb at the bottom of the
+Voxling then sits in the system tray, with a small orb at the bottom of the
 screen.
 
 ### Check your setup
@@ -151,34 +156,34 @@ screen.
 If something does not work, run the check. From source:
 
 ```powershell
-.venv\Scripts\vayke --doctor
+.venv\Scripts\voxling --doctor
 ```
 
 With the download:
 
 ```powershell
-& "$env:LOCALAPPDATA\Programs\Vayke\vayke-cli.exe" --doctor
+& "$env:LOCALAPPDATA\Programs\Voxling\voxling-cli.exe" --doctor
 ```
 
 It checks the screen, accessibility, the stop shortcut, key storage, the
 microphone, the speaker, text recognition, Office, app connections and your
 key. Each problem comes with a plain fix.
 
-To try Vayke without a key, run a scripted practice conversation. Nothing
+To try Voxling without a key, run a scripted practice conversation. Nothing
 leaves your PC:
 
 ```powershell
-.venv\Scripts\vayke --live --provider demo:
+.venv\Scripts\voxling --live --provider demo:
 ```
 
-## Using Vayke
+## Using Voxling
 
 ### Talking
 
 | To | Do this |
 |---|---|
 | Start or end a conversation | Press `Ctrl` + `Win`, or click the orb. |
-| Interrupt Vayke | Just start talking. |
+| Interrupt Voxling | Just start talking. |
 | Type instead | Press `Ctrl` + `Alt` + `Space`, or right-click the orb. |
 | Stop everything | Press `Esc` twice. |
 | Answer "Allow?" | Say "yes" or "no", or click. No answer means no. |
@@ -198,17 +203,17 @@ Things to try. To be sure nothing changes, switch to **Practice** first:
 
 ### The four modes
 
-Vayke starts **In the background** unless you pick another mode in setup.
-Switch any time in the panel under **How Vayke works**.
+Voxling starts **In the background** unless you pick another mode in setup.
+Switch any time in the panel under **How Voxling works**.
 
 | Mode | What happens | Your pointer |
 |---|---|---|
-| **In the background** (default) | Vayke presses buttons and fills fields through Windows accessibility and its skills. It asks before risky steps. You keep working. | never moves |
-| **Practice** | Vayke shows what it would do and changes nothing. Nothing is saved. | untouched |
-| **Show me how** | Vayke points and explains. You do the clicking. | untouched |
-| **Use my mouse** | Vayke uses the real mouse and keyboard, like a person. | moves |
+| **In the background** (default) | Voxling presses buttons and fills fields through Windows accessibility and its skills. It asks before risky steps. You keep working. | never moves |
+| **Practice** | Voxling shows what it would do and changes nothing. Nothing is saved. | untouched |
+| **Show me how** | Voxling points and explains. You do the clicking. | untouched |
+| **Use my mouse** | Voxling uses the real mouse and keyboard, like a person. | moves |
 
-When a background step needs the real mouse, Vayke asks once per session by
+When a background step needs the real mouse, Voxling asks once per session by
 default. Change this in **Settings > Safety > When a step needs your mouse**.
 
 ### Quick commands
@@ -221,23 +226,23 @@ the model as usual.
 
 ### Share only one window
 
-To let Vayke see just one app, click that window, then choose **Share only
-this window** from Vayke's tray menu or the panel. You can also say "only
-look at Excel". An orange outline shows what Vayke sees. Everything else is
-greyed out, and Vayke cannot click outside that window.
+To let Voxling see just one app, click that window, then choose **Share only
+this window** from Voxling's tray menu or the panel. You can also say "only
+look at Excel". An orange outline shows what Voxling sees. Everything else is
+greyed out, and Voxling cannot click outside that window.
 
 In **Settings > Apps** you set each app to **Allowed**, **Ask first** or
-**Blocked**, and can hide a blocked app from Vayke completely. Password
+**Blocked**, and can hide a blocked app from Voxling completely. Password
 managers and banking apps start at **Ask first**.
 
 ### Spending limits
 
-Vayke uses your own key, so you pay the AI service directly. While you talk,
+Voxling uses your own key, so you pay the AI service directly. While you talk,
 a small line shows an estimate of the cost so far.
 
 In **Settings > Spending** you see today's and this month's costs and set
 limits per conversation ($1.00 by default), per day and per month. At 80% of
-a limit Vayke tells you. At a conversation's limit it asks, aloud and by the
+a limit Voxling tells you. At a conversation's limit it asks, aloud and by the
 orb, whether to raise it (it doubles, by $5 at most) and keep going; say yes,
 or the conversation ends politely. That raise is for that conversation only.
 At a daily or monthly limit it ends the conversation or task and starts
@@ -249,13 +254,13 @@ These are estimates. Your provider's bill is the final word.
 ### Receipts and undo
 
 Every job ends with a short receipt: what changed (with a check mark when
-Vayke read the change back), what was not done and why, and where to find the
+Voxling read the change back), what was not done and why, and where to find the
 result. It shows in the panel and in History.
 
 Say or type "undo that", or press **Undo** on the receipt, to reverse the last
 job's changes: moved, renamed, copied or deleted files, the desktop's icon
 layout, volume, dark mode, power plan, Wi-Fi, Bluetooth and brightness, window
-positions, and Excel, Word and PowerPoint changes (Vayke keeps a copy just
+positions, and Excel, Word and PowerPoint changes (Voxling keeps a copy just
 before it changes an open document, and asks before restoring it). Sent
 messages, typing in other apps, web actions and commands can't be undone; the
 receipt says so.
@@ -275,7 +280,7 @@ run on a schedule.
 ### Private conversations
 
 Turn on private mode from the tray menu, the shield in the panel, or by saying
-"private mode" (or "وضع خاص"). While it is on, Vayke saves no history, reads
+"private mode" (or "وضع خاص"). While it is on, Voxling saves no history, reads
 and writes no memory, keeps no request text in its log, and forgets everything
 when the conversation ends. The conversation itself still goes to Google or
 OpenAI.
@@ -329,7 +334,7 @@ Small local models misread screens more often and are slower.
 
 ## App connections
 
-Vayke can work inside apps through their official MCP servers. "Add buy milk
+Voxling can work inside apps through their official MCP servers. "Add buy milk
 to Todoist" then uses Todoist's own action instead of clicking through its
 screens.
 
@@ -358,28 +363,28 @@ Details: [docs/connections.md](docs/connections.md).
 
 ## Privacy and safety
 
-- **`Esc` twice stops everything**, in every mode, and releases any key Vayke
+- **`Esc` twice stops everything**, in every mode, and releases any key Voxling
   was holding.
-- **Your input wins.** Move the mouse or type while Vayke is driving and it
+- **Your input wins.** Move the mouse or type while Voxling is driving and it
   stops.
 - **It asks first** before sending, deleting, paying, entering passwords or
   changing system settings. No answer means no.
 - **Password fields are never read.**
 - **Windows running as administrator are refused**, not half-controlled.
-- **No telemetry.** Vayke sends nothing to its makers.
+- **No telemetry.** Voxling sends nothing to its makers.
 
 ### Allow everything (expert)
 
-**Settings > Safety > Allow everything (expert)** makes Vayke stop asking
+**Settings > Safety > Allow everything (expert)** makes Voxling stop asking
 before ordinary risky actions. Only its warning turns it on: you tick "I
 understand", wait a few seconds and press **Yes, allow everything**. Saying
 "allow everything" or "stop asking me" only opens that warning. You choose
-**Until Vayke closes** (the default) or **Always**. While it's on, a lightning
+**Until Voxling closes** (the default) or **Always**. While it's on, a lightning
 bolt sits on the orb and an **Allow everything** tag at the top of the panel.
 Turn it off from the tray menu, in Settings, or by saying "ask me first
 again".
 
-While it's on, Vayke doesn't ask before using your mouse and keyboard,
+While it's on, Voxling doesn't ask before using your mouse and keyboard,
 clicking and typing, running commands, the Run dialog and shells, deleting
 (to the Recycle Bin), closing apps, changing Windows settings, sending
 ordinary messages and emails, or editing Office documents. It doesn't ask to
@@ -411,8 +416,8 @@ something that's labelled in an unusual way. Use it only while you watch.
 ### What leaves your PC
 
 - **In a conversation:** your voice, pictures of your screen (or the shared
-  window, or the camera when you ask), and Vayke's tool results go to Google
-  or OpenAI, whichever runs the conversation. Vayke does not save the audio.
+  window, or the camera when you ask), and Voxling's tool results go to Google
+  or OpenAI, whichever runs the conversation. Voxling does not save the audio.
 - **Typed and hold-to-talk requests:** go to the service you picked, or stay
   on your PC with a local model.
 - **Memory:** your preference notes and history stay on your PC. Setup asks
@@ -420,18 +425,18 @@ something that's labelled in an unusual way. Use it only while you watch.
   Let the AI use my memory** on, the model in use gets your notes and a short
   index of recent conversations. Turn it off to keep them from cloud models.
 - **History** is saved as ordinary, unencrypted files in
-  `%LOCALAPPDATA%\Vayke\`. Turn it off with **Settings > Privacy > Keep a
+  `%LOCALAPPDATA%\Voxling\`. Turn it off with **Settings > Privacy > Keep a
   history of requests**, or delete it with **Clear history**.
 - **Keys** live in Windows Credential Manager only.
 
 | What | Where |
 |---|---|
-| Settings | `%APPDATA%\Vayke\settings.json` |
-| History, memory, spending and logs | `%LOCALAPPDATA%\Vayke\` |
-| Keys and sign-ins | Windows Credential Manager, entries starting with `Vayke:` |
+| Settings | `%APPDATA%\Voxling\settings.json` |
+| History, memory, spending and logs | `%LOCALAPPDATA%\Voxling\` |
+| Keys and sign-ins | Windows Credential Manager, entries starting with `Voxling:` |
 
 A model can misread the screen and do the wrong thing. Keep confirmations on
-(and Allow everything off), and don't leave Vayke running unattended on
+(and Allow everything off), and don't leave Voxling running unattended on
 anything you can't afford to lose.
 
 To report a security problem, see [SECURITY.md](SECURITY.md).
@@ -439,7 +444,7 @@ To report a security problem, see [SECURITY.md](SECURITY.md).
 ## What's tested and known limits
 
 More than 5,000 automated tests run on Windows on every push and before every
-release. The maintainer also uses Vayke on a real Windows 10 PC with two
+release. The maintainer also uses Voxling on a real Windows 10 PC with two
 displays at different scaling. These have been used for real:
 
 - spoken live conversations on a real microphone, including interrupting;
@@ -457,22 +462,22 @@ Not verified yet:
 Known limits:
 
 - **In the background depends on the app.** It works where the app exposes
-  its controls to Windows accessibility. Otherwise Vayke asks to use your
+  its controls to Windows accessibility. Otherwise Voxling asks to use your
   mouse for that step.
-- **Fast games are out of reach.** Vayke sees about one frame a second.
+- **Fast games are out of reach.** Voxling sees about one frame a second.
   Exclusive full-screen games and protected video look black to it.
 - **Arabic spoken replies** outside a live conversation need an Arabic voice
   installed in Windows (Settings > Time & Language > Speech).
 - **No offline conversations.** With a local model, type or hold to talk.
 
-Bug reports with the output of `vayke --doctor` are very welcome.
+Bug reports with the output of `voxling --doctor` are very welcome.
 
 ## Update and uninstall
 
-**Download:** Vayke tells you when a new version is out (turn this off in
+**Download:** Voxling tells you when a new version is out (turn this off in
 **Settings > About**). Run the new installer; your settings and keys stay. To
-remove Vayke, open Windows **Settings > Apps > Installed apps**, find
-**Vayke** and choose **Uninstall**.
+remove Voxling, open Windows **Settings > Apps > Installed apps**, find
+**Voxling** and choose **Uninstall**.
 
 **From source:** update with these two commands.
 
@@ -484,8 +489,8 @@ git pull
 .venv\Scripts\python -m pip install -e .
 ```
 
-To remove it, quit Vayke from the tray, delete the folder, then delete
-`%APPDATA%\Vayke`, `%LOCALAPPDATA%\Vayke` and the `Vayke:` entries in
+To remove it, quit Voxling from the tray, delete the folder, then delete
+`%APPDATA%\Voxling`, `%LOCALAPPDATA%\Voxling` and the `Voxling:` entries in
 Windows Credential Manager.
 
 ## Contributing
@@ -497,10 +502,10 @@ setup, the tests and the safety rules. How the code fits together is in
 
 ## Credit and licence
 
-Vayke's design follows [Freefall](https://github.com/walidboulanouar/freefall)
+Voxling's design follows [Freefall](https://github.com/walidboulanouar/freefall)
 by the Freefall contributors: plain line commands that run as they stream, a
 numbered table of on-screen controls, the four modes and the safety rules.
 Parts of the code are adapted from it; they are listed in [NOTICE](NOTICE).
-Vayke is an independent project and is not affiliated with Freefall.
+Voxling is an independent project and is not affiliated with Freefall.
 
 MIT licence. See [LICENSE](LICENSE).

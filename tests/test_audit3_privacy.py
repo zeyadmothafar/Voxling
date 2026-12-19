@@ -9,7 +9,7 @@ import asyncio
 
 import pytest
 
-from vayke.core.config import Settings
+from voxling.core.config import Settings
 from tests.test_audit2_controller import MemoBrain, _ask, make_controller, run
 
 GEMINI_KEY = "AIzaSyA-test-key-000000000000000000000"
@@ -39,7 +39,7 @@ def _local_server(**kw) -> Settings:
 
 
 def test_h10_a_stale_cloud_fast_model_never_gets_another_clouds_screen():
-    from vayke.brain.providers import fast_spec_for
+    from voxling.brain.providers import fast_spec_for
 
     s = Settings(provider="gemini:gemini-4-hydrogen", fast_provider="openai:gpt-6-luna")  # left from OpenAI
     assert fast_spec_for(s.provider, s) == "gemini:gemini-3.5-flash-lite"
@@ -50,7 +50,7 @@ def test_h10_a_stale_cloud_fast_model_never_gets_another_clouds_screen():
 
 
 def test_h10_a_local_compatible_server_never_sends_quick_checks_to_the_cloud():
-    from vayke.brain.providers import fast_spec_for
+    from voxling.brain.providers import fast_spec_for
 
     s = _local_server(fast_provider="gemini:gemini-3.5-flash-lite")
     assert fast_spec_for(s.provider, s) == s.provider
@@ -59,9 +59,9 @@ def test_h10_a_local_compatible_server_never_sends_quick_checks_to_the_cloud():
 
 
 def test_h10_a_local_compatible_server_counts_as_local_for_decisions_and_conversations():
-    from vayke.brain import decide
-    from vayke.brain.live import engines
-    from vayke.core.types import ProviderError
+    from voxling.brain import decide
+    from voxling.brain.live import engines
+    from voxling.core.types import ProviderError
 
     s = _local_server()
     assert decide._chat_vendor(s) == ("openai-compatible", True)
@@ -76,7 +76,7 @@ def test_h10_a_local_compatible_server_counts_as_local_for_decisions_and_convers
 
 
 def test_h10_engines_read_vendor_aliases():
-    from vayke.brain.live import engines
+    from voxling.brain.live import engines
 
     assert engines._local(Settings(provider="fake:")) == engines._local(Settings(provider="demo:")) is False
     assert engines.conversation_vendor(Settings(provider="google:gemini-4-hydrogen"), Keys()) == "gemini"
@@ -85,7 +85,7 @@ def test_h10_engines_read_vendor_aliases():
 
 
 def test_h10_memory_reads_aliases_and_local_compatible_servers():
-    from vayke.brain import memory
+    from voxling.brain import memory
 
     assert memory._local_run([{"provider": "lm-studio:qwen/qwen3-vl-8b"}])
     assert memory._local_run([{"provider": "LMStudio:qwen"}])
@@ -101,8 +101,8 @@ def test_h10_memory_reads_aliases_and_local_compatible_servers():
 @pytest.fixture
 def _restore_secrets():
     """Secrets remembered in a test are forgotten after it."""
-    from vayke.brain.providers import base
-    from vayke.core import redact
+    from voxling.brain.providers import base
+    from voxling.core import redact
 
     saved = (set(base._SECRETS), base._SECRETS_ORDERED, set(redact._secrets), redact._ordered)
     yield
@@ -117,7 +117,7 @@ def _restore_secrets():
 
 
 def test_h10_the_memory_of_earlier_requests_holds_no_secrets(_restore_secrets):
-    from vayke.brain.providers.base import remember_secret
+    from voxling.brain.providers.base import remember_secret
 
     key = "sk-proj-abcdefghijklmnopqrstuvwx0123456789"
 
@@ -144,7 +144,7 @@ YT = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 def _summary_ctx(provider: str, gemini: str = GEMINI_KEY, **settings):
     from types import SimpleNamespace
 
-    from vayke.skills.base import SkillContext
+    from voxling.skills.base import SkillContext
 
     return SkillContext(settings=SimpleNamespace(provider=provider, confirmations=True, **settings),
                         secrets={"gemini": gemini} if gemini else {})
@@ -157,8 +157,8 @@ def _summary_ctx(provider: str, gemini: str = GEMINI_KEY, **settings):
     ("openai-compatible:llama", ("runs on this PC", "saved Gemini key")),
 ])
 def test_h4_a_summary_asks_first_saying_where_it_goes_and_what_it_costs(provider, words):
-    from vayke.skills import video
-    from vayke.skills.base import REGISTRY, load_all
+    from voxling.skills import video
+    from voxling.skills.base import REGISTRY, load_all
 
     load_all()
     ctx = _summary_ctx(provider, base_urls={"openai-compatible": "http://localhost:1234/v1"})
@@ -170,8 +170,8 @@ def test_h4_a_summary_asks_first_saying_where_it_goes_and_what_it_costs(provider
 
 
 def test_h4_without_a_gemini_key_nothing_is_asked_or_sent():
-    from vayke.skills import video
-    from vayke.skills.base import REGISTRY, load_all
+    from voxling.skills import video
+    from voxling.skills.base import REGISTRY, load_all
 
     load_all()
     risk = REGISTRY["web.video_summary"].risk({"url": YT}, _summary_ctx("anthropic:claude-opus-5-5", gemini=""))
@@ -181,9 +181,9 @@ def test_h4_without_a_gemini_key_nothing_is_asked_or_sent():
 def test_h4_a_summary_said_no_to_sends_nothing(monkeypatch):
     from types import SimpleNamespace
 
-    from vayke.skills import video
-    from vayke.skills.base import REGISTRY, load_all
-    from vayke.skills.runner import SkillRunner
+    from voxling.skills import video
+    from voxling.skills.base import REGISTRY, load_all
+    from voxling.skills.runner import SkillRunner
 
     load_all()
     posted: list = []
@@ -206,7 +206,7 @@ def test_h4_a_summary_said_no_to_sends_nothing(monkeypatch):
 
 
 def test_h4_focus_and_language_are_scrubbed():
-    from vayke.skills import video
+    from voxling.skills import video
 
     key = "sk-proj-abcdefghijklmnopqrstuvwx0123456789"
     card = "4111 1111 1111 1111"
@@ -217,8 +217,8 @@ def test_h4_focus_and_language_are_scrubbed():
 
 
 def test_h4_retries_are_capped(monkeypatch):
-    from vayke.skills import video
-    from vayke.skills.web import Refused
+    from voxling.skills import video
+    from voxling.skills.web import Refused
 
     replies = [(400, b'{"error": {"message": "Thinking level is not supported", "status": "INVALID_ARGUMENT"}}'),
                (404, b'{"error": {"message": "models/x is not found", "status": "NOT_FOUND"}}'),
@@ -250,7 +250,7 @@ def _password_rows():
 
 
 class KeepingOcr:
-    """``vayke.win.ocr`` stand-in that keeps a copy of every picture it is given."""
+    """``voxling.win.ocr`` stand-in that keeps a copy of every picture it is given."""
 
     def __init__(self):
         self.images = []
@@ -304,7 +304,7 @@ def test_h2_look_and_find_paint_over_password_fields_before_ocr():
 
 @pytest.mark.parametrize("flag", ["elevated", "own"])
 def test_h2_administrator_and_own_windows_are_never_read(flag):
-    from vayke.core.types import WindowInfo
+    from voxling.core.types import WindowInfo
     from tests.test_live_check_vision import WIN, call_tool, picture, run, started
 
     async def main():
@@ -342,7 +342,7 @@ def test_h2_a_stuck_windows_ocr_call_neither_wedges_ocr_nor_holds_up_exit(monkey
     import threading
     import time
 
-    from vayke.win import ocr
+    from voxling.win import ocr
 
     for name, value in (("_current", None), ("_stuck", 0)):
         monkeypatch.setattr(ocr, name, value, raising=False)
@@ -353,7 +353,7 @@ def test_h2_a_stuck_windows_ocr_call_neither_wedges_ocr_nor_holds_up_exit(monkey
         started = time.monotonic()
         assert ocr._run(lambda: 42, timeout=2.0) == 42
         assert time.monotonic() - started < 1.0, "the next call waited behind the stuck one"
-        workers = [t for t in threading.enumerate() if t.name.startswith("vayke-ocr")]
+        workers = [t for t in threading.enumerate() if t.name.startswith("voxling-ocr")]
         assert workers and all(t.daemon for t in workers), "an OCR thread would hold up exit"
         # Windows stuck again and again: OCR gives up instead of starting threads forever.
         for _ in range(getattr(ocr, "MAX_STUCK", 2)):
@@ -373,14 +373,14 @@ def test_h2_a_stuck_windows_ocr_call_neither_wedges_ocr_nor_holds_up_exit(monkey
 def test_h1_the_camera_is_off_until_the_user_turns_it_on(tmp_path):
     import json
 
-    from vayke.core.config import load_settings, save_settings
+    from voxling.core.config import load_settings, save_settings
 
     assert Settings().camera_allowed is False
-    old = tmp_path / "old.json"  # saved by an older Vayke, with the old default written out
+    old = tmp_path / "old.json"  # saved by an older Voxling, with the old default written out
     old.write_text(json.dumps({"camera_allowed": True, "settings_version": 2}), encoding="utf-8")
     assert load_settings(old).camera_allowed is False
     s = Settings()
-    s.camera_allowed = True  # the user's own choice, saved by this Vayke
+    s.camera_allowed = True  # the user's own choice, saved by this Voxling
     save_settings(s, tmp_path / "new.json")
     assert load_settings(tmp_path / "new.json").camera_allowed is True
 
@@ -409,7 +409,7 @@ def test_h1_the_camera_is_off_until_the_user_turns_it_on(tmp_path):
     ("zet de camera aan", True),
 ])
 def test_h1_only_explicit_camera_words_count_and_negation_is_read(line, asks):
-    from vayke.brain.live.tools import asks_for_camera
+    from voxling.brain.live.tools import asks_for_camera
 
     assert asks_for_camera(line) is asks
 
@@ -452,7 +452,7 @@ class FakeCamera:
 
 @pytest.fixture
 def fake_camera(monkeypatch):
-    import vayke.win.camera as camera_mod
+    import voxling.win.camera as camera_mod
 
     FakeCamera.made = []
     monkeypatch.setattr(camera_mod, "CameraSource", FakeCamera)
@@ -559,7 +559,7 @@ def test_h1_cancelling_while_the_camera_opens_still_turns_it_off(fake_camera):
 def test_h1_a_camera_that_never_opens_is_closed_without_waiting_on_it(fake_camera, monkeypatch):
     import time
 
-    from vayke.brain.live import tools as tools_mod
+    from voxling.brain.live import tools as tools_mod
     from tests.test_live_session import call_tool, run, say_line
 
     monkeypatch.setattr(tools_mod, "CAMERA_OPEN_S", 0.2, raising=False)
@@ -593,7 +593,7 @@ def test_h1_a_camera_that_never_opens_is_closed_without_waiting_on_it(fake_camer
 def test_h1_an_unplugged_camera_is_let_go_once_not_a_traceback_per_frame(fake_camera, caplog):
     import logging
 
-    from vayke.win.camera import LOST, CameraError
+    from voxling.win.camera import LOST, CameraError
     from tests.test_live_session import call_tool, run, say_line
 
     async def main():
@@ -603,7 +603,7 @@ def test_h1_an_unplugged_camera_is_let_go_once_not_a_traceback_per_frame(fake_ca
         await call_tool(h, "camera", "c1", on=True)
         cam = fake_camera.made[0]
         cam.fail_grab = CameraError(LOST)
-        with caplog.at_level(logging.INFO, logger="vayke"):
+        with caplog.at_level(logging.INFO, logger="voxling"):
             for _ in range(5):
                 await h.session._send_frame_now()
         assert not h.session.camera_on() and cam.closed >= 1

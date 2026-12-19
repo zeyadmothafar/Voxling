@@ -2,11 +2,11 @@
 
 ## In plain words
 
-Vayke's own work is usually quick: most tools finish in well under a second. A job feels slow
+Voxling's own work is usually quick: most tools finish in well under a second. A job feels slow
 for three other reasons:
 
 - **The voice model stops part-way.** In about 4 of every 10 turns it says a sentence and then
-  stops before the job is done. Vayke notices and reminds it to carry on, and each stop costs
+  stops before the job is done. Voxling notices and reminds it to carry on, and each stop costs
   about 6 seconds.
 - **Searching for a file walks the whole user folder** when the file isn't found early. That
   takes up to 10 seconds, while Windows' own search index answers the same question in under a
@@ -16,7 +16,7 @@ for three other reasons:
 
 Smaller costs come from a browser-reading warm-up that repeats needlessly, and from Office
 starting cold. Fixing the first three issues should take roughly **5–15 seconds off a typical
-multi-step job**. Nothing in this report drops the password masking or the rule that Vayke says
+multi-step job**. Nothing in this report drops the password masking or the rule that Voxling says
 "done" only when it has checked.
 
 Scope: I measured times only, changed no product code, sent no screen pictures or audio to any
@@ -26,14 +26,14 @@ model, and made no paid model calls. The log facts below are times, counts and t
 
 ## 1. Where the time goes (measurements)
 
-### 1a. From Vayke's log (16–19 Dec 2026, 2,492 lines, 499 live tool calls)
+### 1a. From Voxling's log (16–19 Dec 2026, 2,492 lines, 499 live tool calls)
 
 **The big picture.** I looked at 57 conversations with at least two tool calls. Between the first
 and last tool of each, 3,464 s passed in total:
 
 | Where the time went | Seconds | Share | How it was measured |
 |---|---|---|---|
-| Inside tools (Vayke doing the work) | 466 | 13% | Sum of `live tool … s` |
+| Inside tools (Voxling doing the work) | 466 | 13% | Sum of `live tool … s` |
 | The model stopping early, then being reminded | ~440 | 13% | 76 stops × (4.3 s to the reminder + 1.4 s to the next tool, medians) |
 | Retrying after a failed or refused call | ~290 | 8% | 72 retries, median 2.9 s each |
 | Waiting 12 s on a reminder nobody answered | ~96 | 3% | 6 repeat reminders and 2 give-ups at `REPLY_GRACE_S` = 12 s |
@@ -42,7 +42,7 @@ and last tool of each, 3,464 s passed in total:
 When a tool succeeds, the gap until the model calls the next tool has a median of **1.2 s** and
 a mean of 4.4 s; the mean is pulled up by talk and by the user's turns.
 
-**Request checks.** Vayke's decision model checks the request after every model turn. Of 224
+**Request checks.** Voxling's decision model checks the request after every model turn. Of 224
 checks, 91 said "not finished" (41%), 113 "no", 15 "unsure" and 5 were private. 86 led to an
 "unfinished" reminder.
 
@@ -53,7 +53,7 @@ checks, 91 said "not finished" (41%), 113 "no", 15 "unsure" and 5 were private. 
 | `images.generate` | 11 | 20.0 | 24.0 | 24.0 | 199 | The image model's own time |
 | `act` | 163 | 0.61 | 2.86 | 15.06 | 196 | One 15 s outlier: a single target-pointing model call (16 Dec) |
 | `files.find` | 24 | 0.04 | **10.02** | 10.03 | 62 | 5 calls hit the 10 s time limit; each walked the whole user folder |
-| `confirm` | 17 | 0.00 | 8.88 | 10.99 | 43 | Waiting for the user's "yes", not Vayke |
+| `confirm` | 17 | 0.00 | 8.88 | 10.99 | 43 | Waiting for the user's "yes", not Voxling |
 | `web.video_summary` | 3 | 13.4 | 13.5 | 13.5 | 38 | Model-bound |
 | `web.mail_draft` | 4 | 7.2 | 16.7 | 16.7 | 31 | All 4 failed: time-to-fail from the old attach bug, since fixed (see 1d) |
 | `look` | 61 | 0.07 | 0.74 | 2.96 | 21 | |
@@ -112,7 +112,7 @@ printed.
 
 ### 1d. Probe: UI Automation on an invisible test window (child process, alpha 0, never shown)
 
-| Window | Vayke's walk | Calls | One subtree cache fetch |
+| Window | Voxling's walk | Calls | One subtree cache fetch |
 |---|---|---|---|
 | 30 buttons + 30 edits (65 nodes) | 108 ms | 63 | 82 ms |
 | 150 buttons + 150 edits (305 nodes) | 580 ms | 303 | 352 ms |
@@ -166,7 +166,7 @@ Savings are per typical job: a voice request of 3–5 steps.
     searches.
   - Run every hit through the same rules as now: `in_secret_folder`, `area`, `is_secret_file`,
     hidden files, and a check that the file exists.
-  - Then scan Desktop, Documents, Downloads, OneDrive, Pictures and Vayke's save folder,
+  - Then scan Desktop, Documents, Downloads, OneDrive, Pictures and Voxling's save folder,
     newest first, so files saved seconds ago and not yet indexed are found.
   - Fall back to today's walk only when both find nothing.
   - Also make the walk itself faster:
@@ -260,7 +260,7 @@ Excel, Word or PowerPoint and the app isn't running, start it on the COM thread 
 while the model is still thinking.
 - **Saving:** hides 1–3 s of a 2–6.5 s cold start, on first use only.
 - **Effort:** 1–2 days. **Risk:** medium. An app could start that the job then doesn't need. Do
-  **not** keep hidden instances warm from Vayke's start-up: Windows can open a file the user
+  **not** keep hidden instances warm from Voxling's start-up: Windows can open a file the user
   double-clicks inside that hidden instance, where they can't see it.
 - **Files:** `skills/office.py`, the live session's transcript hook.
 
@@ -329,7 +329,7 @@ The probe scripts are in `scratch/speed-audit/` (git-ignored):
 
 | Script | What it does |
 |---|---|
-| `logstats.py`, `gaps.py`, `timeline.py`, `templates.py` | Read `%LOCALAPPDATA%\Vayke\vayke.log` and print only tool names, counts and seconds |
+| `logstats.py`, `gaps.py`, `timeline.py`, `templates.py` | Read `%LOCALAPPDATA%\Voxling\voxling.log` and print only tool names, counts and seconds |
 | `probe_find.py` | Times `files.find` on a throwaway tree in `%TEMP%` |
 | `probe_uia2.py`, `probe_uia3.py` | Time snapshots of an invisible tkinter window owned by a child process. The window is never shown and closes itself. |
 

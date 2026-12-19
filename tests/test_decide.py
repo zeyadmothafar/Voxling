@@ -7,9 +7,9 @@ import json
 import httpx
 import pytest
 
-from vayke.brain.decide import Answer, GenerativeDecider, GoogleDecisions, Question, make_decider
-from vayke.core.config import Settings
-from vayke.core.types import ProviderError
+from voxling.brain.decide import Answer, GenerativeDecider, GoogleDecisions, Question, make_decider
+from voxling.core.config import Settings
+from voxling.core.types import ProviderError
 
 KEY = "AIzaFAKE-decisions-key-DO-NOT-LEAK"
 QS = [
@@ -115,7 +115,7 @@ import base64  # noqa: E402
 import io  # noqa: E402
 import logging  # noqa: E402
 
-from vayke.brain.decide import (  # noqa: E402
+from voxling.brain.decide import (  # noqa: E402
     OpenAIDecisions, SystemOneDecisions, ask_or_none, cloudflare_decider, decision_backend, ollama_decider,
     openrouter_decider, run_test, sample_image, yes_no_verdict,
 )
@@ -307,15 +307,15 @@ def test_unreadable_answers_are_a_plain_error():
 
 
 def test_every_backend_logs_one_line_with_the_count_and_time(caplog):
-    caplog.set_level(logging.INFO, logger="vayke.decide")
+    caplog.set_level(logging.INFO, logger="voxling.decide")
     run(openrouter_decider(KEY, client=fake_server({}, {"answers": SYSTEM_ONE_ANSWERS})).ask(JPEG, "", QS))
-    lines = [r.getMessage() for r in caplog.records if r.name == "vayke.decide"]
+    lines = [r.getMessage() for r in caplog.records if r.name == "voxling.decide"]
     assert any(line.startswith("decision: 2 question(s) in ") and " ms " in line for line in lines)
     assert all(KEY not in line for line in lines)
 
 
 def test_ask_or_none_falls_back_with_a_warning(caplog):
-    caplog.set_level(logging.WARNING, logger="vayke.decide")
+    caplog.set_level(logging.WARNING, logger="voxling.decide")
     d = GoogleDecisions(KEY, client=fake_google({}, status=403))
     assert run(ask_or_none(d, JPEG, "", QS[:1])) is None
     assert any("using the chat model" in r.getMessage() for r in caplog.records)
@@ -365,7 +365,7 @@ def test_the_settings_test_asks_one_question_about_a_drawn_picture(monkeypatch):
             seen["jpeg"] = jpeg[:2]
             return {"red": Answer("yes_no", yes=0.97, confidence=0.97)}
 
-    import vayke.brain.decide as decide
+    import voxling.brain.decide as decide
 
     monkeypatch.setattr(decide, "GoogleDecisions", Fake)
     ok, ms, name = run(run_test(Settings(), Secrets({"gemini": KEY})))

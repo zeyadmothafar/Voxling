@@ -1,5 +1,5 @@
 name: Feature request
-description: An idea for something Vayke could do, or do better.
+description: An idea for something Voxling could do, or do better.
 labels: ["enhancement"]
 body:
   - type: textarea
@@ -15,15 +15,15 @@ body:
     id: idea
     attributes:
       label: Your idea
-      description: What would you say to Vayke, and what should happen?
-      placeholder: I say "tidy my Downloads folder" and Vayke shows me the plan, then moves the files when I say yes.
+      description: What would you say to Voxling, and what should happen?
+      placeholder: I say "tidy my Downloads folder" and Voxling shows me the plan, then moves the files when I say yes.
     validations:
       required: true
 
   - type: textarea
     id: safety
     attributes:
-      label: Anything Vayke should ask first?
+      label: Anything Voxling should ask first?
       description: Should any step need your yes, such as sending, deleting or paying?
 
   - type: textarea

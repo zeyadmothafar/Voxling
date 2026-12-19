@@ -5,10 +5,10 @@ import asyncio
 
 import pytest
 
-from vayke.brain.loop import Brain, BrainDeps
-from vayke.core.config import Settings
-from vayke.core.safety import SafetyGate
-from vayke.core.types import ActionResult, Display, Element, ElementTable, Frame, InputEvent, Usage, WindowInfo
+from voxling.brain.loop import Brain, BrainDeps
+from voxling.core.config import Settings
+from voxling.core.safety import SafetyGate
+from voxling.core.types import ActionResult, Display, Element, ElementTable, Frame, InputEvent, Usage, WindowInfo
 
 
 class FakeCapture:
@@ -188,7 +188,7 @@ class ScriptProvider:
 
 @pytest.fixture(autouse=True)
 def _home(tmp_path, monkeypatch):
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path))
 
 
 def make(turns, *, mode_settings=None, approve=True, verify=None, on_turn=None, skills=None):
@@ -384,8 +384,8 @@ def test_user_taking_over_stops_only_after_real_input_was_posted():
 
 
 def test_enter_clears_the_typed_text_the_gate_remembers():
-    from vayke.brain.executor import Executor, TurnContext
-    from vayke.core.commands import parse_line
+    from voxling.brain.executor import Executor, TurnContext
+    from voxling.core.commands import parse_line
 
     ctx = TurnContext(mode="drive")
     Executor._note_text(parse_line('type "hello there"'), ctx)
@@ -454,7 +454,7 @@ def test_the_kill_switch_and_the_foreground_check_cover_paste():
 def test_each_planner_turn_logs_counts_and_timings_but_no_text(caplog):
     import logging
 
-    caplog.set_level(logging.INFO, logger="vayke.brain")
+    caplog.set_level(logging.INFO, logger="voxling.brain")
     brain, cap, shell, els, inp, ev, planner, _ = make([['type #2 "Secret name"', "click #1"], ['done "ok"']])
     run(brain.run("search", "background"))
     turns = [r.getMessage() for r in caplog.records if r.getMessage().startswith("planner turn")]
@@ -493,7 +493,7 @@ class FakeDecider:
         self.calls = []
 
     async def ask(self, jpeg, context, questions):
-        from vayke.brain.decide import Answer
+        from voxling.brain.decide import Answer
 
         self.calls.append((jpeg, context, [q.text for q in questions]))
         p = self.yes.pop(0) if len(self.yes) > 1 else self.yes[0]
@@ -518,7 +518,7 @@ def test_done_is_checked_by_the_decision_model_without_the_chat_model():
 
 
 def test_an_unsure_or_failing_decision_model_hands_the_done_check_to_the_chat_model():
-    from vayke.core.types import ProviderError
+    from voxling.core.types import ProviderError
 
     for answer in (0.5, "refusal", ProviderError("Google did not accept the key.")):
         brain, cap, shell, els, inp, ev, planner, checker = make([["click #1", 'done "Finished"']],
@@ -599,7 +599,7 @@ MAIN = "gemini:gemini-4-hydrogen"
 
 
 def test_planner_profile_maps_each_speed_to_a_model_and_effort():
-    from vayke.brain.providers import planner_profile
+    from voxling.brain.providers import planner_profile
 
     s = Settings()
     assert planner_profile(MAIN, s, "fast") == ("gemini:gemini-3.5-flash-lite", "low")
@@ -620,7 +620,7 @@ def test_planner_profile_maps_each_speed_to_a_model_and_effort():
 
 
 def test_simple_requests_are_told_apart_from_long_jobs():
-    from vayke.brain.loop import simple_request
+    from voxling.brain.loop import simple_request
 
     assert simple_request("Type Sam into the name field and press Search.")
     assert simple_request("open notepad")
@@ -662,7 +662,7 @@ def test_the_main_model_takes_over_when_the_fast_model_gets_a_step_wrong():
 
 
 def test_a_rate_limited_main_model_hands_the_turn_to_the_fast_model():
-    from vayke.core.types import ProviderError
+    from voxling.core.types import ProviderError
 
     limited = ProviderError("Gemini is rate limiting requests.", status=429, retryable=True)
     brain, cap, shell, els, inp, ev, provs, efforts = make_speed(
@@ -674,7 +674,7 @@ def test_a_rate_limited_main_model_hands_the_turn_to_the_fast_model():
 
 
 def test_a_refusal_after_the_switch_still_fails_the_task_with_its_message():
-    from vayke.core.types import ProviderError
+    from voxling.core.types import ProviderError
 
     brain, cap, shell, els, inp, ev, provs, efforts = make_speed(
         {}, refuse={MAIN: ProviderError("Gemini is rate limiting requests.", status=429, retryable=True),
@@ -781,7 +781,7 @@ def test_the_next_observation_is_read_while_the_settle_finishes_and_an_unchanged
 def test_each_turn_logs_where_its_time_went(caplog):
     import logging
 
-    caplog.set_level(logging.INFO, logger="vayke.brain")
+    caplog.set_level(logging.INFO, logger="voxling.brain")
     brain, cap, shell, els, inp, ev, planner, _ = make([['type #2 "Secret name"', "click #1"], ['done "ok"']])
     run(brain.run("search", "background"))
     lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("planner turn")]
@@ -975,7 +975,7 @@ def test_stop_reaches_every_run_even_when_two_overlap():
 
 
 def test_practice_stops_on_a_key_or_click_but_not_on_a_pointer_move(monkeypatch):
-    import vayke.brain.loop as loop_mod
+    import voxling.brain.loop as loop_mod
 
     async def main():
         brain, *_rest = make([['done "x"']])
@@ -1061,9 +1061,9 @@ def _password_field():
 
 
 def test_a_password_in_the_request_is_scrubbed_from_the_run_file_once_it_is_typed():
-    from vayke.brain.history import read_run
-    from vayke.core.config import runs_dir
-    from vayke.core.redact import forget_secrets
+    from voxling.brain.history import read_run
+    from voxling.core.config import runs_dir
+    from voxling.core.redact import forget_secrets
 
     try:
         brain, cap, shell, els, inp, ev, planner, _ = make(
@@ -1092,7 +1092,7 @@ def test_an_instant_line_typed_into_a_password_field_is_hidden_from_the_steps():
 
 
 def test_a_paste_into_a_password_field_is_typed_and_never_goes_through_the_clipboard():
-    from vayke.core.redact import forget_secrets
+    from voxling.core.redact import forget_secrets
 
     try:
         # an instant line, into the focused password field

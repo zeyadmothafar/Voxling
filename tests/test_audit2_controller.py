@@ -10,16 +10,16 @@ from types import SimpleNamespace
 
 import pytest
 
-from vayke.brain.loop import Brain, BrainDeps, Outcome
-from vayke.core.config import Settings
-from vayke.core.redact import forget_secrets
-from vayke.core.safety import SafetyGate
+from voxling.brain.loop import Brain, BrainDeps, Outcome
+from voxling.core.config import Settings
+from voxling.core.redact import forget_secrets
+from voxling.core.safety import SafetyGate
 from tests.test_brain_loop import FakeCapture, FakeElements, FakeInput, FakeMonitor, FakeShell, ScriptProvider
 
 
 @pytest.fixture(autouse=True)
 def _home(tmp_path, monkeypatch):
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path))
     forget_secrets()
     yield
     forget_secrets()
@@ -68,8 +68,8 @@ class RecBrain:
 
 
 def make_controller(**settings):
-    from vayke.controller import Controller
-    from vayke.ui.bridge import Bridge
+    from voxling.controller import Controller
+    from voxling.ui.bridge import Bridge
 
     s = Settings()
     s.history_enabled = False
@@ -192,7 +192,7 @@ def test_esc_twice_while_the_last_task_winds_down_starts_nothing_new():
 
 
 def test_esc_twice_while_a_typed_request_is_read_starts_nothing(monkeypatch):
-    import vayke.brain.memory as memory
+    import voxling.brain.memory as memory
 
     def slow_local(text, settings):
         time.sleep(0.2)
@@ -269,7 +269,7 @@ def test_a_pill_that_closes_by_itself_also_shields_the_orb_for_a_moment():
 
 
 def test_the_first_change_of_the_mouse_question_forgets_approvals(monkeypatch):
-    import vayke.brain.executor as executor
+    import voxling.brain.executor as executor
 
     forgot = []
     monkeypatch.setattr(executor, "forget_session_approvals", lambda: forgot.append(1))
@@ -298,8 +298,8 @@ def test_a_task_never_uses_the_mouse_without_consent():
 
 
 def test_esc_twice_lets_go_of_held_keys_even_when_the_brain_loop_is_stuck():
-    from vayke.controller import Controller
-    from vayke.ui.bridge import Bridge
+    from voxling.controller import Controller
+    from voxling.ui.bridge import Bridge
 
     c = Controller(Settings(), _Secrets(), Bridge())  # its brain loop never runs: as good as stuck
     c.input = FakeInput()
@@ -311,8 +311,8 @@ def test_esc_twice_lets_go_of_held_keys_even_when_the_brain_loop_is_stuck():
 
 
 def test_shutdown_lets_go_of_held_keys():
-    from vayke.controller import Controller
-    from vayke.ui.bridge import Bridge
+    from voxling.controller import Controller
+    from voxling.ui.bridge import Bridge
 
     c = Controller(Settings(), _Secrets(), Bridge())
     c.input = FakeInput()
@@ -325,10 +325,10 @@ def test_shutdown_lets_go_of_held_keys():
 
 
 def test_a_failing_job_on_the_brain_loop_is_logged(caplog):
-    from vayke.controller import Controller
-    from vayke.ui.bridge import Bridge
+    from voxling.controller import Controller
+    from voxling.ui.bridge import Bridge
 
-    caplog.set_level(logging.ERROR, logger="vayke.controller")
+    caplog.set_level(logging.ERROR, logger="voxling.controller")
     c = Controller(Settings(), _Secrets(), Bridge())
     c._thread.start()
 
@@ -348,9 +348,9 @@ def test_a_failing_job_on_the_brain_loop_is_logged(caplog):
 
 
 def test_a_mode_change_from_the_conversation_is_saved_off_the_brain_loop(monkeypatch):
-    import vayke.controller as controller_mod
-    from vayke.controller import Controller
-    from vayke.ui.bridge import Bridge
+    import voxling.controller as controller_mod
+    from voxling.controller import Controller
+    from voxling.ui.bridge import Bridge
 
     saved = []
     monkeypatch.setattr(controller_mod, "save_settings", lambda s: saved.append(threading.current_thread().name))
@@ -362,7 +362,7 @@ def test_a_mode_change_from_the_conversation_is_saved_off_the_brain_loop(monkeyp
             if saved:
                 break
             time.sleep(0.02)
-        assert saved and saved[0] != "vayke-brain"
+        assert saved and saved[0] != "voxling-brain"
         assert c.settings.mode == "guide"
     finally:
         c.loop.call_soon_threadsafe(c.loop.stop)
@@ -442,7 +442,7 @@ def test_earlier_requests_are_kept_with_both_on_and_dropped_when_either_goes_off
 
 
 def test_clear_history_also_clears_the_memory_of_earlier_requests():
-    from vayke.brain import history
+    from voxling.brain import history
 
     async def main():
         c, rec = make_controller(memory_enabled=True, history_enabled=True)

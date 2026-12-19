@@ -1,6 +1,6 @@
 """Leaving private mode by voice (core.private, the live ``private`` tool, brain.memory.LiveHistory).
 
-The user turned private mode on by voice in a conversation, asked to leave it in their own words, and Vayke
+The user turned private mode on by voice in a conversation, asked to leave it in their own words, and Voxling
 could not: the whole-sentence matcher did not know the sentence, and the live model had no tool for it.
 These tests cover the wider phrases in the five languages (Gulf, Egyptian and Levantine Arabic included),
 the ``private`` tool with its "the user really said it" rule, and the conversation after private mode ended:
@@ -17,28 +17,28 @@ from pathlib import Path
 
 import pytest
 
-from vayke.brain import history
-from vayke.brain.live.base import LiveEvent
-from vayke.brain.live.tools import PRIVATE_LINE_WINDOW_S, TOOL_SPECS
-from vayke.brain.undo import JOURNAL
-from vayke.core import private
+from voxling.brain import history
+from voxling.brain.live.base import LiveEvent
+from voxling.brain.live.tools import PRIVATE_LINE_WINDOW_S, TOOL_SPECS
+from voxling.brain.undo import JOURNAL
+from voxling.core import private
 from tests.test_audit2_controller import make_controller
 from tests.test_live_session import call_tool, make as make_live, run, say_line, until
 
 SECRET = "the-request-" + uuid.uuid4().hex  # said while private: it must be nowhere on disk
-ANSWER = "the-answer-" + uuid.uuid4().hex  # what Vayke answered while private
+ANSWER = "the-answer-" + uuid.uuid4().hex  # what Voxling answered while private
 
 
 @pytest.fixture(autouse=True)
 def _home(tmp_path, monkeypatch):
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path / "home"))
     JOURNAL.clear()
     yield
     JOURNAL.clear()
 
 
 def disk_text() -> str:
-    root = Path(os.environ["VAYKE_HOME"])
+    root = Path(os.environ["VOXLING_HOME"])
     if not root.exists():
         return ""
     return "".join(p.read_bytes().decode("utf-8", "replace") for p in root.rglob("*") if p.is_file())
@@ -50,7 +50,7 @@ OFF = [
     # English, as people say it
     "exit private mode", "Turn off private mode.", "stop private mode", "Can you turn off private mode, please?",
     "get me out of private mode", "turn private mode off", "please leave private mode now", "switch off incognito mode",
-    "Hey Vayke, end private mode", "no longer private", "I'd like to exit private mode",
+    "Hey Voxling, end private mode", "no longer private", "I'd like to exit private mode",
     # Arabic: standard, Gulf, Egyptian, Levantine
     "اطلع من الوضع الخاص", "الغي الوضع الخاص", "سكّر الوضع الخاص", "أوقف الوضع الخاص", "إلغاء الوضع الخاص",
     "طلعني من الوضع الخاص لو سمحت", "ابي اطلع من الوضع الخاص", "بطّل الوضع الخاص", "شيل الوضع الخاص",  # Gulf
@@ -131,7 +131,7 @@ def test_a_request_about_it_is_for_the_model_to_judge(said):
     ("stop private mode on this computer", "off"),  # "on" here is no request to turn it on
     ("okay I'm finished, take me out of private mode", "off"),
     ("can you please get us out of the private mode now", "off"),
-    ("ok vayke now open notepad but first exit private mode", "off"),
+    ("ok voxling now open notepad but first exit private mode", "off"),
     ("يا فايك ممكن تطلعني من الوضع الخاص عشان اكمل", "off"),
     ("por favor sácame del modo privado ya", "off"),
     ("je voudrais sortir du mode privé maintenant", "off"),
@@ -307,8 +307,8 @@ def test_history_keeps_only_the_conversation_after_private_mode_ended(how):
 
 
 def test_live_history_starts_again_when_private_mode_ends():
-    from vayke.brain import memory
-    from vayke.core.config import Settings
+    from voxling.brain import memory
+    from voxling.core.config import Settings
 
     log = memory.LiveHistory(Settings(memory_enabled=True, history_enabled=True), engine="gemini-live:test")
     log.record("heard", "before")

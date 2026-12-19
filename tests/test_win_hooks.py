@@ -1,4 +1,4 @@
-"""Tests for vayke.win.hooks.
+"""Tests for voxling.win.hooks.
 
 The state machines are driven with synthetic events. One integration test
 installs the real (listen-only) hooks for a moment and runs the probe, which
@@ -12,8 +12,8 @@ import time
 
 import pytest
 
-from vayke.win import hooks
-from vayke.win.hooks import (
+from voxling.win import hooks
+from voxling.win.hooks import (
     ChordTracker,
     EscapeTwice,
     HookCore,
@@ -106,10 +106,10 @@ def test_pointer_guard_tolerance():
     assert g.user_move(120, 100, 1.05) is True
 
 
-def test_pointer_guard_measures_from_where_vayke_put_the_pointer():
+def test_pointer_guard_measures_from_where_voxling_put_the_pointer():
     g = PointerGuard(tolerance_px=6)
     g.user_move(0, 0, 1.0)
-    g.ours(-800, 400, 1.1)  # Vayke moved the pointer (a tagged event) to the other display
+    g.ours(-800, 400, 1.1)  # Voxling moved the pointer (a tagged event) to the other display
     assert g.user_move(-797, 402, 1.2) is False  # the user's hand resting on the mouse
     assert g.user_move(-780, 402, 1.25) is True
     g.ours(500, 500, 2.0)
@@ -271,7 +271,7 @@ def test_core_escape_twice_only_for_the_user():
     c.key_event(ESC, False, False, 1.05)
     assert c.key_event(ESC, True, False, 1.4) == (False, ("escape_twice",))
     c.key_event(ESC, False, False, 1.45)
-    # Vayke's own Esc presses (tagged) never count.
+    # Voxling's own Esc presses (tagged) never count.
     c2 = core()
     for i in range(4):
         assert c2.key_event(ESC, True, True, 1.0 + i * 0.1) == (False, ())
@@ -296,7 +296,7 @@ def test_core_user_keys_count_but_hotkey_modifiers_and_escape_do_not():
     assert c.key_event(LSHIFT, True, False, 3.0) == (False, ("user:key",))  # shift is in no hotkey
     c.key_event(LSHIFT, False, False, 3.1)
     assert c.key_event(ESC, True, False, 4.0) == (False, ())
-    # Tagged keys are Vayke typing.
+    # Tagged keys are Voxling typing.
     assert c.key_event(A, True, True, 5.0) == (False, ())
     assert c.chords.held_modifiers() == frozenset()
 
@@ -313,7 +313,7 @@ def test_core_talk_and_panel_actions():
     # The tagged mask key answers the keyboard probe and is otherwise ignored.
     assert c.key_event(hooks.VK_MASK, True, True, 3.5) == (False, ("probe_key",))
     assert c.key_event(hooks.VK_MASK, False, True, 3.5) == (False, ())
-    # Vayke holding ctrl+win itself (tagged) is not a talk request.
+    # Voxling holding ctrl+win itself (tagged) is not a talk request.
     c2 = core()
     assert c2.key_event(LCTRL, True, True, 1.0) == (False, ())
     assert c2.key_event(LWIN, True, True, 1.1) == (False, ())
@@ -330,7 +330,7 @@ def test_core_mouse_events():
     assert c.mouse_event("button", 220, 100, False, 1.21) == ("user:mouse_button",)
     assert c.mouse_event("button", 220, 100, False, 1.25) == ()
     assert c.mouse_event("wheel", 220, 100, False, 1.26) == ("user:wheel",)
-    # Vayke's own events: never user activity; a tagged move answers the probe and re-anchors the pointer.
+    # Voxling's own events: never user activity; a tagged move answers the probe and re-anchors the pointer.
     assert c.mouse_event("button", 0, 0, True, 2.0) == ()
     assert c.mouse_event("wheel", 0, 0, True, 2.0) == ()
     assert c.mouse_event("move", 900, 900, True, 2.0) == ("probe",)
@@ -458,12 +458,12 @@ def test_real_hooks_start_probe_and_stop():
         assert m.error == ""
         assert m.healthy()
         m.start()  # idempotent
-        from vayke.win.capture import ScreenCapture
+        from voxling.win.capture import ScreenCapture
 
         cap = ScreenCapture()
         before = cap.cursor_pos()
         assert m.probe(timeout=1.0), m.error  # one tagged zero-distance move, seen by the mouse hook
-        seen_at = m._core.pointer._anchor  # where the hook saw Vayke's move land
+        seen_at = m._core.pointer._anchor  # where the hook saw Voxling's move land
         after = cap.cursor_pos()
         if before == after:  # the person at this PC was not moving the mouse just then
             assert seen_at == before, "the probe's absolute move did not land exactly on the pointer"
@@ -473,7 +473,7 @@ def test_real_hooks_start_probe_and_stop():
         assert m.healthy()
         assert m.probe(timeout=1.0)
         assert isinstance(m.held_modifiers(), frozenset)
-        # The probe is Vayke's own event: it is never reported as the user's.
+        # The probe is Voxling's own event: it is never reported as the user's.
         assert "escape_twice" not in calls.log
     finally:
         m.stop()
@@ -495,4 +495,4 @@ def test_real_hooks_can_be_restarted():
     finally:
         m.stop()
     names = {t.name for t in threading.enumerate()}
-    assert "vayke-hooks" not in names and "vayke-hooks-dispatch" not in names
+    assert "voxling-hooks" not in names and "voxling-hooks-dispatch" not in names

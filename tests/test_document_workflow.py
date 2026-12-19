@@ -9,15 +9,15 @@ from tests.test_brain_loop import make as make_brain
 from tests.test_live_session import call_tool, make, say_line
 from tests.test_live_tools import call_skill
 from tests.test_skills_office import FakeCom, FakeOutlook, FakePowerPoint, make_pptx
-from vayke.brain.live.prompt import system_instruction
-from vayke.skills import files, office
-from vayke.skills.base import REGISTRY, SkillContext, load_all
-from vayke.skills.runner import CATALOGUE_BUDGET, catalogue
+from voxling.brain.live.prompt import system_instruction
+from voxling.skills import files, office
+from voxling.skills.base import REGISTRY, SkillContext, load_all
+from voxling.skills.runner import CATALOGUE_BUDGET, catalogue
 
 
 @pytest.fixture
 def workspace(tmp_path, monkeypatch):
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path))
     folder = tmp_path / "Project"
     folder.mkdir()
     deck = make_pptx(folder / "Q3 Review.pptx", [
@@ -61,7 +61,7 @@ def test_default_catalogue_keeps_the_fields_for_a_one_call_draft():
 
 
 def test_live_language_and_theme_revisions_stay_in_one_deck(tmp_path, monkeypatch):
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path))
     app = FakePowerPoint()
     previous = office.use_com_layer(FakeCom(powerpoint=app))
 
@@ -104,11 +104,11 @@ def test_live_language_and_theme_revisions_stay_in_one_deck(tmp_path, monkeypatc
 
 
 def test_local_deck_preferences_apply_without_uploading_notes(tmp_path, monkeypatch):
-    from vayke.brain.memory import save_preferences
-    from vayke.core.config import Settings
-    from vayke.skills.runner import DraftTracker, SkillRunner
+    from voxling.brain.memory import save_preferences
+    from voxling.core.config import Settings
+    from voxling.skills.runner import DraftTracker, SkillRunner
 
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path))
     assert save_preferences("I prefer blue and black presentations")
     app = FakePowerPoint()
     previous = office.use_com_layer(FakeCom(powerpoint=app))
@@ -194,7 +194,7 @@ def test_live_read_without_separate_open(workspace, request_text, args, expected
 
 
 def test_show_never_launches_invalid_input_or_runs_in_practice(workspace):
-    from vayke.skills.runner import SkillRunner
+    from voxling.skills.runner import SkillRunner
     from types import SimpleNamespace
 
     deck, opened, _ = workspace
@@ -244,10 +244,10 @@ def test_uncertain_display_never_retries_blindly(workspace, monkeypatch):
 
 
 def test_a_revision_in_a_new_conversation_edits_the_presentation_still_open(tmp_path, monkeypatch):
-    from vayke.core.config import Settings
-    from vayke.skills.runner import DraftTracker, SkillRunner
+    from voxling.core.config import Settings
+    from voxling.skills.runner import DraftTracker, SkillRunner
 
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path))
     app = FakePowerPoint()
     previous = office.use_com_layer(FakeCom(powerpoint=app))
     english = {"slides": [{"title": "Solar"}, {"title": "Power", "bullets": ["Light"]}]}

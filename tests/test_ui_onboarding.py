@@ -2,7 +2,7 @@
 the key and microphone helpers, "What can I say?", tips, the first success,
 and the plain-word fixes in the doctor.
 
-Everything runs on Qt's offscreen platform against a temporary VAYKE_HOME and
+Everything runs on Qt's offscreen platform against a temporary VOXLING_HOME and
 an in-memory secret store. No microphone is opened (the check gets a fake
 recorder), nothing is spoken, no browser opens and no real key is used.
 """
@@ -17,13 +17,13 @@ from PySide6.QtCore import QPoint
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication, QWidget
 
-from vayke.core.config import Settings
-from vayke.ui import first_run as FR
-from vayke.ui import i18n, motion
-from vayke.ui import widgets as W
-from vayke.ui.bridge import AppContext, Bridge
-from vayke.ui.help_window import EXAMPLE_GROUPS, FIRST_THINGS, TIPS, ExamplesWindow, TipBook
-from vayke.ui.onboarding import (
+from voxling.core.config import Settings
+from voxling.ui import first_run as FR
+from voxling.ui import i18n, motion
+from voxling.ui import widgets as W
+from voxling.ui.bridge import AppContext, Bridge
+from voxling.ui.help_window import EXAMPLE_GROUPS, FIRST_THINGS, TIPS, ExamplesWindow, TipBook
+from voxling.ui.onboarding import (
     ACTING_STEP,
     DISCLOSURE_STEP,
     LANGUAGE_STEP,
@@ -69,7 +69,7 @@ class Spy:
 
 @pytest.fixture(scope="session")
 def app():
-    qapp = QApplication.instance() or QApplication(["vayke-tests", "-platform", "offscreen"])
+    qapp = QApplication.instance() or QApplication(["voxling-tests", "-platform", "offscreen"])
     if qapp.platformName() != "offscreen":
         pytest.skip("these tests open windows; they only run on Qt's offscreen platform")
     return qapp
@@ -77,8 +77,8 @@ def app():
 
 @pytest.fixture(autouse=True)
 def home(tmp_path, monkeypatch):
-    """A throwaway VAYKE_HOME, English, no motion, and links that only remember."""
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
+    """A throwaway VOXLING_HOME, English, no motion, and links that only remember."""
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path))
     opened: list[str] = []
     monkeypatch.setattr(W, "open_url", lambda url: opened.append(url) or True)
     monkeypatch.setattr(W, "mic_status_safe", lambda: (True, "Microphone: Test microphone"))
@@ -196,7 +196,7 @@ def test_key_help_is_plain_and_has_a_way_on():
 
 
 def test_google_says_plainly_when_it_is_not_offered_here():
-    from vayke.brain.providers.gemini_provider import GeminiProvider
+    from voxling.brain.providers.gemini_provider import GeminiProvider
 
     p = GeminiProvider.__new__(GeminiProvider)
     p.label, p.model = "Google", "gemini-4-hydrogen"
@@ -256,7 +256,7 @@ def test_mic_check_says_when_it_heard_nothing(app):
 
 
 def test_mic_check_without_a_microphone_never_opens_one(app):
-    from vayke.voice.mic import NO_MIC
+    from voxling.voice.mic import NO_MIC
 
     rec = FakeRecorder()
     _check, _levels, done = run_check(rec, available=(False, NO_MIC))
@@ -264,7 +264,7 @@ def test_mic_check_without_a_microphone_never_opens_one(app):
 
 
 def test_mic_check_when_windows_blocks_the_microphone(app):
-    from vayke.voice.mic import MIC_BLOCKED, MIC_SILENT, NO_MIC, MicError
+    from voxling.voice.mic import MIC_BLOCKED, MIC_SILENT, NO_MIC, MicError
 
     _check, _levels, done = run_check(FakeRecorder(start_error=MicError(MIC_BLOCKED)))
     assert done == [("blocked", MIC_BLOCKED)]
@@ -377,7 +377,7 @@ def test_model_step_leads_with_googles_steps(app, keep, home):
     keep(ob)
     assert ob.go_to(MODEL_STEP) and ob.vendor() == "gemini"
     page = ob.model_page.inner
-    assert page.title_label.text() == "Connect Vayke to Google"
+    assert page.title_label.text() == "Connect Voxling to Google"
     assert "free" in page.lead_label.text()
     assert is_shown(ob.google_steps) and ob.others.isHidden() and not ob.others_open()
     assert ob.key.get_key.isHidden(), "Google has its own button; no second link"
@@ -399,7 +399,7 @@ def test_model_step_leads_with_googles_steps(app, keep, home):
     assert ob.vendor() == "gemini" and ob.others.isHidden() and is_shown(ob.google_steps)
     # Trying without a key
     ob.demo_link.click()
-    assert ctx.settings.provider == "demo:" and page.title_label.text() == "Try Vayke without a key"
+    assert ctx.settings.provider == "demo:" and page.title_label.text() == "Try Voxling without a key"
     assert ob.others.isHidden() and ob.next.isEnabled() and ob.other_link.text() == "Use Google instead"
 
 
@@ -466,7 +466,7 @@ def test_a_working_key_is_saved_only_to_the_secret_store(app, keep):
     ob.key.edit.setText(GOOGLE_KEY)
     ob.key.test.click()
     ctx.bridge.keyCheckResult.emit("gemini", True, "Google is ready with gemini-4-hydrogen.")
-    assert ob.key.result.text.text() == "It works. Vayke is connected to Google."
+    assert ob.key.result.text.text() == "It works. Voxling is connected to Google."
     assert ctx.secrets.get("gemini") == GOOGLE_KEY and ob.key.edit.text() == ""
     assert GOOGLE_KEY not in json.dumps(asdict(ctx.settings))
     assert ob.google_steps.isHidden() and ob.next.isEnabled()
@@ -537,7 +537,7 @@ def test_sound_step_hears_you(app, keep):
     keep(ob)
     assert ob.step_name() == "voice" and ob.mic_status.state == "ok", "the microphone found, nothing opened yet"
     ob.mic_button.click()
-    assert ob.mic_status.state == "ok" and ob.mic_status.text.text() == "Vayke can hear you."
+    assert ob.mic_status.state == "ok" and ob.mic_status.text.text() == "Voxling can hear you."
     assert max(ob.meter.levels()) > 0.5 and ob.mic_fix.isHidden()
     assert ob.mic_button.text() == "Check again" and not ob.mic_button.busy
 
@@ -549,7 +549,7 @@ def test_sound_step_hears_you(app, keep):
 ])
 def test_sound_step_has_a_fix_for_each_problem(app, keep, home, rec, available, state, url):
     if rec == "blocked":
-        from vayke.voice.mic import MIC_BLOCKED, MicError
+        from voxling.voice.mic import MIC_BLOCKED, MicError
 
         rec = FakeRecorder(start_error=MicError(MIC_BLOCKED))
     ob = sound_step(first_run_ctx(disclosure_accepted=True, provider="demo:"), rec, available)
@@ -589,7 +589,7 @@ def test_sound_step_plays_a_test_sentence(app, keep):
     ob.go_to(VOICE_STEP)
     said = Spy(ctx.bridge.speakTestRequested)
     ob.speak_test.click()
-    assert said.last == ("Hello. This is how Vayke sounds.",)
+    assert said.last == ("Hello. This is how Voxling sounds.",)
 
 
 def test_acting_step_offers_three_ways_to_start_and_two_permissions(app, keep):
@@ -597,7 +597,7 @@ def test_acting_step_offers_three_ways_to_start_and_two_permissions(app, keep):
     ob = Onboarding(ctx)
     keep(ob)
     assert ob.go_to(ACTING_STEP)
-    assert ob.pages[ACTING_STEP].inner.title_label.text() == "How should Vayke start?"
+    assert ob.pages[ACTING_STEP].inner.title_label.text() == "How should Voxling start?"
     assert list(ob.mode_cards) == ["background", "dry-run", "guide"]
     assert ob.mode_cards["background"].badge == "Recommended" and ob.selected_mode() == "background"
     assert [c.badge for c in ob.mode_cards.values()][1:] == ["", ""], "one suggestion only"
@@ -615,7 +615,7 @@ def test_acting_step_offers_three_ways_to_start_and_two_permissions(app, keep):
     assert ctx.settings.mode == "guide" and ctx.settings.drive_allowed is False and ctx.settings.onboarded
 
 
-def test_choices_on_how_vayke_helps_survive_a_settings_echo(app, keep):
+def test_choices_on_how_voxling_helps_survive_a_settings_echo(app, keep):
     ctx = first_run_ctx(disclosure_accepted=True, provider="demo:")
     ctx.bridge.settingsSaved.connect(ctx.bridge.settingsChanged)  # the real controller echoes every save
     ob = Onboarding(ctx)
@@ -706,7 +706,7 @@ def test_examples_window_lists_kinds_and_puts_one_in_the_box(app, keep):
 
 
 def test_what_can_i_say_explains_the_signs_on_the_orb(app, keep):
-    from vayke.ui.help_window import BADGE_LINES, BadgeIcon
+    from voxling.ui.help_window import BADGE_LINES, BadgeIcon
 
     ctx = onboarded_ctx()
     win = ExamplesWindow(ctx)
@@ -714,9 +714,9 @@ def test_what_can_i_say_explains_the_signs_on_the_orb(app, keep):
     win.show()
     assert [k for k, _ in BADGE_LINES] == ["allow_all", "private", "camera"]
     assert [lab.text() for lab in win.badge_lines] == [
-        "Allow everything is on: Vayke acts without asking. Money and passwords still ask.",
+        "Allow everything is on: Voxling acts without asking. Money and passwords still ask.",
         "Private conversation: nothing is saved.",
-        "Vayke can see your camera.",
+        "Voxling can see your camera.",
     ]
     icons = win.findChildren(BadgeIcon)
     assert sorted(i.kind for i in icons) == ["allow_all", "camera", "private"]
@@ -725,7 +725,7 @@ def test_what_can_i_say_explains_the_signs_on_the_orb(app, keep):
 
 
 def test_tray_menu_and_panel_open_what_can_i_say(app, keep):
-    from vayke.ui.tray import Tray
+    from voxling.ui.tray import Tray
 
     ctx = onboarded_ctx()
     tray = Tray(ctx)
@@ -747,7 +747,7 @@ def test_tray_menu_and_panel_open_what_can_i_say(app, keep):
 
 
 def test_settings_help_card(app, keep):
-    from vayke.ui.settings import SettingsWindow
+    from voxling.ui.settings import SettingsWindow
 
     ctx = onboarded_ctx()
     win = SettingsWindow(ctx)
@@ -764,7 +764,7 @@ def test_settings_help_card(app, keep):
 
 
 def test_history_empty_state_points_to_ideas(app, keep):
-    from vayke.ui.history import HistoryWindow
+    from voxling.ui.history import HistoryWindow
 
     ctx = onboarded_ctx()
     hist = HistoryWindow(ctx)
@@ -798,7 +798,7 @@ def test_tip_book_shows_each_tip_once_and_never_two_close_together():
 
 
 def test_panel_tips_follow_what_happens(app, keep):
-    from vayke.ui.panel import Panel
+    from voxling.ui.panel import Panel
 
     ctx = onboarded_ctx()
     panel = Panel(ctx)
@@ -817,7 +817,7 @@ def test_panel_tips_follow_what_happens(app, keep):
 
 
 def test_tips_wait_for_setup_and_can_be_turned_off(app, keep):
-    from vayke.ui.panel import Panel
+    from voxling.ui.panel import Panel
 
     ctx = first_run_ctx()
     panel = Panel(ctx)
@@ -830,7 +830,7 @@ def test_tips_wait_for_setup_and_can_be_turned_off(app, keep):
 
 
 def test_first_finished_task_is_celebrated_once(app, keep):
-    from vayke.ui.panel import Panel
+    from voxling.ui.panel import Panel
 
     ctx = onboarded_ctx()
     panel = Panel(ctx)
@@ -850,32 +850,32 @@ def test_first_finished_task_is_celebrated_once(app, keep):
 
 
 def test_first_answered_conversation_counts_as_a_success(app, keep):
-    from vayke.ui.panel import Panel
+    from voxling.ui.panel import Panel
 
     ctx = onboarded_ctx(tips=False)
     panel = Panel(ctx)
     keep(panel)
     ctx.bridge.liveState.emit("listening", "")
     ctx.bridge.caption.emit("you", "What's on my screen?", True)
-    ctx.bridge.caption.emit("vayke", "A spreadsheet with your expenses.", True)
+    ctx.bridge.caption.emit("voxling", "A spreadsheet with your expenses.", True)
     assert panel.help_kind() == ""
     ctx.bridge.liveState.emit("off", "")
     assert panel.help_kind() == "first-success"
 
 
 def test_the_setup_practice_run_is_not_the_first_success(app, keep):
-    from vayke.ui.panel import Panel
+    from voxling.ui.panel import Panel
 
     ctx = first_run_ctx()
     panel = Panel(ctx)
     keep(panel)
-    ctx.bridge.taskChanged.emit({"id": "t-1", "title": "Show me how Vayke works", "state": "done", "steps": [],
+    ctx.bridge.taskChanged.emit({"id": "t-1", "title": "Show me how Voxling works", "state": "done", "steps": [],
                                  "mode": "dry-run", "summary": "", "started": time.time()})
     assert panel.help_kind() == ""
 
 
 def test_panel_suggests_the_same_first_things_as_setup(app, keep):
-    from vayke.ui.panel import EXAMPLES, Panel
+    from voxling.ui.panel import EXAMPLES, Panel
 
     assert EXAMPLES == FIRST_THINGS
     panel = Panel(onboarded_ctx())
@@ -887,7 +887,7 @@ def test_panel_suggests_the_same_first_things_as_setup(app, keep):
 
 
 def test_controller_speaks_the_test_sentence_even_with_spoken_replies_off():
-    from vayke.controller import Controller
+    from voxling.controller import Controller
 
     said = []
 
@@ -910,20 +910,20 @@ def test_controller_speaks_the_test_sentence_even_with_spoken_replies_off():
 
 
 def test_doctor_fixes_are_plain_and_point_somewhere():
-    from vayke import doctor
+    from voxling import doctor
 
     assert doctor.GOOGLE_KEY_URL in doctor.key_fix("gemini") and "Settings > Your key" in doctor.key_fix("gemini")
     assert "Start the program" in doctor.key_fix("ollama")
     assert "Settings > Your key" in doctor.key_fix("openai")
-    assert "Finish setting up" in doctor.SETUP_FIX and "vayke" in doctor.SETUP_FIX
-    from vayke.app import MISSING_PARTS
+    assert "Finish setting up" in doctor.SETUP_FIX and "voxling" in doctor.SETUP_FIX
+    from voxling.app import MISSING_PARTS
 
     text = MISSING_PARTS.format(part="PySide6")
     assert "pip install -e ." in text and "Repair" in text and "--doctor" in text
 
 
-# --------------------------------------------------------------------------- setup: how Vayke starts, and memory
-# Audit findings M5, M6 and M9: setup, Settings and the README agree. Vayke starts
+# --------------------------------------------------------------------------- setup: how Voxling starts, and memory
+# Audit findings M5, M6 and M9: setup, Settings and the README agree. Voxling starts
 # In the background (asking before risky steps); setup offers Practice and Show me
 # how beside it, and asks once whether the AI may use saved preferences and recent
 # conversations (yes to start). An install that already finished setup is not asked.
@@ -935,7 +935,7 @@ def _plain(text: str) -> str:
 
 
 def test_the_folder_name_stays_left_to_right_and_whole():
-    assert _plain(W.DATA_FOLDER) == "%LOCALAPPDATA%\\Vayke"
+    assert _plain(W.DATA_FOLDER) == "%LOCALAPPDATA%\\Voxling"
     assert W.DATA_FOLDER.startswith("\u2066") and W.DATA_FOLDER.endswith("\u2069")
 
 
@@ -964,14 +964,14 @@ def test_memory_step_asks_once_with_yes_preselected(app, keep):
     assert ob.go_to(MEMORY_STEP) and ob.step_name() == "memory"
     page = ob.pages[MEMORY_STEP].inner
     question = page.title_label.text() + " " + page.lead_label.text()
-    assert question == ("Let Vayke use your saved preferences and recent conversations in its answers? They stay "
+    assert question == ("Let Voxling use your saved preferences and recent conversations in its answers? They stay "
                         "on this PC; only the parts that matter go to the AI model with your request.")
     assert ob.memory_yes.isChecked() and ob.memory_yes.badge == "Recommended" and not ob.memory_no.badge
     assert ob.memory_choice() is True and ob.next.isEnabled()
-    assert "%LOCALAPPDATA%\\Vayke" in _plain(ob.history_where), "says where history is kept"
+    assert "%LOCALAPPDATA%\\Voxling" in _plain(ob.history_where), "says where history is kept"
     shown = _plain(" ".join(w.text() for w in page.findChildren(QWidget) if hasattr(w, "text") and callable(w.text)
                             and isinstance(w.text(), str)))
-    assert "%LOCALAPPDATA%\\Vayke" in shown and "Settings > Privacy" in shown and "clear it" in shown
+    assert "%LOCALAPPDATA%\\Voxling" in shown and "Settings > Privacy" in shown and "clear it" in shown
     opened = Spy(ctx.bridge.showSettingsRequested)
     ob.privacy_link.click()
     assert opened.last == ("privacy",), "a link to where it changes later"
@@ -1030,8 +1030,8 @@ def test_setup_again_keeps_a_mode_it_does_not_offer(app, keep):
 def test_an_existing_settings_file_is_not_asked_again(app, keep, tmp_path):
     """An install that finished setup before the memory question existed keeps its
     answers, and setup does not open again by itself."""
-    from vayke.core.config import load_settings, settings_path
-    from vayke.ui.tray import Tray
+    from voxling.core.config import load_settings, settings_path
+    from voxling.ui.tray import Tray
 
     path = settings_path()
     path.write_text(json.dumps({"onboarded": True, "disclosure_accepted": True, "mode": "guide",
@@ -1053,18 +1053,18 @@ def test_an_existing_settings_file_is_not_asked_again(app, keep, tmp_path):
 
 
 def test_settings_says_where_history_is_kept(app, keep):
-    from vayke.ui.settings import SettingsWindow
+    from voxling.ui.settings import SettingsWindow
 
     win = SettingsWindow(onboarded_ctx())
     keep(win)
     win.open_page("privacy")
     shown = _plain(" ".join(w.text() for w in win.findChildren(QWidget) if hasattr(w, "text") and callable(w.text)
                             and isinstance(w.text(), str)))
-    assert "%LOCALAPPDATA%\\Vayke" in shown and "ordinary files" in shown
+    assert "%LOCALAPPDATA%\\Voxling" in shown and "ordinary files" in shown
     assert "Turn this off to stop saving" in shown and "Clear history" in shown
 
 
-def test_readme_says_vayke_starts_in_the_background():
+def test_readme_says_voxling_starts_in_the_background():
     from pathlib import Path
 
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
@@ -1073,5 +1073,5 @@ def test_readme_says_vayke_starts_in_the_background():
     assert "It starts **In the background**" in flat and "asks before risky steps" in flat
     assert "pick **Practice** during setup or any time" in flat
     assert "| **In the background** (default) |" in readme, "the mode table leads with the default"
-    assert "**How should Vayke start?**" in flat and "**Your preferences.**" in flat
-    assert "`%LOCALAPPDATA%\\Vayke\\`" in flat and "Clear history" in flat
+    assert "**How should Voxling start?**" in flat and "**Your preferences.**" in flat
+    assert "`%LOCALAPPDATA%\\Voxling\\`" in flat and "Clear history" in flat

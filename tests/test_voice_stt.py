@@ -12,10 +12,10 @@ import types
 import httpx
 import pytest
 
-from vayke.core.config import Settings
-from vayke.core.types import STT, ProviderError
-from vayke.voice import stt
-from vayke.voice.stt import make_stt, stt_status
+from voxling.core.config import Settings
+from voxling.core.types import STT, ProviderError
+from voxling.voice import stt
+from voxling.voice.stt import make_stt, stt_status
 
 KEY = "sk-test-SECRET-0123456789abcdef"
 
@@ -420,12 +420,12 @@ def test_status_sentences(no_local):
     ok, message = stt_status(Settings(), Secrets())
     assert not ok
     assert message == (
-        "To talk to Vayke, add an OpenAI, Gemini or Groq key in Settings > Your key. Typing works without one."
+        "To talk to Voxling, add an OpenAI, Gemini or Groq key in Settings > Your key. Typing works without one."
     )
     ok, message = stt_status(Settings(stt="groq:"), Secrets(openai=KEY))
     assert not ok and message == "Voice is set to Groq, but no Groq key is saved."
     ok, message = stt_status(Settings(stt="local:small"), Secrets())
-    assert not ok and "pip install vayke[local-voice]" in message
+    assert not ok and "pip install voxling[local-voice]" in message
     assert all(KEY not in stt_status(Settings(), Secrets(openai=KEY))[1] for _ in range(1))
 
 
@@ -528,7 +528,7 @@ def test_local_missing_addon_is_explained(monkeypatch):
     engine = stt.LocalWhisper("small")
     with pytest.raises(ProviderError) as err:
         asyncio.run(engine.transcribe(PCM, 16000))
-    assert "not installed" in str(err.value) and "pip install vayke[local-voice]" in err.value.hint
+    assert "not installed" in str(err.value) and "pip install voxling[local-voice]" in err.value.hint
 
 
 def test_faster_whisper_is_really_optional():

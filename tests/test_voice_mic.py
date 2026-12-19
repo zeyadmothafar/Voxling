@@ -6,9 +6,9 @@ import math
 import numpy as np
 import pytest
 
-from vayke.core.types import Recorder
-from vayke.voice import mic
-from vayke.voice.mic import MicError, MicRecorder, has_speech, resample, trim_silence
+from voxling.core.types import Recorder
+from voxling.voice import mic
+from voxling.voice.mic import MicError, MicRecorder, has_speech, resample, trim_silence
 
 
 # --------------------------------------------------------------------------- helpers

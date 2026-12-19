@@ -1,4 +1,4 @@
-"""The Office skills read their changes back (the completion contract, ``vayke.brain.evidence``).
+"""The Office skills read their changes back (the completion contract, ``voxling.brain.evidence``).
 
 Every test runs on the fake Office object model of ``test_skills_office`` (and ``test_skills_office_model`` for
 ``office.do``): no Office app is started and no file outside ``tmp_path`` is touched. The calls that matter go
@@ -17,15 +17,15 @@ from PIL import Image
 from tests.test_skills_office import (Collection, FakeDoc, FakeExcel, FakeMail, FakeRange, FakeSheet,
                                       com, ctx, run)  # noqa: F401 - fixtures
 from tests.test_skills_office_model import fake  # noqa: F401 - fixture
-from vayke.skills import office, office_model
-from vayke.skills.runner import SkillRunner
+from voxling.skills import office, office_model
+from voxling.skills.runner import SkillRunner
 
 
 @pytest.fixture
 def runner(tmp_path, monkeypatch):
-    from vayke.core.config import Settings
+    from voxling.core.config import Settings
 
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path / "vayke"))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path / "voxling"))
     return SkillRunner(Settings())
 
 
@@ -308,7 +308,7 @@ def test_office_do_verified_only_when_every_set_held(fake, ctx):
 
 
 def test_seen_never_carries_long_document_text(com, ctx, caplog):
-    caplog.set_level("DEBUG", logger="vayke.skills")
+    caplog.set_level("DEBUG", logger="voxling.skills")
     app = FakeExcel()
     app.add_book("Budget.xlsx")
     com.running[office.EXCEL] = app

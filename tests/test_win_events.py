@@ -7,8 +7,8 @@ import time
 
 import pytest
 
-from vayke.win import events
-from vayke.win.events import (
+from voxling.win import events
+from voxling.win.events import (
     EVENT_OBJECT_NAMECHANGE,
     EVENT_SYSTEM_FOREGROUND,
     OBJID_CARET,
@@ -55,7 +55,7 @@ def test_the_hook_thread_is_a_daemon_and_stops_cleanly():
     assert w.start(), w.error
     assert w.start()  # idempotent
     thread = w._thread
-    assert thread is not None and thread.daemon and thread.name == "vayke-winevents"
+    assert thread is not None and thread.daemon and thread.name == "voxling-winevents"
     w.stop()
     assert not thread.is_alive() and not w.running
     assert w.start(), w.error  # it can start again
@@ -66,9 +66,9 @@ def test_the_hook_thread_is_a_daemon_and_stops_cleanly():
 @pytest.mark.desktop
 def test_events_from_the_watched_app_are_counted(tmp_path):
     from tests.test_win_uia import TOOK_FOREGROUND, FixtureApp, check_foreground, find
-    from vayke.core.types import Frame
-    from vayke.win import uia
-    from vayke.win.uia import UIAElements
+    from voxling.core.types import Frame
+    from voxling.win import uia
+    from voxling.win.uia import UIAElements
 
     w32 = uia._w32()
     w32.dpi_aware_process()

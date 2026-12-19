@@ -1,4 +1,4 @@
-# Build tools for packaging\build.ps1, pinned so a build is repeatable. Vayke's own dependencies
+# Build tools for packaging\build.ps1, pinned so a build is repeatable. Voxling's own dependencies
 # come from pyproject.toml. Raise these on purpose, then run build.ps1 and smoke_test.ps1.
 pyinstaller==6.22.3
 pyinstaller-hooks-contrib==2026.11

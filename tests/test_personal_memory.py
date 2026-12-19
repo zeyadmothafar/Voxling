@@ -5,13 +5,13 @@ from types import SimpleNamespace
 import pytest
 
 from tests.test_live_session import call_tool, make, say_line
-from vayke.brain import history, memory
-from vayke.core.config import Settings, data_dir, runs_dir
+from voxling.brain import history, memory
+from voxling.core.config import Settings, data_dir, runs_dir
 
 
 @pytest.fixture(autouse=True)
 def profile(tmp_path, monkeypatch):
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path))
     return Settings()
 
 
@@ -25,7 +25,7 @@ def test_local_only_preference_commands_and_clear(profile):
     assert memory.local_command("اعرض تفضيلاتي", profile) == note + "\nأحب الاختصار"
     assert not memory.save_preferences("my password is banana")
     assert not memory.save_preferences("a" * 2001)
-    path = data_dir() / "vayke-memory.json"
+    path = data_dir() / "voxling-memory.json"
     assert path.exists() and not path.with_suffix(".json.tmp").exists()
     profile.memory_enabled = False
     assert note not in memory.local_command("Show my preferences", profile)
@@ -99,7 +99,7 @@ def test_live_save_honors_privacy_changes(profile, flag):
 
 
 def test_typed_preference_commands_never_go_to_the_live_model(profile):
-    from vayke.controller import Controller
+    from voxling.controller import Controller
 
     notices = []
     stub = SimpleNamespace(settings=profile, bridge=SimpleNamespace(

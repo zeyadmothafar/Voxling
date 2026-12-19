@@ -1,7 +1,7 @@
 """One ``request timing:`` log line per user request in a live conversation (``brain.live.timing``).
 
 All fakes: a scripted backend, a fake clock, no microphone, no model, no screen. The line holds times,
-counts and tool names only: never what the user said or typed, what Vayke said, file names or paths.
+counts and tool names only: never what the user said or typed, what Voxling said, file names or paths.
 """
 from __future__ import annotations
 
@@ -10,9 +10,9 @@ import importlib.util
 import re
 from pathlib import Path
 
-from vayke.brain.live.base import LiveEvent
-from vayke.brain.live.timing import PREFIX, parse
-from vayke.skills.base import FunctionSkill, SkillResult
+from voxling.brain.live.base import LiveEvent
+from voxling.brain.live.timing import PREFIX, parse
+from voxling.skills.base import FunctionSkill, SkillResult
 from tests.test_live_session import _reminders, make, run, say_line, until
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,7 +26,7 @@ class _Judge:
         self.clock, self.answers, self.took = clock, list(answers), took
 
     async def ask(self, jpeg, context, questions):
-        from vayke.brain.decide import Answer
+        from voxling.brain.decide import Answer
 
         self.clock.advance(self.took)
         yes = self.answers.pop(0) if self.answers else 0.1
@@ -106,7 +106,7 @@ def test_a_normal_job_logs_one_line_with_its_times_and_counts(caplog):
         h.clock.advance(30)  # quiet time after the job is not the job's
         await h.session.stop()
 
-    with caplog.at_level("INFO", logger="vayke.live"):
+    with caplog.at_level("INFO", logger="voxling.live"):
         run(main())
     f = _one(caplog, 1)
     assert f["id"] == "1" and f["how"] == "voice" and f["end"] == "done"
@@ -138,7 +138,7 @@ def test_an_early_stop_and_its_reminder_are_counted_and_timed(caplog):
         await asyncio.sleep(0.05)
         await h.session.stop()
 
-    with caplog.at_level("INFO", logger="vayke.live"):
+    with caplog.at_level("INFO", logger="voxling.live"):
         run(main())
     f = _one(caplog, 1)
     assert f["early_stops"] == "1" and f["reminders"] == "1" and f["unanswered"] == "0"
@@ -156,14 +156,14 @@ def test_a_reminder_nobody_answers_is_counted_as_unanswered(caplog):
         await say_line(h, "Put three text files in the Test folder")
         await _push(h, LiveEvent("transcript_out", text="Creating them.", final=True), LiveEvent("turn_complete"))
         await until(lambda: _reminders(h), timeout=2.0)
-        h.clock.advance(12.5)  # no answer: Vayke reminds it again
+        h.clock.advance(12.5)  # no answer: Voxling reminds it again
         await h.session.tick()
-        await until(lambda: any(t.startswith("(Vayke: there was no answer") for t in h.backend.texts))
+        await until(lambda: any(t.startswith("(Voxling: there was no answer") for t in h.backend.texts))
         await _drain(h)
         h.clock.advance(3.0)
         await h.session.stop()  # the user ends the conversation while it waits
 
-    with caplog.at_level("INFO", logger="vayke.live"):
+    with caplog.at_level("INFO", logger="voxling.live"):
         run(main())
     f = _one(caplog, 1)
     assert f["reminders"] == "2" and f["unanswered"] == "2"
@@ -172,14 +172,14 @@ def test_a_reminder_nobody_answers_is_counted_as_unanswered(caplog):
     assert f["total_s"] == "15.50"
 
 
-def test_a_request_vayke_gives_up_on_ends_when_it_went_back_to_listening(caplog):
+def test_a_request_voxling_gives_up_on_ends_when_it_went_back_to_listening(caplog):
     async def main():
         h = make(live_silence_end_s=600)
         await h.session.start()
         await say_line(h, "Open my calendar")
-        h.clock.advance(6.0)  # nothing at all came back: Vayke asks the model for an answer
+        h.clock.advance(6.0)  # nothing at all came back: Voxling asks the model for an answer
         await h.session.tick()
-        await until(lambda: any(t.startswith("(Vayke: no reply reached the user") for t in h.backend.texts))
+        await until(lambda: any(t.startswith("(Voxling: no reply reached the user") for t in h.backend.texts))
         h.clock.advance(12.5)  # still nothing: back to listening, and the user is told
         await h.session.tick()
         await until(lambda: h.ev.notices and h.ev.notices[-1][0] == "warn")
@@ -187,7 +187,7 @@ def test_a_request_vayke_gives_up_on_ends_when_it_went_back_to_listening(caplog)
         await say_line(h, "Hello?")
         await h.session.stop()
 
-    with caplog.at_level("INFO", logger="vayke.live"):
+    with caplog.at_level("INFO", logger="voxling.live"):
         run(main())
     first = parse(_lines(caplog)[0])
     assert first["end"] == "gave_up" and first["total_s"] == "18.50"
@@ -211,7 +211,7 @@ def test_a_request_the_user_talks_over_ends_interrupted_and_the_next_one_starts(
         h.clock.advance(5)
         await h.session.stop()
 
-    with caplog.at_level("INFO", logger="vayke.live"):
+    with caplog.at_level("INFO", logger="voxling.live"):
         run(main())
     lines = _lines(caplog)
     assert len(lines) == 2
@@ -247,7 +247,7 @@ def test_esc_twice_ends_the_request_as_stopped(caplog):
         h.clock.advance(10)
         await h.session.stop()
 
-    with caplog.at_level("INFO", logger="vayke.live"):
+    with caplog.at_level("INFO", logger="voxling.live"):
         run(main())
     f = _one(caplog, 1)
     assert f["end"] == "stopped" and f["total_s"] == "5.00" and f["tool_s"] == "4.00"
@@ -275,7 +275,7 @@ def test_a_line_with_no_final_transcript_is_timed_from_the_speech_detector(caplo
         h.clock.advance(5)
         await h.session.stop()
 
-    with caplog.at_level("INFO", logger="vayke.live"):
+    with caplog.at_level("INFO", logger="voxling.live"):
         run(main())
     f = _one(caplog, 1)
     assert f["how"] == "voice" and f["first_audio_s"] == "1.00" and f["total_s"] == "2.00"
@@ -292,7 +292,7 @@ def test_a_typed_request_is_timed_from_when_it_arrived(caplog):
         h.clock.advance(5)  # the second of audio plays out
         await h.session.stop()
 
-    with caplog.at_level("INFO", logger="vayke.live"):
+    with caplog.at_level("INFO", logger="voxling.live"):
         run(main())
     f = _one(caplog, 1)
     assert f["how"] == "typed" and f["first_audio_s"] == "0.90" and f["total_s"] == "1.90"
@@ -311,7 +311,7 @@ def test_a_wrong_tool_call_counts_as_invalid_and_its_retry_is_timed(caplog):
         await _push(h, LiveEvent("turn_complete"))
         await h.session.stop()
 
-    with caplog.at_level("INFO", logger="vayke.live"):
+    with caplog.at_level("INFO", logger="voxling.live"):
         run(main())
     f = _one(caplog, 1)
     assert f["tools"] == "2" and f["invalid"] == "1" and f["failed"] == "0"
@@ -334,7 +334,7 @@ def test_no_text_names_or_paths_reach_the_line(caplog):
         await _drain(h)
         await h.session.stop()
 
-    with caplog.at_level("INFO", logger="vayke.live"):
+    with caplog.at_level("INFO", logger="voxling.live"):
         run(main())
     lines = _lines(caplog)
     assert len(lines) == 2
@@ -350,9 +350,9 @@ def test_the_line_survives_private_mode_formatting():
     """Private mode keeps a log line's fixed wording and numbers: the timing line is all fixed wording."""
     import logging
 
-    from vayke.core.private import PrivateLogFormatter
+    from voxling.core.private import PrivateLogFormatter
 
-    record = logging.LogRecord("vayke.live", logging.INFO, __file__, 1,
+    record = logging.LogRecord("voxling.live", logging.INFO, __file__, 1,
                                f"{PREFIX} id=1 how=voice end=done total_s=1.00", None, None)
     assert PREFIX in PrivateLogFormatter("%(message)s").format(record)
 
@@ -369,15 +369,15 @@ def _script():
 
 
 def test_the_script_prints_medians_and_90th_percentiles_overall_and_per_day(tmp_path, capsys):
-    log = tmp_path / "vayke.log"
+    log = tmp_path / "voxling.log"
     rows = []
     for i, total in enumerate([2.0, 4.0, 6.0, 8.0, 10.0]):
-        rows.append(f"2026-12-18 10:0{i}:00,000 INFO vayke.live: {PREFIX} id={i + 1} how=voice end=done "
+        rows.append(f"2026-12-18 10:0{i}:00,000 INFO voxling.live: {PREFIX} id={i + 1} how=voice end=done "
                     f"total_s={total:.2f} first_audio_s=1.00 first_tool_s=- tools={i} failed=0")
-    rows.append(f"2026-12-19 09:00:00,000 INFO vayke.live: {PREFIX} id=1 how=typed end=stopped total_s=20.00 "
+    rows.append(f"2026-12-19 09:00:00,000 INFO voxling.live: {PREFIX} id=1 how=typed end=stopped total_s=20.00 "
                 f"first_audio_s=3.00 first_tool_s=5.00 tools=7 failed=2")
-    rows.append("2026-12-19 09:00:01,000 INFO vayke.live: live tool act: 0.50 s, ok")  # not a timing line
-    rows.append("2026-12-19 09:00:02,000 INFO vayke.live: the user said total_s=999")  # not one either
+    rows.append("2026-12-19 09:00:01,000 INFO voxling.live: live tool act: 0.50 s, ok")  # not a timing line
+    rows.append("2026-12-19 09:00:02,000 INFO voxling.live: the user said total_s=999")  # not one either
     log.write_text("\n".join(rows) + "\n", encoding="utf-8")
     mod = _script()
     assert mod.main([str(log)]) == 0
@@ -393,12 +393,12 @@ def test_the_script_prints_medians_and_90th_percentiles_overall_and_per_day(tmp_
 
 def test_the_script_reads_rotated_logs_and_says_when_there_is_nothing(tmp_path, capsys):
     mod = _script()
-    log = tmp_path / "vayke.log"
-    log.write_text("2026-12-19 09:00:01,000 INFO vayke.live: live tool act: 0.50 s, ok\n", encoding="utf-8")
+    log = tmp_path / "voxling.log"
+    log.write_text("2026-12-19 09:00:01,000 INFO voxling.live: live tool act: 0.50 s, ok\n", encoding="utf-8")
     assert mod.main([str(log)]) == 0
     assert "No request timing lines" in capsys.readouterr().out
-    (tmp_path / "vayke.log.1").write_text(
-        f"2026-12-17 09:00:00,000 INFO vayke.live: {PREFIX} id=1 how=voice end=done total_s=3.00\n",
+    (tmp_path / "voxling.log.1").write_text(
+        f"2026-12-17 09:00:00,000 INFO voxling.live: {PREFIX} id=1 how=voice end=done total_s=3.00\n",
         encoding="utf-8")
     assert mod.main([str(log)]) == 0
     assert "1 requests" in capsys.readouterr().out

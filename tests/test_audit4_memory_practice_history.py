@@ -1,6 +1,6 @@
 """Release 0.1.1 audit: memory kept off the cloud, Practice saves nothing, and runs end as they really did.
 
-Every test here failed before its fix. Stand-ins only: a temporary VAYKE_HOME, fake providers, a fake
+Every test here failed before its fix. Stand-ins only: a temporary VOXLING_HOME, fake providers, a fake
 live service; nothing reaches a real model, the real settings or the user's history.
 """
 from __future__ import annotations
@@ -12,10 +12,10 @@ from pathlib import Path
 
 import pytest
 
-from vayke.brain import history, memory
-from vayke.brain.live.base import LiveEvent
-from vayke.brain.live.fake import FakeLiveBackend
-from vayke.core.config import Settings, data_dir, runs_dir
+from voxling.brain import history, memory
+from voxling.brain.live.base import LiveEvent
+from voxling.brain.live.fake import FakeLiveBackend
+from voxling.core.config import Settings, data_dir, runs_dir
 from tests.test_audit2_controller import MemoBrain, _ask, make_controller
 from tests.test_brain_loop import make as make_brain
 from tests.test_live_session import call_tool, make as make_live, run, say_line, until
@@ -27,7 +27,7 @@ LOOPBACK = {"openai-compatible": "http://127.0.0.1:8080/v1"}
 
 @pytest.fixture(autouse=True)
 def _home(tmp_path, monkeypatch):
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path))
 
 
 def _runs() -> list[list[dict]]:
@@ -137,10 +137,10 @@ def test_a_conversation_with_cloud_memory_off_gets_no_preferences_index_recall_o
     run(main())
 
 
-def test_only_the_gated_places_read_what_vayke_keeps_about_the_user():
+def test_only_the_gated_places_read_what_voxling_keeps_about_the_user():
     """Every place that reads the saved preferences or past conversations, so that a new one (the
     screen worker, office.do, image generation) cannot start sending them to a model unnoticed."""
-    root = Path(__file__).resolve().parents[1] / "src" / "vayke"
+    root = Path(__file__).resolve().parents[1] / "src" / "voxling"
     readers = set()
     for path in root.rglob("*.py"):
         text = path.read_text(encoding="utf-8")
@@ -169,7 +169,7 @@ def test_practice_never_saves_a_preference_the_live_model_noticed():
             out = await call_tool(h, "remember", "m1", note="Likes short answers in English")
             assert out["ok"] is False and "Practice" in out["error"] and "would have" in out["error"]
             assert memory.read_preferences() == ""
-            assert not (data_dir() / "vayke-memory.json").exists()
+            assert not (data_dir() / "voxling-memory.json").exists()
         finally:
             await h.session.stop()
 
@@ -194,7 +194,7 @@ def test_practice_reads_preferences_but_still_saves_nothing():
 
 
 def test_practice_mode_tool_changes_and_saves_no_setting(monkeypatch):
-    from vayke.core import config
+    from voxling.core import config
 
     saved = []
     monkeypatch.setattr(config, "save_settings", lambda s: saved.append(s.mode))
@@ -243,8 +243,8 @@ def test_a_conversation_that_acted_for_real_keeps_its_real_mode():
 def test_practice_runs_no_skill_that_would_save_a_file():
     from types import SimpleNamespace
 
-    from vayke.skills.base import FunctionSkill, SkillResult
-    from vayke.skills.runner import SkillRunner
+    from voxling.skills.base import FunctionSkill, SkillResult
+    from voxling.skills.runner import SkillRunner
 
     wrote = []
 
@@ -283,7 +283,7 @@ def test_a_typed_job_that_ran_out_of_steps_is_recorded_as_gave_up():
 
 
 def test_a_typed_job_that_finished_is_recorded_as_done_and_an_error_as_failed():
-    from vayke.core.types import ProviderError
+    from voxling.core.types import ProviderError
 
     brain, *_ = make_brain([['done "Opened it"']], mode_settings=dict(history_enabled=True, planner_speed="careful"))
     assert run(brain.run("open the report", "background")).state == "done"
@@ -305,7 +305,7 @@ def test_a_typed_job_that_finished_is_recorded_as_done_and_an_error_as_failed():
 
 
 def test_a_typed_job_whose_connection_dropped_is_recorded_as_interrupted():
-    from vayke.brain.providers.base import make_error
+    from voxling.brain.providers.base import make_error
 
     brain, *_ = make_brain([['done "Opened it"']], mode_settings=dict(history_enabled=True, planner_speed="careful"))
 
@@ -337,7 +337,7 @@ def test_a_conversation_that_finished_its_request_is_recorded_as_done():
         await say_line(h, "what time is it")
         h.backend.push(LiveEvent("transcript_out", text="It is noon.", final=True))
         h.backend.push(LiveEvent("turn_complete"))
-        await until(lambda: any(c[0] == "vayke" and c[2] for c in h.ev.captions))
+        await until(lambda: any(c[0] == "voxling" and c[2] for c in h.ev.captions))
         await h.session.stop("ended")
         (rows,) = _runs()
         assert _end_state(rows) == "done"
@@ -432,7 +432,7 @@ def test_a_conversation_that_ended_on_an_error_is_recorded_as_failed():
 
 
 def test_a_conversation_whose_reminders_ran_out_is_recorded_as_gave_up():
-    from vayke.brain.live.session import JOB_REMINDERS
+    from voxling.brain.live.session import JOB_REMINDERS
     from tests.test_live_session import _AnnouncedDecider
 
     async def main():
@@ -456,7 +456,7 @@ def test_a_conversation_whose_reminders_ran_out_is_recorded_as_gave_up():
 def test_a_delegated_job_that_failed_is_what_the_conversation_ended_with():
     async def main():
         h = await _live_with_history()
-        from vayke.brain.loop import Outcome
+        from voxling.brain.loop import Outcome
 
         h.brain.outcome = Outcome("failed", "Outlook would not open.")
         await say_line(h, "send the report to Sam")
@@ -498,8 +498,8 @@ def test_old_records_still_load_with_a_state_the_window_knows():
 
 
 def test_the_history_window_names_every_state_in_each_language():
-    from vayke.ui import history as H
-    from vayke.ui import i18n
+    from voxling.ui import history as H
+    from voxling.ui import i18n
 
     states = ("done", "interrupted", "failed", "gave_up", "waiting", "running")
     english = {s: H.state_word(s) for s in states}

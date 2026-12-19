@@ -1,4 +1,4 @@
-"""Sharing one window and per-app permissions (vayke.core.access, vayke.win.scoped).
+"""Sharing one window and per-app permissions (voxling.core.access, voxling.win.scoped).
 
 Fakes only: no real screen is captured, no real window is read or touched, no input is posted.
 A fake window list stands in for the z-order, fake captures paint known colours so masking can
@@ -15,17 +15,17 @@ from dataclasses import replace
 import pytest
 from PIL import Image
 
-from vayke.brain.executor import Executor, TurnContext
-from vayke.core import access as A
-from vayke.core.access import Access, Layer, SharedWindowGone, match_share, pick_window, skill_targets
-from vayke.core.commands import parse_line
-from vayke.core.config import Settings, load_settings, save_settings
-from vayke.core.safety import SafetyGate
-from vayke.core.types import Display, Element, ElementTable, Frame, WindowInfo
-from vayke.skills.base import FunctionSkill, Risk, SkillResult
-from vayke.skills.runner import SkillRunner
-from vayke.win import scoped
-from vayke.win.capture import MASK_RGB, ScreenCapture, encode_bgrx
+from voxling.brain.executor import Executor, TurnContext
+from voxling.core import access as A
+from voxling.core.access import Access, Layer, SharedWindowGone, match_share, pick_window, skill_targets
+from voxling.core.commands import parse_line
+from voxling.core.config import Settings, load_settings, save_settings
+from voxling.core.safety import SafetyGate
+from voxling.core.types import Display, Element, ElementTable, Frame, WindowInfo
+from voxling.skills.base import FunctionSkill, Risk, SkillResult
+from voxling.skills.runner import SkillRunner
+from voxling.win import scoped
+from voxling.win.capture import MASK_RGB, ScreenCapture, encode_bgrx
 
 SHEET = Layer(hwnd=100, rect=(0, 0, 800, 600), pid=5, app="excel", title="Budget - Excel")
 MAIL = Layer(hwnd=200, rect=(500, 100, 400, 300), pid=9, app="chrome", title="Inbox - Gmail")
@@ -33,7 +33,7 @@ TASKBAR = Layer(hwnd=300, rect=(0, 1040, 1920, 40), pid=7, app="explorer", title
 TOAST = Layer(hwnd=400, rect=(1500, 800, 400, 200), pid=8, app="shellexperiencehost", title="New message")
 DIALOG = Layer(hwnd=101, rect=(200, 200, 300, 150), pid=5, app="excel", title="Format Cells", owner=100)
 MENU = Layer(hwnd=102, rect=(50, 30, 120, 200), pid=5, app="excel", popup=True)
-ORB = Layer(hwnd=900, rect=(700, 500, 80, 80), pid=1, app="vayke", own=True)
+ORB = Layer(hwnd=900, rect=(700, 500, 80, 80), pid=1, app="voxling", own=True)
 VAULT = Layer(hwnd=500, rect=(1000, 0, 600, 500), pid=11, app="keepassxc", title="Passwords.kdbx - KeePassXC")
 SCREEN = (0, 0, 1920, 1080)
 
@@ -67,7 +67,7 @@ def test_sharing_one_window_keeps_only_its_visible_part():
     assert area == 800 * 600 - 300 * 300  # the sheet minus the mail window lying over it
     assert A.contains(keep, 100, 100) and not A.contains(keep, 600, 200)  # under the mail window: masked
     assert not A.contains(keep, 10, 1050) and not A.contains(keep, 1600, 900)  # taskbar, notification
-    assert A.contains(keep, 720, 520)  # under Vayke's own orb (already left out of every capture)
+    assert A.contains(keep, 720, 520)  # under Voxling's own orb (already left out of every capture)
     assert not A.contains(keep, 900, 50)  # outside the sheet
 
 
@@ -182,7 +182,7 @@ def test_the_real_encoder_masks_before_it_encodes():
 
 
 def test_a_gone_shared_window_raises_a_capture_error_so_no_frame_goes_out():
-    from vayke.win.capture import CaptureError
+    from voxling.win.capture import CaptureError
 
     a, stack = make_access([SHEET])
     cap = scoped.ScopedCapture(PaintedCapture(), a)
@@ -314,7 +314,7 @@ def test_each_permission_level_on_a_command():
     assert v.decision == "deny" and "Settings > Apps" not in v.reason
 
 
-def test_apps_vayke_acts_in_are_listed_for_settings():
+def test_apps_voxling_acts_in_are_listed_for_settings():
     s = Settings()
     a, _ = make_access([SHEET], s)
     used: list[tuple[str, str]] = []
@@ -466,7 +466,7 @@ def test_each_level_on_the_executor_used_by_act_the_planner_and_quick_commands(l
 
 
 def test_a_quick_command_in_a_blocked_app_is_refused_with_the_setting():
-    from vayke.core.instant import match_instant
+    from voxling.core.instant import match_instant
 
     s = Settings()
     s.app_permissions = {"fixture": "block"}
@@ -507,7 +507,7 @@ from tests import test_screen_worker as SW  # noqa: E402
 
 @pytest.mark.parametrize("level", ["allow", "ask", "block"])
 def test_each_level_on_the_screen_worker(level):
-    from vayke.brain.computer_use import Action
+    from voxling.brain.computer_use import Action
 
     s = Settings()
     s.app_permissions = {"app": level}
@@ -528,7 +528,7 @@ def test_each_level_on_the_screen_worker(level):
 
 
 def test_the_screen_worker_cannot_drag_out_of_the_shared_window():
-    from vayke.brain.computer_use import Action
+    from voxling.brain.computer_use import Action
 
     win = SW.WIN
     a, _ = make_access([Layer(hwnd=win.hwnd, rect=win.rect, pid=win.pid, app=win.app, title=win.title)])
@@ -550,7 +550,7 @@ from tests.test_live_session import call_tool, make as make_live  # noqa: E402
 
 
 def test_the_live_share_tool_is_offered_only_when_the_app_provides_it():
-    from vayke.brain.live.tools import tool_specs
+    from voxling.brain.live.tools import tool_specs
 
     assert "share" not in [t.name for t in tool_specs()]
     assert "share" in [t.name for t in tool_specs(share=True)]
@@ -559,11 +559,11 @@ def test_the_live_share_tool_is_offered_only_when_the_app_provides_it():
 
     async def share(op, who):
         calls.append((op, who))
-        return True, "Vayke now sees only Excel."
+        return True, "Voxling now sees only Excel."
 
     async def main():
         h = make_live()
-        from vayke.brain.live.session import LiveSession
+        from voxling.brain.live.session import LiveSession
 
         deps = replace(h.deps, share=share)
         session = LiveSession(deps)
@@ -571,7 +571,7 @@ def test_the_live_share_tool_is_offered_only_when_the_app_provides_it():
         await session.start()
         assert "share" in [t.name for t in h.backend.tools]
         out = await call_tool(h, "share", op="window", window="Excel")
-        assert out == {"ok": True, "note": "Vayke now sees only Excel."} and calls == [("window", "Excel")]
+        assert out == {"ok": True, "note": "Voxling now sees only Excel."} and calls == [("window", "Excel")]
         bad = await call_tool(h, "share", call_id="t2", op="nonsense")
         assert "error" in bad
         await session.stop()
@@ -582,7 +582,7 @@ def test_the_live_share_tool_is_offered_only_when_the_app_provides_it():
 def test_live_act_is_refused_outside_the_shared_window_and_frames_are_masked():
     async def main():
         h = make_live()
-        from vayke.brain.live.session import LiveSession
+        from voxling.brain.live.session import LiveSession
 
         fixture = h.shell.window
         layers = [Layer(hwnd=200, rect=(180, 90, 200, 100), pid=9, app="chrome", title="Mail"),
@@ -595,7 +595,7 @@ def test_live_act_is_refused_outside_the_shared_window_and_frames_are_masked():
         h.session = session
         a.share(fixture)
         await session.start()
-        # "Search" (200..280, 100..130) lies under the mail window: Vayke cannot see it, so it cannot use it
+        # "Search" (200..280, 100..130) lies under the mail window: Voxling cannot see it, so it cannot use it
         out = await call_tool(h, "act", lines=['click @"Search button"'])
         assert out["ok"] is False
         assert h.els.acts == []
@@ -638,7 +638,7 @@ def test_a_spoken_name_picks_the_window():
     assert pick_window("Excel", layers).hwnd == 100
     assert pick_window("اكسل", layers).hwnd == 100
     assert pick_window("gmail", layers).hwnd == 200  # a word of its title
-    assert pick_window("vayke", layers) is None  # never one of Vayke's own
+    assert pick_window("voxling", layers) is None  # never one of Voxling's own
     assert pick_window("photoshop", layers) is None
 
 

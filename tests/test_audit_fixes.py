@@ -8,12 +8,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from vayke.brain.live.fake import FakeLiveBackend, FakeMic, FakeSpeaker
-from vayke.brain.loop import Outcome
-from vayke.core.config import Settings, runs_dir
-from vayke.core.redact import forget_secrets
-from vayke.core.safety import SafetyGate
-from vayke.core.types import Element, Frame
+from voxling.brain.live.fake import FakeLiveBackend, FakeMic, FakeSpeaker
+from voxling.brain.loop import Outcome
+from voxling.core.config import Settings, runs_dir
+from voxling.core.redact import forget_secrets
+from voxling.core.safety import SafetyGate
+from voxling.core.types import Element, Frame
 from tests.test_brain_loop import FakeCapture, FakeShell, make, run
 from tests.test_live_session import call_tool, say_line, until
 from tests.test_live_tools import raise_send, started
@@ -21,7 +21,7 @@ from tests.test_live_tools import raise_send, started
 
 @pytest.fixture(autouse=True)
 def _home(tmp_path, monkeypatch):
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path))
     forget_secrets()
     yield
     forget_secrets()
@@ -61,8 +61,8 @@ class TaskBrain:
 
 
 def make_controller(**settings):
-    from vayke.controller import Controller
-    from vayke.ui.bridge import Bridge
+    from voxling.controller import Controller
+    from voxling.ui.bridge import Bridge
 
     s = Settings()
     s.history_enabled = False
@@ -164,7 +164,7 @@ class FakeRecorder:
 
 
 def test_1_esc_twice_during_a_transcription_starts_nothing(monkeypatch):
-    import vayke.voice.mic as mic_mod
+    import voxling.voice.mic as mic_mod
 
     monkeypatch.setattr(mic_mod, "has_speech", lambda pcm, rate=16000: True)
     monkeypatch.setattr(mic_mod, "trim_silence", lambda pcm, rate=16000, **kw: pcm)
@@ -199,8 +199,8 @@ def test_2_approving_the_keyboard_once_does_not_cover_later_steps_typed_path():
 
 
 def test_2_ask_once_each_session_asks_once_until_esc_twice():
-    # The default: one yes covers the session, across tasks, until Esc twice or Vayke closes.
-    from vayke.brain.executor import SESSION, forget_session_approvals
+    # The default: one yes covers the session, across tasks, until Esc twice or Voxling closes.
+    from voxling.brain.executor import SESSION, forget_session_approvals
 
     brain, cap, shell, els, inp, ev, planner, _ = make(
         [["press ctrl+t"], ["press ctrl+w"], ['done "ok"'], ["press ctrl+t"], ['done "ok"'],
@@ -216,7 +216,7 @@ def test_2_ask_once_each_session_asks_once_until_esc_twice():
 
 
 def test_2_a_no_is_not_remembered_for_the_session():
-    from vayke.brain.executor import SESSION
+    from voxling.brain.executor import SESSION
 
     brain, cap, shell, els, inp, ev, planner, _ = make([["press ctrl+t"], ['done "ok"']], approve=False)
     run(brain.run("one key", "background"))
@@ -298,7 +298,7 @@ def test_3_no_input_when_another_window_took_the_front_during_the_turn():
 
     inp.post = post_then_popup
     run(brain.run("click and type", "drive"))
-    assert not any(e.kind == "text" for e in inp.events), "text was typed into a window Vayke did not mean"
+    assert not any(e.kind == "text" for e in inp.events), "text was typed into a window Voxling did not mean"
 
 
 # --------------------------------------------------------------------------- 4. no real input without the kill switch
@@ -568,7 +568,7 @@ def test_10_no_screenshot_while_a_password_field_has_focus():
 
 
 def test_10_deleting_history_deletes_its_screenshots():
-    from vayke.brain.history import clear_runs, delete_run, list_runs
+    from voxling.brain.history import clear_runs, delete_run, list_runs
 
     _make_shots(keep=True)
     runs = list_runs()
@@ -651,7 +651,7 @@ def test_A_live_delegated_job_stops_acting_after_the_switch_to_guide():
 
         planner.on_turn = on_turn
         await call_tool(h, "task", call_id="d", op="delegate", text="click twice")
-        await until(lambda: any(t.startswith("[Vayke] The job") for t in h.backend.texts), timeout=10)
+        await until(lambda: any(t.startswith("[Voxling] The job") for t in h.backend.texts), timeout=10)
         try:
             assert sum(1 for e in inp.events if e.kind == "mouse_down") == 1
         finally:

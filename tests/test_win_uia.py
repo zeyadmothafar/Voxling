@@ -4,7 +4,7 @@ Nothing here moves the pointer, presses a key or takes focus: the fixture is
 shown without activation and is only driven through UI Automation patterns.
 Its state file tells the tests what really happened inside it.
 
-Set ``VAYKE_PROBE_WINDOWS=1`` to also time read-only snapshots of a few real
+Set ``VOXLING_PROBE_WINDOWS=1`` to also time read-only snapshots of a few real
 windows on this PC (counts and timings are printed, never names or values).
 """
 from __future__ import annotations
@@ -22,9 +22,9 @@ from typing import Any, Callable, Iterator
 
 import pytest
 
-from vayke.core.types import ELEMENT_ACTIONS, ROLES, Element, ElementsBackend, ElementTable, Frame
-from vayke.win import uia
-from vayke.win.uia import UIAElements, clean_name, reading_order, role_for
+from voxling.core.types import ELEMENT_ACTIONS, ROLES, Element, ElementsBackend, ElementTable, Frame
+from voxling.win import uia
+from voxling.win.uia import UIAElements, clean_name, reading_order, role_for
 
 _windows = pytest.mark.skipif(sys.platform != "win32", reason="UI Automation is Windows only")
 
@@ -34,10 +34,10 @@ def windows_only(test):
     return pytest.mark.desktop(_windows(test))
 
 FIXTURE = Path(__file__).with_name("fixture_app.py")
-TITLE = "Vayke Fixture"
-WIN32_TITLE = "Vayke Fixture Win32"
-DIALOG_TITLE = "Vayke Fixture Dialog"
-SECRET = "S3cr3t-Vayke-Fixture-Pw!"
+TITLE = "Voxling Fixture"
+WIN32_TITLE = "Voxling Fixture Win32"
+DIALOG_TITLE = "Voxling Fixture Dialog"
+SECRET = "S3cr3t-Voxling-Fixture-Pw!"
 
 
 # --------------------------------------------------------------------------- pure helpers (any OS)
@@ -872,7 +872,7 @@ def test_snapshot_timings(ui: UIAElements, app: FixtureApp, frame: Frame) -> Non
         median, times[-1], len(table.elements), stats.get("nodes"), stats.get("calls")))
     assert median < 300.0
 
-    if os.environ.get("VAYKE_PROBE_WINDOWS") != "1":
+    if os.environ.get("VOXLING_PROBE_WINDOWS") != "1":
         return
     # Read-only, and only counts and timings are printed: never a name or a value.
     w32 = uia._w32()
@@ -931,7 +931,7 @@ class _User32Of32BitPython:
 def test_win32_helpers_work_without_the_ptr_export_on_32_bit_python(monkeypatch):
     import ctypes as real_ctypes
 
-    from vayke.win import uia as uia_module
+    from voxling.win import uia as uia_module
 
     user32 = _User32Of32BitPython()
 

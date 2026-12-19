@@ -1,4 +1,4 @@
-"""The desktop's folder view (vayke.win.desktop_view).
+"""The desktop's folder view (voxling.win.desktop_view).
 
 The interface declarations are checked against the vtable slots of the Windows
 SDK headers. The one test that talks to the real desktop only reads: the icon
@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from vayke.win import desktop_view
+from voxling.win import desktop_view
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="the desktop view is a Windows shell object")
 

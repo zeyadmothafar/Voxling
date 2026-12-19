@@ -1,4 +1,4 @@
-"""Attaching a file Vayke just made to a Gmail / Outlook draft: every way the attach button is pressed, the
+"""Attaching a file Voxling just made to a Gmail / Outlook draft: every way the attach button is pressed, the
 user's mouse approval, the log's refusal codes and diagnostics, Outlook on this PC first, and a document that
 was never saved.
 
@@ -16,8 +16,8 @@ import pytest
 from tests.test_browser_tasks import (BRAVE, CHROME, FakeMail, deck, fast, launched, pc,  # noqa: F401 - fixtures
                                       window)
 from tests.test_skills_office import FakeCom
-from vayke.skills import office, webmail
-from vayke.skills.base import REGISTRY, SkillContext, load_all
+from voxling.skills import office, webmail
+from voxling.skills.base import REGISTRY, SkillContext, load_all
 
 load_all()
 
@@ -28,7 +28,7 @@ def settings(**kw) -> SimpleNamespace:
 
 
 class Asked:
-    """The user's answers to Vayke's questions (``ctx.events.confirm``)."""
+    """The user's answers to Voxling's questions (``ctx.events.confirm``)."""
 
     def __init__(self, answer: bool = True) -> None:
         self.answer = answer
@@ -59,7 +59,7 @@ def run(name: str, args: dict, ctx: SkillContext):
 
 @pytest.fixture(autouse=True)
 def no_session_mouse(monkeypatch):
-    from vayke.brain.executor import SESSION
+    from voxling.brain.executor import SESSION
 
     monkeypatch.setattr(SESSION, "mouse_ok", False)
     monkeypatch.setattr(webmail, "OUTLOOK_DESKTOP", lambda: False, raising=False)
@@ -86,7 +86,7 @@ def test_a_press_while_the_page_still_loads_is_tried_again(monkeypatch, fast, de
     """The 14:05 failure's likeliest cause: Gmail shows its paperclip before its scripts are ready, and a press
     then opens nothing. Before, one press and 12 s of waiting ended in no_dialog."""
     fake = FakeMail(on_screen=True, ready_from=2)
-    caplog.set_level("INFO", logger="vayke.skills.webmail")
+    caplog.set_level("INFO", logger="voxling.skills.webmail")
     asked = Asked()
     result = attach(monkeypatch, tmp_path, deck, fake, asked)
     assert result.ok and result.verified is True
@@ -97,7 +97,7 @@ def test_a_press_while_the_page_still_loads_is_tried_again(monkeypatch, fast, de
 
 def test_a_posted_click_opens_what_invoke_did_not(monkeypatch, fast, deck, tmp_path, caplog):  # noqa: F811
     fake = FakeMail(on_screen=True, opens_with=("post_click", "mouse_click"))
-    caplog.set_level("INFO", logger="vayke.skills.webmail")
+    caplog.set_level("INFO", logger="voxling.skills.webmail")
     asked = Asked()
     result = attach(monkeypatch, tmp_path, deck, fake, asked)
     assert result.ok and result.verified is True
@@ -108,7 +108,7 @@ def test_a_posted_click_opens_what_invoke_did_not(monkeypatch, fast, deck, tmp_p
 def test_a_real_click_comes_last_and_only_with_the_users_yes(monkeypatch, fast, deck, tmp_path, caplog,
                                                               no_session_mouse):  # noqa: F811
     fake = FakeMail(on_screen=True, opens_with=("mouse_click",))
-    caplog.set_level("INFO", logger="vayke.skills.webmail")
+    caplog.set_level("INFO", logger="voxling.skills.webmail")
     asked = Asked(True)
     result = attach(monkeypatch, tmp_path, deck, fake, asked)
     assert result.ok and result.verified is True and fake.attached == [deck.name]
@@ -116,7 +116,7 @@ def test_a_real_click_comes_last_and_only_with_the_users_yes(monkeypatch, fast, 
     assert presses == ["invoke", "invoke", "post_click", "mouse_click"]
     assert len(asked.requests) == 1 and asked.requests[0]["kind"] == "drive"
     assert "mouse" in asked.requests[0]["detail"]
-    assert no_session_mouse.mouse_ok  # "session" (the default): not asked again until Vayke closes
+    assert no_session_mouse.mouse_ok  # "session" (the default): not asked again until Voxling closes
     assert "attach: mouse_click on the attach button opened it" in caplog.text
     # A second file in the same session: no question.
     fake2 = FakeMail(on_screen=True, opens_with=("mouse_click",))
@@ -139,7 +139,7 @@ def test_no_click_when_the_file_window_opened_while_the_user_was_answering(monke
 
 def test_no_to_the_mouse_is_an_honest_failure(monkeypatch, fast, deck, tmp_path, caplog):  # noqa: F811
     fake = FakeMail(on_screen=True, opens_with=("mouse_click",))
-    caplog.set_level("INFO", logger="vayke.skills.webmail")
+    caplog.set_level("INFO", logger="voxling.skills.webmail")
     result = attach(monkeypatch, tmp_path, deck, fake, Asked(False))
     assert not result.ok and result.data["reason"] == "mouse_declined"
     assert ("Attach files", "mouse_click") not in fake.acted
@@ -188,7 +188,7 @@ def test_outlook_on_the_web_menu_item_gets_the_same_presses(monkeypatch, fast, d
 def test_the_log_says_what_was_pressed_and_what_appeared_but_nothing_personal(monkeypatch, fast, deck, tmp_path,
                                                                              caplog):  # noqa: F811
     fake = FakeMail(on_screen=True, opens_with=())
-    caplog.set_level("INFO", logger="vayke.skills.webmail")
+    caplog.set_level("INFO", logger="voxling.skills.webmail")
     result = attach(monkeypatch, tmp_path, deck, fake, Asked(True))
     assert not result.ok and result.data["reason"] == "no_dialog"
     text = caplog.text
@@ -209,7 +209,7 @@ def test_the_windows_that_appeared_are_named_by_class_and_program(monkeypatch, f
 
     fake.top_windows = top
     fake.window_kinds = lambda hwnds: [f"#32770/chrome.exe" for _ in hwnds]
-    caplog.set_level("INFO", logger="vayke.skills.webmail")
+    caplog.set_level("INFO", logger="voxling.skills.webmail")
     attach(monkeypatch, tmp_path, deck, fake, Asked(False))
     assert "attach: windows that appeared: #32770/chrome.exe" in caplog.text
 
@@ -234,7 +234,7 @@ def test_every_refusal_has_a_short_code_in_the_log(monkeypatch, fast, launched, 
     """14:04:59: "web.mail_draft: ok=False ... reason=refused" after 0.00 s. It was the unsaved Document2."""
     pc(monkeypatch, installed=(CHROME,))
     monkeypatch.setattr(webmail, "MAIL_UI", lambda: pytest.fail("acted after a refusal"))
-    caplog.set_level("INFO", logger="vayke.skills.webmail")
+    caplog.set_level("INFO", logger="voxling.skills.webmail")
     args = {k: ([str(deck)] if v == ["DECK"] else v) for k, v in args.items()}
     result = asyncio.run(REGISTRY["web.mail_draft"].run(args, ctx_for(tmp_path)))
     assert not result.ok and result.data["reason"] == code
@@ -243,10 +243,10 @@ def test_every_refusal_has_a_short_code_in_the_log(monkeypatch, fast, launched, 
 
 
 def test_private_mode_refusal_has_its_code(monkeypatch, fast, deck, tmp_path, caplog):  # noqa: F811
-    from vayke.core import private
+    from voxling.core import private
 
     monkeypatch.setattr(webmail, "MAIL_UI", lambda: pytest.fail("uploaded in private mode"))
-    caplog.set_level("INFO", logger="vayke.skills.webmail")
+    caplog.set_level("INFO", logger="voxling.skills.webmail")
     private.start(local=True)
     result = asyncio.run(REGISTRY["web.mail_attach"].run({"attachments": [str(deck)]}, ctx_for(tmp_path)))
     assert not result.ok and "reason=private_upload" in caplog.text
@@ -306,7 +306,7 @@ def test_the_outlook_setup_check_reads_only_the_registry(monkeypatch):
     assert office._outlook_desktop_windows() in (True, False)  # never starts Outlook
 
 
-# =========================================================================== a document Vayke made, not saved
+# =========================================================================== a document Voxling made, not saved
 
 
 def _new_unsaved_document(ctx) -> str:
@@ -331,7 +331,7 @@ def test_an_unsaved_document_is_saved_then_attached_to_gmail(monkeypatch, fast, 
     saved = tmp_path / "Documents" / "Financial summary 2026.docx"
     assert result.ok and result.verified is True, result.summary
     assert saved.is_file() and fake.attached == [saved.name]
-    assert f"{name} had never been saved, so Vayke saved it to {saved}" in result.summary
+    assert f"{name} had never been saved, so Voxling saved it to {saved}" in result.summary
     assert "Financial" not in caplog.text
 
 
@@ -342,7 +342,7 @@ def test_an_unsaved_document_is_saved_then_attached_in_outlook(tmp_path, com):
     saved = tmp_path / "Documents" / "Financial summary 2026.docx"
     assert result.ok and saved.is_file()
     mail, = com.running[office.OUTLOOK].mails
-    # Still open in Word after the save: a copy with the same name goes in, from Vayke's attach folder.
+    # Still open in Word after the save: a copy with the same name goes in, from Voxling's attach folder.
     attached, = mail.displays[0][5]
     assert Path(attached).name == saved.name and Path(attached).parent.parent == office.attach_dir()
     assert Path(attached).read_bytes() == saved.read_bytes()
@@ -380,7 +380,7 @@ def test_a_saved_file_from_word_new_is_handed_over_as_its_full_path(tmp_path, co
 
 
 def test_the_prompts_tell_the_model_how_to_attach_a_file_it_just_made():
-    from vayke.brain.prompt import DOCUMENT_WORKFLOW
+    from voxling.brain.prompt import DOCUMENT_WORKFLOW
 
     text = " ".join(DOCUMENT_WORKFLOW.split())
     assert "data.path" in text and "attachments" in text

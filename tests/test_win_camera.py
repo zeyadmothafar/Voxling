@@ -11,9 +11,9 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from vayke.core.types import Frame
-from vayke.win import camera
-from vayke.win.camera import CameraError, CameraSource
+from voxling.core.types import Frame
+from voxling.win import camera
+from voxling.win.camera import CameraError, CameraSource
 
 MSMF, DSHOW = 1400, 700
 

@@ -1,0 +1,86 @@
+# PyInstaller build of Voxling for Windows: one folder, two programs.
+#
+#   Voxling.exe      no console window: what the Start menu, the desktop and "start with Windows" run
+#   voxling-cli.exe  the same program with a console, for `--doctor`, `--version` and `--verbose`
+#
+# Both share one _internal folder (Python, Qt, the rest). Build it with packaging\build.ps1, which
+# installs Voxling into a clean virtual environment first; this file finds it there, not in src.
+# Why one folder and not one file: a one-file build unpacks ~150 MB to %TEMP% at every start
+# (slow, and antivirus software scans it each time), and Inno Setup compresses the folder anyway.
+import os
+from pathlib import Path
+
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
+
+ROOT = Path(SPECPATH).parent
+ICON = str(ROOT / "src" / "voxling" / "ui" / "assets" / "voxling-app.ico")
+VERSION_FILE = os.environ.get("VOXLING_VERSION_FILE") or None  # written by build.ps1
+
+# Every Voxling module, also the ones only imported by name (skills, providers): nothing may go
+# missing because no import statement mentions it.
+hiddenimports = collect_submodules("voxling")
+datas = collect_data_files("voxling", includes=["ui/assets/*", "ui/locales/*.json"])
+
+# App connections (Settings > Connections) run on the MCP SDK, which build.ps1 installs with the
+# "connections" extra. Voxling imports it inside functions and the SDK picks its transports at run
+# time: take its whole client side. Its server side and pywin32, starlette, uvicorn, jsonschema and
+# opentelemetry come along through their imports and pyinstaller-hooks-contrib's hooks.
+# The metadata is for the version the doctor shows.
+hiddenimports += collect_submodules("mcp.client") + collect_submodules("mcp.shared") + collect_submodules("mcp_types")
+if not any(name.startswith("mcp.client.") for name in hiddenimports):
+    raise SystemExit("The MCP SDK is not installed in the build environment: build with packaging\\build.ps1.")
+datas += copy_metadata("mcp")
+
+excludes = [
+    # optional extras Voxling only uses when the user installs them from source
+    "faster_whisper", "ctranslate2", "onnxruntime", "torch",
+    # never used at run time
+    "tkinter", "_tkinter", "pytest", "IPython", "matplotlib", "setuptools", "pip", "pydoc_data", "lib2to3",
+    # Qt modules Voxling does not use (it needs QtCore, QtGui and QtWidgets only)
+    "PySide6.QtNetwork", "PySide6.QtQml", "PySide6.QtQuick", "PySide6.QtQuickWidgets", "PySide6.QtSql",
+    "PySide6.QtTest", "PySide6.QtXml", "PySide6.QtDBus", "PySide6.QtOpenGL", "PySide6.QtOpenGLWidgets",
+    "PySide6.QtPdf", "PySide6.QtPdfWidgets", "PySide6.QtSvg", "PySide6.QtSvgWidgets", "PySide6.QtConcurrent",
+    "PySide6.QtPrintSupport", "PySide6.QtHelp", "PySide6.QtDesigner", "PySide6.QtUiTools",
+]
+
+a = Analysis(
+    [str(ROOT / "packaging" / "launcher.py")],
+    hiddenimports=hiddenimports,
+    datas=datas,
+    excludes=excludes,
+    noarchive=False,
+    optimize=0,  # keep asserts and docstrings, as when running from source
+)
+
+# comtypes generates wrappers for COM interfaces on the PC that uses them (UIAutomationCore differs
+# between Windows 10 and 11). Never ship the ones generated on the build machine: Voxling writes its
+# own to %LOCALAPPDATA%\Voxling\comtypes_gen (voxling.core.frozen.prepare_comtypes).
+a.pure = [entry for entry in a.pure if not entry[0].startswith("comtypes.gen.")]
+
+# OpenCV's FFmpeg plugin (41 MB) reads and writes video files and network streams. Voxling uses
+# OpenCV only to grab webcam frames, through DirectShow, which is built into cv2.pyd (the wheel ships
+# no Media Foundation plugin, so OpenCV falls back to DirectShow either way). Without the plugin
+# OpenCV just lists FFmpeg as unavailable.
+def _ffmpeg(entry) -> bool:
+    return os.path.basename(entry[0]).lower().startswith("opencv_videoio_ffmpeg")
+
+
+a.binaries = [entry for entry in a.binaries if not _ffmpeg(entry)]
+a.datas = [entry for entry in a.datas if not _ffmpeg(entry)]
+
+pyz = PYZ(a.pure)
+
+common = dict(
+    exclude_binaries=True,
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,  # UPX-packed programs trip antivirus heuristics and start slower
+    icon=ICON,
+    version=VERSION_FILE,
+)
+
+app = EXE(pyz, a.scripts, [], name="Voxling", console=False, **common)
+cli = EXE(pyz, a.scripts, [], name="voxling-cli", console=True, **common)
+
+coll = COLLECT(app, cli, a.binaries, a.datas, strip=False, upx=False, name="Voxling")

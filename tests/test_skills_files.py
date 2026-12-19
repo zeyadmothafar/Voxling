@@ -13,8 +13,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from vayke.skills import files
-from vayke.skills.base import REGISTRY, SkillContext
+from voxling.skills import files
+from voxling.skills.base import REGISTRY, SkillContext
 
 
 # --------------------------------------------------------------------------- set-up
@@ -111,8 +111,8 @@ def test_areas(ctx, home):
     assert area(home) == ""
     assert area(home / "AppData" / "Roaming" / "Spotify" / "prefs") == "appdata"
     assert area(home / "AppData" / "Local" / "Google" / "Chrome") == "appdata"
-    # Vayke's own folders are other apps' data too (and resolve_path refuses the real ones outright)
-    assert area(home / "AppData" / "Roaming" / "Vayke" / "settings.json") == "appdata"
+    # Voxling's own folders are other apps' data too (and resolve_path refuses the real ones outright)
+    assert area(home / "AppData" / "Roaming" / "Voxling" / "settings.json") == "appdata"
     assert area(home / "AppData" / "Local" / "Temp" / "x.txt") == ""
     assert area(WINDOWS + "\\System32\\drivers") == "system"
     assert area(PROGRAM_FILES + "\\App\\app.exe") == "system"
@@ -357,8 +357,8 @@ def test_find_needs_something_to_look_for(ctx):
 
 
 def test_deck_foreground_selects_matching_window_only(monkeypatch):
-    from vayke.core.types import WindowInfo
-    from vayke.skills import apps
+    from voxling.core.types import WindowInfo
+    from voxling.skills import apps
 
     other = WindowInfo(1, app="POWERPNT", title="Review extras.pptx - PowerPoint")
     wrong_app = WindowInfo(2, app="notepad", title="Review.pptx - Notepad")
@@ -381,7 +381,7 @@ def test_deck_foreground_selects_matching_window_only(monkeypatch):
 
 
 def test_current_folder_find_returns_the_only_deck_without_searching_other_locations(home, monkeypatch, fakes):
-    from vayke.skills.runner import SkillRunner
+    from voxling.skills.runner import SkillRunner
 
     work = home / "Projects" / "Q3"
     (work / "Archive").mkdir(parents=True)
@@ -403,7 +403,7 @@ def test_current_folder_find_returns_the_only_deck_without_searching_other_locat
 
 
 def test_current_folder_find_leaves_ambiguous_and_capped_matches_to_the_caller(home, monkeypatch, fakes):
-    from vayke.skills.runner import SkillRunner
+    from voxling.skills.runner import SkillRunner
 
     work = home / "Documents"
     for name in ("Review.pptx", "Planning.ppt"):
@@ -419,7 +419,7 @@ def test_current_folder_find_leaves_ambiguous_and_capped_matches_to_the_caller(h
 
 
 def test_current_folder_find_requires_a_foreground_folder_and_rejects_conflicting_path(home):
-    from vayke.skills.runner import SkillRunner
+    from voxling.skills.runner import SkillRunner
 
     (home / "Documents" / "other.pptx").touch()
     runner = SkillRunner(SimpleNamespace(), home=home, registry=REGISTRY)
@@ -609,11 +609,11 @@ def test_recycler_errors_are_plain(ctx, home, monkeypatch):
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="the Recycle Bin is Windows only")
-@pytest.mark.skipif(not os.environ.get("VAYKE_REAL_RECYCLE"),
-                    reason="puts a test file in the real Recycle Bin; set VAYKE_REAL_RECYCLE=1 to run it")
+@pytest.mark.skipif(not os.environ.get("VOXLING_REAL_RECYCLE"),
+                    reason="puts a test file in the real Recycle Bin; set VOXLING_REAL_RECYCLE=1 to run it")
 def test_real_recycle_bin_on_a_file_inside_tmp_path(tmp_path):
-    target = tmp_path / "vayke-test-recycle-me.txt"
-    target.write_text("a test file Vayke's tests put in the Recycle Bin")
+    target = tmp_path / "voxling-test-recycle-me.txt"
+    target.write_text("a test file Voxling's tests put in the Recycle Bin")
     files.recycle_windows([target.resolve()])
     assert not target.exists()
 
@@ -785,7 +785,7 @@ def test_sort_desktop_says_how_the_icons_got_into_order(ctx, monkeypatch):
 
 
 def test_sort_desktop_never_claims_success_when_the_icons_did_not_move(ctx, monkeypatch):
-    from vayke.win import desktop_view
+    from voxling.win import desktop_view
 
     monkeypatch.setattr(files, "DESKTOP_SORTER", lambda by, d: _sorted_state(arranged=False, moved=0, method=None))
     result = run("files.sort_desktop", {"by": "name"}, ctx)
@@ -802,7 +802,7 @@ def test_sort_desktop_never_claims_success_when_the_icons_did_not_move(ctx, monk
 
 
 def test_sort_desktop_failure_is_plain(ctx, monkeypatch):
-    from vayke.win import desktop_view
+    from voxling.win import desktop_view
 
     def hidden(by, descending):
         raise files.Refused(desktop_view.ICONS_HIDDEN)
@@ -819,7 +819,7 @@ def test_sort_desktop_failure_is_plain(ctx, monkeypatch):
 
 
 def test_the_windows_sorter_turns_desktop_errors_into_plain_refusals(monkeypatch):
-    from vayke.win import desktop_view
+    from voxling.win import desktop_view
 
     def unreachable(by, descending, timeout_s=10.0):
         raise desktop_view.DesktopViewError(desktop_view.UNREACHABLE)
@@ -845,7 +845,7 @@ def test_sort_desktop_is_safe_and_describes_each_choice_whole(ctx):
 
 
 def test_sort_desktop_arguments_are_checked_by_the_runner(ctx, fakes):
-    from vayke.skills.runner import SkillRunner, check_args
+    from voxling.skills.runner import SkillRunner, check_args
 
     params = REGISTRY["files.sort_desktop"].params
     assert params["properties"]["by"]["enum"] == ["name", "date_modified", "size", "type"]
@@ -868,7 +868,7 @@ def test_sort_desktop_arguments_are_checked_by_the_runner(ctx, fakes):
 
 
 def test_a_bare_file_name_is_found_on_the_desktop_or_in_downloads(tmp_path):
-    from vayke.skills.base import SkillContext
+    from voxling.skills.base import SkillContext
 
     for folder in ("Desktop", "Documents", "Downloads"):
         (tmp_path / folder).mkdir(exist_ok=True)
@@ -886,7 +886,7 @@ def test_a_bare_file_name_is_found_on_the_desktop_or_in_downloads(tmp_path):
 
 
 def test_a_file_in_a_folder_open_in_file_explorer_is_found_and_the_extension_may_be_left_out(tmp_path):
-    from vayke.skills.base import SkillContext
+    from voxling.skills.base import SkillContext
 
     for folder in ("Desktop", "Documents", "Downloads"):
         (tmp_path / folder).mkdir(exist_ok=True)
@@ -903,7 +903,7 @@ def test_a_file_in_a_folder_open_in_file_explorer_is_found_and_the_extension_may
 
 
 def test_an_open_name_prefers_the_active_folder_and_checks_the_resolved_file_before_opening(home, monkeypatch, fakes):
-    from vayke.skills.runner import SkillRunner
+    from voxling.skills.runner import SkillRunner
 
     work = home / "Downloads"
     lookup = work / "Demo.exe"
@@ -925,7 +925,7 @@ def test_an_open_name_prefers_the_active_folder_and_checks_the_resolved_file_bef
 
 
 def test_an_ambiguous_open_name_in_explorer_does_not_fall_back_to_documents(home, monkeypatch, fakes):
-    from vayke.skills.runner import SkillRunner
+    from voxling.skills.runner import SkillRunner
 
     work = home / "Downloads"
     (work / "Review.pptx").touch()
@@ -939,7 +939,7 @@ def test_an_ambiguous_open_name_in_explorer_does_not_fall_back_to_documents(home
 
 
 def test_known_folders_come_from_windows_when_there_is_no_test_home():
-    from vayke.skills.base import SkillContext
+    from voxling.skills.base import SkillContext
 
     desktop = SkillContext(settings=None).known_folder("Desktop")
     assert desktop.is_absolute() and desktop.name  # Windows' real Desktop (OneDrive may move it)

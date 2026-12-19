@@ -16,9 +16,9 @@ from websockets.asyncio.client import connect as ws_connect  # noqa: E402
 from websockets.asyncio.server import serve  # noqa: E402
 from websockets.exceptions import ConnectionClosed  # noqa: E402
 
-from vayke.brain.live import gemini  # noqa: E402
-from vayke.brain.live.base import LiveBackend, LiveEvent, LiveUsage, ToolSpec  # noqa: E402
-from vayke.brain.live.gemini import (  # noqa: E402
+from voxling.brain.live import gemini  # noqa: E402
+from voxling.brain.live.base import LiveBackend, LiveEvent, LiveUsage, ToolSpec  # noqa: E402
+from voxling.brain.live.gemini import (  # noqa: E402
     DEFAULT_URL,
     GeminiLiveBackend,
     convert_schema,
@@ -27,7 +27,7 @@ from vayke.brain.live.gemini import (  # noqa: E402
     make_live_backend,
     usage_from,
 )
-from vayke.core.types import ProviderError  # noqa: E402
+from voxling.core.types import ProviderError  # noqa: E402
 
 KEY = "AIzaFAKE-live-key-7f3c9q-DO-NOT-LEAK"
 PATH = "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
@@ -202,13 +202,13 @@ def test_protocol_shape():
 
 def test_setup_default_configuration():
     be = GeminiLiveBackend(api_key=KEY)
-    be._system = "You are Vayke."
+    be._system = "You are Voxling."
     be._tools = TOOLS
     be._behaviour = {t.name: be._tool_behaviour(t) for t in TOOLS}
     assert be.setup_message() == {"setup": {
         "model": "models/gemini-4-live",
         "generationConfig": {"responseModalities": ["AUDIO"], "mediaResolution": "MEDIA_RESOLUTION_LOW"},
-        "systemInstruction": {"parts": [{"text": "You are Vayke."}]},
+        "systemInstruction": {"parts": [{"text": "You are Voxling."}]},
         "tools": [{"functionDeclarations": [
             {"name": "act", "description": "Do one thing on screen.", "behavior": "BLOCKING", "parameters": ACT_SCHEMA},
             {"name": "look", "description": "Look at the screen again.", "behavior": "NON_BLOCKING",
@@ -542,7 +542,7 @@ def test_every_server_message_becomes_the_right_event():
         ("transcript_out", "", True, False, "", "", {}, ()),
         ("interrupted", "", False, False, "", "", {}, ()),
         ("turn_complete", "", False, False, "", "", {}, ()),
-        # A plain text part after the service has transcribed Vayke's speech is the
+        # A plain text part after the service has transcribed Voxling's speech is the
         # same words again, so it is not shown a second time.
         ("turn_complete", "", False, False, "", "", {}, ()),
         ("closed", "", False, False, "", "", {}, ()),
@@ -821,7 +821,7 @@ def test_no_internet():
         return err.value
 
     err = run(main())
-    assert str(err) == "Vayke could not reach Google."
+    assert str(err) == "Voxling could not reach Google."
     assert "internet" in err.hint
     assert "googleapis" not in str(err)
 
@@ -987,7 +987,7 @@ def test_factory_without_key():
 
 
 def test_module_logger_name():
-    assert gemini.log.name == "vayke.live.gemini"
+    assert gemini.log.name == "voxling.live.gemini"
 
 
 def test_text_parts_are_captions_until_speech_is_transcribed():
@@ -1065,7 +1065,7 @@ def test_an_expired_session_reconnects_with_a_fresh_one():
 
 
 def test_session_not_found_is_not_mistaken_for_a_key_problem():
-    from vayke.brain.live.gemini import error_for_close
+    from voxling.brain.live.gemini import error_for_close
 
     err = error_for_close(1008, "BidiGenerateContent session not found or expired")
     assert err.kind == "expired" and "key" not in str(err).lower()
@@ -1087,14 +1087,14 @@ def test_context_goes_out_as_client_content_that_does_not_start_a_turn():
         async with FakeGemini(service) as srv:
             be = backend(srv)
             await be.connect("", TOOLS)
-            await be.send_context("[Vayke] In front: notepad. Controls: e1 field \"Text\".")
+            await be.send_context("[Voxling] In front: notepad. Controls: e1 field \"Text\".")
             await be.send_text("hello")
             await collect(be)
 
     run(main())
     assert got == [
         {"clientContent": {"turns": [{"role": "user", "parts": [
-            {"text": "[Vayke] In front: notepad. Controls: e1 field \"Text\"."}]}], "turnComplete": False}},
+            {"text": "[Voxling] In front: notepad. Controls: e1 field \"Text\"."}]}], "turnComplete": False}},
         {"realtimeInput": {"text": "hello"}},
     ]
 

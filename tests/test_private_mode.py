@@ -1,7 +1,7 @@
 """Private conversation mode (core.private): a conversation that leaves no trace on this PC and uses no
 personal memory, and "on this PC only", which also refuses every online service.
 
-Every write path is checked against a temporary VAYKE_HOME, compared before and after. Nothing here
+Every write path is checked against a temporary VOXLING_HOME, compared before and after. Nothing here
 reaches a real model, the network, the real settings, memory or history, or the real screen.
 """
 from __future__ import annotations
@@ -17,9 +17,9 @@ from pathlib import Path
 import httpx
 import pytest
 
-from vayke.brain import history, memory
-from vayke.core import private
-from vayke.core.config import Settings, data_dir, runs_dir
+from voxling.brain import history, memory
+from voxling.core import private
+from voxling.core.config import Settings, data_dir, runs_dir
 from tests.test_audit2_controller import MemoBrain, make_controller
 from tests.test_brain_loop import make as make_brain
 from tests.test_live_session import call_tool, make as make_live, run, say_line, until
@@ -29,12 +29,12 @@ LOCAL = "ollama:qwen3.5-vl"
 
 @pytest.fixture(autouse=True)
 def _home(tmp_path, monkeypatch):
-    monkeypatch.setenv("VAYKE_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path / "home"))
 
 
 def snapshot() -> dict[str, tuple[int, int]]:
-    """Every file and folder under VAYKE_HOME: path -> (size, modified)."""
-    root = Path(os.environ["VAYKE_HOME"])
+    """Every file and folder under VOXLING_HOME: path -> (size, modified)."""
+    root = Path(os.environ["VOXLING_HOME"])
     out: dict[str, tuple[int, int]] = {}
     if not root.exists():
         return out
@@ -57,7 +57,7 @@ SECRET = "the-request-" + uuid.uuid4().hex  # what the user said: it must be now
 
 
 def disk_text() -> str:
-    root = Path(os.environ["VAYKE_HOME"])
+    root = Path(os.environ["VOXLING_HOME"])
     return "".join(p.read_bytes().decode("utf-8", "replace") for p in root.rglob("*") if p.is_file())
 
 
@@ -65,7 +65,7 @@ def disk_text() -> str:
 
 
 @pytest.mark.parametrize("said, want", [
-    ("private mode", "on"), ("Private mode.", "on"), ("please go private", "on"), ("Hey Vayke, private mode", "on"),
+    ("private mode", "on"), ("Private mode.", "on"), ("please go private", "on"), ("Hey Voxling, private mode", "on"),
     ("وضع خاص", "on"), ("الوضع الخاص", "on"), ("شغّل الوضع الخاص", "on"),
     ("modo privado", "on"), ("Activa el modo privado, por favor", "on"),
     ("mode privé", "on"), ("Active le mode privé", "on"),
@@ -110,7 +110,7 @@ def test_it_ends_with_the_conversation_unless_every_conversation_is_private():
 
 
 def test_what_tr_remembers_of_the_conversation_is_cleared_when_it_ends():
-    from vayke.core import text
+    from voxling.core import text
 
     private.start()
     text.fmt("Opened {name}.", name=SECRET)
@@ -249,19 +249,19 @@ def _jpeg() -> bytes:
 
 
 def test_the_app_log_keeps_technical_events_but_no_request_text(tmp_path, monkeypatch):
-    from vayke import app
-    from vayke.core import config
+    from voxling import app
+    from voxling.core import config
 
-    path = tmp_path / "home" / "vayke.log"
+    path = tmp_path / "home" / "voxling.log"
     path.parent.mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(config, "log_path", lambda: path)
-    root = logging.getLogger("vayke")
+    root = logging.getLogger("voxling")
     before, level = list(root.handlers), root.level
     try:
         app._setup_logging(False)
         added = [h for h in root.handlers if h not in before]
         assert added and all(isinstance(h.formatter, private.PrivateLogFormatter) for h in added)
-        log = logging.getLogger("vayke.test")
+        log = logging.getLogger("voxling.test")
         log.info("heard before: %s", "not private")
         private.start()
         log.info("live: heard %s (%d words)", SECRET, 3)
@@ -297,9 +297,9 @@ def _png() -> bytes:
 def _image_runner(tmp_path, monkeypatch, calls):
     from types import SimpleNamespace
 
-    from vayke.skills import images
-    from vayke.skills.base import REGISTRY
-    from vayke.skills.runner import SkillRunner
+    from voxling.skills import images
+    from voxling.skills.base import REGISTRY
+    from voxling.skills.runner import SkillRunner
 
     png = base64.b64encode(_png()).decode("ascii")
 
@@ -326,7 +326,7 @@ def test_a_generated_picture_is_saved_only_where_the_user_asked(tmp_path, monkey
     private.start()
     nothing = asyncio.run(r.call("images.generate", {"prompt": "a fox"}, mode="background", confirm=_yes))
     assert not nothing["ok"] and "only where you ask" in nothing["summary"] and not calls
-    assert not (user / "Pictures" / "Vayke").exists()
+    assert not (user / "Pictures" / "Voxling").exists()
     asked = asyncio.run(r.call("images.generate", {"prompt": "a fox", "path": r"Desktop\fox.png"},
                                mode="background", confirm=_yes))
     assert asked["ok"] and (user / "Desktop" / "fox.png").exists() and len(calls) == 1
@@ -341,7 +341,7 @@ def _local_only():
 
 
 def test_the_http_clients_refuse_online_hosts_and_allow_this_pc():
-    from vayke.brain.providers.base import new_client
+    from voxling.brain.providers.base import new_client
 
     hits = []
     transport = httpx.MockTransport(lambda req: hits.append(str(req.url)) or httpx.Response(200, json={}))
@@ -391,7 +391,7 @@ def test_on_this_pc_only_starts_no_conversation_online():
 
 
 def test_on_this_pc_only_uses_no_online_screen_worker():
-    from vayke.brain import computer_use
+    from voxling.brain import computer_use
 
     s = Settings(provider="gemini:gemini-4-hydrogen")
     keys = {"gemini": "mock", "openai": "mock"}
@@ -419,7 +419,7 @@ def test_on_this_pc_only_makes_no_picture(tmp_path, monkeypatch):
 def test_on_this_pc_only_searches_nothing_online(monkeypatch):
     from types import SimpleNamespace
 
-    from vayke.skills import web
+    from voxling.skills import web
 
     opened = []
     monkeypatch.setattr(web, "_launch", lambda url, what: opened.append(url))
@@ -429,7 +429,7 @@ def test_on_this_pc_only_searches_nothing_online(monkeypatch):
 
 
 def test_on_this_pc_only_turns_no_speech_into_text_online_and_speaks_with_windows():
-    from vayke.voice import stt, tts
+    from voxling.voice import stt, tts
 
     online = stt.OpenAITranscription("openai", "", "mock", "https://api.openai.com/v1")
     own = stt.OpenAITranscription("openai-compatible", "", "", "http://127.0.0.1:8000/v1")
@@ -470,7 +470,7 @@ def test_hold_to_talk_with_online_speech_to_text_asks_to_type_instead():
 
 
 def test_on_this_pc_only_checks_no_update_and_calls_no_app_connection():
-    from vayke.core import updates
+    from voxling.core import updates
 
     _local_only()
     with pytest.raises(updates.UpdateCheckError):
@@ -478,7 +478,7 @@ def test_on_this_pc_only_checks_no_update_and_calls_no_app_connection():
 
 
 def test_on_this_pc_only_summarizes_no_video():
-    from vayke.skills import video
+    from voxling.skills import video
 
     _local_only()
     with pytest.raises(video.Refused):
@@ -548,7 +548,7 @@ def test_the_conversation_ending_ends_private_mode_and_clears_what_it_kept():
 
 
 def test_a_typed_private_conversation_ends_after_a_quiet_spell(monkeypatch):
-    import vayke.controller as controller
+    import voxling.controller as controller
 
     monkeypatch.setattr(controller, "PRIVATE_IDLE_S", 0.05)
 
@@ -584,7 +584,7 @@ def test_on_this_pc_only_the_talk_shortcut_is_held_to_talk():
 
 
 def test_private_mode_combines_with_practice_and_keeps_every_safety_check():
-    from vayke.core.safety import SafetyGate
+    from voxling.core.safety import SafetyGate
 
     s = Settings(mode="dry-run", confirmations=True)
     private.start()
@@ -599,9 +599,9 @@ def test_private_mode_combines_with_practice_and_keeps_every_safety_check():
 def test_the_panel_tray_and_orb_show_it(tmp_path):
     from PySide6.QtWidgets import QApplication
 
-    from vayke.ui import i18n
-    from vayke.ui.bridge import AppContext, Bridge
-    from vayke.ui.panel import Panel
+    from voxling.ui import i18n
+    from voxling.ui.bridge import AppContext, Bridge
+    from voxling.ui.panel import Panel
     from tests.test_ui_overlay import PRIMARY, Rig, _talk
     from tests.test_ui_shell import MemSecrets
 
@@ -646,7 +646,7 @@ def test_the_panel_tray_and_orb_show_it(tmp_path):
         camera = rig.overlay._camera_place
         rig.bridge.liveCamera.emit(True)
         rig.run(200)
-        from vayke.ui.overlay_geometry import boxes_overlap
+        from voxling.ui.overlay_geometry import boxes_overlap
 
         assert not boxes_overlap(rig.overlay._private_place[1], rig.overlay._camera_place[1]), \
             "the shield and the camera badge sit on either side"
@@ -683,9 +683,9 @@ def test_the_spending_ledger_keeps_amounts_only():
     row holds the time, the kind of call, the model and the amount, never what was said."""
     import json
 
-    from vayke.core import spending
+    from voxling.core import spending
 
-    book = spending.Ledger(Path(os.environ["VAYKE_HOME"]) / "spending")
+    book = spending.Ledger(Path(os.environ["VOXLING_HOME"]) / "spending")
     old = spending.use_ledger(book)
     try:
         private.start()
@@ -708,9 +708,9 @@ def test_the_spending_ledger_keeps_amounts_only():
 def test_the_cost_line_still_shows_in_a_private_conversation():
     from PySide6.QtWidgets import QApplication
 
-    from vayke.ui import i18n
-    from vayke.ui.bridge import AppContext, Bridge
-    from vayke.ui.panel import Panel
+    from voxling.ui import i18n
+    from voxling.ui.bridge import AppContext, Bridge
+    from voxling.ui.panel import Panel
     from tests.test_ui_shell import MemSecrets
 
     app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
@@ -737,10 +737,10 @@ def test_the_cost_line_still_shows_in_a_private_conversation():
 
 def test_on_this_pc_only_the_quick_check_runs_on_this_pc(monkeypatch):
     """The done check and the decision model: never an online one, even when Settings name one."""
-    from vayke.brain import decide
-    from vayke.brain import providers
-    from vayke.brain.loop import Brain, BrainDeps
-    from vayke.core.safety import SafetyGate
+    from voxling.brain import decide
+    from voxling.brain import providers
+    from voxling.brain.loop import Brain, BrainDeps
+    from voxling.core.safety import SafetyGate
     from tests.test_brain_loop import FakeCapture, FakeElements, FakeInput, FakeMonitor, FakeShell, ScriptProvider
 
     async def main():
@@ -770,8 +770,8 @@ def test_on_this_pc_only_the_quick_check_runs_on_this_pc(monkeypatch):
     run(main())
 
 
-def test_apps_vayke_acted_in_are_not_added_to_settings_in_a_private_conversation():
-    from vayke.core.access import Access
+def test_apps_voxling_acted_in_are_not_added_to_settings_in_a_private_conversation():
+    from voxling.core.access import Access
 
     s = Settings()
     access = Access(s)
@@ -785,7 +785,7 @@ def test_apps_vayke_acted_in_are_not_added_to_settings_in_a_private_conversation
 def test_ending_a_private_conversation_forgets_its_undo_and_deletes_the_office_copies(tmp_path):
     """Undo info of a private job stays in memory only; when the conversation ends it goes, with the
     Office copy kept on disk to restore it."""
-    from vayke.brain import undo as U
+    from voxling.brain import undo as U
 
     snap = tmp_path / "snapshot.xlsx"
     snap.write_bytes(b"copy")
@@ -795,7 +795,7 @@ def test_ending_a_private_conversation_forgets_its_undo_and_deletes_the_office_c
         journal.last = U.JobUndo("job-1", [U.UndoStep("undo.office_restore",
                                                       {"app": "Excel", "path": str(tmp_path / "book.xlsx"),
                                                        "snapshot": str(snap)}, "Changed the chart")], [])
-        from vayke.controller import Controller
+        from voxling.controller import Controller
 
         Controller._forget_private(type("C", (), {"_memory": [], "_memory_owner": None,
                                                  "_pending_question": None, "_question_owner": None,
