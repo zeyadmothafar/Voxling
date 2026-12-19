@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/voxling-banner.png" alt="Voxling. Talk to your PC. It gets things done. Free and open source, for Windows 10 and 11." width="100%">
+  <img src="docs/assets/voxling-banner.png" alt="Voxling. Just say it. Your PC does it. Free and open source, for Windows 10 and 11." width="100%">
 </p>
 
 # Voxling
