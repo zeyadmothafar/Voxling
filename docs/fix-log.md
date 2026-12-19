@@ -13,6 +13,27 @@ updated.
 
 ---
 
+## 2026-12-19: Files Vayke made still didn't attach to emails
+Found by the user after round three: a new Word, Excel or PowerPoint file never reached a Gmail or
+Outlook draft. Fixed in its own session and branch with tests written first; the branch passed the
+full suite on its own, and the merged main passed again.
+- **Attaching a file Vayke just made.** Status: Pushed, merged in `573e3cd`. Two causes in the log.
+  First (`reason=refused`): the new Word document was never saved, so the model named
+  "Document2.docx", which isn't a file; it then spent 10 s in `files.find` and opened a second
+  draft. Second (`no_dialog`): the paperclip was pressed while Gmail was still loading, and the
+  press opened nothing. In tests on a hidden desktop, a UI Automation press in Chrome is a real,
+  trusted click, so the likely cause is the early press (a late-loading mock page reproduces it
+  in Chrome, Edge and Brave). Now:
+  - a never-saved open Office document named as an attachment is saved first, through the
+    save-place flow, and that file is attached;
+  - with classic Outlook set up on the PC, Outlook drafts go through Outlook itself
+    (`office.outlook_draft`, attachment count read back), and the web only when asked;
+  - in the browser, Vayke waits for the compose page to settle, presses the paperclip, retries,
+    tries a click sent to the window, and as a last try asks once to use the real mouse;
+  - the log names the reason and what each press opened (window class and program only).
+  Still no path ever goes into To, Cc, Bcc or Subject. Not yet tried on a real Gmail account;
+  the new log lines will show which step works there.
+
 ## 2026-12-19: Third round of trying Vayke on a real PC
 Found by the user after the Grok audit fixes. Each kind of fix was made in its own session and
 branch with tests written first; each branch passed the full suite on its own, and the merged main
