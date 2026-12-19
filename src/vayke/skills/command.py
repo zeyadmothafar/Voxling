@@ -340,7 +340,8 @@ def _bans_param(token: str, banned: tuple[str, ...]) -> bool:
 _PS_LITERAL = re.compile(r"'(\d+)'")
 
 
-def _ps_command_ok(name: str, args: list[str], piped: bool, literals: list[str] | None = None) -> bool:
+def _ps_command_ok(name: str, args: list[str], piped: bool, literals: list[str] | None = None,
+                   also: frozenset[str] = frozenset()) -> bool:
     if any(ch in name for ch in "\\/:") or name in (".", "&"):
         return False  # a path, a drive, a scoped name, dot-sourcing or a call
     native = name.removesuffix(".exe")
@@ -349,7 +350,7 @@ def _ps_command_ok(name: str, args: list[str], piped: bool, literals: list[str] 
         given = [_PS_LITERAL.sub(lambda m: (literals or [])[int(m.group(1))].lower()
                                  if int(m.group(1)) < len(literals or []) else m.group(0), a) for a in args]
         return _native_args_ok(native, given, piped)
-    if name not in _PS_QUIET:
+    if name not in _PS_QUIET and name not in also:
         return False
     return not any(a == "--%" or (a.startswith("-") and _bans_param(a, _PS_BANNED_PARAMS)) for a in args)
 
@@ -384,8 +385,10 @@ def _findstr_ok(args: list[str], piped: bool) -> bool:
     return others <= (0 if explicit else 1)
 
 
-def ps_read_only(text: str) -> bool:
-    """Is this whole PowerShell text simple and read-only? Conservative: unsure means no."""
+def ps_read_only(text: str, also: frozenset[str] = frozenset()) -> bool:
+    """Is this whole PowerShell text simple and read-only? Conservative: unsure means no.
+
+    ``also``: more command names that only read, on top of the quiet list (``answers_only``)."""
     norm = _normalise(text)
     split = _split_ps_strings(norm)
     if split is None:
@@ -404,14 +407,16 @@ def ps_read_only(text: str) -> bool:
             continue
         for index, segment in enumerate(statement.split("|")):
             tokens = segment.split()
-            if not tokens or not _ps_command_ok(tokens[0], tokens[1:], index > 0, literals):
+            if not tokens or not _ps_command_ok(tokens[0], tokens[1:], index > 0, literals, also):
                 return False
             words += [t for t in tokens[1:] if not _PS_LITERAL.fullmatch(t)]
     return not _names_secret(words)
 
 
-def cmd_read_only(text: str) -> bool:
-    """Is this whole Command Prompt line simple and read-only? Conservative: unsure means no."""
+def cmd_read_only(text: str, also: frozenset[str] = frozenset()) -> bool:
+    """Is this whole Command Prompt line simple and read-only? Conservative: unsure means no.
+
+    ``also``: more command names that only read, on top of the quiet list (``answers_only``)."""
     norm = (text or "").strip()
     # cmd reads the line exactly as typed: a curly or fullwidth quote is no quote to it, so
     # nothing is made plain here, and any character outside printable ASCII means no.
@@ -449,12 +454,31 @@ def cmd_read_only(text: str) -> bool:
         args = [re.sub(r"\x01(\d+)\x01", lambda q: parts[int(q.group(1))], a) for a in rest.replace("/", " /").split()]
         if name.endswith(".exe"):
             name = name[:-4]
-        if any(ch in name for ch in "\\:.\x01") or name not in _CMD_READ:
+        if any(ch in name for ch in "\\:.\x01") or (name not in _CMD_READ and name not in also):
             return False
         if not _native_args_ok(name, args, piped=index > 0 and pieces[index - 1] == "|"):
             return False
         words += args
     return not _names_secret(words)
+
+
+# Commands that only read files: never quiet (a file may hold anything), but they change nothing, so a
+# command made of them answers a question instead of making a change (``answers_only``). Secret files are
+# still refused by the parsers (``_names_secret``), which only makes such a command "unsure".
+_PS_READS_FILES = frozenset({"get-content", "gc", "cat", "type", "get-filehash", "select-string", "sls"})
+_CMD_READS_FILES = frozenset({"type", "tree", "vol"})
+
+
+def answers_only(command: str, shell: str) -> bool:
+    """Does ``command`` change nothing by its nature (``Get-*`` readers, ``dir``, ``type``, ``where``,
+    ``ipconfig``, ``systeminfo``)? Then its output is its result: "done" means "answered", and no read-back
+    is needed (``brain.evidence``). Decided by the same conservative parsers as quiet mode, with the file
+    readers added: anything they are unsure of may change something, and is not confirmed by exit code 0."""
+    if not (command or "").strip() or len(command) > MAX_COMMAND_CHARS:
+        return False
+    if shell == "cmd":
+        return cmd_read_only(command, _CMD_READS_FILES)
+    return ps_read_only(command, _PS_READS_FILES)
 
 
 # --------------------------------------------------------------------------- risk
@@ -559,11 +583,47 @@ def _cwd_risk(args: dict[str, Any], ctx: SkillContext) -> tuple[Risk | None, Pat
     return None, cwd
 
 
+CHECK_REFUSED = N_("Vayke runs a check after a command only when the check just reads (such as Test-Path or "
+                   "Get-ChildItem), so it will not run this one.")  # tr: why a step did not work
+
+
+def _check_of(args: dict[str, Any]) -> str:
+    return str(args.get("check") or "").strip()
+
+
+def check_risk(check: str, shell: str, policy: str) -> Risk | None:
+    """The risk of the read-back ``check`` (None when there is none): it must only read, so it is refused
+    otherwise; in quiet mode it runs quietly only when it is a quiet command itself."""
+    if not check:
+        return None
+    if not answers_only(check, shell):
+        return Risk("deny", CHECK_REFUSED, "command")
+    risk = command_risk(check, shell, policy)
+    if risk.level == "deny":
+        return risk
+    return SAFE if risk.level == "safe" else Risk("confirm", "", "command")
+
+
+def _with_check(risk: Risk, args: dict[str, Any], policy: str) -> Risk:
+    """``risk`` of the command, with its read-back check: a check that changes things is refused, and the
+    question shows the check too."""
+    checked = check_risk(_check_of(args), _shell_of(args), policy)
+    if checked is None or risk.level == "deny":
+        return risk
+    if checked.level == "deny":
+        return checked
+    then = fmt("Then it runs this check, which only reads: {check}", check=_shown(_check_of(args)))  # tr: {check} is the exact command
+    if risk.level == "safe" and checked.level == "safe":
+        return risk
+    reason = risk.reason if risk.level != "safe" else _ask(str(args.get("command") or ""), _shell_of(args))
+    return Risk("confirm", join(reason, then), "command")
+
+
 def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
     refused, cwd = _cwd_risk(args, ctx)
     if refused is not None:
         return refused
-    risk = command_risk(str(args.get("command") or ""), _shell_of(args), _policy(ctx))
+    risk = _with_check(command_risk(str(args.get("command") or ""), _shell_of(args), _policy(ctx)), args, _policy(ctx))
     if cwd is None or risk.level == "deny":
         return risk
     from .files import area
@@ -571,7 +631,8 @@ def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
     if risk.level == "safe" and not area(cwd, ctx):
         return risk  # quiet mode: a read-only command in an ordinary folder
     if risk.level == "safe":  # in a system or another app's folder even a quiet command asks
-        risk = Risk("confirm", _ask(str(args.get("command") or ""), _shell_of(args)), "command")
+        risk = _with_check(Risk("confirm", _ask(str(args.get("command") or ""), _shell_of(args)), "command"),
+                           args, "ask")
     return Risk(risk.level, join(risk.reason, fmt("It runs in the folder {folder}.", folder=str(cwd))), risk.kind)
 
 
@@ -801,6 +862,11 @@ async def _run(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     refused = command_risk(command, shell, "ask")
     if refused.level == "deny":  # the caller checks risk first; this is a second lock on the same door
         return SkillResult(False, "Vayke's safety rules refuse this command.", error=refused.reason)
+    check, expect = _check_of(args), str(args.get("expect") or "").strip()
+    checked = check_risk(check, shell, "ask")
+    if checked is not None and checked.level == "deny":
+        return SkillResult(False, "The check must be a command that only reads (Test-Path, Get-ChildItem, "
+                           "Get-Content, dir, type); nothing ran.", error=checked.reason)
     if shell == "cmd" and ("\n" in command.strip() or "\r" in command.strip()):
         return SkillResult(False, "Command Prompt runs one line; use PowerShell for several lines.",
                            error=N_("Command Prompt runs one line at a time. Use PowerShell for several lines."))
@@ -845,19 +911,61 @@ async def _run(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                                      seconds=f"{timeout:g}"))
     code = res["exit_code"]
     cut = " The output was cut short." if res["stdout_truncated"] or res["stderr_truncated"] else ""
-    if code == 0:
-        # The exit code is the command's own report; what it changed is for the model to check (its output).
-        return SkillResult(True, f"The {name} command finished (exit code 0) in {res['seconds']:g} s.{cut}", data,
-                           verified=True, seen="the command exited with code 0")
-    return SkillResult(False, f"The {name} command ended with exit code {code}.{cut}", data,
-                       error=fmt("The command ended with exit code {code}.", code=code))
+    if code != 0:
+        return SkillResult(False, f"The {name} command ended with exit code {code}.{cut}", data,
+                           error=fmt("The command ended with exit code {code}.", code=code))
+    finished = f"The {name} command finished (exit code 0) in {res['seconds']:g} s.{cut}"
+    if answers_only(command, shell):
+        # It changes nothing by its nature: its output is the answer, and "done" means "answered".
+        return SkillResult(True, f"{finished} It only reads, so its output is the answer.", data, read_only=True)
+    if not check:
+        # Exit code 0 is the command's own report that it finished, not a sign the change happened: the run
+        # stays "finished, not confirmed" (the runner adds data.unconfirmed) until a check confirms it.
+        return SkillResult(True, f"{finished} The exit code does not prove the change happened.", data)
+    return await _read_back(finished, data, check, expect, shell, str(cwd), timeout, stop)
+
+
+CHECK_TIMEOUT_S = 20
+
+
+async def _read_back(finished: str, data: dict[str, Any], check: str, expect: str, shell: str, cwd: str,
+                     timeout: float, stop: threading.Event) -> SkillResult:
+    """Run the read-only ``check`` after a command that may have changed something.
+
+    The change counts as read back (``verified``) only when the check exits 0 and its output contains
+    ``expect``; when it does not, the change is not there (the runner reports the call as failed). A check
+    with no ``expect`` gives its output, but proves nothing on its own."""
+    try:
+        res = await asyncio.to_thread(run_command, check, shell, cwd, min(timeout, CHECK_TIMEOUT_S), stop)
+    except asyncio.CancelledError:
+        stop.set()
+        raise
+    except OSError:
+        return SkillResult(True, f"{finished} The check could not start, so the change is not confirmed.", data)
+    data["check"] = {k: res.get(k) for k in ("exit_code", "stdout", "stderr", "timed_out", "stopped")}
+    if res.get("stopped") or res.get("timed_out"):
+        return SkillResult(True, f"{finished} The check did not finish, so the change is not confirmed.", data)
+    if not expect:
+        return SkillResult(True, f"{finished} The check's output is in data.check; it proves nothing by itself, "
+                           "so the change is not confirmed.", data)
+    shown = expect[:80]
+    seen_it = res.get("exit_code") == 0 and expect.casefold() in str(res.get("stdout") or "").casefold()
+    if seen_it:
+        return SkillResult(True, f"{finished} The check afterwards showed {shown!r}, so the change is there.", data,
+                           verified=True, seen=f"the check printed {shown!r}")
+    why = (f"ended with exit code {res.get('exit_code')}" if res.get("exit_code") != 0
+           else f"did not show {shown!r}")
+    return SkillResult(True, f"{finished} But the check afterwards {why}.", data, verified=False,
+                       seen=f"the check {why}")
 
 
 _SKILL = FunctionSkill(
     name="command.run",
     summary=("Run one PowerShell (default) or Command Prompt command hidden, with a timeout, and get its exit code "
              "and output. Use only when no other skill does the job; the user sees the exact command and usually "
-             "approves it first."),
+             "approves it first. Exit code 0 does not prove a change happened: give check (a command that only "
+             "reads) and expect (text it prints when the change is there) to read it back. A command that only "
+             "reads (Get-*, dir, type, ipconfig) needs no check: its output is the answer."),
     params={
         "type": "object",
         "properties": {
@@ -866,6 +974,10 @@ _SKILL = FunctionSkill(
             "timeout_s": {"type": "integer", "minimum": 1, "maximum": MAX_TIMEOUT_S,
                           "description": f"Seconds before it is stopped (default {DEFAULT_TIMEOUT_S})."},
             "cwd": {"type": "string", "description": "Folder to run in (default: Documents)."},
+            "check": {"type": "string", "description": (
+                "A command that only reads, run right after a command that changes something, to read the "
+                "change back (for example Test-Path, Get-ChildItem, Get-Content, Get-ItemProperty).")},
+            "expect": {"type": "string", "description": "Text the check prints when the change is there."},
         },
         "required": ["command"],
         "additionalProperties": False,

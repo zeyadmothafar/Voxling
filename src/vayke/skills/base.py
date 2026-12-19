@@ -96,6 +96,9 @@ class SkillResult:
     # order they run, each ``{"skill": name, "args": {...}}``. None: it cannot be undone (or changed nothing).
     # Never sent to the model and never written to the history: it may hold paths and window handles.
     undo: list[dict[str, Any]] | None = None
+    # This call changed nothing (a command that only reads): its output is the answer, so it needs no
+    # read-back even when the skill can change things on other calls (``command.run``).
+    read_only: bool = False
 
     def for_model(self) -> dict[str, Any]:
         out: dict[str, Any] = {"ok": self.ok, "summary": self.summary}
@@ -107,6 +110,8 @@ class SkillResult:
             out["verified"] = self.verified
         if self.seen:
             out["seen"] = self.seen
+        if self.read_only:
+            out["read_only"] = True
         return out
 
 
