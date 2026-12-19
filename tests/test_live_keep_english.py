@@ -141,3 +141,66 @@ def test_a_language_chosen_in_settings_is_unchanged():
         await h.session.stop()
 
     run(main())
+
+
+def test_short_lines_that_tell_no_language_keep_english():
+    async def main():
+        h = make(language="", ui_language="en")
+        await h.session.start()
+        await say_line(h, "Find number of my PDF files in downloads folder")
+        assert h.session.reply_language() == "English"
+        for line in ("what's happening", "hello?", "ok", "Vayke"):
+            await say_line(h, line)
+            assert h.session.reply_language() == "English", line
+        out = await call_tool(h, "say", call_id="s", text="You have 14 PDF files in Downloads.")
+        assert out["answer_in"].startswith("English:")
+        await h.session.stop()
+
+    run(main())
+
+
+def test_every_reminder_with_no_reply_says_english():
+    """A request heard in English, then silence: the "no reply" reminder, the nudge after a tool result and the
+    retry all hold the model to English. After one with nothing in it, the user was answered in Arabic."""
+    from vayke.brain.live.session import NUDGE_TEXT, REPLY_TEXT
+
+    keep = "(Keep speaking English, or the language the user switched to.)"
+
+    async def main():
+        h = make(language="", ui_language="en", live_silence_end_s=20)
+        await h.session.start()
+        h.session._handle(LiveEvent("transcript_in", text="Find number of my PDF files in downloads folder",
+                                    final=True))
+        h.clock.advance(6.1)
+        await h.session.tick()
+        await until(lambda: any(t.startswith(REPLY_TEXT) for t in h.backend.texts))
+        assert next(t for t in h.backend.texts if t.startswith(REPLY_TEXT)) == f"{REPLY_TEXT} {keep}"
+
+        await say_line(h, "what's happening")  # tells no language: English stays
+        h.session.nudge_s = 0.05
+        out = await call_tool(h, "look", call_id="t1")
+        assert out["answer_in"].startswith("English:")
+        await until(lambda: any(t.startswith(NUDGE_TEXT) for t in h.backend.texts), timeout=2.0)
+        assert next(t for t in h.backend.texts if t.startswith(NUDGE_TEXT)) == f"{NUDGE_TEXT} {keep}"
+
+        h.session.note("[Vayke] Retry: the step did not work.")
+        await until(lambda: _notes(h, "[Vayke] Retry"))
+        assert _notes(h, "[Vayke] Retry")[0].endswith(keep)
+        await h.session.stop()
+
+    run(main())
+
+
+def test_the_retry_texts_carry_the_english_reminder():
+    """RETRY_TEXT and UNFINISHED_TEXT are sent with the same reminder (their senders add _language_reminder)."""
+    import inspect
+
+    from vayke.brain.live import session as live
+
+    source = inspect.getsource(live.LiveSession)
+    for name in ("REPLY_TEXT", "RETRY_TEXT", "UNFINISHED_TEXT", "NOT_DONE_TEXT", "UNCONFIRMED_TEXT", "ASK_TEXT"):
+        sent = [line for line in source.splitlines() if f"_send_text_safe({name}" in line]
+        assert sent, name
+        for line in sent:
+            at = source.index(line)
+            assert "self._language_reminder()" in source[at:at + 400], name
