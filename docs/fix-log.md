@@ -13,6 +13,47 @@ updated.
 
 ---
 
+## 2026-12-19: Problems found while trying v0.4.0 on a real PC
+Each kind of problem was fixed in its own session and branch. Each branch passed the full suite on
+its own; they were merged one at a time (both sides kept where two changed the same lines) and the
+merged main passed the full suite again. None of these has been re-tried on the user's real screen
+yet.
+- **A job asked twice, a job that went silent, and a crash that closed the conversation.**
+  Status: Pushed, merged in `eedb884`. Room noise could hold Vayke waiting for the user to finish
+  speaking, so it never checked the unfinished job; it now gives up waiting after 15 seconds with
+  no words. A step that needs the user's OK is now asked aloud at once and shown on the orb
+  ("Waiting for your OK"). An error in a job is said aloud instead of ending the conversation. The
+  log could not prove the noise cause for the silence before the image approval, so it is likely,
+  not proven.
+- **"Sort by the second column" failed; the total row was missing.** Status: Pushed, merged in
+  `bb9f7d1`. Sorting took the totals and formulas along with the data; it now finds the data rows,
+  keeps the header on top and totals under, sorts by any column (number, header name or letter),
+  and checks the order changed. A new skill adds a total row, and a new chart leaves it out.
+- **Private mode could not be left by voice.** Status: Pushed, merged in `a2079ce`. A `private`
+  Live tool and many more ways of saying it in five languages, dialects included; a sentence that
+  arrives in two pieces is judged as one.
+- **Vayke kept switching to English, could not be interrupted, and ended at the spending limit
+  without asking.** Status: Pushed, merged in `5a28a60`. A prompt told it to speak the app's
+  language even while the user spoke Arabic; it now follows the user's language and dialect,
+  summaries included. Talking over Vayke stops it even when the whole answer has already arrived,
+  and the echo guard no longer shuts out a soft voice. At a conversation limit, Vayke asks whether
+  to raise it for this conversation.
+- **Brave was used without asking, and the Gmail attachment was missing; YouTube opened a new tab.**
+  Status: Pushed, merged in `c864aea`. The email link had made Windows ask which app to use, and the
+  model picked Brave. Vayke now uses the browser the user names, else the default browser, and asks
+  when unclear (Settings > General). Gmail and Outlook on the web get attachments without the
+  mouse, and Vayke checks they attached; sending still asks. YouTube seeks in the tab already
+  playing.
+- **Screenshots could not show Vayke's windows.** Status: Pushed, merged in `4138a9e`. Vayke hid
+  its windows from every screen capture so its glass effect worked. Now they are hidden only from
+  the pictures Vayke takes for the model; the user's screenshots show them. Settings > General >
+  "Let screenshots show Vayke" turns this back off.
+- **Allow everything (expert).** Status: Pushed, merged in `b317bc6`. A Settings > Safety option,
+  turned on only by a deliberate confirmation (voice can only offer it), for this session or
+  always, with a badge while it is on. Money and payments, passwords and codes, sending sensitive
+  personal data and security changes still ask every time; Esc twice, blocked apps, one-window
+  sharing and spending limits still apply.
+
 ## 2026-12-18: v0.4.0 (v0.3.0, Google Calendar and Tasks, is skipped for now)
 v0.3.0 needs a Google Cloud sign-in app registered and verified by the maintainer, so it waits.
 Each branch passed the full suite on its own with v0.2.0 merged in; the merged main passed again.

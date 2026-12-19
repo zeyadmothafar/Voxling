@@ -4,10 +4,32 @@ All notable changes to Vayke are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Vayke uses
 [semantic versioning](https://semver.org/).
 
-No version has been released on GitHub yet. Version 0.4.0 is the code on
-`main`, and will be the first download.
+No version has been released on GitHub yet. Version 0.4.0 has a draft release;
+the fixes under "Unreleased" are on `main` and will be in the next version.
 
-## [0.4.0] - not released yet
+## [Unreleased]
+
+### Added
+
+- **Allow everything (expert).** Settings > Safety can stop Vayke asking before
+  ordinary risky actions. Money, passwords and codes, sensitive personal data
+  and security changes still ask every time.
+- **Excel total rows**, and sorting by any column (number, header or letter).
+- **Your browser.** Vayke uses the browser you name, else your default, and asks
+  when unclear. Gmail and Outlook on the web get file attachments.
+- **"Let screenshots show Vayke"** in Settings > General, on by default.
+
+### Fixed
+
+- Private mode can be left by voice, in all five languages.
+- Vayke stays in your language and dialect, and stops talking when you talk.
+- At a conversation spending limit, Vayke asks whether to raise it.
+- Jobs no longer go silent in a noisy room; approvals are asked aloud; an error
+  is said instead of ending the conversation.
+- YouTube: "go to minute 10" and summaries stay in the tab already playing.
+- Sorting a table keeps the header on top and the totals underneath.
+
+## [0.4.0] - draft release
 
 ### v0.4.0
 
