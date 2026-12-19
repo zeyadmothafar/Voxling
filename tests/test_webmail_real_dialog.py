@@ -1,0 +1,131 @@
+"""web.mail_attach against a real browser and the real Windows Open dialog, out of sight.
+
+Opt-in (it starts browsers): set ``VAYKE_REAL_BROWSER_TESTS=1``. Each installed Chromium browser (Chrome,
+Edge, Brave) opens a local mock of Gmail's compose window with a throwaway profile (Edge in InPrivate, so it
+never signs in), on a hidden desktop (``vayke.bench.desktop``): nothing shows on the screen and the real mouse
+and keyboard are never used. No Gmail account, nothing is sent, and only the processes the test started are
+stopped. The inner run is this file run as a script on that desktop."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import pytest
+
+MOCK = """<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Compose Mail - Gmail</title></head><body>
+<div role="dialog" aria-label="New Message">
+  <input aria-label="To recipients" role="combobox" type="text">
+  <input aria-label="Subject" type="text">
+  <div role="textbox" aria-label="Message Body" contenteditable="true">Here is the deck.</div>
+  <div id="chips"></div>
+  <div role="button" tabindex="0" aria-label="Send (Ctrl-Enter)">Send</div>
+  <div role="button" tabindex="0" aria-label="Attach files" id="attach"
+       style="display:inline-block;width:20px;height:20px;background:#888"></div>
+  <input type="file" id="file" multiple style="display:none">
+</div>
+<script>
+document.getElementById('attach').addEventListener('click', () => document.getElementById('file').click());
+document.getElementById('file').addEventListener('change', (ev) => {
+  for (const f of ev.target.files) setTimeout(() => {
+    const d = document.createElement('div');
+    d.setAttribute('role', 'link'); d.tabIndex = 0;
+    d.setAttribute('aria-label', 'Attachment: ' + f.name + '. Press enter to view the attachment');
+    d.textContent = f.name;
+    document.getElementById('chips').appendChild(d);
+  }, 500);
+});
+</script></body></html>"""
+
+ENABLED = sys.platform == "win32" and os.environ.get("VAYKE_REAL_BROWSER_TESTS") == "1"
+
+
+def _browsers() -> list[tuple[str, str]]:
+    if not ENABLED:
+        return []
+    from vayke.skills import browsers
+
+    return [(b.key, b.exe) for b in browsers.installed() if b.key in ("chrome", "msedge", "brave") and b.exe
+            and Path(b.exe).is_file()]
+
+
+@pytest.mark.skipif(not ENABLED, reason="starts real browsers: set VAYKE_REAL_BROWSER_TESTS=1")
+@pytest.mark.parametrize("key, exe", _browsers() or [pytest.param("", "", marks=pytest.mark.skip("no browser"))])
+def test_attach_through_the_real_open_dialog(tmp_path, key, exe):
+    from vayke.bench.desktop import HiddenDesktop
+
+    out = tmp_path / "result.json"
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
+    env["VAYKE_HOME"] = str(tmp_path / "home")
+    with HiddenDesktop(f"VaykeMailTest{os.getpid()}") as desk:
+        code = desk.run([sys.executable, __file__, str(out), key, exe], env=env, timeout_s=150)
+    result = json.loads(out.read_text(encoding="utf-8"))
+    assert code == 0, result
+    assert result["ok"] and result["verified"] is True, result
+    assert result["chips"] == 1 and not result["dialogs_left"], result
+
+
+# --------------------------------------------------------------------------- the inner run (hidden desktop)
+
+
+def _inner(out: Path, key: str, exe: str) -> int:
+    from vayke.bench.desktop import on_hidden_desktop
+
+    report: dict = {}
+
+    def save() -> None:
+        out.write_text(json.dumps(report), encoding="utf-8")
+
+    if not on_hidden_desktop():
+        report["error"] = "not on the hidden desktop"
+        save()
+        return 2
+    tmp = Path(tempfile.mkdtemp(prefix="vayke-mailtest-"))
+    page = tmp / "compose.html"
+    page.write_text(MOCK, encoding="utf-8")
+    deck = tmp / "Deck One.pptx"
+    deck.write_bytes(b"PK\x03\x04" + b"x" * 2000)
+    args = [exe, f"--user-data-dir={tmp / 'profile'}", "--no-first-run", "--no-default-browser-check",
+            "--disable-sync", "--new-window"] + (["--inprivate"] if key == "msedge" else []) + [page.as_uri()]
+    browser = subprocess.Popen(args)
+    try:
+        from vayke.skills import webmail
+        from vayke.skills.base import SkillContext
+
+        found = None
+        for _ in range(80):  # the page loading
+            with webmail.MAIL_UI() as ui:
+                found = webmail._compose_window(ui, "gmail", key)
+            if found:
+                break
+            time.sleep(0.5)
+        report["compose_found"] = bool(found)
+        ctx = SkillContext(settings=None, home=tmp)
+        result = webmail._mail_attach({"attachments": [str(deck)], "service": "gmail"}, ctx)
+        report.update(ok=result.ok, verified=result.verified, reason=result.data.get("reason", ""))
+        with webmail.MAIL_UI() as ui:
+            hwnd = found[0] if found else 0
+            report["chips"] = webmail.chip_count(ui.elements(hwnd), deck.name) if hwnd else -1
+            report["dialogs_left"] = len(ui.file_dialogs(hwnd)) if hwnd else 0
+        save()
+        return 0
+    except Exception as exc:  # noqa: BLE001 - reported to the outer test
+        report["error"] = f"{type(exc).__name__}: {exc}"
+        save()
+        return 1
+    finally:
+        browser.kill()
+        subprocess.run(["powershell", "-NoProfile", "-Command",
+                        "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*"
+                        + tmp.name + "*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force "
+                        "-ErrorAction SilentlyContinue }"], capture_output=True)
+
+
+if __name__ == "__main__":
+    sys.exit(_inner(Path(sys.argv[1]), sys.argv[2], sys.argv[3]))
