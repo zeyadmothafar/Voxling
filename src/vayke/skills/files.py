@@ -43,8 +43,10 @@ from typing import Any, Callable, Iterable
 from vayke.core.safety import RUNNABLE_EXTENSIONS
 from vayke.core.text import N_, fmt, fmt_n, join, marked
 from vayke.core.ziplimit import SUPPORTED as ZIP_SUPPORTED, ZipLimitError, iter_member
+from vayke.win import search_index
 
-from .base import AmbiguousFileName, FunctionSkill, Risk, SkillContext, SkillResult, UnsafePath, is_vayke_data, register
+from .base import (AmbiguousFileName, FunctionSkill, Risk, SkillContext, SkillResult, UnsafePath, is_vayke_data,
+                   register, vayke_folders)
 from .undo import stamp, step
 
 log = logging.getLogger("vayke.skills.files")
@@ -344,29 +346,51 @@ def _users_root() -> Path:
     return Path(os.environ.get("SystemDrive", "C:") + "\\Users")
 
 
+def _within_key(p: str, r: str) -> bool:
+    return p == r or p.startswith(r.rstrip("\\/") + os.sep)
+
+
+class _Areas:
+    """``area`` with the user's folder resolved once (and the Windows and Users folders worked out
+    on first need), so a search does not ask the disk again for every folder it enters."""
+
+    def __init__(self, ctx: SkillContext):
+        self.home = _key(_home(ctx))
+        self._roots: list[str] | None = None
+        self._users: str | None = None
+
+    def of(self, path: Path | str) -> str:
+        k = _key(path)
+        if _within_key(k, self.home):
+            rel = k[len(self.home):].lstrip("\\/")
+            parts = [p for p in re.split(r"[\\/]", rel) if p]
+            if parts and parts[0] == "appdata":
+                if len(parts) >= 3 and parts[1] == "local" and parts[2] == "temp":
+                    return ""
+                return "appdata"
+            return ""
+        p = Path(path)
+        if p.parent == p:
+            return "root"
+        if self._roots is None:
+            self._roots = [_key(r) for r in _system_roots()]
+        for root in self._roots:
+            if _within_key(k, root):
+                return "system"
+        if self._users is None:
+            self._users = _key(_users_root())
+        if _within_key(k, self._users):
+            return "user"
+        if _key(p.parent) == _key(p.anchor):
+            return "root"  # an item directly in the top of a drive
+        return ""
+
+
 def area(path: Path, ctx: SkillContext) -> str:
     """Which protected area ``path`` is in: ``""`` (none), ``"root"`` (the top of a drive or an
     item directly in it), ``"system"``, ``"user"`` (another user's profile, or the Users folder)
     or ``"appdata"``."""
-    home = _home(ctx)
-    if _within(path, home):
-        rel = _key(path)[len(_key(home)):].lstrip("\\/")
-        parts = [p for p in re.split(r"[\\/]", rel) if p]
-        if parts and parts[0] == "appdata":
-            if len(parts) >= 3 and parts[1] == "local" and parts[2] == "temp":
-                return ""
-            return "appdata"
-        return ""
-    if path.parent == path:
-        return "root"
-    for root in _system_roots():
-        if _within(path, root):
-            return "system"
-    if _within(path, _users_root()):
-        return "user"
-    if _key(path.parent) == _key(path.anchor):
-        return "root"  # an item directly in the top of a drive
-    return ""
+    return _Areas(ctx).of(path)
 
 
 def _parts(path: Path) -> list[str]:
@@ -383,6 +407,38 @@ def in_secret_folder(path: Path) -> bool:
             if tuple(parts[i:i + n]) == run:
                 return True
     return False
+
+
+class _SecretGuard:
+    """``in_secret_folder`` for a folder whose parent is already known not to be one (a search only
+    enters folders that passed): only a run of SECRET_FOLDERS ending at this name, or Vayke's own
+    data starting exactly here, can make it secret. Same answers, without rechecking every part."""
+
+    def __init__(self) -> None:
+        self.runs: dict[str, list[tuple[str, ...]]] = {}
+        for run in SECRET_FOLDERS:
+            self.runs.setdefault(run[-1], []).append(run[:-1])
+        # (whole folder, parent key, normcase name) of Vayke's settings and data
+        self.vayke = [(whole, _key(p.parent), os.path.normcase(p.name)) for p, whole in vayke_folders()]
+
+    def child(self, parent_parts: tuple[str, ...], parent: str, name: str) -> bool:
+        lname = name.lower()
+        for before in self.runs.get(lname, ()):
+            n = len(before)
+            if not n or (len(parent_parts) >= n and parent_parts[-n:] == before):
+                return True
+        if self.vayke:
+            cname = os.path.normcase(name)
+            pkey = None
+            for whole, parent_key, rname in self.vayke:
+                if whole and cname != rname:
+                    continue
+                if pkey is None:
+                    pkey = _key(parent)
+                # a whole folder: the child is inside it only if it is the folder itself (the parent is not)
+                if pkey == parent_key and (cname == rname if whole else cname.startswith(rname)):
+                    return True
+        return False
 
 
 def is_secret_file(path: Path) -> bool:
@@ -714,7 +770,10 @@ def _size_text(n: int) -> str:
 
 
 def _hidden(entry_or_path: Any, st: os.stat_result) -> bool:
-    name = entry_or_path.name
+    return _hidden_name(entry_or_path.name, st)
+
+
+def _hidden_name(name: str, st: os.stat_result) -> bool:
     attrs = getattr(st, "st_file_attributes", 0)
     return name.startswith(".") or bool(attrs & (_FILE_ATTRIBUTE_HIDDEN | _FILE_ATTRIBUTE_SYSTEM))
 
@@ -740,6 +799,12 @@ def _left_out(path: Path) -> bool:
 
 def _ext(path: Path) -> str:
     return path.suffix.lower().lstrip(".")
+
+
+def _name_ext(name: str) -> str:
+    """``_ext`` of a bare name, without building a Path (``Path.suffix``'s rule)."""
+    i = name.rfind(".")
+    return name[i + 1:].lower() if 0 < i < len(name) - 1 else ""
 
 
 def _check_name(name: str) -> str:
@@ -984,6 +1049,258 @@ def _describe_find(args: dict[str, Any]) -> str:
     return f"Search {folder} for {' and '.join(conditions) or 'matches'}."
 
 
+# Where a name or extension search looks first. The index answers in well under a second on a typical PC;
+# the known folders catch a file saved seconds ago that the index has not taken in yet; the walk of the
+# whole folder runs only when both find nothing (or, with the index down, after the known folders).
+SEARCH_INDEX: Callable[..., list[str] | None] = search_index.query  # tests replace it (tests/conftest.py)
+INDEX_TIME_S = 1.0  # the index gives up after this long, and the search walks instead
+# Rows asked for, newest first. The index also holds clutter the rules refuse (.git, node_modules, dot
+# folders): on a developer's PC most of the newest 200 rows for "report" were refused, while 1,000 rows
+# still took only ~0.4 s. A full page with fewer than `limit` kept means "maybe more": the walk runs too.
+INDEX_ROWS_MAX = search_index.TOP_MAX
+FIND_KNOWN_DEPTH = 2  # the known folders' own items and two levels of subfolders
+FIND_KNOWN_SCAN_MAX = 20_000  # items the known-folder stage looks at, in all
+FIND_KNOWN_TIME_S = 1.5
+
+
+def _known_search_folders(ctx: SkillContext) -> list[Path]:
+    """Desktop, Documents, Downloads, OneDrive, Pictures and Vayke's save folder: where new files land."""
+    folders: list[Path] = []
+    for name in ("Desktop", "Documents", "Downloads"):
+        folders.append(ctx.known_folder(name))
+    for var in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial"):
+        if os.environ.get(var):
+            folders.append(Path(os.environ[var]))
+    folders.append(Path(ctx.home or os.environ.get("USERPROFILE") or Path.home()) / "OneDrive")
+    folders.append(ctx.known_folder("Pictures"))
+    try:
+        from vayke.core import save_place
+
+        folders.append(save_place.default_folder(ctx.settings, ctx))
+    except Exception:  # noqa: BLE001 - the others still help
+        log.debug("files.find: no save folder", exc_info=True)
+    return folders
+
+
+class _Find:
+    """One files.find search: the same rules for every entry, whichever stage found it."""
+
+    def __init__(self, root: Path, ctx: SkillContext, *, kind: str, extensions: set[str], name_pattern: str,
+                 text: str, since: float | None, include_hidden: bool, limit: int, current_only: bool,
+                 deadline: float):
+        self.ctx = ctx
+        self.root = str(root)
+        self.root_parts = tuple(p.lower() for p in root.parts)
+        self.root_keys = tuple(os.path.normcase(p) for p in root.parts)
+        self.kind, self.extensions, self.text = kind, extensions, text
+        self.needle = text.casefold()
+        self.matches_name = _name_matcher(name_pattern)
+        self.since, self.include_hidden, self.limit = since, include_hidden, limit
+        self.current_only, self.deadline = current_only, deadline
+        self.files_only = kind == "file" or bool(text) or bool(extensions)
+        self.areas = _Areas(ctx)
+        self.guard = _SecretGuard()
+        self.root_area = self.areas.of(self.root)
+        self.scanned = 0
+        self.stopped = ""
+        self.seen: set[str] = set()
+        self._dir_ok: dict[str, bool] = {}
+        self.index_whole = False  # the index answered, and its answer is not cut short
+
+    # ----------------------------------------------------------------- the rules
+
+    def _enter(self, name: str, parent_parts: tuple[str, ...], parent: str, path: str) -> bool:
+        """May the search go into (and report) this folder? Its parent already passed."""
+        if name.lower() in _SKIP_DIRS or self.guard.child(parent_parts, parent, name):
+            return False
+        # do not wander from the user's files into AppData or system folders
+        return not (not self.root_area and self.areas.of(path))
+
+    def _wanted(self, name: str, st: os.stat_result, is_dir: bool) -> bool:
+        """Kind, extension, name and age: the entry is a match (the text check comes after)."""
+        if is_dir:
+            if self.files_only:
+                return False
+        elif self.kind == "folder":
+            return False
+        elif self.extensions and (not stat.S_ISREG(st.st_mode) or _name_ext(name) not in self.extensions
+                                  or name.startswith("~$")):
+            return False
+        if not self.matches_name(name):
+            return False
+        return self.since is None or st.st_mtime >= self.since
+
+    def _item(self, path: str, st: os.stat_result, is_dir: bool) -> tuple[float, dict[str, Any]] | None:
+        key = os.path.normcase(path)
+        if key in self.seen:
+            return None
+        self.seen.add(key)
+        item: dict[str, Any] = {"path": path, "kind": "folder" if is_dir else "file", "modified": _iso(st.st_mtime)}
+        if not is_dir:
+            item["size"] = int(st.st_size)
+        return st.st_mtime, item
+
+    def _reach(self, path: str) -> tuple[tuple[str, ...], str, str, os.stat_result] | None:
+        """Could the walk have reached ``path`` from the root, folder by folder, under the same rules?
+        Returns the parent's lower-case parts, the parent, the name and the item's own (link-free) stat."""
+        parts = Path(os.path.normpath(path)).parts
+        n = len(self.root_keys)
+        if len(parts) <= n or tuple(os.path.normcase(p) for p in parts[:n]) != self.root_keys:
+            return None  # not under the folder searched
+        cur, cur_parts = self.root, self.root_parts
+        for name in parts[n:-1]:
+            child = os.path.join(cur, name)
+            key = os.path.normcase(child)
+            ok = self._dir_ok.get(key)
+            if ok is None:
+                try:
+                    st = os.lstat(child)
+                except OSError:
+                    st = None
+                ok = (st is not None and stat.S_ISDIR(st.st_mode)
+                      and (self.include_hidden or not _hidden_name(name, st))
+                      and self._enter(name, cur_parts, cur, child))
+                self._dir_ok[key] = ok
+            if not ok:
+                return None
+            cur, cur_parts = child, cur_parts + (name.lower(),)
+        name = parts[-1]
+        try:
+            st = os.lstat(os.path.join(cur, name))  # also: is it still there?
+        except OSError:
+            return None
+        if not self.include_hidden and _hidden_name(name, st):
+            return None
+        return cur_parts, cur, name, st
+
+    # ----------------------------------------------------------------- stage 1: the Windows Search index
+
+    def from_index(self, name_pattern: str) -> tuple[list[tuple[float, dict[str, Any]]] | None, int]:
+        """Matches the index knows, each checked as the walk would; None when the index cannot answer."""
+        remaining = self.deadline - _clock()
+        if remaining <= 0:
+            return None, 0
+        top = INDEX_ROWS_MAX
+        try:
+            rows = SEARCH_INDEX(self.root, name=name_pattern, extensions=sorted(self.extensions), since=self.since,
+                                top=top, timeout=min(INDEX_TIME_S, remaining))
+        except Exception:  # noqa: BLE001 - the index is only a shortcut
+            log.info("files.find: the search index failed", exc_info=True)
+            rows = None
+        if rows is None:
+            return None, 0
+        found: list[tuple[float, dict[str, Any]]] = []
+        for raw in rows:
+            reached = self._reach(str(raw))
+            if reached is None:
+                continue
+            parent_parts, parent, name, st = reached
+            path = os.path.join(parent, name)
+            is_dir = stat.S_ISDIR(st.st_mode)
+            if is_dir and not self._enter(name, parent_parts, parent, path):
+                continue
+            if not self._wanted(name, st, is_dir) or in_secret_folder(Path(path)):
+                continue
+            item = self._item(path, st, is_dir)
+            if item is not None:
+                found.append(item)
+        # the whole answer, unless the page was full and too few rows passed the rules
+        self.index_whole = len(rows) < top or len(found) >= self.limit
+        return found, len(rows)
+
+    # ----------------------------------------------------------------- stages 2 and 3: looking at the folders
+
+    def known_starts(self, folders: list[Path]) -> list[tuple[str, tuple[str, ...]]]:
+        """The known folders inside the folder searched (or the folder itself when none is), reachable
+        under the walk's rules."""
+        starts: list[tuple[str, tuple[str, ...]]] = []
+        keys: set[str] = set()
+        root_key = _key(self.root)
+        for folder in folders:
+            try:
+                folder = Path(os.path.normpath(str(folder)))
+            except (TypeError, ValueError):
+                continue
+            key = _key(folder)
+            if key in keys or not _within_key(key, root_key):
+                continue
+            keys.add(key)
+            if key == root_key:
+                starts.append((self.root, self.root_parts))
+                continue
+            reached = self._reach(str(folder))
+            if reached is None:
+                continue
+            parent_parts, parent, name, st = reached
+            path = os.path.join(parent, name)
+            if stat.S_ISDIR(st.st_mode) and self._enter(name, parent_parts, parent, path):
+                starts.append((path, parent_parts + (name.lower(),)))
+        return starts if keys else [(self.root, self.root_parts)]  # the root lies inside a known folder
+
+    def scan(self, starts: list[tuple[str, tuple[str, ...]]], sink: list[tuple[float, dict[str, Any]]], *,
+             max_depth: int | None = None, until: float | None = None, scan_max: int | None = None,
+             stop_at_limit: bool = True) -> None:
+        """Walk ``starts`` depth first, folders in name order, as files.find always has."""
+        stack = [(path, parts, 0) for path, parts in reversed(starts)]
+        own_scanned = 0
+        while stack and not self.stopped:
+            folder, parts, depth = stack.pop()
+            try:
+                it = os.scandir(folder)
+            except OSError:
+                if self.current_only:
+                    raise
+                continue
+            descend = not self.current_only and (max_depth is None or depth < max_depth)
+            halted = False
+            with it:
+                subfolders = []
+                for entry in it:
+                    self.scanned += 1
+                    own_scanned += 1
+                    if self.scanned >= FIND_SCAN_MAX:
+                        self.stopped = "scan"
+                        break
+                    now = _clock()
+                    if now > self.deadline:
+                        self.stopped = "time"
+                        break
+                    if (until is not None and now > until) or (scan_max is not None and own_scanned > scan_max):
+                        halted = True
+                        break
+                    try:
+                        st = entry.stat(follow_symlinks=False)
+                        is_dir = entry.is_dir(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    name = entry.name
+                    if not self.include_hidden and _hidden_name(name, st):
+                        continue
+                    if is_dir:
+                        path = entry.path
+                        if not self._enter(name, parts, folder, path):
+                            continue
+                        if descend:
+                            subfolders.append((name.lower(), path))
+                    if not self._wanted(name, st, is_dir):
+                        continue
+                    if self.text and not _file_contains(Path(entry.path), self.needle, st.st_size, st):
+                        continue
+                    item = self._item(entry.path, st, is_dir)
+                    if item is None:
+                        continue
+                    sink.append(item)
+                    if stop_at_limit and len(sink) >= self.limit:
+                        self.stopped = "limit"
+                        break
+                subfolders.sort(key=lambda s: s[0])
+                stack.extend((path, parts + (lname,), depth + 1) for lname, path in reversed(subfolders))
+            if halted:
+                return
+            if not self.stopped and _clock() > self.deadline:
+                self.stopped = "time"
+
+
 @_skill(
     "files.find",
     "Find files or folders by name, extension or file text. Search a folder and its subfolders or only the current "
@@ -1026,73 +1343,46 @@ def find(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         raise Refused(N_("Search for files when filtering by extension."))
     limit = max(1, min(int(args.get("limit") or 50), FIND_LIMIT_MAX))
     time_limit = max(1.0, min(float(args.get("time_limit_s") or 10), FIND_TIME_MAX_S))
-    include_hidden = bool(args.get("include_hidden"))
     since = time.time() - int(args["modified_within_days"]) * 86400 if args.get("modified_within_days") else None
-    matches_name = _name_matcher(name_pattern)
-    needle = text.casefold()
-    root_area = area(root, ctx)
-    deadline = _clock() + time_limit
-    results: list[dict[str, Any]] = []
-    scanned = 0
-    stopped = ""
-    stack = [root]
-    while stack and not stopped:
-        folder = stack.pop()
-        try:
-            it = os.scandir(folder)
-        except OSError:
-            if current_only:
-                raise
-            continue
-        with it:
-            subfolders = []
-            for entry in it:
-                scanned += 1
-                if scanned >= FIND_SCAN_MAX:
-                    stopped = "scan"
-                    break
-                if _clock() > deadline:
-                    stopped = "time"
-                    break
-                try:
-                    st = entry.stat(follow_symlinks=False)
-                    is_dir = entry.is_dir(follow_symlinks=False)
-                except OSError:
-                    continue
-                if not include_hidden and _hidden(entry, st):
-                    continue
-                path = Path(entry.path)
-                if is_dir:
-                    if entry.name.lower() in _SKIP_DIRS or in_secret_folder(path):
-                        continue
-                    if not root_area and area(path, ctx):
-                        continue  # do not wander from the user's files into AppData or system folders
-                    if not current_only:
-                        subfolders.append(path)
-                    if kind == "file" or text or extensions:
-                        continue
-                elif kind == "folder":
-                    continue
-                elif extensions and (not stat.S_ISREG(st.st_mode) or _ext(path) not in extensions
-                                     or entry.name.startswith("~$")):
-                    continue
-                if not matches_name(entry.name):
-                    continue
-                if since is not None and st.st_mtime < since:
-                    continue
-                if text and not _file_contains(path, needle, st.st_size, st):
-                    continue
-                item: dict[str, Any] = {"path": str(path), "kind": "folder" if is_dir else "file",
-                                        "modified": _iso(st.st_mtime)}
-                if not is_dir:
-                    item["size"] = int(st.st_size)
-                results.append(item)
-                if len(results) >= limit:
-                    stopped = "limit"
-                    break
-            stack.extend(reversed(sorted(subfolders, key=lambda p: p.name.lower())))
-        if not stopped and _clock() > deadline:
-            stopped = "time"
+    search = _Find(root, ctx, kind=kind, extensions=extensions, name_pattern=name_pattern, text=text, since=since,
+                   include_hidden=bool(args.get("include_hidden")), limit=limit, current_only=current_only,
+                   deadline=_clock() + time_limit)
+    timing: list[str] = []
+    found: list[tuple[float, dict[str, Any]]] = []
+    source = "walk"
+    index_answered = False
+    if not text and not current_only:
+        t = time.perf_counter()
+        from_index, rows = search.from_index(name_pattern)
+        index_answered = from_index is not None and search.index_whole
+        state = "answered" if index_answered else "no answer" if from_index is None else "cut short"
+        timing.append(f"index {state}: {rows} rows, {len(from_index or [])} kept, "
+                      f"{(time.perf_counter() - t) * 1000:.0f} ms")
+        t = time.perf_counter()
+        known: list[tuple[float, dict[str, Any]]] = []
+        if not search.stopped:
+            search.scan(search.known_starts(_known_search_folders(ctx)), known, max_depth=FIND_KNOWN_DEPTH,
+                        until=_clock() + FIND_KNOWN_TIME_S, scan_max=FIND_KNOWN_SCAN_MAX, stop_at_limit=False)
+        timing.append(f"known folders: {len(known)} found, {(time.perf_counter() - t) * 1000:.0f} ms")
+        found = sorted((from_index or []) + known, key=lambda f: f[0], reverse=True)  # newest first
+        if len(found) >= limit and not search.stopped:
+            search.stopped = "limit"
+        found = found[:limit]
+        if found:
+            source = "index" if from_index else "folders"
+    # The whole walk: when the index and the known folders found nothing, or after the known folders when
+    # the index could not answer (it may simply be off) or its page was cut short, and always for text and
+    # the current folder.
+    if not search.stopped and (not found or not index_answered):
+        t = time.perf_counter()
+        before = len(found)
+        search.scan([(search.root, search.root_parts)], found)
+        source = "walk"
+        timing.append(f"walk: {len(found) - before} found, {(time.perf_counter() - t) * 1000:.0f} ms")
+    results = [item for _mtime, item in found]
+    stopped = search.stopped
+    log.info("files.find: answered by the %s (%s); %d items looked at, %d matches, stopped: %s",
+             source, "; ".join(timing), search.scanned, len(results), stopped or "no")
     what = f'"{name_pattern}"' if name_pattern else ""
     if text:
         what = (what + " containing " if what else "files containing ") + f'"{text}"'
@@ -1104,8 +1394,8 @@ def find(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                 "scan": f"; stopped after looking at {FIND_SCAN_MAX} items, so there may be more."}.get(stopped, ".")
     complete = not stopped or (stopped == "limit" and not current_only)
     return SkillResult(True, summary, {"folder": str(root), "matches": results, "count": len(results),
-                                       "scanned": scanned, "complete": complete,
-                                       "stopped": stopped})
+                                       "scanned": search.scanned, "complete": complete,
+                                       "stopped": stopped, "source": source})
 
 
 # =========================================================================== files.read

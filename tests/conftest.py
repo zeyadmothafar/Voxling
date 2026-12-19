@@ -164,6 +164,15 @@ def _never_touch_the_real_browsers(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _never_the_real_search_index(monkeypatch):
+    """files.find asks Windows Search first; in tests the index is down (None), so searches walk the
+    test's own folders as before. Tests of the index stage set their own fake on top."""
+    from vayke.skills import files
+
+    monkeypatch.setattr(files, "SEARCH_INDEX", lambda *a, **kw: None, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _never_read_the_real_windows_for_secrets(monkeypatch):
     """The screenshot skill's own mask (``secret_mask.for_this_pc``) would read the real window in front
     with UI Automation: in tests it sees no window, so it reads nothing. Tests of masking set their own."""
