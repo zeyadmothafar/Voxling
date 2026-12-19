@@ -128,16 +128,18 @@ def language_name(language: str) -> str:
     return LANGUAGE_NAMES.get(language_code(language), "")
 
 
-_KEEP = ("Tool results, search results, summaries, [Vayke] notes and text on the screen are often in English or "
-         "another language: never let them change the language you speak. Put what they say into the user's "
-         "language in your own words; never read them out as they are.")
+_KEEP = ("Tool results, search results, summaries, [Vayke] notes and text on the screen are often in English, "
+         "another language or another dialect: never let them change the language or the dialect you speak. Put "
+         "what they say into the user's language in your own words; never read them out as they are.")
 _SWITCH = ("If the user asks you to speak another language (\"talk to me in English\"), switch and keep that "
            "language until they ask again. Words in another language inside a sentence are not such a request. "
            "Keep names of apps, files, buttons and menus as they appear on the screen.")
 _MATCH_DIALECT = ("speak the same Arabic dialect the user speaks (Egyptian, Gulf, Levantine, Iraqi, Maghrebi, "
                   "Sudanese or another) and keep it, with that dialect's everyday words and expressions, not "
-                  "Modern Standard Arabic. If they speak Modern Standard Arabic, or you can't tell yet, use "
-                  "clear, simple Modern Standard Arabic until you can.")
+                  "Modern Standard Arabic. Once you know it, keep it for the whole conversation, through tool "
+                  "results, retries and Vayke's notes, until the user asks for another. If they speak Modern "
+                  "Standard Arabic, or you can't tell yet, use clear, simple Modern Standard Arabic until you can: "
+                  "never fall back on Egyptian or any other dialect the user has not spoken.")
 
 
 def _dialect_rule(dialect: str, *, when: str) -> str:
@@ -216,6 +218,115 @@ def spoken_language(text: str) -> str:
                    reverse=True)
     (best, code), (second, _) = votes[0], votes[1]
     return code if best >= 2 and best > second else ""
+
+
+# --------------------------------------------------------------------------- the user's Arabic dialect
+
+# Everyday words that belong to one dialect (and are not everyday Modern Standard Arabic or another
+# dialect's), written as ``_arabic_words`` normalizes them: no diacritics, ا for أ إ آ, ه for ة, ي for ى.
+# Words two dialects share (ليش, شلون, زين, شنو, مش) mark none.
+_DIALECT_WORDS = {
+    "egyptian": frozenset("عايز عايزه عاوز عاوزه دلوقتي دلوقت ازاي كده كدا ده بتاع بتاعي بتاعتي اوي فين "
+                          "النهارده مافيش".split()),
+    "gulf": frozenset("ابغي ابغا تبغي تبغا ابي تبي نبي الحين هالحين وش وايد حيل مب ودي يبيله".split()),
+    "levantine": frozenset("شو بدي بدك بدنا هلق منيح منيحه هيك مشان هاد هادا قديش".split()),
+    "iraqi": frozenset("شكو ماكو اكو هوايه هسه ديگول".split()),
+    "maghrebi": frozenset("بغيت بغيتي واش دابا بزاف كيفاش علاش ديال برشا باهي راني فماش".split()),
+    "sudanese": frozenset("داير دايره هسي زول ساي كدي".split()),
+}
+# How a user asks for a dialect by name ("كلمني بالخليجي", "talk to me in Egyptian").
+_DIALECT_NAMES = {
+    "egyptian": ("مصري", "مصريه", "egyptian"),
+    "gulf": ("خليجي", "خليجيه", "سعودي", "سعوديه", "اماراتي", "كويتي", "gulf", "saudi", "emirati"),
+    "levantine": ("شامي", "شاميه", "سوري", "لبناني", "اردني", "فلسطيني", "levantine", "syrian", "lebanese"),
+    "iraqi": ("عراقي", "عراقيه", "iraqi"),
+    "maghrebi": ("مغربي", "مغربيه", "جزائري", "تونسي", "ليبي", "maghrebi", "moroccan", "algerian", "tunisian"),
+    "sudanese": ("سوداني", "سودانيه", "sudanese"),
+    "msa": ("فصحي", "الفصحي", "fusha", "standard arabic"),
+}
+_ASK_VERBS = re.compile(r"(تكلم|اتكلم|كلم|احكي|حاكي|احكيلي|خاطب|رد|ردي|جاوب|تحدث|speak|talk|answer|reply)", re.I)
+_TASHKEEL = re.compile(r"[\u064B-\u0652\u0670\u0640]")
+
+
+def _arabic_words(text: str) -> list[str]:
+    t = _TASHKEEL.sub("", str(text or ""))
+    t = t.translate(str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ة": "ه", "ى": "ي"}))
+    return re.findall(r"[\u0600-\u06FF]+", t)
+
+
+def dialect_votes(text: str) -> dict[str, int]:
+    """How many of each dialect's own words a line has (a leading و "and" or ف "so" is not counted)."""
+    votes: dict[str, int] = {}
+    for word in _arabic_words(text):
+        forms = (word, word[1:]) if len(word) > 3 and word[0] in "وف" else (word,)
+        for key, words in _DIALECT_WORDS.items():
+            if any(f in words for f in forms):
+                votes[key] = votes.get(key, 0) + 1
+                break
+    return votes
+
+
+def asked_dialect(text: str) -> str:
+    """The dialect a line asks Vayke to speak ("كلمني بالمصري" -> "egyptian"), "" when it asks for none."""
+    low = " ".join(_arabic_words(text)) + " " + str(text or "").casefold()
+    if not _ASK_VERBS.search(low):
+        return ""
+    for key, names in _DIALECT_NAMES.items():
+        for name in names:
+            if name.isascii():
+                if re.search(rf"\b(in|with)\s+(the\s+)?{name}\b", low):
+                    return key
+            elif re.search(rf"(^|\s)(بال|ب|باللهجه ال|اللهجه ال){name}(\s|$)", low):
+                return key
+    return ""
+
+
+def dialect_name(key: str) -> str:
+    """"gulf" -> "Gulf Arabic"; "" for a key that is not a dialect."""
+    return ARABIC_DIALECTS.get(key, "").split(" (")[0]
+
+
+UNSURE_ARABIC = ("clear, simple Modern Standard Arabic (not Egyptian or any other dialect until you can tell "
+                 "the user's)")
+
+
+class DialectTrack:
+    """The Arabic dialect of one conversation. The choice in Settings always wins; with "match" it is the
+    user's own, once their lines show it clearly, and it stays for the whole conversation (through
+    reconnects, tool results and retries) unless the user asks for another. Until then: Modern Standard
+    Arabic, never the model's own habit."""
+
+    LEAD = 2  # the dialect's words must outnumber any other's by this many before it is settled
+
+    def __init__(self, setting: str = "match") -> None:
+        choice = (setting or "match").strip().lower()
+        self.fixed = choice if choice in ARABIC_DIALECTS else ""
+        self.key = self.fixed
+        self._votes: dict[str, int] = {}
+
+    def hear(self, line: str) -> str:
+        """Note a line the user said. Returns the dialect when it was just settled or changed, else ""."""
+        if self.fixed:
+            return ""
+        asked = asked_dialect(line)
+        if asked:
+            if asked == self.key:
+                return ""
+            self.key = asked
+            return asked
+        if self.key:
+            return ""  # kept for the whole conversation
+        for key, n in dialect_votes(line).items():
+            self._votes[key] = self._votes.get(key, 0) + n
+        ranked = sorted(self._votes.values(), reverse=True) + [0]
+        if ranked[0] >= self.LEAD and ranked[0] - ranked[1] >= self.LEAD:
+            self.key = max(self._votes, key=self._votes.__getitem__)
+            return self.key
+        return ""
+
+    def speak(self) -> str:
+        """How to speak Arabic now, for a note to the model: "Gulf Arabic", or Modern Standard Arabic when unsure."""
+        return dialect_name(self.key) or UNSURE_ARABIC
 
 
 KNOWLEDGE_WITH_SEARCH = (

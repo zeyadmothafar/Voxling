@@ -60,7 +60,7 @@ from ..receipt import JobLedger
 from ...win.capture import CaptureError
 from ..stall import run_blocking, within
 from .base import LiveBackend, LiveEvent, LiveUsage, Microphone, Speaker
-from .prompt import language_name, spoken_language, system_instruction
+from .prompt import DialectTrack, language_name, spoken_language, system_instruction
 from .workflow_tool import INSTRUCTION as WORKFLOW_INSTRUCTION, workflow_spec
 from .tools import PRIVATE_OFF_NOTE, PRIVATE_ON_NOTE, LiveTools, close_camera, tool_specs
 
@@ -314,6 +314,7 @@ class LiveSession:
         self.d = deps
         self._language = ""  # the language code chosen in Settings > Voice ("" for Auto), set at start
         self._spoken = ""  # the language the user's own lines are in, as far as they show it
+        self._dialect = DialectTrack()  # the conversation's Arabic dialect (Settings' choice, else the user's)
         self._screen_black = False  # the last frame was all black (protected or exclusive full-screen)
         self._cancel_why = "stop"  # why running tools were cancelled: "stop" (Esc twice) or "takeover"
         self._camera = None  # a CameraSource while the user has the camera on; frames come from it
@@ -432,6 +433,9 @@ class LiveSession:
             names = await asyncio.to_thread(self.tools.skill_names)  # the first call imports the skill modules
             catalogue = self.tools.skill_catalogue() if names else ""
             self._language = conversation_language(d.settings)
+            self._dialect = DialectTrack(getattr(d.settings, "arabic_dialect", "match"))
+            if self._dialect.fixed:
+                log.info("live: Arabic dialect chosen in Settings: %s", self._dialect.fixed)
             searches = bool(getattr(d.backend, "web_search", False))  # Gemini's Google Search; OpenAI Realtime has none
             instruction = system_instruction(d.settings.mode, self._language, catalogue,
                                              getattr(d.settings, "arabic_dialect", "match"), web_search=searches,
@@ -1134,6 +1138,8 @@ class LiveSession:
             self._activity = False
             self._reconnecting = True
         elif k == "ready":
+            if self._reconnecting:
+                self._after_reconnect()
             self._reconnecting = False
             self._error = ""
         elif k == "error":
@@ -1220,22 +1226,43 @@ class LiveSession:
         found = spoken_language(line)
         if found:
             self._spoken = found
+        settled = self._dialect.hear(line)
+        if settled:  # once when it is first clear, and again only if the user asks for another (never their words)
+            log.info("live: the user's Arabic dialect: %s", settled)
+
+    def _speak_as(self) -> str:
+        """The language to keep, as notes name it: the dialect for Arabic ("Gulf Arabic", or clear Modern
+        Standard Arabic while the user's can't be told), else the language's name ("" when unnamed).
+        "Arabic" alone made the model fall back on its own habit, often Egyptian, after a few notes."""
+        name = self.reply_language()
+        if name == "Arabic":
+            return self._dialect.speak()
+        return name
 
     def _language_reminder(self) -> str:
         """Appended to Vayke's own notes: they're English, and a model reading them drifts into English."""
         name = self.reply_language()
         if not name or name == "English":  # unnamed, the system instruction's rule stands alone; English: nothing to drift from
             return ""
-        return f" (Keep speaking {name}, or the language the user switched to.)"
+        return f" (Keep speaking {self._speak_as()}, or the language the user switched to.)"
 
     def _tag_language(self, result: dict[str, Any]) -> dict[str, Any]:
         """A tool result says which language to answer in: its text is English, and a model reading
         out an English result (a video summary, a search) switches to English mid-answer."""
         name = self.reply_language()
         if name and name != "English" and isinstance(result, dict) and "answer_in" not in result:
-            result["answer_in"] = (f"{name}: tell the user about this in {name}, in your own words, even "
-                                   "though it is written in English (unless they asked for another language).")
+            result["answer_in"] = (f"{name}: tell the user about this in {self._speak_as()}, in your own words, "
+                                   "even though it is written in English or another dialect (unless they asked "
+                                   "for another language).")
         return result
+
+    def _after_reconnect(self) -> None:
+        """The connection is back. A fresh session has lost what the user said, so the model is told
+        again which language and dialect to keep (a resumed one hears it once more, harmlessly)."""
+        name = self.reply_language()
+        if name and name != "English":
+            self._spawn(self.write_context(f"[Vayke] The connection was restored. Keep speaking "
+                                           f"{self._speak_as()}, as before."))
 
     def _finish_in(self) -> None:
         line = " ".join(self._in_line.split())
