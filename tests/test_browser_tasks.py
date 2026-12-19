@@ -220,11 +220,15 @@ def ok(detail="done") -> ActionResult:
 
 @dataclass
 class FakeMail:
-    """One browser window with a new email, and the Windows file dialog its attach button opens."""
+    """One browser window with a new email, and the Windows file dialog its attach button opens. As on a real
+    PC, the dialog's "File name" combo box ignores text set through UI Automation; only its own edit, written
+    by a window message (``fill_file_name``), takes the path."""
     title: str = "Compose Mail - Gmail - Google Chrome"
     app: str = "chrome"
     service: str = "gmail"
     dialog_takes_file: bool = True
+    dialog_opens: bool = True
+    file_box_works: bool = True
     chip_shows: bool = True
     menu_first: bool = False
     body_mentions: str = ""
@@ -234,6 +238,7 @@ class FakeMail:
     dialog_open: bool = False
     menu_open: bool = False
     typed: str = ""
+    cancelled: int = 0
     attached: list[str] = field(default_factory=list)
     acted: list[tuple[str, str]] = field(default_factory=list)
 
@@ -248,7 +253,7 @@ class FakeMail:
 
     def elements(self, hwnd):
         if hwnd == self.dialog_hwnd:
-            return [Element(1, "field", "File name:", value=self.typed, automation_id="1148"),
+            return [Element(1, "combobox", "File name:", value=self.typed, automation_id="1148"),
                     Element(2, "button", "Open", automation_id="1"),
                     Element(3, "button", "Cancel", automation_id="2")]
         name = "Attach files" if self.service == "gmail" else "Attach file"
@@ -270,11 +275,11 @@ class FakeMail:
             if self.menu_first:
                 self.menu_open = True
             else:
-                self.dialog_open = True
+                self.dialog_open = self.dialog_opens
         elif element.name == "Browse this computer":
-            self.menu_open, self.dialog_open = False, True
+            self.menu_open, self.dialog_open = False, self.dialog_opens
         elif element.automation_id == "1148":
-            self.typed = text
+            return ActionResult(False, error="needs_drive", detail="did not accept the text")
         elif element.automation_id == "1" and self.dialog_takes_file:
             self.attached.append(Path(self.typed).name)
             self.dialog_open = False
@@ -284,6 +289,25 @@ class FakeMail:
 
     def file_dialogs(self, hwnd):
         return [self.dialog_hwnd] if self.dialog_open and hwnd == self.hwnd else []
+
+    def fill_file_name(self, dialog, text):
+        if dialog != self.dialog_hwnd or not self.dialog_open or not self.file_box_works:
+            return False
+        self.typed = text
+        return True
+
+    def press_open(self, dialog):
+        assert dialog == self.dialog_hwnd and self.dialog_open
+        self.acted.append(("Open", "invoke"))
+        if self.dialog_takes_file and self.typed:
+            self.attached.append(Path(self.typed).name)
+            self.dialog_open = False
+        return True
+
+    def cancel_dialog(self, dialog):
+        self.acted.append(("Cancel", "invoke"))
+        self.cancelled += 1
+        self.dialog_open = False
 
 
 @pytest.fixture
@@ -328,15 +352,15 @@ def test_no_chip_is_not_reported_as_attached(monkeypatch, fast, deck, tmp_path):
     fake = FakeMail(chip_shows=False)
     monkeypatch.setattr(webmail, "MAIL_UI", lambda: fake)
     result = run("web.mail_attach", {"attachments": [str(deck)]}, mail_ctx(tmp_path))
-    assert result.verified is None and "does not show it as attached" in result.summary
-    assert result.data["not_seen"] == [deck.name]
+    assert not result.ok and result.verified is False and "does not show it as attached" in result.summary
+    assert result.data["not_attached"] == [deck.name] and result.data["reason"] == "not_seen"
 
 
 def test_the_file_name_in_the_body_is_not_a_chip(monkeypatch, fast, deck, tmp_path):
     fake = FakeMail(chip_shows=False, body_mentions=deck.name)
     monkeypatch.setattr(webmail, "MAIL_UI", lambda: fake)
     result = run("web.mail_attach", {"attachments": [str(deck)]}, mail_ctx(tmp_path))
-    assert result.verified is None  # one mention before, one after: nothing new
+    assert not result.ok and result.verified is False  # one mention before, one after: nothing new
 
 
 def test_a_dialog_that_does_not_take_the_file_is_cancelled(monkeypatch, fast, deck, tmp_path):
@@ -415,7 +439,9 @@ def test_mail_draft_that_does_not_load_says_so(monkeypatch, fast, launched, deck
     fake = FakeMail(title="Sign in - Google Accounts - Google Chrome")
     monkeypatch.setattr(webmail, "MAIL_UI", lambda: fake)
     result = run("web.mail_draft", {"subject": "Deck", "attachments": [str(deck)]}, mail_ctx(tmp_path))
-    assert result.ok and result.verified is None and "nothing is attached" in result.summary
+    assert not result.ok and result.data["draft_open"] and result.data["reason"] == "compose_not_ready"
+    assert "NOT attached" in result.summary and "web.mail_attach" in result.summary
+    assert len(launched) == 1 and not fake.acted
 
 
 def test_web_mail_skills_are_screen_skills_and_in_the_catalogue():
@@ -562,3 +588,144 @@ def test_the_seek_script_parses(tmp_path):
     out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", check],
                          capture_output=True, text=True, timeout=60)
     assert out.stdout.strip() == "0", out.stdout + out.stderr
+
+
+# =========================================================================== attaching for real (v0.4.0 report)
+# Vayke made a deck, asked which browser, then web.mail_attach failed three times: UI Automation cannot write
+# the Windows Open dialog's "File name" combo box, so the skill closed the dialog. The model then fell back to
+# act steps and pasted the deck's path into Gmail's To box.
+
+
+def test_the_path_goes_only_into_the_dialogs_own_file_name_box(monkeypatch, fast, deck, tmp_path, caplog):
+    fake = FakeMail()  # its combo box ignores UI Automation text, like the real dialog
+    monkeypatch.setattr(webmail, "MAIL_UI", lambda: fake)
+    caplog.set_level("INFO", logger="vayke.skills.webmail")
+    result = run("web.mail_attach", {"attachments": [str(deck)]}, mail_ctx(tmp_path))
+    assert result.ok and result.verified is True and fake.attached == [deck.name]
+    assert fake.typed == str(deck.resolve())
+    assert not any(action == "set_value" for _name, action in fake.acted)  # nothing typed in the browser
+    assert "web.mail_attach: ok=True verified=True" in caplog.text and deck.name not in caplog.text
+
+
+def test_a_file_dialog_left_open_is_cancelled_not_filled(monkeypatch, fast, deck, tmp_path):
+    fake = FakeMail(dialog_open=True)  # e.g. the model clicked the paperclip itself first
+    monkeypatch.setattr(webmail, "MAIL_UI", lambda: fake)
+    result = run("web.mail_attach", {"attachments": [str(deck)]}, mail_ctx(tmp_path))
+    assert fake.acted[0] == ("Cancel", "invoke")
+    assert ("Attach files", "invoke") in fake.acted and result.ok and result.verified is True
+
+
+@pytest.mark.parametrize("setup, reason", [
+    ({"dialog_opens": False}, "no_dialog"),
+    ({"file_box_works": False}, "no_file_box"),
+    ({"dialog_takes_file": False}, "file_not_taken"),
+    ({"chip_shows": False}, "not_seen"),
+    ({"attach_buttons": 0}, "no_compose"),
+])
+def test_a_failed_attachment_is_honest_and_offers_the_folder(monkeypatch, fast, deck, tmp_path, caplog, setup,
+                                                              reason):
+    fake = FakeMail(**setup)
+    monkeypatch.setattr(webmail, "MAIL_UI", lambda: fake)
+    caplog.set_level("INFO", logger="vayke.skills.webmail")
+    result = run("web.mail_attach", {"attachments": [str(deck)]}, mail_ctx(tmp_path))
+    assert not result.ok and result.verified is not True and result.data["reason"] == reason
+    assert f"reason={reason}" in caplog.text
+    assert not fake.dialog_open  # a dialog it opened is never left open
+    if reason != "no_compose":
+        assert "NOT attached" in result.summary and "files.reveal" in result.summary
+        assert "never into To, Cc, Bcc or Subject" in result.summary
+        assert result.data["reveal"] == str(deck.resolve())
+        assert "not attached" in str(result.error) and "folder" in str(result.error)
+    assert not any(name == "Send" for name, _ in fake.acted)
+
+
+def test_mail_draft_says_the_email_is_open_when_attaching_fails(monkeypatch, fast, launched, deck, tmp_path):
+    pc(monkeypatch, windows=[window(1, "brave", "Inbox - Gmail - Brave")])
+    fake = FakeMail(app="brave", title="Compose Mail - Gmail - Brave", dialog_opens=False)
+    monkeypatch.setattr(webmail, "MAIL_UI", lambda: fake)
+    result = run("web.mail_draft", {"service": "gmail", "subject": "Deck", "attachments": [str(deck)]},
+                 mail_ctx(tmp_path))
+    assert not result.ok and result.data["draft_open"] and result.data["reason"] == "no_dialog"
+    assert result.summary.startswith("Opened a new Gmail email in Brave")
+    assert "did not open" in result.summary and "do not open another email" in result.summary
+    assert result.data["browser"] == "Brave" and len(launched) == 1
+
+
+@pytest.mark.parametrize("field, value", [
+    ("to", [r"C:\Users\sam\Documents\Deck.pptx"]),
+    ("cc", ["Deck.pptx"]),
+    ("bcc", ["sam@example.com", r"\\server\share\deck.pptx"]),
+    ("subject", r"C:\Users\sam\Documents\Deck.pptx"),
+    ("subject", "Deck.pptx"),
+])
+def test_mail_draft_never_puts_a_path_in_a_recipient_or_the_subject(monkeypatch, fast, launched, deck, tmp_path,
+                                                                    field, value):
+    pc(monkeypatch, installed=(CHROME,))
+    monkeypatch.setattr(webmail, "MAIL_UI", lambda: pytest.fail("acted on a path in a mail field"))
+    result = run("web.mail_draft", {"service": "gmail", field: value, "attachments": [str(deck)]},
+                 mail_ctx(tmp_path))
+    assert not result.ok and "web.mail_attach" in str(result.error) and not launched
+
+
+def test_ordinary_recipients_and_subjects_still_go_through():
+    url = webmail.compose_url("gmail", {"to": ["sam@example.com", "kim@site.zip"], "subject": "Q3 deck, v1.2"})
+    assert "to=sam@example.com,kim@site.zip" in url and "su=Q3%20deck,%20v1.2" in url
+
+
+# ---- the act layer: the model's own steps cannot put a path in To, Cc, Bcc or Subject either
+
+from vayke.core.commands import parse_line  # noqa: E402
+from vayke.core.safety import PATH_IN_MAIL_FIELD, SafetyGate, is_mail_field, looks_like_path  # noqa: E402
+from vayke.core.types import WindowInfo  # noqa: E402
+
+GMAIL_COMPOSE = WindowInfo(hwnd=5, app="brave", title="Compose Mail - sam@example.com - Gmail - Brave")
+OUTLOOK_APP = WindowInfo(hwnd=6, app="OUTLOOK", title="Untitled - Message (HTML)")
+DECK = r"C:\Users\sam\Documents\Deck One.pptx"
+
+
+@pytest.mark.parametrize("line", [f'type #3 "{DECK}"', f'paste #3 "{DECK}"', 'paste #3 "Deck One.pptx"'])
+@pytest.mark.parametrize("window, name, role", [
+    (GMAIL_COMPOSE, "To recipients", "combobox"),
+    (GMAIL_COMPOSE, "Cc recipients", "combobox"),
+    (GMAIL_COMPOSE, "Subject", "field"),
+    (OUTLOOK_APP, "To", "field"),
+    (OUTLOOK_APP, "Bcc", "field"),
+    (OUTLOOK_APP, "Subject:", "field"),
+    (WindowInfo(hwnd=7, app="msedge", title="Mail - Outlook"), "Add a subject", "field"),
+    (WindowInfo(hwnd=7, app="chrome", title="Gmail"), "المستلمون", "combobox"),
+])
+def test_the_gate_refuses_a_path_in_a_mail_field(line, window, name, role):
+    element = Element(3, role, name)
+    for mode in ("background", "drive"):
+        verdict = SafetyGate().check(parse_line(line), mode=mode, element=element, window=window)
+        assert verdict.decision == "deny" and verdict.reason == PATH_IN_MAIL_FIELD
+        # Allow everything and "Ask before risky actions" off do not lift it
+        assert SafetyGate(allow_all=True).check(parse_line(line), mode=mode, element=element,
+                                                window=window).decision == "deny"
+        assert SafetyGate(confirmations=False).check(parse_line(line), mode=mode, element=element,
+                                                     window=window).decision == "deny"
+
+
+def test_the_gate_still_allows_addresses_bodies_and_other_to_boxes():
+    gate = SafetyGate()
+    to = Element(3, "combobox", "To recipients")
+    body = Element(4, "field", "Message Body")
+    assert gate.check(parse_line('type #3 "sam@example.com"'), mode="background", element=to,
+                      window=GMAIL_COMPOSE).decision == "allow"
+    assert gate.check(parse_line(f'paste #4 "{DECK}"'), mode="background", element=body,
+                      window=GMAIL_COMPOSE).decision == "allow"
+    elsewhere = WindowInfo(hwnd=8, app="robocopygui", title="Copy files")
+    assert gate.check(parse_line(f'type #3 "{DECK}"'), mode="background", element=Element(3, "field", "To"),
+                      window=elsewhere).decision == "allow"
+
+
+def test_what_looks_like_a_path():
+    assert all(looks_like_path(t) for t in (DECK, "D:/decks/q3.pdf", "~/deck.pptx", "file:///C:/x.docx",
+                                            "Deck One.pptx", "sam@example.com, C:\\x\\deck.pptx"))
+    assert not any(looks_like_path(t) for t in ("sam@example.com", "kim@site.zip; lee@site.md", "Q3 deck v1.2",
+                                                "Re: plans for 2027", ""))
+    assert is_mail_field(Element(1, "combobox", "To recipients"), None)  # the name says it, whatever the window
+    assert not is_mail_field(Element(1, "button", "To recipients"), GMAIL_COMPOSE)
+    copy = WindowInfo(hwnd=9, app="explorer", title="Copy items")
+    assert not is_mail_field(Element(1, "field", "Destination folder"), copy)  # a path belongs there
+    assert is_mail_field(Element(1, "combobox", "Destinatarios"), None)

@@ -105,6 +105,45 @@ BROWSERS = frozenset({"chrome", "msedge", "firefox", "brave", "opera", "vivaldi"
 _WEB_CHAT = re.compile(r"\b(?:whatsapp|telegram|messenger|slack|discord|teams|signal|google chat)\b")
 _WEB_MAIL = re.compile(r"\b(?:gmail|outlook|yahoo mail|proton mail|inbox)\b")
 
+# A file path never goes into an email's To, Cc, Bcc or Subject: attaching is web.mail_attach's job. (The
+# model's fallback once typed a deck's path into Gmail's To box.) Field names casefolded, in the languages
+# the mail services show; "starts with" (Gmail says "To recipients").
+_MAIL_FIELD_NAMES = ("to", "cc", "bcc", "subject", "add a subject", "para", "cco", "asunto", "à", "cci", "objet",
+                     "aan", "onderwerp", "an", "betreff", "إلى", "الى", "نسخة", "نسخة مخفية", "الموضوع",
+                     "assunto", "oggetto")
+_RECIPIENT_WORDS = re.compile(r"recipient|destinat(?:ari|aire|ári)|ontvanger|empfänger|مستلم")  # not "destination"
+_MAIL_FIELD_ROLES = frozenset({"field", "edit", "combobox"})
+_DOC_EXTENSION = re.compile(
+    r"\.(?:pptx?|pptm|ppsx?|potx|docx?|docm|dotx|xlsx?|xlsm|xlsb|csv|pdf|txt|rtf|odt|ods|odp|zip|rar|7z|png|jpe?g"
+    r"|gif|bmp|webp|heic|tiff?|svg|mp3|wav|m4a|mp4|mov|avi|mkv|wmv|msg|eml|json|xml|html?)$", re.I)
+_DRIVE_PATH = re.compile(r"(?<![a-z0-9])[a-z]:[\\/]|\bfile:/|(?:^|[\s(])(?:~|%[a-z_]+%)[\\/]", re.I)
+PATH_IN_MAIL_FIELD = N_("A file path does not go in an email's To, Cc, Bcc or Subject, so Vayke will not put it "
+                        "there. To attach the file, use web.mail_attach (or attachments in web.mail_draft).")
+
+
+def looks_like_path(text: str) -> bool:
+    """Does ``text`` hold a file path or a file name: a drive letter, a backslash, or a word ending in a
+    document's extension (an email address is never one: "sam@site.zip" is not a file)?"""
+    t = str(text or "").strip()
+    if not t:
+        return False
+    if "\\" in t or _DRIVE_PATH.search(t):
+        return True
+    return any(w and "@" not in w and _DOC_EXTENSION.search(w) for w in re.split(r"[\s,;<>()\"']+", t))
+
+
+def is_mail_field(element: Element | None, window: WindowInfo | None) -> bool:
+    """Is ``element`` an email's To, Cc, Bcc or Subject box?"""
+    if element is None or element.role not in _MAIL_FIELD_ROLES:
+        return False
+    name = " ".join(str(element.name or "").casefold().replace(":", " ").replace("*", " ").split())
+    if not name:
+        return False
+    if _RECIPIENT_WORDS.search(name):
+        return True
+    return _is_mail(window) and any(name == w or name.startswith(w + " ") for w in _MAIL_FIELD_NAMES)
+
+
 # File types that run code when opened.
 RUNNABLE_EXTENSIONS: tuple[str, ...] = (
     "exe", "msi", "bat", "cmd", "ps1", "vbs", "js", "scr", "reg", "lnk",
@@ -848,6 +887,8 @@ class SafetyGate:
             ran = _text_verdict(line, "run")
             if ran is not None and ran.decision == "deny":
                 return ran
+        if looks_like_path(cmd.text) and is_mail_field(element, seen.window):
+            return Verdict("deny", PATH_IN_MAIL_FIELD)
         if element is not None and element.secure:
             return Verdict("confirm", N_("This is a password field, so Vayke asks before typing into it."), "credentials")
         labelled = self._label(cmd, element, recent_text)

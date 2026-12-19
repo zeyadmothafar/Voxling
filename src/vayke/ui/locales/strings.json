@@ -3205,161 +3205,165 @@
     "where": "src/vayke/core/private.py:49"
   },
   {
+    "text": "A file path does not go in an email's To, Cc, Bcc or Subject, so Vayke will not put it there. To attach the file, use web.mail_attach (or attachments in web.mail_draft).",
+    "where": "src/vayke/core/safety.py:120"
+  },
+  {
     "text": "it looks like a command that erases files or a whole drive",
-    "where": "src/vayke/core/safety.py:118",
+    "where": "src/vayke/core/safety.py:157",
     "note": "the end of \"Vayke will not type this because {reason}.\""
   },
   {
     "text": "it looks like a command that changes how Windows starts or is protected",
-    "where": "src/vayke/core/safety.py:119",
+    "where": "src/vayke/core/safety.py:158",
     "note": "the end of \"Vayke will not type this because {reason}.\""
   },
   {
     "text": "it looks like a command that shuts down or restarts the computer",
-    "where": "src/vayke/core/safety.py:120",
+    "where": "src/vayke/core/safety.py:159",
     "note": "the end of \"Vayke will not type this because {reason}.\""
   },
   {
     "text": "it looks like a command that adds a user account",
-    "where": "src/vayke/core/safety.py:121",
+    "where": "src/vayke/core/safety.py:160",
     "note": "the end of \"Vayke will not type this because {reason}.\""
   },
   {
     "text": "it looks like a command that downloads and runs a program",
-    "where": "src/vayke/core/safety.py:122",
+    "where": "src/vayke/core/safety.py:161",
     "note": "the end of \"Vayke will not type this because {reason}.\""
   },
   {
     "text": "it looks like a command that turns off Windows security",
-    "where": "src/vayke/core/safety.py:123",
+    "where": "src/vayke/core/safety.py:162",
     "note": "the end of \"Vayke will not type this because {reason}.\""
   },
   {
     "text": "it is a kind of link that has been used to run harmful programs",
-    "where": "src/vayke/core/safety.py:124",
+    "where": "src/vayke/core/safety.py:163",
     "note": "the end of \"Vayke will not open this because {reason}.\""
   },
   {
     "text": "Vayke will not type this because {reason}.",
-    "where": "src/vayke/core/safety.py:128",
+    "where": "src/vayke/core/safety.py:167",
     "note": "why Vayke refuses a step; {reason} is a reason such as \"it looks like a command that adds a user account\" Placeholders {reason} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Vayke will not open this because {reason}.",
-    "where": "src/vayke/core/safety.py:129",
+    "where": "src/vayke/core/safety.py:168",
     "note": "why Vayke refuses a step; {reason} is a reason such as \"it looks like a command that adds a user account\" Placeholders {reason} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Vayke will not run this because {reason}.",
-    "where": "src/vayke/core/safety.py:130",
+    "where": "src/vayke/core/safety.py:169",
     "note": "why Vayke refuses a step; {reason} is a reason such as \"it looks like a command that adds a user account\" Placeholders {reason} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "This command deletes a folder and everything in it.",
-    "where": "src/vayke/core/safety.py:215"
+    "where": "src/vayke/core/safety.py:254"
   },
   {
     "text": "Shift+Delete deletes for good, without the Recycle Bin.",
-    "where": "src/vayke/core/safety.py:216"
+    "where": "src/vayke/core/safety.py:255"
   },
   {
     "text": "\"{name}\" opens a command shell or a system tool, so Vayke asks first.",
-    "where": "src/vayke/core/safety.py:543, src/vayke/core/safety.py:571, src/vayke/skills/apps.py:992",
+    "where": "src/vayke/core/safety.py:582, src/vayke/core/safety.py:610, src/vayke/skills/apps.py:992",
     "note": "Why Vayke asks first or will not do a step: under the confirmation, or under the step. Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" is a program or script file, and opening it runs it.",
-    "where": "src/vayke/core/safety.py:546, src/vayke/core/safety.py:577, src/vayke/skills/apps.py:995, src/vayke/skills/apps.py:1071, src/vayke/skills/files.py:2024",
+    "where": "src/vayke/core/safety.py:585, src/vayke/core/safety.py:616, src/vayke/skills/apps.py:995, src/vayke/skills/apps.py:1071, src/vayke/skills/files.py:2024",
     "note": "Why Vayke asks first or will not do a step: under the confirmation, or under the step. Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" is on another computer or a network share, so Vayke asks first.",
-    "where": "src/vayke/core/safety.py:549",
+    "where": "src/vayke/core/safety.py:588",
     "note": "Why Vayke asks first or will not do a step: under the confirmation, or under the step. Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" is a link that another app opens, so Vayke asks first.",
-    "where": "src/vayke/core/safety.py:555",
+    "where": "src/vayke/core/safety.py:594",
     "note": "Why Vayke asks first or will not do a step: under the confirmation, or under the step. Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{label}\" looks like it pays for or orders something.",
-    "where": "src/vayke/core/safety.py:584",
+    "where": "src/vayke/core/safety.py:623",
     "note": "why Vayke asks first; {label} is the caption of a button Placeholders {label} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "\"{label}\" looks like it deletes something.",
-    "where": "src/vayke/core/safety.py:585",
+    "where": "src/vayke/core/safety.py:624",
     "note": "why Vayke asks first; {label} is the caption of a button Placeholders {label} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "\"{label}\" looks like it sends or publishes something.",
-    "where": "src/vayke/core/safety.py:586",
+    "where": "src/vayke/core/safety.py:625",
     "note": "why Vayke asks first; {label} is the caption of a button Placeholders {label} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "\"{label}\" looks like it signs you in with what was just typed.",
-    "where": "src/vayke/core/safety.py:587",
+    "where": "src/vayke/core/safety.py:626",
     "note": "why Vayke asks first; {label} is the caption of a button Placeholders {label} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Vayke does not know the mode \"{mode}\", so it will not act.",
-    "where": "src/vayke/core/safety.py:794, src/vayke/skills/runner.py:646",
+    "where": "src/vayke/core/safety.py:833, src/vayke/skills/runner.py:646",
     "note": "Why Vayke asks first or will not do a step: under the confirmation, or under the step. Placeholders {mode} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "In \"Show me how\", Vayke only shows you where things are; it never clicks or types.",
-    "where": "src/vayke/core/safety.py:797",
+    "where": "src/vayke/core/safety.py:836",
     "note": "Why Vayke asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Vayke does not act on its own windows.",
-    "where": "src/vayke/core/safety.py:800, src/vayke/skills/apps.py:950",
+    "where": "src/vayke/core/safety.py:839, src/vayke/skills/apps.py:950",
     "note": "Why Vayke asks first or will not do a step: under the confirmation, or under the step. Why a step did not work. Shown under a step in the panel's list of what Vayke did."
   },
   {
     "text": "This window runs as administrator, so Vayke cannot and will not control it.",
-    "where": "src/vayke/core/safety.py:802",
+    "where": "src/vayke/core/safety.py:841",
     "note": "Why Vayke asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "This is a password field, so Vayke asks before typing into it.",
-    "where": "src/vayke/core/safety.py:852",
+    "where": "src/vayke/core/safety.py:893",
     "note": "Why Vayke asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "This text ends with a new line, which sends the message in a chat app.",
-    "where": "src/vayke/core/safety.py:869",
+    "where": "src/vayke/core/safety.py:910",
     "note": "Why Vayke asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Win+R opens the Run dialog, which can start any program, so Vayke asks first.",
-    "where": "src/vayke/core/safety.py:899",
+    "where": "src/vayke/core/safety.py:940",
     "note": "Why Vayke asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Win+X opens a menu that can start a command shell or a system tool, so Vayke asks first.",
-    "where": "src/vayke/core/safety.py:902",
+    "where": "src/vayke/core/safety.py:943",
     "note": "Why Vayke asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "This deletes the selected files or folders.",
-    "where": "src/vayke/core/safety.py:913",
+    "where": "src/vayke/core/safety.py:954",
     "note": "Why Vayke asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Pressing Enter here may send the message Vayke just typed.",
-    "where": "src/vayke/core/safety.py:918",
+    "where": "src/vayke/core/safety.py:959",
     "note": "Why Vayke asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Alt+S sends the email in this app.",
-    "where": "src/vayke/core/safety.py:920",
+    "where": "src/vayke/core/safety.py:961",
     "note": "Why Vayke asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Pressing Enter would start a command shell or a system tool, so Vayke asks first.",
-    "where": "src/vayke/core/safety.py:931",
+    "where": "src/vayke/core/safety.py:972",
     "note": "Why Vayke asks first or will not do a step: under the confirmation, or under the step."
   },
   {
@@ -5949,7 +5953,7 @@
   },
   {
     "text": "Could not open {what}: {detail}",
-    "where": "src/vayke/skills/web.py:151, src/vayke/skills/webmail.py:434",
+    "where": "src/vayke/skills/web.py:151, src/vayke/skills/webmail.py:606",
     "note": "Placeholders {detail}, {what} are filled in by Vayke: keep them, you may move them. {detail} is the service's own explanation, usually in English."
   },
   {
@@ -6027,7 +6031,7 @@
   },
   {
     "text": "The subject cannot have line breaks.",
-    "where": "src/vayke/skills/web.py:387, src/vayke/skills/webmail.py:405"
+    "where": "src/vayke/skills/web.py:387, src/vayke/skills/webmail.py:577"
   },
   {
     "text": "The email is too long to open this way; shorten the text, or use the office skills to draft it in Outlook.",
@@ -6039,65 +6043,82 @@
   },
   {
     "text": "a new email",
-    "where": "src/vayke/skills/web.py:419, src/vayke/skills/webmail.py:434"
+    "where": "src/vayke/skills/web.py:419, src/vayke/skills/webmail.py:606"
   },
   {
     "text": "Vayke did not find a new email open in Gmail or Outlook on the web. Open a new email first, or ask Vayke to write one.",
-    "where": "src/vayke/skills/webmail.py:71"
+    "where": "src/vayke/skills/webmail.py:75"
   },
   {
     "text": "Vayke could not find the attach button in the new email.",
-    "where": "src/vayke/skills/webmail.py:73"
-  },
-  {
-    "text": "More than one email is being written in that window. Close the others, or attach the file yourself.",
-    "where": "src/vayke/skills/webmail.py:74"
-  },
-  {
-    "text": "The window for choosing a file did not open.",
-    "where": "src/vayke/skills/webmail.py:76"
-  },
-  {
-    "text": "Vayke could not fill in the window for choosing a file, so it closed it.",
     "where": "src/vayke/skills/webmail.py:77"
   },
   {
-    "text": "The window for choosing a file did not take the file, so Vayke closed it.",
+    "text": "The attach button in the new email did not respond.",
     "where": "src/vayke/skills/webmail.py:78"
   },
   {
+    "text": "More than one email is being written in that window. Close the others, or attach the file yourself.",
+    "where": "src/vayke/skills/webmail.py:79"
+  },
+  {
+    "text": "The window for choosing a file did not open.",
+    "where": "src/vayke/skills/webmail.py:81"
+  },
+  {
+    "text": "Vayke could not fill in the window for choosing a file, so it closed it.",
+    "where": "src/vayke/skills/webmail.py:82"
+  },
+  {
+    "text": "The window for choosing a file did not take the file, so Vayke closed it.",
+    "where": "src/vayke/skills/webmail.py:83"
+  },
+  {
+    "text": "The new email does not show the file as attached.",
+    "where": "src/vayke/skills/webmail.py:84"
+  },
+  {
+    "text": "The new email opened, but Vayke did not find it ready in the browser. If it asks you to sign in, sign in first.",
+    "where": "src/vayke/skills/webmail.py:85"
+  },
+  {
+    "text": "\"{name}\" is not attached. The email is open and not sent: drag the file into it, or ask Vayke to show the file in its folder.",
+    "where": "src/vayke/skills/webmail.py:87",
+    "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
+  },
+  {
     "text": "\"{name}\" is not a file Vayke can find. Give its full path.",
-    "where": "src/vayke/skills/webmail.py:79",
+    "where": "src/vayke/skills/webmail.py:89",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" is larger than 25 MB, too big to attach to an email. Share it from OneDrive or Google Drive instead.",
-    "where": "src/vayke/skills/webmail.py:80",
+    "where": "src/vayke/skills/webmail.py:90",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Vayke attaches at most 10 files to one email.",
-    "where": "src/vayke/skills/webmail.py:82"
+    "where": "src/vayke/skills/webmail.py:92"
   },
   {
     "text": "This conversation stays on this PC, so Vayke does not upload files to a web mail service.",
-    "where": "src/vayke/skills/webmail.py:83"
+    "where": "src/vayke/skills/webmail.py:93"
   },
   {
     "text": "Say which file to attach.",
-    "where": "src/vayke/skills/webmail.py:381"
+    "where": "src/vayke/skills/webmail.py:542"
   },
   {
     "text": "The email is too long to open this way; shorten the text, or ask for an Outlook draft on this PC.",
-    "where": "src/vayke/skills/webmail.py:416"
+    "where": "src/vayke/skills/webmail.py:588"
   },
   {
     "text": "Vayke writes web emails in Gmail or Outlook on the web.",
-    "where": "src/vayke/skills/webmail.py:426"
+    "where": "src/vayke/skills/webmail.py:598"
   },
   {
     "text": "Something went wrong while writing the email.",
-    "where": "src/vayke/skills/webmail.py:471"
+    "where": "src/vayke/skills/webmail.py:649"
   },
   {
     "text": "Use your mouse and keyboard, click and type anywhere",
