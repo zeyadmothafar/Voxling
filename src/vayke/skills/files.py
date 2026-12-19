@@ -1061,6 +1061,12 @@ INDEX_ROWS_MAX = search_index.TOP_MAX
 FIND_KNOWN_DEPTH = 2  # the known folders' own items and two levels of subfolders
 FIND_KNOWN_SCAN_MAX = 20_000  # items the known-folder stage looks at, in all
 FIND_KNOWN_TIME_S = 1.5
+# Once the list is full, the search goes on counting (nothing more is listed) for at most this long, so the
+# total is often true even without count. Cut short, the total is a floor: "at least N". With count (a "how
+# many" question) it always walks, counting until the search's own time limit: the index can miss whole
+# folders (on a real PC it knew 179 of the 244 PDFs in Downloads). The index still lists the newest first
+# and keeps a walk cut short from reporting less than the index already knows.
+FIND_COUNT_TIME_S = 1.0
 
 
 def _known_search_folders(ctx: SkillContext) -> list[Path]:
@@ -1087,7 +1093,7 @@ class _Find:
 
     def __init__(self, root: Path, ctx: SkillContext, *, kind: str, extensions: set[str], name_pattern: str,
                  text: str, since: float | None, include_hidden: bool, limit: int, current_only: bool,
-                 deadline: float):
+                 deadline: float, count_all: bool = False):
         self.ctx = ctx
         self.root = str(root)
         self.root_parts = tuple(p.lower() for p in root.parts)
@@ -1096,7 +1102,7 @@ class _Find:
         self.needle = text.casefold()
         self.matches_name = _name_matcher(name_pattern)
         self.since, self.include_hidden, self.limit = since, include_hidden, limit
-        self.current_only, self.deadline = current_only, deadline
+        self.current_only, self.deadline, self.count_all = current_only, deadline, count_all
         self.files_only = kind == "file" or bool(text) or bool(extensions)
         self.areas = _Areas(ctx)
         self.guard = _SecretGuard()
@@ -1106,6 +1112,11 @@ class _Find:
         self.seen: set[str] = set()
         self._dir_ok: dict[str, bool] = {}
         self.index_whole = False  # the index answered, and its answer is not cut short
+        self.index_full = False  # the index sent a full page: it may know more than it sent
+        self.total = 0  # distinct matches seen by every stage, listed or not
+        self.counting = False  # the list is full: matches are only counted now
+        self.count_until = 0.0
+        self.count_cut = False  # counting stopped before the search was done: total is a floor
 
     # ----------------------------------------------------------------- the rules
 
@@ -1135,6 +1146,7 @@ class _Find:
         if key in self.seen:
             return None
         self.seen.add(key)
+        self.total += 1
         item: dict[str, Any] = {"path": path, "kind": "folder" if is_dir else "file", "modified": _iso(st.st_mtime)}
         if not is_dir:
             item["size"] = int(st.st_size)
@@ -1205,7 +1217,8 @@ class _Find:
             if item is not None:
                 found.append(item)
         # the whole answer, unless the page was full and too few rows passed the rules
-        self.index_whole = len(rows) < top or len(found) >= self.limit
+        self.index_full = len(rows) >= top
+        self.index_whole = not self.index_full or len(found) >= self.limit
         return found, len(rows)
 
     # ----------------------------------------------------------------- stages 2 and 3: looking at the folders
@@ -1237,6 +1250,27 @@ class _Find:
                 starts.append((path, parent_parts + (name.lower(),)))
         return starts if keys else [(self.root, self.root_parts)]  # the root lies inside a known folder
 
+    def start_counting(self) -> None:
+        """The list is full: from now on matches are counted, not listed, for at most FIND_COUNT_TIME_S
+        (with count: until the search's own time limit)."""
+        if not self.counting:
+            self.counting = True
+            self.count_until = self.deadline if self.count_all else min(self.deadline, _clock() + FIND_COUNT_TIME_S)
+
+    def _name_rejects(self, name: str) -> bool:
+        """A file whose name alone rules it out (``_wanted``'s name checks), so its details are not read."""
+        if self.kind == "folder":
+            return True
+        if self.extensions and (_name_ext(name) not in self.extensions or name.startswith("~$")):
+            return True
+        return not self.matches_name(name)
+
+    def _count_over(self, now: float) -> bool:
+        if self.scanned >= FIND_SCAN_MAX or now > self.count_until:
+            self.stopped, self.count_cut = "limit", True
+            return True
+        return False
+
     def scan(self, starts: list[tuple[str, tuple[str, ...]]], sink: list[tuple[float, dict[str, Any]]], *,
              max_depth: int | None = None, until: float | None = None, scan_max: int | None = None,
              stop_at_limit: bool = True) -> None:
@@ -1258,22 +1292,27 @@ class _Find:
                 for entry in it:
                     self.scanned += 1
                     own_scanned += 1
-                    if self.scanned >= FIND_SCAN_MAX:
+                    if self.scanned >= FIND_SCAN_MAX and not self.counting:
                         self.stopped = "scan"
                         break
                     now = _clock()
-                    if now > self.deadline:
+                    if self.counting:
+                        if self._count_over(now):
+                            break
+                    elif now > self.deadline:
                         self.stopped = "time"
                         break
                     if (until is not None and now > until) or (scan_max is not None and own_scanned > scan_max):
                         halted = True
                         break
+                    name = entry.name
                     try:
-                        st = entry.stat(follow_symlinks=False)
                         is_dir = entry.is_dir(follow_symlinks=False)
+                        if not is_dir and self._name_rejects(name):
+                            continue  # cannot match: most files end here, without reading their details
+                        st = entry.stat(follow_symlinks=False)
                     except OSError:
                         continue
-                    name = entry.name
                     if not self.include_hidden and _hidden_name(name, st):
                         continue
                     if is_dir:
@@ -1286,18 +1325,21 @@ class _Find:
                         continue
                     if self.text and not _file_contains(Path(entry.path), self.needle, st.st_size, st):
                         continue
-                    item = self._item(entry.path, st, is_dir)
-                    if item is None:
+                    item = self._item(entry.path, st, is_dir)  # counted in self.total
+                    if item is None or self.counting:
                         continue
                     sink.append(item)
                     if stop_at_limit and len(sink) >= self.limit:
-                        self.stopped = "limit"
-                        break
+                        self.start_counting()  # the list is full; count the rest
                 subfolders.sort(key=lambda s: s[0])
                 stack.extend((path, parts + (lname,), depth + 1) for lname, path in reversed(subfolders))
             if halted:
                 return
-            if not self.stopped and _clock() > self.deadline:
+            if self.stopped:
+                continue
+            if self.counting:
+                self._count_over(_clock())
+            elif _clock() > self.deadline:
                 self.stopped = "time"
 
 
@@ -1323,6 +1365,9 @@ class _Find:
         "limit": {"type": "integer", "minimum": 1, "maximum": FIND_LIMIT_MAX, "default": 50},
         "time_limit_s": {"type": "number", "minimum": 1, "maximum": FIND_TIME_MAX_S, "default": 10},
         "include_hidden": {"type": "boolean", "default": False},
+        "count": {"type": "boolean", "default": False,
+                  "description": 'True for "how many" questions: look in every folder (the search index can '
+                                 "miss some) so data.total is the true number. Slower on a big folder."},
     }, []),
     risk=_find_risk, describe=_describe_find, prepare=_prepare_find,
 )
@@ -1346,9 +1391,10 @@ def find(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     limit = max(1, min(int(args.get("limit") or 50), FIND_LIMIT_MAX))
     time_limit = max(1.0, min(float(args.get("time_limit_s") or 10), FIND_TIME_MAX_S))
     since = time.time() - int(args["modified_within_days"]) * 86400 if args.get("modified_within_days") else None
+    count_all = args.get("count") is True
     search = _Find(root, ctx, kind=kind, extensions=extensions, name_pattern=name_pattern, text=text, since=since,
                    include_hidden=bool(args.get("include_hidden")), limit=limit, current_only=current_only,
-                   deadline=_clock() + time_limit)
+                   deadline=_clock() + time_limit, count_all=count_all)
     timing: list[str] = []
     found: list[tuple[float, dict[str, Any]]] = []
     source = "walk"
@@ -1362,40 +1408,65 @@ def find(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                       f"{(time.perf_counter() - t) * 1000:.0f} ms")
         t = time.perf_counter()
         known: list[tuple[float, dict[str, Any]]] = []
-        if not search.stopped:
+        if not search.stopped and not count_all:  # with count the walk looks everywhere anyway
             search.scan(search.known_starts(_known_search_folders(ctx)), known, max_depth=FIND_KNOWN_DEPTH,
                         until=_clock() + FIND_KNOWN_TIME_S, scan_max=FIND_KNOWN_SCAN_MAX, stop_at_limit=False)
         timing.append(f"known folders: {len(known)} found, {(time.perf_counter() - t) * 1000:.0f} ms")
         found = sorted((from_index or []) + known, key=lambda f: f[0], reverse=True)  # newest first
-        if len(found) >= limit and not search.stopped:
-            search.stopped = "limit"
-        found = found[:limit]
+        found = found[:limit]  # search.total still counts every one
         if found:
             source = "index" if from_index else "folders"
     # The whole walk: when the index and the known folders found nothing, or after the known folders when
-    # the index could not answer (it may simply be off) or its page was cut short, and always for text and
-    # the current folder.
-    if not search.stopped and (not found or not index_answered):
+    # the index could not answer (it may simply be off) or its page was cut short, and always for text, the
+    # current folder and count. With the list full it only counts: briefly, or with count to the time limit.
+    # Not after an index answer with less than a full page: that stays fast, and its total is a floor.
+    walked = False
+    listing = not found or not index_answered
+    counting = count_all or (len(found) >= limit and not (index_answered and not search.index_full))
+    if not search.stopped and (listing or counting):
         t = time.perf_counter()
         before = len(found)
+        if before >= limit:
+            search.start_counting()  # nothing more to list: count only
+        else:
+            source = "walk"
         search.scan([(search.root, search.root_parts)], found)
-        source = "walk"
+        walked = True
         timing.append(f"walk: {len(found) - before} found, {(time.perf_counter() - t) * 1000:.0f} ms")
+    if len(found) >= limit and not search.stopped:
+        search.stopped = "limit"
     results = [item for _mtime, item in found]
     stopped = search.stopped
-    log.info("files.find: answered by the %s (%s); %d items looked at, %d matches, stopped: %s",
-             source, "; ".join(timing), search.scanned, len(results), stopped or "no")
+    total = max(search.total, len(results))
+    # Only a walk that reached its end saw every match: the index can miss whole folders.
+    exact = walked and not search.count_cut and stopped not in ("time", "scan")
+    floor = not exact and (bool(stopped) or search.count_cut)  # cut short: there are more
+    log.info("files.find: answered by the %s (%s); %d items looked at, %d matches (total %s%d), stopped: %s",
+             source, "; ".join(timing), search.scanned, len(results), "" if exact else "at least ", total,
+             stopped or "no")
     what = f'"{name_pattern}"' if name_pattern else ""
     if text:
         what = (what + " containing " if what else "files containing ") + f'"{text}"'
     if extensions:
         what += (" with " if what else "") + "extensions " + ", ".join(sorted(extensions))
-    summary = f"Found {len(results)} match{'es' if len(results) != 1 else ''} for {what} in \"{root}\""
-    summary += {"limit": f"; stopped at the limit of {limit}.",
-                "time": f"; stopped after {time_limit:g} seconds, so there may be more.",
-                "scan": f"; stopped after looking at {FIND_SCAN_MAX} items, so there may be more."}.get(stopped, ".")
+    where = (f'"{root}" (this folder only, not its subfolders)' if current_only
+             else f'"{root}" and its subfolders')
+    summary = (f"Found {'at least ' if floor else ''}{total} match{'es' if total != 1 else ''} for {what} "
+               f"in {where}")
+    if stopped == "limit":
+        summary += f"; listed {len(results)} (the limit of {limit})"
+        summary += ", and stopped counting before the end, so there may be more." if search.count_cut else "."
+    else:
+        summary += {"time": f"; stopped after {time_limit:g} seconds, so there may be more.",
+                    "scan": f"; stopped after looking at {FIND_SCAN_MAX} items, so there may be more."}.get(
+            stopped, ".")
+    if floor:
+        summary += f' Say "at least {total}", never just {total}.'
+        if not count_all:
+            summary += " For the exact number, call files.find again with count true."
     complete = not stopped or (stopped == "limit" and not current_only)
     return SkillResult(True, summary, {"folder": str(root), "matches": results, "count": len(results),
+                                       "total": total, "total_exact": exact, "subfolders": not current_only,
                                        "scanned": search.scanned, "complete": complete,
                                        "stopped": stopped, "source": source})
 
