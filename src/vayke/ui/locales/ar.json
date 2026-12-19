@@ -1788,6 +1788,8 @@
   "Vayke confirmation": "تأكيد من Vayke",
   "Vayke could not bring that window to the front, so it did not click or type anything. Click the window once, then ask again.": "تعذّر على Vayke إظهار تلك النافذة في المقدمة، لذا لم ينقر أو يكتب أي شيء. انقر النافذة مرة واحدة، ثم اطلب مجددًا.",
   "Vayke could not bring the browser window with the video to the front.": "تعذّر على Vayke جلب نافذة المتصفح التي فيها الفيديو إلى المقدمة.",
+  "Vayke could not check the window in front for password fields, so it did not look at the screen. Try again in a moment.": "تعذّر على Vayke التحقق من حقول كلمات المرور في النافذة الأمامية، لذا لم ينظر إلى الشاشة. حاول مجددًا بعد قليل.",
+  "Vayke could not check the window in front for password fields, so it took no screenshot. Try again in a moment.": "تعذّر على Vayke التحقق من حقول كلمات المرور في النافذة الأمامية، لذا لم يلتقط لقطة شاشة. حاول مجددًا بعد قليل.",
   "Vayke could not check these files first, so it asks.": "لم يستطع Vayke فحص هذه الملفات مسبقًا، لذلك يستأذنك.",
   "Vayke could not check your app permissions, so it did not do this.": "لم يتمكن Vayke من التحقق من أذونات تطبيقاتك، لذلك لم ينفذ هذا.",
   "Vayke could not do that as it was asked.": "لم يستطع Vayke فعل ذلك كما طُلب.",

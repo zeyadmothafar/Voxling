@@ -135,12 +135,15 @@ class WindowsClipboard:
 
 
 class WindowsGrabber:
-    """Screen pixels through ``vayke.win.capture.ScreenCapture`` (Vayke's windows are left out of its grabs)."""
+    """Screen pixels through ``vayke.win.capture.ScreenCapture`` (Vayke's windows are left out of its grabs),
+    with password fields and the Windows credential dialogs painted over (``vayke.win.secret_mask``)."""
 
     def __init__(self) -> None:
         from vayke.win.capture import ScreenCapture
+        from vayke.win.secret_mask import for_this_pc
 
         self._cap = ScreenCapture()
+        self._secrets = for_this_pc()
 
     def displays(self) -> list[Any]:
         return self._cap.displays()
@@ -156,10 +159,13 @@ class WindowsGrabber:
 
         from vayke.core.types import Display
 
+        from vayke.win.capture import blank_image
+
         x, y, w, h = rect
+        blank = self._secrets.areas(tuple(rect))  # raises SecretsUnknown before anything is captured
         try:
             raw = self._cap._grab_raw(Display(id=0, x=x, y=y, width=w, height=h))
-            return Image.frombuffer("RGB", (w, h), raw, "raw", "BGRX", 0, 1).copy()
+            return blank_image(Image.frombuffer("RGB", (w, h), raw, "raw", "BGRX", 0, 1).copy(), blank, tuple(rect))
         finally:
             self._cap.close()
 
@@ -338,7 +344,15 @@ def _screenshot(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     else:
         region = everything
         what = "the whole screen" if len(displays) == 1 else f"all {len(displays)} displays"
-    image = grabber.grab(region)
+    try:
+        image = grabber.grab(region)
+    except Exception as exc:
+        from vayke.win.capture import SecretsUnknown
+
+        if not isinstance(exc, SecretsUnknown):
+            raise
+        raise Refused(N_("Vayke could not check the window in front for password fields, so it took no "
+                         "screenshot. Try again in a moment.")) from None
     width, height = image.size
     data: dict[str, Any] = {"width": width, "height": height, "target": target, "copied": False}
     done: list[str] = []

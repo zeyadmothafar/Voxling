@@ -9,14 +9,18 @@ knowing about them:
 * ``ScopedCapture.grab``: everything but the shared window's visible part (and
   every window of a hidden app) is masked before the picture is encoded. While
   the shared window is closed or minimised it raises ``SharedWindowGone`` and no
-  picture goes out.
+  picture goes out. Password fields, PIN and code boxes and the Windows
+  credential dialogs are painted over in every picture, shared or not
+  (``vayke.win.secret_mask``); when the window in front cannot be read for
+  them it raises ``SecretsUnknown`` and no picture goes out.
 * ``ScopedElements``: the UI Automation tree of a window that is not shared, or
   of a hidden app, reads as empty; controls under something masked are dropped.
 * ``ScopedShell.foreground``: while one window is shared, it is "the window in
   front" (so the right display is captured and the right window read and
   acted in), unless one of its own dialogs or menus is in front.
 
-With nothing limited each call goes straight to the backend it wraps.
+With nothing limited each call goes straight to the backend it wraps, password
+fields still painted over.
 """
 from __future__ import annotations
 
@@ -26,7 +30,9 @@ from typing import Any
 
 from vayke.core import access as _access
 from vayke.core.types import ElementTable, Rect, WindowInfo
-from vayke.win.capture import CaptureError, ScreenCapture, mask_frame, mask_image, nearest_display
+from vayke.win.capture import (CaptureError, ScreenCapture, SecretsUnknown, blank_image, mask_frame, mask_image,
+                               nearest_display)
+from vayke.win.secret_mask import UNKNOWN, SecretMask
 
 log = logging.getLogger("vayke.scoped")
 
@@ -61,7 +67,14 @@ class _Wrapper:
 
 
 class ScopedCapture(_Wrapper):
-    """A ``CaptureBackend`` whose pictures show only what the user shares."""
+    """A ``CaptureBackend`` whose pictures show only what the user shares, and never a secret field.
+
+    ``secrets``: what to paint over (``SecretMask``); None for a backend that is not the real screen
+    and has nothing to read controls with (test doubles, the benchmark's sandbox)."""
+
+    def __init__(self, inner: Any, access: _access.Access | None, secrets: SecretMask | None = None) -> None:
+        super().__init__(inner, access)
+        self.secrets = secrets
 
     def _keep(self, area: Rect) -> list[Rect] | None:
         assert self.access is not None
@@ -87,15 +100,32 @@ class ScopedCapture(_Wrapper):
             return self._inner.displays()[0]
 
     def grab(self, display: Any = None, *, max_edge: int = 1280, quality: int = 70) -> Any:
-        if not self._limited():
-            return self._inner.grab(display, max_edge=max_edge, quality=quality)
-        display = self._display(display)
-        keep = self._keep(tuple(display.rect))
-        if keep is None:
+        keep = None
+        if self._limited():
+            display = self._display(display)
+            keep = self._keep(tuple(display.rect))
+        if self.secrets is None:
+            return self._encode(display, keep, None, max_edge, quality)
+        region = tuple(display.rect) if display is not None else None
+        # Asked before anything is captured: a window that cannot be read gives no picture at all.
+        blank, reused = self.secrets.lookup(region)
+        frame = self._encode(display, keep, blank, max_edge, quality)
+        if self.secrets.moved(frame, reused):
+            # The screen moved under an earlier read (a scroll, a new page): read again, paint again.
+            self.secrets.forget()
+            blank, _ = self.secrets.lookup(region)
+            frame = self._encode(display, keep, blank, max_edge, quality)
+            self.secrets.moved(frame, False)
+        return frame
+
+    def _encode(self, display: Any, keep: list[Rect] | None, blank: list[Rect] | None, max_edge: int,
+                quality: int) -> Any:
+        if keep is None and not blank:
             return self._inner.grab(display, max_edge=max_edge, quality=quality)
         if isinstance(self._inner, ScreenCapture):
-            return self._inner.grab(display, max_edge=max_edge, quality=quality, keep=keep)
-        return mask_frame(self._inner.grab(display, max_edge=max_edge, quality=quality), keep, quality=quality)
+            return self._inner.grab(display, max_edge=max_edge, quality=quality, keep=keep, blank=blank or None)
+        return mask_frame(self._inner.grab(display, max_edge=max_edge, quality=quality), keep, quality=quality,
+                          blank=blank)
 
     def region_grabber(self) -> Any:
         """A full-resolution grab of a screen rectangle as a PIL image, masked like every frame (for the
@@ -110,10 +140,14 @@ class ScopedCapture(_Wrapper):
             from vayke.core.types import Display
 
             keep = self._keep(tuple(rect)) if self._limited() else None
+            blank = self.secrets.areas(tuple(rect)) if self.secrets is not None else None
             x, y, w, h = rect
             raw = inner._grab_raw(Display(id=display_id, x=x, y=y, width=w, height=h))
             image = Image.frombuffer("RGB", (w, h), bytes(raw), "raw", "BGRX", 0, 1)
-            return mask_image(image, keep, tuple(rect)) if keep is not None else image
+            image = mask_image(image, keep, tuple(rect)) if keep is not None else image
+            if blank:
+                image = blank_image(image.copy() if image.readonly else image, blank, tuple(rect))
+            return image
 
         return grab
 
@@ -213,6 +247,15 @@ class ScopedElements(_Wrapper):
         region = tuple(frame.region) if frame is not None and getattr(frame, "region", None) else None
         return self._visible(table, region)
 
+    def secret_areas(self, hwnd: int) -> Any:
+        """Where a window has secret fields (``UIAElements.secret_areas``). A window Vayke may not see is
+        not read at all: it is masked whole in every picture already."""
+        if self._limited() and not self._may_read(hwnd):
+            from types import SimpleNamespace
+
+            return SimpleNamespace(rects=[], fields=0, ready=True)
+        return self._inner.secret_areas(hwnd)
+
     def focused_element(self, frame: Any, hwnd: int | None = None) -> Any:
         get = getattr(self._inner, "focused_element")
         if not self._limited():
@@ -231,8 +274,29 @@ class ScopedElements(_Wrapper):
         return element
 
 
+def secret_mask_for(capture: Any, shell: Any, elements: Any) -> SecretMask | None:
+    """The ``SecretMask`` for pictures from ``capture``: reading ``elements`` (its ``secret_areas``) for the
+    window ``shell`` puts in front. The real screen with nothing to read controls with gets a mask that
+    lets no picture out; a stand-in capture with nothing to read gets none (nothing to hide)."""
+    inner = getattr(elements, "unscoped", elements)
+    scan = getattr(elements, "secret_areas", None) if callable(getattr(inner, "secret_areas", None)) else None
+    real = isinstance(getattr(capture, "unscoped", capture), ScreenCapture)
+    if shell is None:
+        return SecretMask(_NoWindow(), None) if real else None
+    if not callable(scan):
+        return SecretMask(shell, None) if real else None
+    return SecretMask(shell, scan)
+
+
+class _NoWindow:
+    def foreground(self) -> None:
+        raise SecretsUnknown(UNKNOWN)
+
+
 def wrap(access: _access.Access | None, capture: Any, shell: Any, elements: Any) -> tuple[Any, Any, Any]:
-    """(capture, shell, elements) limited by ``access``; a backend that is None stays None."""
+    """(capture, shell, elements) limited by ``access``; a backend that is None stays None. Every
+    picture from the capture has secret fields painted over (``secret_mask_for``)."""
     scoped_shell = ScopedShell(shell, access) if shell is not None else None
-    return (ScopedCapture(capture, access) if capture is not None else None, scoped_shell,
-            ScopedElements(elements, access, shell) if elements is not None else None)
+    scoped_elements = ScopedElements(elements, access, shell) if elements is not None else None
+    secrets = secret_mask_for(capture, scoped_shell, scoped_elements) if capture is not None else None
+    return (ScopedCapture(capture, access, secrets) if capture is not None else None, scoped_shell, scoped_elements)

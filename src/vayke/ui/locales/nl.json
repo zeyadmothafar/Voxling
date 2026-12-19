@@ -1744,6 +1744,8 @@
   "Vayke confirmation": "Vayke-bevestiging",
   "Vayke could not bring that window to the front, so it did not click or type anything. Click the window once, then ask again.": "Vayke kon dat venster niet naar voren halen en heeft dus niets geklikt of getypt. Klik één keer op het venster en vraag het opnieuw.",
   "Vayke could not bring the browser window with the video to the front.": "Vayke kon het browservenster met de video niet naar voren halen.",
+  "Vayke could not check the window in front for password fields, so it did not look at the screen. Try again in a moment.": "Vayke kon het venster op de voorgrond niet controleren op wachtwoordvelden en heeft dus niet naar het scherm gekeken. Probeer het zo meteen opnieuw.",
+  "Vayke could not check the window in front for password fields, so it took no screenshot. Try again in a moment.": "Vayke kon het venster op de voorgrond niet controleren op wachtwoordvelden en heeft dus geen schermafbeelding gemaakt. Probeer het zo meteen opnieuw.",
   "Vayke could not check these files first, so it asks.": "Vayke kon deze bestanden niet eerst controleren, dus het vraagt het.",
   "Vayke could not check your app permissions, so it did not do this.": "Vayke kon je app-toestemmingen niet controleren en heeft het daarom niet gedaan.",
   "Vayke could not do that as it was asked.": "Vayke kon dat niet doen zoals het gevraagd werd.",
