@@ -409,7 +409,7 @@
   },
   {
     "text": "Check your internet connection and try again.",
-    "where": "src/vayke/brain/live/gemini.py:89, src/vayke/brain/live/openai_realtime.py:167, src/vayke/brain/live/session.py:487, src/vayke/voice/stt.py:273",
+    "where": "src/vayke/brain/live/gemini.py:89, src/vayke/brain/live/openai_realtime.py:167, src/vayke/brain/live/session.py:495, src/vayke/voice/stt.py:273",
     "note": "hint under an error in a conversation Hint under a notice or an error: what the user can do about it."
   },
   {
@@ -694,112 +694,112 @@
   },
   {
     "text": "a minute",
-    "where": "src/vayke/brain/live/session.py:228",
+    "where": "src/vayke/brain/live/session.py:230",
     "note": "a length of time inside a sentence A count: one of two forms (one / many); {n} is the number. Singular: 'a minute'; plural: '{n} minutes'."
   },
   {
     "text": "{n} minutes",
-    "where": "src/vayke/brain/live/session.py:228",
+    "where": "src/vayke/brain/live/session.py:230",
     "note": "a length of time inside a sentence A count: one of two forms (one / many); {n} is the number. Singular: 'a minute'; plural: '{n} minutes'. Placeholders {n} are filled in by Vayke: keep them, you may move them. {n} is a number."
   },
   {
     "text": "{n} second",
-    "where": "src/vayke/brain/live/session.py:231",
+    "where": "src/vayke/brain/live/session.py:233",
     "note": "a length of time inside a sentence A count: one of two forms (one / many); {n} is the number. Singular: '{n} second'; plural: '{n} seconds'. Placeholders {n} are filled in by Vayke: keep them, you may move them. {n} is a number."
   },
   {
     "text": "{n} seconds",
-    "where": "src/vayke/brain/live/session.py:231, src/vayke/brain/live/session.py:230",
+    "where": "src/vayke/brain/live/session.py:233, src/vayke/brain/live/session.py:232",
     "note": "a length of time inside a sentence A count: one of two forms (one / many); {n} is the number. Singular: '{n} second'; plural: '{n} seconds'. Placeholders {n} are filled in by Vayke: keep them, you may move them. {n} is a number."
   },
   {
     "text": "Vayke could not start the conversation.",
-    "where": "src/vayke/brain/live/session.py:487",
+    "where": "src/vayke/brain/live/session.py:495",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Vayke could not open the microphone or the speakers.",
-    "where": "src/vayke/brain/live/session.py:505",
+    "where": "src/vayke/brain/live/session.py:513",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Check that a microphone is connected and that Windows lets apps use it.",
-    "where": "src/vayke/brain/live/session.py:506",
+    "where": "src/vayke/brain/live/session.py:514",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation was cut off.",
-    "where": "src/vayke/brain/live/session.py:1034",
+    "where": "src/vayke/brain/live/session.py:1048",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Start it again in a moment.",
-    "where": "src/vayke/brain/live/session.py:1034",
+    "where": "src/vayke/brain/live/session.py:1048",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation hit a problem.",
-    "where": "src/vayke/brain/live/session.py:1148, src/vayke/brain/live/session.py:1150",
+    "where": "src/vayke/brain/live/session.py:1162, src/vayke/brain/live/session.py:1164",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "The camera is on. Vayke sees it instead of your screen.",
-    "where": "src/vayke/brain/live/session.py:1203",
+    "where": "src/vayke/brain/live/session.py:1222",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Say \"stop the camera\" when you're done.",
-    "where": "src/vayke/brain/live/session.py:1204",
+    "where": "src/vayke/brain/live/session.py:1223",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The camera stopped sending pictures. Vayke sees your screen again.",
-    "where": "src/vayke/brain/live/session.py:1207",
+    "where": "src/vayke/brain/live/session.py:1226",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "It may have been unplugged or taken by another app.",
-    "where": "src/vayke/brain/live/session.py:1208",
+    "where": "src/vayke/brain/live/session.py:1227",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The camera is off. Vayke sees your screen again.",
-    "where": "src/vayke/brain/live/session.py:1213",
+    "where": "src/vayke/brain/live/session.py:1232",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Could not hear that",
-    "where": "src/vayke/brain/live/session.py:1513, src/vayke/controller.py:1505, src/vayke/controller.py:1512",
+    "where": "src/vayke/brain/live/session.py:1538, src/vayke/controller.py:1505, src/vayke/controller.py:1512",
     "note": "Notice in the panel (and a Windows notification): what happened. Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
     "text": "No answer yet. Check your internet connection and try again.",
-    "where": "src/vayke/brain/live/session.py:1525, src/vayke/ui/widgets.py:3556",
+    "where": "src/vayke/brain/live/session.py:1552, src/vayke/ui/widgets.py:3556",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "The conversation ended after {span} of quiet.",
-    "where": "src/vayke/brain/live/session.py:2013",
+    "where": "src/vayke/brain/live/session.py:2201",
     "note": "Notice in the panel (and a Windows notification): what happened. {span} is a length of time, such as \"a minute\" Placeholders {span} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Start it again whenever you want to talk.",
-    "where": "src/vayke/brain/live/session.py:2014",
+    "where": "src/vayke/brain/live/session.py:2202",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation ended because it reached {span}.",
-    "where": "src/vayke/brain/live/session.py:2020",
+    "where": "src/vayke/brain/live/session.py:2208",
     "note": "Notice in the panel (and a Windows notification): what happened. {span} is the time limit, such as \"20 minutes\" Placeholders {span} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Start a new one whenever you want to keep going.",
-    "where": "src/vayke/brain/live/session.py:2021",
+    "where": "src/vayke/brain/live/session.py:2209",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Working",
-    "where": "src/vayke/brain/live/session.py:2266, src/vayke/ui/panel.py:73, src/vayke/ui/shell_live.py:49",
+    "where": "src/vayke/brain/live/session.py:2462, src/vayke/ui/panel.py:73, src/vayke/ui/shell_live.py:49",
     "note": "a one-word state beside the name Vayke at the top of the panel the live button while Vayke acts on the PC; best under ~22 characters"
   },
   {
