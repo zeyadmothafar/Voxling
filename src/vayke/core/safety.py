@@ -12,9 +12,12 @@ Vayke typed recently; it never calls a model.
 * ``allow``: everything else, and ``do`` (a background skill), which the
   ``SkillRunner`` judges by the skill's own risk.
 
-With ``confirmations=False``, and in Dry-run mode (nothing is posted), a
-``confirm`` becomes ``allow``; the verdict keeps its ``risk`` and ``reason``
-so the UI can still say what would have been asked. ``deny`` always stays.
+In Dry-run mode (nothing is posted) a ``confirm`` becomes ``allow``; the
+verdict keeps its ``risk`` and ``reason`` so the UI can still say what would
+have been asked. With ``confirmations=False`` an ordinary ``confirm`` becomes
+``allow`` the same way, but a protected one (money, credentials, personal data
+leaving the PC, security, unclear: the areas of ``core.allow_all``) still asks.
+``deny`` always stays.
 
 With ``allow_all`` (Allow everything, ``core.allow_all``) a ``confirm`` becomes an ``allow`` marked
 ``waived``, unless the step is in a protected area (money, credentials, personal data leaving the PC,
@@ -651,8 +654,10 @@ class SafetyGate:
             return limit
         if self.allow_all and mode in ("background", "drive") and cmd.acts and cmd.verb != "do":
             verdict = self._allow_all(cmd, verdict, seen, target)
-        elif verdict.decision == "confirm" and (mode == "dry-run" or not self.confirmations):
-            verdict = Verdict("allow", verdict.reason, verdict.risk)
+        elif verdict.decision == "confirm" and mode == "dry-run":
+            verdict = Verdict("allow", verdict.reason, verdict.risk)  # Practice: nothing really happens
+        elif verdict.decision == "confirm" and not self.confirmations:
+            verdict = self._confirmations_off(cmd, verdict, seen, target)
         if limit is not None and limit.decision == "confirm" and mode != "dry-run":
             if verdict.decision == "confirm":
                 return Verdict("confirm", join(limit.reason, verdict.reason), verdict.risk or limit.risk)
@@ -673,6 +678,18 @@ class SafetyGate:
         if category:
             return Verdict("confirm", _allow_all.note(category), _RISK_OF[category])
         return verdict
+
+    def _confirmations_off(self, cmd: Command, verdict: Verdict, seen: _Seen, target: WindowInfo | None) -> Verdict:
+        """ "Ask before risky actions" off: an ordinary question is skipped; a protected one (money, passwords,
+        personal data leaving the PC, security, unclear) still asks, as with Allow everything."""
+        try:
+            category = self._protected(cmd, verdict, seen, target)
+        except Exception:  # a check that fails asks
+            category = _allow_all.UNCLEAR
+        if category:
+            return Verdict("confirm", _allow_all.note(category, verdict.reason, confirmations_off=True),
+                           verdict.risk or _RISK_OF[category])
+        return Verdict("allow", verdict.reason, verdict.risk)
 
     def _protected(self, cmd: Command, verdict: Verdict, seen: _Seen, target: WindowInfo | None) -> str:
         """The protected area of a step the gate would ask about, or "" when Allow everything skips it."""

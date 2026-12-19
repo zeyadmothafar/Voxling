@@ -12,7 +12,8 @@ Recycle Bin, closing apps, system settings, ordinary messages and emails, Office
 your mouse?" question. Each step done that way is marked "Done without asking (Allow everything)" in its
 receipt and in History.
 
-What still asks (``PROTECTED``), whatever else is on, including "Ask before risky actions" off:
+What still asks (``PROTECTED``), whatever else is on. "Ask before risky actions" off (``Settings.confirmations``)
+uses the same areas: it skips ordinary questions only, and these still ask (``OFF_NOTES`` says why):
 
 * ``money``: paying, ordering, checkout and payment pages, card and bank numbers, wallets and crypto,
   subscriptions, billing and invoices, banking apps;
@@ -51,6 +52,19 @@ NOTES: dict[str, str] = {
     SECURITY: N_("Even with Allow everything on, Vayke asks before changes to security, accounts or drives."),  # tr: said under a question Vayke still asks; "Allow everything" is the name of a setting
     UNCLEAR: N_("Even with Allow everything on, Vayke asks when it cannot tell how risky a step is."),  # tr: said under a question Vayke still asks; "Allow everything" is the name of a setting
 }
+# The same notes when "Ask before risky actions" is off (``Settings.confirmations``): that switch skips only
+# ordinary questions, never the protected ones.
+OFF_NOTES: dict[str, str] = {
+    MONEY: N_("Even with \"Ask before risky actions\" off, Vayke asks before anything to do with money."),  # tr: said under a question Vayke still asks; "Ask before risky actions" is the name of a setting
+    CREDENTIALS: N_("Even with \"Ask before risky actions\" off, Vayke asks before anything to do with passwords, "
+                    "codes or keys."),  # tr: said under a question Vayke still asks; "Ask before risky actions" is the name of a setting
+    SENSITIVE: N_("Even with \"Ask before risky actions\" off, Vayke asks before personal data or files leave "
+                  "this PC."),  # tr: said under a question Vayke still asks; "Ask before risky actions" is the name of a setting
+    SECURITY: N_("Even with \"Ask before risky actions\" off, Vayke asks before changes to security, accounts or "
+                 "drives."),  # tr: said under a question Vayke still asks; "Ask before risky actions" is the name of a setting
+    UNCLEAR: N_("Even with \"Ask before risky actions\" off, Vayke asks when it cannot tell how risky a step "
+                "is."),  # tr: said under a question Vayke still asks; "Ask before risky actions" is the name of a setting
+}
 UNASKED = N_("Done without asking (Allow everything)")  # tr: beside a step in a receipt or History: Vayke did it without the usual question because the setting "Allow everything" was on
 NAME = N_("Allow everything (expert)")  # tr: the name of a setting: Vayke stops asking before risky actions, except money, passwords, personal data and security
 
@@ -60,9 +74,11 @@ def active(settings: Any) -> bool:
     return getattr(settings, "allow_all", OFF) in (SESSION, ALWAYS)
 
 
-def note(category: str, reason: str = "") -> str:
-    """The reason of a protected question: the step's own reason, then why Allow everything still asks."""
-    extra = NOTES.get(category, NOTES[UNCLEAR])
+def note(category: str, reason: str = "", *, confirmations_off: bool = False) -> str:
+    """The reason of a protected question: the step's own reason, then why Allow everything (or, with
+    ``confirmations_off``, "Ask before risky actions" off) still asks."""
+    notes = OFF_NOTES if confirmations_off else NOTES
+    extra = notes.get(category, notes[UNCLEAR])
     return join(reason, extra) if reason else extra
 
 
@@ -473,6 +489,6 @@ def stored(value: str) -> str:
 
 __all__ = [
     "OFF", "SESSION", "ALWAYS", "CHOICES", "MONEY", "CREDENTIALS", "SENSITIVE", "SECURITY", "UNCLEAR", "PROTECTED",
-    "NOTES", "UNASKED", "NAME", "active", "note", "caption_category", "text_category", "window_category",
+    "NOTES", "OFF_NOTES", "UNASKED", "NAME", "active", "note", "caption_category", "text_category", "window_category",
     "open_category", "command_category", "skill_category", "match_phrase", "stored",
 ]
