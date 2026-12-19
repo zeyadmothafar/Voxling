@@ -15,10 +15,16 @@ receipt and in History.
 What still asks (``PROTECTED``), whatever else is on. "Ask before risky actions" off (``Settings.confirmations``)
 uses the same areas: it skips ordinary questions only, and these still ask (``OFF_NOTES`` says why):
 
-* ``money``: paying, ordering, checkout and payment pages, card and bank numbers, wallets and crypto,
-  subscriptions, billing and invoices, banking apps;
-* ``credentials``: passwords, PINs, one-time codes, keys and tokens, password managers, sign-in pages, network
-  shares (opening one sends your Windows sign-in);
+* ``money``: paying, ordering, checkout and payment pages, card and bank numbers, bank transfers, wallets
+  and crypto, gift cards, subscriptions, billing and invoices, banking apps;
+* ``credentials``: passwords and password resets, PINs, one-time codes and second factors, passkeys, keys,
+  tokens and recovery phrases, password managers, sign-in pages, network shares (opening one sends your
+  Windows sign-in);
+
+Captions and titles are read in English, Arabic (MSA, Gulf, Egyptian and Levantine), Spanish, French, Dutch
+and German. Page addresses count too (``url_category``): an opened address, a link's address and a browser
+title that shows one; a whole path segment such as /checkout, /pay, /billing, /wallet, /signin, /login,
+/password, /2fa or /verify, or a host such as pay.* or login.*, is protected.
 * ``sensitive``: personal data or files leaving the PC (ID, passport, health and financial details in a
   message or a form, uploads and attachments, sharing, data sent to an online service);
 * ``security``: Windows Security, antivirus and the firewall, user accounts and administrator rights, erasing
@@ -34,6 +40,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 from .text import N_, join
 
@@ -109,26 +116,88 @@ _MONEY_WORDS = _words(
      "expiration date", "billing", "invoice", "invoices", "wallet", "crypto", "bitcoin", "ethereum", "top up",
      "withdraw", "deposit", "send money", "request money", "add card", "payment method", "iban", "account number",
      "routing number", "sort code", "swift", "bic", "add to cart", "add to basket", "cart", "basket", "renew",
-     "upgrade plan", "subscription", "subscriptions", "bank transfer", "wire transfer"),
+     "upgrade plan", "subscription", "subscriptions", "bank transfer", "wire transfer",
+     # checkout and payment
+     "checkout", "secure checkout", "proceed to checkout", "go to checkout", "place order", "place your order",
+     "buy now", "complete purchase", "confirm purchase", "complete order", "confirm order", "pay securely",
+     "pay with card", "pay with paypal", "billing address", "billing details", "card details", "card holder",
+     "cardholder", "cardholder name", "name on card", "card expiry", "save card",
+     "paypal", "apple pay", "google pay", "amazon pay", "klarna", "afterpay", "buy now pay later",
+     # bank transfers
+     "transfer money", "transfer funds", "send payment", "make a payment", "make payment", "payee", "add payee",
+     "beneficiary", "add beneficiary", "new beneficiary", "account holder", "recipient account",
+     # wallets and crypto
+     "crypto wallet", "connect wallet", "wallet address", "buy crypto", "sell crypto", "usdt", "usdc",
+     # gift cards
+     "gift card", "gift cards", "redeem gift card", "buy gift card", "gift card balance", "e-gift card"),
     ("الدفع", "بطاقة ائتمان", "رقم البطاقة", "فاتورة", "الفواتير", "محفظة", "عملة مشفرة", "سلة التسوق",
-     "عربة التسوق", "تحويل بنكي", "إيداع"),
+     "عربة التسوق", "تحويل بنكي", "إيداع",
+     # MSA
+     "ادفع", "ادفع الآن", "إتمام الشراء", "إتمام الطلب", "تأكيد الطلب", "تأكيد الدفع", "تأكيد الشراء", "اشتر الآن",
+     "شراء الآن", "سلة المشتريات", "طريقة الدفع", "وسيلة الدفع", "بطاقة الدفع", "بطاقة مدى", "بطاقة خصم",
+     "رقم الحساب", "آيبان", "تحويل أموال", "تحويل الأموال", "تحويل مبلغ", "حوالة", "حوالة بنكية", "مستفيد",
+     "إضافة مستفيد", "بطاقة هدية", "بطاقات الهدايا", "قسيمة شراء", "عملات رقمية", "محفظة رقمية", "بيتكوين",
+     "اشتراك مدفوع", "سداد الفاتورة", "سداد الفواتير", "شحن الرصيد", "شحن رصيد",
+     # Gulf, Egyptian and Levantine
+     "ادفع الحين", "اشتري الحين", "ادفع دلوقتي", "اشتري دلوقتي", "ادفع هلق", "اشتري هلق", "ادفع هلأ",
+     "اشتري هلأ", "حول فلوس", "تحويل فلوس", "ابعت فلوس", "فودافون كاش", "انستاباي", "إنستاباي"),
     ("pago", "pagos", "tarjeta de credito", "numero de tarjeta", "factura", "facturacion", "cartera", "monedero",
-     "carrito", "cesta", "suscripcion", "transferencia bancaria"),
+     "carrito", "cesta", "suscripcion", "transferencia bancaria",
+     "pagar", "pagar ahora", "finalizar compra", "tramitar pedido", "realizar pedido", "confirmar pedido",
+     "comprar ahora", "confirmar pago", "metodo de pago", "forma de pago", "datos de pago", "tarjeta de debito",
+     "titular de la tarjeta", "fecha de caducidad", "fecha de vencimiento", "hacer una transferencia",
+     "nueva transferencia", "enviar dinero", "transferir dinero", "beneficiario", "anadir beneficiario",
+     "cuenta bancaria", "bizum", "tarjeta regalo", "tarjeta de regalo", "canjear tarjeta", "billetera",
+     "criptomonedas", "comprar criptomonedas"),
     ("paiement", "carte bancaire", "carte de credit", "numero de carte", "facture", "facturation", "portefeuille",
-     "panier", "abonnement", "virement bancaire"),
+     "panier", "abonnement", "virement bancaire",
+     "payer", "payer maintenant", "valider ma commande", "valider la commande", "passer la commande",
+     "finaliser la commande", "commander maintenant", "acheter maintenant", "confirmer le paiement",
+     "moyen de paiement", "mode de paiement", "titulaire de la carte", "date d'expiration", "cryptogramme",
+     "virement", "faire un virement", "envoyer de l'argent", "beneficiaire", "ajouter un beneficiaire", "rib",
+     "carte cadeau", "cartes cadeaux", "cheque cadeau", "cryptomonnaie", "cryptomonnaies"),
     ("betaling", "betaalmethode", "creditcard", "kaartnummer", "factuur", "facturering", "portemonnee",
-     "winkelwagen", "winkelmandje", "abonnement", "overboeking"),
+     "winkelwagen", "winkelmandje", "abonnement", "overboeking",
+     "betalen", "nu betalen", "afrekenen", "bestelling plaatsen", "nu bestellen", "bestellen en betalen",
+     "nu kopen", "betalen met ideal", "ideal betaling", "betaalverzoek", "tikkie", "overmaken", "geld overmaken",
+     "begunstigde", "rekeningnummer", "rekeninghouder", "pinpas", "vervaldatum", "cadeaukaart", "cadeaubon",
+     "waardebon", "cryptomunten"),
     ("zahlung", "kreditkarte", "kartennummer", "rechnung", "warenkorb", "abonnement"),
 )
 _CREDENTIAL_WORDS = _words(
     ("password", "passwords", "passcode", "pin code", "enter pin", "enter your pin", "pin number", "one-time code", "one time code", "verification code",
      "security code", "2fa", "two-factor", "two factor", "2-step verification", "authenticator", "otp",
      "api key", "access token", "secret key", "recovery code", "recovery codes", "credential", "credentials",
-     "credential manager", "sign in", "sign-in", "log in", "login", "signin"),
-    ("كلمة المرور", "كلمة السر", "رمز التحقق", "رمز التأكيد", "الرقم السري", "تسجيل الدخول"),
-    ("contrasena", "codigo de verificacion", "codigo de seguridad", "iniciar sesion", "credenciales"),
-    ("mot de passe", "code de verification", "code de securite", "se connecter", "identifiants"),
-    ("wachtwoord", "verificatiecode", "beveiligingscode", "inloggen", "aanmelden", "inloggegevens"),
+     "credential manager", "sign in", "sign-in", "log in", "login", "signin",
+     # password reset and second factors
+     "forgot password", "forgot your password", "forgot password?", "reset password", "reset your password",
+     "password reset", "change password", "new password", "confirm password", "current password",
+     "passkey", "passkeys", "security key", "backup code", "backup codes", "authentication code",
+     "sms code", "text me a code", "send code", "resend code", "verify it's you", "verify your identity",
+     "two-step verification", "multi-factor", "mfa", "single sign-on", "sign on", "log on",
+     "seed phrase", "recovery phrase", "secret recovery phrase", "private key"),
+    ("كلمة المرور", "كلمة السر", "رمز التحقق", "رمز التأكيد", "الرقم السري", "تسجيل الدخول",
+     "تسجيل دخول", "دخول", "نسيت كلمة المرور", "نسيت كلمة السر", "إعادة تعيين كلمة المرور",
+     "تغيير كلمة المرور", "كلمة مرور جديدة", "تأكيد كلمة المرور", "الرمز السري", "رمز المرور", "رمز التفعيل",
+     "كود التحقق", "كود التفعيل", "رمز لمرة واحدة", "التحقق بخطوتين", "المصادقة الثنائية", "عبارة الاسترداد",
+     "المفتاح الخاص",
+     # Gulf, Egyptian and Levantine
+     "باسورد", "الباسورد", "الباسوورد", "نسيت الباسورد", "ابعتلي الكود", "رمز السر"),
+    ("contrasena", "codigo de verificacion", "codigo de seguridad", "iniciar sesion", "credenciales",
+     "inicia sesion", "olvidaste tu contrasena", "has olvidado tu contrasena", "olvide mi contrasena",
+     "restablecer contrasena", "cambiar contrasena", "nueva contrasena", "confirmar contrasena",
+     "clave de acceso", "codigo de acceso", "codigo de un solo uso", "verificacion en dos pasos",
+     "autenticacion de dos factores", "frase de recuperacion", "clave privada"),
+    ("mot de passe", "code de verification", "code de securite", "se connecter", "identifiants",
+     "mot de passe oublie", "reinitialiser le mot de passe", "reinitialiser votre mot de passe",
+     "changer le mot de passe", "nouveau mot de passe", "confirmer le mot de passe", "code d'acces",
+     "code de confirmation", "code a usage unique", "double authentification",
+     "authentification a deux facteurs", "s'identifier", "identifiez-vous", "identifiant",
+     "phrase de recuperation", "cle privee"),
+    ("wachtwoord", "verificatiecode", "beveiligingscode", "inloggen", "aanmelden", "inloggegevens",
+     "wachtwoord vergeten", "wachtwoord wijzigen", "wachtwoord herstellen", "nieuw wachtwoord",
+     "wachtwoord bevestigen", "pincode", "inlogcode", "sms-code", "tweestapsverificatie", "digid",
+     "bevestigingscode", "toegangscode", "herstelzin", "privesleutel"),
     ("passwort", "kennwort", "bestatigungscode", "anmelden"),
 )
 _SHARE_WORDS = _words(
@@ -176,16 +245,84 @@ _PERSONAL_WORDS = _words(
 )
 
 # Window titles (browsers): pages where money changes hands, or where you sign in.
-_MONEY_SITES = re.compile(
-    r"(?<!\w)(?:checkout|check out|payment|payments|billing|invoice|cart|basket|bank|banking|wallet|crypto|"
-    r"paypal|stripe|venmo|cash app|zelle|revolut|wise|coinbase|binance|kraken|metamask|google pay|apple pay|"
-    r"amazon pay|place your order|order summary|subscription|subscriptions|"
-    r"الدفع|سلة|بنك|محفظة|pago|carrito|banco|factura|paiement|panier|banque|facture|betalen|betaling|"
-    r"winkelwagen|bank|kasse|warenkorb)(?!\w)")
-_SIGN_IN_SITES = re.compile(
-    r"(?<!\w)(?:sign in|sign-in|signin|log in|login|password|verification|2-step|two-factor|authenticator|"
-    r"one-time|تسجيل الدخول|iniciar sesion|contrasena|connexion|mot de passe|inloggen|wachtwoord|"
-    r"anmelden|passwort)(?!\w)")
+_MONEY_SITES = _words(
+    ("checkout", "check out", "payment", "payments", "billing", "invoice", "cart", "basket", "bank", "banking",
+     "wallet", "crypto", "paypal", "stripe", "venmo", "cash app", "zelle", "revolut", "wise", "coinbase", "binance",
+     "kraken", "metamask", "google pay", "apple pay", "amazon pay", "place your order", "order summary",
+     "subscription", "subscriptions", "secure checkout", "gift card", "gift cards", "klarna", "transfer money",
+     "send money", "stc pay", "bizum", "tikkie"),
+    ("الدفع", "سلة", "بنك", "محفظة", "إتمام الشراء", "إتمام الطلب", "حوالة", "تحويل الأموال", "بطاقة هدية",
+     "فودافون كاش", "انستاباي"),
+    ("pago", "carrito", "banco", "factura", "finalizar compra", "tramitar pedido", "tarjeta regalo"),
+    ("paiement", "panier", "banque", "facture", "virement", "carte cadeau"),
+    ("betalen", "betaling", "winkelwagen", "afrekenen", "kassa", "overmaken", "cadeaukaart"),
+    ("bank", "kasse", "warenkorb"),
+)
+_SIGN_IN_SITES = _words(
+    ("sign in", "sign-in", "signin", "log in", "login", "password", "verification", "2-step", "two-factor",
+     "authenticator", "one-time", "forgot password", "reset password", "password reset", "verify it's you",
+     "verify your identity", "2fa", "mfa", "passkey"),
+    ("تسجيل الدخول", "كلمة المرور", "كلمة السر", "رمز التحقق", "نسيت كلمة المرور"),
+    ("iniciar sesion", "inicia sesion", "contrasena", "restablecer contrasena"),
+    ("connexion", "mot de passe", "se connecter", "identifiez-vous", "mot de passe oublie"),
+    ("inloggen", "wachtwoord", "wachtwoord vergeten", "aanmelden"),
+    ("anmelden", "passwort"),
+)
+# Page addresses: a path segment (or host) that names a payment or sign-in page. Whole segments only, so
+# "/blog/how-to-pay-less" and "/paypal-alternatives" are not pages where money changes hands.
+_MONEY_PATHS = frozenset({
+    "checkout", "check-out", "pay", "payment", "payments", "pay-now", "paynow", "billing", "wallet", "wallets",
+    "cart", "basket", "purchase", "place-order", "placeorder", "giftcard", "gift-card",
+    "gift-cards", "giftcards", "redeem", "afrekenen", "betalen", "kassa", "pago", "pagar", "paiement", "caisse",
+})
+_CREDENTIAL_PATHS = frozenset({
+    "signin", "sign-in", "sign_in", "login", "log-in", "log_in", "logon", "password", "passwords",
+    "reset-password", "password-reset", "forgot-password", "2fa", "mfa", "otp", "verify", "verification",
+    "two-factor", "2-step", "authorize", "oauth", "sso", "auth",
+    "inloggen", "connexion", "iniciar-sesion",
+})
+_MONEY_HOSTS = re.compile(r"(?:^|\.)(?:pay|checkout|billing|wallet)\.|(?:^|\.)(?:paypal|stripe|venmo|zelle|revolut|"
+                          r"wise|coinbase|binance|kraken|klarna|afterpay)\.[a-z.]+$")
+_CREDENTIAL_HOSTS = re.compile(r"^(?:login|signin|auth|sso|accounts|account|id|idp|secure)\.|"
+                               r"^(?:login\.microsoftonline|login\.live|appleid\.apple|accounts\.google)\.com$")
+_WEB_ADDRESS = re.compile(r"(?:(?:https?://)|(?:www\.))[^\s\"'<>]+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)+/[^\s\"'<>]*",
+                          re.IGNORECASE)
+
+
+def url_category(url: str) -> str:
+    """The protected area a page address names: MONEY for checkout, payment, billing, wallet and gift card
+    pages (by path or host), CREDENTIALS for sign-in, password and second-factor pages, or ""."""
+    text = str(url or "").strip().strip("\"'")
+    if not text:
+        return ""
+    if not re.match(r"^[a-z][a-z0-9+.-]*://", text, re.IGNORECASE):
+        text = "https://" + text
+    try:
+        parts = urlsplit(text)
+    except ValueError:
+        return ""
+    if parts.scheme.lower() not in ("http", "https"):
+        return ""
+    host = (parts.hostname or "").lower()
+    segments = [seg for seg in unquote(parts.path).lower().split("/") if seg]
+    segments = [seg.rsplit(".", 1)[0] if seg.endswith((".html", ".htm", ".php", ".aspx", ".jsp")) else seg
+                for seg in segments]
+    if any(seg in _MONEY_PATHS for seg in segments) or _MONEY_HOSTS.search(host):
+        return MONEY
+    if any(seg in _CREDENTIAL_PATHS for seg in segments) or _CREDENTIAL_HOSTS.search(host):
+        return CREDENTIALS
+    return ""
+
+
+def _address_category(text: str) -> str:
+    """The protected area of the first page address written in ``text`` (a title that shows the address)."""
+    for m in _WEB_ADDRESS.finditer(str(text or "")):
+        found = url_category(m.group(0))
+        if found:
+            return found
+    return ""
+
+
 _FORMAT_TITLE = re.compile(r"(?:format|formatear|formater|formatteren|formatieren|تهيئة)\b")
 _BROWSERS = frozenset({"chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "chromium", "iexplore"})
 
@@ -296,6 +433,7 @@ def window_category(window: Any) -> str:
             return MONEY
         if _SIGN_IN_SITES.search(title):
             return CREDENTIALS
+        return _address_category(str(getattr(window, "title", "") or ""))  # a page with no title shows its address
     return ""
 
 
@@ -304,6 +442,8 @@ def open_category(target: str) -> str:
     t = _fold(target).strip("\"'")
     if not t:
         return ""
+    if re.match(r"^(?:https?://|www\.)", t):
+        return url_category(str(target).strip().strip("\"'"))  # a page: a checkout or a sign-in page is protected
     if _SECURITY_TARGETS.search(t):
         return SECURITY
     name = re.split(r"[\\/]", t.split(" ", 1)[0] if not t.startswith(("\"", "'")) else t)[-1]
@@ -490,5 +630,5 @@ def stored(value: str) -> str:
 __all__ = [
     "OFF", "SESSION", "ALWAYS", "CHOICES", "MONEY", "CREDENTIALS", "SENSITIVE", "SECURITY", "UNCLEAR", "PROTECTED",
     "NOTES", "OFF_NOTES", "UNASKED", "NAME", "active", "note", "caption_category", "text_category", "window_category",
-    "open_category", "command_category", "skill_category", "match_phrase", "stored",
+    "open_category", "url_category", "command_category", "skill_category", "match_phrase", "stored",
 ]
