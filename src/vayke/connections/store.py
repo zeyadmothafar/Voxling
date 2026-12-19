@@ -2,7 +2,8 @@
 
 ``connections.json`` (next to settings.json, in Vayke's own folder that skills never
 touch) holds only switches and server definitions: which servers are on, whether
-the user allowed servers of their own, and those servers' addresses or programs.
+the user allowed servers of their own, those servers' addresses or programs, and the
+programs the user said yes to starting (``programs``).
 No token, key or password is ever written there.
 
 Sign-in material (OAuth tokens, the OAuth client registration, a personal access
@@ -40,6 +41,8 @@ class ConnectionsConfig:
     enabled: dict[str, bool] = field(default_factory=dict)  # server id -> switched on
     allow_own: bool = False  # the user accepted the warning and may add servers of their own
     own: list[ServerSpec] = field(default_factory=list)
+    # server id -> the program the user said yes to starting (``programs.Program.key``: exact path and arguments)
+    approved: dict[str, str] = field(default_factory=dict)
 
     def catalog(self) -> Catalog:
         return Catalog(own=list(self.own), allow_own=self.allow_own)
@@ -49,7 +52,8 @@ class ConnectionsConfig:
 
     def to_json(self) -> dict[str, Any]:
         return {"enabled": {k: bool(v) for k, v in self.enabled.items()}, "allow_own": self.allow_own,
-                "own": [s.to_json() for s in self.own]}
+                "own": [s.to_json() for s in self.own],
+                "approved": {k: str(v) for k, v in self.approved.items()}}
 
 
 def load_config(path: Path | None = None) -> ConnectionsConfig:
@@ -65,6 +69,8 @@ def load_config(path: Path | None = None) -> ConnectionsConfig:
     if isinstance(raw.get("enabled"), dict):
         cfg.enabled = {str(k): v for k, v in raw["enabled"].items() if isinstance(v, bool)}
     cfg.allow_own = raw.get("allow_own") is True
+    if isinstance(raw.get("approved"), dict):
+        cfg.approved = {str(k): v for k, v in raw["approved"].items() if isinstance(v, str)}
     for item in raw.get("own", []) if isinstance(raw.get("own"), list) else []:
         spec = ServerSpec.from_json(item)
         if spec is not None and all(s.id != spec.id for s in cfg.own):

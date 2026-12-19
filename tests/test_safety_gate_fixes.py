@@ -247,3 +247,181 @@ def test_a_failing_spending_check_fails_closed(book, monkeypatch):
         assert notices and notices[-1][0] == "warn" and "couldn't read" in notices[-1][1]
 
     run(main())
+
+
+# --------------------------------------------------------------------------- H5: a program on this PC asks first
+
+import os  # noqa: E402
+import sys  # noqa: E402
+
+from vayke.connections import manager as M  # noqa: E402
+from vayke.connections import programs  # noqa: E402
+from vayke.connections.catalog import ServerSpec  # noqa: E402
+from vayke.connections.store import ConnectionsConfig, load_config, save_config  # noqa: E402
+from vayke.win.credentials import MemorySecretStore  # noqa: E402
+
+
+def _tool_cmd(folder, name="mytool"):
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{name}.cmd"
+    path.write_text("@echo off\r\n", encoding="utf-8")
+    return path
+
+
+class Opened(list):
+    """A stand-in opener: records the spec it was asked to start, then connects to the fake server."""
+
+    def __init__(self):
+        super().__init__()
+        from tests.test_connections import FakeServer
+
+        self.server = FakeServer()
+
+    def __call__(self, spec, vault, interactive):
+        self.append(spec)
+        return self.server.opener(spec, vault, interactive)
+
+
+def _manager(spec, **cfg):
+    opened = Opened()
+    config = ConnectionsConfig(enabled={spec.id: True}, allow_own=True, own=[spec], **cfg)
+    mgr = M.ConnectionManager(MemorySecretStore(), config, opener=opened, save=None)
+    mgr.start()
+    return mgr, opened
+
+
+def _stdio(command, args=("serve",), sid="mine"):
+    return ServerSpec(sid, "Mine", transport="stdio", command=command, args=tuple(args), auth="none", curated=False)
+
+
+def test_a_program_on_this_pc_does_not_start_before_the_users_yes():
+    mgr, opened = _manager(_stdio(sys.executable))
+    try:
+        message = mgr.connect("mine").result(10)
+        assert message == programs.NEEDS_YES
+        assert mgr.status("mine").state == M.APPROVE
+        assert opened == [], "nothing was started"
+        assert mgr.needs_approval("mine")
+        shown = mgr.program("mine")
+        assert shown.path == os.path.abspath(sys.executable) and shown.args == ("serve",)
+        assert mgr.approve("mine", shown) is not None
+        assert not mgr.needs_approval("mine")
+        assert mgr.connect("mine").result(10) == ""
+        assert mgr.status("mine").state == M.CONNECTED
+        assert [s.command for s in opened] == [shown.path], "started by its full path"
+    finally:
+        mgr.shutdown()
+
+
+def test_a_changed_command_or_arguments_asks_again():
+    spec = _stdio(sys.executable)
+    mgr, opened = _manager(spec)
+    try:
+        assert mgr.approve("mine") is not None
+        assert mgr.connect("mine").result(10) == ""
+        mgr.disconnect("mine").result(10)
+        mgr.config.own = [_stdio(sys.executable, ("serve", "--all"))]  # e.g. connections.json was edited
+        assert mgr.needs_approval("mine")
+        assert mgr.connect("mine").result(10) == programs.NEEDS_YES
+        assert len(opened) == 1
+    finally:
+        mgr.shutdown()
+
+
+def test_a_program_that_cannot_be_found_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    mgr, opened = _manager(_stdio("no-such-program-vayke"))
+    try:
+        assert mgr.program("mine") is None and mgr.approve("mine") is None
+        message = mgr.connect("mine").result(10)
+        assert "could not find the program no-such-program-vayke" in str(message)
+        assert mgr.status("mine").state == M.ERROR and opened == []
+    finally:
+        mgr.shutdown()
+
+
+def test_a_different_program_first_on_path_asks_again(tmp_path, monkeypatch):
+    first = _tool_cmd(tmp_path / "a")
+    monkeypatch.setenv("PATH", str(tmp_path / "a"))
+    mgr, opened = _manager(_stdio("mytool"))
+    try:
+        found = mgr.program("mine")
+        assert found is not None and os.path.normcase(found.path) == os.path.normcase(str(first))
+        assert mgr.approve("mine", found) is not None
+        assert not mgr.needs_approval("mine")
+        _tool_cmd(tmp_path / "b")
+        monkeypatch.setenv("PATH", os.pathsep.join([str(tmp_path / "b"), str(tmp_path / "a")]))
+        assert mgr.needs_approval("mine"), "another mytool now comes first"
+        assert mgr.approve("mine", found) is None, "a yes to the old program is not a yes to the new one"
+        assert mgr.connect("mine").result(10) == programs.NEEDS_YES and opened == []
+    finally:
+        mgr.shutdown()
+
+
+def test_the_yes_is_kept_in_connections_json(tmp_path):
+    cfg = ConnectionsConfig(allow_own=True, own=[_stdio(sys.executable)])
+    found = programs.resolve(sys.executable, ("serve",))
+    cfg.approved["mine"] = found.key
+    path = tmp_path / "connections.json"
+    save_config(cfg, path)
+    back = load_config(path)
+    assert back.approved == {"mine": found.key}
+
+
+def test_resolve_and_signature():
+    found = programs.resolve(sys.executable, ["a b", "c"])
+    assert found.path == os.path.abspath(sys.executable)
+    assert found.args_line() == '"a b" c'
+    assert programs.resolve("") is None and programs.resolve("C:\\no\\such\\file.exe") is None
+    assert programs.signature(found.path) in (programs.SIGNED, programs.UNSIGNED, programs.UNKNOWN)
+    if sys.platform == "win32":
+        assert programs.signature(os.path.join(os.environ["SystemRoot"], "System32", "notepad.exe")) == \
+            programs.SIGNED, "Windows' own programs are signed through its catalogs"
+
+
+def test_the_connections_page_shows_the_program_and_starts_it_only_on_yes(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication(["vayke-tests", "-platform", "offscreen"])
+    if app.platformName() != "offscreen":
+        pytest.skip("this test opens a window; it only runs on Qt's offscreen platform")
+    from vayke.core.config import Settings as S
+    from vayke.ui import i18n, motion
+    from vayke.ui.bridge import AppContext, Bridge
+    from vayke.ui.settings import SettingsWindow
+
+    i18n.set_language("en")
+    monkeypatch.setattr(motion, "_system_animations", lambda: False)
+    opened = Opened()
+    secrets = MemorySecretStore()
+    cfg = ConnectionsConfig(allow_own=True, own=[_stdio(sys.executable)])
+    mgr = M.ConnectionManager(secrets, cfg, opener=opened)
+    M.install(mgr)
+    win = SettingsWindow(AppContext(settings=S(), secrets=secrets, bridge=Bridge()))
+    try:
+        win.open_page("connections")
+        row = win.connections._rows["mine"]
+        row["connect"].click()
+        app.processEvents()
+        assert not row["approve"].isHidden() and opened == []
+        text = row["approve"].hint
+        assert os.path.abspath(sys.executable) in text and "Arguments: serve" in text
+        assert "digital signature" in text
+        row["approve"].dismissed.emit()  # no
+        assert row["approve"].isHidden() and opened == [] and mgr.needs_approval("mine")
+        row["connect"].click()
+        app.processEvents()
+        row["approve"].actionClicked.emit()  # "Start it"
+        end = time.monotonic() + 5
+        while time.monotonic() < end and mgr.status("mine").state != M.CONNECTED:
+            app.processEvents()
+            time.sleep(0.02)
+        assert mgr.status("mine").state == M.CONNECTED
+        assert opened and {s.command for s in opened} == {os.path.abspath(sys.executable)}
+        assert load_config().approved.get("mine") == programs.resolve(sys.executable, ("serve",)).key
+    finally:
+        mgr.shutdown()
+        M.install(None)
+        win.close()
+        win.deleteLater()
+        app.processEvents()
