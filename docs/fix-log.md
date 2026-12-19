@@ -14,7 +14,7 @@ updated.
 ---
 
 ## 2026-12-19: The Voice page's speaking card, and connections that didn't work
-Status: Fixed and merged into main, not pushed yet.
+Status: Pushed (see the commit after `f8b5d17`).
 Seen: Settings > Voice showed "Speak with: Windows voices" to a Gemini user, with nothing saying what the card
 is for. On Connections, ChatGPT (Codex) ended with "exit code 1", Grok said "Not installed" although Grok
 Build is on the PC, the wording was too technical, and the online apps showed "needs an extra part of Vayke".
