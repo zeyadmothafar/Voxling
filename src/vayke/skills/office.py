@@ -3851,8 +3851,9 @@ def _describe_new(args: dict[str, Any]) -> str:
 
 _DATA_PROPS: dict[str, Any] = {
     "values": {"type": "array", "items": {"type": "array", "items": {"type": ["string", "number", "boolean", "null"]}},
-               "description": "Rows of cells, first row first (usually the header). Text starting with = is a "
-                              "formula."},
+               "description": "A list of rows, each row a list of cells, first row first (usually the header): "
+                              "[[\"Name\", \"Age\"], [\"Ana\", 31]]. Never a flat list or objects. Text starting "
+                              "with = is a formula."},
     "generate": {"type": ["object", "boolean", "string"],
                  "description": "Dummy data instead of values: {\"kind\", \"rows\" (default 10), \"seed\"}. "
                                 + "; ".join(f"{k}: {v}" for k, v in GENERATE_KINDS.items()) + ".",
@@ -3872,10 +3873,12 @@ _DATA_PROPS: dict[str, Any] = {
 
 _add("office.excel_new",
      "Create a NEW Excel workbook, visible and in front, optionally filled in the same call (values, or dummy data "
-     "with generate and columns). Use this for \"a new sheet with ...\"; to fill a workbook that is already open, "
-     "use office.excel_fill.",
-     {"type": "object", "properties": {"sheet": {"type": "string", "description": "Name for the first sheet."},
-                                       **_DATA_PROPS}},
+     "with generate and columns). values is a list of rows, each row a list of cells, header first: "
+     "[[\"Name\", \"Age\"], [\"Ana\", 31]] (one row is [[\"Name\", \"Age\"]]). It does not save: to save, call "
+     "office.excel_save with a path afterwards. Use this for \"a new sheet with ...\"; to fill a workbook that is "
+     "already open, use office.excel_fill.",
+     {"type": "object", "properties": {**_DATA_PROPS,
+                                       "sheet": {"type": "string", "description": "Name for the first sheet."}}},
      _excel_new, _describe_new, _fill_risk)
 
 _add("office.excel_open",
@@ -4019,9 +4022,10 @@ _add("office.excel_chart_update",
      "bars, lines or slices, set its background and text colors, change its type, title, legend or data labels, "
      "and move or style the parts inside it: the title's place (title_position: \"move the title to the center\" "
      "is center), size and bold, the axis titles and where the data labels sit. Each change is read back from Excel, so the result says exactly what changed. "
-     "Default chart: the selected one, else the newest on the sheet. Use this for any change to an existing "
-     "chart or to anything inside it (title, axis titles, labels); never drag it with the mouse or click "
-     "through the ribbon.",
+     "Default chart: the selected one, else the newest on the sheet. Colors are names or #RRGGBB: color for one "
+     "color, colors for a list. There is no theme: for a dark look give background and text_color. Use this for "
+     "any change to an existing chart or to anything inside it (title, axis titles, labels); never drag it with "
+     "the mouse or click through the ribbon.",
      {"type": "object", "properties": {
          "chart": {"type": "string", "description": "The chart's name (e.g. Chart 1) or its title. Default: the "
                                                     "selected chart, else the newest."},
@@ -4410,7 +4414,8 @@ async def _word_save(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     return SkillResult(True, f"Saved the document as {data['format'].upper()} to {data['path']}.", data, **back)
 
 
-_PARAS_PARAM = {"type": "array", "description": "Paragraphs in order. style: Title, Subtitle, Heading 1-4, Normal, "
+_PARAS_PARAM = {"type": "array", "description": "Paragraphs in order, each an object: {\"style\": \"Heading 1\", "
+                                                "\"text\": \"...\"}. style: Title, Subtitle, Heading 1-4, Normal, "
                                                 "List Bullet, List Number or Quote (default Normal).",
                 "items": {"type": "object", "properties": {"style": {"type": "string"}, "text": {"type": "string"}},
                           "required": ["text"]}}
@@ -4420,8 +4425,9 @@ _DOC_PARAM = {"type": "string", "description": "Name of an open document. Defaul
 _add("office.word_new",
      "Create a NEW Word document and write text into it: a title, headings, paragraphs and bullet points (style List "
      "Bullet). The skill for a summary, notes, a letter or a report the user wants in Word, written in the user's "
-     "language; Arabic or Hebrew paragraphs are set right to left. With path it is also saved (docx, or a pdf "
-     "copy); without, it stays open and unsaved.",
+     "language; Arabic or Hebrew paragraphs are set right to left. paragraphs is a list of objects: "
+     "[{\"style\": \"Heading 1\", \"text\": \"Sales\"}, {\"text\": \"Up 4%.\"}]; or give text, one paragraph per "
+     "line. With path it is also saved (docx, or a pdf copy); without, it stays open and unsaved.",
      {"type": "object", "properties": {
          "title": {"type": "string", "description": "The document's title, first, in Word's Title style."},
          "paragraphs": _PARAS_PARAM, "text": _TEXT_PARAM,
