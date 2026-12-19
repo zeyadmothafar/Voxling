@@ -145,3 +145,105 @@ def test_skill_runner_confirmations_off_asks_for_protected_files_skill(monkeypat
     out = run(runner.call("files.fixture", {"path": "a.txt"}, mode="background", confirm=confirm))
     assert out["ok"] and len(asked) == 1
     assert allow_all.OFF_NOTES[allow_all.MONEY] in asked[0]["detail"]
+
+
+# --------------------------------------------------------------------------- M4: spending limits fail closed
+
+import time  # noqa: E402
+
+from vayke.core import spending  # noqa: E402
+
+
+def _at(y, mo, d, h=12) -> float:
+    return time.mktime((y, mo, d, h, 0, 0, 0, 0, -1))
+
+
+@pytest.fixture
+def book(tmp_path):
+    led = spending.Ledger(tmp_path / "spending", clock=lambda: _at(2026, 12, 18))
+    old = spending.use_ledger(led)
+    yield led
+    spending.use_ledger(old)
+
+
+def _break(book):
+    """Make this month's record unreadable: a folder where the file should be."""
+    book.path_for("2026-12").mkdir(parents=True)
+
+
+def test_an_unreadable_ledger_blocks_new_paid_work_when_a_limit_is_set(book):
+    _break(book)
+    with pytest.raises(OSError):
+        spending.blocked(Settings(spend_limit_day=5.0), book)
+    with pytest.raises(OSError):
+        spending.blocked(Settings(spend_limit_month=20.0), book)
+    # With no day or month limit nothing needs reading, and nothing is blocked.
+    assert spending.blocked(Settings(), book) is None
+
+
+def test_the_ledger_is_read_again_after_a_failed_read(book):
+    _break(book)
+    with pytest.raises(OSError):
+        book.spent("day", strict=True)
+    assert book.spent("day") == 0.0  # not strict: the old behaviour for the Settings totals
+    book.path_for("2026-12").rmdir()
+    book.record("task", "m", 0.5)
+    assert book.spent("day", strict=True) == pytest.approx(0.5)
+    assert spending.blocked(Settings(spend_limit_day=5.0), book) is None
+
+
+def test_a_running_watch_counts_its_own_spending_when_the_ledger_cannot_be_read(book):
+    book.record("task", "m", 0.1)  # this month is read and held
+    watch = spending.Watch(Settings(spend_limit_day=1.0), conversation=False, book=book)
+    book._month = ""  # the next read goes to disk again (as at the start of a new month)
+    _break_now = book.path_for("2026-12")
+    _break_now.unlink()
+    _break_now.mkdir()
+    book.record("task", "m", 1.2)
+    assert watch.status().level == "over", "the activity alone used the day up"
+    watch.close()
+
+
+def _controller(**settings):
+    from tests.test_spending import _controller as make
+
+    return make(**settings)
+
+
+def test_the_controller_starts_nothing_paid_when_the_ledger_cannot_be_read(book):
+    from tests.test_audit2_controller import run
+
+    _break(book)
+
+    async def main():
+        c, notices, states = _controller(spend_limit_day=1.0)
+        await c._handle_request("read the article on screen and write a short reply to Sam about it")
+        assert c.brain.runs == [] and c._task is None
+        assert notices[-1][0] == "warn" and "couldn't read today's spending" in notices[-1][1]
+        assert "Settings > Spending" in notices[-1][2]
+        await c._start_live()
+        assert c.live is None and states[-1] == "off"
+        c.settings.provider = "ollama:qwen3-vl:8b"  # a model on this PC costs nothing: never blocked
+        await c._handle_request("read the article on screen and write a short reply to Sam about it")
+        await asyncio.sleep(0)
+        assert len(c.brain.runs) == 1
+        c._task.cancel()
+        await asyncio.wait({c._task})
+
+    run(main())
+
+
+def test_a_failing_spending_check_fails_closed(book, monkeypatch):
+    def broken(*_a, **_k):
+        raise RuntimeError("boom")
+
+    from tests.test_audit2_controller import run
+
+    monkeypatch.setattr(spending, "blocked", broken)
+
+    async def main():
+        c, notices, _states = _controller(spend_limit_day=1.0)
+        assert c._spending_blocked() is True
+        assert notices and notices[-1][0] == "warn" and "couldn't read" in notices[-1][1]
+
+    run(main())
