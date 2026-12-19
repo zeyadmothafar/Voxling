@@ -121,6 +121,12 @@ SPEAKER_HELP = {
     "speakers": N_("Vayke takes care not to hear its own voice, so talking over it may take a moment to work."),
 }
 
+TALK_HELP = {  # settings.live_talk; brain/live/prompt.talk_rule says what the model is told
+    "little": N_("Vayke says its plan, anything that needs you, and the result. Every step still shows beside "
+                 "the orb."),  # tr: the "A little" choice for how much Vayke talks while it works
+    "lot": N_("Vayke says each step aloud as it works."),  # tr: the "A lot" choice for how much Vayke talks while it works
+}
+
 NOISE_HELP = {
     "standard": N_("Vayke hears you in an ordinary room."),  # tr: the "Standard" choice for background noise
     "strong": N_("Vayke ignores more background sound, so speak a little louder or closer to the microphone."),  # tr: the "Strong filter" choice for background noise
@@ -485,6 +491,10 @@ class SettingsWindow(W.Window):
                                           self.live_noise_filter, 280)
         self.live_voice_row = W.setting_row(tr("Voice"), tr("The Google voice Vayke talks with in a conversation."),
                                             self.live_voice)
+        self.live_talk = W.Segmented([("little", tr("A little")),  # tr: how much Vayke talks while it works: a little
+                                      ("lot", tr("A lot"))])  # tr: how much Vayke talks while it works: a lot
+        self.live_talk_row = self._fitted_row(tr("Talk while working"),  # tr: a setting: how much Vayke says aloud during a job
+                                              tr(TALK_HELP["little"]), self.live_talk, 280)
         self.arabic_dialect = W.Combo()
         self.arabic_dialect.setFixedWidth(280)
         self.arabic_dialect.setAccessibleName(tr("Arabic dialect"))
@@ -503,6 +513,7 @@ class SettingsWindow(W.Window):
             how,
             self.interaction_row,
             self.live_voice_row,
+            self.live_talk_row,
             self.arabic_dialect_row,
             W.setting_row(tr("Search the web for current facts"),
                           tr("For news, weather, prices and other things that change, Vayke asks Google Search. "
@@ -534,6 +545,7 @@ class SettingsWindow(W.Window):
         self.arabic_dialect.currentIndexChanged.connect(
             lambda _i: self._set("arabic_dialect", self.arabic_dialect.data() or "match"))
         self.live_speaker.changed.connect(self._on_speaker)
+        self.live_talk.changed.connect(self._on_talk)
         self.live_captions.toggled.connect(lambda on: self._set("live_captions", bool(on)))
         self.live_noise_filter.changed.connect(self._on_noise_filter)
         self.live_mute_button.toggled.connect(lambda on: self._set("live_mute_button", bool(on)))
@@ -557,6 +569,10 @@ class SettingsWindow(W.Window):
             tr("The OpenAI voice Vayke talks with in a conversation.") if engine == "openai"
             else tr("The Google voice Vayke talks with in a conversation."))
         self.live_web_search.set_checked(bool(getattr(s, "live_web_search", True)))
+        talk = getattr(s, "live_talk", "little")
+        talk = talk if talk in TALK_HELP else "little"
+        self.live_talk.set_value(talk)
+        self.live_talk_row.description_label.setText(tr(TALK_HELP[talk]))
         dialect = getattr(s, "arabic_dialect", "match")
         dialect = dialect if dialect in dict(ARABIC_DIALECT_CHOICES) else "match"
         self.arabic_dialect.set_items([(k, tr(v)) for k, v in ARABIC_DIALECT_CHOICES], dialect)
@@ -584,6 +600,11 @@ class SettingsWindow(W.Window):
         value = value if value in NOISE_HELP else "standard"
         self.noise_row.description_label.setText(tr(NOISE_HELP[value]))
         self._set("live_noise_filter", value)
+
+    def _on_talk(self, value: str) -> None:
+        value = value if value in TALK_HELP else "little"
+        self.live_talk_row.description_label.setText(tr(TALK_HELP[value]))
+        self._set("live_talk", value)
 
     def _on_speaker(self, value: str) -> None:
         self.speaker_row.description_label.setText(tr(SPEAKER_HELP.get(value, "")))
