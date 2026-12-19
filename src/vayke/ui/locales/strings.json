@@ -3273,7 +3273,7 @@
   },
   {
     "text": "\"{name}\" is a program or script file, and opening it runs it.",
-    "where": "src/vayke/core/safety.py:585, src/vayke/core/safety.py:616, src/vayke/skills/apps.py:995, src/vayke/skills/apps.py:1071, src/vayke/skills/files.py:2313",
+    "where": "src/vayke/core/safety.py:585, src/vayke/core/safety.py:616, src/vayke/skills/apps.py:995, src/vayke/skills/apps.py:1071, src/vayke/skills/files.py:2314",
     "note": "Why Vayke asks first or will not do a step: under the confirmation, or under the step. Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
@@ -3650,7 +3650,7 @@
   },
   {
     "text": "\"{name}\" looks like a key or password store.",
-    "where": "src/vayke/skills/apps.py:1074, src/vayke/skills/files.py:1777, src/vayke/skills/files.py:2046, src/vayke/skills/files.py:2316",
+    "where": "src/vayke/skills/apps.py:1074, src/vayke/skills/files.py:1778, src/vayke/skills/files.py:2047, src/vayke/skills/files.py:2317",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
@@ -3882,7 +3882,7 @@
   },
   {
     "text": "The text is too long (more than {n} characters).",
-    "where": "src/vayke/skills/clipboard.py:235, src/vayke/skills/files.py:1491",
+    "where": "src/vayke/skills/clipboard.py:235, src/vayke/skills/files.py:1492",
     "note": "Placeholders {n} are filled in by Vayke: keep them, you may move them. {n} is a number."
   },
   {
@@ -4035,7 +4035,7 @@
   },
   {
     "text": "Could not find \"{path}\".",
-    "where": "src/vayke/skills/files.py:305, src/vayke/skills/files.py:1431, src/vayke/skills/files.py:1958, src/vayke/skills/files.py:2007, src/vayke/skills/files.py:2360, src/vayke/skills/files.py:2401, src/vayke/skills/files.py:732, src/vayke/skills/files.py:1808, src/vayke/skills/files.py:2071, src/vayke/skills/undo.py:281",
+    "where": "src/vayke/skills/files.py:305, src/vayke/skills/files.py:1432, src/vayke/skills/files.py:1959, src/vayke/skills/files.py:2008, src/vayke/skills/files.py:2361, src/vayke/skills/files.py:2402, src/vayke/skills/files.py:732, src/vayke/skills/files.py:1809, src/vayke/skills/files.py:2072, src/vayke/skills/undo.py:281",
     "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
@@ -4189,7 +4189,7 @@
   },
   {
     "text": "\"{path}\" is a file, not a folder.",
-    "where": "src/vayke/skills/files.py:943, src/vayke/skills/files.py:1799, src/vayke/skills/files.py:2242",
+    "where": "src/vayke/skills/files.py:943, src/vayke/skills/files.py:1800, src/vayke/skills/files.py:2243",
     "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
@@ -4218,273 +4218,273 @@
   },
   {
     "text": "Vayke will not read \"{path}\" because it looks like a key or password store.",
-    "where": "src/vayke/skills/files.py:1406, src/vayke/skills/files.py:1428, src/vayke/skills/files.py:2155, src/vayke/skills/files.py:2235, src/vayke/skills/office.py:1720, src/vayke/skills/office.py:1736",
+    "where": "src/vayke/skills/files.py:1407, src/vayke/skills/files.py:1429, src/vayke/skills/files.py:2156, src/vayke/skills/files.py:2236, src/vayke/skills/office.py:1720, src/vayke/skills/office.py:1736",
     "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "\"{path}\" is in {area}, so Vayke asks before reading it.",
-    "where": "src/vayke/skills/files.py:1410, src/vayke/skills/files.py:2159, src/vayke/skills/office.py:1741",
+    "where": "src/vayke/skills/files.py:1411, src/vayke/skills/files.py:2160, src/vayke/skills/office.py:1741",
     "note": "Placeholders {area}, {path} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "\"{path}\" is a folder; list it instead of reading it.",
-    "where": "src/vayke/skills/files.py:1433",
+    "where": "src/vayke/skills/files.py:1434",
     "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "\"{name}\" is not a text file ({ext}), so Vayke cannot read it as text.",
-    "where": "src/vayke/skills/files.py:1436",
+    "where": "src/vayke/skills/files.py:1437",
     "note": "Placeholders {ext}, {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" is not a text file, so Vayke cannot read it as text.",
-    "where": "src/vayke/skills/files.py:1443",
+    "where": "src/vayke/skills/files.py:1444",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" is a program or script file type; opening it later would run it.",
-    "where": "src/vayke/skills/files.py:1465, src/vayke/skills/files.py:1665",
+    "where": "src/vayke/skills/files.py:1466, src/vayke/skills/files.py:1666",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "This replaces the existing file \"{path}\" (the old one goes to the Recycle Bin).",
-    "where": "src/vayke/skills/files.py:1468, src/vayke/skills/files.py:2053",
+    "where": "src/vayke/skills/files.py:1469, src/vayke/skills/files.py:2054",
     "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "\"{path}\" is a folder.",
-    "where": "src/vayke/skills/files.py:1493, src/vayke/skills/files.py:1686",
+    "where": "src/vayke/skills/files.py:1494, src/vayke/skills/files.py:1687",
     "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "\"{name}\" is not a code editor.",
-    "where": "src/vayke/skills/files.py:1616",
+    "where": "src/vayke/skills/files.py:1617",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" is not a text file, so Vayke will not add text to it.",
-    "where": "src/vayke/skills/files.py:1695, src/vayke/skills/files.py:1705",
+    "where": "src/vayke/skills/files.py:1696, src/vayke/skills/files.py:1706",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{path}\" is already a file.",
-    "where": "src/vayke/skills/files.py:1741",
+    "where": "src/vayke/skills/files.py:1742",
     "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "This moves {count} files and folders.",
-    "where": "src/vayke/skills/files.py:1774",
+    "where": "src/vayke/skills/files.py:1775",
     "note": "Placeholders {count} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "This replaces {n} item in \"{folder}\" (the old one goes to the Recycle Bin).",
-    "where": "src/vayke/skills/files.py:1787",
-    "note": "A count: one of two forms (one / many); {n} is the number. Singular: 'This replaces {n} item in \"{folder}\" (the old one goes to the Recycle Bin).'; plural: 'This replaces {n} items in \"{folder}\" (the old ones go to the Recycle Bin).'. Placeholders {folder}, {n} are filled in by Vayke: keep them, you may move them. {n} is a number."
-  },
-  {
-    "text": "This replaces {n} items in \"{folder}\" (the old ones go to the Recycle Bin).",
     "where": "src/vayke/skills/files.py:1788",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: 'This replaces {n} item in \"{folder}\" (the old one goes to the Recycle Bin).'; plural: 'This replaces {n} items in \"{folder}\" (the old ones go to the Recycle Bin).'. Placeholders {folder}, {n} are filled in by Vayke: keep them, you may move them. {n} is a number."
   },
   {
+    "text": "This replaces {n} items in \"{folder}\" (the old ones go to the Recycle Bin).",
+    "where": "src/vayke/skills/files.py:1789",
+    "note": "A count: one of two forms (one / many); {n} is the number. Singular: 'This replaces {n} item in \"{folder}\" (the old one goes to the Recycle Bin).'; plural: 'This replaces {n} items in \"{folder}\" (the old ones go to the Recycle Bin).'. Placeholders {folder}, {n} are filled in by Vayke: keep them, you may move them. {n} is a number."
+  },
+  {
     "text": "Two of the items are called \"{name}\".",
-    "where": "src/vayke/skills/files.py:1810",
+    "where": "src/vayke/skills/files.py:1811",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Cannot put the folder \"{path}\" inside itself.",
-    "where": "src/vayke/skills/files.py:1813",
+    "where": "src/vayke/skills/files.py:1814",
     "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "\"{path}\" is already in that folder.",
-    "where": "src/vayke/skills/files.py:1815",
+    "where": "src/vayke/skills/files.py:1816",
     "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "{n} item with the same name is already in \"{folder}\". Ask to overwrite, or pick another folder.",
-    "where": "src/vayke/skills/files.py:1818",
+    "where": "src/vayke/skills/files.py:1819",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} item with the same name is already in \"{folder}\". Ask to overwrite, or pick another folder.'; plural: '{n} items with the same names are already in \"{folder}\". Ask to overwrite, or pick another folder.'. Placeholders {folder}, {n} are filled in by Vayke: keep them, you may move them. {n} is a number."
   },
   {
     "text": "{n} items with the same names are already in \"{folder}\". Ask to overwrite, or pick another folder.",
-    "where": "src/vayke/skills/files.py:1820",
+    "where": "src/vayke/skills/files.py:1821",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} item with the same name is already in \"{folder}\". Ask to overwrite, or pick another folder.'; plural: '{n} items with the same names are already in \"{folder}\". Ask to overwrite, or pick another folder.'. Placeholders {folder}, {n} are filled in by Vayke: keep them, you may move them. {n} is a number."
   },
   {
     "text": "Vayke will not name a file \"{name}\" because that is how key or password stores are named.",
-    "where": "src/vayke/skills/files.py:1932",
+    "where": "src/vayke/skills/files.py:1933",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" is a program or script file type; opening it would run it.",
-    "where": "src/vayke/skills/files.py:1935",
+    "where": "src/vayke/skills/files.py:1936",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" already exists in that folder.",
-    "where": "src/vayke/skills/files.py:1964",
+    "where": "src/vayke/skills/files.py:1965",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "This moves \"{name}\" to the Recycle Bin.",
-    "where": "src/vayke/skills/files.py:1983",
+    "where": "src/vayke/skills/files.py:1984",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "This moves {n} items to the Recycle Bin.",
-    "where": "src/vayke/skills/files.py:1985",
+    "where": "src/vayke/skills/files.py:1986",
     "note": "Placeholders {n} are filled in by Vayke: keep them, you may move them. {n} is a number."
   },
   {
     "text": "This moves {n} items ({total} files and folders in all) to the Recycle Bin.",
-    "where": "src/vayke/skills/files.py:1987",
+    "where": "src/vayke/skills/files.py:1988",
     "note": "Placeholders {n}, {total} are filled in by Vayke: keep them, you may move them. {n} is a number."
   },
   {
     "text": "{n} item could not be moved to the Recycle Bin.",
-    "where": "src/vayke/skills/files.py:2013",
-    "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} item could not be moved to the Recycle Bin.'; plural: '{n} items could not be moved to the Recycle Bin.'. Placeholders {n} are filled in by Vayke: keep them, you may move them. {n} is a number."
-  },
-  {
-    "text": "{n} items could not be moved to the Recycle Bin.",
     "where": "src/vayke/skills/files.py:2014",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} item could not be moved to the Recycle Bin.'; plural: '{n} items could not be moved to the Recycle Bin.'. Placeholders {n} are filled in by Vayke: keep them, you may move them. {n} is a number."
   },
   {
+    "text": "{n} items could not be moved to the Recycle Bin.",
+    "where": "src/vayke/skills/files.py:2015",
+    "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} item could not be moved to the Recycle Bin.'; plural: '{n} items could not be moved to the Recycle Bin.'. Placeholders {n} are filled in by Vayke: keep them, you may move them. {n} is a number."
+  },
+  {
     "text": "\"{path}\" is in {area}, so Vayke asks before copying from it.",
-    "where": "src/vayke/skills/files.py:2050, src/vayke/skills/files.py:1782",
+    "where": "src/vayke/skills/files.py:2051, src/vayke/skills/files.py:1783",
     "note": "Placeholders {area}, {path} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "\"{path}\" already exists. Ask to overwrite it, or pick another name.",
-    "where": "src/vayke/skills/files.py:2077, src/vayke/skills/files.py:1498",
+    "where": "src/vayke/skills/files.py:2078, src/vayke/skills/files.py:1499",
     "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Vayke will not zip a whole drive (\"{path}\").",
-    "where": "src/vayke/skills/files.py:2086",
+    "where": "src/vayke/skills/files.py:2087",
     "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "There are more than {n} files to zip; zip smaller parts.",
-    "where": "src/vayke/skills/files.py:2109",
+    "where": "src/vayke/skills/files.py:2110",
     "note": "Placeholders {n} are filled in by Vayke: keep them, you may move them. {n} is a number."
   },
   {
     "text": "The files are larger than 4 GB together; zip smaller parts.",
-    "where": "src/vayke/skills/files.py:2115"
+    "where": "src/vayke/skills/files.py:2116"
   },
   {
     "text": "Two of the items have the same name, so they cannot go into one zip file.",
-    "where": "src/vayke/skills/files.py:2118"
+    "where": "src/vayke/skills/files.py:2119"
   },
   {
     "text": "Files in \"{path}\" with the same names are replaced (the old ones go to the Recycle Bin).",
-    "where": "src/vayke/skills/files.py:2174",
+    "where": "src/vayke/skills/files.py:2175",
     "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Could not find the zip file \"{path}\".",
-    "where": "src/vayke/skills/files.py:2233",
+    "where": "src/vayke/skills/files.py:2234",
     "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "\"{name}\" is not a zip file Vayke can open.",
-    "where": "src/vayke/skills/files.py:2244",
+    "where": "src/vayke/skills/files.py:2245",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "The zip file has more than {n} items, so Vayke will not extract it.",
-    "where": "src/vayke/skills/files.py:2248",
+    "where": "src/vayke/skills/files.py:2249",
     "note": "Placeholders {n} are filled in by Vayke: keep them, you may move them. {n} is a number."
   },
   {
     "text": "The zip file would take more than 4 GB once extracted, so Vayke will not extract it.",
-    "where": "src/vayke/skills/files.py:2250"
+    "where": "src/vayke/skills/files.py:2251"
   },
   {
     "text": "The zip file contains an unsafe path (\"{name}\") that would land outside the folder, so Vayke extracted nothing.",
-    "where": "src/vayke/skills/files.py:2255",
+    "where": "src/vayke/skills/files.py:2256",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "The zip file is password protected; Vayke cannot extract it.",
-    "where": "src/vayke/skills/files.py:2258"
+    "where": "src/vayke/skills/files.py:2259"
   },
   {
     "text": "The zip file uses a kind of compression Vayke cannot extract.",
-    "where": "src/vayke/skills/files.py:2260"
+    "where": "src/vayke/skills/files.py:2261"
   },
   {
     "text": "The zip file contains a link (\"{name}\"), so Vayke extracted nothing.",
-    "where": "src/vayke/skills/files.py:2263",
+    "where": "src/vayke/skills/files.py:2264",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{n} file is already in \"{folder}\". Ask to overwrite, or pick another folder.",
-    "where": "src/vayke/skills/files.py:2268",
-    "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} file is already in \"{folder}\". Ask to overwrite, or pick another folder.'; plural: '{n} files are already in \"{folder}\". Ask to overwrite, or pick another folder.'. Placeholders {folder}, {n} are filled in by Vayke: keep them, you may move them. {n} is a number."
-  },
-  {
-    "text": "{n} files are already in \"{folder}\". Ask to overwrite, or pick another folder.",
     "where": "src/vayke/skills/files.py:2269",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} file is already in \"{folder}\". Ask to overwrite, or pick another folder.'; plural: '{n} files are already in \"{folder}\". Ask to overwrite, or pick another folder.'. Placeholders {folder}, {n} are filled in by Vayke: keep them, you may move them. {n} is a number."
   },
   {
+    "text": "{n} files are already in \"{folder}\". Ask to overwrite, or pick another folder.",
+    "where": "src/vayke/skills/files.py:2270",
+    "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} file is already in \"{folder}\". Ask to overwrite, or pick another folder.'; plural: '{n} files are already in \"{folder}\". Ask to overwrite, or pick another folder.'. Placeholders {folder}, {n} are filled in by Vayke: keep them, you may move them. {n} is a number."
+  },
+  {
     "text": "A file in the zip has the same name as a folder that is already there.",
-    "where": "src/vayke/skills/files.py:2272"
+    "where": "src/vayke/skills/files.py:2273"
   },
   {
     "text": "\"{name}\" in the zip file is damaged or larger than it says, so Vayke stopped extracting.",
-    "where": "src/vayke/skills/files.py:2291",
+    "where": "src/vayke/skills/files.py:2292",
     "note": "Placeholders {name} are filled in by Vayke: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Could not find \"{path}\". Search for it with files.find.",
-    "where": "src/vayke/skills/files.py:2332",
+    "where": "src/vayke/skills/files.py:2333",
     "note": "Placeholders {path} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "Could not open \"{name}\": {detail}",
-    "where": "src/vayke/skills/files.py:2335",
+    "where": "src/vayke/skills/files.py:2336",
     "note": "Placeholders {detail}, {name} are filled in by Vayke: keep them, you may move them. {detail} is the service's own explanation, usually in English. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Sort the desktop icons by name.",
-    "where": "src/vayke/skills/files.py:2443"
-  },
-  {
-    "text": "Sort the desktop icons by name, from Z to A.",
     "where": "src/vayke/skills/files.py:2444"
   },
   {
-    "text": "Sort the desktop icons by date modified, oldest first.",
+    "text": "Sort the desktop icons by name, from Z to A.",
     "where": "src/vayke/skills/files.py:2445"
   },
   {
-    "text": "Sort the desktop icons by date modified, newest first.",
+    "text": "Sort the desktop icons by date modified, oldest first.",
     "where": "src/vayke/skills/files.py:2446"
   },
   {
-    "text": "Sort the desktop icons by size, smallest first.",
+    "text": "Sort the desktop icons by date modified, newest first.",
     "where": "src/vayke/skills/files.py:2447"
   },
   {
-    "text": "Sort the desktop icons by size, largest first.",
+    "text": "Sort the desktop icons by size, smallest first.",
     "where": "src/vayke/skills/files.py:2448"
   },
   {
-    "text": "Sort the desktop icons by type.",
+    "text": "Sort the desktop icons by size, largest first.",
     "where": "src/vayke/skills/files.py:2449"
   },
   {
-    "text": "Sort the desktop icons by type, from Z to A.",
+    "text": "Sort the desktop icons by type.",
     "where": "src/vayke/skills/files.py:2450"
   },
   {
+    "text": "Sort the desktop icons by type, from Z to A.",
+    "where": "src/vayke/skills/files.py:2451"
+  },
+  {
     "text": "The desktop icons can be sorted by name, date modified, size or type.",
-    "where": "src/vayke/skills/files.py:2480"
+    "where": "src/vayke/skills/files.py:2481"
   },
   {
     "text": "Choose an existing folder or a new .png file for the image.",
