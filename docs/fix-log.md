@@ -13,6 +13,39 @@ updated.
 
 ---
 
+## 2026-12-19: Attaching a deck that is still open, and the slow way there
+Status: Fixed on branch `claude/attach-in-use-63b506` (session attach-in-use), not merged.
+Seen (vayke.log 17:49-17:50): "make a presentation and attach it to a new Gmail email" did not finish.
+`office.ppt_new` made the deck in 1.7 s but does not save it (it returns only "Presentation1"); the model
+then searched the disk with `files.find` (10 s, nothing found), tried keys, and on the next request
+`web.mail_draft` pressed the attach button four ways (Invoke ~6 s, again ~5 s, posted click ~4 s, then the
+real click that worked); the file window then said the file was in use (PowerPoint had it open) and the
+result was `file_not_taken`.
+- **Open files go in as a copy.** Before attaching (Gmail, Outlook on the web, Outlook on this PC, and
+  `web.mail_with_files` through them), each Office file is looked for among the documents the running Office
+  apps have open. An open one is attached as a copy with the same name from `%LOCALAPPDATA%\Vayke\attach`
+  (Excel and PowerPoint: SaveCopyAs, which holds unsaved edits; Word: a plain copy, and the reply says when
+  edits are not saved yet). Only when no copy can be made is the document saved and closed, once, and said.
+- **The "in use" message.** When the file window shows a message instead of taking the file, Vayke closes the
+  message and the window and attaches a copy; when even a copy cannot be read, the reply says the file is in
+  use and to close it there (`file_in_use`). Outlook on this PC does the same when it cannot read a file.
+- **The press that worked comes first.** When Invoke did not open the file window but a posted click or the
+  real click did, that press is tried first next time in the same browser and site, until Vayke closes.
+  The waits before the mouse went from 15 s to 12 s; not lower, because the real-browser mock whose scripts
+  come 9 s late then failed in Chrome.
+- **No search for a file Vayke made.** `files.find` first looks at the files Vayke made in this conversation
+  (by name, a deck's first slide title, or type), and for a deck that was never saved says to attach it by
+  its name (Vayke saves it first, now named after its first slide's title); the same call again searches the
+  disk. The prompt says to attach a made deck, document or workbook by its name, that an open file is fine,
+  and to use `web.mail_with_files` for any email with a file Vayke made.
+- Tested: 29 new tests (fake Office and browser; one with a real hidden private Excel: the copy holds the edit
+  not saved yet and the user-side file is untouched). Real Chrome, Edge and Brave on a hidden desktop (opt-in
+  `VAYKE_REAL_BROWSER_TESTS=1`): a file locked with no sharing gives an honest `file_in_use` with nothing left
+  open; a file shared for reading, as Office holds one, is attached; Gmail's late scripts still work in Edge
+  and Brave with the new waits. Chrome's plain and late cases did not get past the page loading on this PC
+  (the same on unchanged main). Not tried with the live voice model or real Gmail; PowerPoint and Word were
+  open on the PC, so their real copy was not checked (Excel's was).
+
 ## 2026-12-19: Speed (from the speed audit)
 The user found jobs slow, often about 10 s. A speed audit (`docs/speed-audit.md`) measured four days
 of the real log: Vayke's own tools are quick, and most of the time goes to the voice model stopping

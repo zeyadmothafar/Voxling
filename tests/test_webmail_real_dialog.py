@@ -64,12 +64,16 @@ def _browsers() -> list[tuple[str, str]]:
 
 
 @pytest.mark.skipif(not ENABLED, reason="starts real browsers: set VAYKE_REAL_BROWSER_TESTS=1")
-@pytest.mark.parametrize("mode", ["plain", "late", "posted"])
+@pytest.mark.parametrize("mode", ["plain", "late", "posted", "locked", "locked_read"])
 @pytest.mark.parametrize("key, exe", _browsers() or [pytest.param("", "", marks=pytest.mark.skip("no browser"))])
 def test_attach_through_the_real_open_dialog(tmp_path, key, exe, mode):
     """plain: the paperclip works at once. late: a press before the page's scripts are ready opens nothing
     (the user's 14:05 Gmail failure: one press, then no_dialog); the second press opens the file window.
-    posted: the click posted as window messages (no real input) opens the file window by itself."""
+    posted: the click posted as window messages (no real input) opens the file window by itself.
+    locked: another program holds the file with no sharing at all: the file window says it is in use; Vayke closes
+    that message and the window and, as no copy can be read either, says so (file_in_use), leaving nothing open.
+    locked_read: the file is held the way an open Office document is (others may read it): it is attached, as
+    the file itself or as a copy."""
     from vayke.bench.desktop import HiddenDesktop
 
     out = tmp_path / "result.json"
@@ -82,6 +86,10 @@ def test_attach_through_the_real_open_dialog(tmp_path, key, exe, mode):
     assert code == 0, result
     if mode == "posted":
         assert result["posted_opened"] and not result["dialogs_left"], result
+        return
+    if mode == "locked":
+        assert not result["ok"] and result["reason"] == "file_in_use", result
+        assert result["chips"] == 0 and not result["dialogs_left"] and not result["popups_left"], result
         return
     assert result["ok"] and result["verified"] is True, result
     assert result["chips"] == 1 and not result["dialogs_left"], result
@@ -136,8 +144,15 @@ def _inner(out: Path, key: str, exe: str, mode: str = "plain") -> int:
             save()
             return 0
         ctx = SkillContext(settings=None, home=tmp)
-        result = webmail._mail_attach({"attachments": [str(deck)], "service": "gmail"}, ctx)
-        report.update(ok=result.ok, verified=result.verified, reason=result.data.get("reason", ""))
+        lock = _lock(deck, share_read=mode == "locked_read") if mode.startswith("locked") else None
+        try:
+            result = webmail._mail_attach({"attachments": [str(deck)], "service": "gmail"}, ctx)
+        finally:
+            if lock is not None:
+                lock()
+        report.update(ok=result.ok, verified=result.verified, reason=result.data.get("reason", ""),
+                      copy="attached a copy" in result.summary, summary=result.summary[:400])
+        report["popups_left"] = sum(len(webmail._popups_windows(d)) for d in webmail._top_windows_windows())
         with webmail.MAIL_UI() as ui:
             hwnd = found[0] if found else 0
             report["chips"] = webmail.chip_count(ui.elements(hwnd), deck.name) if hwnd else -1
@@ -154,6 +169,21 @@ def _inner(out: Path, key: str, exe: str, mode: str = "plain") -> int:
                         "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*"
                         + tmp.name + "*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force "
                         "-ErrorAction SilentlyContinue }"], capture_output=True)
+
+
+def _lock(path: Path, share_read: bool):
+    """Hold ``path`` open as another program would: no sharing at all, or (``share_read``) letting others read
+    it, as Office does with an open document. Returns the function that lets it go."""
+    import ctypes
+    from ctypes import wintypes as W
+
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateFileW.restype = W.HANDLE
+    k.CreateFileW.argtypes = [W.LPCWSTR, W.DWORD, W.DWORD, ctypes.c_void_p, W.DWORD, W.DWORD, W.HANDLE]
+    k.CloseHandle.argtypes = [W.HANDLE]
+    # GENERIC_READ | GENERIC_WRITE; FILE_SHARE_READ or nothing; OPEN_EXISTING
+    handle = k.CreateFileW(str(path), 0xC0000000, 1 if share_read else 0, None, 3, 0x80, None)
+    return lambda: k.CloseHandle(handle)
 
 
 if __name__ == "__main__":

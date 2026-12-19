@@ -670,6 +670,8 @@ class SkillRunner:
         self.home = home
         self.confirm_timeout_s: float | None = None  # None: confirm_timeout_s + 5 s from the settings
         self._undo_for: dict[int, list[dict]] = {}  # a result's undo calls (SkillResult.undo), until call() notes it
+        self.made: list[dict[str, str]] = []  # the files and documents Vayke made in this conversation (``_note_made``)
+        self._made_answered: set[bytes] = set()  # files.find calls the made files answered (a repeat searches the disk)
 
     # ------------------------------------------------------------------ what exists
 
@@ -769,6 +771,7 @@ class SkillRunner:
                 if undo is not None:
                     self._undo_for[id(out)] = undo
             self._saved(name, args if info["args"] is None else info["args"], out)
+            self._note_made(out.get("skill") or name, args if info["args"] is None else info["args"], out)
             return out
         except asyncio.CancelledError:
             out = {"status": "cancelled"}
@@ -812,6 +815,127 @@ class SkillRunner:
                                   f"file name: {where}").strip()
         except Exception:  # noqa: BLE001 - never break a call that worked
             log.debug("noting where a call saved failed", exc_info=True)
+
+    def _note_made(self, name: Any, args: Any, out: dict) -> None:
+        """Remember a file or document the call made, for the rest of the conversation: files.find looks there
+        first, and an attachment given by the bare name of one of them means it."""
+        try:
+            name = str(name or "")
+            if out.get("status") != DONE or not (name in save_place.SAVERS or name in _MAKERS):
+                return
+            data = out.get("data") if isinstance(out.get("data"), dict) else {}
+            parsed, _error = parse_args_text(args)
+            parsed = parsed or {}
+            kind = _MAKERS.get(name) or _MAKERS.get(name.rsplit("_", 1)[0] + "_new", ("", "", ""))
+            app, ext, key = kind
+            paths = [data.get("path")] + list(data.get("paths") or [])
+            saved = [str(p) for p in paths if isinstance(p, str) and Path(p).is_absolute() and Path(p).suffix]
+            if key and any(Path(p).suffix.lower() != ".pdf" for p in saved):  # saved now (a PDF of it is not that)
+                named = str(parsed.get(key) or "")
+                for m in reversed(self.made):
+                    if not m["path"] and m["app"] == app and (not named or m["name"] == named):
+                        self.made.remove(m)
+                        break
+            title = ""
+            if name == "office.ppt_new" and isinstance(parsed.get("slides"), list) and parsed["slides"]:
+                first = parsed["slides"][0]
+                title = str(first.get("title") or "") if isinstance(first, dict) else ""
+            elif name == "office.word_new":
+                title = str(parsed.get("title") or "")
+            title = " ".join(title.split())[:80]
+            for path in saved:
+                self.made = [m for m in self.made if m["path"].casefold() != path.casefold()]
+                self.made.append({"path": path, "name": Path(path).name, "app": app, "ext": Path(path).suffix[1:],
+                                  "title": title})
+            doc = str(data.get(key) or "") if key else ""
+            if not saved and doc and name in _MAKERS:
+                self.made.append({"path": "", "name": doc, "app": app, "ext": ext, "title": title})
+            del self.made[:-MADE_KEPT]
+        except Exception:  # noqa: BLE001 - never break a call that worked
+            log.debug("noting a made file failed", exc_info=True)
+
+    def _note_saved_first(self, saved: Any) -> None:
+        """Documents the mail skills saved while preparing (an attachment named after one never saved): no longer
+        never saved, and now files Vayke made."""
+        for item in saved if isinstance(saved, list) else []:
+            try:
+                doc, path = str(item[0]), str(item[1])
+            except (TypeError, IndexError):
+                continue
+            old = next((m for m in self.made if not m["path"] and m["name"] == doc), None)
+            if old is not None:
+                self.made.remove(old)
+            self.made = [m for m in self.made if m["path"].casefold() != path.casefold()]
+            self.made.append({"path": path, "name": Path(path).name, "app": old["app"] if old else "",
+                              "ext": Path(path).suffix[1:], "title": old["title"] if old else ""})
+        del self.made[:-MADE_KEPT]
+
+    def _made_find(self, args: dict, folder_given: bool) -> tuple[list[dict], list[dict]]:
+        """The files and never-saved documents Vayke made in this conversation that a files.find call asks for:
+        by name (the file name, or a document's title) and extensions, inside the folder asked; never for text,
+        folders or the current File Explorer folder."""
+        if args.get("text") or args.get("scope") or args.get("kind") == "folder" or not self.made:
+            return [], []
+        pattern = str(args.get("name") or "").strip()
+        exts = {str(e).strip().lower().lstrip(".") for e in args.get("extensions") or []} - {""}
+        if not pattern and not exts:
+            return [], []
+        from .files import _name_matcher
+
+        match = _name_matcher(pattern)
+        root = str(args.get("folder") or "")
+        saved: list[dict] = []
+        unsaved: list[dict] = []
+        for m in reversed(self.made):  # newest first
+            if exts and m["ext"].lower() not in exts:
+                continue
+            names = [m["name"]] + ([f"{m['title']}.{m['ext']}"] if m["title"] else [])
+            if not m["path"]:
+                names.append(f"{m['name']}.{m['ext']}")
+            if pattern and not any(match(n) for n in names):
+                continue
+            if m["path"]:
+                p = Path(m["path"])
+                if root and not _inside(p, root):
+                    continue
+                if p.is_file():
+                    saved.append(m)
+            elif not folder_given:
+                unsaved.append(m)
+        return saved, unsaved
+
+    def _made_answer(self, args: dict, saved: list[dict], unsaved: list[dict]) -> dict:
+        """files.find's result from the files Vayke made in this conversation (the disk is not searched)."""
+        import datetime as _dt
+
+        matches = []
+        for m in saved:
+            st = Path(m["path"]).stat()
+            matches.append({"path": m["path"], "kind": "file", "size": int(st.st_size),
+                            "modified": _dt.datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds")})
+        parts = []
+        if matches:
+            n = len(matches)
+            parts.append(f"Found {n} file{'s' if n != 1 else ''} Vayke made in this conversation that match: "
+                         + "; ".join(m["path"] for m in matches) + ". Use this full path (to attach it: attachments).")
+        for m in unsaved:
+            save = {"PowerPoint": "office.ppt_save", "Word": "office.word_save", "Excel": "office.excel_save"}.get(
+                m["app"], "its save skill")
+            doc, app, title = m["name"], m["app"], m["title"]
+            about = f' ("{title}")' if title else ""
+            parts.append(f"{doc}{about}, which Vayke made in this conversation, is open in {app} and was "
+                         f'never saved, so it is in no folder. To attach it, put "{doc}" in attachments '
+                         f"(web.mail_with_files, web.mail_draft or office.outlook_draft): Vayke saves it first. To "
+                         f"save it: {save} with its name.")
+        parts.append("The disk was not searched: if the user means another file, call files.find again with the "
+                     "same arguments.")
+        data: dict[str, Any] = {"folder": str(args.get("folder") or ""), "matches": matches, "count": len(matches),
+                                "scanned": 0, "complete": True, "stopped": None, "source": "made"}
+        if unsaved:
+            data["open_unsaved"] = [{"name": m["name"], "app": m["app"], "title": m["title"]} for m in unsaved]
+        log.info("files.find: answered by the files Vayke made in this conversation (%d file(s), %d not saved)",
+                 len(matches), len(unsaved))
+        return self._result("files.find", "safe", DONE, SkillResult(True, " ".join(parts), data))
 
     def _note(self, name: Any, args: Any, out: dict | None, undo: list[dict] | None, *, unasked: bool = False) -> None:
         """Put a finished call in the receipt of the job it belongs to (``vayke.brain.receipt``)."""
@@ -928,7 +1052,7 @@ class SkillRunner:
         if info["fixes"]:
             info["args"] = args
         ctx = SkillContext(settings=self.settings, secrets=self.secrets, mode=mode, events=self.events,
-                           home=self.home)
+                           home=self.home, made=tuple(m["path"] for m in self.made if m["path"]))
 
         if mode not in ("background", "drive", "dry-run", "guide"):
             return self._refuse(name, "-", REFUSED, f'Not done: Vayke does not know the mode "{str(mode)[:20]}".',
@@ -955,6 +1079,7 @@ class SkillRunner:
             if image_key in drafts.images:
                 return drafts.images[image_key] or self._refuse(
                     name, "-", REFUSED, "An image request may still complete. Check before requesting another.")
+        folder_given = bool(args.get("folder")) if name == "files.find" else False
         prepare = getattr(skill, "prepare_fn", None)
         if prepare is not None:
             try:
@@ -965,6 +1090,7 @@ class SkillRunner:
             if isinstance(prepared, SkillResult):
                 return self._result(name, "-", FAILED, prepared)
             args = prepared
+            self._note_saved_first(args.get(SAVED_FIRST_KEY))
 
         what = self.describe(name, args)
         risk = self._risk(skill, args, ctx)
@@ -989,6 +1115,15 @@ class SkillRunner:
         if risk.level == "deny":
             reason = risk.reason or N_("Vayke does not do that.")
             return self._refuse(name, "deny", DENIED, f"Refused, not done: {reason}", reason)
+        if name == "files.find" and risk.level == "safe" and limit.decision not in ("deny", "confirm"):
+            # A file Vayke made in this conversation is answered at once: the whole disk took 10 s on the 19 Dec
+            # PC to find nothing (a deck PowerPoint had open, never saved). The same call again searches the disk.
+            key = hashlib.sha256(json.dumps(args, sort_keys=True, default=str).encode()).digest()
+            if key not in self._made_answered:
+                saved, unsaved = await asyncio.to_thread(self._made_find, args, folder_given)
+                if saved or unsaved:
+                    self._made_answered.add(key)
+                    return self._made_answer(args, saved, unsaved)
         if risk.level == "confirm":
             ask, category = self._question(skill, name, args, risk, limit_asks)
             if ask:
@@ -1225,6 +1360,25 @@ class SkillRunner:
                 self._undo_for.clear()  # results whose call never came back for them (never in practice)
             self._undo_for[id(out)] = list(res.undo)
         return out
+
+
+# Skills that make a document or file: (app, extension, the result's data key naming an open document). Their
+# save skills are matched by name (office.ppt_save -> office.ppt_new); every saving skill counts (save_place.SAVERS).
+_MAKERS: dict[str, tuple[str, str, str]] = {
+    "office.ppt_new": ("PowerPoint", "pptx", "presentation"),
+    "office.word_new": ("Word", "docx", "document"),
+    "office.excel_new": ("Excel", "xlsx", "workbook"),
+    "office.excel_to_word": ("Word", "docx", "document"),
+}
+MADE_KEPT = 40
+SAVED_FIRST_KEY = "_saved_first"  # office.SAVED_FIRST_KEY: in prepared arguments, [(document name, saved path)]
+
+
+def _inside(path: Path, folder: str) -> bool:
+    try:
+        return path.resolve().is_relative_to(Path(folder).resolve())
+    except (OSError, ValueError):
+        return False
 
 
 def _held_to_contract(skill: Skill, name: str, res: SkillResult) -> SkillResult:

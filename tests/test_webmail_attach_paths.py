@@ -342,7 +342,11 @@ def test_an_unsaved_document_is_saved_then_attached_in_outlook(tmp_path, com):
     saved = tmp_path / "Documents" / "Financial summary 2026.docx"
     assert result.ok and saved.is_file()
     mail, = com.running[office.OUTLOOK].mails
-    assert mail.displays[0][5] == [str(saved)] and "saved it to" in result.summary
+    # Still open in Word after the save: a copy with the same name goes in, from Vayke's attach folder.
+    attached, = mail.displays[0][5]
+    assert Path(attached).name == saved.name and Path(attached).parent.parent == office.attach_dir()
+    assert Path(attached).read_bytes() == saved.read_bytes()
+    assert "saved it to" in result.summary and "attached a copy" in result.summary
 
 
 def test_a_name_that_is_no_open_document_is_still_refused(monkeypatch, fast, launched, tmp_path, com):  # noqa: F811
