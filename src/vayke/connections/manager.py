@@ -7,7 +7,8 @@ use ``call`` (async) or the plain methods (``connect``, ``disconnect``, ...).
 
 For each switched-on server the task:
 
-1. opens the transport (streamable HTTP, or a program on this PC over stdio),
+1. opens the transport (streamable HTTP, or a program on this PC over stdio: only one the
+   user approved as it is now, found and started by its full path; see ``programs``),
    signing in with what Credential Manager holds and never opening a browser on
    its own: a server that refuses the sign-in it was given (401/403, a failed
    token refresh, a rejected key) shows ``REAUTH``: "Sign in again" for apps
@@ -41,11 +42,12 @@ import logging
 import re
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable
 
 from ..core.redact import scrub
 from ..core.text import N_, fmt
+from . import programs
 from .catalog import ServerSpec
 from .policy import ToolFacts
 from .skills import NOT_CONNECTED, RECONNECT, ConnectionProblem
@@ -64,8 +66,8 @@ SIGN_IN_TIMEOUT_S = 300.0  # the user has five minutes to finish signing in in t
 STOP_WAIT_S = 5.0
 
 # What the Connections page shows. Messages are plain sentences (N_ / fmt) the page translates.
-OFF, SIGNED_OUT, CONNECTING, CONNECTED, RECONNECTING, ERROR, SIGNING_IN, REAUTH = (
-    "off", "signed_out", "connecting", "connected", "reconnecting", "error", "signing_in", "reauth")
+OFF, SIGNED_OUT, CONNECTING, CONNECTED, RECONNECTING, ERROR, SIGNING_IN, REAUTH, APPROVE = (
+    "off", "signed_out", "connecting", "connected", "reconnecting", "error", "signing_in", "reauth", "approve")
 BUSY = (CONNECTING, RECONNECTING, SIGNING_IN)
 MAX_LIST_PAGES = 500  # pages of tools/list followed (a server that never ends its list is cut here)
 MAX_TOOLS = 5_000  # tools kept of one server
@@ -261,6 +263,36 @@ class ConnectionManager:
         spec = self.spec(server_id)
         return spec.timeout_s if spec is not None else 45.0
 
+    # ------------------------------------------------------------------ programs on this PC
+
+    def program(self, server_id: str) -> "programs.Program | None":
+        """What a server that runs on this PC would start (full path and arguments), or None (not such a
+        server, or the program cannot be found)."""
+        spec = self.spec(server_id)
+        if spec is None or spec.transport != "stdio":
+            return None
+        return programs.resolve(spec.command, spec.args)
+
+    def needs_approval(self, server_id: str) -> bool:
+        """A server that runs a program on this PC, which the user has not said yes to as it is now."""
+        spec = self.spec(server_id)
+        if spec is None or spec.transport != "stdio":
+            return False
+        found = self.program(server_id)
+        return found is None or self.config.approved.get(server_id) != found.key
+
+    def approve(self, server_id: str, program: "programs.Program | None" = None) -> "programs.Program | None":
+        """The user's yes to starting ``program`` (what ``program(server_id)`` showed them) for this server:
+        remembered for that exact path and those arguments. None, and nothing remembered, when the program
+        cannot be found or is no longer what the server would start."""
+        found = self.program(server_id)
+        if found is None or (program is not None and program.key != found.key):
+            return None
+        self.config.approved[server_id] = found.key
+        self._persist()
+        log.info("mcp %s: the user approved its program", server_id)
+        return found
+
     # ------------------------------------------------------------------ switching
 
     def set_enabled(self, server_id: str, on: bool) -> None:
@@ -373,6 +405,20 @@ class ConnectionManager:
         srv = _Server(spec)
         srv.stop, srv.dropped, srv.ready = asyncio.Event(), asyncio.Event(), asyncio.Event()
         self._servers[server_id] = srv
+        if spec.transport == "stdio":
+            # A program on this PC starts only as the user approved it: found, and the exact path and
+            # arguments they said yes to. It is started by that full path, never by the bare command.
+            found = programs.resolve(spec.command, spec.args)
+            if found is None:
+                message = fmt(programs.NOT_FOUND, program=spec.command[:80])
+                self._set(srv, ERROR, message)
+                log.warning("mcp %s: its program was not found; not started", server_id)
+                return message
+            if self.config.approved.get(server_id) != found.key:
+                self._set(srv, APPROVE, programs.NEEDS_YES)
+                log.info("mcp %s: its program is not approved as it is now; not started", server_id)
+                return programs.NEEDS_YES
+            srv.spec = spec = replace(spec, command=found.path, args=found.args)
         if not interactive and not Vault(self.secrets, server_id).signed_in(spec.auth):
             self._set(srv, SIGNED_OUT)
             return ""
