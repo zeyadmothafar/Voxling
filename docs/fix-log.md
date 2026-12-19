@@ -13,6 +13,40 @@ updated.
 
 ---
 
+## 2026-12-19: Speed (from the speed audit)
+The user found jobs slow, often about 10 s. A speed audit (`docs/speed-audit.md`) measured four days
+of the real log: Vayke's own tools are quick, and most of the time goes to the voice model stopping
+early (41% of turns, about 5.7 s each), wrong tool calls (72, about 3 s each) and slow file searches.
+Each fix was made in its own session and branch with tests written first; each branch passed the
+full suite on its own (one animation-timing test failed under load and passed alone), and the
+merged main passed again. None has been tried with the live voice model on the real PC yet.
+- **Talking less while working.** Status: Pushed, merged in `1cc0494`. The live prompt told the
+  model to narrate every step, which likely drove the early stops, and the user found it talked too
+  much. New setting "Talk while working" (Settings > Conversation, saved as `live_talk`): "A little"
+  (default) says the plan in one sentence in the same reply as the first tool call, works quietly,
+  speaks only before long steps, on problems, or to ask, then says the result; "A lot" keeps the old
+  wording. The step text above the orb comes from the tool calls, so it still shows every step.
+- **Timing line per request.** Status: Pushed, merged in `f81ad5d`. `request timing:` in the
+  `vayke.live` log, times and counts only (first audio, first tool, tools, invalid calls and
+  retries, early stops, reminders, and how the time splits between tools, the user, audio and the
+  model). `scripts/request_times.py` prints medians and 90th percentiles.
+- **Faster file search.** Status: Pushed, merged in `4de1c01`. `files.find` asks the Windows Search
+  index first (`win/search_index.py`, read-only, about 1 s limit), then Desktop, Documents,
+  Downloads, OneDrive, Pictures and the save folder, then the full walk, which is now about 4×
+  faster. Every index hit is checked against the same rules as the walk. On this PC, name and type
+  searches went from 8.7–10 s (some finding nothing) to 0.15–0.6 s.
+- **Slips in tool calls.** Status: Pushed, merged in `575aedd`. Only slips whose meaning is certain
+  are fixed, before the safety checks (one value for a list, exact numbers or true/false written as
+  text, a one-item list for a value, known other names such as `file_path` for `path`), each with a
+  note to the model and the log. Unknown fields are refused with the right names, never dropped.
+  The log now names which field failed, never its value. The four most-failed skills got clearer
+  descriptions.
+- **One step for common jobs.** Status: Pushed, merged in `d416a29`. New `skills/chains.py`:
+  `files.find_and_read`, `office.excel_to_word` and `web.mail_with_files`. Each step runs through the
+  normal skill runner, so every check, question, save-place question and read-back is unchanged;
+  "verified" only when every step was read back, and a failure names the step and what was done.
+  Nothing sends. The skill list limit is now 6,900 bytes so every other skill's line stays as it was.
+
 ## 2026-12-19: Files Vayke made still didn't attach to emails
 Found by the user after round three: a new Word, Excel or PowerPoint file never reached a Gmail or
 Outlook draft. Fixed in its own session and branch with tests written first; the branch passed the

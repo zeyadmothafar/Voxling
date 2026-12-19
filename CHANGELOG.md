@@ -26,9 +26,22 @@ the fixes under "Unreleased" are on `main` and will be in the next version.
 - **Code in your editor:** Vayke writes code to a file and opens it in VS Code
   instead of typing it.
 - **Signs on the orb** explain themselves on hover, and a click changes them.
+- **Talk while working** in Settings > Conversation. "A little" (the default):
+  Vayke says its plan, speaks only at long steps, problems or questions, then
+  says the result; every step still shows above the orb. "A lot" narrates each
+  step as before.
+- **One step for common jobs:** find, open and read a file; Excel data into a
+  summary in a new Word document; an email draft with files attached.
+- **Request timings in the log** (times and counts only), and
+  `scripts/request_times.py` to summarise them.
 
 ### Fixed
 
+- Finding files is much faster: Windows Search first, then your usual folders,
+  then a full search, with the same privacy rules. Searches by file type no
+  longer come back empty.
+- Small slips in how the model writes a request are fixed when the meaning is
+  certain; anything else is refused with the right names, never guessed.
 - Private mode can be left by voice, in all five languages.
 - Vayke stays in your language and dialect, and stops talking when you talk.
 - At a conversation spending limit, Vayke asks whether to raise it.
