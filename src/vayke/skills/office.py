@@ -46,6 +46,7 @@ import posixpath
 import random
 import re
 import shutil
+import sys
 import tempfile
 import threading
 import time
@@ -5490,7 +5491,172 @@ def _addresses(value: Any) -> list[str]:
     return out
 
 
+# An attachment named after an open Office document that was never saved ("Document2", "Book1.xlsx"): the model
+# passes the name office.word_new reported. That document is saved first, the way its save skill saves (the folder
+# Vayke saves new files in, asking where when the user wants to be asked), and the saved file is attached.
+_UNSAVED_KINDS = ((WORD, "Documents", "office.word_save", "document", "docx"),
+                  (EXCEL, "Workbooks", "office.excel_save", "workbook", "xlsx"),
+                  (POWERPOINT, "Presentations", "office.ppt_save", "presentation", "pptx"))
+SAVED_FIRST_KEY = "_saved_first"  # in prepared arguments: [(open document's name, saved path)]
+
+
+def _file_name_from(text: str) -> str:
+    """A file name from a document's first line (its title): letters, digits, spaces and - _ ( ) only."""
+    line = next((ln.strip() for ln in re.split(r"[\r\n\v]", text or "") if ln.strip()), "")
+    name = re.sub(r"[^\w\s()\-]", "", line, flags=re.UNICODE)
+    return " ".join(name.split())[:60].strip()
+
+
+def _unsaved_open(com: ComLayer, wanted: str) -> tuple[str, str, str, str] | None:
+    """``(save skill, its document argument, the open document's name, file name)`` for an open Office document
+    called ``wanted`` (with or without an extension) that has never been saved; None when there is none."""
+    stem = PureWindowsPath(wanted).stem.casefold() if PureWindowsPath(wanted).suffix else wanted.casefold()
+    for progid, collection, skill, key, ext in _UNSAVED_KINDS:
+        try:
+            app = com.active(progid)
+        except Exception:  # noqa: BLE001 - not installed, not answering: nothing open there
+            app = None
+        if app is None:
+            continue
+        try:
+            docs = list(getattr(app, collection))
+        except Exception:  # noqa: BLE001
+            continue
+        for doc in docs:
+            name = str(getattr(doc, "Name", "") or "")
+            if str(getattr(doc, "Path", "") or "") or name.casefold() != stem:
+                continue
+            title = ""
+            if progid == WORD:
+                try:
+                    title = _file_name_from(str(doc.Content.Text)[:400])
+                except Exception:  # noqa: BLE001 - the document's own name will do
+                    title = ""
+            return skill, key, name, f"{title or name}.{ext}"
+    return None
+
+
+async def save_unsaved_attachments(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any] | SkillResult:
+    """``args`` with every attachment that names a never-saved open Office document replaced by the file it is
+    saved to now (``SAVED_FIRST_KEY`` lists them); a ``SkillResult`` when that save must not or could not happen
+    (Vayke needs to ask where to save, or the save failed). Practice saves nothing."""
+    from vayke.core import save_place
+
+    raws = args.get("attachments")
+    if not isinstance(raws, list) or ctx.mode in ("dry-run", "guide"):
+        return args
+    out = dict(args)
+    out["attachments"] = list(raws)
+    saved: list[tuple[str, str]] = []
+    for i, raw in enumerate(raws):
+        text = str(raw or "").strip()
+        if not text or await asyncio.to_thread(_is_a_file, text, ctx):
+            continue
+        wanted = PureWindowsPath(text).name
+        if not wanted:
+            continue
+        try:
+            hit = await _job("Office", lambda com, w=wanted: _unsaved_open(com, w))
+        except OfficeError:
+            hit = None
+        if hit is None:
+            continue
+        skill, key, doc_name, file_name = hit
+        log.info("an attachment is an open document that was never saved; saving it first (%s)", skill)
+        save_args, held = await save_place.settle(skill, {key: doc_name, "path": file_name}, ctx,
+                                                  settings=ctx.settings, mode=ctx.mode)
+        if held is not None:
+            data = dict(held.get("data") or {})
+            data.setdefault("reason", "needs_place" if data.get("needs_place") else "unsaved_document")
+            return SkillResult(False, str(held.get("summary") or ""), data, held.get("error"))
+        risk = REGISTRY[skill].risk(save_args, ctx)
+        if risk.level != "safe":
+            message = fmt("{name} is open and was never saved. Save it first, then attach the saved file.",
+                          name=doc_name)
+            return SkillResult(False, f"Not done: {doc_name} is open and was never saved, and saving it there needs "
+                               f"the user's yes ({risk.reason}). Call {skill} with {key}={doc_name!r} and a path, then "
+                               "attach data.path of its result.", {"reason": "unsaved_document"}, message)
+        result = await REGISTRY[skill].run(save_args, ctx)
+        path = result.data.get("path") if isinstance(result.data, dict) else None
+        if not result.ok or not path:
+            message = fmt("{name} is open and was never saved, and Vayke could not save it.", name=doc_name)
+            return SkillResult(False, f"Not done: {doc_name} was never saved and saving it failed: "
+                               f"{result.error or result.summary}", {"reason": "unsaved_document"}, message)
+        out["attachments"][i] = str(path)
+        saved.append((doc_name, str(path)))
+    if saved:
+        out[SAVED_FIRST_KEY] = saved
+    return out
+
+
+def _is_a_file(text: str, ctx: SkillContext) -> bool:
+    try:
+        return ctx.find_existing(text).is_file()
+    except Exception:  # noqa: BLE001 - not a file Vayke can find
+        return False
+
+
+def saved_first_note(args: dict[str, Any]) -> str:
+    """What the result says about documents saved before attaching (and pops the internal key)."""
+    saved = args.pop(SAVED_FIRST_KEY, None) or []
+    return "".join(f"{name} had never been saved, so Vayke saved it to {path} first. " for name, path in saved)
+
+
+async def _prepare_attachments(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any] | SkillResult:
+    prepared = await _prepare_sources(args, ctx)
+    return await save_unsaved_attachments(prepared, ctx)
+
+
+def _outlook_desktop_windows() -> bool:
+    """Classic Outlook is installed and set up: OUTLOOK.EXE is registered, it has a mail profile, and the user has
+    not switched to the new Outlook (which has no automation)."""
+    if sys.platform != "win32":
+        return False
+    import winreg
+
+    def opens(root: Any, path: str) -> Any:
+        try:
+            return winreg.OpenKey(root, path)
+        except OSError:
+            return None
+
+    exe = any(opens(winreg.HKEY_LOCAL_MACHINE, p) for p in (
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\OUTLOOK.EXE",
+        r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths\OUTLOOK.EXE"))
+    if not exe:
+        return False
+    for version in ("16.0", "15.0"):
+        base = rf"Software\Microsoft\Office\{version}\Outlook"
+        prefs = opens(winreg.HKEY_CURRENT_USER, base + r"\Preferences")
+        if prefs is not None:
+            try:
+                if int(winreg.QueryValueEx(prefs, "UseNewOutlook")[0]) == 1:
+                    return False
+            except (OSError, ValueError, TypeError):
+                pass
+        profiles = opens(winreg.HKEY_CURRENT_USER, base + r"\Profiles")
+        if profiles is not None:
+            try:
+                winreg.EnumKey(profiles, 0)
+                return True
+            except OSError:
+                continue
+    return False
+
+
+# Tests replace this: is classic Outlook on this PC set up with an account?
+OUTLOOK_DESKTOP: Callable[[], bool] = _outlook_desktop_windows
+
+
 async def _outlook_draft(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    saved_note = saved_first_note(args)
+    result = await _outlook_draft_inner(args, ctx)
+    if saved_note:
+        result.summary = saved_note + result.summary
+    return result
+
+
+async def _outlook_draft_inner(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     to, cc, bcc = _addresses(args.get("to")), _addresses(args.get("cc")), _addresses(args.get("bcc"))
     subject = str(args.get("subject") or "")
     body = str(args.get("body") or "")
@@ -5588,8 +5754,9 @@ _add("office.outlook_draft",
          "to": {"type": "array", "items": {"type": "string"}}, "cc": {"type": "array", "items": {"type": "string"}},
          "bcc": {"type": "array", "items": {"type": "string"}}, "subject": {"type": "string"},
          "body": {"type": "string", "description": "Plain text; new lines become line breaks. Long text is fine."},
-         "attachments": {"type": "array", "items": {"type": "string"}, "description": "File paths."}}},
-     _outlook_draft, _describe_draft, _sources_risk, _prepare_sources)
+         "attachments": {"type": "array", "items": {"type": "string"},
+                         "description": "Full paths of the files (a file Vayke just made: data.path of its result)."}}},
+     _outlook_draft, _describe_draft, _sources_risk, _prepare_attachments)
 
 
 # =========================================================================== reading presentations and documents

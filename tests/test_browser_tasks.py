@@ -233,6 +233,12 @@ class FakeMail:
     menu_first: bool = False
     body_mentions: str = ""
     attach_buttons: int = 1
+    # Which presses of the attach button open the dialog (or Outlook's menu), and from which press on: real
+    # Gmail may ignore presses while it still loads its scripts, or (perhaps) take only some kinds of click.
+    opens_with: tuple[str, ...] = ("invoke", "post_click", "mouse_click")
+    ready_from: int = 1
+    on_screen: bool = False  # the attach button has a place on the screen (it can be clicked)
+    mouse_says: str = ""  # mouse_click's answer: "" clicked, "covered" / "not_front" not done
     hwnd: int = 100
     dialog_hwnd: int = 200
     dialog_open: bool = False
@@ -241,6 +247,7 @@ class FakeMail:
     cancelled: int = 0
     attached: list[str] = field(default_factory=list)
     acted: list[tuple[str, str]] = field(default_factory=list)
+    presses: int = 0
 
     def __enter__(self):
         return self
@@ -258,7 +265,9 @@ class FakeMail:
                     Element(3, "button", "Cancel", automation_id="2")]
         name = "Attach files" if self.service == "gmail" else "Attach file"
         out = [Element(10, "button", "Send"), Element(11, "field", "Subject", value="Deck")]
-        out += [Element(12 + i, "button", name) for i in range(self.attach_buttons)]
+        rect = (480, 640, 24, 24) if self.on_screen else (0, 0, 0, 0)
+        out += [Element(12 + i, "button", name, screen_rect=rect, automation_id=":r7" if i == 0 else "",
+                        actions=frozenset({"invoke", "focus"})) for i in range(self.attach_buttons)]
         if self.body_mentions:
             out.append(Element(20, "text", f"Here is {self.body_mentions}"))
         if self.menu_open:
@@ -272,10 +281,7 @@ class FakeMail:
         self.acted.append((element.name, action))
         assert element.name != "Send", "the email was sent"
         if element.name in ("Attach files", "Attach file"):
-            if self.menu_first:
-                self.menu_open = True
-            else:
-                self.dialog_open = self.dialog_opens
+            self._press("invoke")
         elif element.name == "Browse this computer":
             self.menu_open, self.dialog_open = False, self.dialog_opens
         elif element.automation_id == "1148":
@@ -308,6 +314,37 @@ class FakeMail:
         self.acted.append(("Cancel", "invoke"))
         self.cancelled += 1
         self.dialog_open = False
+
+    # The ways of pressing a button that are not UI Automation (recorded; they open what invoke would).
+    def is_current(self, element):
+        return True
+
+    def top_windows(self):
+        return {self.hwnd} | ({self.dialog_hwnd} if self.dialog_open else set())
+
+    def window_kinds(self, hwnds):
+        return ["#32770/chrome.exe" if h == self.dialog_hwnd else "Chrome_WidgetWin_1/chrome.exe" for h in hwnds]
+
+    def post_click(self, hwnd, element):
+        self.acted.append((element.name, "post_click"))
+        self._press("post_click")
+        return True
+
+    def mouse_click(self, hwnd, element):
+        if self.mouse_says:
+            return self.mouse_says
+        self.acted.append((element.name, "mouse_click"))
+        self._press("mouse_click")
+        return ""
+
+    def _press(self, how):
+        self.presses += 1
+        if how not in self.opens_with or self.presses < self.ready_from:
+            return
+        if self.menu_first:
+            self.menu_open = True
+        else:
+            self.dialog_open = self.dialog_opens
 
 
 @pytest.fixture

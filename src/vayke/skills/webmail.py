@@ -5,10 +5,33 @@
   picks (named, else the user's browser for web tasks, else the default; asked when it is not clear which
   one is signed in). With ``attachments`` it then attaches them the way ``web.mail_attach`` does.
 * ``web.mail_attach`` attaches files to the new email already open in a browser window.
+* "Outlook" means Outlook on this PC when classic Outlook is set up with an account and the user did not say
+  "on the web" (``on_the_web``): the draft then goes through ``office.outlook_draft``, whose attachments go in
+  through Outlook itself and are counted back.
+* An attachment named after an open Office document that was never saved ("Document2", what
+  ``office.word_new`` reports without a path) is saved first, where Vayke saves new files, and that file is
+  attached (``office.save_unsaved_attachments``, in ``prepare``).
 
-Attaching never uses the real mouse or keyboard. Through UI Automation the compose window's attach
-button is invoked (Outlook: then its "Browse this computer" item). The Windows file dialog that opens is
-found by its window class (``#32770``, owned by that browser window, or of the same process) and by its own
+How the attach button is pressed, until the Windows file dialog opens (``press``):
+
+1. once the compose page has stopped changing (Gmail keeps loading its scripts after the button shows, and a
+   press before then opens nothing), UI Automation's Invoke (in Chromium this is a real, trusted click on the
+   button's centre: mouse down, mouse up, click, with user activation);
+2. Invoke again, a few seconds later (the page may still have been loading);
+3. a click posted to the browser window as window messages at the button's centre (no real input: the
+   user's mouse does not move, and only that window gets it);
+4. the real mouse, once: only with the user's mouse approval (``drive_fallback``, asked the usual way when it
+   is needed), the browser window in front and nothing covering the button; one press and release at the
+   button's centre, then the pointer goes back where it was. Nothing else is ever clicked.
+
+The steps and what each one opened are logged without names or titles: the chosen control's role,
+automation id, actions and size, how many candidates there were, and the windows that appeared (window
+class and program only).
+
+Pasting the file (a CF_HDROP clipboard paste into the body) is not done: it needs the real keyboard in the
+browser, and no test could show a page attaching a pasted file.
+
+The Windows file dialog that opens is found by its window class (``#32770``, owned by that browser window, or of the same process) and by its own
 "File name" box (the ``Edit`` under control ``1148``); a dialog without one is not a file dialog. The full
 path goes into that box only, through a window message (UI Automation cannot write it: the combo box's Value
 pattern ignores text), and is read back before its Open button (``1``) is pressed, also by a message. Then
@@ -66,11 +89,16 @@ MAX_FILES = 10
 MAX_BYTES = 25 * 1024 * 1024  # Gmail's and Outlook's limit for a file attached to one email
 ELEMENT_LIMIT = 500  # a mail page has many controls; the attach button and chips must be in the table
 COMPOSE_WAIT_S = 30.0  # the compose page loading after the browser opens it
-DIALOG_WAIT_S = 12.0  # the file dialog appearing after the attach button (Chrome starts a helper process for it)
+SETTLE_S = 8.0  # the compose page still changing (Gmail loads its scripts after the toolbar shows)
+SETTLE_STEP_S = 1.0
+DIALOG_WAIT_S = 12.0  # the file dialog appearing after the menu item (Chrome starts a helper process for it)
+# How long each way of pressing the attach button waits for the file dialog (or Outlook's menu).
+PRESS_WAITS: dict[str, float] = {"invoke": 6.0, "invoke_again": 5.0, "post_click": 4.0, "mouse_click": 8.0}
 DIALOG_CLOSE_S = 8.0  # the file dialog closing after Open
 CHIP_WAIT_S = 30.0  # the attachment chip appearing (the upload starts)
 STEP_S = 0.4
-SKILL_TIMEOUT_S = 150.0
+ASK_MOUSE_S = 120.0  # the user answering "may Vayke use the mouse?"
+SKILL_TIMEOUT_S = 240.0
 
 NO_COMPOSE = N_("Vayke did not find a new email open in Gmail or Outlook on the web. Open a new email first, "
                 "or ask Vayke to write one.")
@@ -79,6 +107,18 @@ ATTACH_BUTTON_FAILED = N_("The attach button in the new email did not respond.")
 SEVERAL_COMPOSE = N_("More than one email is being written in that window. Close the others, or attach the file "
                      "yourself.")
 NO_DIALOG = N_("The window for choosing a file did not open.")
+MOUSE_OFF = N_("The window for choosing a file did not open, and the last way to open it is a click with your "
+               "mouse, which Vayke is set never to use. You can change this in Settings > Safety.")
+MOUSE_DECLINED = N_("The window for choosing a file did not open, and you did not allow Vayke to click the attach "
+                    "button with the mouse.")
+MOUSE_UNSAFE = N_("The window for choosing a file did not open, and Vayke could not click the attach button safely "
+                  "with the mouse (the browser was not in front, or something covered the button).")
+ASK_MOUSE = N_("Click the attach button in the new email")  # tr: a question's title: may Vayke click the email's attach button with the real mouse
+ASK_MOUSE_DETAIL = N_("The browser did not open the window for choosing a file. Vayke can click the attach button "
+                      "once with your mouse and then put the pointer back. If you allow it, Vayke will not ask "
+                      "again until you close it.")
+ASK_MOUSE_ONCE = N_("The browser did not open the window for choosing a file. Vayke can click the attach button "
+                    "once with your mouse and then put the pointer back.")
 NO_FILE_BOX = N_("Vayke could not fill in the window for choosing a file, so it closed it.")
 FILE_NOT_TAKEN = N_("The window for choosing a file did not take the file, so Vayke closed it.")
 NOT_SEEN = N_("The new email does not show the file as attached.")
@@ -98,7 +138,14 @@ _REASONS: dict[str, str] = {
     "no_attach_button": "the attach button was not found in the new email",
     "attach_button_failed": "the attach button did not respond",
     "several_compose": "more than one email is being written in that window",
-    "no_dialog": "the Windows window for choosing a file did not open",
+    "no_dialog": "the Windows window for choosing a file did not open (the attach button was pressed through "
+                 "accessibility, again, by a posted click and with the mouse)",
+    "mouse_off": "the Windows window for choosing a file did not open, and the last way, one click with the real "
+                 "mouse, is turned off in Settings > Safety",
+    "mouse_declined": "the Windows window for choosing a file did not open, and the user did not allow one click "
+                      "with the real mouse",
+    "mouse_unsafe": "the Windows window for choosing a file did not open, and the real mouse could not click the "
+                    "attach button safely (the browser was not in front, or something covered the button)",
     "no_file_box": "the file name could not be filled in the Windows window for choosing a file (it was closed)",
     "file_not_taken": "the Windows window for choosing a file did not take the file (it was closed)",
     "not_seen": "the file window took the file, but the email does not show it as attached",
@@ -114,11 +161,20 @@ class AttachFailed(Refused):
         self.code = code
 
 
+class MailRefused(Refused):
+    """Nothing was opened or attached; ``code`` is a short reason for the log (never a path or a field)."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
 # --------------------------------------------------------------------------- the Windows file dialog (Win32)
 
 WM_SETTEXT, WM_GETTEXT, WM_GETTEXTLENGTH, WM_CLOSE, WM_COMMAND = 0x000C, 0x000D, 0x000E, 0x0010, 0x0111
+WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, MK_LBUTTON = 0x0200, 0x0201, 0x0202, 0x0001
 SMTO_ABORTIFHUNG = 0x0002
-GW_OWNER, GA_ROOTOWNER = 4, 3
+GW_OWNER, GA_ROOT, GA_ROOTOWNER = 4, 2, 3
 FILE_NAME_ID, OPEN_ID, CANCEL_ID = 1148, 1, 2  # the common dialog's "File name" combo box, Open and Cancel
 _MESSAGE_WAIT_MS = 3000
 _u32: Any = None
@@ -145,6 +201,12 @@ def _user32() -> Any:
         u.IsWindowVisible.argtypes = [W.HWND]
         u.IsWindow.argtypes = [W.HWND]
         u.PostMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
+        u.ScreenToClient.argtypes = [W.HWND, ctypes.POINTER(W.POINT)]
+        u.GetClientRect.argtypes = [W.HWND, ctypes.POINTER(W.RECT)]
+        u.WindowFromPoint.argtypes = [W.POINT]
+        u.WindowFromPoint.restype = W.HWND
+        u.GetCursorPos.argtypes = [ctypes.POINTER(W.POINT)]
+        u.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
         u.SendMessageTimeoutW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM, W.UINT, W.UINT,
                                           ctypes.POINTER(ctypes.c_size_t)]
         u.SendMessageTimeoutW.restype = ctypes.c_ssize_t
@@ -278,6 +340,133 @@ def _cancel_dialog_windows(dialog: int) -> None:
     u.PostMessageW(dialog, WM_COMMAND, CANCEL_ID, parts[2] if parts else 0)
 
 
+def _top_windows_windows() -> set[int]:
+    """Every visible top-level window now (for the log: which windows a press made appear)."""
+    if sys.platform != "win32":
+        return set()
+    u = _user32()
+    found: set[int] = set()
+
+    def visit(h: int, _lparam: int) -> bool:
+        if u.IsWindowVisible(h):
+            found.add(int(h))
+        return True
+
+    u.EnumWindows(u.EnumWindowsProc(visit), 0)
+    return found
+
+
+def _program_of(hwnd: int) -> str:
+    """The program file name (chrome.exe) of a window's process; never its path or title."""
+    from ctypes import wintypes as W
+
+    pid = W.DWORD(0)
+    _user32().GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.restype = W.HANDLE
+    k.OpenProcess.argtypes = [W.DWORD, W.BOOL, W.DWORD]
+    k.QueryFullProcessImageNameW.argtypes = [W.HANDLE, W.DWORD, W.LPWSTR, ctypes.POINTER(W.DWORD)]
+    k.CloseHandle.argtypes = [W.HANDLE]
+    handle = k.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return "?"
+    try:
+        buf = ctypes.create_unicode_buffer(520)
+        size = W.DWORD(520)
+        if not k.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+            return "?"
+        return re.split(r"[\\/]", buf.value)[-1].lower()[:40]
+    finally:
+        k.CloseHandle(handle)
+
+
+def _window_kinds_windows(hwnds: Iterable[int]) -> list[str]:
+    """``class/program`` of each window, e.g. ``#32770/chrome.exe``: no title, no path."""
+    if sys.platform != "win32":
+        return []
+    out = []
+    for h in sorted(hwnds)[:8]:
+        try:
+            out.append(f"{_safe_word(_class(h))}/{_safe_word(_program_of(h))}")
+        except Exception:  # noqa: BLE001 - the window closed meanwhile
+            out.append("?")
+    return out
+
+
+def _client_point(hwnd: int, x: int, y: int) -> tuple[int, int] | None:
+    """Screen ``(x, y)`` in ``hwnd``'s client coordinates; None when it is outside the client area."""
+    from ctypes import wintypes as W
+
+    u = _user32()
+    pt = W.POINT(int(x), int(y))
+    if not u.ScreenToClient(hwnd, ctypes.byref(pt)):
+        return None
+    rect = W.RECT()
+    if not u.GetClientRect(hwnd, ctypes.byref(rect)):
+        return None
+    if not (0 <= pt.x < rect.right and 0 <= pt.y < rect.bottom):
+        return None
+    return pt.x, pt.y
+
+
+def _post_click_windows(hwnd: int, x: int, y: int) -> bool:
+    """A left click at screen ``(x, y)`` posted to ``hwnd`` only, as window messages: the real pointer does
+    not move and no other window gets it. Chromium makes trusted mouse events of these, as of a real click."""
+    if sys.platform != "win32":
+        return False
+    u = _user32()
+    point = _client_point(hwnd, x, y)
+    if point is None:
+        return False
+    lparam = (point[1] & 0xFFFF) << 16 | (point[0] & 0xFFFF)
+    sent = [u.PostMessageW(hwnd, WM_MOUSEMOVE, 0, lparam)]
+    time.sleep(0.03)
+    sent.append(u.PostMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lparam))
+    time.sleep(0.06)
+    sent.append(u.PostMessageW(hwnd, WM_LBUTTONUP, 0, lparam))
+    return all(sent)
+
+
+def _real_click_windows(hwnd: int, x: int, y: int) -> str:
+    """One real left click at screen ``(x, y)`` on ``hwnd``'s attach button, then the pointer goes back.
+    "" when it was clicked; else why not: ``not_front`` (the window would not come to the front) or
+    ``covered`` (another window is at that point, so the click would land there)."""
+    if sys.platform != "win32":
+        return "not_front"
+    from ctypes import wintypes as W
+
+    from vayke.core.types import InputEvent
+    from vayke.win.input import SendInputBackend
+    from vayke.win.shell import WindowsShell
+
+    u = _user32()
+    if _client_point(hwnd, x, y) is None:
+        return "covered"
+    if not WindowsShell(warm_index=False).activate(hwnd):
+        return "not_front"
+    time.sleep(0.15)
+    at = u.WindowFromPoint(W.POINT(int(x), int(y)))
+    if not at or int(u.GetAncestor(at, GA_ROOT) or 0) != int(hwnd):
+        return "covered"
+    saved = W.POINT()
+    had = bool(u.GetCursorPos(ctypes.byref(saved)))
+    backend = SendInputBackend()
+    try:
+        backend.post([InputEvent("mouse_move", x=int(x), y=int(y)), InputEvent("sleep", ms=40),
+                      InputEvent("mouse_down", x=int(x), y=int(y)), InputEvent("sleep", ms=60),
+                      InputEvent("mouse_up", x=int(x), y=int(y))])
+    finally:
+        backend.release_all()
+        if had:
+            u.SetCursorPos(saved.x, saved.y)
+    return ""
+
+
+def _safe_word(text: Any, limit: int = 32) -> str:
+    """A class name, program or automation id for the log: letters, digits and ``_-.:#`` only."""
+    return re.sub(r"[^A-Za-z0-9_.:#-]", "", str(text or ""))[:limit] or "-"
+
+
 class MailUI:
     """Every screen call the web mail skills make: UI Automation for the browser (an element's ref only works
     in the session that found it), window messages for the Windows file dialog. Tests replace ``MAIL_UI``
@@ -315,6 +504,23 @@ class MailUI:
 
     def cancel_dialog(self, dialog: int) -> None:
         _cancel_dialog_windows(dialog)
+
+    def is_current(self, element: Any) -> bool:
+        return bool(self._uia.is_current(element))
+
+    def top_windows(self) -> set[int]:
+        return _top_windows_windows()
+
+    def window_kinds(self, hwnds: Iterable[int]) -> list[str]:
+        return _window_kinds_windows(hwnds)
+
+    def post_click(self, hwnd: int, element: Any) -> bool:
+        x, y = element.screen_center
+        return _post_click_windows(hwnd, x, y)
+
+    def mouse_click(self, hwnd: int, element: Any) -> str:
+        x, y = element.screen_center
+        return _real_click_windows(hwnd, x, y)
 
 
 # Tests replace these; they are looked up at call time.
@@ -393,7 +599,108 @@ def _cancel(ui: Any, dialog: int) -> None:
         log.debug("could not cancel the file dialog", exc_info=True)
 
 
-def attach_one(ui: Any, hwnd: int, service: str, path: Path) -> None:
+def describe_control(e: Any) -> str:
+    """The chosen control for the log: role, automation id, actions and size; never its name."""
+    w, h = (tuple(getattr(e, "screen_rect", (0, 0, 0, 0)))[2:4] or (0, 0))
+    actions = ",".join(sorted(str(a) for a in (getattr(e, "actions", None) or ())))[:60] or "-"
+    return (f"role={_safe_word(getattr(e, 'role', ''))} id={_safe_word(getattr(e, 'automation_id', ''))} "
+            f"actions={actions} size={int(w)}x{int(h)}")
+
+
+def settle(ui: Any, hwnd: int, seconds: float = SETTLE_S) -> None:
+    """Wait (at most ``seconds``) until the compose page stops changing: two reads in a row with the same
+    controls. Gmail shows its toolbar before its scripts are ready, and a press before then opens nothing."""
+    def shape() -> tuple:
+        return tuple((getattr(e, "role", ""), _name(e)) for e in ui.elements(hwnd))
+
+    last = shape()
+    end = CLOCK() + seconds
+    while CLOCK() < end:
+        SLEEP(SETTLE_STEP_S)
+        now = shape()
+        if now == last:
+            return
+        last = now
+    log.info("the compose page was still changing after %.0f s", seconds)
+
+
+Mouse = Callable[[], str]  # asks for the user's mouse approval when needed: "" = yes, else a reason code
+
+
+def press(ui: Any, hwnd: int, control: Any, opened: Callable[[], Any], what: str,
+          refind: Callable[[], Any] | None = None, mouse: Mouse | None = None) -> Any:
+    """Press ``control`` (the attach button, or Outlook's "Browse this computer") until ``opened()`` returns
+    something: Invoke, Invoke again, a posted click, then one real click (``mouse`` asks first). Returns what
+    ``opened`` returned; raises ``AttachFailed`` (no_dialog, mouse_off, mouse_declined, mouse_unsafe)."""
+    before = ui.top_windows()
+    tried: list[str] = []
+    for how in ("invoke", "invoke_again", "post_click", "mouse_click"):
+        if how != "invoke":
+            found = opened()  # a late answer to the last press
+            if found:
+                return found
+            fresh = refind() if refind is not None else control
+            if fresh is None:
+                log.info("attach: the %s is gone before %s", what, how)
+                break
+            control = fresh
+        if how in ("invoke", "invoke_again"):
+            done = bool(getattr(ui.act(control, "invoke"), "ok", False))
+            if not done and how == "invoke" and not _clickable(control):
+                raise AttachFailed("attach_button_failed", ATTACH_BUTTON_FAILED)
+        elif not _clickable(control):
+            log.info("attach: the %s has no place on the screen to click", what)
+            break
+        elif how == "post_click":
+            done = bool(ui.post_click(hwnd, control))
+        else:
+            if mouse is None:
+                break
+            refusal = mouse()
+            if refusal:
+                log.info("attach: %s: %s", how, refusal)
+                _log_windows(ui, before)
+                raise AttachFailed(refusal, {"mouse_off": MOUSE_OFF, "mouse_declined": MOUSE_DECLINED}.get(
+                    refusal, MOUSE_DECLINED))
+            found = opened()  # it may have opened while the user was answering: then no click at all
+            if found:
+                return found
+            if not ui.is_current(control):
+                fresh = refind() if refind is not None else None
+                if fresh is None:
+                    break
+                control = fresh
+            why = ui.mouse_click(hwnd, control)
+            if why:
+                log.info("attach: %s not done: %s", how, _safe_word(why))
+                _log_windows(ui, before)
+                raise AttachFailed("mouse_unsafe", MOUSE_UNSAFE)
+            done = True
+        tried.append(how)
+        found = _wait(opened, PRESS_WAITS[how]) if done else opened()
+        log.info("attach: %s on the %s %s", how, what,
+                 "opened it" if found else ("was done, nothing opened" if done else "was not taken"))
+        if found:
+            return found
+    log.info("attach: nothing opened after %s", ", ".join(tried) or "no press")
+    _log_windows(ui, before)
+    raise AttachFailed("no_dialog", NO_DIALOG)
+
+
+def _clickable(e: Any) -> bool:
+    r = tuple(getattr(e, "screen_rect", (0, 0, 0, 0)) or (0, 0, 0, 0))
+    return len(r) == 4 and r[2] > 1 and r[3] > 1
+
+
+def _log_windows(ui: Any, before: set[int]) -> None:
+    try:
+        new = ui.window_kinds(ui.top_windows() - set(before))
+    except Exception:  # noqa: BLE001 - only for the log
+        new = ["?"]
+    log.info("attach: windows that appeared: %s", ", ".join(new) or "none")
+
+
+def attach_one(ui: Any, hwnd: int, service: str, path: Path, mouse: Mouse | None = None) -> None:
     """Attach ``path`` to the new email in window ``hwnd``. Returns once the email shows the attachment chip;
     raises ``AttachFailed`` saying why otherwise (a file dialog it opened is then cancelled)."""
     for stale in ui.file_dialogs(hwnd):
@@ -405,14 +712,16 @@ def attach_one(ui: Any, hwnd: int, service: str, path: Path) -> None:
         _wait(lambda: not ui.file_dialogs(hwnd), DIALOG_CLOSE_S)
     elements = ui.elements(hwnd)
     controls = attach_controls(elements, service)
+    log.info("attach: %d attach control(s)%s", len(controls),
+             f"; chosen {describe_control(controls[0])}" if len(controls) == 1 else "")
     if not controls:
         raise AttachFailed("no_attach_button", NO_ATTACH_BUTTON)
     if len(controls) > 1:
         raise AttachFailed("several_compose", SEVERAL_COMPOSE)
     before = chip_count(elements, path.name)
-    result = ui.act(controls[0], "invoke")
-    if not getattr(result, "ok", False):
-        raise AttachFailed("attach_button_failed", ATTACH_BUTTON_FAILED)
+
+    def one(found: list[Any]) -> Any:
+        return found[0] if len(found) == 1 else None
 
     def dialog_or_menu() -> Any:
         dialogs = ui.file_dialogs(hwnd)
@@ -424,14 +733,12 @@ def attach_one(ui: Any, hwnd: int, service: str, path: Path) -> None:
                 return ("menu", item)
         return None
 
-    found = _wait(dialog_or_menu, DIALOG_WAIT_S)
-    if found and found[0] == "menu":
-        if not getattr(ui.act(found[1], "invoke"), "ok", False):
-            raise AttachFailed("no_dialog", NO_DIALOG)
-        dialogs = _wait(lambda: ui.file_dialogs(hwnd), DIALOG_WAIT_S)
-        found = ("dialog", dialogs[0]) if dialogs else None
-    if not found:
-        raise AttachFailed("no_dialog", NO_DIALOG)
+    found = press(ui, hwnd, controls[0], dialog_or_menu, "attach button",
+                  lambda: one(attach_controls(ui.elements(hwnd), service)), mouse)
+    if found[0] == "menu":
+        dialogs = press(ui, hwnd, found[1], lambda: ui.file_dialogs(hwnd), "browse item",
+                        lambda: _browse_item(ui.elements(hwnd)), mouse)
+        found = ("dialog", dialogs[0])
     dialog = found[1]
     if not ui.fill_file_name(dialog, str(path)):
         _cancel(ui, dialog)
@@ -454,7 +761,7 @@ def _files(args: dict[str, Any], ctx: SkillContext) -> list[Path]:
     if isinstance(raws, str):
         raws = [raws]
     if len(raws) > MAX_FILES:
-        raise Refused(TOO_MANY)
+        raise MailRefused("too_many", TOO_MANY)
     out: list[Path] = []
     for raw in raws:
         text = str(raw or "").strip()
@@ -463,11 +770,11 @@ def _files(args: dict[str, Any], ctx: SkillContext) -> list[Path]:
         try:
             p = ctx.find_existing(text)
         except (ValueError, OSError):
-            raise Refused(fmt(NOT_A_FILE, name=Path(text).name[:80])) from None
+            raise MailRefused("not_a_file", fmt(NOT_A_FILE, name=Path(text).name[:80])) from None
         if not p.is_file():
-            raise Refused(fmt(NOT_A_FILE, name=Path(text).name[:80]))
+            raise MailRefused("not_a_file", fmt(NOT_A_FILE, name=Path(text).name[:80]))
         if p.stat().st_size > MAX_BYTES:
-            raise Refused(fmt(TOO_BIG, name=p.name[:80]))
+            raise MailRefused("too_big", fmt(TOO_BIG, name=p.name[:80]))
         out.append(p.resolve())
     return out
 
@@ -514,12 +821,13 @@ def _not_attached(name: str, failed: Path, exc: AttachFailed, seen: list[str], r
 
 
 def _attach_all(ui: Any, hwnd: int, service: str, files: list[Path], opened: str = "",
-                where: str = "") -> SkillResult:
+                where: str = "", mouse: Mouse | None = None) -> SkillResult:
     seen: list[str] = []
     name = SERVICES[service][0]
+    settle(ui, hwnd)
     for i, path in enumerate(files):
         try:
-            attach_one(ui, hwnd, service, path)
+            attach_one(ui, hwnd, service, path, mouse)
         except AttachFailed as exc:
             return _not_attached(name, path, exc, seen, files[i + 1:], opened)
         seen.append(path.name)
@@ -532,14 +840,15 @@ def _attach_all(ui: Any, hwnd: int, service: str, files: list[Path], opened: str
 # --------------------------------------------------------------------------- web.mail_attach
 
 
-def _mail_attach(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+def _mail_attach(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = None) -> SkillResult:
     from vayke.core import private
 
+    saved = _saved_first(args)
     if private.local_only():
-        raise Refused(PRIVATE_UPLOAD)
+        raise MailRefused("private_upload", PRIVATE_UPLOAD)
     files = _files(args, ctx)
     if not files:
-        raise Refused(N_("Say which file to attach."))
+        raise MailRefused("no_files", N_("Say which file to attach."))
     service = str(args.get("service") or "")
     app = ""
     if args.get("browser"):
@@ -550,7 +859,9 @@ def _mail_attach(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         if found is None:
             raise AttachFailed("no_compose", NO_COMPOSE)
         hwnd, kind = found
-        return _attach_all(ui, hwnd, kind, files)
+        result = _attach_all(ui, hwnd, kind, files, mouse=mouse)
+    result.summary = saved + result.summary
+    return result
 
 
 # --------------------------------------------------------------------------- web.mail_draft
@@ -559,7 +870,7 @@ def _mail_attach(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
 def _no_path(value: str, field: str) -> None:
     if looks_like_path(value):
         log.info("refused a file path in the %s of a web email", field)
-        raise Refused(PATH_IN_MAIL_FIELD)
+        raise MailRefused("path_in_field", PATH_IN_MAIL_FIELD)
 
 
 def compose_url(service: str, args: dict[str, Any]) -> str:
@@ -574,7 +885,7 @@ def compose_url(service: str, args: dict[str, Any]) -> str:
     body = str(args.get("body") or "").replace("\r\n", "\n")
     _no_path(subject, "subject")
     if any(c in subject for c in "\r\n"):
-        raise Refused(N_("The subject cannot have line breaks."))
+        raise MailRefused("subject_lines", N_("The subject cannot have line breaks."))
     base = SERVICES[service][1]
     if service == GMAIL:
         fields = [("view", "cm"), ("fs", "1"), ("to", ",".join(to)), ("cc", ",".join(cc)), ("bcc", ",".join(bcc)),
@@ -585,35 +896,37 @@ def compose_url(service: str, args: dict[str, Any]) -> str:
     query = urlencode([(k, v) for k, v in fields if v or k in ("view", "fs")], quote_via=quote, safe="@,")
     url = base + "?" + query
     if len(url) > URL_MAX:
-        raise Refused(N_("The email is too long to open this way; shorten the text, or ask for an Outlook draft "
-                         "on this PC."))
+        raise MailRefused("too_long", N_("The email is too long to open this way; shorten the text, or ask for an "
+                                         "Outlook draft on this PC."))
     return url
 
 
-def _mail_draft(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+def _mail_draft(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = None) -> SkillResult:
     from vayke.core import private
 
+    saved = _saved_first(args)
+    args.pop("on_the_web", None)
     service = str(args.get("service") or GMAIL)
     if service not in SERVICES:
-        raise Refused(N_("Vayke writes web emails in Gmail or Outlook on the web."))
+        raise MailRefused("unknown_service", N_("Vayke writes web emails in Gmail or Outlook on the web."))
     url = compose_url(service, args)
     files = _files(args, ctx)
     if files and private.local_only():
-        raise Refused(PRIVATE_UPLOAD)
+        raise MailRefused("private_upload", PRIVATE_UPLOAD)
     choice = pick_browser(args, ctx, url, "web.mail_draft")
     ok, detail = browsers.launch(choice.browser, url)
     if not ok:
-        raise Refused(fmt("Could not open {what}: {detail}", what=marked(N_("a new email")),
-                          detail=detail or "unknown error"))
+        raise MailRefused("launch_failed", fmt("Could not open {what}: {detail}", what=marked(N_("a new email")),
+                                               detail=detail or "unknown error"))
     name = SERVICES[service][0]
     where = opened_in(choice)
     data: dict[str, Any] = {"service": name}
     if choice.browser is not None:
         data["browser"] = choice.browser.label
     if not files:
-        return SkillResult(True, f"Opened a new {name} email{where} with the fields filled in. Not sent: the draft "
-                           "stays for the user.", data)
-    opened = f"Opened a new {name} email{where} with the fields filled in. "
+        return SkillResult(True, saved + f"Opened a new {name} email{where} with the fields filled in. Not sent: "
+                           "the draft stays for the user.", data)
+    opened = saved + f"Opened a new {name} email{where} with the fields filled in. "
     app = choice.browser.key if choice.browser is not None else browsers.default_key()
     with MAIL_UI() as ui:
         found = _wait(lambda: _compose_window(ui, service, app), COMPOSE_WAIT_S)
@@ -624,7 +937,7 @@ def _mail_draft(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                                "web.mail_attach with the files, not web.mail_draft again.")
         else:
             hwnd, kind = found
-            result = _attach_all(ui, hwnd, kind, files, opened)
+            result = _attach_all(ui, hwnd, kind, files, opened, mouse=mouse)
     result.data = {**data, **result.data}
     return result
 
@@ -632,10 +945,15 @@ def _mail_draft(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
 # --------------------------------------------------------------------------- registration
 
 
-def _run(name: str, fn: Callable[[dict[str, Any], SkillContext], SkillResult]):
+def _run(name: str, fn: Callable[..., SkillResult]):
     async def do(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+        mouse = _mouse_asker(ctx, asyncio.get_running_loop())
         try:
-            result = await asyncio.to_thread(fn, args, ctx)
+            result = None
+            if name == "web.mail_draft":
+                result = await _outlook_on_this_pc(args, ctx)
+            if result is None:
+                result = await asyncio.to_thread(fn, args, ctx, mouse)
         except AskBrowser as exc:
             result = exc.result()
         except AttachFailed as exc:
@@ -644,6 +962,7 @@ def _run(name: str, fn: Callable[[dict[str, Any], SkillContext], SkillResult]):
             result.data = {"reason": exc.code}
         except Refused as exc:
             result = _fail(exc.message)
+            result.data = {"reason": getattr(exc, "code", "") or "refused"}
         except Exception:
             log.exception("skill %s failed", name)
             result = _fail(N_("Something went wrong while writing the email."))
@@ -662,10 +981,107 @@ def _sources_risk(args: dict[str, Any], ctx: SkillContext):
     return risk(args, ctx)
 
 
-async def _prepare(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any]:
-    from .office import _prepare_sources
+async def _prepare(args: dict[str, Any], ctx: SkillContext) -> Any:
+    """The files once, off the event loop; an open document that was never saved ("Document2", which
+    office.word_new reports without a path) is saved first and its file attached."""
+    from .office import _prepare_attachments
 
-    return await _prepare_sources(args, ctx)
+    return await _prepare_attachments(args, ctx)
+
+
+def _saved_first(args: dict[str, Any]) -> str:
+    from .office import saved_first_note
+
+    return saved_first_note(args)
+
+
+def _outlook_desktop() -> bool:
+    from . import office
+
+    return bool(office.OUTLOOK_DESKTOP())
+
+
+# Tests replace this: is classic Outlook set up on this PC (then "Outlook" means Outlook on this PC)?
+OUTLOOK_DESKTOP: Callable[[], bool] = _outlook_desktop
+
+
+async def _outlook_on_this_pc(args: dict[str, Any], ctx: SkillContext) -> SkillResult | None:
+    """An Outlook email, when the user did not say "on the web" and classic Outlook on this PC is set up with an
+    account: the draft goes there (office.outlook_draft: its attachments go in through Outlook itself, which is
+    reliable, and are counted back). None: use Outlook on the web."""
+    if str(args.get("service") or GMAIL) != OUTLOOK or args.get("on_the_web"):
+        return None
+    try:
+        ready = await asyncio.to_thread(OUTLOOK_DESKTOP)
+    except Exception:  # noqa: BLE001 - cannot tell: the web, as asked
+        ready = False
+    if not ready:
+        return None
+    from .base import REGISTRY
+
+    draft = {k: args[k] for k in ("to", "cc", "bcc", "subject", "body", "attachments") if args.get(k)}
+    from .office import SAVED_FIRST_KEY
+
+    if args.get(SAVED_FIRST_KEY):
+        draft[SAVED_FIRST_KEY] = args[SAVED_FIRST_KEY]
+    result = await REGISTRY["office.outlook_draft"].run(draft, ctx)
+    if (result.data or {}).get("draft_state") == "unavailable":
+        log.info("web.mail_draft: classic Outlook did not start; using Outlook on the web")
+        args.pop(SAVED_FIRST_KEY, None)
+        return None
+    log.info("web.mail_draft: classic Outlook on this PC is set up; the draft went there")
+    result.summary = ("Outlook on this PC is set up, so the draft is in Outlook on this PC, not Outlook on the web. "
+                      + result.summary)
+    result.data = {**(result.data or {}), "service": "Outlook on this PC"}
+    return result
+
+
+def _mouse_answer(ctx: SkillContext, loop: Any) -> str:
+    """May Vayke click once with the real mouse? "" = yes; else mouse_off or mouse_declined. The same rules as
+    any step that needs the mouse (Settings > Safety, ``drive_fallback``): never, asked once for the session
+    (the default), asked each time, or always; Allow everything and "Use my mouse" need no question."""
+    settings = ctx.settings
+    policy = str(getattr(settings, "drive_fallback", "session") or "session")
+    if policy == "never":
+        return "mouse_off"
+    if ctx.mode == "drive" or (policy == "always" and getattr(settings, "drive_allowed", False)):
+        return ""
+    try:
+        from vayke.brain.executor import SESSION
+    except Exception:  # noqa: BLE001 - no conversation: ask
+        SESSION = None  # noqa: N806
+    if policy == "session" and SESSION is not None and SESSION.mouse_ok:
+        return ""
+    from vayke.core.allow_all import active
+
+    if active(settings):
+        return ""
+    confirm = getattr(getattr(ctx, "events", None), "confirm", None)
+    if confirm is None or loop is None:
+        return "mouse_declined"
+    request = {"kind": "drive", "title": ASK_MOUSE, "detail": ASK_MOUSE_DETAIL if policy == "session" else
+               ASK_MOUSE_ONCE, "x": None, "y": None}
+    try:
+        yes = bool(asyncio.run_coroutine_threadsafe(confirm(request), loop).result(ASK_MOUSE_S))
+    except Exception:  # noqa: BLE001 - no answer is a no
+        yes = False
+    if not yes:
+        return "mouse_declined"
+    if policy == "session" and SESSION is not None:
+        SESSION.mouse_ok = True
+    return ""
+
+
+def _mouse_asker(ctx: SkillContext, loop: Any) -> Mouse:
+    """Asks at most once per call, and only when the real mouse is the last way left."""
+    answer: list[str] = []
+
+    def ask() -> str:
+        if not answer:
+            answer.append(_mouse_answer(ctx, loop))
+        return answer[0]
+
+    return ask
 
 
 def _normalize(args: dict[str, Any]) -> dict[str, Any]:
@@ -682,7 +1098,7 @@ def _normalize(args: dict[str, Any]) -> dict[str, Any]:
 
 
 _FILES = {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 1024}, "maxItems": MAX_FILES,
-          "description": "Full paths of the files to attach."}
+          "description": "Full paths of the files to attach (a file Vayke just made: data.path of its result)."}
 _ADDRESS_LIST = {"type": "array", "items": {"type": "string", "minLength": 3, "maxLength": 254}, "maxItems": 20}
 
 
@@ -703,6 +1119,10 @@ _DRAFT = FunctionSkill(
         "subject": {"type": "string", "maxLength": 300},
         "body": {"type": "string", "maxLength": 1500},
         "attachments": _FILES,
+        "on_the_web": {"type": "boolean",
+                       "description": "Outlook only: true when the user said Outlook on the web (outlook.com, "
+                                      "Hotmail). Otherwise an Outlook email goes to Outlook on this PC when it is "
+                                      "set up."},
         **BROWSER_PARAMS,
     }, "additionalProperties": False},
     _run("web.mail_draft", _mail_draft),
