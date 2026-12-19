@@ -239,11 +239,12 @@ from vayke.win import jobs  # noqa: E402
 class StandInJob(jobs.Job):
     """A job with no Windows handle: ``active`` follows a script, ``_kill_pid`` is recorded."""
 
-    def __init__(self, active=(0,), pids=(11, 12), kill_ends=True, visible=(False,)) -> None:
+    def __init__(self, active=(0,), pids=(11, 12), kill_ends=True, visible=(False,), term_ends=False) -> None:
         super().__init__(0)
         self._active = list(active)
         self._pids = list(pids)
         self.kill_ends = kill_ends
+        self.term_ends = term_ends
         self._visible = list(visible)
         self.terminated = 0
         self.killed: list[int] = []
@@ -254,7 +255,7 @@ class StandInJob(jobs.Job):
         return True
 
     def active(self) -> int:
-        if self.killed and self.kill_ends:
+        if (self.killed and self.kill_ends) or (self.terminated and self.term_ends):
             return 0
         return self._active.pop(0) if len(self._active) > 1 else self._active[0]
 
@@ -391,3 +392,122 @@ def test_ending_by_id_never_touches_a_process_outside_the_job(tmp_path):
             job.close()
         outside.kill()
         outside.wait(5)
+
+
+# --------------------------------------------------------------------------- M3: what a finished command leaves
+
+
+@pytest.fixture
+def kept(monkeypatch):
+    jobs_kept: list = []
+    monkeypatch.setattr(cm, "keep_until_quit", jobs_kept.append)
+    monkeypatch.setattr(cm, "WINDOW_WAIT_S", 0.3)
+    return jobs_kept
+
+
+def test_nothing_left_running_closes_the_job_and_says_nothing(kept):
+    job = StandInJob(active=(0,))
+    assert cm.settle_leftovers(job, "New-Item demo", "powershell") == {}
+    assert job.closed_it and kept == [] and job.terminated == 0
+
+
+def test_a_window_the_user_can_see_stays_open_and_is_counted(kept):
+    job = StandInJob(active=(1,), visible=(True,))
+    assert cm.settle_leftovers(job, "notepad.exe notes.txt", "powershell") == {"left_open": 1}
+    assert kept == [job] and job.terminated == 0 and not job.closed_it
+
+
+def test_a_window_that_shows_a_moment_later_still_counts(kept):
+    job = StandInJob(active=(1,), visible=(False, False, True))
+    assert cm.settle_leftovers(job, "notepad.exe notes.txt", "powershell") == {"left_open": 1}
+    assert kept == [job]
+
+
+def test_hidden_background_programs_are_closed_when_the_command_finishes(kept):
+    job = StandInJob(active=(2,), visible=(False,), term_ends=True)
+    out = cm.settle_leftovers(job, "& .\\build.ps1", "powershell")
+    assert out == {"closed_background": 2}
+    assert kept == [] and job.terminated == 1 and job.closed_it
+
+
+def test_hidden_programs_that_would_not_close_are_said(kept):
+    job = StandInJob(active=(2,), visible=(False,), kill_ends=False)
+    out = cm.settle_leftovers(job, "& .\\build.ps1", "powershell")
+    assert out == {"still_running": 2} and job.closed_it
+
+
+@pytest.mark.parametrize("command,shell", [
+    ("Start-Process python -ArgumentList server.py -WindowStyle Hidden", "powershell"),
+    ("saps notepad", "powershell"),
+    ("start notepad", "powershell"),
+    ('start "" /b server.exe', "cmd"),
+    ("Invoke-Item report.pdf", "powershell"),
+])
+def test_a_program_started_on_purpose_keeps_running_even_hidden(kept, command, shell):
+    job = StandInJob(active=(1,), visible=(False,))
+    assert cm.settle_leftovers(job, command, shell) == {"left_open": 1}
+    assert kept == [job] and job.terminated == 0
+
+
+@pytest.mark.parametrize("command", ["Start-Sleep 1; & .\\tool.exe", "Write-Output 'restart'", "Start-BitsTransfer x"])
+def test_start_inside_another_word_is_not_starting_a_program(kept, command):
+    job = StandInJob(active=(1,), visible=(False,))
+    assert "left_open" not in cm.settle_leftovers(job, command, "powershell")
+
+
+def test_the_result_and_receipt_say_what_was_left_open(fake, tmp_path):
+    fake.outputs["notepad.exe notes.txt"] = _res(0, left_open=1)
+    res = run({"command": "notepad.exe notes.txt", "cwd": str(tmp_path)}, ctx(tmp_path))
+    assert res.ok and res.data["left_open"] == 1
+    assert "left 1 program it started open" in res.summary and "Vayke quits" in res.summary
+    out, receipt = _through_runner({"command": "notepad.exe notes.txt", "cwd": str(tmp_path)}, tmp_path)
+    assert receipt["changed"][0]["left_open"] == 1
+
+
+def test_closed_background_programs_are_told_to_the_model_but_not_on_the_receipt(fake, tmp_path):
+    fake.outputs["& .\\build.ps1"] = _res(0, closed_background=2)
+    res = run({"command": "& .\\build.ps1", "cwd": str(tmp_path)}, ctx(tmp_path))
+    assert "closed 2 hidden programs" in res.summary
+    out, receipt = _through_runner({"command": "& .\\build.ps1", "cwd": str(tmp_path)}, tmp_path)
+    assert set(receipt["changed"][0]) == {"text", "checked", "undo"}
+
+
+def test_the_receipt_view_shows_what_was_left_open(qapp_offscreen):
+    from vayke.ui.receipt_view import ReceiptView
+
+    view = ReceiptView()
+    view.set_receipt({"changed": [{"text": "Run a command", "checked": False, "undo": False, "left_open": 1}],
+                      "not_done": [], "would": [], "where": []})
+    assert any("Left open: 1 program it started" in t for t in view.texts())
+
+
+def test_run_command_settles_leftovers_only_when_it_finished_on_its_own(monkeypatch, tmp_path):
+    if sys.platform != "win32":
+        pytest.skip("needs Windows")
+    seen: list[str] = []
+
+    def spy(job, command, shell):
+        seen.append(command)
+        job.close()
+        return {"left_open": 1}
+
+    monkeypatch.setattr(cm, "settle_leftovers", spy)
+    res = cm.run_command("Get-Date", "powershell", str(tmp_path), 20)
+    assert seen == ["Get-Date"] and res["left_open"] == 1
+    res = cm.run_command("Start-Sleep 20", "powershell", str(tmp_path), 1.5)
+    assert res["timed_out"] and seen == ["Get-Date"] and "left_open" not in res
+
+
+def test_the_childs_environment_names_the_exe_path_setting_once(monkeypatch):
+    # Two names that differ only in case make PowerShell's Start-Process fail ("Item has already been added").
+    monkeypatch.setenv("NODEFAULTCURRENTDIRECTORYINEXEPATH", "1")
+    env = cm._child_environment()
+    assert [k for k in env if k.upper() == "NODEFAULTCURRENTDIRECTORYINEXEPATH"] == ["NoDefaultCurrentDirectoryInExePath"]
+
+
+@windows_only
+def test_start_process_works_from_a_command(tmp_path, monkeypatch):
+    monkeypatch.setenv("NODEFAULTCURRENTDIRECTORYINEXEPATH", "1")
+    res = cm.run_command("Start-Process -NoNewWindow -Wait -FilePath cmd.exe -ArgumentList '/c exit 0'",
+                         "powershell", str(tmp_path), 20)
+    assert res["exit_code"] == 0, res["stderr"]

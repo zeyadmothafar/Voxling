@@ -749,9 +749,11 @@ def _kill_tree(proc: subprocess.Popen) -> None:
 
 
 def _child_environment() -> dict[str, str]:
-    env = dict(os.environ)
     # Command Prompt otherwise looks for "whoami" or "ping" in the working folder first, so a
-    # whoami.bat sitting in Downloads would run instead of Windows' own program.
+    # whoami.bat sitting in Downloads would run instead of Windows' own program. Set once, whatever
+    # its case already was: two names that differ only in case make PowerShell's Start-Process fail
+    # ("Item has already been added").
+    env = {k: v for k, v in os.environ.items() if k.upper() != "NODEFAULTCURRENTDIRECTORYINEXEPATH"}
     env["NoDefaultCurrentDirectoryInExePath"] = "1"
     return env
 
@@ -822,16 +824,16 @@ def run_command(command: str, shell: str, cwd: str, timeout_s: float,
                 except subprocess.TimeoutExpired:
                     pass
                 break
-    # A program the command started may keep the pipes open: wait a moment, not for ever.
-    for reader in (out, err):
-        reader.join(timeout=1.5)
+    extra: dict[str, int] = {"still_running": still_running} if still_running else {}
     if job is not None:
         if stopped or timed_out:
             job.close()
         else:
-            keep_until_quit(job)  # "Start-Process notepad" keeps Notepad open, until Vayke quits
+            extra = settle_leftovers(job, command, shell)  # before the pipes: a closed program lets them go
+    # A program the command started may keep the pipes open: wait a moment, not for ever.
+    for reader in (out, err):
+        reader.join(timeout=1.5)
     seconds = time.monotonic() - t0
-    extra = {"still_running": still_running} if still_running else {}
     return {
         "exit_code": proc.returncode,
         "stdout": decode_output(bytes(out.kept)),
@@ -843,6 +845,57 @@ def run_command(command: str, shell: str, cwd: str, timeout_s: float,
         "seconds": round(seconds, 2),
         **extra,
     }
+
+
+WINDOW_WAIT_S = 1.5  # how long a program a finished command left may take to show its window
+
+# Words that start a program on purpose: PowerShell's Start-Process (saps, start), Command Prompt's start
+# (also start /b), and opening a file or folder in its app (Invoke-Item, ii).
+_STARTS_PROGRAM = re.compile(_words(r"start-process|saps|start|invoke-item|ii"))
+
+
+def starts_program(command: str) -> bool:
+    """Was ``command`` clearly meant to start a program (one that may keep running after it, even hidden)?"""
+    return bool(_STARTS_PROGRAM.search(_normalise(command or "").lower()))
+
+
+def settle_leftovers(job: Any, command: str, shell: str) -> dict[str, int]:
+    """Decide what happens to programs still running in ``job`` after its command finished on its own.
+
+    The rule (audit M3):
+
+    * A window the user can see (the command opened Notepad or a browser on purpose): left running, and the
+      receipt says "Left open". Its helpers stay with it (a browser's hidden processes are part of it).
+    * A program the command clearly started on purpose (``Start-Process``, ``start``, ``start /b``,
+      ``Invoke-Item``): left running too, even hidden (a server it was asked to start).
+    * Anything else is a hidden background program the command left behind (a helper, a daemon of a tool):
+      it is closed now, with the whole job, and only the model hears about it.
+
+    A program a window is expected from gets ``WINDOW_WAIT_S`` to show one. Kept programs still end when
+    Vayke quits: their job stays open until then (``keep_until_quit``), and Windows ends it when Vayke's
+    handle closes, which is the safety net of v0.1.1. Returns ``left_open``, ``closed_background`` and
+    ``still_running`` counts (only those above 0)."""
+    if job.active() == 0:
+        job.close()
+        return {}
+    if not starts_program(command):
+        deadline = time.monotonic() + WINDOW_WAIT_S
+        while not job.has_visible_window():
+            if job.active() == 0:
+                job.close()
+                return {}
+            if time.monotonic() >= deadline:
+                before = job.active()
+                left = job.end_all()
+                job.close()
+                log.info("a finished command left %d hidden programs running; closed them (%d would not end)",
+                         before, left)
+                out = {"closed_background": max(0, before - left), "still_running": left}
+                return {k: v for k, v in out.items() if v}
+            time.sleep(0.1)
+    count = job.active()
+    keep_until_quit(job)  # "Start-Process notepad" keeps Notepad open, until Vayke quits
+    return {"left_open": count} if count else {}
 
 
 def _working_folder(args: dict[str, Any], ctx: SkillContext) -> Path:
@@ -920,9 +973,9 @@ async def _run(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     code = res["exit_code"]
     cut = " The output was cut short." if res["stdout_truncated"] or res["stderr_truncated"] else ""
     if code != 0:
-        return SkillResult(False, f"The {name} command ended with exit code {code}.{cut}", data,
+        return SkillResult(False, f"The {name} command ended with exit code {code}.{cut}{_running_note(res)}", data,
                            error=fmt("The command ended with exit code {code}.", code=code))
-    finished = f"The {name} command finished (exit code 0) in {res['seconds']:g} s.{cut}"
+    finished = f"The {name} command finished (exit code 0) in {res['seconds']:g} s.{cut}{_running_note(res)}"
     if answers_only(command, shell):
         # It changes nothing by its nature: its output is the answer, and "done" means "answered".
         return SkillResult(True, f"{finished} It only reads, so its output is the answer.", data, read_only=True)
@@ -943,6 +996,13 @@ def _programs(n: int) -> str:
 def _running_note(res: dict[str, Any]) -> str:
     """What the command left running, for the model (the receipt says the same, ``brain.receipt``)."""
     parts = []
+    if res.get("left_open"):
+        n = int(res["left_open"])
+        parts.append(f"It left {_programs(n)} open, as asked or with a window the user can see; "
+                     f"{'it closes' if n == 1 else 'they close'} when Vayke quits.")
+    if res.get("closed_background"):
+        n = int(res["closed_background"])
+        parts.append(f"Vayke closed {n} hidden program{'s' if n != 1 else ''} it left running in the background.")
     if res.get("still_running"):
         n = int(res["still_running"])
         parts.append(f"{_programs(n)} {'is' if n == 1 else 'are'} still running: Vayke could not end "

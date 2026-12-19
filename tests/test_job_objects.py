@@ -114,6 +114,12 @@ class Scripts:
         line = f"& '{PY}' -I '{self.middle}' '{self.grandchild}' '{self.pid_file}' {then}"
         return f"{line}; {after}" if after else line
 
+    def started_on_purpose(self) -> str:
+        """The grandchild started with Start-Process on the command's own hidden console: a program the
+        command was asked to start, so it keeps running after the command (audit M3)."""
+        return (f"Start-Process -NoNewWindow -FilePath '{PY}' "
+                f"-ArgumentList '-I \"{self.grandchild}\" \"{self.pid_file}\"'")
+
     def cleanup(self) -> None:
         for pid in self.pids:  # only this test's own processes, and only if a test failed
             h = _k32.OpenProcess(_TERMINATE, False, pid)
@@ -236,7 +242,7 @@ def test_quitting_vayke_ends_what_a_finished_command_left_running(scripts, tmp_p
     src = str(Path(cm.__file__).resolve().parents[2])
     path = os.pathsep.join([src, *site.getsitepackages()])
     env = dict(os.environ, PYTHONPATH=path, VAYKE_HOME=str(tmp_path / "home"))
-    command = scripts.powershell(after="")  # the command ends at once; its detached program lives on
+    command = scripts.started_on_purpose()  # the command ends at once; the program it started lives on
     out = subprocess.run([PY, str(stand_in), command, str(tmp_path), where, str(scripts.pid_file)], capture_output=True,
                          text=True, timeout=60, env=env, creationflags=CREATE_NO_WINDOW)
     assert out.returncode == 0, out.stderr
@@ -246,11 +252,20 @@ def test_quitting_vayke_ends_what_a_finished_command_left_running(scripts, tmp_p
 
 def test_a_finished_commands_program_lives_on_while_vayke_runs(scripts, tmp_path):
     # "Start-Process notepad" must still open Notepad: only a timeout, a stop or quitting ends it.
-    res = run({"command": scripts.powershell(after=""), "cwd": str(tmp_path)}, ctx(tmp_path))
-    assert res.ok
+    res = run({"command": scripts.started_on_purpose(), "cwd": str(tmp_path)}, ctx(tmp_path))
+    assert res.ok and res.data["left_open"] >= 1
     pid = scripts.grandchild_pid()
     time.sleep(0.5)
     assert alive(pid)
+
+
+def test_a_hidden_program_a_finished_command_left_behind_is_closed(scripts, tmp_path):
+    # Audit M3: a detached, hidden helper the command did not start on purpose ends with the command.
+    res = run({"command": scripts.powershell(after=""), "cwd": str(tmp_path)}, ctx(tmp_path))
+    assert res.ok
+    pid = scripts.grandchild_pid()
+    assert gone_within(pid, 1.0), "a hidden program a finished command left behind kept running"
+    assert res.data.get("closed_background", 0) >= 1 and "left_open" not in res.data
 
 
 # --------------------------------------------------------------------------- other paths
