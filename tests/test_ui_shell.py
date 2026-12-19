@@ -2920,3 +2920,157 @@ def test_the_voice_page_follows_the_provider_and_keys(app, ctx, keep, monkeypatc
     win.refresh()
     assert "OpenAI" in win.stt.itemText(0) and "OpenAI hears you" in win.voice_lead.text()
     assert win.tts_engine.findData("openai") >= 0
+
+
+# --------------------------------------------------------------------------- reading answers aloud
+
+
+def _voice_page(ctx, keep, provider: str, **keys):
+    ctx.settings.provider = provider
+    for name, value in keys.items():
+        ctx.secrets.set(name, value)
+    win = SettingsWindow(ctx)
+    keep(win)
+    win.open_page("voice")
+    return win
+
+
+def _items(combo) -> list[tuple[str, str]]:
+    return [(combo.itemData(i), combo.itemText(i)) for i in range(combo.count())]
+
+
+def test_the_speaking_card_says_what_it_is_for_with_gemini(app, ctx, keep):
+    win = _voice_page(ctx, keep, "gemini:gemini-4-hydrogen", gemini="saved-gemini-key")
+    assert win.tts_enabled_row.description_label.text() == (
+        "For typed requests and hold-to-talk. In a conversation, Vayke uses the Google Gemini voice from the "
+        "Conversation page.")
+    assert is_shown(win.open_conversation_voice)
+    assert win.tts_engine.data() == "match"  # never chosen: the conversation's voice
+    assert _items(win.tts_engine)[:2] == [("match", "Same voice as conversations"),
+                                          ("windows", "Windows voices (free, stay on this PC)")]
+    assert win.tts_engine_row.description_label.text() == "Sends the answer's text to Google. Costs a little."
+    assert win.tts_voice.itemData(1) == "Zephyr" and win.tts_voice_row.description_label.text() == (
+        "Also the voice in conversations.")
+    assert "roughly" in win.tts_rate_row.description_label.text()
+    # One voice for both: picking it here is the conversation voice too.
+    saved = Spy(ctx.bridge.settingsSaved)
+    win.tts_voice.setCurrentIndex(win.tts_voice.findData("Kore"))
+    assert ctx.settings.live_voice == "Kore" and win.live_voice.data() == "Kore" and len(saved) == 1
+    assert ctx.settings.tts == "match"
+    # And a voice picked on the Conversation page shows here.
+    win.open_page("conversation")
+    win.live_voice.setCurrentIndex(win.live_voice.findData("Puck"))
+    win.open_page("voice")
+    assert win.tts_voice.data() == "Puck"
+    win.open_conversation_voice.click()
+    assert win.page() == "conversation"
+
+
+def test_the_speaking_card_with_openai(app, ctx, keep):
+    win = _voice_page(ctx, keep, "openai:gpt-6.1-terra", openai="saved-openai-key")
+    assert "uses the OpenAI voice from the Conversation page" in win.tts_enabled_row.description_label.text()
+    assert is_shown(win.open_conversation_voice)
+    assert _items(win.tts_engine) == [("match", "Same voice as conversations"),
+                                      ("windows", "Windows voices (free, stay on this PC)"),
+                                      ("openai", "OpenAI voices (use your OpenAI key)")]
+    assert win.tts_engine_row.description_label.text() == "Sends the answer's text to OpenAI. Costs a little."
+    assert "marin" in [win.tts_voice.itemData(i) for i in range(win.tts_voice.count())]
+    assert win.tts_rate_row.description_label.isHidden()
+    win.tts_engine.setCurrentIndex(win.tts_engine.findData("openai"))
+    assert ctx.settings.tts == "openai:alloy" and win.tts_voice_row.description_label.isHidden()
+    win.tts_engine.setCurrentIndex(win.tts_engine.findData("match"))
+    assert ctx.settings.tts == "match"
+
+
+def test_the_speaking_card_with_another_provider(app, ctx, keep):
+    win = _voice_page(ctx, keep, "ollama:qwen3-vl:8b")
+    assert win.tts_enabled_row.description_label.text() == "For typed requests and hold-to-talk."
+    assert win.open_conversation_voice.isHidden()
+    assert _items(win.tts_engine)[0] == ("match", "Same voice as conversations")
+    assert "Windows voices read the answers" in win.tts_engine_row.description_label.text()
+    assert _items(win.tts_voice)[0] == ("", "System default")  # the Windows voice reads, so its voices show
+    win.tts_voice.setCurrentIndex(win.tts_voice.findData("voice-2"))
+    assert ctx.settings.tts_voice == "voice-2" and ctx.settings.live_voice == ""
+
+
+def test_the_speaking_card_without_the_conversation_key(app, ctx, keep):
+    win = _voice_page(ctx, keep, "gemini:gemini-4-hydrogen")  # Gemini chosen, no key saved yet
+    assert win.tts_engine_row.description_label.text() == "No Gemini key is saved, so Windows voices read the answers."
+
+
+def test_an_explicit_windows_choice_is_kept(app, ctx, keep):
+    ctx.settings.tts = "windows"
+    saved = Spy(ctx.bridge.settingsSaved)
+    win = _voice_page(ctx, keep, "gemini:gemini-4-hydrogen", gemini="saved-gemini-key")
+    assert win.tts_engine.data() == "windows" and ctx.settings.tts == "windows" and len(saved) == 0
+    assert win.tts_engine_row.description_label.isHidden()
+    assert _items(win.tts_voice)[0] == ("", "System default")
+
+
+class _FakeVoice:
+    name = "fake"
+
+    def __init__(self, *a, **kw):
+        self.texts: list[str] = []
+
+    def synth(self, text):
+        from vayke.voice.tts import Audio
+
+        self.texts.append(text)
+        return Audio(b"\1\0" * 400, 16000, 1)
+
+
+class _SilentPlayer:
+    def __init__(self, *a, **kw):
+        self.played = 0
+
+    def play(self, pcm, rate, channels, cancelled):
+        self.played += 1
+        return True
+
+    def halt(self):
+        pass
+
+    def close(self):
+        pass
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_test_voice_uses_the_chosen_engine(app, ctx, keep, monkeypatch, fails):
+    from vayke.core.types import ProviderError
+    from vayke.voice import tts
+
+    spoken: list[tuple[str, str]] = []
+
+    def gemini_synth(self, text):
+        spoken.append((self.voice, text))
+        if fails:
+            raise ProviderError("Google is rate limiting this key.", status=429)
+        return tts.Audio(b"\1\0" * 400, 24000, 1)
+
+    windows = _FakeVoice()
+    monkeypatch.setattr(tts, "SoundDevicePlayer", _SilentPlayer)  # never the speakers
+    monkeypatch.setattr(tts, "WinRTSynth", lambda *a, **kw: windows)
+    monkeypatch.setattr(tts, "SapiSpeaker", lambda *a, **kw: None)
+    monkeypatch.setattr(tts.GeminiSynth, "synth", gemini_synth)
+    monkeypatch.setattr(tts.GeminiSynth, "prewarm", lambda self: None)
+    ctx.settings.live_voice = "Kore"
+    win = _voice_page(ctx, keep, "gemini:gemini-4-hydrogen", gemini="saved-gemini-key")
+    win.test_voice.click()
+    assert win._tts.name == "gemini"
+    note = win.voice_rows[-1].description_label
+    # Waits without a nested event loop (QTest.qWait): that would run the deferred deletes earlier
+    # tests left, which can crash. The speech threads need no events; the note's timer fires below.
+    assert win._tts.wait_idle(5)
+    assert spoken == [("Kore", "Hello. This is how Vayke sounds.")]
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline and (not fails or "did not answer" not in note.text()):
+        app.processEvents()
+        time.sleep(0.02)
+    if fails:
+        assert windows.texts == ["Hello. This is how Vayke sounds."]
+        assert note.text() == "Google Gemini did not answer, so a Windows voice spoke instead."
+    else:
+        assert windows.texts == []
+        assert note.text() == "Says one short sentence."
+    win._close_test_voice()
