@@ -27,8 +27,8 @@ Three pieces:
 * ``render_glass`` turns "what is behind" into the finished material, as an
   image. Pure: no window, no screen, easy to test and to snapshot.
 * ``Backdrop`` keeps a widget supplied with fresh material while it is visible
-  (a small worker thread grabs and renders at a few frames a second and only
-  reports when something changed).
+  (one worker thread, shared by every glass surface, grabs and renders at a
+  few frames a second and only reports when something changed: ``glass_hub``).
 * ``ambient_behind`` makes "what is behind" from the screen around a window.
 * ``paint_glass`` / ``paint_shadow`` are what a widget calls from
   ``paintEvent``.
@@ -70,6 +70,7 @@ __all__ = [
     "hidden_from_capture",
     "capture_mode",
     "ambient_behind",
+    "ambient_grab_box",
     "squircle",
     "tint_alpha",
     "shadow_margin",
@@ -351,6 +352,29 @@ def _stretch(line: Any, n: int) -> Any:
     return np.stack([np.interp(dst, src, line[:, c]) for c in range(3)], axis=1).astype(np.float32)
 
 
+def _hold(inner: IntBox, avoid: IntBox) -> IntBox:
+    """``avoid`` grown to hold ``inner``."""
+    ix, iy, iw, ih = (int(v) for v in inner)
+    ax, ay, aw, ah = (int(v) for v in avoid)
+    x0, y0 = min(ax, ix), min(ay, iy)
+    x1, y1 = max(ax + aw, ix + iw), max(ay + ah, iy + ih)
+    return x0, y0, x1 - x0, y1 - y0
+
+
+def ambient_grab_box(inner: IntBox, avoid: IntBox, ring: int = AMBIENT_RING) -> IntBox:
+    """The one screen box ``ambient_behind`` reads: ``avoid`` (holding ``inner``) and ``ring`` px around it."""
+    ax, ay, aw, ah = _hold(inner, avoid)
+    ring = max(2, int(ring))
+    return ax - ring, ay - ring, aw + 2 * ring, ah + 2 * ring
+
+
+def backdrop_grab_box(job: tuple) -> IntBox:
+    """The screen box a ``Backdrop`` job reads: its pane (live) or its window and ring (ambient)."""
+    if len(job) > 7:
+        return ambient_grab_box(job[:4], job[7], job[8])
+    return tuple(int(v) for v in job[:4])  # type: ignore[return-value]
+
+
 def ambient_behind(grab: Any, inner: IntBox, avoid: IntBox, bounds: list[IntBox] | None = None,
                    ring: int = AMBIENT_RING) -> Image.Image | None:
     """What is probably behind ``inner``, made only from the screen around it (physical px).
@@ -367,15 +391,11 @@ def ambient_behind(grab: Any, inner: IntBox, avoid: IntBox, bounds: list[IntBox]
     import numpy as np
 
     ix, iy, iw, ih = (int(v) for v in inner)
-    ax, ay, aw, ah = (int(v) for v in avoid)
-    # avoid must hold inner
-    x0, y0 = min(ax, ix), min(ay, iy)
-    x1, y1 = max(ax + aw, ix + iw), max(ay + ah, iy + ih)
-    ax, ay, aw, ah = x0, y0, x1 - x0, y1 - y0
+    ax, ay, aw, ah = _hold(inner, avoid)
     ring = max(2, int(ring))
     if iw < 2 or ih < 2:
         return None
-    gx, gy, gw, gh = ax - ring, ay - ring, aw + 2 * ring, ah + 2 * ring
+    gx, gy, gw, gh = ambient_grab_box(inner, avoid, ring)
     img = grab(gx, gy, gw, gh)
     if img is None:
         return None
@@ -475,9 +495,15 @@ class Backdrop(QObject):
 
     ``Backdrop(widget, rect_fn, radius, level)`` watches the part of ``widget``
     that ``rect_fn()`` returns (widget coordinates). While the widget is
-    visible a worker thread captures that part of the screen, renders the
-    glass and emits ``changed`` when the result differs from the last one.
-    ``image()`` is the newest render, or None before the first.
+    visible the shared glass worker (``glass_hub``) captures that part of the
+    screen, renders the glass and emits ``changed`` when the result differs
+    from the last one. ``image()`` is the newest render, or None before the first.
+
+    Every backdrop and the overlay's glass share that one worker: panes close
+    together are grabbed in one go, each crops its own part. A backdrop is
+    asked ``fps`` times a second while what is behind it changes, once a
+    second when it has not changed for a second, and not at all
+    while its window is hidden, minimised or covered, or the session is locked.
 
     ``mode`` is how (``capture_mode``): "live" captures under the widget (it is
     hidden from capture), "ambient" captures only the screen around its window
@@ -508,22 +534,26 @@ class Backdrop(QObject):
         self.enabled = True
         self.mode = "live"
         self._interval = 1.0 / max(1.0, fps)
+        self._base_ms = max(40, int(self._interval * 1000))
         self._image: QImage | None = None
         self._lock = threading.Lock()
         # screen rect, logical size, dpr, then (ambient) the window's screen rect and the ring's width
         self._job: tuple | None = None
-        # Each worker has its own stop and wake tokens: a worker that is still
-        # finishing a frame when the window opens again must not see the new
-        # worker's "go" and run on beside it (a thread and its GDI objects lost).
-        self._wake = threading.Event()
-        self._halt = threading.Event()
-        self._thread: threading.Thread | None = None
-        self._still = 0  # captures in a row that found nothing new (written by the worker)
-        self._base_ms = max(40, int(self._interval * 1000))
-        self._tick = QTimer(self)
-        self._tick.setInterval(self._base_ms)
-        self._tick.timeout.connect(self._post_job)
-        # Destroyed with its widget: let the worker finish before the signal it emits goes.
+        self._running = False  # taking part in the shared capture
+        # Bumped on every start and stop: a frame the worker took for an earlier
+        # run (still rendering as the window hides and shows again) is dropped.
+        self._gen = 0
+        self._hwnd = 0  # the native window, for "is it covered?" (0: not a real window)
+        self._due = 0.0  # when the shared capture asks next (monotonic s; UI thread)
+        self._posted = -1e9  # when it last posted a job
+        self._parked = False  # the last visit found the window hidden or minimised
+        # Written by the worker:
+        self._still = 0  # captures in a row that found nothing new
+        self._steady_since = 0.0  # when the first of them was
+        self._last_sig: bytes | None = None
+        self._covered = False  # entirely behind other windows, last time it was asked
+        self._cover_read = -1e9
+        # Destroyed with its widget: let the worker finish with it before the signal it emits goes.
         widget.destroyed.connect(self._teardown_for(self))
 
     def image(self) -> QImage | None:
@@ -531,7 +561,7 @@ class Backdrop(QObject):
             return self._image
 
     def start(self) -> None:
-        if not self.enabled or self._thread is not None:
+        if not self.enabled or self._running:
             return
         # Capturing under a window that is not hidden from capture would capture
         # the glass itself, and the pane would fog over frame by frame: such a
@@ -541,69 +571,83 @@ class Backdrop(QObject):
             self.enabled = False
             return
         self.mode = mode
-        self._halt, self._wake = threading.Event(), threading.Event()
+        self._hwnd = _native_handle(self._widget)
+        self._gen += 1
         self._still = 0
-        self._tick.setInterval(self._base_ms)
-        self._thread = threading.Thread(target=self._run, args=(self._halt, self._wake), name="vayke-glass", daemon=True)
-        self._thread.start()
-        self._tick.start()
-        self._post_job()
+        self._last_sig = None
+        self._covered = False
+        self._cover_read = -1e9
+        self._parked = False
+        self._running = True
+        from .glass_hub import next_slot
+
+        self._due = next_slot(time.monotonic(), self._pace() / 1000.0)
+        _hub().add(self)
+        self._post_job()  # the first frame at once, even before the event loop turns
 
     def recheck(self) -> None:
         """Start again if the way to capture changed (the screenshot setting was switched)."""
-        if self._thread is None or not self.enabled:
+        if not self._running or not self.enabled:
             return
         if capture_mode(self._widget) != self.mode:
             self.stop()
             self.start()
 
     def stop(self) -> None:
-        """Stop capturing. The worker ends on its own (it is not waited for: this runs as a window hides)."""
-        self._tick.stop()
-        self._halt.set()
-        self._wake.set()
-        self._thread = None
+        """Stop capturing. Not waited for: this runs as a window hides."""
+        self._gen += 1
+        if not self._running:
+            return
+        self._running = False
+        _hub().remove(self)
 
     def close(self, timeout: float = 1.0) -> None:
-        """Stop and wait for the worker to finish (teardown)."""
-        thread = self._thread
-        self.stop()
-        if thread is not None and thread is not threading.current_thread():
-            thread.join(timeout)
+        """Stop and wait until the worker is done with this backdrop (teardown)."""
+        self._gen += 1
+        self._running = False
+        _hub().remove(self, wait=timeout)
 
     @staticmethod
     def _teardown_for(backdrop: "Backdrop"):
-        # Holds the thread and its tokens, not the Backdrop: by the time the
-        # widget's destroyed signal arrives the Backdrop's C++ half may be gone.
+        # Touches only the Python side: by the time the widget's destroyed signal
+        # arrives the Backdrop's C++ half may be gone.
         def _teardown(*_args) -> None:
-            thread, halt, wake = backdrop._thread, backdrop._halt, backdrop._wake
-            halt.set()
-            wake.set()
-            if thread is not None and thread is not threading.current_thread():
-                thread.join(1.0)
+            backdrop._gen += 1
+            backdrop._running = False
+            _hub().remove(backdrop, wait=1.0)
 
         return _teardown
 
     def refresh(self) -> None:
-        """Ask for a fresh render now (after a move or a resize)."""
+        """Ask for a fresh render soon (after a move, a resize or a theme change): the full rate
+        again, the next frame no sooner than the rate allows."""
         self._still = 0
-        if self._tick.interval() != self._base_ms:
-            self._tick.setInterval(self._base_ms)
-        self._post_job()
+        self._covered = False
+        self._cover_read = -1e9
+        if not self._running:
+            return
+        self._due = min(self._due, self._posted + self._base_ms / 1000.0)
+        _hub().poke()
 
     def _pace(self) -> int:
-        """The capture interval: the full rate while what is behind changes, slower
-        and slower (to one a second) while it stays the same. A move, a resize or
-        a change behind brings the full rate back."""
-        return min(1000, self._base_ms << min(4, self._still // 12))
+        """The capture interval, ms: the full rate while what is behind changes; ``IDLE_MS``
+        once it has stayed the same for a second; ``COVERED_MS`` (and no grab) while the
+        window is covered, hidden or minimised. A move, a resize or a change behind brings
+        the full rate back."""
+        from .glass_hub import COVERED_MS, IDLE_AFTER_S, IDLE_MS
+
+        if self._covered or self._parked:
+            return max(self._base_ms, COVERED_MS)
+        if self._still and time.monotonic() - self._steady_since >= IDLE_AFTER_S:
+            return max(self._base_ms, IDLE_MS)
+        return self._base_ms
 
     def _post_job(self) -> None:
         w = self._widget
         if not w.isVisible() or w.window().isMinimized():
+            self._parked = True
             return
-        pace = self._pace()
-        if self._tick.interval() != pace:
-            self._tick.setInterval(pace)
+        self._parked = False
         rect = self._rect_fn()
         if rect.width() < 2 or rect.height() < 2:
             return
@@ -626,65 +670,27 @@ class Backdrop(QObject):
             avoid = (corner[0] - 2, corner[1] - 2, round(frame.width() * dpr) + 4, round(frame.height() * dpr) + 4)
             job += (avoid, max(4, round(AMBIENT_RING * dpr)))
         self._job = job
-        self._wake.set()
+        if self._running:
+            self._posted = time.monotonic()
+            _hub().post(self, job)
 
-    def _run(self, halt: threading.Event, wake: threading.Event) -> None:
-        # The overlay's grabber, not mss: mss copies with CAPTUREBLT, which makes
-        # Windows hide and re-show the mouse pointer around every copy, so the
-        # pointer would flicker while a glass window is open.
-        try:
-            from .overlay_win32 import ScreenGrabber
 
-            grabber = ScreenGrabber()
-        except Exception:  # noqa: BLE001
-            self.enabled = False
-            return
-        last_sig: bytes | None = None
-        displays = _Displays()
-        try:
-            while not halt.is_set():
-                wake.wait(1.0)
-                wake.clear()
-                job = self._job
-                if job is None or halt.is_set():
-                    continue
-                started = time.monotonic()
-                x, y, pw, ph, lw, lh, dpr = job[:7]
-                try:
-                    if len(job) > 7:
-                        behind = ambient_behind(grabber.grab, (x, y, pw, ph), job[7], displays.boxes(), job[8])
-                    else:
-                        behind = grabber.grab(x, y, pw, ph)
-                except Exception:  # noqa: BLE001 - a display change mid-grab; try again next tick
-                    continue
-                if behind is None:
-                    continue
-                if behind.mode != "RGB":
-                    behind = behind.convert("RGB")
-                sig = behind.resize((24, 24), Image.Resampling.BOX).tobytes() + bytes(str((lw, lh, self.dark, self.level)), "ascii")
-                if sig == last_sig:
-                    self._still += 1
-                    continue
-                last_sig = sig
-                self._still = 0
-                img = render_glass(behind, lw, lh, self.radius, level=self.level, dark=self.dark, dpr=dpr, accent=self.accent)
-                if halt.is_set():
-                    break  # stopped while rendering: the widget may be going
-                with self._lock:
-                    self._image = img
-                self.changed.emit()
-                spent = time.monotonic() - started
-                if spent < self._interval:
-                    halt.wait(self._interval - spent)
-        except Exception:  # noqa: BLE001
-            if not halt.is_set():
-                log.warning("the glass backdrop stopped", exc_info=True)
-                self.enabled = False
-        finally:
-            try:
-                grabber.close()
-            except Exception:  # noqa: BLE001
-                pass
+def _hub():
+    from . import glass_hub
+
+    return glass_hub.shared()
+
+
+def _native_handle(widget: QWidget) -> int:
+    """The widget's window's HWND, or 0 when it is not a real window (offscreen, tests)."""
+    try:
+        from PySide6.QtGui import QGuiApplication
+
+        if QGuiApplication.platformName() != "windows":
+            return 0
+        return int(widget.window().winId())
+    except Exception:  # noqa: BLE001
+        return 0
 
 
 class _Displays:

@@ -194,17 +194,20 @@ def test_backdrop_worker_is_joined_when_its_widget_goes(app, keep, fake_capture)
 
 
 def test_backdrop_slows_down_while_nothing_changes(app, keep, fake_capture):
-    """H31: a still backdrop is captured less and less often; a move brings the full rate back."""
+    """H31, M8: a backdrop that has found nothing new for a second is asked about 1.5 times a
+    second; a move brings the full rate back."""
+    from vayke.ui import glass_hub
+
     w = _surface(keep)
     b = glass.Backdrop(w, lambda: QRectF(w.rect()), 12)
     b.start()
-    base = b._tick.interval()
+    base = b._pace()
+    assert base == b._base_ms
     assert _wait(lambda: b._still >= 2), "the worker counts captures that found nothing new"
-    b._still = 12 * 4
-    b._post_job()
-    assert b._tick.interval() == min(1000, base * 16)
+    b._steady_since = time.monotonic() - glass_hub.IDLE_AFTER_S - 0.01
+    assert b._pace() == glass_hub.IDLE_MS
     b.refresh()
-    assert b._tick.interval() == base and b._still == 0
+    assert b._pace() == base and b._still == 0
     b.close()
 
 
@@ -591,30 +594,25 @@ def test_capture_hub_worker_has_its_own_stop_token(app, monkeypatch):
 
 
 def test_capture_hub_sleeps_without_regions(app, monkeypatch):
-    """H31: with nothing to capture (the overlay hidden, no glass showing) the hub's
-    worker waits for a region instead of waking once a second; disabled, it has no worker."""
+    """H31: with nothing to capture (the overlay hidden, no glass showing) the shared glass
+    worker waits for a region instead of waking once a second; disabled, the hub takes no part."""
+    from vayke.ui import glass_hub
     from vayke.ui.overlay_backdrop import CaptureHub
 
     monkeypatch.setattr(win32, "ScreenGrabber", FakeGrabber)
-    waits: list = []
-
-    class Wake(threading.Event):
-        def wait(self, timeout=None):
-            waits.append(timeout)
-            return super().wait(0.05 if timeout is None else min(timeout, 0.05))
-
+    shared = glass_hub.shared()
     hub = CaptureHub()
-    assert hub._thread is None, "disabled: no worker at all"
-    hub._wake = Wake()
+    assert hub._thread is None and hub not in shared._tenants, "disabled: no part in the capture at all"
     hub.set_enabled(True)
-    assert _wait(lambda: len(waits) >= 3)
-    assert all(t is None for t in waits), "no regions: no timed wake-ups"
-    waits.clear()
+    assert hub in shared._tenants
+    assert hub._next_due() is None and shared._wait_s() is None, "no regions: no timed wake-ups"
     hub.set_region("orb", (100.0, 100.0, 60.0, 60.0), 1.0, 400.0, "thin")
-    assert _wait(lambda: any(t is not None for t in waits)), "a region: woken when it is due"
+    wait = shared._wait_s()
+    assert wait is not None and wait <= 1.0, "a region: woken when it is due"
     hub.remove("orb")
+    assert shared._wait_s() is None
     hub.set_enabled(False)
-    assert hub._thread is None
+    assert hub._thread is None and hub not in shared._tenants
     hub.close()
 
 

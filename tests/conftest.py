@@ -152,3 +152,16 @@ def _never_touch_the_real_browsers(monkeypatch):
     browsers.forget_session_choice()
     yield
     browsers.forget_session_choice()
+
+
+@pytest.fixture(autouse=True)
+def _glass_sees_an_unlocked_session(monkeypatch):
+    """The glass stops capturing while the session is locked (glass_hub.screen_locked). Tests run
+    whether or not someone locked this PC meanwhile; the lock tests set their own answer on top."""
+    from vayke.ui import glass_hub
+
+    monkeypatch.setattr(glass_hub, "screen_locked", lambda: False)
+    shared = glass_hub.shared()
+    shared._locked, shared._lock_read = False, -1e9
+    yield
+    shared._locked, shared._lock_read = False, -1e9
