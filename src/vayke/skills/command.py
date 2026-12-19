@@ -765,9 +765,12 @@ def run_command(command: str, shell: str, cwd: str, timeout_s: float,
     ``stop`` set (Esc twice, the call given up) ends the command and everything it started.
 
     The command runs in a Windows Job Object (``vayke.win.jobs``): a timeout or a stop ends every
-    program in it, including ones started detached or whose parent already exited. Programs that
-    outlive a command that finished on its own keep running until Vayke quits, when Windows
-    closes the job and ends them. Without a job (logged), ``taskkill /T`` is the fallback."""
+    program in it, including ones started detached or whose parent already exited, and makes sure
+    the job is empty (``Job.end_all``); ``still_running`` counts any that would not end. Programs
+    still running after a command that finished on its own are settled by ``settle_leftovers``: a
+    visible window or a program started on purpose stays (``left_open``) until Vayke quits, when
+    Windows closes the job and ends it; hidden leftovers are closed (``closed_background``).
+    Without a job (logged), ``taskkill /T`` is the fallback."""
     target, stdin_bytes = build_invocation(command, shell)
     startupinfo = None
     if sys.platform == "win32":

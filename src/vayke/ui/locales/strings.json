@@ -3616,11 +3616,11 @@
   },
   {
     "text": "There is no command to run.",
-    "where": "src/vayke/skills/command.py:521, src/vayke/skills/command.py:916"
+    "where": "src/vayke/skills/command.py:521, src/vayke/skills/command.py:919"
   },
   {
     "text": "This command is longer than {limit} characters, so Vayke will not run it.",
-    "where": "src/vayke/skills/command.py:523, src/vayke/skills/command.py:919",
+    "where": "src/vayke/skills/command.py:523, src/vayke/skills/command.py:922",
     "note": "Placeholders {limit} are filled in by Vayke: keep them, you may move them."
   },
   {
@@ -3673,33 +3673,33 @@
   },
   {
     "text": "Command Prompt runs one line at a time. Use PowerShell for several lines.",
-    "where": "src/vayke/skills/command.py:931"
+    "where": "src/vayke/skills/command.py:934"
   },
   {
     "text": "The folder to run the command in does not exist.",
-    "where": "src/vayke/skills/command.py:946, src/vayke/skills/command.py:570"
+    "where": "src/vayke/skills/command.py:949, src/vayke/skills/command.py:570"
   },
   {
     "text": "Commands can only run on Windows.",
-    "where": "src/vayke/skills/command.py:948"
+    "where": "src/vayke/skills/command.py:951"
   },
   {
     "text": "Windows could not start {shell}.",
-    "where": "src/vayke/skills/command.py:958",
+    "where": "src/vayke/skills/command.py:961",
     "note": "Placeholders {shell} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "The command was stopped before it finished.",
-    "where": "src/vayke/skills/command.py:967"
+    "where": "src/vayke/skills/command.py:970"
   },
   {
     "text": "The command took longer than {seconds} seconds, so Vayke stopped it.",
-    "where": "src/vayke/skills/command.py:971",
+    "where": "src/vayke/skills/command.py:974",
     "note": "Placeholders {seconds} are filled in by Vayke: keep them, you may move them."
   },
   {
     "text": "The command ended with exit code {code}.",
-    "where": "src/vayke/skills/command.py:977",
+    "where": "src/vayke/skills/command.py:980",
     "note": "Placeholders {code} are filled in by Vayke: keep them, you may move them."
   },
   {
