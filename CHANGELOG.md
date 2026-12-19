@@ -37,6 +37,12 @@ the fixes under "Unreleased" are on `main` and will be in the next version.
 
 ### Fixed
 
+- Vayke stays in English when you speak English, even with an accent, through
+  long jobs and its own reminders. Arabic speakers still get Arabic.
+- In a noisy room, Vayke answers about 2 seconds after you finish a request
+  instead of waiting for the noise to stop.
+- "How many" questions get the true count of files, say whether subfolders
+  were included, and say "at least" when counting stopped early.
 - A file still open in PowerPoint, Word or Excel can be attached to an email:
   Vayke attaches a copy with the same name and leaves your document open. When
   Windows says a file is in use, Vayke attaches a copy instead, or says why it
