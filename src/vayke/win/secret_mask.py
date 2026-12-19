@@ -17,14 +17,27 @@ The rule
   filled), and every text box whose name, help text or automation id says password, PIN, code, card
   number or key, in five languages (``vayke.win.uia.secret_field``).
 * When that read fails, runs out of time, or finds a browser whose web content is not built yet,
-  ``SecretsUnknown`` is raised and **no picture goes out** (the Live stream skips the frame and logs
-  once per spell). A read that worked and found no text-entry control at all is a window with
-  nothing to hide: its picture goes out as it is. The camera has no controls and is never asked.
-* A read is used again for up to ``FRESH_S`` while the same window (same handle, place, size and
-  title) is in front and the screen has hardly moved since: a picture painted with an earlier read is
-  compared with the first one painted with it, and when it moved more than ``MOVED_DIFF`` (a scroll
-  moves a password box without moving its window, a new page) the window is read again and the
-  picture painted again before it goes out.
+  ``SecretsUnknown`` is raised and **no picture goes out** (the Live stream skips the frame; the
+  reason is logged once per window, not once per picture). A read that worked and found no
+  text-entry control at all is a window with nothing to hide: its picture goes out as it is. The
+  camera has no controls and is never asked.
+* A read is used again for up to ``FRESH_S`` after it finished, while the same window (same handle,
+  place, size and title) is in front and the screen has hardly moved since: a picture painted with an
+  earlier read is compared with the first one painted with it, and when it moved more than
+  ``MOVED_DIFF`` (a scroll moves a password box without moving its window, a new page) the window is
+  read again and the picture painted again before it goes out.
+
+Slow windows (VS Code and other Electron apps take 0.4-0.9 s to read)
+--------------------------------------------------------------------
+* A picture waits ``WAIT_S`` for the read of a window it has never read. A window whose earlier read
+  finished gets a wait sized from how long that read took (half as long again, plus 0.2 s), up to
+  ``SLOW_WAIT_S``: a window known to be readable is waited for instead of skipped.
+* A read that runs past the picture's wait is not thrown away: it goes on on this object's thread
+  and, once it finishes (within ``LATE_MAX_S``), serves the next picture of the same window like any
+  read. A second picture of the same window waits for the read already running instead of starting
+  another one behind it.
+* ``uia._scan_secrets`` switches on a Chromium window's web content tree when it finds none (as the
+  element snapshot does), so a window that just opened is "not read yet" for one read, not forever.
 
 Cost per picture (measured, Windows 10, see the fix log): a reused read about 1 ms (the window list
 for credential prompts); a fresh read of a classic Win32 window 1-4 ms (``uia._classic_secrets``
@@ -49,7 +62,10 @@ log = logging.getLogger("vayke.secret_mask")
 
 FRESH_S = 1.5  # a read of the window in front is used again for this long...
 MOVED_DIFF = 2.5  # ...while the screen moved less than this (thumbnail mean-abs-diff, as "the screen changed")
-WAIT_S = 0.6  # how long one picture waits for a read before it is skipped
+WAIT_S = 0.6  # how long one picture waits for the read of a window never read before it is skipped
+SLOW_WAIT_S = 2.5  # the longest wait, for a window whose earlier reads were slow but finished
+LATE_MAX_S = 4.0  # a read that took longer than this is not kept for later pictures
+_REMEMBERED = 64  # windows whose read times and log state are kept
 CREDENTIAL_APPS = frozenset({
     "credentialuibroker",  # Windows Hello, "Windows Security" password and PIN prompts
     "consent",  # the UAC prompt, when it is shown on the normal desktop
@@ -70,10 +86,10 @@ class _Job:
 
 
 class _Read:
-    __slots__ = ("key", "t", "rects", "thumbs")
+    __slots__ = ("key", "t", "done", "rects", "thumbs")
 
-    def __init__(self, key: tuple, t: float, rects: list[Rect]) -> None:
-        self.key, self.t, self.rects = key, t, rects
+    def __init__(self, key: tuple, t: float, done: float, rects: list[Rect]) -> None:
+        self.key, self.t, self.done, self.rects = key, t, done, rects  # asked at t, finished at done
         self.thumbs: dict[tuple, Frame] = {}  # per display: the first picture painted with it
 
 
@@ -91,20 +107,22 @@ class SecretMask:
     """
 
     def __init__(self, shell: Any, scan: Callable[[int], Any] | None, *, clock: Callable[[], float] = time.monotonic,
-                 fresh_s: float = FRESH_S, wait_s: float = WAIT_S) -> None:
+                 fresh_s: float = FRESH_S, wait_s: float = WAIT_S, slow_wait_s: float = SLOW_WAIT_S) -> None:
         self.shell = shell
         self.scan = scan
         self.clock = clock
         self.fresh_s = fresh_s
         self.wait_s = wait_s
+        self.slow_wait_s = slow_wait_s
         self._cv = threading.Condition()
         self._read: _Read | None = None
         self._pending: _Job | None = None
         self._running: _Job | None = None
         self._thread: threading.Thread | None = None
-        self._failing = False
+        self._took: dict[int, float] = {}  # window handle -> seconds its last finished read took
+        self._said: dict[int, bool] = {}  # window handle -> True while failing, False once it recovered
         #: counts for the doctor and the benchmark (no content)
-        self.stats = {"reads": 0, "reused": 0, "unknown": 0, "read_s": 0.0}
+        self.stats = {"reads": 0, "reused": 0, "unknown": 0, "read_s": 0.0, "slow": 0}
 
     # ------------------------------------------------------------------ the answer
 
@@ -126,7 +144,7 @@ class SecretMask:
                 return out + [tuple(window.rect)], False
             if region is not None:
                 return out + [tuple(region)], False
-            raise self._unknown("a window that cannot be read has no known place")
+            raise self._unknown("a window that cannot be read has no known place", window.hwnd)
         rects, reused = self._secrets_of(window)
         return out + rects, reused
 
@@ -167,38 +185,56 @@ class SecretMask:
 
     def _secrets_of(self, window: WindowInfo) -> tuple[list[Rect], bool]:
         key = _key(window)
+        hwnd = int(window.hwnd)
         now = self.clock()
         with self._cv:
             read = self._read
-            if read is not None and read.key == key and now - read.t <= self.fresh_s:
+            if read is not None and read.key == key and now - read.done <= self.fresh_s:
                 self.stats["reused"] += 1
                 return list(read.rects), True
         if self.scan is None:
-            raise self._unknown("nothing on this PC can read the window's controls")
-        job = self._submit(window.hwnd, key, now)
-        if not job.done.wait(self.wait_s):
-            raise self._unknown("the read ran out of time")
+            raise self._unknown("nothing on this PC can read the window's controls", hwnd)
+        job = self._submit(hwnd, key, now)
+        if not job.done.wait(self.budget(hwnd)):
+            raise self._unknown("the read ran out of time (it goes on, for the next picture)", hwnd)
         if job.error is not None:
-            raise self._unknown(type(job.error).__name__)
+            raise self._unknown(type(job.error).__name__, hwnd)
         result = job.result
         if result is None or not getattr(result, "ready", True):
-            raise self._unknown("the page is not read yet")
+            raise self._unknown("the page is not read yet", hwnd)
         rects = self._store(job, result)
-        if self._failing:
-            self._failing = False
+        with self._cv:
+            failing = self._said.get(hwnd)
+            if failing:
+                self._said[hwnd] = False  # said once per window: a later spell stays quiet
+        if failing:
             log.info("the window in front can be read again: pictures go out, password fields painted over")
         return rects, False
 
+    def budget(self, hwnd: int) -> float:
+        """How long a picture of ``hwnd`` waits for its read: ``wait_s`` for a window never read, more for
+        one whose last read finished but took long (up to ``slow_wait_s``)."""
+        with self._cv:
+            took = self._took.get(int(hwnd))
+        if took is None:
+            return self.wait_s
+        return min(self.slow_wait_s, max(self.wait_s, took * 1.5 + 0.2))
+
     def _store(self, job: _Job, result: Any) -> list[Rect]:
         rects = [tuple(int(v) for v in r) for r in (getattr(result, "rects", None) or ()) if len(r) == 4]
+        done = self.clock()
         with self._cv:
             read = self._read
             if read is None or read.key != job.key or read.t < job.t:
-                self._read = _Read(job.key, job.t, rects)  # the time it was asked for: conservative
+                self._read = _Read(job.key, job.t, done, rects)
         return rects
 
-    def _unknown(self, why: str) -> SecretsUnknown:
-        repeated, self._failing = self._failing, True
+    def _unknown(self, why: str, hwnd: int = 0) -> SecretsUnknown:
+        with self._cv:
+            repeated = int(hwnd) in self._said
+            if not repeated:  # True until it is first read again; then False for good (said once)
+                self._said[int(hwnd)] = True
+                _trim(self._said)
         self.stats["unknown"] += 1
         if not repeated:
             log.debug("secret areas unknown: %s", why)
@@ -209,7 +245,7 @@ class SecretMask:
     def _submit(self, hwnd: int, key: tuple, now: float) -> _Job:
         with self._cv:
             for job in (self._running, self._pending):
-                if job is not None and job.key == key and now - job.t <= self.fresh_s:
+                if job is not None and job.key == key and now - job.t <= LATE_MAX_S:
                     return job  # the same window is being read already: wait for that read
             job = _Job(int(hwnd), key, now)
             old, self._pending = self._pending, job
@@ -234,8 +270,15 @@ class SecretMask:
             started = time.perf_counter()
             try:
                 job.result = self.scan(job.hwnd)  # type: ignore[misc]
+                took = time.perf_counter() - started
                 if job.result is not None and getattr(job.result, "ready", True):
-                    self._store(job, job.result)  # a read that finished late still serves the next picture
+                    with self._cv:
+                        self._took[job.hwnd] = took  # the next picture of this window waits long enough
+                        _trim(self._took)
+                    if took > self.wait_s:
+                        self.stats["slow"] += 1
+                    if took <= LATE_MAX_S:
+                        self._store(job, job.result)  # a read that finished late still serves the next picture
             except BaseException as exc:  # noqa: BLE001 - handed to the picture waiting for it
                 job.error = exc
             finally:
@@ -244,6 +287,12 @@ class SecretMask:
                 with self._cv:
                     self._running = None
                 job.done.set()
+
+
+def _trim(table: dict) -> None:
+    """Keep the last ``_REMEMBERED`` windows added (dicts keep insertion order)."""
+    while len(table) > _REMEMBERED:
+        table.pop(next(iter(table)))
 
 
 _shared: SecretMask | None = None

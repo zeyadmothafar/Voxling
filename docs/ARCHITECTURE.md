@@ -516,8 +516,12 @@ delegated job.
    credential and sign-in prompts, and an elevated window in front over
    before encoding (`win/secret_mask.py`). When the window in front cannot be
    read for them, no picture is taken (`SecretsUnknown`): Live skips the
-   frame, a typed request waits up to 3 s and then stops with a message. The
-   camera has no controls and is sent as it is.
+   frame, a typed request or a Live tool waits up to 3 s and then stops with
+   a message, the screen summary waits for the next beat and the settle after
+   an action goes on by time. A slow window (VS Code takes 0.4-0.9 s) is not
+   skipped for good: its read goes on and serves the next picture, and a
+   window read before is waited for longer (up to 2.5 s). The camera has no
+   controls and is sent as it is.
 4. **Confirm what cannot be undone**: sending, deleting, paying, entering
    credentials, system changes. An unanswered confirmation is a "no". One
    approval covers one step. **`done` is checked against the screen**; if a
