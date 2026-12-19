@@ -801,6 +801,7 @@ def run_command(command: str, shell: str, cwd: str, timeout_s: float,
 
         threading.Thread(target=feed, name="vayke-command-stdin", daemon=True).start()
     timed_out = stopped = False
+    still_running = 0
     deadline = t0 + timeout_s
     while True:
         try:
@@ -810,8 +811,11 @@ def run_command(command: str, shell: str, cwd: str, timeout_s: float,
             stopped = stop is not None and stop.is_set()
             timed_out = not stopped and time.monotonic() >= deadline
             if stopped or timed_out:
-                # Everything the command started must end, not only its own tree.
-                if job is None or not job.terminate():
+                # Everything the command started must end, not only its own tree: the job is ended, asked
+                # until it is empty, and what is left is ended by id (``Job.end_all``).
+                if job is not None:
+                    still_running = job.end_all()
+                if job is None or still_running:
                     _kill_tree(proc)
                 try:
                     proc.wait(timeout=5)
@@ -827,6 +831,7 @@ def run_command(command: str, shell: str, cwd: str, timeout_s: float,
         else:
             keep_until_quit(job)  # "Start-Process notepad" keeps Notepad open, until Vayke quits
     seconds = time.monotonic() - t0
+    extra = {"still_running": still_running} if still_running else {}
     return {
         "exit_code": proc.returncode,
         "stdout": decode_output(bytes(out.kept)),
@@ -836,6 +841,7 @@ def run_command(command: str, shell: str, cwd: str, timeout_s: float,
         "timed_out": timed_out,
         "stopped": stopped,
         "seconds": round(seconds, 2),
+        **extra,
     }
 
 
@@ -902,11 +908,13 @@ async def _run(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
              res["exit_code"], res["timed_out"], res.get("stopped"), res["seconds"], len(res["stdout"]),
              len(res["stderr"]))
     data = {"shell": shell, "cwd": str(cwd), **res}
+    left = _running_note(res)
     if res.get("stopped"):
-        return SkillResult(False, f"The {name} command was stopped before it finished.", data,
+        return SkillResult(False, f"The {name} command was stopped before it finished.{left}", data,
                            error=N_("The command was stopped before it finished."))
     if res["timed_out"]:
-        return SkillResult(False, f"The {name} command was stopped after {timeout:g} s because it took too long.", data,
+        return SkillResult(False, f"The {name} command was stopped after {timeout:g} s because it took too long.{left}",
+                           data,
                            error=fmt("The command took longer than {seconds} seconds, so Vayke stopped it.",
                                      seconds=f"{timeout:g}"))
     code = res["exit_code"]
@@ -926,6 +934,20 @@ async def _run(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
 
 
 CHECK_TIMEOUT_S = 20
+
+
+def _programs(n: int) -> str:
+    return f"{n} program{'s' if n != 1 else ''} it started"
+
+
+def _running_note(res: dict[str, Any]) -> str:
+    """What the command left running, for the model (the receipt says the same, ``brain.receipt``)."""
+    parts = []
+    if res.get("still_running"):
+        n = int(res["still_running"])
+        parts.append(f"{_programs(n)} {'is' if n == 1 else 'are'} still running: Vayke could not end "
+                     f"{'it' if n == 1 else 'them'}.")
+    return "".join(" " + p for p in parts)
 
 
 async def _read_back(finished: str, data: dict[str, Any], check: str, expect: str, shell: str, cwd: str,

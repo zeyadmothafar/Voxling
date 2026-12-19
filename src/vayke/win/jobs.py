@@ -25,6 +25,7 @@ import logging
 import subprocess
 import sys
 import threading
+import time
 from ctypes import wintypes
 from typing import Any
 
@@ -36,6 +37,7 @@ _JobObjectBasicAccountingInformation = 1
 _JobObjectBasicProcessIdList = 3
 _JobObjectExtendedLimitInformation = 9
 _PROCESS_SET_QUOTA, _PROCESS_TERMINATE, _PROCESS_SUSPEND_RESUME = 0x0100, 0x0001, 0x0800
+_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 _TH32CS_SNAPTHREAD, _THREAD_SUSPEND_RESUME = 0x00000004, 0x0002
 _INVALID_HANDLE = wintypes.HANDLE(-1).value
 
@@ -95,6 +97,8 @@ def _kernel32() -> Any:
             ("CreateToolhelp32Snapshot", [D, D], H),
             ("Thread32First", [H, ctypes.POINTER(_ThreadEntry)], B),
             ("Thread32Next", [H, ctypes.POINTER(_ThreadEntry)], B),
+            ("IsProcessInJob", [H, H, ctypes.POINTER(B)], B),
+            ("TerminateProcess", [H, wintypes.UINT], B),
         ):
             fn = getattr(k, name)
             fn.argtypes, fn.restype = args, res
@@ -163,6 +167,54 @@ class Job:
                 return False
             return bool(_kernel32().TerminateJobObject(self._handle, exit_code))
 
+    def end_all(self, wait_s: float = 2.0) -> int:
+        """End every process in the job and make sure they ended; returns how many still run.
+
+        ``TerminateJobObject`` first, then the job is asked (``ActiveProcesses``) for up to ``wait_s``. What
+        is still there is ended one by one, by the process ids the job lists, each checked to be in this
+        job first (``_kill_pid``), so nothing else is ever touched. 0: the job is empty."""
+        self.terminate()
+        if self._settled(wait_s):
+            return 0
+        for pid in self.pids():
+            self._kill_pid(pid)
+        if self._settled(0.5):
+            return 0
+        left = self.active()
+        if left:
+            log.warning("%d processes of a job were still running after it was ended", left)
+        return left
+
+    def _settled(self, wait_s: float) -> bool:
+        deadline = time.monotonic() + wait_s
+        while True:
+            if self.active() == 0:
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.05)
+
+    def _kill_pid(self, pid: int) -> bool:
+        """End one process, only when Windows says it is in this job (a listed id may have been reused)."""
+        k = _kernel32()
+        with self._lock:
+            if self._handle is None:
+                return False
+            handle = k.OpenProcess(_PROCESS_TERMINATE | _PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+            if not handle:
+                return False
+            try:
+                inside = wintypes.BOOL(False)
+                if not k.IsProcessInJob(handle, self._handle, ctypes.byref(inside)) or not inside.value:
+                    return False
+                return bool(k.TerminateProcess(handle, 1))
+            finally:
+                k.CloseHandle(handle)
+
+    def has_visible_window(self) -> bool:
+        """Does a process of the job show a window the user can see (a program opened on purpose)?"""
+        return bool(visible_window_pids(set(self.pids())))
+
     def close(self) -> None:
         """Close the handle: whatever still runs in the job ends (kill on close)."""
         with self._lock:
@@ -201,6 +253,37 @@ class Job:
             self.close()
         except Exception:
             pass
+
+
+_user = None
+
+
+def visible_window_pids(pids: set[int]) -> set[int]:
+    """The ids among ``pids`` that own a visible top-level window."""
+    global _user
+    if not pids or sys.platform != "win32":
+        return set()
+    try:
+        if _user is None:
+            u = ctypes.WinDLL("user32", use_last_error=True)
+            u.EnumWindows.argtypes = [ctypes.c_void_p, wintypes.LPARAM]
+            u.IsWindowVisible.argtypes = [wintypes.HWND]
+            u.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+            _user = u
+        found: set[int] = set()
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def collect(hwnd, _):
+            pid = wintypes.DWORD(0)
+            _user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value in pids and _user.IsWindowVisible(hwnd):
+                found.add(int(pid.value))
+            return True
+
+        _user.EnumWindows(collect, 0)
+        return found
+    except (OSError, AttributeError):
+        return set()
 
 
 def _resume(proc: subprocess.Popen) -> bool:

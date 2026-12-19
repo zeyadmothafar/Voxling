@@ -19,7 +19,7 @@ from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from ..core import allow_all
 from . import widgets as W
-from .i18n import tr
+from .i18n import tr, tr_n
 
 MAX_ROWS = 6  # rows of each kind shown; the rest are counted
 
@@ -32,6 +32,25 @@ def _own_direction(label, text: str) -> None:
         own(label, text)
     except Exception:  # noqa: BLE001 - only the direction
         pass
+
+
+def _count(item: dict[str, Any], key: str) -> int:
+    value = item.get(key)
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+
+def _running_notes(item: dict[str, Any]) -> list[str]:
+    """What a command left running (``vayke.skills.command``): programs left open, and ones Vayke could not end."""
+    notes = []
+    n = _count(item, "left_open")
+    if n:
+        notes.append(tr_n("Left open: {n} program it started (it closes when Vayke quits)",  # tr: in a receipt: a command opened a program (a window) and Vayke left it running
+                          "Left open: {n} programs it started (they close when Vayke quits)", n))
+    n = _count(item, "still_running")
+    if n:
+        notes.append(tr_n("{n} program it started is still running",  # tr: in a receipt: Vayke stopped a command but could not end a program it had started
+                          "{n} programs it started are still running", n))
+    return notes
 
 
 class _Row(QWidget):
@@ -147,6 +166,7 @@ class ReceiptView(QWidget):
                     notes.append(tr("Can't be undone"))  # tr: a change in a receipt that Vayke cannot reverse
                 if item.get("unasked"):
                     notes.append(tr(allow_all.UNASKED))  # done without its usual question (Allow everything)
+                notes += _running_notes(item)
                 row = _Row("ok" if checked else "info", "ok" if checked else "warn", self._shown(item),
                            "  ·  ".join(notes), "muted")
                 row.setToolTip(tr("Checked") if checked else tr("Not confirmed"))  # tr: a change in a receipt was read back
@@ -157,7 +177,7 @@ class ReceiptView(QWidget):
             title = W.label(tr("Not done, or still needs you"), "caption", wrap=True)  # tr: in a receipt, above what failed or was refused
             self._add(title)
             for item in not_done[:MAX_ROWS]:
-                why = tr(str(item.get("why") or ""))
+                why = "  ·  ".join(t for t in [tr(str(item.get("why") or "")), *_running_notes(item)] if t)
                 self._add(_Row("minus" if item.get("refused") else "error", "warn" if item.get("refused") else "danger",
                                self._shown(item), why, "muted"))
             self._more(len(not_done))

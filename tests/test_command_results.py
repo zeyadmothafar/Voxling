@@ -229,3 +229,165 @@ def test_the_schema_offers_check_and_expect():
     props = REGISTRY["command.run"].params["properties"]
     assert "check" in props and "expect" in props
     assert REGISTRY["command.run"].params["required"] == ["command"]
+
+
+# --------------------------------------------------------------------------- M2: a timeout or a stop empties the job
+
+from vayke.win import jobs  # noqa: E402
+
+
+class StandInJob(jobs.Job):
+    """A job with no Windows handle: ``active`` follows a script, ``_kill_pid`` is recorded."""
+
+    def __init__(self, active=(0,), pids=(11, 12), kill_ends=True, visible=(False,)) -> None:
+        super().__init__(0)
+        self._active = list(active)
+        self._pids = list(pids)
+        self.kill_ends = kill_ends
+        self._visible = list(visible)
+        self.terminated = 0
+        self.killed: list[int] = []
+        self.closed_it = False
+
+    def terminate(self, exit_code: int = 1) -> bool:
+        self.terminated += 1
+        return True
+
+    def active(self) -> int:
+        if self.killed and self.kill_ends:
+            return 0
+        return self._active.pop(0) if len(self._active) > 1 else self._active[0]
+
+    def pids(self) -> list[int]:
+        return [] if self.closed_it else list(self._pids)
+
+    def _kill_pid(self, pid: int) -> bool:
+        self.killed.append(pid)
+        return True
+
+    def has_visible_window(self) -> bool:
+        return self._visible.pop(0) if len(self._visible) > 1 else self._visible[0]
+
+    def close(self) -> None:
+        self.closed_it = True
+        self._handle = None
+
+
+def test_ending_a_job_that_empties_at_once_kills_nothing_by_id():
+    job = StandInJob(active=(0,))
+    assert job.end_all(wait_s=0.3) == 0
+    assert job.terminated == 1 and job.killed == []
+
+
+def test_ending_a_job_waits_while_it_empties():
+    job = StandInJob(active=(2, 1, 1, 0))
+    assert job.end_all(wait_s=2.0) == 0 and job.killed == []
+
+
+def test_what_stays_in_the_job_is_ended_by_the_ids_the_job_lists():
+    job = StandInJob(active=(2,), pids=(41, 42))
+    started = time.monotonic()
+    assert job.end_all(wait_s=0.3) == 0
+    assert time.monotonic() - started < 2.0
+    assert job.killed == [41, 42]
+
+
+def test_programs_that_cannot_be_ended_are_counted():
+    job = StandInJob(active=(2,), pids=(41, 42), kill_ends=False)
+    assert job.end_all(wait_s=0.2) == 2
+
+
+def test_a_timeout_that_left_programs_running_says_so(fake, tmp_path):
+    fake.outputs["Start-Sleep 99"] = _res(1, timed_out=True, still_running=2)
+    res = run({"command": "Start-Sleep 99", "timeout_s": 2, "cwd": str(tmp_path)}, ctx(tmp_path))
+    assert not res.ok and res.data["still_running"] == 2
+    assert "2 programs it started are still running" in res.summary
+
+
+def test_a_stop_that_left_a_program_running_says_so(fake, tmp_path):
+    fake.outputs["Start-Sleep 99"] = _res(1, stopped=True, still_running=1)
+    res = run({"command": "Start-Sleep 99", "cwd": str(tmp_path)}, ctx(tmp_path))
+    assert not res.ok and "1 program it started is still running" in res.summary
+
+
+def test_when_everything_closed_nothing_extra_is_said(fake, tmp_path):
+    fake.outputs["Start-Sleep 99"] = _res(1, timed_out=True)
+    res = run({"command": "Start-Sleep 99", "timeout_s": 2, "cwd": str(tmp_path)}, ctx(tmp_path))
+    assert "still running" not in res.summary and "still_running" not in res.data
+    out, receipt = _through_runner({"command": "Start-Sleep 99", "timeout_s": 2, "cwd": str(tmp_path)}, tmp_path)
+    assert receipt["not_done"] and "still_running" not in receipt["not_done"][0]
+
+
+def test_the_receipt_says_how_many_programs_are_still_running(fake, tmp_path):
+    fake.outputs["Start-Sleep 99"] = _res(1, timed_out=True, still_running=3)
+    out, receipt = _through_runner({"command": "Start-Sleep 99", "timeout_s": 2, "cwd": str(tmp_path)}, tmp_path)
+    assert receipt["not_done"][0]["still_running"] == 3
+
+
+def test_the_receipt_view_shows_the_programs_still_running(qapp_offscreen):
+    from vayke.ui.receipt_view import ReceiptView
+
+    view = ReceiptView()
+    view.set_receipt({"changed": [], "not_done": [{"text": "Run a command", "why": "It took too long.",
+                                                   "still_running": 2}], "would": [], "where": []})
+    assert any("2 programs it started are still running" in t for t in view.texts())
+
+
+@pytest.fixture
+def qapp_offscreen():
+    from PySide6.QtWidgets import QApplication
+
+    yield QApplication.instance() or QApplication([])
+
+
+@windows_only
+def test_run_command_reports_what_a_timeout_could_not_end(monkeypatch, tmp_path):
+    real = jobs.Job.end_all
+    asked: list[float] = []
+
+    def stubborn(self, wait_s: float = 2.0):
+        asked.append(wait_s)
+        real(self, wait_s)  # everything really ends
+        return 2  # as if two programs would not
+
+    monkeypatch.setattr(jobs.Job, "end_all", stubborn)
+    res = cm.run_command("Start-Sleep -Seconds 20", "powershell", str(tmp_path), 1.5)
+    assert res["timed_out"] and res["still_running"] == 2 and asked
+
+
+@windows_only
+def test_a_real_job_is_empty_after_ending_it(tmp_path):
+    import subprocess
+
+    py = getattr(sys, "_base_executable", None) or sys.executable
+    proc, job = jobs.popen_in_job([py, "-I", "-c", "import time; time.sleep(30)"], creationflags=cm.CREATE_NO_WINDOW,
+                                  stdin=subprocess.DEVNULL)
+    try:
+        assert job is not None and job.active() == 1
+        assert job.end_all() == 0 and job.active() == 0
+        proc.wait(2)
+    finally:
+        if job is not None:
+            job.close()
+        if proc.poll() is None:
+            proc.kill()
+
+
+@windows_only
+def test_ending_by_id_never_touches_a_process_outside_the_job(tmp_path):
+    import subprocess
+
+    py = getattr(sys, "_base_executable", None) or sys.executable
+    outside = subprocess.Popen([py, "-I", "-c", "import time; time.sleep(30)"], creationflags=cm.CREATE_NO_WINDOW,
+                               stdin=subprocess.DEVNULL)
+    job = jobs.Job.create()
+    try:
+        assert job is not None
+        assert job._kill_pid(outside.pid) is False
+        time.sleep(0.2)
+        assert outside.poll() is None, "a process that is not in the job was ended"
+    finally:
+        if job is not None:
+            job.close()
+        outside.kill()
+        outside.wait(5)
