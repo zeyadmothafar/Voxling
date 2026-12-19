@@ -21,6 +21,12 @@ from vayke.brain.live.timing import parse
 from tests.test_live_session import make, run, say_line, until
 
 REQUEST = "Find the number of my PDF files in the downloads folder"
+
+
+def _reminded(h) -> bool:
+    """The no-reply reminder went out (it may end with a note on which language to keep)."""
+    return any(t.startswith(REPLY_TEXT) for t in h.backend.texts)
+
 LOUD = b"\x10\x27" * 640
 
 
@@ -57,7 +63,7 @@ def test_noise_after_a_finished_request_ends_the_turn_within_about_two_seconds_t
         h.backend.push(LiveEvent("turn_complete"))
         await until(lambda: any(c[0] == "vayke" for c in h.ev.captions))
         await _ticks(h, 10)
-        assert h.backend.audio_ends == 1 and REPLY_TEXT not in h.backend.texts
+        assert h.backend.audio_ends == 1 and not _reminded(h)
         assert h.session.running
         await h.session.stop()
 
@@ -78,9 +84,9 @@ def test_with_no_reply_to_the_turns_end_the_reminder_follows_about_three_seconds
         await _ticks(h, LINE_GAP_S)
         await until(lambda: h.backend.audio_ends == 1)
         await _ticks(h, TURN_END_REPLY_S - 0.25)
-        assert REPLY_TEXT not in h.backend.texts
+        assert not _reminded(h)
         await _ticks(h, 0.25)
-        await until(lambda: REPLY_TEXT in h.backend.texts)
+        await until(lambda: _reminded(h))
         assert h.backend.audio_ends == 1, "at most once per request"
         await _ticks(h, 15)
         assert h.backend.audio_ends == 1
@@ -116,7 +122,7 @@ def test_the_reminder_still_goes_out_when_the_service_reports_speech_again_after
         await _ticks(h, 1.0)
         await until(lambda: h.backend.audio_ends == 1)
         await _ticks(h, TURN_END_REPLY_S)
-        await until(lambda: REPLY_TEXT in h.backend.texts)
+        await until(lambda: _reminded(h))
         await h.session.stop()
 
     run(main())
@@ -130,7 +136,7 @@ def test_the_hold_lasts_through_the_reminder_and_ends_after_turn_end_hold_s():
         await _ticks(h, LINE_GAP_S)
         await until(lambda: h.backend.audio_ends == 1)
         await _ticks(h, TURN_END_REPLY_S)
-        await until(lambda: REPLY_TEXT in h.backend.texts)
+        await until(lambda: _reminded(h))
         n = len(h.backend.audio)
         h.mic.feed(LOUD)
         await until(lambda: len(h.backend.audio) > n)
@@ -154,7 +160,7 @@ def test_a_user_still_talking_gets_nothing_sent():
             await _ticks(h, 1.0)
             h.backend.push(LiveEvent("transcript_in", text=f"and then {i}", final=i % 3 == 2))
             await asyncio.sleep(0.01)
-        assert h.backend.audio_ends == 0 and REPLY_TEXT not in h.backend.texts
+        assert h.backend.audio_ends == 0 and not _reminded(h)
         await h.session.stop()
 
     run(main())
@@ -226,7 +232,7 @@ def test_a_quiet_room_is_left_to_the_service():
         await h.session.start()
         await say_line(h, REQUEST)
         await _ticks(h, session_mod.NUDGE_S + 0.5)
-        await until(lambda: REPLY_TEXT in h.backend.texts)
+        await until(lambda: _reminded(h))
         assert h.backend.audio_ends == 0
         await h.session.stop()
 
