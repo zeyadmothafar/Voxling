@@ -119,30 +119,62 @@ a time limit, and how to read the answer (plain text, or one JSON field). The mo
 
 | App | Arguments | Answer | Sources |
 |---|---|---|---|
-| Grok (xAI Grok Build, `grok`) | `--no-auto-update -p {question} --output-format json --permission-mode dontAsk --tools read_file,grep,list_dir` | JSON `.text` | docs.grok.com/build/cli/headless-scripting.md, /build/cli/reference.md, /build/enterprise.md; the `.text` field: github.com/xai-org/grok-build, user guide "14-headless-mode" |
-| ChatGPT (OpenAI Codex, `codex`) | `exec --sandbox read-only --skip-git-repo-check --ephemeral --color never -- {question}` | stdout: the final message only | `codex exec --help` (codex-cli 0.160.0); learn.chatgpt.com/docs/non-interactive-mode |
-| Antigravity (`agy`) | `-p {question} --mode default --sandbox --disable-slash-commands --output-format json` | JSON `.response` (`status` must be `SUCCESS`) | `agy --help` (1.6.0); antigravity.google/docs/cli/headless.md, /docs/cli/modes.md |
+| ChatGPT (OpenAI Codex, `codex`) | `exec --ignore-user-config --ignore-rules --disable plugins --disable remote_plugin --disable apps --disable hooks --sandbox read-only --skip-git-repo-check --ephemeral --color never -- {question}` | stdout: the final message only | `codex exec --help`, `codex features list` (codex-cli 0.160.0) |
+| Claude (Claude Code, `claude`) | `-p --output-format json --safe-mode --tools=Read,Grep,Glob --permission-mode dontAsk --no-session-persistence --strict-mcp-config -- {question}` | JSON `.result` (`is_error` must not be true) | `claude --help`, `claude auth --help` (2.1.333) |
+| Antigravity (`agy`) | `-p {question} --sandbox --disable-slash-commands --output-format json` | JSON `.response` (`status` must be `SUCCESS`) | `agy --help`, `agy login --help` (1.6.1) |
+| Grok (xAI Grok Build, `grok`) | `--no-auto-update -p {question} --output-format json --permission-mode dontAsk --tools read_file,grep,list_dir` | JSON `.text` | docs.grok.com/build/cli/headless-scripting.md, /build/overview#install; the installer x.ai/cli/unified/install.ps1 (read, not run) |
+| Cursor (`cursor-agent`) | `-p --output-format json --mode ask --trust {question}` | JSON `.result` | Cursor's CLI docs (cursor.com/docs/cli now redirects to docs.grok.com/build). Not checked on a PC: none here had the CLI |
+
+What each needed on the PC checked (2026-12-19):
+
+- **Codex** failed with exit code 1: the user's own `config.toml` sets a model that a ChatGPT sign-in may not use
+  (400 `model_not_found`), and loads the user's plugins and MCP servers (one, Canva, failed its OAuth on every
+  run). `--ignore-user-config` leaves that file out (the sign-in still comes from `CODEX_HOME`), and the
+  `--disable` flags keep plugins, apps and hooks out: a one-word question takes about 5 s. When an account still
+  refuses a model, Vayke asks once more with `-m <model>`, the first model Codex's own `models_cache.json` lists
+  for the account (only that list is read). An older Codex that does not know an option gets `fallback_args`.
+- **Claude Code** was installed, but its sign-in had expired. `claude auth status` says so in 0.3 s.
+- **Antigravity** was installed and signed in; the card said "Set up" only because it had never been approved.
+  1.6.1 knows `--mode accept-edits|auto|plan` only: "default" was ignored with a warning, and `plan` has no
+  effect while slash commands are off, so no mode is passed. Slash commands stay off, because a question that
+  starts with `/` runs one even with a leading space. Unapproved edits and commands are refused in print mode.
+- **Grok Build** and **Cursor**: the Start menu's "Grok Build" and "Cursor" both open
+  `%LOCALAPPDATA%\Programs\cursor\Cursor.exe`, a desktop app with no headless mode (its `grok-build.cmd` and
+  `cursor.cmd` open the editor). The headless tool is the separate `grok` CLI (`%USERPROFILE%\.grok\bin`, also
+  installed as `agent.exe`) or Cursor's `cursor-agent`; neither was installed. The card says the desktop app is
+  there but its command-line tool is not, with "Get it" opening the official install page.
 
 Safe defaults:
 
 - Codex runs in its read-only sandbox, and `codex exec` turns down every approval instead of waiting.
-- Antigravity's mode is pinned to `default`, because without a mode `agy -p` uses `auto`, which may edit. In a
-  headless run, `default` says no to every edit or command.
-- Grok's `dontAsk` mode refuses anything not allowed, and its tools are limited to reading.
+- Claude Code runs with `--safe-mode` (no CLAUDE.md, plugins, hooks or MCP servers), only its reading tools, and
+  `dontAsk`, which says no to anything else.
+- Grok's `dontAsk` mode refuses anything not allowed, and its tools are limited to reading. Cursor runs in `ask`
+  mode without `--force`, so it changes no file.
 - Each one runs in an empty folder of Vayke's own (`%APPDATA%\Vayke\apps\<id>`) unless the user picks one.
 - Not checked: whether Grok's `--sandbox` is enforced on Windows (it is not used here).
 
 Running one: it is found on PATH or in its install folders, and is started only after the same first-run
-approval as an MCP program (the exact path and argument template). It runs hidden, with no input, in a Job
+approval as an MCP program (the exact path and argument template; for a ready-made app the approval also
+covers its own `fallback_args` and the one model retry). It runs hidden, with its input closed, in a Job
 Object, so a time limit or a stop ends it and all it started. The question is one argument: never through a
 shell, a leading `-` or `/` gets a space, and npm launchers (`codex.cmd`) run as `node <script>` so Command
 Prompt never reads the question. Other batch files get their arguments quoted with `"`, `%` and `!` replaced.
 Answers are untrusted data: colour codes, control and hidden characters are removed, secrets are scrubbed, and
-the answer is cut at 4,000 characters at a sentence end.
+the answer is cut at 4,000 characters at a sentence end. A failure is said in plain words (not signed in, a
+model the account can't use, a usage limit, offline, or "couldn't answer this time"); what the program printed
+goes to the log, secrets scrubbed and the question replaced by `<the question>`.
 
-Sign-in: the app is shown as needing sign-in when its credentials file is missing (`~/.codex/auth.json`,
-`~/.grok/auth.json`) and no key is in the environment (`CODEX_API_KEY`, `XAI_API_KEY`). Antigravity keeps its
-sign-in in Credential Manager, so Vayke cannot tell, and learns it from a run that fails with a sign-in error.
+Sign-in: once approved, each ready-made app's own quick check runs hidden when the page opens (at most every
+10 minutes): `codex login status`, `claude auth status` (`loggedIn`), `agy login --status`, `cursor-agent
+status`. Grok has none, so its credentials file (`~/.grok/auth.json`) or `XAI_API_KEY` is used. "Sign in" opens
+a console window running the app's own sign-in (`codex login`, `claude auth login`, `agy login`, `grok login`,
+`cursor-agent login`); the user signs in there and in their browser, and Vayke asks the app again when the
+window closes.
+
+Detection: each app is looked up when the page opens (then cached for 15 s): its program on PATH and in its
+known install folders, and for Grok and Cursor their desktop app (its known path or Start menu shortcut).
+Browse in Details picks a program installed somewhere else.
 
 Migration: an entry of the user's own that is a stdio "server" with a prompt flag (`-p`, `--prompt`, ...) and
 a question placeholder, or whose program is `grok`, `codex` or `agy`, is changed on load. A known app becomes
@@ -151,8 +183,11 @@ Real MCP servers are left alone.
 
 ## Installing and testing
 
-- `pip install vayke[connections]` adds the official SDK (`mcp` 2.3, which on Windows also brings pywin32).
-  Without it, Settings > Connections says so and Connect stays off. The Windows installer includes it
+- The official SDK (`mcp` 2.3, which on Windows also brings pywin32) is one of Vayke's dependencies; the
+  `connections` extra is kept, empty, so `pip install vayke[connections]` still works. A source install
+  made before that shows "Online apps need one more part of Vayke" with an **Add connections** button,
+  which runs `pip install "mcp>=2.3,<3"` in Vayke's own Python and says how it went; Connect stays off
+  until then. The Windows installer includes it
   (`packaging/build.ps1` installs the extra, `vayke.spec` bundles the SDK's client side), and
   `vayke --doctor` shows "App connections: available (MCP 2.3.0)".
 - `tests/test_connections.py` and `tests/test_connections_ui.py` run without the SDK, against a

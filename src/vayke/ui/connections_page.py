@@ -2,13 +2,15 @@
 
 Two kinds of connection, each in its own card:
 
-* **AI assistants on this PC**: command-line apps such as Grok, ChatGPT (Codex) and Antigravity,
-  asked one question at a time (``connections.cli``). Each row says what it does, whether it is
-  installed (with the official install link when it is not), signed in and ready, what to say to
-  use it, and the safe mode it runs in. "Set up" shows the exact program and arguments Vayke would
-  start, and whether the program is signed, and asks once (``connections.programs``); "Try it"
-  asks a harmless question and shows the answer; "Settings" changes the program (Browse), its
-  arguments, its working folder and its time limit.
+* **AI assistants on this PC**: command-line apps such as ChatGPT (Codex), Claude, Grok, Cursor and
+  Antigravity, asked one question at a time (``connections.cli``). Each card has the app's name, one
+  plain sentence, one status line and ONE main button for the next step: "Get it" (not on this PC:
+  the official page; when only its desktop app is here the status says so), "Turn on" (asks once,
+  showing the program and the safe mode it runs in; ``connections.programs``), "Sign in" (a window
+  the user sees runs the app's own sign-in; Vayke checks again when it closes) and "Try it" (a
+  harmless question; the answer, or what went wrong in plain words). Paths, the command line, the
+  safe mode, the last run and the settings (program with Browse, arguments, working folder, time
+  limit), "Turn off" and "Remove" are under "Details".
 * **Online apps**: the apps' own MCP servers. "Connect" opens the app's own sign-in page in the
   user's browser (or, for apps signed in with an access token, asks for the token); once
   connected, a switch turns the connection on and off without signing out, "Try it" checks it
@@ -32,10 +34,10 @@ from dataclasses import replace
 from typing import Any, Callable
 
 import shiboken6
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QVBoxLayout, QWidget
 
-from ..connections import cli, policy, programs, sdk_available
+from ..connections import addon, cli, policy, programs, sdk_available
 from ..connections import manager as M
 from ..connections.catalog import ID_RE, QUESTION, ServerSpec, cli_preset, examples, problem
 from ..connections.store import save_config
@@ -64,16 +66,25 @@ HOW_SAFE = N_("Vayke asks before anything that sends, posts, deletes, pays or ch
 INTRO = N_("Connect Vayke to the apps you use, then just ask, such as \"Ask Grok …\" or \"Add milk to my Todoist\".")  # tr: the first line of the Connections page; keep the app names
 CLI_INTRO = N_("AI assistants you have installed on this PC. Vayke runs the app with your question, hidden, and reads its answer to you. Your question goes to that app's own service, with your account there.")  # tr: under the heading "AI assistants on this PC"
 TRY_IT = N_("Try it")  # tr: button that asks a connected app a harmless test question
-SET_UP = N_("Set up")  # tr: button that sets up a command-line app on this PC (shows what it runs and asks first)
+TURN_ON = N_("Turn on")  # tr: button that lets Vayke use an AI app on this PC such as Grok (it shows what it runs and asks first)
+TURN_OFF = N_("Turn off")  # tr: button that stops Vayke using an AI app on this PC such as Grok
+GET_IT = N_("Get it")  # tr: button that opens the official download page of an AI app such as Grok
+SIGN_IN = N_("Sign in")  # tr: button that opens a window where an AI app such as Grok signs the user in
+FIND_IT = N_("Find it…")  # tr: button that picks the program of an app the user added, when Vayke can't find it
+DETAILS = N_("Details")  # tr: opens the technical details of a connection (program, command line, settings)
+NOT_HERE, DESKTOP_ONLY, OFF_HERE = "missing", "desktop_only", "off"
 CLI_STATE = {
-    cli.MISSING: N_("Not installed"),  # tr: state of a command-line app such as Grok: it is not on this PC
-    cli.INSTALLED: N_("Installed"),  # tr: state of a command-line app such as Grok: it is on this PC, not set up yet
-    cli.SIGN_IN: N_("Installed, needs sign-in"),  # tr: state of a command-line app such as Grok
-    M.READY: N_("Ready"),  # tr: state of a command-line app such as Grok: set up and ready to ask
-    M.ASKING: N_("Asking…"),  # tr: state of a command-line app: Vayke is asking it a test question
-    M.NEEDS_SIGN_IN: N_("Needs sign-in"),  # tr: state of a command-line app such as Grok: installed but not signed in
-    M.APPROVE: N_("Waiting for your yes"),  # tr: state of a server of the user's own that runs a program on this PC, before the user approved the program
+    NOT_HERE: N_("Not on this PC"),  # tr: state of an AI app such as Grok: it is not installed
+    DESKTOP_ONLY: N_("The {desktop} app is on this PC, but Vayke needs its command-line tool to ask it questions."),  # tr: state of an AI app; {desktop} is a desktop app such as Cursor
+    OFF_HERE: N_("On this PC. Turn it on to let Vayke ask it."),  # tr: state of an AI app such as Grok: installed, not turned on; "Turn it on" refers to the Turn on button
+    M.APPROVE: N_("Waiting for your yes"),  # tr: state of an app on this PC, before the user said yes to running it
+    M.NEEDS_SIGN_IN: N_("Needs sign-in"),  # tr: state of an AI app such as Grok: installed but not signed in
+    M.SIGNING_IN: N_("Finish signing in in the window that opened. Vayke checks again when it closes."),  # tr: state of an AI app while its sign-in window is open
+    M.READY: N_("Ready"),  # tr: state of an AI app such as Grok: turned on and ready to ask
+    M.ASKING: N_("Asking…"),  # tr: state of an AI app: Vayke is asking it a test question
 }
+CLI_TONE = {NOT_HERE: "muted", DESKTOP_ONLY: "muted", OFF_HERE: "muted", M.APPROVE: "warn", M.NEEDS_SIGN_IN: "warn",
+            M.SIGNING_IN: "muted", M.READY: "ok", M.ASKING: "muted"}
 KINDS = (
     ("http", N_("Web app")),  # tr: a kind of connection: an app's MCP server on the internet
     ("stdio", N_("MCP program")),  # tr: a kind of connection: an MCP server that runs as a program on this PC
@@ -175,9 +186,12 @@ class ConnectionsPage(QObject):
         cli_card.addLayout(self.cli_box)
 
         self.apps = win._card(page, tr("Online apps"))  # tr: heading of the list of online apps Vayke can connect to, such as Notion
-        self.missing = W.InlineNotice("warn", tr(M.NO_SDK), tr("Install Vayke with its connections part "  # tr: how to fix a missing part; keep "vayke[connections]" as is
-                                                                 "(vayke[connections]) to use them."),
-                                      closable=False)
+        self._can_add = addon.can_add()
+        self.missing = W.InlineNotice("info", tr(addon.NEEDED),
+                                      tr(addon.HOW_SOURCE if self._can_add else addon.HOW_INSTALLED),
+                                      tr(addon.ADD) if self._can_add else tr(GET_IT), closable=False)
+        self.missing.actionClicked.connect(self._add_connections)
+        self._adding = False
         self.apps.addWidget(self.missing)
         self.apps_box = QVBoxLayout()
         self.apps_box.setContentsMargins(0, 0, 0, 0)
@@ -205,7 +219,34 @@ class ConnectionsPage(QObject):
         self.allow_own.toggled.connect(self._on_allow_own)
         self.warning.actionClicked.connect(self._accept_warning)
         self._form_hints()
+        self.manager.rescan()  # look for every app on this PC afresh
         self.refresh()
+
+    # ------------------------------------------------------------------ the part online apps need
+
+    def _add_connections(self) -> None:
+        """"Add connections": install the MCP SDK into Vayke's own Python (a source install), or open the
+        download page (the installed app). Shows progress, then how it went."""
+        if not self._can_add:
+            W._open_url_hook(addon.DOWNLOAD_PAGE)
+            return
+        if self._adding:
+            return
+        self._adding = True
+        self.missing.set_text(tr(addon.NEEDED), tr(addon.ADDING))
+        self.missing.action.setEnabled(False)
+        self._background(self._added, addon.add)
+
+    def _added(self, result: Any) -> None:
+        self._adding = False
+        self.missing.action.setEnabled(True)
+        ok = isinstance(result, addon.Result) and result.ok
+        message = tr(result.message) if isinstance(result, addon.Result) else tr(addon.FAILED)
+        if ok and not result.restart:
+            self.refresh()
+            return
+        self.missing.set_text(tr(addon.NEEDED) if not ok else message, message if not ok else "")
+        self.missing.action.setVisible(not ok)
 
     # ------------------------------------------------------------------ the guided form
 
@@ -553,7 +594,7 @@ class ConnectionsPage(QObject):
         return row
 
     def _examples_label(self, spec: ServerSpec) -> QWidget:
-        said = examples(spec)
+        said = examples(spec)[:1]  # one example, on one line
         text = tr("Try saying: {examples}", examples="  ·  ".join(  # tr: before examples of what to say to use a connection
             f"\u201c{tr(e) if spec.curated else _say(e)}\u201d" for e in said)) if said else ""
         lab = W.label(text, "caption", wrap=True)
@@ -562,35 +603,36 @@ class ConnectionsPage(QObject):
         return lab
 
     def _cli_row(self, spec: ServerSpec) -> dict[str, Any]:
+        """One card for an AI app on this PC: name and one sentence, one status line, ONE main button for the
+        next step, one example; the technical part (program, command line, safe mode, settings) under Details."""
         name = tr(spec.name) if spec.curated else spec.name
-        preset = cli_preset(spec.id) if spec.curated else None
         box = QWidget()
         lay = QVBoxLayout(box); lay.setContentsMargins(0, 2, 0, 2); lay.setSpacing(6)
-        controls = QWidget()
-        c = QHBoxLayout(controls); c.setContentsMargins(0, 0, 0, 0); c.setSpacing(10)
-        switch = W.Toggle(name=tr("{app} on", app=name))
-        set_up = W.button(tr(SET_UP), "primary")
-        try_it = W.button(tr(TRY_IT), "secondary")
-        install = W.LinkButton(tr("Install"), spec.docs or "")  # tr: link to the official page where a command-line app such as Grok is installed
-        c.addWidget(switch); c.addWidget(try_it); c.addWidget(set_up); c.addWidget(install)
+        main = W.button(tr(TRY_IT), "primary")
         about = tr(spec.about) if spec.curated else spec.about or tr("A command-line app you added.")  # tr: description of a command-line app of the user's own
-        head = W.setting_row(name, about, controls)
+        head = W.setting_row(name, about, main)
         lay.addWidget(head)
         state = W.label("", "caption", wrap=True)
         lay.addWidget(state)
         lay.addWidget(self._examples_label(spec))
-        if preset is not None and preset.mode:
-            lay.addWidget(W.label(tr("Safe mode: {mode}", mode=tr(preset.mode)), "caption", wrap=True))  # tr: how a command-line app runs safely; {mode} says how
         answer = W.label("", "caption", wrap=True)
-        answer.setWordWrap(True)
+        answer.setTextInteractionFlags(answer.textInteractionFlags() | Qt.TextInteractionFlag.TextSelectableByMouse)
         answer.hide()
         lay.addWidget(answer)
-        approve = W.InlineNotice("warn", tr(programs.QUESTION), "", tr(START_IT))
+        approve = W.InlineNotice("warn", tr(programs.QUESTION), "", tr(TURN_ON))
         approve.hide()
         lay.addWidget(approve)
+        details = W.Disclosure(tr(DETAILS))
+        lay.addWidget(details)
+        inner = QWidget()
+        il = QVBoxLayout(inner); il.setContentsMargins(0, 0, 0, 4); il.setSpacing(8)
+        facts = W.label("", "caption", wrap=True)
+        facts.setTextInteractionFlags(facts.textInteractionFlags() | Qt.TextInteractionFlag.TextSelectableByMouse)
+        il.addWidget(facts)
         links = QHBoxLayout(); links.setContentsMargins(0, 0, 0, 0); links.setSpacing(8)
+        turn_off = W.button(tr(TURN_OFF), "secondary")
         settings_btn = W.button(tr("Settings"), "secondary")  # tr: button that shows a connection's settings
-        links.addWidget(settings_btn)
+        links.addWidget(turn_off); links.addWidget(settings_btn)
         remove = None
         if not spec.curated:
             remove = W.InlineConfirm(tr("Remove"), tr("Remove {app}?", app=name), tr("Remove"), tr("Keep"),  # tr: button / question / confirm button for removing a server of the user's own
@@ -598,27 +640,31 @@ class ConnectionsPage(QObject):
             remove.confirmed.connect(lambda sid=spec.id: self._remove_own(sid))
             links.addWidget(remove)
         links.addStretch(1)
-        lay.addLayout(links)
+        il.addLayout(links)
         settings = self._cli_settings(spec)
         settings["box"].hide()
-        lay.addWidget(settings["box"])
+        il.addWidget(settings["box"])
+        inner.hide()
+        lay.addWidget(inner)
         if self.cli_box.count():
             self.cli_box.addWidget(W.separator())
         self.cli_box.addWidget(box)
         old = self._rows.pop(spec.id, None)
         if old is not None:
             old["box"].setParent(None)
-        row = {"box": box, "switch": switch, "connect": set_up, "try": try_it, "install": install, "state": state,
-               "answer": answer, "approve": approve, "program": None, "head": head, "settings_btn": settings_btn,
-               "settings": settings, "remove": remove, "spec_kind": "cli", "after_yes": ""}
+        row = {"box": box, "main": main, "main_kind": "", "state": state, "answer": answer, "approve": approve,
+               "program": None, "head": head, "details": details, "details_box": inner, "facts": facts,
+               "turn_off": turn_off, "settings_btn": settings_btn, "settings": settings, "remove": remove,
+               "spec_kind": "cli", "after_yes": "", "last": None}
         approve.actionClicked.connect(lambda sid=spec.id: self._approve(sid))
         approve.dismissed.connect(lambda sid=spec.id: self._hide_approval(sid))
-        switch.toggled.connect(lambda on, sid=spec.id: self._on_switch(sid, on))
-        set_up.clicked.connect(lambda _=False, sid=spec.id: self._on_connect_id(sid))
-        try_it.clicked.connect(lambda _=False, sid=spec.id: self._try(sid))
+        main.clicked.connect(lambda _=False, sid=spec.id: self._cli_main(sid))
+        details.toggled.connect(lambda on, w=inner: w.setVisible(on))
+        turn_off.clicked.connect(lambda _=False, sid=spec.id: self._turn_off(sid))
         settings_btn.clicked.connect(lambda _=False, sid=spec.id: self._toggle_settings(sid))
         self._rows[spec.id] = row
         return row
+
 
     def _cli_settings(self, spec: ServerSpec) -> dict[str, Any]:
         box = QWidget()
@@ -735,6 +781,8 @@ class ConnectionsPage(QObject):
         mgr = self.manager
         have_sdk = sdk_available() or getattr(mgr, "_opener", None) is not None
         self.missing.setVisible(not have_sdk)
+        if not have_sdk and not self._adding:
+            self.missing.action.setVisible(True)
         specs = mgr.specs()
         live = {s.id for s in specs}
         for sid in [k for k in self._rows if k not in live]:
@@ -787,46 +835,135 @@ class ConnectionsPage(QObject):
         row["state"].setText(text)
         W.set_tone(row["state"], "danger" if st.state in (M.ERROR, M.REAUTH) else "muted")
 
+    def _cli_key(self, spec: ServerSpec, found: Any, st: Any, on: bool, approved: bool) -> str:
+        """Where an AI app on this PC stands, as one of CLI_STATE's keys."""
+        if st.state == M.ASKING:
+            return M.ASKING
+        if found.state == cli.MISSING:
+            return DESKTOP_ONLY if found.desktop else NOT_HERE
+        if st.state == M.SIGNING_IN:
+            return M.SIGNING_IN
+        if not on:
+            return OFF_HERE
+        if not approved:
+            return M.APPROVE
+        known = self.manager.sign_in_known(spec.id)
+        if known is True:
+            return M.READY
+        if st.state == M.NEEDS_SIGN_IN or known is False:
+            return M.NEEDS_SIGN_IN
+        if found.state == cli.SIGN_IN and st.state != M.READY:
+            return M.NEEDS_SIGN_IN
+        return M.READY
+
     def _refresh_cli(self, spec: ServerSpec, row: dict[str, Any]) -> None:
         mgr = self.manager
         found = mgr.found(spec.id)
         st = mgr.status(spec.id)
         on = mgr.config.is_on(spec.id)
         approved = found.state != cli.MISSING and not mgr.needs_approval(spec.id)
-        asking = st.state == M.ASKING
-        if asking:
-            key = M.ASKING
-        elif found.state == cli.MISSING:
-            key = cli.MISSING
-        elif on and st.state in (M.READY, M.NEEDS_SIGN_IN, M.APPROVE):
-            key = st.state
-        elif on and not approved:
-            key = M.APPROVE
+        if on and approved and spec.curated:
+            mgr.check_sign_in(spec.id)  # its own quick check, when not asked lately
+        key = self._cli_key(spec, found, st, on, approved)
+        preset = cli_preset(spec.id) if spec.curated else None
+        desktop = preset.desktop_name if preset is not None else ""
+        text = tr(CLI_STATE[key], desktop=desktop) if key == DESKTOP_ONLY else tr(CLI_STATE[key])
+        if key == M.NEEDS_SIGN_IN:
+            text = f"{text}. {_say(cli.sign_in_how(spec))}"
+        elif key in (NOT_HERE, M.APPROVE) and self._messages.get(spec.id):
+            text = f"{text}. {self._messages[spec.id]}"
+        row["state"].setText(text)
+        W.set_tone(row["state"], CLI_TONE.get(key, "muted"))
+        # One main button: the next step.
+        if key in (NOT_HERE, DESKTOP_ONLY):
+            kind = "get" if spec.curated else "find"
+        elif key in (OFF_HERE, M.APPROVE):
+            kind = "on"
+        elif key in (M.NEEDS_SIGN_IN, M.SIGNING_IN) and preset is not None and preset.login_args:
+            kind = "sign_in"
         else:
-            key = found.state
-        text = tr(CLI_STATE[key])
-        message = ""
-        if key == cli.MISSING:
-            message = _say(cli.missing_message(spec))
-        elif key in (M.NEEDS_SIGN_IN, cli.SIGN_IN):
-            message = _say(cli.sign_in_how(spec))
-        elif st.message and key not in (M.READY, M.ASKING):
-            message = _say(st.message)
-        elif self._messages.get(spec.id) and key != M.READY:
-            message = self._messages[spec.id]
-        if key in (M.READY, cli.INSTALLED, cli.SIGN_IN) and found.path:
-            text = f"{text} · {found.path}"
-        row["state"].setText(f"{text}. {message}" if message else text)
-        W.set_tone(row["state"], "danger" if key in (cli.MISSING, M.NEEDS_SIGN_IN) else "muted")
-        row["switch"].blockSignals(True)
-        row["switch"].set_checked(on)
-        row["switch"].blockSignals(False)
-        row["switch"].setVisible(approved and (on or key != cli.MISSING))
-        row["connect"].setVisible(found.state != cli.MISSING and (not approved or not on))
-        row["connect"].setEnabled(not asking)
-        row["try"].setVisible(found.state != cli.MISSING and approved and on)
-        row["try"].setEnabled(not asking)
-        row["install"].setVisible(found.state == cli.MISSING and bool(spec.docs))
+            kind = "try"
+        row["main_kind"] = kind
+        row["main"].setText(tr({"get": GET_IT, "find": FIND_IT, "on": TURN_ON, "sign_in": SIGN_IN, "try": TRY_IT}[kind]))
+        row["main"].setEnabled(key not in (M.ASKING, M.SIGNING_IN))
+        row["turn_off"].setVisible(on)
+        row["facts"].setText(self._facts(spec, found, row.get("last")))
+
+    def _facts(self, spec: ServerSpec, found: Any, last: Any) -> str:
+        """The technical part, for Details: where the program is, what Vayke runs, its safe mode, the last run."""
+        preset = cli_preset(spec.id) if spec.curated else None
+        lines = []
+        if found.path:
+            lines.append(tr("Program: {path}", path=found.path))
+        else:
+            lines.append(tr("Vayke looks for: {program}", program=spec.command))  # tr: in Details of an app that was not found; {program} is a name such as grok
+            if found.desktop:
+                lines.append(tr("Its desktop app: {path}", path=found.desktop))  # tr: in Details; {path} is where an app's desktop app is
+        lines.append(tr("Runs as: {line}", line=" ".join((found.path or spec.command, join_args(spec.args)))))  # tr: in Details: the command line Vayke runs; {line} is that command
+        lines.append(tr("It runs in: {folder}", folder=cli.working_folder(spec)))
+        if preset is not None and preset.mode:
+            lines.append(tr("Safe mode: {mode}", mode=tr(preset.mode)))  # tr: how a command-line app runs safely; {mode} says how
+        if preset is not None and preset.install_url:
+            lines.append(tr("Its page: {link}", link=preset.install_url))  # tr: in Details; {link} is the app's official web page
+        if isinstance(last, cli.Outcome):
+            if last.ok:
+                lines.append(tr("Last answer took {seconds} s.", seconds=f"{last.seconds:g}"))  # tr: in Details; {seconds} is a number
+            elif last.exit_code is not None:
+                lines.append(tr("Last try: it ended with exit code {code} after {seconds} s.",  # tr: in Details; {code} and {seconds} are numbers
+                                code=last.exit_code, seconds=f"{last.seconds:g}"))
+            if last.retried == "options":
+                lines.append(tr("This version of the app needed its plainer settings."))  # tr: in Details: an older app version was run with fewer options
+            elif last.retried.startswith("model:"):
+                lines.append(tr("It used the model {model}: the one it was set to isn't open to your account.",  # tr: in Details; {model} is the name of an AI model
+                                model=last.retried[6:]))
+        return "\n".join(lines)
+
+    def _cli_main(self, sid: str) -> None:
+        """The card's one main button."""
+        row = self._rows.get(sid)
+        spec = self.manager.spec(sid)
+        if row is None or spec is None:
+            return
+        kind = row.get("main_kind", "")
+        if kind == "get":
+            preset = cli_preset(sid)
+            if preset is not None and preset.install_url:
+                W._open_url_hook(preset.install_url)
+        elif kind == "find":
+            path = self._pick_program(spec.command)
+            if path:
+                cfg = self.manager.config
+                cfg.own = [replace(o, command=path) if o.id == sid else o for o in cfg.own]
+                self._persist()
+                self.manager.rescan()
+                self.refresh()
+        elif kind == "on":
+            self._turn_on(spec)
+        elif kind == "sign_in":
+            self._answers.pop(sid, None)
+            if not self.manager.open_sign_in(sid):
+                self._answers[sid] = (tr("Vayke couldn't open the sign-in window. {how}", how=_say(cli.sign_in_how(spec))), "danger")  # tr: {how} says how to sign in
+            self.refresh()
+        else:
+            self._try(sid)
+
+    def _turn_on(self, spec: ServerSpec) -> None:
+        """"Turn on": the user's yes to running the app (shown once), then a first harmless question."""
+        self._messages.pop(spec.id, None)
+        row = self._rows.get(spec.id)
+        if self.manager.needs_approval(spec.id):
+            if row is not None:
+                row["after_yes"] = "try"
+            self._ask_approval(spec)
+            return
+        self.manager.set_enabled(spec.id, True)
+        self._try(spec.id)
+
+    def _turn_off(self, sid: str) -> None:
+        self._answers.pop(sid, None)
+        self.manager.set_enabled(sid, False)
+        self.refresh()
+
 
     def _refresh_own_list(self) -> None:
         while self.own_list.count():
@@ -916,6 +1053,9 @@ class ConnectionsPage(QObject):
 
         def answered(outcome: Any, s=spec) -> None:
             name = tr(s.name) if s.curated else s.name
+            r = self._rows.get(s.id)
+            if r is not None and isinstance(outcome, cli.Outcome):
+                r["last"] = outcome
             if isinstance(outcome, cli.Outcome) and outcome.ok:
                 self._answers[s.id] = (tr(TEST_OK, app=name, answer=outcome.answer[:400]), "muted")
             else:
@@ -974,8 +1114,23 @@ class ConnectionsPage(QObject):
             self.refresh()
             return
         row["program"] = found
-        row["approve"].set_text(tr(programs.QUESTION), self._program_text(found, spec))
+        if spec.transport == "cli" and spec.curated:
+            row["approve"].set_text(tr("Let Vayke use {app}?", app=tr(spec.name)), self._preset_text(found, spec))  # tr: the question before Vayke first runs an AI app on this PC such as Grok
+        else:
+            row["approve"].set_text(tr(programs.QUESTION), self._program_text(found, spec))
         row["approve"].setVisible(True)
+
+    @staticmethod
+    def _preset_text(found: "programs.Program", spec: ServerSpec) -> str:
+        """The yes for a ready-made AI app, in plain words: what Vayke will do, its safe mode, which program."""
+        preset = cli_preset(spec.id)
+        lines = [tr("Vayke runs it hidden when you ask it something, and reads you its answer. Your question goes "  # tr: before Vayke first runs an AI app on this PC
+                    "to {app}'s own service, with your account there.", app=tr(spec.name))]
+        if preset is not None and preset.mode:
+            lines.append(tr(preset.mode))
+        lines += [tr("Program: {path}", path=found.path), tr(programs.SIGNATURE_TEXT[programs.signature(found.path)]),
+                  tr("The exact command is under Details.")]  # tr: before Vayke first runs an AI app; "Details" is a section of the card
+        return "\n".join(lines)
 
     @staticmethod
     def _program_text(found: "programs.Program", spec: ServerSpec | None = None) -> str:

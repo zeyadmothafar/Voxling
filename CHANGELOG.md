@@ -37,6 +37,14 @@ the fixes under "Unreleased" are on `main` and will be in the next version.
 
 ### Fixed
 
+- **Connections that work on a real PC, on a simpler page.** ChatGPT (Codex) no
+  longer fails with "exit code 1": it leaves out your own Codex settings and
+  plugins, and retries once with a model your account can use. Antigravity's
+  invalid mode is gone. New Claude and Cursor entries. Each app has one card
+  with one button for the next step (Get it, Turn on, Sign in, Try it), errors
+  in plain words, and the technical part under Details. Online apps no longer
+  need the "vayke[connections]" extra: it is a normal part of Vayke, and an
+  older source install gets an Add connections button.
 - Vayke stays in English when you speak English, even with an accent, through
   long jobs and its own reminders. Arabic speakers still get Arabic.
 - In a noisy room, Vayke answers about 2 seconds after you finish a request
