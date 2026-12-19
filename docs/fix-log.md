@@ -13,8 +13,37 @@ updated.
 
 ---
 
+## 2026-12-19: Arabic replies to English, a 43-second silence, and a count stuck at 50
+Status: Fixed and merged into main, not pushed yet.
+Seen (vayke.log 17:44-17:47): asked in English, Vayke answered the end of an Excel-to-Word job in Arabic.
+"Find number of my PDF files in downloads folder" was heard at once, but nothing happened for 43 s until the
+user asked what was happening; the answer then came in Arabic, and the number could only be 50.
+- **English is kept** (session keep-english, `12a24c1`). A heard English line used to count for nothing,
+  because Gemini once wrote Arabic speech down as English, so nothing held the model to English and it drifted,
+  most likely from the accent. Now, with the speech language on Auto, English heard while Vayke's display
+  language is English, and with no Arabic line in the conversation, is kept like any other language: Vayke's
+  notes, tool results and the no-reply reminder say to keep English, and short unclear lines ("what's
+  happening") don't clear it. The instruction says an accent is not a language. An Arabic or other display,
+  or an Arabic line heard earlier, keeps the old behaviour. 9 new tests; 876 live and language tests pass.
+- **Noise no longer holds a request** (session noise-stall, `6488827`). Room noise kept Gemini's speech
+  detection and Vayke's local detector saying "speaking", so the turn never ended. Now, 2 s after a finished
+  line with no reply begun (3 s for a slow speaker's next piece), Vayke ends the turn itself, once: Gemini gets
+  `audioStreamEnd`, OpenAI a commit of its input. Noise goes out as silence until the reply starts (6 s at
+  most); 3 s later the usual reminder follows if needed. Noise with no new words counts as the room after 5 s
+  (was 15-30 s). Also fixed: in a quiet room the missing-reply reminder could never fire. 19 new tests; a live
+  probe used generated noise. Not tried in the real room yet. With OpenAI, noise that holds its own detection
+  on still blocks the final line, so this can't act there.
+- **True counts** (session count-files, `5056543`). The model searched "the folder open in Explorer", which
+  walks that folder only and stopped at the default list of 50. `files.find` now returns `total`,
+  `total_exact` and `subfolders` alongside the list, a `count` option for "how many" questions searches every
+  folder (up to 10 s), and the reply says "at least" when it stopped early. Downloads here: 92 PDFs in the
+  folder itself, 244 with subfolders, counted in about 1 s. Folder walks also skip files ruled out by name
+  before reading them (a full count of Downloads went from 3.7 s to 0.7-1.4 s). 16 new tests.
+- Merging: the noise tests now accept the reminder's English note (`1da816e`), and the attachment fix's
+  catalogue test checks the current budget, 6,905 bytes (`62d74df`).
+
 ## 2026-12-19: Attaching a deck that is still open, and the slow way there
-Status: Fixed on branch `claude/attach-in-use-63b506` (session attach-in-use), not merged.
+Status: Fixed and merged into main (`f561bd9`), not pushed yet.
 Seen (vayke.log 17:49-17:50): "make a presentation and attach it to a new Gmail email" did not finish.
 `office.ppt_new` made the deck in 1.7 s but does not save it (it returns only "Presentation1"); the model
 then searched the disk with `files.find` (10 s, nothing found), tried keys, and on the next request
