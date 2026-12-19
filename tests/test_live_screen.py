@@ -111,10 +111,13 @@ def test_control_sets_are_compared_for_a_new_screen():
 
 
 def test_the_live_instruction_avoids_fragmented_narration_and_teaches_the_summary():
-    text = system_instruction("background")
+    text = system_instruction("background", talk="lot")  # "Talk while working: A lot"
     assert "acknowledge the user's goal aloud" in text and "Never restart the sentence" in text
     assert "Narrate each meaningful step aloud" in text and "Respect requests to work quietly" in text
     assert "[Vayke] In front:" in text and "without calling look first" in text
+    text = system_instruction("background")  # the default, "A little" (tests/test_live_talk.py)
+    assert "plan in one short sentence" in text and "Never restart a sentence" in text
+    assert "Narrate each meaningful step aloud" not in text and "Respect requests to work quietly" in text
 
 
 # --------------------------------------------------------------------------- the summary in a conversation

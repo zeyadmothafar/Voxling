@@ -439,7 +439,8 @@ class LiveSession:
             searches = bool(getattr(d.backend, "web_search", False))  # Gemini's Google Search; OpenAI Realtime has none
             instruction = system_instruction(d.settings.mode, self._language, catalogue,
                                              getattr(d.settings, "arabic_dialect", "match"), web_search=searches,
-                                             fallback="" if self._language else display_language(d.settings))
+                                             fallback="" if self._language else display_language(d.settings),
+                                             talk=getattr(d.settings, "live_talk", "little"))
             if not getattr(d.settings, "camera_allowed", False):
                 instruction += ("\nThe camera is off in Settings: you have no camera tool. If the user asks you to "
                                 "look through the camera, tell them they can turn on \"Let Vayke look through the "
