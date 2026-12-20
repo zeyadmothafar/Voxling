@@ -5883,9 +5883,48 @@ def _outlook_desktop_windows() -> bool:
 OUTLOOK_DESKTOP: Callable[[], bool] = _outlook_desktop_windows
 
 
+# The subject of the last draft Voxling opened in Outlook on this PC, to find its compose window again for a
+# change (the subject is one of the fields Outlook's security prompt never guards). No email text is kept.
+_LAST_OUTLOOK: dict[str, str] = {}
+NO_OUTLOOK_DRAFT = N_("Voxling did not find the draft it opened in Outlook, so it changed nothing and opened no new "
+                      "draft.")
+
+
+def outlook_body_html(body: str) -> str:
+    """A right-to-left HTML body for Outlook: every line a ``dir="rtl"`` paragraph, aligned right."""
+    from html import escape
+
+    lines = str(body or "").replace("\r\n", "\n").split("\n")
+    paragraphs = "".join(f'<p dir="rtl" style="text-align:right;margin:0">{escape(line) if line else "&nbsp;"}</p>'
+                         for line in lines)
+    return f'<html><body dir="rtl" style="direction:rtl;text-align:right">{paragraphs}</body></html>'
+
+
+def _outlook_rtl(args: dict[str, Any], body: str) -> bool:
+    from voxling.win.input import rtl_text
+
+    if isinstance(args.get("rtl"), bool):
+        return bool(args["rtl"]) and bool(body)
+    return bool(body) and rtl_text(body)
+
+
+def _set_outlook_body(mail: Any, body: str, rtl: bool) -> None:
+    if rtl:
+        mail.HTMLBody = outlook_body_html(body)
+    else:
+        mail.Body = body.replace("\r\n", "\n").replace("\n", "\r\n")
+
+
+RTL_UNCHECKED = (" The body is set right to left, but Outlook's security guard keeps Voxling from reading it back: "
+                 "tell the user you set it right to left but couldn't check it.")
+
+
 async def _outlook_draft(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     saved_note = saved_first_note(args)
-    result = await _outlook_draft_inner(args, ctx)
+    if args.get("edit"):
+        result = await _outlook_edit(args, ctx)
+    else:
+        result = await _outlook_draft_inner(args, ctx)
     if saved_note:
         result.summary = saved_note + result.summary
     return result
@@ -5922,6 +5961,7 @@ async def _outlook_draft_inner(args: dict[str, Any], ctx: SkillContext) -> Skill
                            error=message)
     copied_note = open_copies_note(open_notes)
 
+    rtl = _outlook_rtl(args, body)
     display_error = N_("Outlook may have opened the draft. Check the compose window before opening another.")
     unverified = SkillResult(False, display_error, {"draft_state": "uncertain"}, error=display_error)
 
@@ -5945,7 +5985,7 @@ async def _outlook_draft_inner(args: dict[str, Any], ctx: SkillContext) -> Skill
                 mail.BCC = "; ".join(bcc)
             mail.Subject = subject
             if body:
-                mail.Body = body.replace("\r\n", "\n").replace("\n", "\r\n")
+                _set_outlook_body(mail, body, rtl)
             for p in files:
                 try:
                     mail.Attachments.Add(str(p))
@@ -5982,8 +6022,11 @@ async def _outlook_draft_inner(args: dict[str, Any], ctx: SkillContext) -> Skill
             return not sent and now_subject.strip() == subject.strip() and attached == len(files), seen
 
         verified, seen = _look("office.outlook_draft", read)
+        _LAST_OUTLOOK["subject"] = subject
+        if rtl:
+            data["direction"] = "unchecked"
         return SkillResult(True, copied_note + "The draft email is open in Outlook for the user to review. It has "
-                           "not been sent.", data, verified=verified, seen=seen)
+                           "not been sent." + (RTL_UNCHECKED if rtl else ""), data, verified=verified, seen=seen)
 
     try:
         return await _job("Outlook", work)
@@ -5991,7 +6034,95 @@ async def _outlook_draft_inner(args: dict[str, Any], ctx: SkillContext) -> Skill
         return unverified  # the COM worker can still finish and display the draft after a timeout
 
 
+async def _outlook_edit(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    """Change the draft Voxling opened in Outlook on this PC, in its own compose window (found by its subject,
+    else the only unsent email being written): body, subject, recipients, files, direction. Never a new draft."""
+    to, cc, bcc = _addresses(args.get("to")), _addresses(args.get("cc")), _addresses(args.get("bcc"))
+    subject = args.get("subject")
+    body = args.get("body")
+    rtl = _outlook_rtl(args, str(body or ""))
+    if args.get("rtl") and body is None:
+        return SkillResult(False, "Not changed: to make an Outlook draft right to left, pass the whole body again "
+                           "with rtl true (Voxling cannot read the body back from Outlook).",
+                           {"reason": "needs_body", "edit": True}, error=NO_OUTLOOK_DRAFT)
+    files = []
+    for raw in args.get("attachments") or []:
+        try:
+            p = await asyncio.to_thread(ctx.find_existing, str(raw))
+        except (AmbiguousFileName, UnsafePath, ValueError):
+            raise OfficeError(N_("An attachment path is empty.")) from None
+        if not await asyncio.to_thread(p.is_file):
+            raise OfficeError(fmt("There is no file to attach at {path}.", path=str(p)))
+        _refuse_secret(p)
+        files.append(p)
+    files, _notes = await asyncio.to_thread(ready_to_attach, files)
+    last = _LAST_OUTLOOK.get("subject")
+
+    def work(com: ComLayer) -> SkillResult:
+        missing = SkillResult(False, "Not changed: the draft Voxling opened is not open in Outlook any more. No new "
+                              "draft was opened. Ask the user whether to open a new one.",
+                              {"reason": "no_compose", "edit": True}, error=NO_OUTLOOK_DRAFT)
+        try:
+            app, _ = _get_app(com, OUTLOOK, start=False)
+        except Exception:  # noqa: BLE001 - not open: nothing to change
+            return missing
+        target, unsent = None, []
+        try:
+            count = int(app.Inspectors.Count)
+        except Exception:  # noqa: BLE001
+            count = 0
+        for i in range(count, 0, -1):
+            try:
+                item = app.Inspectors.Item(i).CurrentItem
+                if int(getattr(item, "Class", 0)) != 43 or bool(item.Sent):  # olMail
+                    continue
+            except Exception:  # noqa: BLE001
+                continue
+            unsent.append(item)
+            if last is not None and str(item.Subject or "").strip() == str(last).strip():
+                target = item
+                break
+        if target is None and len(unsent) == 1:
+            target = unsent[0]
+        if target is None:
+            return missing
+        try:
+            if to:
+                target.To = "; ".join(to)
+            if cc:
+                target.CC = "; ".join(cc)
+            if bcc:
+                target.BCC = "; ".join(bcc)
+            if subject is not None:
+                target.Subject = str(subject)
+            if body is not None:
+                _set_outlook_body(target, str(body), rtl)
+            for p in files:
+                target.Attachments.Add(str(p))
+        except Exception as exc:  # noqa: BLE001
+            message = _explain(com, exc, "Outlook")
+            return SkillResult(False, message, {"reason": "failed", "edit": True}, error=message)
+        now_subject = str(target.Subject or "")
+        if subject is not None:
+            _LAST_OUTLOOK["subject"] = str(subject)
+        checked = subject is None or now_subject.strip() == str(subject).strip()
+        data: dict[str, Any] = {"edit": True, "attachments": int(target.Attachments.Count)}
+        summary = "Changed the draft already open in Outlook; no new draft was opened. It has not been sent."
+        if rtl:
+            data["direction"] = "unchecked"
+            summary += RTL_UNCHECKED
+        return SkillResult(True, summary, data, verified=None if rtl or body is not None else checked,
+                           seen=f"its subject reads {_excerpt(now_subject)!r}")
+
+    try:
+        return await _job("Outlook", work)
+    except OfficeError as exc:
+        return SkillResult(False, exc.message, {"reason": "failed", "edit": True}, error=exc.message)
+
+
 def _describe_draft(args: dict[str, Any]) -> str:
+    if args.get("edit"):
+        return "Change the draft Voxling opened in Outlook, without sending it."
     to = ", ".join(_safe_addresses(args.get("to"))) or "no one yet"
     subject = args.get("subject")
     extra = f" with the subject \"{subject}\"" if subject else ""
@@ -6015,7 +6146,13 @@ _add("office.outlook_draft",
          "bcc": {"type": "array", "items": {"type": "string"}}, "subject": {"type": "string"},
          "body": {"type": "string", "description": "Plain text; new lines become line breaks. Long text is fine."},
          "attachments": {"type": "array", "items": {"type": "string"},
-                         "description": "Full paths of the files (a file Voxling just made: data.path of its result)."}}},
+                         "description": "Full paths of the files (a file Voxling just made: data.path of its result)."},
+         # Named in the prompt, not in the catalogue (``x-unlisted``): its bytes stay for the other skills.
+         "edit": {"type": "boolean", "x-unlisted": True,
+                  "description": "true: change the draft Voxling already opened instead of opening a new one (only "
+                                 "the fields given)."},
+         "rtl": {"type": "boolean", "x-unlisted": True,
+                 "description": "A right-to-left body (an Arabic body is by default)."}}},
      _outlook_draft, _describe_draft, _sources_risk, _prepare_attachments)
 
 
