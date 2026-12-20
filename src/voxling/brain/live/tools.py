@@ -87,6 +87,29 @@ LOOK_LIMIT = 60
 SLOW_CALL_S = 8.0  # a tool call slower than this logs where its time went
 CONFIRM_GRACE_S = 3.0  # how long confirm(approved=True) waits for the user's "yes" transcript to arrive
 CONFIRM_HEARING_S = 6.0  # ... and longer while the user is still speaking or their words are being written out
+CONFIRM_RESULT_S = 4.0  # how long confirm waits for the approved step's result before answering "running"
+# A long step after the user's yes (an install, a command): Voxling tells the model it started, so the user hears
+# "Installing Grok Build, this can take a minute" instead of silence (20 Dec 2026, 23:10: 69 s with no word), then
+# about every PROGRESS_EVERY_S a short "still working" while it runs.
+LONG_STEP_FIRST_S = 3.0  # a command not known to be long: the first word only if it is still running by then
+PROGRESS_EVERY_S = 25.0
+PROGRESS_TICK_S = 0.5
+NOTE_RETRY_S = 10.0  # a note that found the conversation busy is tried again for this long
+LONG_SKILLS = frozenset({"command.run", "apps.install"})
+RUNNING_NOTE = ("It is running now and can take a while. If you have not told the user yet, say so in one short "
+                "sentence ({example}). Its result comes as a note from Voxling when it finishes: do not call confirm "
+                "or the skill again, do not ask the user again, and never say it is done before that note.")
+STARTED_NOTE = ("[Voxling] The user said yes{how} to: {what}. It is running now and can take a while. Say so to the "
+                "user now in one short sentence ({example}), then wait quietly: its result comes as a note when it "
+                "finishes. Do not ask again, do not call confirm or the skill again, and never say it is done "
+                "before that note.")
+STILL_NOTE = ("[Voxling] Still running after {seconds} s: {what}. Tell the user in a few words that it is still "
+              "working (no details, no question). Do not call anything for it; its result comes as a note.")
+ALREADY_RUNNING = ("The user already said yes to this exact step and it is running now; nothing new was started and "
+                   "the user is not asked again. Its result comes as a note from Voxling when it finishes; tell the "
+                   "user it is still working if they ask, and never say it is done before that note.")
+ALREADY_ASKED = ("This exact step is already waiting for the user's answer: do not ask again in other words. Wait "
+                 "for their answer; it continues by itself after a yes.")
 NOT_HEARD_YES = ("Waiting for the user: I did not hear them say yes yet, so nothing ran. Ask them aloud in a few "
                  "words; when they answer, Voxling runs the step itself and tells you how it went. Do not call "
                  "confirm again before they answer.")
@@ -478,7 +501,13 @@ _YES_WORDS = frozenset(
     + "sí si claro vale oui ja prima".split()
     + ["نعم", "ايوه", "ايوة", "اه", "تمام", "اكيد", "موافق", "ماشي", "طيب", "يلا"]
 )
-_YES_PHRASES = ("go ahead", "do it", "send it", "go for it", "of course", "d'accord", "allez-y", "ga je gang")
+_YES_WORDS = _YES_WORDS | frozenset(
+    "proceed alright absolutely definitely yalla adelante hazlo hágalo graag oké oke".split()
+    + ["كمل", "اتفضل", "نفذ", "شغله", "ثبته", "ايوا"])
+# Matched on the words joined by single spaces: "allez-y" is "allez y" there.
+_YES_PHRASES = ("go ahead", "do it", "send it", "go for it", "of course", "d'accord", "allez y", "ga je gang",
+                "run it", "install it", "paste it", "please do", "sounds good", "all right", "let's go", "vas y",
+                "c'est bon", "fais le", "doe maar", "ga maar", "ga door", "por supuesto", "ya puedes")
 _NO_WORDS = frozenset(
     ("no nope nah don't dont stop cancel wait not never didn't didnt won't wont can't cant shouldn't "
      "abort decline declined deny denied refuse reject non nee niet").split()
@@ -544,8 +573,50 @@ ASK_NOW = ("Ask the user aloud now, in one short sentence, before saying or doin
            "their answer.")
 
 
-def _asking(pc: "Pending") -> dict:
-    return {"id": pc.id, "what": pc.what, "why": pc.why, "ask": ASK_NOW}
+# The user's request already gave permission ("you have my permission to run it"): the exact step is still shown
+# once (the security rule), but as a quick check, and a yes, "go ahead" or the like goes on at once.
+ASK_QUICK = ("The user already gave permission in their request. Still say the exact step once, as a quick check, in "
+             "one short sentence (for example: \"Quick check: run irm https://x.ai/cli/unified/install.ps1 | iex from "
+             "x.ai, OK?\"), and go on as soon as they say yes, go ahead or the like. Ask only once.")
+
+_PERMISSION = re.compile(
+    r"\b(?:(?:you(?:'ve| have)?(?: got)?|with|have) my (?:permission|ok|okay|approval|consent)|"
+    r"i (?:give|grant) (?:you )?(?:my )?(?:permission|approval)|permission (?:granted|given)|"
+    r"you (?:can|may|are allowed to) (?:go ahead and )?(?:run|install|paste|type|do|execute) (?:it|this|that|the)|"
+    r"go ahead and (?:run|install|paste|type|execute)|i (?:allow|approve) (?:it|this|that|you)|"
+    r"tienes mi (?:permiso|autorizaci[oó]n)|te doy (?:mi )?permiso|puedes (?:ejecutarlo|instalarlo|pegarlo)|"
+    r"(?:tu as|vous avez) (?:ma|mon) (?:permission|autorisation|accord)|je (?:te|vous) donne (?:la |ma )?permission|"
+    r"(?:tu peux|vous pouvez) l'(?:ex[ée]cuter|installer|coller)|"
+    r"je hebt (?:mijn )?toestemming|u heeft (?:mijn )?toestemming|ik geef (?:je |u )?toestemming|"
+    r"je mag het (?:uitvoeren|installeren|plakken))", re.I)
+_PERMISSION_AR = re.compile(r"(?:عندك|معاك|معك|لك|ليك)\s+(?:الاذن|اذني|موافقتي)|(?:اديتك|اعطيتك|عطيتك)\s+(?:الاذن|اذن)|"
+                            r"مسموح\s+(?:لك|ليك)|انا\s+موافق\s+(?:انك|تشغل|تثبت)")
+
+
+def gave_permission(text: str) -> bool:
+    """Do the user's own words already give permission for the step ("you have my permission to run it")?"""
+    if not text:
+        return False
+    return bool(_PERMISSION.search(text.replace("\u2019", "'")) or _PERMISSION_AR.search(_fold_arabic(text)))
+
+
+def _step_args(raw: Any) -> Any:
+    """A skill call's arguments in one comparable form (JSON text and a dict are the same call)."""
+    import json
+
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw) if raw.strip() else {}
+        except ValueError:
+            return raw.strip()
+    try:
+        return json.dumps(raw, sort_keys=True, ensure_ascii=False, default=str)
+    except (TypeError, ValueError):
+        return repr(raw)
+
+
+def _asking(pc: "Pending", quick: bool = False) -> dict:
+    return {"id": pc.id, "what": pc.what, "why": pc.why, "ask": ASK_QUICK if quick else ASK_NOW}
 
 
 @dataclass
@@ -576,6 +647,8 @@ class Pending:
     outcome: dict | None = None
     skill: str = ""  # a background skill call waiting for the answer (run is the SkillRunner's call)
     nested: bool = False  # raised by a step that was already resuming: answered in place, never parked
+    args: Any = None  # the skill call's arguments (a skill step), to know the same step when it comes again
+    narration: asyncio.Future | None = None  # the start note and "still working" notes of a long step
 
 
 class _ConfirmingEvents:
@@ -1294,6 +1367,10 @@ class LiveTools:
         self.limits: dict[str, float] = dict(TIME_LIMITS)
         self._stacks_logged = False  # where a stuck call was is logged once per conversation
         self.confirm_grace_s = CONFIRM_GRACE_S
+        self.confirm_result_s = CONFIRM_RESULT_S
+        self.long_step_first_s = LONG_STEP_FIRST_S
+        self.progress_every_s = PROGRESS_EVERY_S
+        self.progress_tick_s = PROGRESS_TICK_S
         self.pending: Pending | None = None
         self.finished: dict[str, Pending] = {}
         self.cur_ctx: TurnContext | None = None
@@ -1479,6 +1556,10 @@ class LiveTools:
                     name == "task" and args.get("op") in ("status", "stop")):
                 out = await handler(args)
                 return out
+            if name == SKILL_TOOL:
+                again = self._repeated_step(args)
+                if again is not None:
+                    return again  # answered at once: the step it repeats may hold the lock for minutes
             limit = self._limit(name, args)
             if limit is None:
                 out = await self._locked(lambda: handler(args), fresh=True)
@@ -2101,12 +2182,16 @@ class LiveTools:
         # Never discard a body or path supplied alongside the skill name. The
         # runner still validates these fields against the skill's schema.
         raw = extra or args.get("args")
+        asked_args = _step_args(raw)  # as the model wrote them: a repeat of this call is known by these
         lang = self._reply_language()
         if lang:
             raw = _in_language(name, raw, lang, self.skills.registry)
         if self.job_running or self.screen_running:
             return {"ok": False, "skill": name,
                     "error": "A longer job is still working on the screen. Wait for it, or stop it first."}
+        again = self._repeated_step(args)
+        if again is not None:
+            return again
         waiting = self._still_waiting()
         if waiting is not None:
             _kind("waiting")
@@ -2145,12 +2230,50 @@ class LiveTools:
             return self._skill_out(run.result())
         pc = self.pending
         assert pc is not None
-        pc.run, pc.skill, pc.label = run, name, N_("Working in the background")
+        pc.run, pc.skill, pc.label, pc.args = run, name, N_("Working in the background"), asked_args
         _kind("needs_confirmation")
         pc.continuation = asyncio.ensure_future(self._continue(pc))
         self._continuations.add(pc.continuation)
         pc.continuation.add_done_callback(self._continuations.discard)
-        return {"ok": False, "skill": name, "needs_confirmation": _asking(pc)}
+        return {"ok": False, "skill": name, "needs_confirmation": _asking(pc, self._permission_given())}
+
+    def _repeated_step(self, args: dict) -> dict | None:
+        """One yes per step: a skill call that repeats the parked one (the same skill, the same arguments) while
+        it waits for the answer, or runs after the yes, is neither asked again nor started twice (20 Dec 2026: the
+        user allowed the install on the screen, and the model, told nothing, asked again). None for any other."""
+        name = args.get("name")
+        if not isinstance(name, str) or not name.strip():
+            return None
+        name = name.strip()[:80]
+        extra = {k: v for k, v in args.items() if k not in ("name", "args")}
+        same = self._same_step(name, extra or args.get("args"))
+        if same is None:
+            return None
+        if same.decision.done():
+            _kind("running")
+            return {"ok": True, "skill": name, "running": True, "status": "running", "note": ALREADY_RUNNING}
+        _kind("waiting")
+        return {"ok": False, "skill": name, "waiting": True, "error": ALREADY_ASKED,
+                "needs_confirmation": _asking(same, self._permission_given())}
+
+    def _same_step(self, name: str, raw: Any) -> "Pending | None":
+        """The parked skill step this call repeats (the same skill with the same arguments) while it still waits
+        for the answer or runs after the yes; None when there is none."""
+        pc = self.pending
+        if pc is None or pc.skill != name or pc.args != _step_args(raw) or pc.outcome is not None:
+            return None
+        if pc.decision.done() and (pc.decision.cancelled() or not pc.decision.result()):
+            return None
+        if pc.continuation is None or pc.continuation.done():
+            return None
+        return pc
+
+    def _permission_given(self) -> bool:
+        """The user's own words of this request already allow the step ("you have my permission to run it")."""
+        try:
+            return any(gave_permission(line) for line in list(self.user_lines)[-3:])
+        except Exception:  # noqa: BLE001
+            return False
 
     def _skill_out(self, out: dict) -> dict:
         out = dict(out)
@@ -2589,6 +2712,8 @@ class LiveTools:
                 limit = self._resume_limit(pc)
                 job = asyncio.ensure_future(self._locked(
                     lambda: self._resume_skill(pc) if pc.skill else self._resume(pc), fresh=False))
+                if self._long_step(pc):
+                    pc.narration = asyncio.ensure_future(self._narrate(pc, job))
             else:
                 limit = self.limits.get("look", TIME_LIMITS["look"]) + UNANSWERED_RUN_S
                 job = asyncio.ensure_future(self._declined(pc))
@@ -2606,6 +2731,8 @@ class LiveTools:
                 pc.run.cancel()
             raise
         finally:
+            if pc.narration is not None and not pc.narration.done():
+                pc.narration.cancel()
             self.h.tool_ended()
             self.h.set_acting(None)
             self._release_pointer()
@@ -2618,6 +2745,99 @@ class LiveTools:
         if not pc.model_waiting:
             self._tell_outcome(pc, out)
         return out
+
+    def _long_step(self, pc: Pending) -> str:
+        """"install" for a step known to take a while (an install script, apps.install), "command" for one that
+        may (command.run), "" for the rest (a click, a save: their result comes in a moment)."""
+        if pc.skill not in LONG_SKILLS:
+            return ""
+        if pc.skill == "apps.install":
+            return "install"
+        from ...core.installs import install_script
+
+        try:
+            import json
+
+            command = str((json.loads(pc.args) if isinstance(pc.args, str) else {}).get("command") or "")
+        except (ValueError, AttributeError):
+            command = ""
+        script = install_script(command)
+        return "install" if script is not None and script.official else "command"
+
+    def _step_example(self, pc: Pending) -> str:
+        """An example of the sentence to say as a long step starts ("Installing Grok Build, this can take a minute.")."""
+        import json
+
+        from ...core.installs import install_name, install_script
+
+        try:
+            args = json.loads(pc.args) if isinstance(pc.args, str) else {}
+        except ValueError:
+            args = {}
+        args = args if isinstance(args, dict) else {}
+        name = ""
+        if pc.skill == "command.run":
+            script = install_script(str(args.get("command") or ""))
+            name = install_name(script) if script is not None and script.official else ""
+        elif pc.skill == "apps.install":
+            name = str(args.get("name") or args.get("query") or args.get("id") or "")[:60]
+            if str(args.get("action") or "install") != "install":
+                return 'for example: "Working on it, this can take a minute."'
+        if name:
+            return f'for example: "Installing {name}, this can take a minute."'
+        if self._long_step(pc) == "install":
+            return 'for example: "Installing it now, this can take a minute."'
+        return 'for example: "Running it now, this can take a moment."'
+
+    async def _narrate(self, pc: Pending, job: asyncio.Future) -> None:
+        """A long step after the yes: tell the model it started (unless the model's own confirm call is waiting,
+        which answers "running" with the same words), then about every ``progress_every_s`` that it is still
+        working, so the user is never left in silence."""
+        try:
+            kind = self._long_step(pc)
+            clock = self.h.clock
+            started = clock()
+            if kind != "install":
+                await asyncio.sleep(self.long_step_first_s)
+                if job.done():
+                    return
+            what = clip(_scrub(pc.what), 160)
+            how = {"click": " on the screen", "voice": " aloud"}.get(pc.how, "")
+            told = await self._progress_note(
+                lambda: STARTED_NOTE.format(how=how, what=what, example=self._step_example(pc)),
+                lambda: pc.model_waiting or job.done())
+            if told:
+                log.info("live: a long step started after the user's yes; the model was told to say so")
+            last = clock()
+            while not job.done():
+                await asyncio.sleep(self.progress_tick_s)
+                if job.done() or clock() - last < self.progress_every_s:
+                    continue
+                seconds = int(clock() - started)
+                if await self._progress_note(lambda: STILL_NOTE.format(seconds=seconds, what=what),
+                                             lambda: job.done()):
+                    log.info("live: a long step is still running after %d s; the model was told to say so", seconds)
+                last = clock()
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - narration never breaks the step itself
+            log.debug("narrating a long step failed", exc_info=True)
+
+    async def _progress_note(self, text: Any, skip: Any) -> bool:
+        """Send a note once the conversation is quiet (the model and the user are not speaking, no tool call of
+        the model's is open), within ``NOTE_RETRY_S``; False when it was skipped."""
+        clock = self.h.clock
+        end = clock() + NOTE_RETRY_S
+        while True:
+            if skip():
+                return False
+            quiet = getattr(self.h, "quiet_now", None)
+            if quiet is None or quiet():
+                self.h.note(text())
+                return True
+            if clock() >= end:
+                return False
+            await asyncio.sleep(self.progress_tick_s)
 
     def _tell_outcome(self, pc: Pending, out: dict) -> None:
         """No call is waiting for this step's outcome: tell the model in a note, and count it as one of
@@ -3024,10 +3244,23 @@ class LiveTools:
             return False
 
     async def _await_continuation(self, pc: Pending) -> dict:
+        """The step's outcome, when it comes within ``confirm_result_s``. A step still running then (an install
+        that takes a minute) answers "approved, running" at once, and its outcome reaches the model as a note when
+        it ends: the confirm call never waits for the whole step (20 Dec 2026, 23:11: confirm waited 10.5 s for a
+        69 s install the user had already allowed on the screen, and came back as that install's failure)."""
         if pc.continuation is None:
             return {"ok": False, "error": "That step is no longer waiting."}
         self.h.set_acting(_ing(pc.label))
         try:
+            done, _ = await asyncio.wait({pc.continuation}, timeout=max(0.0, float(self.confirm_result_s)))
+            if not done:
+                pc.model_waiting = False  # ``_continue`` sends the outcome as a note
+                out = {"ok": True, "id": pc.id, "running": True, "status": "running",
+                       "note": f"The user said yes to: {clip(_scrub(pc.what), 160)}. "
+                               + RUNNING_NOTE.format(example=self._step_example(pc))}
+                if pc.skill:
+                    out["skill"] = pc.skill
+                return out
             return dict(await asyncio.shield(pc.continuation))
         except asyncio.CancelledError:
             # The service withdrew this confirm call (something interrupted the model's turn) or the

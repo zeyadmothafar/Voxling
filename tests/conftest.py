@@ -73,6 +73,18 @@ def _never_the_users_own_voxling_folder(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _never_the_real_environment(monkeypatch):
+    """After an install Voxling adds the new PATH to its own process and tells every window the environment changed
+    (core.installs.path_after_install): no test changes this process's PATH for later tests or broadcasts to the
+    user's windows. Tests of those steps fake the registry read and the broadcast on top of this."""
+    from voxling.core import installs
+
+    monkeypatch.setenv("PATH", os.environ.get("PATH", ""))  # restored after the test, whatever it added
+    monkeypatch.setattr(installs, "_send_setting_change", lambda: False)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _fresh_session_approvals():
     """A mouse approval "for the session" lives as long as the process; each test starts without one."""
     from voxling.brain.executor import forget_session_approvals

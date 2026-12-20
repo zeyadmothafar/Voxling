@@ -16,6 +16,52 @@ updated.
 
 ---
 
+## 2026-12-20: "Install Grok Build": a refused paste, a confirm error, silence, a false "done", and a PATH that wasn't seen
+Status: Fixed (branch `claude/install-flow-c469c4`, not pushed).
+The user's test (log and run receipts, 23:07-23:12): "copy the Chocolatey install command into the PowerShell", then
+"help me set up Grok Build".
+- **The paste was refused for the wrong reason.** The text was Chocolatey's line (`Set-ExecutionPolicy Bypass …; iex
+  ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))`), not Grok
+  Build's, and it was refused as "a command that changes how Windows starts". Grok Build's own line already asked in a
+  terminal. Now `core.installs.downloaded_script` reads download-and-run inside any text (the strict install shapes,
+  plus `iex (irm URL)`), and `safety.download_refusal` gives one reason everywhere, `command.run` and typing or
+  pasting into a terminal alike: which site, that it is not on the publishers' list, and winget instead. An official
+  line with another command riding along says exactly that. Allowlisted lines pasted or typed into a terminal ask,
+  showing the exact command and the domain.
+- **The confirm "error".** Cause: the user clicked Allow on the pill 3 s after the question, so the install started
+  at once (23:10:10) and ran 69 s; the model was told nothing until it ended. The user asked "what's happening?", the
+  model asked for permission again (the double ask), the user said "yes, go ahead", and the model's `confirm` found
+  the step already approved and waited for the running install; after 10.5 s the install ended with exit 1 and that
+  failure came back as confirm's result, logged "failed (error)". Nothing crashed. Now `confirm` waits at most 4 s
+  for the result and otherwise answers "approved, running" (what to tell the user, and that the result comes as a
+  note); the outcome is sent as a note when it ends. The same skill call again (same arguments) while it waits for
+  the answer or runs is neither asked again nor started twice, and is answered before the tools' lock. A request
+  that already gives permission ("you have my permission to run it", in five languages) still shows the exact step
+  once, phrased as a quick check, and "go ahead", "run it", "proceed", "allez-y", "doe maar", "adelante", "كمل" and
+  the like count as a yes.
+- **Silence during a long step.** After the yes, an install (an official install line, `apps.install`) tells the
+  model at once to say so ("Installing Grok Build, this can take a minute."), and a command still running after 3 s
+  does the same; every 25 s a short "still working" note follows, sent only when nobody is speaking
+  (`LiveSession.quiet_now`). The talk-less rule names installs and long commands as milestones.
+- **"Done" after a failed step.** On this PC the install did put `grok.exe` 2.0.25 in `%USERPROFILE%\.grok\bin` and
+  on the user PATH; the exit 1 came from its last step, which needs a sign-in (no `auth.json`). Now an official
+  install is judged by evidence (`installs.check_install`): the program where its installer puts it, on the registry
+  PATH or this process's, `<exe> --version` by its full path, and its sign-in files. Exit 1 with the program there
+  and answering is "Grok Build is installed (version 2.0.25); it now needs you to sign in", with `connections.setup`
+  offered; nothing there is "the install failed: …". And the live session corrects the model at once
+  (`brain/live/done_claim.py`, like the language-drift catch) when it says "done", "installed", "finished" (English,
+  Arabic, Spanish, French, Dutch) right after a step that failed, a command or install that wasn't confirmed, or one
+  still running: logged, and counted as `done_fixes` in the request timing line.
+- **The new PATH.** Voxling's own process kept its old PATH, so the PowerShell windows it opened did not find `grok`
+  either. After an install (`command.run`'s official lines and `apps.install`) Voxling adds the registry PATH's new
+  folders to its own and broadcasts `WM_SETTINGCHANGE` "Environment" (`SendMessageTimeout`), so windows started from
+  the Start menu or Explorer see it too. The result tells the model to say plainly: open a new PowerShell from the
+  Start menu; a terminal inside another app keeps its old settings until that app restarts; or Voxling can run it.
+- Tests: `tests/test_install_flow.py`; the real read-only check found `grok.exe` 2.0.25 through the new path. The
+  conftest now fakes the broadcast and restores PATH for every test.
+
+---
+
 ## 2026-12-20: Extra charts, charts stacked when "side by side" was said, and a save that stalled the email
 Status: Fixed (branch `claude/excel-layout-2571da`, not pushed).
 The user's chart test (log, 21:54-21:58): "put two charts, one for assets and one for debt", then side by side, then
