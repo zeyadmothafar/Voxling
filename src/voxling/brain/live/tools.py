@@ -87,7 +87,8 @@ LOOK_LIMIT = 60
 SLOW_CALL_S = 8.0  # a tool call slower than this logs where its time went
 CONFIRM_GRACE_S = 3.0  # how long confirm(approved=True) waits for the user's "yes" transcript to arrive
 CONFIRM_HEARING_S = 6.0  # ... and longer while the user is still speaking or their words are being written out
-CONFIRM_RESULT_S = 4.0  # how long confirm waits for the approved step's result before answering "running"
+CONFIRM_RESULT_S = 4.0  # how long confirm waits for a long step's result (an install) before answering "running"
+CONFIRM_RESULT_OTHER_S = 20.0  # ... and for any other step (a click, a save), which is usually over by then
 # A long step after the user's yes (an install, a command): Voxling tells the model it started, so the user hears
 # "Installing Grok Build, this can take a minute" instead of silence (20 Dec 2026, 23:10: 69 s with no word), then
 # about every PROGRESS_EVERY_S a short "still working" while it runs.
@@ -3252,7 +3253,8 @@ class LiveTools:
             return {"ok": False, "error": "That step is no longer waiting."}
         self.h.set_acting(_ing(pc.label))
         try:
-            done, _ = await asyncio.wait({pc.continuation}, timeout=max(0.0, float(self.confirm_result_s)))
+            wait = self.confirm_result_s if self._long_step(pc) else max(self.confirm_result_s, CONFIRM_RESULT_OTHER_S)
+            done, _ = await asyncio.wait({pc.continuation}, timeout=max(0.0, float(wait)))
             if not done:
                 pc.model_waiting = False  # ``_continue`` sends the outcome as a note
                 out = {"ok": True, "id": pc.id, "running": True, "status": "running",

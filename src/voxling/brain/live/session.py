@@ -1577,10 +1577,11 @@ class LiveSession:
     def quiet_now(self) -> bool:
         """Nobody is speaking and no tool call of the model's is open: a short note can go out now without cutting
         into anything (a long step's "still working", ``LiveTools._narrate``). A step Voxling runs by itself after
-        the user's yes does not count as busy."""
+        the user's yes does not count as busy, and neither does a reply still owed to the user's "yes": a model that
+        stays silent then is exactly who the note is for."""
         return (
             self._running and not self._stopping and not self._tool_tasks and not self._out_line
-            and self._reply_since is None and not self._in_line and not self._model_turn_open
+            and not self._in_line and not self._model_turn_open
             and not self._user_speaking() and not self._speaker_has_audio() and not self._reconnecting
         )
 
