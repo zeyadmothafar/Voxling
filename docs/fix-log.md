@@ -16,6 +16,39 @@ updated.
 
 ---
 
+## 2026-12-20: A dropped Gemini Live connection comes back and the job goes on
+Status: Fixed (branch `claude/live-reconnect-ee76e3`, not pushed). Full suite: 7401 passed, 10 skipped.
+Mid-job, right after `web.mail_attach` succeeded, the log showed `gemini live dropped (code 1006);
+reconnecting`, then `closed during setup (code 1008: BidiGenerateContent session is already connected to an
+existing client)` and `live backend error: retryable=False`. The request ended `failed`, the conversation
+closed (`reason=closed`), and the user had to start again without the context.
+- **Cause:** a 1006 is an abrupt drop with no close handshake, so Google had not yet noticed that the old
+  connection was gone and still held it on the session. Its close-code table lists this 1008 as "duplicate
+  session on the same resumption handle (409 ALREADY_EXISTS)". `error_for_close` read the reason as an
+  unknown 1008 ("policy"), which no reconnect may fix, so the first refusal ended the conversation. A live
+  probe reproduced the exact reason by resuming while the old socket was still open; right after a clean
+  close the same handle resumed at once (0.7 s).
+- **Now:** that 1008 is `busy` and retryable. The old socket is closed cleanly (1000) before any new try.
+  The same handle is tried again after 1, 2 and 4 s. If Google still holds it (or no longer knows it),
+  a fresh session starts without the handle: its first message, which starts no turn, is a note of what was
+  said, the user's open request, the steps done for it and the language to keep (`restore_note`, set by the
+  session). Results of tool calls from the old session go to the new one as notes, since it has no such call.
+  `ready` carries `fresh=True`. OpenAI Realtime, which always reconnects as a fresh session, gets the same
+  restore note and `fresh=True`. The cascade engine has no lasting connection, so it needs nothing.
+- **The user and the job:** the screen shows "The connection dropped for a moment. Voxling is back." once
+  for each drop, and the orb shows reconnecting meanwhile. The next note to the model in that request
+  (within 60 s) starts by asking it to say so in a few words, in the user's language. A request left half
+  done is judged at once by the usual unfinished-request check, rather than after 8 s of silence, so it is
+  reminded once, with the steps. Nothing is added while a step still runs or a result went out while the
+  connection was away, since those carry the job on by themselves. Stop or mute during the waits ends or
+  keeps the conversation cleanly.
+- **Logs:** `connection restored after N s (resumed|fresh session; reconnect n)`, `Google still holds the
+  old connection; resuming again in N s (i of 3)`, `could not resume the session (busy); starting a fresh
+  one`. The request timing line has a new `reconnects=` count.
+- **Tests:** `tests/test_live_reconnect.py` (10): 1006 then busy twice then resumed with the job reminded
+  once; busy every time then a fresh session with the recap and one reminder; a done request gets none; two
+  drops counted twice; stop and mute during the waits; old-call results as notes; OpenAI's restore.
+
 ## 2026-12-20: Release 0.5.3
 Status: Pushed (tag `v0.5.3`).
 Grok Build as one connection, and the spoken language staying put with drafts edited in place and

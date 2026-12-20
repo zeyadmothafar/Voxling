@@ -17,6 +17,13 @@ A thin client over the ``websockets`` package: no SDK.
   the backend reconnects with the newest resumable session handle and the
   conversation carries on. While it is away, audio and frames are dropped and
   typed text and tool results wait, then go out after ``ready``.
+- After an abrupt drop (1006) Google may still hold the old connection on the
+  session: the resume is refused with 1008 "already connected to an existing
+  client" (409 ALREADY_EXISTS). That is retried after 1, 2 and 4 s; if Google
+  still holds it, or no longer knows the handle, a fresh session starts with a
+  note of what was said (``summary_note``) and ``ready`` carries ``fresh=True``
+  so the session can restore the request and its steps. Results of tool calls
+  made in the old session go out as notes, since the new session has no such call.
 
 Transcript lines: the user's line (``transcript_in``) ends when the model
 starts answering (audio, text, its own transcript or a tool call) or at the
@@ -89,8 +96,11 @@ HINT_LATER = N_("Try again in a moment.")  # tr: hint under an error in a conver
 HINT_TIMEOUT = N_("Check your internet connection and try again.")  # tr: hint under an error in a conversation
 HINT_RESTART = N_("Start the conversation again.")  # tr: hint under an error in a conversation
 
-# Error kinds a reconnect can fix; anything else ends the conversation.
-_RECONNECTABLE = frozenset({"network", "timeout", "server"})
+# Error kinds a reconnect can fix; anything else ends the conversation. "busy": Google still holds the
+# last connection on the session (1008 "already connected to an existing client").
+_RECONNECTABLE = frozenset({"network", "timeout", "server", "busy"})
+HISTORY_LINES = 12  # lines of the conversation remembered for the note after a fresh session
+HISTORY_CHARS = 1500
 
 # Settings store a short language code; the Live API wants a BCP-47 tag from its list.
 _LANGUAGES = {
@@ -319,6 +329,10 @@ def error_for_close(code: int | None, reason: str = "", model: str = "") -> Prov
     if code == 1007:
         return _err(N_("Google did not accept the voice or language setting."), HINT_VOICE, "invalid", detail=detail)
     if code == 1008:
+        if any(w in low for w in ("already connected", "existing client", "already_exists", "already exists")):
+            # A reconnect after an abrupt drop: Google has not yet noticed the old connection went away.
+            return _err(N_("Google still holds the last connection."), HINT_LATER, "busy", retryable=True,
+                        detail=detail)
         if "handle" in low or "resum" in low:
             return _err(N_("Google could not continue the conversation because it is already open elsewhere."),
                         HINT_RESTART, "handle", detail=detail)
@@ -361,6 +375,7 @@ class GeminiLiveBackend:
     max_fps = MAX_FPS
     CONNECT_TIMEOUT = 10.0  # seconds for the socket plus setupComplete
     BACKOFF: tuple[float, ...] = (0.5, 1.0, 2.0, 4.0)  # between reconnect attempts
+    BUSY_BACKOFF: tuple[float, ...] = (1.0, 2.0, 4.0)  # while Google still holds the old connection
     MAX_FAILURES = 5  # reconnect attempts in a row before giving up
     RECONNECT_BUDGET = 30.0  # seconds of trying before giving up
     AUDIO_BACKLOG_BYTES = INPUT_RATE * 2 * 50 // 1000  # ~50 ms of 16-bit mono
@@ -398,6 +413,7 @@ class GeminiLiveBackend:
         self.media_resolution = media_resolution or ""
         self._connect_fn: ConnectFn | None = connect
         self._clock: Callable[[], float] = time.monotonic
+        self._sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep  # between reconnect attempts (tests replace it)
 
         self._system = ""
         self._tools: list[ToolSpec] = []
@@ -407,6 +423,15 @@ class GeminiLiveBackend:
         self._spoken_text = False  # the service transcribes Voxling's speech: ignore plain text parts
         self._resumable = False  # the last handle update said "resumable now"
         self._go_away_at: float | None = None
+        self._calls_here: set[str] = set()  # tool calls of this session
+        self._old_calls: set[str] = set()  # tool calls of a session before a fresh one: results go out as notes
+        self._history: collections.deque[tuple[str, str]] = collections.deque(maxlen=HISTORY_LINES)
+        self._in_text = ""
+        self._out_text = ""
+        self.reconnects = 0  # connections restored in this conversation
+        self.fresh_sessions = 0  # ... of them, fresh sessions that had to start over
+        # Set by the session: what else a fresh session must know (the open request, its steps, the language).
+        self.restore_note: Callable[[], str] | None = None
 
         self._state = "new"  # new | connecting | open | reconnecting | closed
         self._ws: Any = None
@@ -541,9 +566,38 @@ class GeminiLiveBackend:
             response["scheduling"] = "SILENT" if quiet else "WHEN_IDLE"
         else:
             response.pop("scheduling", None)  # unsupported with blocking tools or extended thinking
+        if call_id and call_id in self._old_calls:
+            # Called before the connection had to start a fresh session: the new one has no such call.
+            self._old_calls.discard(call_id)
+            self._out.append(_Out("text", _dumps({"realtimeInput": {"text": self._old_result_note(name, response)}})))
+            self._kick()
+            return
         message = {"toolResponse": {"functionResponses": [{"id": call_id, "name": name, "response": response}]}}
         self._out.append(_Out("tool", _dumps(message)))
         self._kick()
+
+    @staticmethod
+    def _old_result_note(name: str, response: Any) -> str:
+        response = dict(response) if isinstance(response, Mapping) else {"result": response}
+        response.pop("scheduling", None)
+        return (f"[Voxling] The result of the {name} tool, which was called before the connection was renewed: "
+                f"{_clip(_dumps(response), 4000)}")
+
+    def summary_note(self) -> str:
+        """What was said so far, for a fresh session ("" when nothing was)."""
+        lines: list[str] = []
+        size = 0
+        for who, text in reversed(self._history):
+            line = f"{who}: {_clip(text, 300)}"
+            if size + len(line) > HISTORY_CHARS:
+                break
+            lines.append(line)
+            size += len(line) + 1
+        if not lines:
+            return ""
+        return ("[Voxling] The connection was renewed, so this is a new session with the same instructions. "
+                "What was said before, most recent last:\n" + "\n".join(reversed(lines)) +
+                "\nCarry on from here. Never repeat an action that was already done.")
 
     def events(self) -> AsyncIterator[LiveEvent]:
         return self._iter_events()
@@ -874,6 +928,8 @@ class GeminiLiveBackend:
                 if not isinstance(call, Mapping):
                     continue
                 args = _get(call, "args")
+                if _get(call, "id"):
+                    self._calls_here.add(str(_get(call, "id")))
                 self._emit(LiveEvent(
                     "tool_call",
                     call_id=str(_get(call, "id") or ""),
@@ -970,17 +1026,24 @@ class GeminiLiveBackend:
     def _end_in(self) -> None:
         if self._in_open:
             self._in_open = False
+            line, self._in_text = " ".join(self._in_text.split()), ""
+            if line:
+                self._history.append(("User", line))
             self._emit(LiveEvent("transcript_in", final=True))
 
     def _end_out(self) -> None:
         if self._out_open:
             self._out_open = False
+            line, self._out_text = " ".join(self._out_text.split()), ""
+            if line:
+                self._history.append(("Voxling", line))
             self._emit(LiveEvent("transcript_out", final=True))
 
     # -- reconnecting and ending
 
     async def _reconnect(self) -> bool:
-        """Restore the connection with the stored handle. False: gave up (``error`` and ``closed`` sent)."""
+        """Restore the connection with the stored handle, or failing that with a fresh session.
+        False: gave up (``error`` and ``closed`` sent)."""
         self._state = "reconnecting"
         self._go_away_at = None
         self._voice_active = False
@@ -989,20 +1052,30 @@ class GeminiLiveBackend:
         self._end_out()
         self._emit(LiveEvent("reconnecting"))
         old, self._ws = self._ws, None
-        await self._drop(old)
+        await self._drop(old)  # a clean close (1000) when the socket is still up, so Google lets the session go
         started = self._clock()
-        failures = 0
+        failures = busy = 0
         resume = True
         while not self._closing:
             left = self.RECONNECT_BUDGET - (self._clock() - started)
+            with_handle = resume and bool(self._handle)
             try:
                 ws = await self._open(resume=resume, timeout=left)
             except ProviderError as err:
                 kind = getattr(err, "kind", "")
-                if resume and self._handle and kind in ("expired", "handle"):
-                    # Google no longer knows the old session: start a fresh one rather
-                    # than end the conversation (what was said before is lost to the model).
-                    log.info("gemini live: the old session expired; starting a fresh one")
+                if with_handle and kind == "busy" and busy < len(self.BUSY_BACKOFF):
+                    # Google has not yet noticed that the old connection is gone (an abrupt drop): wait, then
+                    # try the same handle again.
+                    wait = self.BUSY_BACKOFF[busy]
+                    busy += 1
+                    log.info("gemini live: Google still holds the old connection; resuming again in %.0f s "
+                             "(%d of %d)", wait, busy, len(self.BUSY_BACKOFF))
+                    await self._sleep(wait)
+                    continue
+                if with_handle and kind in ("expired", "handle", "busy"):
+                    # Google no longer knows the old session, or keeps holding it: start a fresh one rather
+                    # than end the conversation. The session restores what the model needs to carry on.
+                    log.warning("gemini live: could not resume the session (%s); starting a fresh one", kind)
                     self._handle = ""
                     resume = False
                     continue
@@ -1014,20 +1087,56 @@ class GeminiLiveBackend:
                     log.warning("gemini live: gave up reconnecting after %d tries", failures)
                     await self._finish(_lost())
                     return False
-                await asyncio.sleep(self.BACKOFF[min(failures - 1, len(self.BACKOFF) - 1)])
+                await self._sleep(self.BACKOFF[min(failures - 1, len(self.BACKOFF) - 1)])
                 continue
             if self._closing:
                 await self._drop(ws)
                 return False
             self._ws = ws
             self._resumable = False
-            if not self._handle:
-                self._context_blocked = False
+            fresh = not with_handle
+            if fresh:
+                self._start_over()
+            self.reconnects += 1
+            log.info("gemini live: connection restored after %.1f s (%s; reconnect %d)",
+                     self._clock() - started, "fresh session" if fresh else "resumed", self.reconnects)
             self._state = "open"
-            self._emit(LiveEvent("ready"))
+            self._emit(LiveEvent("ready", fresh=fresh))
             self._kick()  # flush typed text and tool results that waited
             return True
         return False
+
+    def _start_over(self) -> None:
+        """A fresh session knows nothing of the old one: no open turn, no tool calls. Waiting results of
+        the old calls become notes, and a note of what was said goes first."""
+        self.fresh_sessions += 1
+        self._context_blocked = False
+        self._old_calls |= self._calls_here
+        self._calls_here.clear()
+        keep: list[_Out] = []
+        for item in self._out:
+            if item.kind == "tool":
+                try:
+                    reply = json.loads(item.text)["toolResponse"]["functionResponses"][0]
+                except (ValueError, KeyError, IndexError, TypeError):
+                    continue
+                self._old_calls.discard(str(reply.get("id") or ""))
+                note = self._old_result_note(str(reply.get("name") or "a"), reply.get("response"))
+                keep.append(_Out("text", _dumps({"realtimeInput": {"text": note}})))
+            else:
+                keep.append(item)
+        self._out.clear()
+        self._out.extend(keep)
+        note = self.summary_note()
+        try:
+            extra = (self.restore_note() if self.restore_note is not None else "") or ""
+        except Exception:  # noqa: BLE001 - the note is a help, never a reason to fail the reconnect
+            log.warning("gemini live: the restore note failed", exc_info=True)
+            extra = ""
+        note = "\n".join(part for part in (note, extra) if part)
+        if note:
+            message = {"clientContent": {"turns": [{"role": "user", "parts": [{"text": note}]}], "turnComplete": False}}
+            self._out.appendleft(_Out("note", _dumps(message)))
 
     async def _finish(self, err: ProviderError | None) -> None:
         """End for good from inside: ``error`` (if any), then ``closed``."""
@@ -1058,6 +1167,10 @@ class GeminiLiveBackend:
             return
         if ev.kind == "closed":
             self._closed_emitted = True
+        elif ev.kind == "transcript_in" and not ev.final:
+            self._in_text += ev.text
+        elif ev.kind == "transcript_out" and not ev.final:
+            self._out_text += ev.text
         self._events.put_nowait(ev)
 
 

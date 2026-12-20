@@ -637,6 +637,9 @@ class OpenAIRealtimeBackend:
         self._in_text = ""
         self._out_text = ""
         self._history: collections.deque[tuple[str, str]] = collections.deque(maxlen=HISTORY_LINES)
+        # Set by the session: what else a new session must know (the open request, its steps, the language).
+        self.restore_note: Callable[[], str] | None = None
+        self.reconnects = 0  # connections restored in this conversation (each one a fresh session)
 
     def __repr__(self) -> str:
         return f"OpenAIRealtimeBackend(model={self.model!r}, state={self._state!r})"
@@ -1548,11 +1551,20 @@ class OpenAIRealtimeBackend:
                 return False
             self._ws = ws
             note = self.summary_note()
+            try:
+                extra = (self.restore_note() if self.restore_note is not None else "") or ""
+            except Exception:  # noqa: BLE001 - the note is a help, never a reason to fail the reconnect
+                log.warning("openai realtime: the restore note failed", exc_info=True)
+                extra = ""
+            note = "\n".join(part for part in (note, extra) if part)
+            self.reconnects += 1
+            log.info("openai realtime: connection restored after %.1f s (fresh session; reconnect %d)",
+                     self._clock() - started, self.reconnects)
             if note:
                 # A "note": it asks for no answer, and a further reconnect drops it for a fresh one.
                 self._out.appendleft(_Out("note", self._message(note)))
             self._state = "open"
-            self._emit(LiveEvent("ready"))
+            self._emit(LiveEvent("ready", fresh=True))
             self._maybe_respond()
             self._kick()  # flush typed text and tool results that waited
             return True
