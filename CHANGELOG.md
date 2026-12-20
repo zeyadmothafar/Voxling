@@ -11,6 +11,16 @@ and 0.5.3 have draft releases.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A dropped connection no longer ends the conversation.** When the line to
+  Gemini Live dropped in the middle of a job, Google sometimes still held the
+  old connection and refused the reconnect, and Voxling gave up. Now it waits
+  and tries again. If Google still holds the old connection, Voxling starts a
+  new session and tells it what was said, your request and the steps already
+  done. The screen says "The connection dropped for a moment. Voxling is
+  back." and the job carries on.
+
 ## [0.5.3] - draft release
 
 ### Changed

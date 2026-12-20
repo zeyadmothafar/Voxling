@@ -117,7 +117,9 @@ class LiveEvent:
     """One thing the backend reports. ``kind`` says which fields matter.
 
     ============== ===========================================================
-    ready          connected (or reconnected) and set up
+    ready          connected (or reconnected) and set up; ``fresh``: after a
+                   reconnect, a new session that remembers nothing the backend
+                   did not restore (``restore_note``)
     audio          ``audio``: speech to play, 24 kHz PCM
     transcript_in  ``text``: what the user said (a piece, not the whole line);
                    ``final`` ends the line
@@ -146,6 +148,7 @@ class LiveEvent:
     usage: LiveUsage | None = None
     retryable: bool = False
     hint: str = ""  # what the user can do about an error
+    fresh: bool = False  # ``ready`` after a reconnect that had to start a new session
 
 
 @runtime_checkable
