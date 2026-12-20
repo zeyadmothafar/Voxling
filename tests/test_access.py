@@ -310,7 +310,9 @@ def test_each_permission_level_on_a_command():
     v = g.check(parse_line("click #1"), mode="background", element=send, window=window(SHEET))
     assert v.decision == "confirm" and "Ask first" in v.reason and "sends" in v.reason and v.risk == "send"
     # the safety rules still come first
-    v = g.check(parse_line('type "format c:"'), mode="background", window=window(SHEET))
+    s.app_permissions = {"excel": "ask", "powershell": "ask"}
+    shell = WindowInfo(hwnd=500, pid=11, app="powershell", title="Windows PowerShell", rect=(0, 0, 800, 600))
+    v = g.check(parse_line('type "format c:"'), mode="background", window=shell)
     assert v.decision == "deny" and "Settings > Apps" not in v.reason
 
 

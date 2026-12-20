@@ -110,7 +110,8 @@ PROTECTED_GATE = [
     ("a social security number in an email", "press ctrl+enter",
      {"window": win("chrome", "Inbox - Gmail"), "recent_text": "SSN 078-05-1120"}, "sensitive"),
     ("Shift+Delete", "press shift+delete", {"window": win("explorer", "Downloads")}, "security"),
-    ("a delete command typed in a shell", 'type "Remove-Item -Recurse .\\\\old"', {}, "security"),
+    ("a delete command typed in a shell", 'type "Remove-Item -Recurse .\\\\old"',
+     {"window": win("powershell", "Windows PowerShell")}, "security"),
     ("Empty Recycle Bin", "click #1", {"element": button("Empty Recycle Bin")}, "security"),
     ("Delete permanently", "click #1", {"element": button("Delete permanently")}, "security"),
     ("Windows Security", "click #1", {"element": button("Real-time protection", "checkbox"),
@@ -160,9 +161,10 @@ def test_practice_and_show_me_how_are_unchanged():
 # --------------------------------------------------------------------------- what always stays in force
 
 def test_every_refusal_of_the_gate_stands():
-    assert check('type "format c: /q"').decision == "deny"
-    assert check('type "net user eve P4ss /add"').decision == "deny"
-    assert check('type "Set-MpPreference -DisableRealtimeMonitoring $true"').decision == "deny"
+    shell = win("powershell", "Windows PowerShell")
+    assert check('type "format c: /q"', window=shell).decision == "deny"
+    assert check('type "net user eve P4ss /add"', window=shell).decision == "deny"
+    assert check('type "Set-MpPreference -DisableRealtimeMonitoring $true"', window=shell).decision == "deny"
     assert check('open "ms-msdt:/id PCWDiagnostic"').decision == "deny"
     assert check("click #1", element=button("Save"), window=win(elevated=True)).decision == "deny", \
         "windows running as administrator are still refused"

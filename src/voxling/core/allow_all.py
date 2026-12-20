@@ -489,8 +489,11 @@ def command_category(command: str) -> str:
     deletes for good), passwords and keys, or files and data sent off the PC. "" for an ordinary command."""
     if not command or not str(command).strip():
         return ""
+    from .installs import install_script
     from .safety import _shell_text
 
+    if install_script(str(command)) is not None:
+        return SECURITY  # it downloads a program and runs it: Allow everything still asks
     norm = _shell_text(str(command))
     for category, pattern in _COMMAND_RULES:
         if pattern.search(norm):
