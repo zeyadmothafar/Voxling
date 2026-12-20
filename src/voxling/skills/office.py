@@ -59,6 +59,7 @@ from ..core.text import N_, fmt, fmt_n, join, marked
 from ..core.ziplimit import ZipLimitError, read_member
 from .base import (REGISTRY, SAFE, AmbiguousFileName, FunctionSkill, Risk, SkillContext, SkillResult, UnsafePath,
                    register)
+from .chart_layout import layout_in
 from .files import _area_label, area, is_secret_file
 
 log = logging.getLogger("voxling.skills.office")
@@ -1660,10 +1661,15 @@ def _save_target(raw: str, kind: str | None, ctx: SkillContext, allowed: tuple[s
 
 
 def _save_risk(label: str, allowed: tuple[str, ...]):
+    """Saving asks only when it would replace a file that is not the document's own, or writes somewhere unusual
+    (a system folder, another profile, AppData, the top of a drive). Saving the document to its own file (no path:
+    in place; the runner turns its own path into that) or over a file Voxling made in this conversation asks
+    nothing: on 20 Dec "save this Excel sheet" asked "Saves the changes over the Excel file on disk?", the answer
+    tool lost the yes, and the request stalled."""
     def risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
         raw = args.get("path")
         if not raw:
-            return Risk("confirm", fmt("Saves the changes over the {app} file on disk.", app=label), "files")
+            return SAFE  # in place: the file the user opened, or one Voxling saved, gets the changes they asked for
         try:
             ctx.resolve_path(raw)
         except UnsafePath as exc:
@@ -1684,11 +1690,61 @@ def _save_risk(label: str, allowed: tuple[str, ...]):
         if kind:  # another user's profile, AppData (Startup lives there), the top of a drive
             return Risk("confirm", fmt("Saves a file into {area} ({folder}).", area=_area_label(kind),
                                        folder=str(p.parent)), "privacy")
-        if p.exists():
+        if p.exists() and not _made_here(p, ctx):
             return Risk("confirm", fmt("Replaces the existing file {file}.", file=p.name), "files")
         return SAFE
 
     return risk
+
+
+def _made_here(p: Path, ctx: SkillContext) -> bool:
+    """``p`` is a file Voxling made in this conversation (``SkillContext.made``)."""
+    try:
+        target = os.path.normcase(str(p.resolve()))
+        return any(os.path.normcase(str(Path(m).resolve())) == target for m in ctx.made or ())
+    except (OSError, ValueError):
+        return False
+
+
+async def saves_over_itself(skill: str, args: dict[str, Any], ctx: SkillContext) -> bool:
+    """A save skill's ``path`` is the file the document was opened from (or last saved to): saving there is saving
+    in place. False when it is another file, or that can't be told."""
+    key = next((k for _p, _c, sk, k, _e in _UNSAVED_KINDS if sk == skill), "")
+    raw = args.get("path")
+    if not key or not raw:
+        return False
+    allowed = {"office.excel_save": _EXCEL_SAVE_TYPES, "office.word_save": _WORD_SAVE_TYPES,
+               "office.ppt_save": _PPT_SAVE_TYPES}.get(skill)
+    try:
+        target, _kind = _save_target(str(raw), args.get("format"), ctx, allowed)
+    except (OfficeError, UnsafePath, ValueError):
+        return False
+    if not target.is_file():
+        return False  # a new file: nothing to replace
+    wanted = str(args.get(key) or "").strip()
+
+    def own(com: ComLayer) -> str:
+        for progid, collection, save_skill, _key, _ext in _UNSAVED_KINDS:
+            if save_skill != skill:
+                continue
+            app = com.active(progid)
+            if app is None:
+                return ""
+            docs = [getattr(app, _ACTIVE_DOC[progid])] if not wanted else [
+                d for d in getattr(app, collection)
+                if str(getattr(d, "Name", "") or "").casefold() in (wanted.casefold(), PureWindowsPath(
+                    wanted).name.casefold())]
+            for doc in docs[:1]:
+                return str(getattr(doc, "FullName", "") or "")
+        return ""
+
+    try:
+        full = await _job("Office", own)
+    except Exception:  # noqa: BLE001 - can't tell: it asks as before
+        return False
+    if not full or not PureWindowsPath(full).parent.name:
+        return False
+    return os.path.normcase(os.path.normpath(full)) == os.path.normcase(os.path.normpath(str(target)))
 
 
 def _ready_to_write(p: Path) -> None:
@@ -3741,13 +3797,17 @@ _ARRANGE_HOW = {("right", "column"): N_("one under another, right of the data"),
 
 
 def arrange_layout(raw: Any) -> str:
-    """row (side by side) or column (one under another), from words such as "next to each other"; "" if none."""
+    """row (side by side) or column (one under another), from words such as "next to each other" or "stacked",
+    the user's own words included ("put them side by side"); "" if none."""
     key = "".join(re.findall(r"[a-z]+", str(raw or "").lower()))
-    if not key:
+    if not key and not str(raw or "").strip():
         return ""
-    if key not in _ARRANGE_LAYOUTS:
+    if key in _ARRANGE_LAYOUTS:
+        return _ARRANGE_LAYOUTS[key]
+    found = layout_in(str(raw))
+    if not found:
         raise OfficeError(N_("Charts go in a row (side by side) or a column (one under another)."))
-    return _ARRANGE_LAYOUTS[key]
+    return found
 
 
 def arrange_place(raw: Any) -> tuple[str, Any]:
@@ -3829,6 +3889,34 @@ def _clear_of_charts(ws: Any, obj: Any, gap: float = ARRANGE_GAP) -> str:
     return under
 
 
+ARRANGE_LEVEL = 2.0  # points: tops in a row (or left edges in a column) this close are level
+
+
+def _layout_problems(boxes: list[tuple[float, float, float, float]], layout: str, gap: float) -> list[str]:
+    """What the read-back boxes (left, top, width, height) show against the layout asked for: a row has every top
+    level and each chart right of the one before, a gap apart; a column has every left edge lined up and each chart
+    under the one before. Excel's own numbers, never the ones just set."""
+    if len(boxes) < 2:
+        return []
+    along, across = (0, 1) if layout == "row" else (1, 0)  # a row runs along the lefts, a column along the tops
+    level = [b[across] for b in boxes]
+    problems: list[str] = []
+    if max(level) - min(level) > ARRANGE_LEVEL:
+        problems.append(fmt("the charts are not side by side: their tops are {tops} points", tops=", ".join(
+            f"{t:g}" for t in level)) if layout == "row" else
+            fmt("the charts are not one under another: their left edges are {lefts} points",
+                lefts=", ".join(f"{x:g}" for x in level)))
+        return problems
+    ordered = sorted(boxes, key=lambda b: b[along])
+    size = 2 if layout == "row" else 3  # width for a row, height for a column
+    for a, b in zip(ordered, ordered[1:]):
+        if b[along] - (a[along] + a[size]) < min(gap, ARRANGE_GAP) - ARRANGE_LEVEL:
+            problems.append(N_("the charts are not a gap apart in a row") if layout == "row" else
+                            N_("the charts are not a gap apart in a column"))
+            break
+    return problems
+
+
 def _arrange_plan(args: dict[str, Any]) -> dict[str, Any]:
     """The arrangement asked for, checked before Excel is touched."""
     place = arrange_place(args.get("place"))
@@ -3850,6 +3938,33 @@ def _arrange_plan(args: dict[str, Any]) -> dict[str, Any]:
         raise OfficeError(N_("charts is a list of chart names or titles, such as [\"Chart 1\", \"Chart 2\"]."))
     names = [str(n).strip() for n in names or [] if str(n).strip()][:50]
     return {"place": place, "layout": layout, "gap": gap, "size": sizes, "charts": names}
+
+
+async def charts_on_sheet(workbook: str, sheet: str) -> set[str] | None:
+    """The names of the charts on a sheet now (the runner checks the charts a request made are still there);
+    None when that can't be told (Excel closed, the workbook or sheet gone)."""
+    def work(com: ComLayer) -> set[str]:
+        app, _ = _get_app(com, EXCEL, start=False)
+        wb, _ = _workbook(app, workbook, create=False)
+        ws, _ = _sheet(com, wb, sheet, create=False)
+        return {str(o.Name) for o in _chart_objects(ws)}
+
+    try:
+        return await _job("Excel", work)
+    except Exception:  # noqa: BLE001 - can't tell
+        return None
+
+
+def _describe_arrange(a: dict[str, Any]) -> str:
+    """The receipt's line: the layout the skill will use (below the data with none given is a row)."""
+    try:
+        plan = _arrange_plan(a)
+        layout, place = plan["layout"], plan["place"][0]
+    except OfficeError:
+        layout, place = str(a.get("layout") or ""), str(a.get("place") or "")
+    how = {"row": "side by side", "column": "one under another"}.get(layout, layout or "one under another")
+    where = {"right": "right of the data", "below": "below the data"}.get(place, str(a.get("place") or place))
+    return f"Arrange {', '.join(map(str, a.get('charts') or [])) or 'the charts'} on {_where(a)} ({how}, {where})."
 
 
 async def _excel_charts_arrange(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -3937,9 +4052,12 @@ async def _excel_charts_arrange(args: dict[str, Any], ctx: SkillContext) -> Skil
                 for name in mine:
                     if _overlap(boxes[name], cells):
                         problems.append(fmt("{chart} covers the data", chart=name))
+            problems.extend(_layout_problems([boxes[n] for n in mine], layout, gap))
             seen = "; ".join(f"{n} left {boxes[n][0]:g}, top {boxes[n][1]:g}, {boxes[n][2]:g} x {boxes[n][3]:g}"
                              for n in mine)
-            seen += "; " + (", ".join(problems) if problems else "no chart overlaps another or the data")
+            seen += "; " + (", ".join(problems) if problems else
+                            f"{'side by side, tops level' if layout == 'row' else 'one under another, lined up'}; "
+                            "no chart overlaps another or the data")
             result["problems"] = problems
             result["charts"] = [{"chart": n, "title": _chart_title(o.Chart), "left": boxes[n][0],
                                  "top": boxes[n][1], "width": boxes[n][2], "height": boxes[n][3],
@@ -3972,7 +4090,13 @@ async def _excel_charts_arrange(args: dict[str, Any], ctx: SkillContext) -> Skil
     summary = fmt_n("Arranged {n} chart on {sheet} {how}: {where}.", "Arranged {n} charts on {sheet} {how}, {gap} "
                     "points apart: {where}.", len(data["charts"]), sheet=data["sheet"], how=how,
                     gap=f"{gap:g}", where=where_now)
-    summary += " " + N_("Read back from Excel: no chart overlaps another or the data.")
+    if len(data["charts"]) >= 2:
+        summary += " " + (N_("Read back from Excel: side by side, their tops level, and no chart overlaps another "
+                             "or the data.") if layout == "row" else
+                          N_("Read back from Excel: one under another, their left edges lined up, and no chart "
+                             "overlaps another or the data."))
+    else:
+        summary += " " + N_("Read back from Excel: no chart overlaps another or the data.")
     return SkillResult(True, summary, data, **back)
 
 
@@ -4339,27 +4463,27 @@ _add("office.excel_chart_update",
                   or "nothing") + ".")
 
 _add("office.excel_charts_arrange",
-     "Separate charts ALREADY on a sheet so none overlaps another or the data: side by side or one under "
-     "another, right of or below the data, a gap apart, one size; every chart's place is read back. Use it "
-     "for \"separate them\", \"next to each other\", \"move the charts below the table\". Default: every chart on "
-     "the sheet, one under another right of the data.",
+     "Lay charts in a row or column. Arrange charts ALREADY on a sheet; layout row: side by side, next to "
+     "each other, in a row; column: one under another, stacked, above each other; always give layout, or the "
+     "user's own words for it. None overlaps "
+     "another or the data; right of or below the data, a gap apart, one size; read back, layout included. Use it "
+     "for \"separate them\", \"put them side by side\", \"move the charts below the table\". Default: every chart on "
+     "the sheet, right of the data.",
      {"type": "object", "properties": {
+         "layout": {"type": "string",
+                    "description": "row: side by side (\"next to each other\", \"in a row\"); column: one under "
+                                   "another (\"stacked\", \"above each other\"). Or the user's own words for it."},
          "charts": {"type": "array", "items": {"type": "string"},
                     "description": "Chart names or titles, in order. Default: every chart on the sheet."},
          "place": {"type": "string", "description": "\"right\" (right of the data, the default), \"below\" (below "
                                                     "the data), a cell such as H2, or a move from where they are "
                                                     "now (\"right 3\", \"up\")."},
-         "layout": {"type": "string", "enum": ["row", "column"],
-                    "description": "row: side by side (\"next to each other\"); column: one under another. "
-                                   "Default: column right of the data, row below it."},
          "gap": {"type": "number", "description": "Points between charts (default 15, about one row)."},
          "size": {"type": "string", "enum": list(_CHART_SIZES)},
          "width": {"type": "number", "description": "Width of every chart in points. Default: the first chart's."},
          "height": {"type": "number", "description": "Height of every chart in points."},
          "workbook": _WB_PARAM, "sheet": _SHEET_PARAM}},
-     _excel_charts_arrange,
-     lambda a: f"Arrange {', '.join(map(str, a.get('charts') or [])) or 'the charts'} on {_where(a)} "
-               f"({a.get('layout') or 'one under another'}, {a.get('place') or 'right of the data'}).")
+     _excel_charts_arrange, _describe_arrange)
 
 _add("office.excel_save",
      "Save a workbook: no path saves it in place; a path saves as xlsx, csv (one sheet) or pdf.",
@@ -5819,6 +5943,10 @@ _ARRANGE_ALIASES = {"move_to": "place", "position": "place", "location": "place"
 
 _ARRANGE_PHRASES = ("nexttoeachother", "sidebyside", "besideeachother", "undereachother", "oneundertheother",
                     "oneunderanother", "belowoneanother", "inarow", "inacolumn", "stacked")
+_LAYOUT_PHRASE = re.compile(r"(?i)\b(?:put|place|arrange|move|set|them|it|the charts|both|so they are|so they're|"
+                            r"and)?\s*(?:next to each other|next to one another|side[- ]by[- ]side|beside each other|"
+                            r"one (?:under|below|above|on top of) (?:the other|another)|(?:under|above|below|on top "
+                            r"of) each other|stacked|in a (?:row|column)|in one (?:row|column))\b")
 
 
 def _normalize_arrange(args: dict[str, Any]) -> dict[str, Any]:
@@ -5837,17 +5965,15 @@ def _normalize_arrange(args: dict[str, Any]) -> dict[str, Any]:
         text = out.get(key)
         if isinstance(text, str):
             words = "".join(re.findall(r"[a-z]+", text.lower()))
-            for phrase in _ARRANGE_PHRASES:
-                if phrase in words:  # "next to each other below the table"
-                    out.setdefault("layout", _ARRANGE_LAYOUTS[phrase])
-                    if key == "place":
-                        rest = re.sub(r"(?i)\b(?:next to each other|side by side|beside each other|one under "
-                                      r"(?:the other|another)|under each other|stacked|in a (?:row|column))\b",
-                                      " ", text)
-                        out["place"] = " ".join(rest.split())
-                        if not out["place"]:
-                            del out["place"]
-                    break
+            said = next((_ARRANGE_LAYOUTS[phrase] for phrase in _ARRANGE_PHRASES if phrase in words), "") or \
+                layout_in(text)
+            if said:  # "next to each other below the table", "put them side by side"
+                if key == "layout" or not isinstance(out.get("layout"), str) or not out["layout"].strip():
+                    out["layout"] = said
+                if key == "place":
+                    out["place"] = " ".join(_LAYOUT_PHRASE.sub(" ", text).split())
+                    if not out["place"]:
+                        del out["place"]
     if isinstance(out.get("layout"), str):
         try:
             out["layout"] = arrange_layout(out["layout"]) or out["layout"]
@@ -5975,6 +6101,38 @@ def _never_saved(com: ComLayer, skill: str, wanted: str) -> tuple[str, str, str]
             return None
         return key, name, _title_file_name(progid, doc, name, ext)
     return None
+
+
+async def open_saved_document(text: str) -> tuple[str, str, str, str] | None:
+    """``(save skill, its document argument, the open document's name, its file)`` for an Office document open in
+    Word, Excel or PowerPoint that was saved before and is named by ``text`` (its full path, or its name); None when
+    there is none (a never-saved one is saved by the draft's own step, ``save_unsaved_attachments``)."""
+    text = str(text or "").strip()
+    if not text:
+        return None
+    by_path = bool(PureWindowsPath(text).parent.name)
+    want = os.path.normcase(os.path.normpath(text)) if by_path else text.casefold()
+
+    def find(com: ComLayer) -> tuple[str, str, str, str] | None:
+        for progid, collection, skill, key, _ext in _UNSAVED_KINDS:
+            try:
+                app = com.active(progid)
+                docs = list(getattr(app, collection)) if app is not None else []
+            except Exception:  # noqa: BLE001 - not installed, not answering
+                continue
+            for doc in docs:
+                name, full = str(getattr(doc, "Name", "") or ""), str(getattr(doc, "FullName", "") or "")
+                if not str(getattr(doc, "Path", "") or ""):
+                    continue
+                if (os.path.normcase(os.path.normpath(full)) == want if by_path else
+                        want in (name.casefold(), PureWindowsPath(name).stem.casefold())):
+                    return skill, key, name, full
+        return None
+
+    try:
+        return await _job("Office", find)
+    except Exception:  # noqa: BLE001 - can't tell
+        return None
 
 
 async def never_saved_file(skill: str, args: dict[str, Any]) -> tuple[str, str, str] | None:

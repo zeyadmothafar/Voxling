@@ -305,6 +305,21 @@ def _step_line(ev: LiveEvent, result: dict[str, Any]) -> str:
     return f"{name}: {ok}. {' '.join(what.split())[:160]}".strip()
 
 
+def _layout_asked(request: str, steps: list[str]) -> str:
+    """How the request's charts were to be laid out: the user's words first ("side by side"), else the last
+    arrange step's ("Arranged 2 charts on Sheet1 side by side..."); "" when nothing arranged charts."""
+    from ...skills.chart_layout import layout_in
+
+    said = layout_in(request)
+    if said:
+        return said
+    for line in reversed(steps):
+        head, _, what = line.partition(". ")
+        if head.startswith("skill office.excel_charts_arrange:") and what.startswith(("Arranged", "Tried to arrange")):
+            return layout_in(what.split(":", 1)[0])  # "Arranged 2 charts on Sheet1 side by side, ...: Chart 1 at..."
+    return ""
+
+
 def _step_key(line: str) -> str:
     """A step line without its numbers (a chart's name, a count, a time): the same step done again is the same."""
     line = line.replace(" (after the user's yes)", "")
@@ -2169,7 +2184,8 @@ class LiveSession:
             return
         self._job_screen_checked = True
         front = getattr(getattr(getattr(self.tools, "_cache", None), "window", None), "title", "") or ""
-        question = {"question": done_question(request, str(front)), "compare": True, "strict": True}
+        question = {"question": done_question(request, str(front), _layout_asked(request, self._job_steps)),
+                    "compare": True, "strict": True}
         started = time.perf_counter()
         self.tool_started()
         # Like a tool call: it takes the tools' lock (an act the model starts meanwhile waits for it)

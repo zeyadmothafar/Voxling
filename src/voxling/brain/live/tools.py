@@ -85,7 +85,11 @@ def _changes_screen(cmd: Command) -> bool:
 MAX_LINES = 20  # a call over this is refused, which costs the model a round trip
 LOOK_LIMIT = 60
 SLOW_CALL_S = 8.0  # a tool call slower than this logs where its time went
-CONFIRM_GRACE_S = 2.0  # how long confirm(approved=True) waits for the user's "yes" transcript to arrive
+CONFIRM_GRACE_S = 3.0  # how long confirm(approved=True) waits for the user's "yes" transcript to arrive
+CONFIRM_HEARING_S = 6.0  # ... and longer while the user is still speaking or their words are being written out
+NOT_HEARD_YES = ("Waiting for the user: I did not hear them say yes yet, so nothing ran. Ask them aloud in a few "
+                 "words; when they answer, Voxling runs the step itself and tells you how it went. Do not call "
+                 "confirm again before they answer.")
 
 # Time limits per tool call (``LiveTools.limits``; tests shorten them). A call still running then
 # answers STUCK and lets go of the tools' lock, so the conversation keeps working; whatever is stuck
@@ -852,7 +856,8 @@ def screen_summary(obs: Observation) -> str:
                  "shift_rows move it from where it is; for the parts inside it, title_position moves the title: "
                  "center, middle, left, right; title_size and title_bold style it; x_axis_title, y_axis_title and "
                  "data_label_position; several charts apart, side by side or below the data: "
-                 "office.excel_charts_arrange, never a new chart); never drag it.")
+                 "office.excel_charts_arrange with layout row (side by side) or column (one under another), never "
+                 "a new chart); never drag it.")
     text = head + " " + controls_text(obs)
     if obs.window is not None and obs.window.app.casefold() in OFFICE_WINDOWS:
         text += OFFICE_HINT
@@ -2980,10 +2985,37 @@ class LiveTools:
                 await asyncio.wait_for(asyncio.shield(pc.decision), self.confirm_grace_s)
             except asyncio.TimeoutError:
                 pass
+        # Still speaking, or the words not written out yet: the yes is on its way (20 Dec, 21:57: this answered
+        # "not heard" 0.1 s before the user's yes came, the save ran on that yes, and the model, told it had not
+        # been heard, went quiet).
+        loop = asyncio.get_running_loop()
+        end = loop.time() + CONFIRM_HEARING_S
+        while not pc.decision.done() and self._hearing_user(pc.raised_at) and loop.time() < end:
+            try:
+                await asyncio.wait_for(asyncio.shield(pc.decision), 0.25)
+            except asyncio.TimeoutError:
+                pass
         if not pc.decision.done():
-            pc.model_waiting = False
-            return {"ok": False, "error": "I did not hear the user say yes. Ask them."}
+            pc.model_waiting = False  # the outcome, once the user answers, goes to the model as a note
+            _kind("waiting_for_yes")
+            return {"ok": False, "waiting": True, "error": NOT_HEARD_YES}
         return await self._await_continuation(pc)
+
+    def _hearing_user(self, since: float) -> bool:
+        """The user is speaking now, a line of theirs is still being written out, or they spoke after the question
+        (``since``) and no line of that has been finished yet: the transcript of a yes is still on its way."""
+        h = self.h
+        try:
+            talking = getattr(h, "_talking", None)
+            if callable(talking) and talking(quiet=True):
+                return True
+            if str(getattr(h, "_in_line", "") or "").strip():
+                return True
+            spoke = float(getattr(h, "_speech_at", 0.0) or 0.0)
+            line = getattr(h, "_line_at", None)
+            return bool(spoke) and spoke >= since and (line is None or float(line) < spoke)
+        except Exception:  # noqa: BLE001 - a host without these: nothing more to wait for
+            return False
 
     async def _await_continuation(self, pc: Pending) -> dict:
         if pc.continuation is None:

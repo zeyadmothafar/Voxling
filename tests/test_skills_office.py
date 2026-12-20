@@ -938,8 +938,9 @@ def test_save_risks(ctx, tmp_path):
         (docs / f"old.{ext}").write_text("x")
         r = _risk(name, ctx, path=f"old.{ext}")
         assert (r.level, r.kind) == ("confirm", "files")
-        r = _risk(name, ctx)  # in place: over the file on disk
-        assert (r.level, r.kind) == ("confirm", "files")
+        assert _risk(name, ctx).level == "safe"  # in place: the document's own file asks nothing (20 Dec)
+        made = SkillContext(settings=None, home=tmp_path, made=(str(docs / f"old.{ext}"),))
+        assert _risk(name, made, path=f"old.{ext}").level == "safe"  # a file Voxling made here: no question
     (docs / "old.pdf").write_text("x")
     assert _risk("office.excel_save", ctx, path="old", format="pdf").level == "confirm"
     windir = Path(office.os.environ.get("SystemRoot", r"C:\Windows"))
