@@ -42,6 +42,7 @@ class FakeLiveBackend:
         self.audio: list[bytes] = []
         self.audio_ends = 0
         self.frames: list[bytes] = []
+        self.stills: list[bytes] = []
         self.texts: list[str] = []
         self.tool_results: list[tuple[str, str, dict, bool]] = []
         self._queue: asyncio.Queue[Any] | None = None
@@ -67,6 +68,9 @@ class FakeLiveBackend:
 
     async def send_frame(self, jpeg: bytes) -> None:
         self.frames.append(jpeg)
+
+    async def send_still(self, jpeg: bytes) -> None:
+        self.stills.append(jpeg)
 
     async def send_text(self, text: str) -> None:
         self.texts.append(text)

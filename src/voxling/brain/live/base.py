@@ -172,7 +172,8 @@ class LiveBackend(Protocol):
         calls this method for that too."""
 
     async def send_frame(self, jpeg: bytes) -> None:
-        """One screen frame."""
+        """One screen frame. A backend may also offer ``async send_still(jpeg)``: one picture that goes out
+        now, past its frame rate (a sharp picture of the window for look and check)."""
 
     async def send_text(self, text: str) -> None:
         """Something the user typed, or a note from Voxling itself."""
