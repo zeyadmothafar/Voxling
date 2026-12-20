@@ -17,7 +17,7 @@ updated.
 ---
 
 ## 2026-12-20: Grok and Cursor are one connection, Grok Build
-Status: Open (branch `claude/grok-build-merge-1dde12`, not pushed; full suite running).
+Status: Fixed (branch `claude/grok-build-merge-1dde12`, not pushed). Full suite: 7360 passed, 10 skipped.
 Settings > Connections showed two cards, "Grok" and "Cursor", for one product: Cursor was renamed **Grok
 Build** on 2026-11-30, and both cards' "Get it" opened the same page.
 - **One entry:** `grok-build` ("Grok Build", with a small "formerly Cursor" note) replaces the `grok` and
