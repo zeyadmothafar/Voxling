@@ -368,6 +368,13 @@ pays or changes your account asks first. Practice mode never calls an app.
 Sign-ins are kept in Windows Credential Manager. To add other servers, turn on
 **Let me add my own servers** and read the warning.
 
+Voxling can also ask the AI apps on your PC: ChatGPT (Codex), Claude (Claude
+Code), Antigravity and Grok Build (formerly Cursor). Say "Ask Claude …" or "Ask
+Grok …" ("Ask Cursor …" works too). Voxling needs each app's command-line tool.
+When only the desktop app is installed, its card under **AI assistants on this
+PC** says so, and **Get it** opens the official install page. Each app runs in a
+read-only or ask-first mode, and Voxling asks you once before it first runs.
+
 Details: [docs/connections.md](docs/connections.md).
 
 ## Privacy and safety

@@ -487,7 +487,7 @@ class ConnectionManager:
         """Ask an approved command-line app whether it is signed in (its own quick check, hidden), unless that
         was asked lately or is under way. Afterwards the app is READY or NEEDS_SIGN_IN. None: nothing to do."""
         spec = self.spec(server_id)
-        preset = cli.cli_preset(server_id) if spec is not None and spec.curated else None
+        preset = cli.resolved(spec)[1] if spec is not None and spec.curated and spec.transport == "cli" else None
         if spec is None or spec.transport != "cli" or preset is None or not preset.status_args:
             return None
         if self.needs_approval(server_id):  # nothing runs before the user's yes

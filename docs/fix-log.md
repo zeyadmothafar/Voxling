@@ -16,6 +16,29 @@ updated.
 
 ---
 
+## 2026-12-20: Grok and Cursor are one connection, Grok Build
+Status: Fixed (branch `claude/grok-build-merge-1dde12`, not pushed). Full suite: 7360 passed, 10 skipped.
+Settings > Connections showed two cards, "Grok" and "Cursor", for one product: Cursor was renamed **Grok
+Build** on 2026-11-30, and both cards' "Get it" opened the same page.
+- **One entry:** `grok-build` ("Grok Build", with a small "formerly Cursor" note) replaces the `grok` and
+  `cursor` presets. `CliPreset.variants` holds its two command-line tools: the Grok Build CLI (`grok` or
+  `grok-build`, `%USERPROFILE%\.grok\bin`), then Cursor's agent CLI (`cursor-agent` or `agent`). `cli.resolved`
+  runs the first one found, with that tool's own arguments, answer field, sign-in check and safe mode (unchanged
+  from 0.5.2). A ready-made id may now hold a hyphen (`CURATED_ID_RE`). Ids of the user's own servers still may not.
+- **Editor launchers skipped:** on this PC the desktop app's `resources\app\bin` is on PATH, and its
+  `grok-build.cmd` and `cursor.cmd` open the editor. A program found there is never taken for the CLI.
+- **Saved state** moves once (`store._rename`): on if either was on. The yes and the changes come from the one
+  used most (on and approved, then on, then approved, then changed; Grok first), so the approval still fits the
+  program it was given for. One log line. Old ids in `_KNOWN_CLI` map to `grok-build`.
+- **Voice:** the prompts and the catalogue name Grok Build once. Its line in the catalogue says "also Grok,
+  Cursor". `mcp.grok.ask` and `mcp.cursor.ask` still reach it but are not named to the model.
+- **Translations:** 2 new strings in ar/es/fr/nl, 3 unused ones removed; `--check --strict`: 0 issues.
+- **Checked on this PC** (read-only, offscreen, temp `VOXLING_HOME`): one card; state "The Grok Build app is on
+  this PC, but Voxling needs its command-line tool to ask it questions.", button "Get it"; nothing was started.
+- Seen in passing, not from this change: `test_turn_on_sign_in_and_try_it` fails when `test_connections_ui.py`
+  and `test_connections_mcp.py` run in one pytest call. It also fails on the base commit 7d683f1, and passes
+  when the UI file runs alone.
+
 ## 2026-12-20: Arabic in Tajawal, the orb checked everywhere (0.5.2)
 Status: Fixed (branch `claude/tajawal-orb-07f9d9`, not pushed).
 The user asked for Tajawal for the Arabic view and the captions, and sent a screenshot of a blue orb.
