@@ -1338,6 +1338,61 @@ class UIAElements:
             log.error("focused element lookup failed unexpectedly: %s", type(exc).__name__, exc_info=True)
             return None
 
+    def focus_terminal(self, hwnd: int | None = None) -> str:
+        """Why the control with keyboard focus in ``hwnd`` (``None`` = foreground) is a terminal's input, or "".
+
+        Read-only and quick: the window's class, then the focused control and up to 16 parents (class, name,
+        control type, ARIA role), judged by ``core.safety.terminal_reason``. That finds the terminals built into
+        other apps, which the window alone does not show: xterm.js in VS Code, Cursor, Grok Build, the Claude app,
+        Hyper or Tabby (its ``xterm-helper-textarea``), an ``aria-roledescription`` of "terminal", a panel
+        named "Terminal". "" when focus is in another program or it can't be read."""
+        try:
+            return str(self._submit(lambda ctx: self._focus_terminal(ctx, hwnd), 3.0) or "")
+        except Exception:  # noqa: BLE001 - "cannot tell" is "no sign"; the window's app still counts
+            return ""
+
+    def _focus_terminal(self, ctx: _Ctx, hwnd: int | None) -> str:
+        from voxling.core.safety import terminal_reason
+
+        w32 = _w32()
+        hwnd = int(hwnd or 0) or w32.foreground()
+        if not hwnd or not w32.is_window(hwnd):
+            return ""
+        if terminal_reason((), w32.class_name(hwnd)):
+            return "window"
+        try:
+            el = ctx.auto.GetFocusedElement()
+            if not el or int(el.CurrentProcessId) != w32.pid(hwnd):
+                return ""
+            return terminal_reason(self._terminal_nodes(ctx, el, hwnd))
+        except (ctx.COMError, OSError, ValueError):
+            return ""
+
+    @staticmethod
+    def _terminal_nodes(ctx: _Ctx, el: Any, hwnd: int, depth: int = 16) -> list[dict]:
+        """An element and up to ``depth`` - 1 parents, as ``terminal_reason`` reads them, up to the window."""
+        walker = ctx.auto.RawViewWalker
+        nodes: list[dict] = []
+        cursor = el
+        for _ in range(depth):
+            node: dict[str, str] = {}
+            for key, prop in (("class", "CurrentClassName"), ("name", "CurrentName"),
+                              ("type", "CurrentLocalizedControlType"), ("role", "CurrentAriaRole")):
+                try:
+                    node[key] = str(getattr(cursor, prop) or "")[:200]
+                except (ctx.COMError, OSError, ValueError, AttributeError):
+                    node[key] = ""
+            nodes.append(node)
+            try:
+                if int(cursor.CurrentNativeWindowHandle or 0) == hwnd:
+                    break  # the window itself: nothing above it is in this app
+            except (ctx.COMError, OSError, ValueError):
+                pass
+            cursor = walker.GetParentElement(cursor)
+            if not cursor:
+                break
+        return nodes
+
     def secret_areas(self, hwnd: int) -> SecretScan:
         """Blocking: where a window (and the popups on top of it) has secret fields, for painting them over
         in pictures of the screen (``voxling.win.secret_mask``). One cross-process search for text boxes

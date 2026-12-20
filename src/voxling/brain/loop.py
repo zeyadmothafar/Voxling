@@ -293,7 +293,7 @@ class Brain:
         """
         s = self.d.settings
         stop = asyncio.Event()
-        ctx = TurnContext(mode=mode, should_stop=stop.is_set, proof=Proof())
+        ctx = TurnContext(mode=mode, should_stop=stop.is_set, proof=Proof(), request=request)
         me = _Run(self, stop, ctx, setting=s.mode)
         self._runs.append(me)
         token = _RUN.set(me)

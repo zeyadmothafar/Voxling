@@ -234,7 +234,7 @@ def test_deleting_an_ordinary_folder_asks(text):
 
 
 def test_a_command_split_over_two_type_lines_is_still_denied():
-    assert typed("for", window=TERMINAL).decision == "allow"
+    assert typed("for", window=TERMINAL).decision == "confirm"  # anything typed into a terminal asks first
     assert typed("mat c:", window=TERMINAL, recent_text="for").decision == "deny"
     assert typed(" -rf /", window=TERMINAL, recent_text="rm").decision == "deny"
 
@@ -243,20 +243,23 @@ def test_only_the_line_being_typed_is_joined():
     # A folder delete the user already confirmed must not make every later line ask again.
     confirmed = "rm -r node_modules"
     assert typed(confirmed, window=TERMINAL).decision == "confirm"
-    assert typed(" && npm install", window=TERMINAL, recent_text=confirmed).decision == "allow"
-    assert typed("hello", window=TERMINAL, recent_text=confirmed + "\n").decision == "allow"
+    # (anything typed into a terminal asks, showing the text: what matters here is that it is not refused)
+    later = typed(" && npm install", window=TERMINAL, recent_text=confirmed)
+    assert later.decision == "confirm" and later.risk == "system" and "npm install" in later.reason
+    assert typed("hello", window=TERMINAL, recent_text=confirmed + "\n").risk == "system"
     # ... but turning it into something worse is caught.
     assert typed(" -f /", window=TERMINAL, recent_text="rm -r").decision == "deny"
     # A new line is a new command, and old text far back is not part of this line.
-    assert typed("c:", window=TERMINAL, recent_text="format\n").decision == "allow"
-    assert typed("mat c:", window=TERMINAL, recent_text="for" + "x" * 400).decision == "allow"
+    assert typed("c:", window=TERMINAL, recent_text="format\n").decision == "confirm"
+    assert typed("mat c:", window=TERMINAL, recent_text="for" + "x" * 400).decision == "confirm"
     assert typed("mat c:", window=TERMINAL, recent_text="x" * 400 + " for").decision == "deny"
 
 
 def test_enter_after_destructive_text_is_denied():
     verdict = check("press enter", window=TERMINAL, recent_text="rd /s /q c:\\")
     assert verdict.decision == "deny" and "will not run" in verdict.reason
-    assert check("press enter", window=TERMINAL, recent_text="dir").decision == "allow"
+    ran = check("press enter", window=TERMINAL, recent_text="dir")  # Enter runs the line: it asks, showing it
+    assert ran.decision == "confirm" and "dir" in ran.reason
     assert check("press tab", window=TERMINAL, recent_text="rd /s /q c:\\").decision == "allow"
 
 
