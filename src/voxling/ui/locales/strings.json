@@ -231,7 +231,7 @@
   },
   {
     "text": "Voxling does not do that.",
-    "where": "src/voxling/brain/executor.py:315, src/voxling/brain/executor.py:746, src/voxling/brain/executor.py:378, src/voxling/skills/runner.py:1101, src/voxling/skills/runner.py:1116",
+    "where": "src/voxling/brain/executor.py:315, src/voxling/brain/executor.py:746, src/voxling/brain/executor.py:378, src/voxling/skills/runner.py:1118, src/voxling/skills/runner.py:1133",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did."
   },
   {
@@ -371,24 +371,24 @@
   },
   {
     "text": "Voxling could not hear that.",
-    "where": "src/voxling/brain/live/cascade.py:497"
+    "where": "src/voxling/brain/live/cascade.py:503"
   },
   {
     "text": "The conversation hit a problem.",
-    "where": "src/voxling/brain/live/cascade.py:649, src/voxling/brain/live/session.py:1190, src/voxling/brain/live/session.py:1192",
+    "where": "src/voxling/brain/live/cascade.py:655, src/voxling/brain/live/session.py:1208, src/voxling/brain/live/session.py:1210",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Say it again.",
-    "where": "src/voxling/brain/live/cascade.py:649, src/voxling/brain/live/cascade.py:498"
+    "where": "src/voxling/brain/live/cascade.py:655, src/voxling/brain/live/cascade.py:504"
   },
   {
     "text": "Voxling could not speak its answer.",
-    "where": "src/voxling/brain/live/cascade.py:761"
+    "where": "src/voxling/brain/live/cascade.py:767"
   },
   {
     "text": "Check the voice in Settings > Conversation.",
-    "where": "src/voxling/brain/live/cascade.py:762"
+    "where": "src/voxling/brain/live/cascade.py:768"
   },
   {
     "text": "Conversations use {service}, your chosen provider.",
@@ -431,7 +431,7 @@
   },
   {
     "text": "Check your internet connection and try again.",
-    "where": "src/voxling/brain/live/gemini.py:89, src/voxling/brain/live/openai_realtime.py:167, src/voxling/brain/live/session.py:514, src/voxling/voice/stt.py:273",
+    "where": "src/voxling/brain/live/gemini.py:89, src/voxling/brain/live/openai_realtime.py:167, src/voxling/brain/live/session.py:527, src/voxling/voice/stt.py:273",
     "note": "hint under an error in a conversation Hint under a notice or an error: what the user can do about it."
   },
   {
@@ -716,107 +716,107 @@
   },
   {
     "text": "a minute",
-    "where": "src/voxling/brain/live/session.py:239",
+    "where": "src/voxling/brain/live/session.py:241",
     "note": "a length of time inside a sentence A count: one of two forms (one / many); {n} is the number. Singular: 'a minute'; plural: '{n} minutes'."
   },
   {
     "text": "{n} minutes",
-    "where": "src/voxling/brain/live/session.py:239",
+    "where": "src/voxling/brain/live/session.py:241",
     "note": "a length of time inside a sentence A count: one of two forms (one / many); {n} is the number. Singular: 'a minute'; plural: '{n} minutes'. Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "{n} second",
-    "where": "src/voxling/brain/live/session.py:242",
+    "where": "src/voxling/brain/live/session.py:244",
     "note": "a length of time inside a sentence A count: one of two forms (one / many); {n} is the number. Singular: '{n} second'; plural: '{n} seconds'. Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "{n} seconds",
-    "where": "src/voxling/brain/live/session.py:242, src/voxling/brain/live/session.py:241",
+    "where": "src/voxling/brain/live/session.py:244, src/voxling/brain/live/session.py:243",
     "note": "a length of time inside a sentence A count: one of two forms (one / many); {n} is the number. Singular: '{n} second'; plural: '{n} seconds'. Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "Voxling could not start the conversation.",
-    "where": "src/voxling/brain/live/session.py:514",
+    "where": "src/voxling/brain/live/session.py:527",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Voxling could not open the microphone or the speakers.",
-    "where": "src/voxling/brain/live/session.py:532",
+    "where": "src/voxling/brain/live/session.py:545",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Check that a microphone is connected and that Windows lets apps use it.",
-    "where": "src/voxling/brain/live/session.py:533",
+    "where": "src/voxling/brain/live/session.py:546",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation was cut off.",
-    "where": "src/voxling/brain/live/session.py:1070",
+    "where": "src/voxling/brain/live/session.py:1083",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Start it again in a moment.",
-    "where": "src/voxling/brain/live/session.py:1070",
+    "where": "src/voxling/brain/live/session.py:1083",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The camera is on. Voxling sees it instead of your screen.",
-    "where": "src/voxling/brain/live/session.py:1253",
+    "where": "src/voxling/brain/live/session.py:1271",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Say \"stop the camera\" when you're done.",
-    "where": "src/voxling/brain/live/session.py:1254",
+    "where": "src/voxling/brain/live/session.py:1272",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The camera stopped sending pictures. Voxling sees your screen again.",
-    "where": "src/voxling/brain/live/session.py:1257",
+    "where": "src/voxling/brain/live/session.py:1275",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "It may have been unplugged or taken by another app.",
-    "where": "src/voxling/brain/live/session.py:1258",
+    "where": "src/voxling/brain/live/session.py:1276",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The camera is off. Voxling sees your screen again.",
-    "where": "src/voxling/brain/live/session.py:1264",
+    "where": "src/voxling/brain/live/session.py:1282",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Could not hear that",
-    "where": "src/voxling/brain/live/session.py:1596, src/voxling/controller.py:1520, src/voxling/controller.py:1527",
+    "where": "src/voxling/brain/live/session.py:1719, src/voxling/controller.py:1520, src/voxling/controller.py:1527",
     "note": "Notice in the panel (and a Windows notification): what happened. Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
     "text": "No answer yet. Check your internet connection and try again.",
-    "where": "src/voxling/brain/live/session.py:1611, src/voxling/ui/widgets.py:3580",
+    "where": "src/voxling/brain/live/session.py:1734, src/voxling/ui/widgets.py:3580",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "The conversation ended after {span} of quiet.",
-    "where": "src/voxling/brain/live/session.py:2323",
+    "where": "src/voxling/brain/live/session.py:2446",
     "note": "Notice in the panel (and a Windows notification): what happened. {span} is a length of time, such as \"a minute\" Placeholders {span} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Start it again whenever you want to talk.",
-    "where": "src/voxling/brain/live/session.py:2324",
+    "where": "src/voxling/brain/live/session.py:2447",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation ended because it reached {span}.",
-    "where": "src/voxling/brain/live/session.py:2330",
+    "where": "src/voxling/brain/live/session.py:2453",
     "note": "Notice in the panel (and a Windows notification): what happened. {span} is the time limit, such as \"20 minutes\" Placeholders {span} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Start a new one whenever you want to keep going.",
-    "where": "src/voxling/brain/live/session.py:2331",
+    "where": "src/voxling/brain/live/session.py:2454",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Working",
-    "where": "src/voxling/brain/live/session.py:2585, src/voxling/ui/panel.py:73, src/voxling/ui/shell_live.py:49",
+    "where": "src/voxling/brain/live/session.py:2708, src/voxling/ui/panel.py:73, src/voxling/ui/shell_live.py:49",
     "note": "a one-word state beside the name Voxling at the top of the panel the live button while Voxling acts on the PC; best under ~22 characters"
   },
   {
@@ -3505,7 +3505,7 @@
   },
   {
     "text": "Voxling does not know the mode \"{mode}\", so it will not act.",
-    "where": "src/voxling/core/safety.py:833, src/voxling/skills/runner.py:1059",
+    "where": "src/voxling/core/safety.py:833, src/voxling/skills/runner.py:1076",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step. Placeholders {mode} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -4326,7 +4326,7 @@
   },
   {
     "text": "More than one file in the current File Explorer folder matches that name. Give a full path.",
-    "where": "src/voxling/skills/files.py:503, src/voxling/skills/office.py:1704, src/voxling/skills/office.py:5905"
+    "where": "src/voxling/skills/files.py:503, src/voxling/skills/office.py:1704, src/voxling/skills/office.py:5944"
   },
   {
     "text": "At least one path is needed.",
@@ -5748,91 +5748,95 @@
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
+    "text": "Voxling did not find the draft it opened in Outlook, so it changed nothing and opened no new draft.",
+    "where": "src/voxling/skills/office.py:5889"
+  },
+  {
     "text": "The subject or the message is too long.",
-    "where": "src/voxling/skills/office.py:5899"
+    "where": "src/voxling/skills/office.py:5938"
   },
   {
     "text": "An attachment path is empty.",
-    "where": "src/voxling/skills/office.py:5909"
+    "where": "src/voxling/skills/office.py:5948, src/voxling/skills/office.py:6053"
   },
   {
     "text": "There is no file to attach at {path}.",
-    "where": "src/voxling/skills/office.py:5911",
+    "where": "src/voxling/skills/office.py:5950, src/voxling/skills/office.py:6055",
     "note": "Placeholders {path} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Outlook may have opened the draft. Check the compose window before opening another.",
-    "where": "src/voxling/skills/office.py:5925"
+    "where": "src/voxling/skills/office.py:5965"
   },
   {
     "text": "Classic Outlook is unavailable. No compose window was opened.",
-    "where": "src/voxling/skills/office.py:5933"
+    "where": "src/voxling/skills/office.py:5973"
   },
   {
     "text": "{name} contains XML that Voxling does not read.",
-    "where": "src/voxling/skills/office.py:6079",
+    "where": "src/voxling/skills/office.py:6213",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} is damaged; its text could not be read.",
-    "where": "src/voxling/skills/office.py:6081, src/voxling/skills/office.py:6120",
+    "where": "src/voxling/skills/office.py:6215, src/voxling/skills/office.py:6254",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} is too large to read (over 300 MB).",
-    "where": "src/voxling/skills/office.py:6094",
+    "where": "src/voxling/skills/office.py:6228",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} could not be read: it is damaged, protected with a password, or not really this kind of file.",
-    "where": "src/voxling/skills/office.py:6099",
+    "where": "src/voxling/skills/office.py:6233",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} is not a presentation Voxling can read.",
-    "where": "src/voxling/skills/office.py:6216",
+    "where": "src/voxling/skills/office.py:6350",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} is not a document Voxling can read.",
-    "where": "src/voxling/skills/office.py:6375",
+    "where": "src/voxling/skills/office.py:6509",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} is too large to read.",
-    "where": "src/voxling/skills/office.py:6390, src/voxling/skills/office.py:6114, src/voxling/skills/office.py:6123",
+    "where": "src/voxling/skills/office.py:6524, src/voxling/skills/office.py:6248, src/voxling/skills/office.py:6257",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} could not be read.",
-    "where": "src/voxling/skills/office.py:6403, src/voxling/skills/office.py:6092",
+    "where": "src/voxling/skills/office.py:6537, src/voxling/skills/office.py:6226",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "PowerPoint is not open. Give the path of the presentation to read.",
-    "where": "src/voxling/skills/office.py:6503"
+    "where": "src/voxling/skills/office.py:6637"
   },
   {
     "text": "Word is not open. Give the path of the document to read.",
-    "where": "src/voxling/skills/office.py:6570"
+    "where": "src/voxling/skills/office.py:6704"
   },
   {
     "text": "Reading .{suffix} files needs {app}, which is not installed here. Saved as .{modern}, the file can be read without it.",
-    "where": "src/voxling/skills/office.py:6621",
+    "where": "src/voxling/skills/office.py:6755",
     "note": "Placeholders {app}, {modern}, {suffix} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{name} came from the internet. Reading a .{suffix} file would open it in {app} outside Protected View, so Voxling does not. Saved as .{modern}, it can be read without {app}.",
-    "where": "src/voxling/skills/office.py:6629",
+    "where": "src/voxling/skills/office.py:6763",
     "note": "Placeholders {app}, {modern}, {name}, {suffix} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Give a file path or the name of an open presentation, not both.",
-    "where": "src/voxling/skills/office.py:6638"
+    "where": "src/voxling/skills/office.py:6772"
   },
   {
     "text": "Give a file path or the name of an open document, not both.",
-    "where": "src/voxling/skills/office.py:6688"
+    "where": "src/voxling/skills/office.py:6822"
   },
   {
     "text": "Voxling cannot use those Office steps.",
@@ -5891,16 +5895,16 @@
   },
   {
     "text": "Voxling could not tell how risky this is, so it asks first.",
-    "where": "src/voxling/skills/runner.py:1266, src/voxling/skills/runner.py:1264"
+    "where": "src/voxling/skills/runner.py:1316, src/voxling/skills/runner.py:1314"
   },
   {
     "text": "Voxling could not check your app permissions, so it did not do this.",
-    "where": "src/voxling/skills/runner.py:1280",
+    "where": "src/voxling/skills/runner.py:1330",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Use {skill}",
-    "where": "src/voxling/skills/runner.py:1461",
+    "where": "src/voxling/skills/runner.py:1511",
     "note": "a step in the list of what Voxling did; {skill} is a skill name such as files.write Placeholders {skill} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -6250,7 +6254,7 @@
   },
   {
     "text": "Could not open {what}: {detail}",
-    "where": "src/voxling/skills/web.py:151, src/voxling/skills/webmail.py:1045",
+    "where": "src/voxling/skills/web.py:151, src/voxling/skills/webmail.py:1290",
     "note": "Placeholders {detail}, {what} are filled in by Voxling: keep them, you may move them. {detail} is the service's own explanation, usually in English."
   },
   {
@@ -6328,7 +6332,7 @@
   },
   {
     "text": "The subject cannot have line breaks.",
-    "where": "src/voxling/skills/web.py:387, src/voxling/skills/webmail.py:1014"
+    "where": "src/voxling/skills/web.py:387, src/voxling/skills/webmail.py:1254, src/voxling/skills/webmail.py:1183"
   },
   {
     "text": "The email is too long to open this way; shorten the text, or use the office skills to draft it in Outlook.",
@@ -6340,111 +6344,119 @@
   },
   {
     "text": "a new email",
-    "where": "src/voxling/skills/web.py:419, src/voxling/skills/webmail.py:1045"
+    "where": "src/voxling/skills/web.py:419, src/voxling/skills/webmail.py:1290"
   },
   {
     "text": "Voxling did not find a new email open in Gmail or Outlook on the web. Open a new email first, or ask Voxling to write one.",
-    "where": "src/voxling/skills/webmail.py:109"
+    "where": "src/voxling/skills/webmail.py:129"
   },
   {
     "text": "Voxling could not find the attach button in the new email.",
-    "where": "src/voxling/skills/webmail.py:111"
+    "where": "src/voxling/skills/webmail.py:131"
   },
   {
     "text": "The attach button in the new email did not respond.",
-    "where": "src/voxling/skills/webmail.py:112"
+    "where": "src/voxling/skills/webmail.py:132"
   },
   {
     "text": "More than one email is being written in that window. Close the others, or attach the file yourself.",
-    "where": "src/voxling/skills/webmail.py:113"
+    "where": "src/voxling/skills/webmail.py:133"
   },
   {
     "text": "The window for choosing a file did not open.",
-    "where": "src/voxling/skills/webmail.py:115"
+    "where": "src/voxling/skills/webmail.py:135"
   },
   {
     "text": "The window for choosing a file did not open, and the last way to open it is a click with your mouse, which Voxling is set never to use. You can change this in Settings > Safety.",
-    "where": "src/voxling/skills/webmail.py:116"
+    "where": "src/voxling/skills/webmail.py:136"
   },
   {
     "text": "The window for choosing a file did not open, and you did not allow Voxling to click the attach button with the mouse.",
-    "where": "src/voxling/skills/webmail.py:118"
+    "where": "src/voxling/skills/webmail.py:138"
   },
   {
     "text": "The window for choosing a file did not open, and Voxling could not click the attach button safely with the mouse (the browser was not in front, or something covered the button).",
-    "where": "src/voxling/skills/webmail.py:120"
+    "where": "src/voxling/skills/webmail.py:140"
   },
   {
     "text": "Click the attach button in the new email",
-    "where": "src/voxling/skills/webmail.py:122",
+    "where": "src/voxling/skills/webmail.py:142",
     "note": "a question's title: may Voxling click the email's attach button with the real mouse"
   },
   {
     "text": "The browser did not open the window for choosing a file. Voxling can click the attach button once with your mouse and then put the pointer back. If you allow it, Voxling will not ask again until you close it.",
-    "where": "src/voxling/skills/webmail.py:123"
+    "where": "src/voxling/skills/webmail.py:143"
   },
   {
     "text": "The browser did not open the window for choosing a file. Voxling can click the attach button once with your mouse and then put the pointer back.",
-    "where": "src/voxling/skills/webmail.py:126"
+    "where": "src/voxling/skills/webmail.py:146"
   },
   {
     "text": "Voxling could not fill in the window for choosing a file, so it closed it.",
-    "where": "src/voxling/skills/webmail.py:128"
+    "where": "src/voxling/skills/webmail.py:148"
   },
   {
     "text": "The window for choosing a file did not take the file, so Voxling closed it.",
-    "where": "src/voxling/skills/webmail.py:129"
+    "where": "src/voxling/skills/webmail.py:149"
   },
   {
     "text": "The new email does not show the file as attached.",
-    "where": "src/voxling/skills/webmail.py:130"
+    "where": "src/voxling/skills/webmail.py:150"
   },
   {
     "text": "The window for choosing a file said the file is in use by another program, and Voxling could not make a copy of it to attach instead. Close it in that program, then ask Voxling to attach it again.",
-    "where": "src/voxling/skills/webmail.py:131"
+    "where": "src/voxling/skills/webmail.py:151"
   },
   {
     "text": "The new email opened, but Voxling did not find it ready in the browser. If it asks you to sign in, sign in first.",
-    "where": "src/voxling/skills/webmail.py:133"
+    "where": "src/voxling/skills/webmail.py:153"
   },
   {
     "text": "\"{name}\" is not attached. The email is open and not sent: drag the file into it, or ask Voxling to show the file in its folder.",
-    "where": "src/voxling/skills/webmail.py:135",
+    "where": "src/voxling/skills/webmail.py:155",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" is not a file Voxling can find. Give its full path.",
-    "where": "src/voxling/skills/webmail.py:137",
+    "where": "src/voxling/skills/webmail.py:157",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" is larger than 25 MB, too big to attach to an email. Share it from OneDrive or Google Drive instead.",
-    "where": "src/voxling/skills/webmail.py:138",
+    "where": "src/voxling/skills/webmail.py:158",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Voxling attaches at most 10 files to one email.",
-    "where": "src/voxling/skills/webmail.py:140"
+    "where": "src/voxling/skills/webmail.py:160"
   },
   {
     "text": "This conversation stays on this PC, so Voxling does not upload files to a web mail service.",
-    "where": "src/voxling/skills/webmail.py:141"
+    "where": "src/voxling/skills/webmail.py:161"
+  },
+  {
+    "text": "Voxling did not find the email it wrote open in a browser window, so it changed nothing and opened no new email.",
+    "where": "src/voxling/skills/webmail.py:162"
+  },
+  {
+    "text": "The email did not take the change.",
+    "where": "src/voxling/skills/webmail.py:164"
   },
   {
     "text": "Say which file to attach.",
-    "where": "src/voxling/skills/webmail.py:977"
-  },
-  {
-    "text": "The email is too long to open this way; shorten the text, or ask for an Outlook draft on this PC.",
-    "where": "src/voxling/skills/webmail.py:1025"
+    "where": "src/voxling/skills/webmail.py:1006"
   },
   {
     "text": "Voxling writes web emails in Gmail or Outlook on the web.",
-    "where": "src/voxling/skills/webmail.py:1037"
+    "where": "src/voxling/skills/webmail.py:1149, src/voxling/skills/webmail.py:1282"
+  },
+  {
+    "text": "The email is too long to open this way; shorten the text, or ask for an Outlook draft on this PC.",
+    "where": "src/voxling/skills/webmail.py:1265"
   },
   {
     "text": "Something went wrong while writing the email.",
-    "where": "src/voxling/skills/webmail.py:1094"
+    "where": "src/voxling/skills/webmail.py:1354"
   },
   {
     "text": "Use your mouse and keyboard, click and type anywhere",

@@ -85,6 +85,26 @@ BROWSE_NAMES = ("browse this computer", "upload from this device", "this device"
                 "استعراض هذا الكمبيوتر", "تحميل من هذا الجهاز", "examinar este equipo", "este dispositivo",
                 "parcourir cet ordinateur", "cet appareil", "door deze computer bladeren", "dit apparaat")
 
+# The open email's own fields (casefolded, matched at the start of the accessible name).
+BODY_NAMES = ("message body", "نص الرسالة", "متن الرسالة", "cuerpo del mensaje", "corps du message", "berichttekst",
+              "nachrichtentext")
+SUBJECT_NAMES = ("subject", "add a subject", "الموضوع", "موضوع", "asunto", "objet", "onderwerp", "betreff")
+RECIPIENT_NAMES = {
+    "to": ("to recipients", "to", "إلى", "المستلمون", "para", "à", "destinataires", "aan", "an"),
+    "cc": ("cc recipients", "cc", "نسخة", "نسخة إلى"),
+    "bcc": ("bcc recipients", "bcc", "نسخة مخفية", "cco", "cci"),
+}
+# Gmail shows these only with Settings > General > "Right-to-left editing support" on; Outlook on the web in its
+# Format text tab.
+RTL_NAMES = ("right-to-left", "right to left", "من اليمين إلى اليسار", "من اليمين لليسار", "من اليمين الى اليسار",
+             "de derecha a izquierda", "de droite à gauche", "van rechts naar links", "rechts nach links")
+FORMAT_NAMES = ("formatting options", "format text", "خيارات التنسيق", "تنسيق النص", "opciones de formato",
+                "options de mise en forme", "opmaakopties", "formatierungsoptionen")
+RTL_WAIT_S = 3.0  # the page laying the body out again after the right-to-left button
+GMAIL_RTL_TIP = ("Gmail shows its right-to-left button only when Gmail's Settings > See all settings > General > "
+                 "\"Right-to-left editing support\" is set to \"Right-to-left editing support ON\" (then Save "
+                 "Changes at the bottom)")
+
 MAX_FILES = 10
 MAX_BYTES = 25 * 1024 * 1024  # Gmail's and Outlook's limit for a file attached to one email
 ELEMENT_LIMIT = 500  # a mail page has many controls; the attach button and chips must be in the table
@@ -139,6 +159,9 @@ TOO_BIG = N_('"{name}" is larger than 25 MB, too big to attach to an email. Shar
              "Drive instead.")
 TOO_MANY = N_("Voxling attaches at most 10 files to one email.")
 PRIVATE_UPLOAD = N_("This conversation stays on this PC, so Voxling does not upload files to a web mail service.")
+NO_DRAFT_OPEN = N_("Voxling did not find the email it wrote open in a browser window, so it changed nothing and "
+                   "opened no new email.")
+EDIT_NOT_TAKEN = N_("The email did not take the change.")
 
 # What the model reads for each reason attaching failed (English; the user sees the translated message).
 _REASONS: dict[str, str] = {
@@ -545,6 +568,12 @@ class MailUI:
     def mouse_click(self, hwnd: int, element: Any) -> str:
         x, y = element.screen_center
         return _real_click_windows(hwnd, x, y)
+
+    def text_direction(self, element: Any) -> str:
+        return str(self._uia.text_direction(element) or "")
+
+    def select_text(self, element: Any) -> bool:
+        return bool(self._uia.select_text(element))
 
 
 # Tests replace these; they are looked up at call time.
@@ -990,6 +1019,217 @@ def _mail_attach(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = 
     return result
 
 
+# --------------------------------------------------------------------------- changing the open email
+
+
+def _field(elements: Iterable[Any], names: Iterable[str], roles: tuple[str, ...] = ("field", "combobox", "document")
+           ) -> list[Any]:
+    names = tuple(names)
+    return [e for e in elements if getattr(e, "role", "") in roles and getattr(e, "enabled", True)
+            and _starts(_name(e), names)]
+
+
+def _flat(text: Any) -> str:
+    """Text to compare a field with: no white space (the browser joins paragraphs without new lines)."""
+    return "".join(str(text or "").split())
+
+
+def _rtl_wanted(args: dict[str, Any]) -> bool | None:
+    """True: make the body right to left; False: leave it; None: nothing asked (an Arabic body is right to left
+    by default, as Word paragraphs are)."""
+    from voxling.win.input import rtl_text
+
+    if isinstance(args.get("rtl"), bool):
+        return args["rtl"]
+    body = str(args.get("body") or "")
+    return True if body and rtl_text(body) else None
+
+
+_RTL_TIP_GIVEN = False  # the Gmail setting is explained once while Voxling runs
+
+
+def forget_rtl_tip() -> None:
+    """Tests: explain Gmail's right-to-left setting again."""
+    global _RTL_TIP_GIVEN
+    _RTL_TIP_GIVEN = False
+
+
+def make_rtl(ui: Any, hwnd: int, service: str) -> tuple[str, str]:
+    """Make the open email's body right to left with the service's own right-to-left button (the body selected
+    first, through UI Automation), and read it back from where its lines sit. Returns (state, reason): state
+    "rtl" (checked), "unchecked" (pressed, but the screen could not tell), "ltr" (not right to left); reason
+    for "ltr": no_body, no_rtl_button or not_taken."""
+    direction = getattr(ui, "text_direction", None)
+    select = getattr(ui, "select_text", None)
+
+    def body() -> Any | None:
+        found = _field(ui.elements(hwnd), BODY_NAMES)
+        return found[0] if len(found) == 1 else None
+
+    target = body()
+    if target is None:
+        return "ltr", "no_body"
+    if direction is not None and direction(target) == "rtl":
+        return "rtl", ""
+    elements = ui.elements(hwnd)
+    button = next((e for e in elements if getattr(e, "role", "") in ("button", "menuitem")
+                   and getattr(e, "enabled", True) and _starts(_name(e), RTL_NAMES)), None)
+    if button is None:
+        toggle = next((e for e in elements if getattr(e, "role", "") in ("button", "tab")
+                       and _starts(_name(e), FORMAT_NAMES)), None)
+        if toggle is not None:  # the formatting bar is hidden: show it, then look again
+            ui.act(toggle, "invoke")
+            SLEEP(STEP_S)
+            button = next((e for e in ui.elements(hwnd) if getattr(e, "role", "") in ("button", "menuitem")
+                           and getattr(e, "enabled", True) and _starts(_name(e), RTL_NAMES)), None)
+    if button is None:
+        log.info("rtl: %s shows no right-to-left button", service)
+        return "ltr", "no_rtl_button"
+    if select is not None:
+        select(target)
+    outcome = ui.act(button, "invoke")
+    if not getattr(outcome, "ok", True):
+        log.info("rtl: the right-to-left button did not respond")
+        return "ltr", "not_taken"
+    if direction is None:
+        return "unchecked", ""
+    seen = _wait(lambda: (lambda b: b is not None and direction(b) == "rtl")(body()), RTL_WAIT_S)
+    if seen:
+        return "rtl", ""
+    now = body()
+    state = direction(now) if now is not None else ""
+    log.info("rtl: after the button the body reads %s", state or "unknown")
+    return ("ltr", "not_taken") if state == "ltr" else ("unchecked", "")
+
+
+def rtl_summary(state: str, reason: str, service: str) -> str:
+    """What the model reads about the body's direction. Never "done" unless the screen showed it."""
+    global _RTL_TIP_GIVEN
+    if state == "rtl":
+        return "The body is right to left: checked on the screen. "
+    if state == "unchecked":
+        return ("Voxling pressed the email's right-to-left button but could not check the result on the screen. "
+                "Tell the user exactly that: you set it right to left but couldn't check it. Never say it is done. ")
+    tip = ""
+    if reason == "no_rtl_button" and service == GMAIL and not _RTL_TIP_GIVEN:
+        _RTL_TIP_GIVEN = True
+        tip = f"Tell the user once: {GMAIL_RTL_TIP}. "
+    why = {"no_rtl_button": "the email shows no right-to-left button", "no_body": "the email's body was not found",
+           "not_taken": "the right-to-left button did not change it"}.get(reason, "it did not change")
+    return (f"The body is NOT right to left yet ({why}). Do not say it is. {tip}To make it right to left, use act: "
+            "click the message body, press ctrl+a, then paste the whole body text again (Voxling pastes Arabic "
+            "text right to left in a browser). Then call web.mail_draft with edit true and rtl true, without body, "
+            "to check it. ")
+
+
+def _set_field(ui: Any, hwnd: int, names: Iterable[str], text: str, what: str) -> str:
+    """Put ``text`` in the open email's field; "ok" (read back), "unchecked", or why not."""
+    found = _field(ui.elements(hwnd), names)
+    if len(found) != 1:
+        return "not_found" if not found else "several"
+    before = getattr(found[0], "value", None)
+    outcome = ui.act(found[0], "set_value", text)
+    again = _field(ui.elements(hwnd), names)
+    value = getattr(again[0], "value", None) if len(again) == 1 else None
+    if value is not None and _flat(text)[:200] and _flat(text)[:200] in _flat(value):
+        return "ok"  # the page shows it (Chromium joins a body's lines: compared without white space)
+    if value is not None and (value == before or not getattr(outcome, "ok", False)):
+        log.info("edit: the %s did not take the text", what)
+        return "not_taken"
+    return "unchecked"
+
+
+def _mail_edit(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = None) -> SkillResult:
+    """Change the email Voxling already opened (Gmail or Outlook on the web, through UI Automation): its body,
+    subject or recipients, its direction, more files. Never opens a new one; never sends."""
+    from voxling.core import private
+
+    service = str(args.get("service") or "")
+    if service and service not in SERVICES:
+        raise MailRefused("unknown_service", N_("Voxling writes web emails in Gmail or Outlook on the web."))
+    for key in ("to", "cc", "bcc"):
+        value = args.get(key)
+        for item in value if isinstance(value, list) else [value]:
+            _no_path(str(item or ""), key)
+    subject = args.get("subject")
+    if subject is not None:
+        _no_path(str(subject), "subject")
+    files = _files(args, ctx)
+    if files and private.local_only():
+        raise MailRefused("private_upload", PRIVATE_UPLOAD)
+    app = ""
+    if args.get("browser"):
+        b = browsers.match(str(args["browser"]), browsers.installed())
+        app = b.key if b else browsers.known_key(str(args["browser"]))
+    with MAIL_UI() as ui:
+        found = _compose_window(ui, service, app)
+        if found is None:
+            result = _fail(NO_DRAFT_OPEN)
+            result.summary = ("Not changed: the email Voxling opened is not open in a browser window any more (or it "
+                              "is still loading). No new email was opened. Ask the user whether it is still open, or "
+                              "whether to open a new one.")
+            result.data = {"reason": "no_compose", "edit": True}
+            return result
+        hwnd, kind = found
+        name = SERVICES[kind][0]
+        if len(_field(ui.elements(hwnd), BODY_NAMES)) > 1:
+            raise MailRefused("several_compose", SEVERAL_COMPOSE)
+        done: list[str] = []
+        unchecked: list[str] = []
+        failed: list[str] = []
+        fields: list[tuple[str, Iterable[str], str]] = []
+        if subject is not None:
+            if any(c in str(subject) for c in "\r\n"):
+                raise MailRefused("subject_lines", N_("The subject cannot have line breaks."))
+            fields.append(("subject", SUBJECT_NAMES, str(subject)))
+        for key in ("to", "cc", "bcc"):
+            if args.get(key):
+                fields.append((key, RECIPIENT_NAMES[key], ", ".join(_addresses(args.get(key), key))))
+        if args.get("body") is not None:
+            fields.append(("body", BODY_NAMES, str(args["body"]).replace("\r\n", "\n")))
+        for what, names, text in fields:
+            state = _set_field(ui, hwnd, names, text, what)
+            (done if state == "ok" else unchecked if state == "unchecked" else failed).append(what)
+        summary = f"Changed the email already open in {name}; no new email was opened. "
+        if done:
+            summary += f"Changed and checked: {', '.join(done)}. "
+        if unchecked:
+            summary += f"Changed, but the page could not be read back: {', '.join(unchecked)}. "
+        if failed:
+            summary += f"NOT changed: {', '.join(failed)} (the field was not found or did not take the text). "
+        data: dict[str, Any] = {"service": name, "edit": True, "changed": done, "unchecked": unchecked,
+                                "not_changed": failed}
+        verified: bool | None = bool(done) and not unchecked and not failed
+        want = _rtl_wanted(args)
+        if want and "body" not in failed:
+            state, reason = make_rtl(ui, hwnd, kind)
+            data["direction"] = state if state != "ltr" else "ltr"
+            if reason:
+                data["direction_reason"] = reason
+            summary += rtl_summary(state, reason, kind)
+            if state != "rtl":
+                verified = False if state == "ltr" else None
+            elif not fields:
+                verified = True
+        attached_ok = True
+        if files:
+            attached = _attach_all(ui, hwnd, kind, files, mouse=mouse, app=app or _app_of(ui, hwnd))
+            summary += attached.summary + " "
+            data.update({k: v for k, v in attached.data.items() if k != "service"})
+            attached_ok = attached.ok
+            if not attached.ok:
+                verified = False
+            elif not fields and not want:
+                verified = True
+        summary += "Not sent: the draft stays for the user."
+    ok = not failed and attached_ok
+    if not fields and not files and not want:
+        ok, summary = False, "Nothing to change: give the new body, subject, recipients, files or rtl."
+    result = SkillResult(ok, summary, data, None if ok else marked(EDIT_NOT_TAKEN), verified=verified,
+                         seen="the open email shows the change" if verified else "")
+    return result
+
+
 # --------------------------------------------------------------------------- web.mail_draft
 
 
@@ -1030,8 +1270,13 @@ def compose_url(service: str, args: dict[str, Any]) -> str:
 def _mail_draft(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = None) -> SkillResult:
     from voxling.core import private
 
+    if args.pop("edit", False):
+        args.pop("on_the_web", None)
+        return _mail_edit(args, ctx, mouse)
     saved = _saved_first(args)
     args.pop("on_the_web", None)
+    want_rtl = _rtl_wanted(args)
+    args.pop("rtl", None)
     service = str(args.get("service") or GMAIL)
     if service not in SERVICES:
         raise MailRefused("unknown_service", N_("Voxling writes web emails in Gmail or Outlook on the web."))
@@ -1049,21 +1294,36 @@ def _mail_draft(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = N
     data: dict[str, Any] = {"service": name}
     if choice.browser is not None:
         data["browser"] = choice.browser.label
-    if not files:
+    if not files and not want_rtl:
         return SkillResult(True, saved + f"Opened a new {name} email{where} with the fields filled in. Not sent: "
                            "the draft stays for the user.", data)
     opened = saved + f"Opened a new {name} email{where} with the fields filled in. "
     app = choice.browser.key if choice.browser is not None else browsers.default_key()
     with MAIL_UI() as ui:
         found = _wait(lambda: _compose_window(ui, service, app), COMPOSE_WAIT_S)
-        if not found:
+        if not found and not files:
+            result = SkillResult(True, opened + "Not sent: the draft stays for the user. " + rtl_summary(
+                "ltr", "no_body", service), {"direction": "ltr", "direction_reason": "compose_not_ready"})
+        elif not found:
             exc = AttachFailed("compose_not_ready", COMPOSE_NOT_READY)
             result = _not_attached(name, files[0], exc, [], files[1:], opened)
             result.summary += (" Once the email shows in the browser (the user may need to sign in), call "
                                "web.mail_attach with the files, not web.mail_draft again.")
         else:
             hwnd, kind = found
-            result = _attach_all(ui, hwnd, kind, files, opened, mouse=mouse, app=app)
+            if files:
+                result = _attach_all(ui, hwnd, kind, files, opened, mouse=mouse, app=app)
+            else:
+                result = SkillResult(True, opened + "Not sent: the draft stays for the user.", {})
+            if want_rtl:
+                settle(ui, hwnd)
+                state, reason = make_rtl(ui, hwnd, kind)
+                result.data["direction"] = state
+                if reason:
+                    result.data["direction_reason"] = reason
+                result.summary += " " + rtl_summary(state, reason, kind)
+                if state != "rtl" and result.verified:
+                    result.verified = None if state == "unchecked" else False
     result.data = {**data, **result.data}
     return result
 
@@ -1146,6 +1406,9 @@ async def _outlook_on_this_pc(args: dict[str, Any], ctx: SkillContext) -> SkillR
     from .base import REGISTRY
 
     draft = {k: args[k] for k in ("to", "cc", "bcc", "subject", "body", "attachments") if args.get(k)}
+    for key in ("edit", "rtl"):
+        if isinstance(args.get(key), bool):
+            draft[key] = args[key]
     from .office import SAVED_FIRST_KEY
 
     if args.get(SAVED_FIRST_KEY):
@@ -1231,6 +1494,8 @@ _ADDRESS_LIST = {"type": "array", "items": {"type": "string", "minLength": 3, "m
 def _describe_draft(a: dict[str, Any]) -> str:
     name = SERVICES.get(str(a.get("service") or GMAIL), SERVICES[GMAIL])[0]
     files = a.get("attachments") or []
+    if a.get("edit"):
+        return f"Change the {name} email Voxling opened (not sent)."
     return (f"Open a new {name} email" + (f" to {', '.join(a['to'])}" if a.get("to") else "")
             + (f" with {len(files)} attached file{'s' if len(files) != 1 else ''}" if files else "") + " (not sent).")
 
@@ -1238,13 +1503,20 @@ def _describe_draft(a: dict[str, Any]) -> str:
 _DRAFT = FunctionSkill(
     "web.mail_draft",
     "Open a new Gmail or Outlook-on-the-web email in the user's browser with to, cc, bcc, subject and body filled "
-    "in, and attach files (full paths) through the email's attach button. Never sends it.",
+    "in, and attach files (full paths) through the email's attach button. Never sends it. edit=true changes the email "
+    "already open instead (never a second one).",
     {"type": "object", "properties": {
         "service": {"type": "string", "enum": [GMAIL, OUTLOOK], "default": GMAIL},
         "to": _ADDRESS_LIST, "cc": _ADDRESS_LIST, "bcc": _ADDRESS_LIST,
         "subject": {"type": "string", "maxLength": 300},
         "body": {"type": "string", "maxLength": 1500},
         "attachments": _FILES,
+        "edit": {"type": "boolean", "x-unlisted": True,
+                 "description": "true: change the email Voxling already opened (only the fields given: body, "
+                                "subject, recipients, files, rtl) instead of opening a new one. Use it for every "
+                                "change to a draft."},
+        "rtl": {"type": "boolean", "x-unlisted": True,
+                "description": "Make the body right to left and check it (an Arabic body is by default)."},
         "on_the_web": {"type": "boolean",
                        "description": "Outlook only: true when the user said Outlook on the web (outlook.com, "
                                       "Hotmail). Otherwise an Outlook email goes to Outlook on this PC when it is "

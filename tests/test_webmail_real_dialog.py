@@ -52,6 +52,41 @@ document.getElementById('file').addEventListener('change', (ev) => {
 </script></body></html>"""
 
 ENABLED = sys.platform == "win32" and os.environ.get("VOXLING_REAL_BROWSER_TESTS") == "1"
+# Chromium (Dec 2026) counts a window on a desktop that is not the input desktop as covered, hides its renderer and
+# shows UI Automation no page at all ("compose page not found" for every browser): its occlusion tracking is off
+# here. The user's own browser, on the real desktop, needs nothing.
+HIDDEN_DESKTOP_FLAGS = ("--disable-features=CalculateNativeWinOcclusion", "--disable-backgrounding-occluded-windows")
+
+# The compose window for changing a draft: Gmail's fields, and (with Gmail's right-to-left editing support on) its
+# right-to-left button, which makes the selected paragraphs right to left as Gmail's does.
+EDIT_MOCK = """<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Compose Mail - Gmail</title></head><body>
+<div role="dialog" aria-label="New Message" style="width:640px">
+  <input aria-label="To recipients" role="combobox" type="text">
+  <input aria-label="Subject" type="text" value="Financial summary">
+  <div role="textbox" aria-label="Message Body" contenteditable="true" id="body" style="width:600px;min-height:80px">
+    <div>Dear Ziad, please find attached the detailed summary.</div></div>
+  __RTL__
+  <div role="button" tabindex="0" aria-label="Attach files" style="display:inline-block;width:20px;height:20px"></div>
+</div>
+<script>
+const body = document.getElementById('body'), rtl = document.getElementById('rtl');
+if (rtl) rtl.addEventListener('click', () => {
+  const sel = getSelection();
+  const flat = t => t.replace(/\s/g, '');
+  const inside = sel.rangeCount && body.contains(sel.getRangeAt(0).commonAncestorContainer);
+  const all = inside && flat(sel.toString()) === flat(body.innerText);
+  const range = inside ? sel.getRangeAt(0).cloneRange() : null;
+  document.title = 'Compose Mail - Gmail sel=' + flat(sel.toString()).length + ' all=' + all;
+  if (!inside) return;
+  if (![...body.childNodes].some(n => n.nodeType === 1 && n.tagName === 'DIV')) {  // bare text: one paragraph
+    const d = document.createElement('div'); while (body.firstChild) d.appendChild(body.firstChild); body.appendChild(d);
+  }
+  for (const d of body.querySelectorAll(':scope > div')) if (all || range.intersectsNode(d)) d.setAttribute('dir', 'rtl');
+});
+</script></body></html>"""
+RTL_BUTTON = ('<div role="button" tabindex="0" id="rtl" aria-label="Right-to-left (Ctrl-Right Shift)" '
+              'style="display:inline-block;width:20px;height:20px">R</div>')
 
 
 def _browsers() -> list[tuple[str, str]]:
@@ -98,7 +133,85 @@ def test_attach_through_the_real_open_dialog(tmp_path, key, exe, mode):
 # --------------------------------------------------------------------------- the inner run (hidden desktop)
 
 
+@pytest.mark.skipif(not ENABLED, reason="starts real browsers: set VOXLING_REAL_BROWSER_TESTS=1")
+@pytest.mark.parametrize("mode", ["edit_rtl", "edit_no_button"])
+@pytest.mark.parametrize("key, exe", _browsers() or [pytest.param("", "", marks=pytest.mark.skip("no browser"))])
+def test_changing_the_open_draft_and_its_direction_in_a_real_browser(tmp_path, key, exe, mode):
+    """edit_rtl: web.mail_draft with edit changes the open email's Arabic body through UI Automation, presses the
+    right-to-left button on the selected body, and reads the direction back from where the lines sit: checked.
+    edit_no_button: Gmail's right-to-left editing support is off: the text changes, and the result says the
+    body is NOT right to left, never that it is."""
+    from voxling.bench.desktop import HiddenDesktop
+
+    out = tmp_path / "result.json"
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
+    env["VOXLING_HOME"] = str(tmp_path / "home")
+    with HiddenDesktop(f"VoxlingMailEdit{os.getpid()}") as desk:
+        code = desk.run([sys.executable, __file__, str(out), key, exe, mode], env=env, timeout_s=150)
+    result = json.loads(out.read_text(encoding="utf-8"))
+    assert code == 0 and result["compose_found"], result
+    assert result["ok"] and "body" in result["changed"] and result["body_shows"], result
+    assert result["direction_before"] == "ltr", result
+    if mode == "edit_rtl":
+        assert result["direction"] == "rtl" and result["verified"] is True and result["read_back"] == "rtl", result
+    else:
+        assert result["direction"] == "ltr" and result["verified"] is False, result
+        assert "NOT right to left" in result["summary"] and result["read_back"] == "ltr", result
+
+
+def _inner_edit(out: Path, key: str, exe: str, mode: str) -> int:
+    report: dict = {}
+    tmp = Path(tempfile.mkdtemp(prefix="voxling-mailedit-"))
+    page = tmp / "compose.html"
+    page.write_text(EDIT_MOCK.replace("__RTL__", RTL_BUTTON if mode == "edit_rtl" else ""), encoding="utf-8")
+    args = [exe, f"--user-data-dir={tmp / 'profile'}", "--no-first-run", "--no-default-browser-check",
+            "--disable-sync", "--new-window", *HIDDEN_DESKTOP_FLAGS] + (["--inprivate"] if key == "msedge" else []) + [
+        page.as_uri()]
+    browser = subprocess.Popen(args)
+    arabic = "عزيزي زياد،\nمرفق ملخص البيانات المالية المفصل.\nمع التحية"
+    try:
+        from voxling.skills import webmail
+        from voxling.skills.base import SkillContext
+
+        found = None
+        for _ in range(80):
+            with webmail.MAIL_UI() as ui:
+                found = webmail._compose_window(ui, "gmail", key)
+            if found:
+                break
+            time.sleep(0.5)
+        report["compose_found"] = bool(found)
+        hwnd = found[0]
+        with webmail.MAIL_UI() as ui:
+            body, = webmail._field(ui.elements(hwnd), webmail.BODY_NAMES)
+            report["direction_before"] = ui.text_direction(body)
+        result = webmail._mail_edit({"body": arabic, "service": "gmail"}, SkillContext(settings=None, home=tmp))
+        report.update(ok=result.ok, verified=result.verified, summary=result.summary[:600],
+                      changed=result.data.get("changed", []), direction=result.data.get("direction", ""))
+        with webmail.MAIL_UI() as ui:
+            body, = webmail._field(ui.elements(hwnd), webmail.BODY_NAMES)
+            report["body_shows"] = webmail._flat(arabic) in webmail._flat(body.value)
+            report["read_back"] = ui.text_direction(body)
+            report["title"] = next((w.title for w in ui.windows() if int(w.hwnd) == hwnd), "")[:60]
+        save = out.write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
+        del save
+        return 0
+    except Exception as exc:  # noqa: BLE001 - reported to the outer test
+        report["error"] = f"{type(exc).__name__}: {exc}"
+        out.write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
+        return 1
+    finally:
+        browser.kill()
+        subprocess.run(["powershell", "-NoProfile", "-Command",
+                        "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*"
+                        + tmp.name + "*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force "
+                        "-ErrorAction SilentlyContinue }"], capture_output=True)
+
+
 def _inner(out: Path, key: str, exe: str, mode: str = "plain") -> int:
+    if mode.startswith("edit"):
+        return _inner_edit(out, key, exe, mode)
     from voxling.bench.desktop import on_hidden_desktop
 
     report: dict = {}
@@ -116,7 +229,8 @@ def _inner(out: Path, key: str, exe: str, mode: str = "plain") -> int:
     deck = tmp / "Deck One.pptx"
     deck.write_bytes(b"PK\x03\x04" + b"x" * 2000)
     args = [exe, f"--user-data-dir={tmp / 'profile'}", "--no-first-run", "--no-default-browser-check",
-            "--disable-sync", "--new-window"] + (["--inprivate"] if key == "msedge" else []) + [page.as_uri()]
+            "--disable-sync", "--new-window", *HIDDEN_DESKTOP_FLAGS] + (["--inprivate"] if key == "msedge" else []) + [
+        page.as_uri()]
     browser = subprocess.Popen(args)
     try:
         from voxling.skills import webmail
