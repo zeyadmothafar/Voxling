@@ -5,8 +5,12 @@ command, the element it targets, the window it would act in and the text
 Voxling typed recently; it never calls a model.
 
 * ``deny``: acting in Guide mode, acting on an elevated window or on one of
-  Voxling's own, and typed text or ``open`` targets that look like a destructive
-  or download-and-run command.
+  Voxling's own, ``open`` targets that look like a destructive or download-and-run
+  command, and such text typed or pasted into a command shell (PowerShell, Command
+  Prompt, a terminal, the Run dialog, Start search). The same text typed into Notepad,
+  a document, an editor or a chat box runs nothing, so it is not judged as a command
+  there. An official install line (``core.installs``) typed into a shell asks first,
+  showing the text and where it downloads from, even with Allow everything on.
 * ``confirm`` (with a ``risk``): sending, deleting, paying, entering
   credentials, running a program file.
 * ``allow``: everything else, and ``do`` (a background skill), which the
@@ -35,6 +39,7 @@ from dataclasses import dataclass
 from typing import Iterable
 
 from .commands import MOUSE
+from .installs import BASH, CMD, POWERSHELL, InstallScript, install_script
 from .keys import base_modifier
 from .text import N_, fmt, join, marked
 from .types import MODES, Command, Element, Verdict, WindowInfo
@@ -198,9 +203,10 @@ _DENY_RULES: tuple[_DenyRule, ...] = (
     _rule("account", "command", r"\bnet1?(?:\.exe)?\s+(?:user|localgroup)\b", r"\s/add\b"),
     _rule("account", "text", r"\bnew-localuser\b|\badd-localgroupmember\b"),
     # powershell -enc <base64>: PowerShell accepts any prefix of -EncodedCommand, "/" or a dash for
-    # the "-", and a colon instead of the space ("-enc:AAAA").
+    # the "-", a colon instead of the space ("-enc:AAAA"), and a comma in an argument list
+    # (Start-Process powershell -ArgumentList '-enc','AAAA').
     _rule("download", "command", r"\b(?:powershell|pwsh)(?:\.exe)?\b",
-          r"\s[-/–—―](?:e|ec|en|enc\w*)[\s:]"),
+          r"\s[-/–—―](?:e|ec|en|enc\w*)[\s:,]"),
     # curl ... | sh, iwr ... | iex (piping JSON into a pretty-printer runs nothing)
     _rule("download", "line", _NET_TOOLS,
           r"\|\s*(?:sudo\s+)?(?:iex|invoke-expression|(?:ba|z|da|k)?sh|cmd|powershell|pwsh|python\d*|node)\b"
@@ -250,6 +256,42 @@ _GLUED_SWITCH = re.compile(
 _CHAINED_SWITCH = re.compile(r"(?<![^\s])(/[a-z?]{1,2}(?::[^\s/]*)?)(?=/[a-z?])")  # "/s/q" -> "/s /q"
 
 _ALLOW = Verdict("allow")
+
+# --------------------------------------------------------------------------- installs (core.installs)
+
+# The safe way to install a program, said after every download-and-run refusal.
+INSTALL_ALTERNATIVE = N_("To install a program, Voxling can use winget, the Windows Package Manager (say "
+                         "\"install it with winget\"), or you can run the command yourself.")  # tr: said after Voxling refuses a command that downloads and runs a program
+_BASH_ON_WINDOWS = N_("Voxling will not run this because it is a Linux or Mac command (bash), which does not "
+                      "work on Windows. Use the Windows (PowerShell) command from the same page, or let Voxling "
+                      "install the program with winget.")  # tr: why Voxling does not run a command
+_NOT_SECURE = N_("Voxling will not run this because it downloads a script over a connection that is not secure "
+                 "(the address does not start with https://).")  # tr: why Voxling refuses a command
+_NOT_LISTED = N_("Voxling will not run this because it downloads and runs a script from {domain}, which is not on "
+                 "Voxling's list of program publishers' own sites.")  # tr: why Voxling refuses a command; {domain} is a web address such as example.com
+_SHELL_NAMES = {POWERSHELL: "PowerShell", CMD: "Command Prompt"}
+
+
+def install_ask(script: InstallScript, *, typing: bool = False) -> str:
+    """The question before an official install line runs: the exact command, the domain, a plain warning."""
+    if typing:
+        ask = fmt("Voxling will type this into the command window, where it downloads an install script from "
+                  "{domain} and runs it: {command}", domain=script.host, command=script.command)  # tr: {domain} is a web address such as x.ai; {command} is the exact command
+    else:
+        ask = fmt("Voxling will download an install script from {domain} and run it in {shell}: {command}",
+                  domain=script.host, shell=_SHELL_NAMES.get(script.shell, "PowerShell"), command=script.command)  # tr: {domain} is a web address such as x.ai; {shell} is PowerShell or Command Prompt; {command} is the exact command
+    warning = fmt("Warning: this runs a program from the internet on your PC, with your permissions. Say yes only "
+                  "if you want this program and {domain} is its publisher's own site.", domain=script.host)  # tr: {domain} is a web address such as x.ai
+    return join(ask, warning)
+
+
+def install_refusal(script: InstallScript) -> str:
+    """Why an install line that is not an official Windows one is refused, and what to do instead."""
+    if script.shell == BASH:
+        return _BASH_ON_WINDOWS
+    if not script.secure:
+        return join(_NOT_SECURE, INSTALL_ALTERNATIVE)
+    return join(fmt(_NOT_LISTED, domain=script.host or script.url), INSTALL_ALTERNATIVE)
 # Deletes that skip the Recycle Bin: Allow everything still asks before these.
 _DELETES_FOLDER = N_("This command deletes a folder and everything in it.")
 _SHIFT_DELETE = N_("Shift+Delete deletes for good, without the Recycle Bin.")
@@ -497,6 +539,51 @@ def _app(window: WindowInfo | None) -> str:
     return window.app.strip().lower().removesuffix(".exe").split(".")[0]
 
 
+# Windows where typed text runs as a command when Enter goes down: the shells and terminals, the Run dialog and
+# Start search (both start what is typed). Everywhere else (Notepad, Word, an editor, a browser, a chat box)
+# typing a command only puts its text there.
+SHELL_WINDOW_APPS = frozenset({
+    "cmd", "powershell", "powershell_ise", "pwsh", "wt", "windowsterminal", "openconsole", "conhost", "wsl",
+    "bash", "sh", "mintty", "git-bash", "alacritty", "wezterm-gui", "wezterm", "hyper", "tabby", "conemu",
+    "conemu64", "cmder", "putty", "kitty",
+    # a remote desktop or a virtual machine: what is typed may land in a shell there
+    "mstsc", "msrdc", "vmconnect", "vmware", "vmplayer", "virtualboxvm", "virtualbox",
+})
+_START_SEARCH_APPS = frozenset({"searchapp", "searchhost", "searchui", "startmenuexperiencehost"})
+_RUN_DIALOG_TITLES = frozenset({"run", "ausfuhren", "executer", "ejecutar", "uitvoeren", "تشغيل", "esegui",
+                                "executar", "uruchamianie"})
+_TERMINAL_ELEMENT = re.compile(r"\b(?:terminal|console|powershell|pwsh|command prompt|bash|xterm)\b")
+
+
+def types_into_shell(window: WindowInfo | None, element: Element | None = None) -> bool:
+    """Does text typed here run as a command (a shell, a terminal, the Run dialog, Start search, or an
+    editor's built-in terminal)? An unknown window counts as one: unsure means careful."""
+    if window is None:
+        return True
+    app = _app(window)
+    if app in SHELL_WINDOW_APPS or app in _START_SEARCH_APPS:
+        return True
+    if any(tag in app for tag in _SHELL_APP_IDS):
+        return True
+    if app == "explorer" and _fold(window.title) in _RUN_DIALOG_TITLES:
+        return True
+    if element is not None:
+        named = _fold(f"{element.name or ''} {element.automation_id or ''}")
+        if _TERMINAL_ELEMENT.search(named):
+            return True  # VS Code's terminal: "Terminal 1, powershell"
+    return False
+
+
+def _install_typed(recent_text: str, text: str) -> InstallScript | None:
+    """The official install line that typing ``text`` makes the current line, or None. Read on the whole
+    line (what was typed before it too), so nothing typed earlier rides along with it."""
+    line = (_current_line(recent_text) + (text or "")).rstrip("\r\n")
+    if "\n" in line or "\r" in line:
+        return None
+    script = install_script(line)
+    return script if script is not None and script.official else None
+
+
 def _is_chat(window: WindowInfo | None) -> bool:
     app = _app(window)
     if app in CHAT_APPS:
@@ -733,6 +820,9 @@ class SafetyGate:
     def _protected(self, cmd: Command, verdict: Verdict, seen: _Seen, target: WindowInfo | None) -> str:
         """The protected area of a step the gate would ask about, or "" when Allow everything skips it."""
         risk = verdict.risk
+        if cmd.verb == "type" and types_into_shell(seen.window, seen.element) and \
+                _install_typed(seen.recent_text, cmd.text) is not None:
+            return _allow_all.SECURITY  # download-and-run: Allow everything still asks
         if risk == "pay":
             return _allow_all.MONEY
         if risk == "credentials":
@@ -877,12 +967,19 @@ class SafetyGate:
 
     def _type(self, cmd: Command, seen: _Seen) -> Verdict:
         element, recent_text = seen.element, seen.recent_text
-        refused = _text_verdict(cmd.text, "type")
-        joined = _split_command(recent_text, cmd.text)
+        # A command's text runs only where it is typed into a shell; in Notepad, a document or a chat box
+        # it is only text, so the command rules judge it only there.
+        shell = types_into_shell(seen.window, element)
+        if shell:
+            install = _install_typed(recent_text, cmd.text)
+            if install is not None:
+                return Verdict("confirm", install_ask(install, typing=True), "system")
+        refused = _text_verdict(cmd.text, "type") if shell else None
+        joined = _split_command(recent_text, cmd.text) if shell else None
         for verdict in (refused, joined):
             if verdict is not None and verdict.decision == "deny":
                 return verdict
-        for line in _submitted_lines(recent_text, cmd.text):
+        for line in _submitted_lines(recent_text, cmd.text) if shell else ():
             # A line break in the text is an Enter: the same rules as pressing it.
             ran = _text_verdict(line, "run")
             if ran is not None and ran.decision == "deny":
@@ -944,10 +1041,14 @@ class SafetyGate:
                                          "so Voxling asks first."), "system")
         if "enter" in keys and _starts_shell_or_tool(_current_line(recent_text)):
             return _ENTER_STARTS_TOOL
-        if "enter" in keys:
-            refused = _text_verdict(_current_line(recent_text), "run")
-            if refused is not None and refused.decision == "deny":
-                return refused  # Enter would run the dangerous line typed so far
+        if "enter" in keys and types_into_shell(window, seen.element):
+            line = _current_line(recent_text)
+            # An official install line got the user's yes when it was typed (``_type``); anything else that
+            # would run a dangerous line typed so far is refused. Enter in Notepad runs nothing.
+            if _install_typed(recent_text, "") is None:
+                refused = _text_verdict(line, "run")
+                if refused is not None and refused.decision == "deny":
+                    return refused
         if {"shift", "delete"} <= keys and not keys & {"ctrl", "alt"}:
             return Verdict("confirm", _SHIFT_DELETE, "delete")
         if app in FILE_MANAGERS and ("delete" in keys or {"ctrl", "d"} <= keys):

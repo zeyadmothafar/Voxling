@@ -16,6 +16,72 @@ updated.
 
 ---
 
+## 2026-12-20: Installs and commands work with a yes (Grok Build through PowerShell)
+Status: Fixed (branch `claude/installs-commands-6e946d`, not pushed). Full suite: 7,661 passed, 13 skipped (one listing test, `test_skills_apps`, needed `apps.install` added and was rerun).
+The user asked Voxling to install the Grok Build CLI through PowerShell (log 20:07 to 20:11) and it failed
+three ways: `command.run` refused `irm … | iex` outright (download-and-run was a hard deny with no way to ask),
+so the model said it "can't run commands"; `clipboard.set` copied the Linux `curl … | bash` line and the model
+called it the Windows one; and `act paste` of that text was refused even into Notepad, because the typed-command
+rules judged the text wherever it went.
+- **Official install lines ask instead of being refused** (`core/installs.py`, new). `OFFICIAL_INSTALL_HOSTS` is
+  the one allowlist: x.ai, grok.com, claude.ai, anthropic.com, chatgpt.com, openai.com, antigravity.google,
+  astral.sh, bun.sh, deno.land, ollama.com (a subdomain counts; never github.com or any site where anyone can put
+  a file). `install_script` reads the whole text strictly as one known shape (`irm URL | iex`,
+  `powershell -ExecutionPolicy ByPass -c "irm URL | iex"`, `& ([scriptblock]::Create((irm URL))) stable`, Command
+  Prompt's `curl -fsSL URL -o install.cmd && install.cmd && del install.cmd`), with a plain https address of
+  letters, digits and `. - _ ~ / % +` only, so nothing can ride along. Such a line is a "command" confirm showing
+  the exact command, the domain and a warning ("this runs a program from the internet on your PC, with your
+  permissions. Say yes only if you want this program and x.ai is its publisher's own site"); Allow everything
+  and "Ask before risky actions" off still ask (`allow_all.command_category` returns security). It runs hidden
+  with its output captured, gets 300 s, runs in the shell it is written for, and is checked afterwards: the
+  program on PATH (also the PATH the installer just wrote to the registry) or where its installer puts it (the
+  connections catalogue's `known_paths`). An installer that asks a question (PowerShell's NonInteractive error)
+  is reported as such, with the offer to paste it into a PowerShell window the user sees.
+- **Everything else stays refused, with the safe way instead**: another domain, http, an odd port or a user name
+  in the address, a Linux line ("Voxling will not run this because it is a Linux or Mac command (bash) …"), and
+  every unparsed download-and-run, each followed by "To install a program, Voxling can use winget … or you can
+  run the command yourself." Encoded commands and the other hard denies are unchanged; two gaps closed on the
+  way: `& ([scriptblock]::Create((irm <url>)))` (no `iex`, so it was only a confirm) and
+  `Start-Process powershell -ArgumentList '-enc','…'` (the comma) are now refused.
+- **`apps.install` (new, `skills/winget.py`)**: install, upgrade or uninstall with winget. Preparing is read-only:
+  `winget search` (or `show` for an id), `show` for the publisher, `list` for "already installed" (no question
+  then). Several close matches come back as a choice; a cut id ("Foo.Ba…") is never offered. One question names
+  the package, publisher, id and source, says yes accepts the package's licence and that Windows may ask for
+  administrator permission, which only the user gives. Then `--silent --accept-package-agreements
+  --accept-source-agreements --disable-interactivity`, and `winget list` reads it back. winget missing, not found
+  (with the publisher's Windows line for Grok Build, Claude Code, Codex, Antigravity and uv,
+  `installs.WINDOWS_INSTALL_LINES`), a refused UAC question (1223 / 0x800704C7) and other failures are said in
+  plain words. Grok Build itself is on winget here (`xAI.GrokBuild`, xAI Corp.). `access.skill_targets` treats
+  it as acting in no window. `CATALOGUE_BUDGET` 6,964 -> 7,032 bytes: room for its line, every other line is as
+  it was (`test_job_chains`).
+- **Which command is which** (`installs.classify`): PowerShell, Command Prompt, bash or unknown, by counted signs
+  (`| bash`, `sudo`, `$HOME`, `~/`, `apt`, `brew` are bash; `irm`, `iex`, `$env:`, backtick escapes, Verb-Noun
+  cmdlets are PowerShell; `%VAR%`, `.cmd`, `&& del` are Command Prompt; a tie is unknown). `clipboard.set` and
+  `command.run` results say which kind it is (`data.kind`), and a bash command's confirmation says it may not
+  work on Windows.
+- **The paste check follows where the text goes** (`safety.types_into_shell`). Typed or pasted into a shell or
+  terminal (PowerShell, cmd, Windows Terminal, OpenConsole, WSL and the Store shells of `_SHELL_APP_IDS`), the
+  Run dialog, Start search, a remote desktop or VM window, an editor's built-in terminal, or an unknown window,
+  the command rules apply as before, except that an official install line asks (showing the text and the domain,
+  even with Allow everything) and Enter after it runs it. Into Notepad, Word, an editor or a chat box the text
+  only goes in. Enter in Notepad no longer runs the deny rules either.
+- **The prompts** (`brain/prompt.INSTALLS_RULE`, in both the planner's and the live prompt): install with
+  apps.install, else the publisher's Windows line with command.run; never say it can't run commands; on Windows
+  pick the PowerShell command, never call a bash command a Windows one, and say so when a page has only a Linux
+  one.
+- **Not done**: no `web.read` skill exists (pages are read from the screen), so code blocks on install pages are
+  not extracted and labelled; the classifier labels what is copied or run instead. An installer that needs the
+  user's answers is not opened in a visible window by itself: Voxling says so and offers to paste it into
+  PowerShell, where the paste asks first.
+- Tests: `tests/test_installs.py` (new, 109: the allowlist, refusals, encoded commands, the install run and its
+  check with a fake runner, the classifier on 25 lines including Grok Build's Linux and Windows lines, the
+  clipboard label, paste into Notepad, Word, a chat and VS Code allowed and into PowerShell, Terminal, cmd, Run,
+  Start search and Remote Desktop asking, apps.install end to end through the SkillRunner with a fake winget, the
+  real winget searching read-only, real PowerShell with `Write-Output`, the prompts). Updated: `test_skills_apps` lists apps.install; five tests that
+  typed "format c:" into a non-shell window now type it into PowerShell (`test_allow_all`, `test_access`,
+  `test_brain_loop`, which also checks the Notepad paste goes in). Translations: 24 new strings in ar, es, fr,
+  nl; `--check --strict` 0 issues.
+
 ## 2026-12-20: Release 0.5.4
 Status: Pushed (tag `v0.5.4`).
 Gmail drafts read and replaced once with right to left, done only with proof, reconnect after a drop, the

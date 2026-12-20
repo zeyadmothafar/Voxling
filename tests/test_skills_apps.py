@@ -198,7 +198,7 @@ def test_skills_are_registered_in_the_apps_group():
     names = {n for n in REGISTRY if n.startswith("apps.")}
     assert names == {"apps.open", "apps.open_file_with", "apps.close", "apps.force_quit", "apps.switch_to",
                      "apps.list", "apps.front", "apps.show_desktop", "apps.window_state", "apps.arrange",
-                     "apps.snap_side_by_side", "apps.move_to_display", "apps.keep_on_top"}
+                     "apps.snap_side_by_side", "apps.move_to_display", "apps.keep_on_top", "apps.install"}
     for n in names:
         s = REGISTRY[n]
         assert s.group == "apps" and s.summary and s.params["type"] == "object"

@@ -41,15 +41,20 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
+from voxling.core.installs import BASH, KIND_FOR_MODEL, InstallScript, classify, find_program, install_script, program_for
 from voxling.core.safety import (
     _DELETE_COMMANDS,
     _DENY_REASONS,
     _PRECIOUS_TARGET,
     _REFUSALS,
     _SEGMENT,
+    INSTALL_ALTERNATIVE,
+    _denied_kind,
     _flags,
     _shell_text,
     _text_verdict,
+    install_ask,
+    install_refusal,
 )
 from voxling.core.text import N_, fmt, join, marked
 from voxling.win.jobs import keep_until_quit, popen_in_job
@@ -60,6 +65,7 @@ log = logging.getLogger("voxling.skills.command")
 
 DEFAULT_TIMEOUT_S = 30
 MAX_TIMEOUT_S = 120
+INSTALL_TIMEOUT_S = 300  # an official install script downloads a whole program: it gets this long
 OUTPUT_CAP = 8 * 1024  # bytes kept of stdout and of stderr
 MAX_COMMAND_CHARS = 8000
 SHOWN_CHARS = 300  # how much of the command a confirmation shows
@@ -88,6 +94,7 @@ def _words(alternatives: str) -> str:
 
 
 _LINE = r"[^\n]*"  # gaps stay inside one line, so every search is linear per line
+_FETCHERS = r"(?:\b(?:irm|iwr|invoke-restmethod|invoke-webrequest|curl|wget)\b|\.download(?:string|data|file))"
 _EXTRA_RULES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     (kind, re.compile(pattern)) for kind, pattern in (
         # credentials
@@ -121,6 +128,9 @@ _EXTRA_RULES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         ("encoded", r"\bfrombase64string\b" + _LINE
                     + r"(?:\b(?:iex|invoke-expression|invoke-command|icm)\b|scriptblock\]::create\b)"),
         ("encoded", r"(?:\b(?:iex|invoke-expression)\b|scriptblock\]::create\b)" + _LINE + r"\bfrombase64string\b"),
+        # & ([scriptblock]::Create((irm <url>))) runs what came down without iex (an official one is read first)
+        ("download", r"scriptblock\]::create\b" + _LINE + _FETCHERS),
+        ("download", _FETCHERS + _LINE + r"scriptblock\]::create\b"),
     )
 )
 
@@ -490,6 +500,11 @@ def _shown(command: str) -> str:
 
 
 def _shell_of(args: dict[str, Any]) -> str:
+    """The shell to run in: the one asked for, except that an install line runs in the shell it is written
+    for (Command Prompt's ``curl … -o install.cmd && install.cmd`` fails in PowerShell, ``irm | iex`` in cmd)."""
+    script = install_script(str(args.get("command") or ""))
+    if script is not None and script.shell in SHELLS:
+        return script.shell
     shell = str(args.get("shell") or "powershell").strip().lower()
     return shell if shell in SHELLS else "powershell"
 
@@ -522,16 +537,27 @@ def command_risk(command: str, shell: str = "powershell", policy: str = "ask") -
     if len(text) > MAX_COMMAND_CHARS:
         return Risk("deny", fmt("This command is longer than {limit} characters, so Voxling will not run it.",
                                 limit=MAX_COMMAND_CHARS), "command")
+    script = install_script(text)
+    if script is not None:
+        # A download-and-run install line, read whole (``core.installs``): a publisher's own site asks,
+        # anything else is refused with the safe way to do it instead.
+        if script.official:
+            return Risk("confirm", install_ask(script), "command")
+        return Risk("deny", install_refusal(script), "system")
     verdict = None
     for candidate in dict.fromkeys((text, _joined(text), _one_line(text))):
         found = _text_verdict(candidate, "run")
         if found is not None and found.decision == "deny":
-            return Risk("deny", found.reason, found.risk or "system")
+            reason = found.reason
+            if _denied_kind(_shell_text(candidate)) == "download":
+                reason = join(reason, INSTALL_ALTERNATIVE)
+            return Risk("deny", reason, found.risk or "system")
         verdict = verdict or found
         kind = _extra_denied(_shell_text(candidate))
         if kind:
             reason = _EXTRA_REASONS.get(kind) or _DENY_REASONS[kind]
-            return Risk("deny", fmt(_REFUSALS["run"], reason=marked(reason)), "system")
+            refusal = fmt(_REFUSALS["run"], reason=marked(reason))
+            return Risk("deny", join(refusal, INSTALL_ALTERNATIVE) if kind == "download" else refusal, "system")
     if policy == "quiet" and verdict is None:
         read_only = cmd_read_only(text) if shell == "cmd" else ps_read_only(text)
         if read_only:
@@ -551,6 +577,8 @@ def _ask(text: str, shell: str) -> str:
     if len(text.strip()) > SHOWN_CHARS:  # said first, where a short confirmation still shows it
         ask = join(fmt("This command is long ({count} characters), so only its start is shown.",
                        count=len(text.strip())), ask)
+    if classify(text) == BASH:
+        ask = join(ask, N_("It looks like a Linux or Mac (bash) command, so it may not work on Windows."))
     return ask
 
 
@@ -937,6 +965,9 @@ async def _run(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     except (TypeError, ValueError):
         timeout = DEFAULT_TIMEOUT_S
     timeout = max(1.0, min(float(MAX_TIMEOUT_S), timeout))
+    script = install_script(command)
+    if script is not None and script.official:
+        timeout = float(INSTALL_TIMEOUT_S)  # it downloads a whole program
     refused, _folder = _cwd_risk(args, ctx)
     if refused is not None and refused.level == "deny":  # again here: the risk check may have been skipped
         return SkillResult(False, "Voxling will not run a command in that folder.", error=refused.reason)
@@ -963,8 +994,10 @@ async def _run(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     log.info("command ran: shell=%s exit=%s timed_out=%s stopped=%s %.2f s, %d/%d chars out/err", shell,
              res["exit_code"], res["timed_out"], res.get("stopped"), res["seconds"], len(res["stdout"]),
              len(res["stderr"]))
-    data = {"shell": shell, "cwd": str(cwd), **res}
+    data = {"shell": shell, "cwd": str(cwd), "kind": classify(command), **res}
     left = _running_note(res)
+    if script is not None and script.official and not res.get("stopped"):
+        return _installed(script, timeout, data, res)
     if res.get("stopped"):
         return SkillResult(False, f"The {name} command was stopped before it finished.{left}", data,
                            error=N_("The command was stopped before it finished."))
@@ -979,6 +1012,8 @@ async def _run(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         return SkillResult(False, f"The {name} command ended with exit code {code}.{cut}{_running_note(res)}", data,
                            error=fmt("The command ended with exit code {code}.", code=code))
     finished = f"The {name} command finished (exit code 0) in {res['seconds']:g} s.{cut}{_running_note(res)}"
+    if classify(command) == BASH:
+        finished += f" Note: the command is {KIND_FOR_MODEL[BASH]}."
     if answers_only(command, shell):
         # It changes nothing by its nature: its output is the answer, and "done" means "answered".
         return SkillResult(True, f"{finished} It only reads, so its output is the answer.", data, read_only=True)
@@ -990,6 +1025,47 @@ async def _run(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
 
 
 CHECK_TIMEOUT_S = 20
+
+# PowerShell runs hidden with -NonInteractive: an installer that asks a question fails with this.
+_NEEDS_ANSWER = re.compile(r"noninteractive|read and prompt functionality is not available", re.I)
+
+
+def _installed(script: InstallScript, timeout: float, data: dict[str, Any], res: dict[str, Any]) -> SkillResult:
+    """The result of an official install script: what it printed (in data), and whether the program is
+    on the PC now (on PATH, also the PATH the installer just set, or where its installer puts it)."""
+    names, places = program_for(script)
+    found = find_program(names, places) if names else ""
+    data["installed_from"] = script.host
+    if found:
+        data["program"] = found
+    program = names[0] if names else "the program"
+    there = "there" if found else "not there"
+    if res["timed_out"]:
+        return SkillResult(False, f"The installer ran longer than {timeout:g} s, so Voxling stopped it; "
+                           f"{program} is {there}.", data,
+                           error=fmt("The installer took longer than {seconds} seconds, so Voxling stopped it.",
+                                     seconds=f"{timeout:g}"))
+    if _NEEDS_ANSWER.search(str(res.get("stderr") or "")):
+        return SkillResult(False, "The installer wanted to ask the user something, which a hidden run cannot "
+                           "answer. Offer to open PowerShell and paste the same command there (the user approves "
+                           "it), or the user can run it themselves.", data,
+                           error=N_("The installer wanted to ask you something, which Voxling cannot answer for "
+                                    "you in the background."))
+    code = res["exit_code"]
+    if code != 0:
+        return SkillResult(False, f"The installer ended with exit code {code}; its output is in data.stdout and "
+                           f"data.stderr. {program} is {there}.", data,
+                           error=fmt("The installer ended with exit code {code}.", code=code))
+    if not names:
+        return SkillResult(True, f"The installer from {script.host} finished (exit code 0). Voxling does not know "
+                           "which program it installs, so it could not check.", data)
+    if found:
+        return SkillResult(True, f"The installer from {script.host} finished and {program} is installed at "
+                           f"{found}. A new PowerShell window may be needed before typing {program} works.",
+                           data, verified=True, seen=f"{program} is at {found}")
+    return SkillResult(True, f"The installer from {script.host} finished (exit code 0), but {program} is not on "
+                       "PATH or where its installer puts it, so it is not installed as far as Voxling can see.",
+                       data, verified=False, seen=f"no {program} on PATH")
 
 
 def _programs(n: int) -> str:
@@ -1073,5 +1149,5 @@ _SKILL = FunctionSkill(
 )
 # The runner's own limit (60 s by default) must outlast the command's: the command stops itself
 # (and its children) at timeout_s; the runner giving up first would leave it running unseen.
-_SKILL.timeout_s = MAX_TIMEOUT_S + 15
+_SKILL.timeout_s = INSTALL_TIMEOUT_S + 15
 register(_SKILL)

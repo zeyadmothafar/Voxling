@@ -268,8 +268,12 @@ def test_risky_click_needs_confirmation_and_a_no_is_respected():
     assert out.state == "done"
 
 
+POWERSHELL_WINDOW = WindowInfo(hwnd=100, pid=1, app="powershell", title="Windows PowerShell", rect=(0, 0, 800, 600))
+
+
 def test_destructive_text_is_denied_without_asking():
     brain, cap, shell, els, inp, ev, planner, _ = make([['type "format c: /q"'], ['done "Refused"']])
+    shell.window = POWERSHELL_WINDOW  # typed into a shell, where Enter would run it
     run(brain.run("wipe the disk", "drive"))
     assert inp.events == [] and ev.confirms == []
     assert ev.tasks[-1]["steps"][0]["state"] == "failed"
@@ -430,9 +434,15 @@ def test_a_plain_paste_in_the_background_sets_the_value_like_type():
 
 def test_paste_follows_the_rules_of_type():
     brain, cap, shell, els, inp, ev, planner, _ = make([['paste "format c: /q"'], ['done "Refused"']])
+    shell.window = POWERSHELL_WINDOW
     run(brain.run("wipe the disk", "drive"))
     assert inp.events == [] and ev.confirms == []
     assert ev.tasks[-1]["steps"][0]["state"] == "failed"
+    # the same text pasted into Notepad is only text: it goes in, without a question (20 Dec 2026)
+    brain, cap, shell, els, inp, ev, planner, _ = make([['paste "format c: /q"'], ['done "Pasted"']])
+    shell.window = WindowInfo(hwnd=100, pid=1, app="notepad", title="Untitled - Notepad", rect=(0, 0, 800, 600))
+    run(brain.run("paste it in notepad", "drive"))
+    assert [e.text for e in inp.events if e.kind == "paste"] == ["format c: /q"] and ev.confirms == []
     for mode in ("guide", "dry-run"):
         brain, cap, shell, els, inp, ev, planner, _ = make([[BLOCK, 'done "x"'], ['done "x"']])
         run(brain.run("fill", mode))
