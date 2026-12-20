@@ -235,8 +235,16 @@ def _set(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         raise Refused(fmt("The text is too long (more than {n} characters).", n=SET_MAX_CHARS))
     board = CLIPBOARD()
     board.set_text(text)
-    result = SkillResult(True, f"Put {len(text)} characters on the clipboard; the user can paste them with Ctrl+V.",
-                         {"chars": len(text)})
+    from voxling.core.installs import UNKNOWN, classify, describe_kind
+
+    kind = classify(text)
+    data: dict[str, Any] = {"chars": len(text)}
+    said = ""
+    if kind != UNKNOWN:  # say which shell a copied command is for, so it is never called the wrong one
+        data["kind"] = kind
+        said = " " + describe_kind(text)
+    result = SkillResult(True, f"Put {len(text)} characters on the clipboard; the user can paste them with "
+                         f"Ctrl+V.{said}", data)
     try:  # the completion contract: read the text back (compared here, never logged or returned)
         now = board.get_text() or ""
         result.verified = now == text

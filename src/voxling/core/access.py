@@ -571,7 +571,7 @@ def skill_targets(name: str, args: dict, known: Iterable[str] = ()) -> tuple[str
     """(kind, apps) for a skill call. kind: "app" (acts in these apps' windows), "screen" (acts in or
     shows some other window) or "none" (no window: files, settings, media, connections)."""
     name = str(name or "")
-    if name in _CHAIN_SKILLS:
+    if name in _CHAIN_SKILLS or name == "apps.install":  # installing (winget) acts in no window
         return "none", []
     group, _, op = name.partition(".")
     apps: list[str] = []
