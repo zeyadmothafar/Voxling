@@ -23,6 +23,13 @@ draft releases.
 
 ### Fixed
 
+- **Charts go side by side when you say so, and no extra charts.** "Put them
+  side by side" now always lays the charts out in a row (and "on top of each
+  other" in a column), and Voxling reads the layout back from Excel before it
+  says it is done. A request makes only as many charts as you asked for, even
+  when the model tries again with other cells. Saving a workbook you opened, or
+  one Voxling made, no longer asks first, and "save it and attach it to an
+  email" runs as one job without stalling on the save.
 - **Several charts are moved and separated in one go.** "Move them to the right and
   separate them" places every chart one under another (or side by side) beside the
   data, reads each chart's place back from Excel and checks none overlaps another

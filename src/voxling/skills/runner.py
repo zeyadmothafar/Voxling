@@ -54,7 +54,8 @@ GROUP_TIMEOUT_S: dict[str, float] = {"office": 120.0, "images": 180.0}
 # Kinds whose question the setting "Ask before risky actions" may skip. Everything else always asks.
 SKIPPABLE_KINDS = frozenset({"files", "system"})
 ALWAYS_ASK_KINDS = frozenset({"delete", "send", "command", "install", "network", "privacy", "power", "quit"})
-CATALOGUE_BUDGET = 7_115  # bytes of skill catalogue in a prompt (room for office.do, office.excel_total_row, the three whole-job skills, files.find's count, web.mail_read, office.excel_charts_arrange and apps.install: the others stay as they were)
+CATALOGUE_BUDGET = 7_121  # bytes of skill catalogue in a prompt (room for office.do, office.excel_total_row, the three whole-job skills, files.find's count, web.mail_read, office.excel_charts_arrange and its layout, apps.install and web.mail_with_files's save: the others stay as they were)
+CHART_WAIT_S = 60.0  # longest wait for a chart the same request is still making (a call sent twice in parallel)
 MAX_ARGS_TEXT = 20_000  # characters of arguments given as JSON text
 
 Confirm = Callable[[dict], Awaitable[bool]]
@@ -840,6 +841,7 @@ class SkillRunner:
                 False, "It failed because of a problem inside Voxling.", error=INTERNAL_ERROR))
             return out
         finally:
+            self._release_chart(info.get("chart_slot"))
             STEP.reset(step)
             save_place.JOB.reset(job)
             _UNASKED.reset(token)
@@ -1123,9 +1125,13 @@ class SkillRunner:
                          "%s it instead of making another", "adding to" if name == "office.word_append" else "replacing")
         chart_from: dict | None = None
         if name == "office.excel_chart" and mode != "dry-run":
-            redirect = self.same_chart(args)
+            redirect = await self._chart_decision(args)
             if isinstance(redirect, dict):
-                return redirect  # nothing to change, and the chart is there: no second one
+                return redirect  # nothing to change, or this request's charts are all made: no more
+            if redirect is None and getattr(drafts, "request", ""):
+                # Held at once, before anything is awaited: a second call of the same turn (Gemini sends them in
+                # parallel) sees this chart as made, and counts it.
+                info["chart_slot"] = self._hold_chart(args)
             if redirect is not None and self.registry.get(redirect[0]) is not None:
                 chart_from, (name, args) = args, redirect
                 skill = self.registry[name]
@@ -1133,6 +1139,12 @@ class SkillRunner:
                 log.info("skill office.excel_chart: a chart made in this conversation is the one meant: %s instead "
                          "of adding another", "arranging the charts" if name == "office.excel_charts_arrange"
                          else "changing it")
+        if name == "office.excel_charts_arrange" and mode != "dry-run":
+            laid, refused = self._arrange_layout(args, chart_from is not None)
+            if refused is not None:
+                return refused
+            if laid is not args:  # the receipt says the layout used
+                args = info["args"] = laid
         ctx = SkillContext(settings=self.settings, secrets=self.secrets, mode=mode, events=self.events,
                            home=self.home, made=tuple(m["path"] for m in self.made if m["path"]))
 
@@ -1160,6 +1172,16 @@ class SkillRunner:
                 args = {**args, key: doc, "path": file_name}
                 info["args"] = args
                 log.info("skill %s: the document was never saved; saving it as a new file", name)
+        if name in ("office.word_save", "office.excel_save", "office.ppt_save") and args.get("path") \
+                and mode not in ("guide", "dry-run"):
+            # The document's own file, named in full ("save it to Downloads\\Calculations.xlsx", the file it was
+            # opened from): saving there is saving in place, which asks nothing (office._save_risk).
+            from .office import saves_over_itself
+
+            if await saves_over_itself(name, args, ctx):
+                args = {k: v for k, v in args.items() if k not in ("path", "format")}
+                info["args"] = args
+                log.info("skill %s: the path is the document's own file; saving it in place", name)
         if name in save_place.SAVERS:
             # Where a new file goes (Settings > General, "Ask me where to save each time"): decided once per
             # request, in the user's own folders only. A question for the user, or a refusal, runs nothing.
@@ -1377,7 +1399,7 @@ class SkillRunner:
                     "This changed the chart made earlier in this conversation instead of adding another; if the "
                     "user wants a separate chart, say so and ask.")
         if name == "office.excel_chart" and out.get("status") == DONE:
-            self._note_chart(args, out)
+            self._note_chart(args, out, info.get("chart_slot"))
         if name == "office.ppt_new":
             drafts.deck_pending = out["status"] == TIMEOUT
         if out["ok"] and name in ("office.ppt_new", "office.ppt_update", "office.ppt_save", "office.ppt_read"):
@@ -1433,33 +1455,49 @@ class SkillRunner:
 
     LAST_CHART_S = 1800.0  # a chart made this long ago is not "the chart" any more
 
-    def same_chart(self, args: dict) -> tuple[str, dict] | dict | None:
+    def same_chart(self, args: dict) -> tuple[str, dict] | dict | asyncio.Future | None:
         """(skill, args) when an office.excel_chart call means charts this conversation already made: change the
         chart (office.excel_chart_update) or, for "separate them" / "next to each other", arrange the charts
-        (office.excel_charts_arrange). None: add the chart (none made yet, the request asks for a new one, or
-        it says nothing about changing one). Within one request a chart of the same data is added as many times
-        as the request asks for charts ("make two charts": two), then the next call changes it. A result (dict)
-        when the call would change nothing on a chart that is already there."""
+        (office.excel_charts_arrange). None: add the chart. A result (dict) when no chart is added: the call would
+        change nothing on a chart that is there, or this request's charts are all made.
+
+        A request adds at most as many charts as it asks for ("make two charts": two; a request that names no
+        number: one), whatever data each call names: on 20 Dec the model called office.excel_chart seven times for
+        "put two charts, one for assets and one for debt", each with other cells (A2:B10, C2:D10, A1:B10...), and
+        every one was added. Exactly the same call again in the same request (sent twice in parallel, or repeated)
+        adds no copy; a Future when that call's chart is still being made: wait for it, then ask again."""
         drafts = self.drafts
-        if not self.charts or not getattr(drafts, "request", ""):
+        if not getattr(drafts, "request", ""):
             return None  # no request to go by (a step written out in full, a test): as asked
         now = time.monotonic()
         book, sheet = str(args.get("workbook") or ""), str(args.get("sheet") or "").strip().casefold()
         here = [c for c in self.charts if now - float(c.get("when", 0)) <= self.LAST_CHART_S
-                and (not book or _same_book(book, c["workbook"])) and (not sheet or sheet == c["sheet"].casefold())]
-        if not here:
-            return None
-        same = [c for c in here if _same_chart_data(args, c)]
+                and (not book or not c["workbook"] or _same_book(book, c["workbook"]))
+                and (not sheet or not c["sheet"] or sheet == c["sheet"].casefold())]
         mine = [c for c in here if c.get("request") is drafts]
         asked = int(getattr(drafts, "chart_count", 0) or 0)
+        same = [c for c in here if _same_chart_data(args, c)]
         if mine:
-            if len(mine) < max(1, asked) or not same:
-                return None  # the request asked for this many (or this is other data)
-        elif asked or not getattr(drafts, "chart_change", False):
-            return None
-        target = (same or here)[-1]
+            twins = [c for c in mine if c.get("call") == _chart_call(args)]
+            if twins:  # exactly the same call again in this request: sent twice in parallel, or repeated
+                if not twins[-1].get("chart"):
+                    return twins[-1].get("pending")
+                return self._same_call(twins[-1], asked)
+            if len(mine) < max(1, asked):
+                return None  # the request asked for this many
+            elif same:
+                target = same[-1]
+            else:
+                return self._charts_made(mine, asked)
+        else:
+            if not here or asked or not getattr(drafts, "chart_change", False):
+                return None
+            target = (same or here)[-1]
+        if not target.get("chart"):
+            return target.get("pending")  # still being made: its result decides
+        made = [c for c in here if c.get("chart")]
         place = {"workbook": target["workbook"], "sheet": target["sheet"]}
-        on_sheet = {c["chart"] for c in here if c["workbook"] == target["workbook"] and c["sheet"] == target["sheet"]}
+        on_sheet = {c["chart"] for c in made if c["workbook"] == target["workbook"] and c["sheet"] == target["sheet"]}
         if getattr(drafts, "charts_apart", False) and len(on_sheet) >= 2:
             out = dict(place)
             move = args.get("move_to")
@@ -1486,14 +1524,125 @@ class SkillRunner:
                                 "them first.")
         return "office.excel_chart_update", {**changes, **place, "chart": target["chart"]}
 
-    def _note_chart(self, args: dict, out: dict) -> None:
-        """Remember a chart this conversation made, for ``same_chart``."""
+    def _same_call(self, chart: dict, asked: int) -> dict:
+        """The answer to an office.excel_chart call exactly like one this request already made a chart with."""
+        more = (" If the user asked for another chart, call it again with that chart's own range (its column, e.g. "
+                "A1:A5,C1:C5) or type." if asked >= 2 else "")
+        return self._refuse("office.excel_chart", "-", REFUSED,
+                            f"Not added: {chart['chart']} was just made in this request by exactly this call (on "
+                            f"{chart['sheet'] or 'the sheet'}), so no copy of it was added.{more} To change it, use "
+                            "office.excel_chart_update.")
+
+    def _charts_made(self, mine: list[dict], asked: int) -> dict:
+        """The answer to one office.excel_chart call more than the request asked for."""
+        made = [c for c in mine if c.get("chart")]
+        names = "; ".join(f"{c['chart']} ({c['range'] or 'the data'})" for c in made) or "being made now"
+        n = max(1, asked)
+        out = self._refuse(
+            "office.excel_chart", "-", REFUSED,
+            f"Not added: the user asked for {n} chart{'s' if n != 1 else ''} in this request, and "
+            f"{'they are' if n != 1 else 'it is'} made: {names}. No more charts are added unless the user asks for "
+            "another. To change one (its type, title, colors, place), use office.excel_chart_update with its name; "
+            "to put them side by side or one under another, office.excel_charts_arrange with layout.")
+        out.setdefault("data", {})["charts_made"] = [c["chart"] for c in made]
+        return out
+
+    async def _chart_decision(self, args: dict) -> tuple[str, dict] | dict | None:
+        """``same_chart``, after waiting for a chart of this request that is still being made, and after checking
+        that the charts that fill the request's count are still there (the user, or office.do, may have deleted
+        them: then they are made again)."""
+        for _ in range(4):
+            redirect = self.same_chart(args)
+            if isinstance(redirect, asyncio.Future):
+                await asyncio.wait({redirect}, timeout=CHART_WAIT_S)
+                continue
+            if isinstance(redirect, dict) and redirect.get("data", {}).get("charts_made"):
+                gone = await self._charts_gone(redirect["data"]["charts_made"])
+                if gone:
+                    log.info("skill office.excel_chart: %d chart(s) of this request are not there any more", len(gone))
+                    self.charts = [c for c in self.charts if not (c.get("request") is self.drafts
+                                                                  and c.get("chart") in gone)]
+                    continue
+            return redirect
+        return self._refuse("office.excel_chart", "-", REFUSED, "Not added: a chart of this request is still being "
+                            "made. Check the sheet before adding another.")
+
+    async def _charts_gone(self, names: list[str]) -> set[str]:
+        """Of this request's charts, the ones no longer on their sheet ("" when that can't be told: none)."""
+        from .office import charts_on_sheet
+
+        mine = [c for c in self.charts if c.get("request") is self.drafts and c.get("chart") in names]
+        gone: set[str] = set()
+        for book, sheet in {(c["workbook"], c["sheet"]) for c in mine}:
+            try:
+                there = await asyncio.wait_for(charts_on_sheet(book, sheet), 10.0)
+            except Exception:  # noqa: BLE001 - can't tell: they count as there
+                continue
+            if there is None:
+                continue
+            gone |= {c["chart"] for c in mine if (c["workbook"], c["sheet"]) == (book, sheet)
+                     and c["chart"] not in there}
+        return gone
+
+    def _hold_chart(self, args: dict) -> dict:
+        """A place in ``charts`` for a chart this call is about to make, so the request's count includes it."""
+        slot = {"workbook": str(args.get("workbook") or ""), "sheet": str(args.get("sheet") or ""),
+                "range": _range_key(args.get("range")), "asked": _range_key(args.get("range")), "chart": "",
+                "call": _chart_call(args), "when": time.monotonic(), "request": self.drafts,
+                "pending": asyncio.get_running_loop().create_future()}
+        self.charts.append(slot)
+        return slot
+
+    def _release_chart(self, slot: dict | None) -> None:
+        """The call that held ``slot`` is over: a chart it did not make leaves the count (a failed call adds no
+        chart), and a call waiting on it decides again."""
+        if not slot:
+            return
+        if not slot.get("chart"):
+            self.charts = [c for c in self.charts if c is not slot]
+        fut = slot.pop("pending", None)
+        if fut is not None and not fut.done():
+            fut.set_result(bool(slot.get("chart")))
+
+    def _arrange_layout(self, args: dict, rerouted: bool) -> tuple[dict, dict | None]:
+        """office.excel_charts_arrange's layout: the user's own words ("side by side": a row, "one under another":
+        a column) win over the model's; with none in the request, the model's. Neither: a call that came from
+        office.excel_chart ("separate them") keeps the skill's default, and the model's own call is sent back to
+        say which, as the user's words never chose one (20 Dec: "I'll put them side by side", and the charts went
+        one under another by default)."""
+        from .chart_layout import layout_in, layout_words
+        from .office import OfficeError, arrange_layout
+
+        said = layout_in(getattr(self.drafts, "request", "") or "")
+        given = args.get("layout")
+        try:
+            given = arrange_layout(given) if isinstance(given, str) else ""
+        except OfficeError:
+            given = ""
+        if said and said != given:
+            if given:
+                log.info("skill office.excel_charts_arrange: the user's words say %s; arranging so", said)
+            return {**args, "layout": said}, None
+        if given or not getattr(self.drafts, "request", "") or rerouted:
+            return args, None
+        return args, self._refuse(
+            "office.excel_charts_arrange", "-", INVALID,
+            "Nothing was moved: say how to arrange the charts. layout \"row\": side by side (next to each other, in "
+            "a row); layout \"column\": one under another (stacked, above each other). Use what you told the user "
+            f"(\"{layout_words('row')}\" is a row), or pass the user's own words as layout. Then call it again.")
+
+    def _note_chart(self, args: dict, out: dict, slot: dict | None = None) -> None:
+        """Remember a chart this conversation made, for ``same_chart`` (in the place held for it, if any)."""
         data = out.get("data") if isinstance(out.get("data"), dict) else {}
         if not data.get("chart"):
             return
-        self.charts.append({"workbook": str(data.get("workbook") or ""), "sheet": str(data.get("sheet") or ""),
-                            "range": _range_key(data.get("range")), "asked": _range_key(args.get("range")),
-                            "chart": str(data["chart"]), "when": time.monotonic(), "request": self.drafts})
+        entry = slot if slot is not None and any(c is slot for c in self.charts) else {}
+        entry.update({"workbook": str(data.get("workbook") or ""), "sheet": str(data.get("sheet") or ""),
+                      "range": _range_key(data.get("range")), "asked": _range_key(args.get("range")),
+                      "chart": str(data["chart"]), "call": _chart_call(args),
+                      "when": time.monotonic(), "request": self.drafts})
+        if not any(c is entry for c in self.charts):
+            self.charts.append(entry)
         del self.charts[:-20]
 
     @staticmethod
@@ -1702,6 +1851,17 @@ def _same_book(asked: str, made: str) -> bool:
     """A workbook named in a call is the one made there: "Sales" is Sales.xlsx."""
     a, b = asked.strip().casefold(), made.strip().casefold()
     return a == b or Path(a).stem == Path(b).stem
+
+
+def _chart_kind(args: dict) -> str:
+    return str(args.get("type") or "column").strip().casefold()
+
+
+def _chart_call(args: dict) -> str:
+    """An office.excel_chart call, for telling the same call made twice: its arguments, the cells and type tidied."""
+    fields = {k: v for k, v in args.items() if k not in ("workbook", "sheet") and v not in (None, "", [])}
+    fields["range"], fields["type"] = _range_key(args.get("range")), _chart_kind(args)
+    return json.dumps(fields, sort_keys=True, default=str)
 
 
 def _same_chart_data(args: dict, chart: dict) -> bool:
