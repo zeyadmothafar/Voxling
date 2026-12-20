@@ -431,7 +431,7 @@ def hairline(p: QPainter, x0: float, x1: float, y: float) -> None:
     p.restore()
 
 
-# --------------------------------------------------------------------------- the mark: a drop of lapis glass
+# --------------------------------------------------------------------------- the mark: the glass orb with its orange liquid
 
 
 #
@@ -489,7 +489,7 @@ def orb_pixmap(size: int, dpr: float = 1.0, dark: bool | None = None, state: str
         p = QPainter(pm)
         # The idle bead is smaller than a busy orb; the mark always fills its box the same way.
         frame = orb_still_frame(state)
-        # At rest the bead is dim; as a mark in a window it keeps the aurora it has when awake.
+        # At rest the bead is dim; as a mark in a window it keeps the glow it has when awake.
         frame = frame._replace(radius=_mark_radius(), bloom=0.0, energy=max(frame.energy, _MARK_ENERGY))
         paint_orb_at(p, QPointF(size / 2.0, size / 2.0 - size * 0.03), size * _MARK_FILL, frame, dark=dark)
         p.end()

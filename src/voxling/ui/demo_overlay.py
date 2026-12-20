@@ -640,7 +640,7 @@ def _strip(dpr: float, frames: list[QImage], cell_w: float, cell_h: float, label
 
 
 def strip_wake(dpr: float, theme_name: str) -> QImage:
-    """Off to listening: the bead wakes, grows and the aurora turns."""
+    """Off to listening: the bead wakes, grows and the liquid starts to move."""
     s = _cell_stage(dpr, theme_name, "wallpaper")
     frames, labels = [], []
     try:
