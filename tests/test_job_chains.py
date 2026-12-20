@@ -124,8 +124,8 @@ def test_the_catalogue_lists_the_chains_within_its_budget():
     assert "chart?, chart_update?, title?, paragraphs?" in text and "service, find?, attachments?" in text
     # every other skill's line is exactly as it was before the chains were added: nothing else was shortened
     # (apps.install came later, with its own room: 68 bytes on top of the budget; so did voxling.settings and
-    # connections.setup, with their two group lines: 126 bytes)
-    later = ("apps.install", "voxling.settings", "connections.setup")
+    # connections.setup, with their two group lines: 126 bytes; and web.read and office.word_many: 127 bytes)
+    later = ("apps.install", "voxling.settings", "connections.setup", "web.read", "office.word_many")
     without = {k: v for k, v in base.REGISTRY.items() if k not in CHAINS and k not in later}
     others = [line for line in text.splitlines() if not any(c in line for c in (*CHAINS, *(f"{n}(" for n in later)))
               and line not in ("[voxling]", "[connections]")]

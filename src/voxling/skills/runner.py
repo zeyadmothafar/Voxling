@@ -54,7 +54,7 @@ GROUP_TIMEOUT_S: dict[str, float] = {"office": 120.0, "images": 180.0}
 # Kinds whose question the setting "Ask before risky actions" may skip. Everything else always asks.
 SKIPPABLE_KINDS = frozenset({"files", "system"})
 ALWAYS_ASK_KINDS = frozenset({"delete", "send", "command", "install", "network", "privacy", "power", "quit"})
-CATALOGUE_BUDGET = 7_248  # bytes of skill catalogue in a prompt (room for office.do, office.excel_total_row, the three whole-job skills, files.find's count, web.mail_read, office.excel_charts_arrange and its layout, apps.install, voxling.settings and connections.setup: the others stay as they were)
+CATALOGUE_BUDGET = 7_375  # bytes of skill catalogue in a prompt (room for office.do, office.excel_total_row, the three whole-job skills, files.find's count, web.mail_read, office.excel_charts_arrange and its layout, apps.install, voxling.settings, connections.setup, web.read and office.word_many: the others stay as they were)
 CHART_WAIT_S = 60.0  # longest wait for a chart the same request is still making (a call sent twice in parallel)
 MAX_ARGS_TEXT = 20_000  # characters of arguments given as JSON text
 
@@ -69,6 +69,9 @@ _ARGS_INFO: contextvars.ContextVar[dict | None] = contextvars.ContextVar("voxlin
 # the same mode and the same way to ask the user, so every step gets every check a single call gets.
 STEP: contextvars.ContextVar[Callable[[str, Any], Awaitable[dict]] | None] = contextvars.ContextVar(
     "voxling_skill_step", default=None)
+# While office.word_many makes its documents: each office.word_new is a new document, never a change to the one
+# this conversation made before (``SkillRunner.same_document``).
+NEW_EACH: contextvars.ContextVar[bool] = contextvars.ContextVar("voxling_new_each", default=False)
 
 # The status of a call, for callers (the executor maps it to its error codes) and the model.
 DONE, PRACTICE, INVALID, UNKNOWN, OFF, REFUSED, DENIED, DECLINED, TIMEOUT, FAILED = (
@@ -1430,6 +1433,8 @@ class SkillRunner:
         asked to add. None: make a new one (none made yet, too long ago, or the user asked for a new or separate
         document). Within the request that made it, a second one only when two were asked for ("a separate copy")."""
         last, drafts = self.last_doc, self.drafts
+        if NEW_EACH.get():
+            return None  # one of several documents made in one call: each is new
         if not last or not last.get("name") or not getattr(drafts, "request", ""):
             return None  # no request to go by (a step written out in full, a test): as asked
         if last.get("request") is drafts:
@@ -1789,7 +1794,10 @@ class SkillRunner:
             log.warning("skill %s returned %s instead of a SkillResult", name, type(res).__name__)
             return self._refuse(name, level, FAILED, "It failed because of a problem inside Voxling.", INTERNAL_ERROR)
         res = _held_to_contract(skill, name, res)
-        out = self._result(name, level, DONE if res.ok else FAILED, res)
+        # A skill that settles its own save place (office.word_many) asks "where should I save it?" like the runner.
+        asking = not res.ok and isinstance(res.data, dict) and res.data.get("needs_place") is True \
+            and name == "office.word_many"
+        out = self._result(name, level, DONE if res.ok else ASKING if asking else FAILED, res)
         if res.ok and res.undo:
             if len(self._undo_for) > 64:
                 self._undo_for.clear()  # results whose call never came back for them (never in practice)
@@ -1932,7 +1940,7 @@ def short_result(out: dict, limit: int | None = None) -> str:
     Keep the full page including its continuation fields. A second, arbitrary
     character cutoff can hide the last slides while the summary says all were read.
     """
-    if limit is None and out.get("skill") not in ("office.ppt_read", "office.word_read"):
+    if limit is None and out.get("skill") not in ("office.ppt_read", "office.word_read", "web.read"):
         limit = 1500
     keep = {k: v for k, v in out.items() if k in ("ok", "summary", "data", "error", "verified", "seen", "args_note")}
 

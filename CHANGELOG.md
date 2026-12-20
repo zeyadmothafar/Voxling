@@ -13,6 +13,12 @@ draft releases.
 
 ### Added
 
+- **"Summarise these 5 articles, each in its own document."** Voxling reads
+  several web pages in one go (by address, or the tabs you have open), keeps
+  only the article text, and makes one Word document per article, each saved
+  under its title where you choose (asked once) and checked. Asking again or
+  saying "continue" makes only the documents still missing. No more select-all
+  and copy, and reading back what Voxling itself copied no longer asks you.
 - **"Install VLC", "set up Grok Build".** Voxling installs, updates and
   removes programs with winget, the Windows Package Manager: it finds the
   program, shows you its name and publisher once, installs it silently and
