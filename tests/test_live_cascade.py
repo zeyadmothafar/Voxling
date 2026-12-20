@@ -595,3 +595,14 @@ def test_a_very_long_line_is_heard_in_pieces_without_losing_the_rest(monkeypatch
         await h.session.stop("user")
 
     run(main())
+
+
+def test_whisper_on_this_pc_uses_a_model_that_is_already_downloaded(tmp_path):
+    assert voice_parts.cached_whisper(str(tmp_path)) == ""
+    for repo in ("Systran/faster-whisper-small", "Systran/faster-whisper-large-v3"):
+        snap = tmp_path / ("models--" + repo.replace("/", "--")) / "snapshots" / "abc"
+        snap.mkdir(parents=True)
+        (snap / "model.bin").write_bytes(b"x")
+    assert voice_parts.cached_whisper(str(tmp_path)) == "large-v3", "the most accurate one already here"
+    (tmp_path / "models--mobiuslabsgmbh--faster-whisper-large-v3-turbo" / "snapshots" / "d").mkdir(parents=True)
+    assert voice_parts.cached_whisper(str(tmp_path)) == "large-v3", "a download that never finished does not count"
