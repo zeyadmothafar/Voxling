@@ -38,6 +38,13 @@ draft releases.
   find a newly installed command-line tool right away. Pasting an official
   install command into a terminal asks first; other download-and-run commands
   are refused with the same reason everywhere.
+- **"Open 5 tabs" and "open these 5 websites" open exactly that.** Voxling
+  opens several pages, or a number of new tabs, in one go through your
+  browser itself, then reads its tab strip to check they are all there. After
+  an interruption, "continue" opens only what is still missing instead of
+  starting over (it opened 7 tabs for 5). Typing an address into a browser's
+  address bar now replaces the one there instead of adding to it.
+
 - **Charts go side by side when you say so, and no extra charts.** "Put them
   side by side" now always lays the charts out in a row (and "on top of each
   other" in a column), and Voxling reads the layout back from Excel before it

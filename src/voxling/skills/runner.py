@@ -54,7 +54,7 @@ GROUP_TIMEOUT_S: dict[str, float] = {"office": 120.0, "images": 180.0}
 # Kinds whose question the setting "Ask before risky actions" may skip. Everything else always asks.
 SKIPPABLE_KINDS = frozenset({"files", "system"})
 ALWAYS_ASK_KINDS = frozenset({"delete", "send", "command", "install", "network", "privacy", "power", "quit"})
-CATALOGUE_BUDGET = 7_248  # bytes of skill catalogue in a prompt (room for office.do, office.excel_total_row, the three whole-job skills, files.find's count, web.mail_read, office.excel_charts_arrange and its layout, apps.install, voxling.settings and connections.setup: the others stay as they were)
+CATALOGUE_BUDGET = 7_281  # bytes of skill catalogue in a prompt (room for office.do, office.excel_total_row, the three whole-job skills, files.find's count, web.mail_read, office.excel_charts_arrange and its layout, apps.install, voxling.settings, connections.setup and all of web.open's arguments: the others stay as they were)
 CHART_WAIT_S = 60.0  # longest wait for a chart the same request is still making (a call sent twice in parallel)
 MAX_ARGS_TEXT = 20_000  # characters of arguments given as JSON text
 
@@ -544,7 +544,8 @@ def catalogue(registry: dict[str, Skill], *, budget: int = CATALOGUE_BUDGET) -> 
                                       "web.calendar", "office.ppt_new", "office.ppt_update",
                                       "images.generate", "office.add_image", "web.video_time",
                                       "web.video_summary", "web.mail_draft", "web.mail_attach",
-                                      "office.word_new", "office.excel_to_word", "web.mail_with_files")
+                                      "office.word_new", "office.excel_to_word", "web.mail_with_files",
+                                      "web.open")
                 hint = args_hint(s.params or {}, upto=None if keep_all else upto, types=types)
                 lines.append(f"{s.name}({hint}): {_first_sentence(str(s.summary or ''), limit)}")
         return "\n".join(lines)
@@ -729,6 +730,8 @@ class SkillRunner:
         self.last_doc: dict[str, Any] | None = None
         # The charts made in this conversation (``same_chart``): workbook, sheet, data, name, when, and the request.
         self.charts: list[dict[str, Any]] = []
+        # The pages and tabs web.open opened in this conversation (``SkillContext.opened_tabs``).
+        self.opened_tabs: dict = {}
 
     # ------------------------------------------------------------------ what exists
 
@@ -1146,7 +1149,8 @@ class SkillRunner:
             if laid is not args:  # the receipt says the layout used
                 args = info["args"] = laid
         ctx = SkillContext(settings=self.settings, secrets=self.secrets, mode=mode, events=self.events,
-                           home=self.home, made=tuple(m["path"] for m in self.made if m["path"]))
+                           home=self.home, made=tuple(m["path"] for m in self.made if m["path"]),
+                           opened_tabs=self.opened_tabs)
 
         if mode not in ("background", "drive", "dry-run", "guide"):
             return self._refuse(name, "-", REFUSED, f'Not done: Voxling does not know the mode "{str(mode)[:20]}".',

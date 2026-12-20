@@ -164,6 +164,13 @@ class LiveWorkflows:
                     if out.practice else f'[Voxling] The workflow "{wf.name}" finished: all its steps worked.')
         elif out.state == WF.END_INTERRUPTED:
             note = f'[Voxling] The workflow "{wf.name}" was stopped.'
+            # Every step has a report (those before from_step "skipped"): the first not finished is where to go on.
+            first = next((k + 1 for k, st in enumerate(out.steps) if k + 1 >= start_at and st.state != "ok"), 0)
+            if first:
+                ran = first - start_at
+                note += (f" {ran} of {total - start_at + 1} step{'s' if total - start_at else ''} of this run finished "
+                         f"before the stop. To continue, call workflow with op run, name \"{wf.name}\" and from_step "
+                         f"{first}: never from the start, since what finished stays done.")
         else:
             k = out.failed_step or 0
             step = out.steps[k - 1].text[:120] if 0 < k <= len(out.steps) else ""
