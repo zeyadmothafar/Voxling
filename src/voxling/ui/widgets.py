@@ -1069,20 +1069,22 @@ def glyph_pixmap(name: str, color: QColor, size: int = 16, dpr: float = 1.0) -> 
 
 # Tray / window icon: the orb's silhouette. A glass circle with a highlight dot,
 # tinted by what Voxling is doing with the orb's own colours (theme.ORB_COLORS),
-# so the tray says the same thing as the drop on the desktop. A deep outline
-# holds it on a light taskbar; the bright body and highlight hold it on a dark one.
+# so the tray says the same thing as the drop on the desktop. Listening and busy
+# are both the orb's orange, so they also carry the orb's marks: a ring of light
+# (listening) and the liquid's S swirl, turning (busy). A deep outline holds it
+# on a light taskbar; the bright body and highlight hold it on a dark one.
 TRAY_STATES: tuple[str, ...] = ("idle", "listening", "busy", "attention", "error", "done")
 # Which of the orb's looks each tray state wears.
 TRAY_ORB_LOOK: dict[str, str] = {
-    "idle": "off",  # the resting bead: the aurora, dimmed
-    "listening": "hearing",  # cyan and lapis
-    "busy": "thinking",  # violet
+    "idle": "off",  # the resting bead: the liquid, dimmed
+    "listening": "hearing",  # the orange, with a ring of light
+    "busy": "thinking",  # the deeper ember, with the S swirl turning
     "attention": "paused",  # amber: waiting for you, or reconnecting
     "error": "error",  # red
     "done": "done",  # green
-    "brand": "off",  # the app icon: the aurora at full strength
+    "brand": "off",  # the app icon: the liquid at full strength
 }
-_TRAY_DIM = QColor("#7E8AA3")  # what the idle aurora is dimmed towards
+_TRAY_DIM = QColor("#857C78")  # what the idle orange is dimmed towards: a warm grey
 
 
 def _rgb(hex_color: str) -> QColor:
@@ -1104,7 +1106,7 @@ def _shade(c: QColor, k: float, alpha: int = 255) -> QColor:
 def tray_colors(state: str) -> tuple[QColor, QColor, QColor]:
     """The three colours the tray orb is tinted with in ``state``."""
     look = TRAY_ORB_LOOK.get(state, "off")
-    c0, c1, c2 = (_rgb(h) for h in theme.ORB_COLORS.get(look, theme.AURORA))
+    c0, c1, c2 = (_rgb(h) for h in theme.ORB_COLORS.get(look, theme.LIQUID))
     if state == "idle":
         c0, c1, c2 = (blend(c, _TRAY_DIM, 0.38) for c in (c0, c1, c2))
     return c0, c1, c2
@@ -1129,7 +1131,7 @@ def _paint_tile(painter: QPainter, size: float, state: str, frame: int) -> None:
     painter.setPen(Qt.PenStyle.NoPen)
     painter.fillPath(circle, body)
     painter.setClipPath(circle)
-    # The aurora: a second colour drifting inside (it turns while Voxling is busy).
+    # A second colour drifting inside (it turns while Voxling is busy).
     ang = math.radians(35.0 + 45.0 * (frame % 8 if state == "busy" else 0))
     bx, by = cx + math.cos(ang) * r * 0.42, cy + math.sin(ang) * r * 0.42
     blob = QRadialGradient(QPointF(bx, by), r * 0.85)
@@ -1141,6 +1143,26 @@ def _paint_tile(painter: QPainter, size: float, state: str, frame: int) -> None:
     caustic.setColorAt(0.0, _shade(c1, 1.55, 150))
     caustic.setColorAt(1.0, _shade(c1, 1.55, 0))
     painter.fillRect(QRectF(0, 0, size, size), caustic)
+    mark_w = max(1.0, size / 16.0)
+    if state == "busy":  # the liquid's S swirl, turning a step each frame
+        swirl = QPainterPath()
+        for i in range(13):
+            u = -1.0 + 2.0 * i / 12.0
+            pt = QPointF(u * r, 0.46 * r * math.sin(math.pi * u))
+            swirl.moveTo(pt) if i == 0 else swirl.lineTo(pt)
+        painter.save()
+        painter.translate(cx, cy)
+        painter.rotate(-30.0 + 45.0 * (frame % 8))
+        pen = QPen(_shade(c2, 1.35, 235), mark_w)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(swirl)
+        painter.restore()
+    elif state == "listening":  # the orb's ring of light just inside the rim
+        painter.setPen(QPen(_shade(c2, 1.35, 235), mark_w))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawEllipse(QPointF(cx, cy), r * 0.64, r * 0.64)
     painter.setClipping(False)
 
     # The highlight dot, the orb's glint: a bright core with a soft edge.

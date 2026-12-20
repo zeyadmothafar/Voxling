@@ -16,6 +16,17 @@ updated.
 
 ---
 
+## 2026-12-20: The orb is now orange liquid glass, to match the brand
+Status: Fixed (branch `claude/orange-orb-b0d779`, not pushed).
+The user asked for the orb to look like their reference (an orange liquid-glass sphere). The blue aurora
+is gone: the orb is a clear glass ball with molten orange liquid inside (a fold with a bright crest,
+bubbles, a lit rim, a warm reflection below), all vector paint with cached bubble sprites (a hearing frame
+2.0 -> 2.5 ms; a resting orb paints nothing). States stay apart without colour: listening rocks gently,
+hearing surges with the voice, thinking turns an S swirl, acting runs a light round its hole; paused is
+amber with bars and lies flat, reconnecting's arc is now broken in the middle, error is red with "!".
+The tray icon follows (ring for listening, S swirl for busy). DESIGN.md: The Liquid Stays Home Rule and
+The Amber Is Not Orange Rule replace The Aurora Stays Home Rule.
+
 ## 2026-12-20: Vayke is now Voxling (0.5.0)
 Status: Pushed (see the commit after `1790ff9`).
 The user renamed the product to Voxling. Session rename-voxling (`1790ff9`): package `voxling`, command

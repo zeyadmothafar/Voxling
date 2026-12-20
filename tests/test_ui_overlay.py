@@ -490,7 +490,7 @@ DRIVE = {
     "paused": ("listening", "paused"), "done": ("listening", "done"),
 }
 LIVE_LOOK_STATES = ("idle", "connecting", "listening", "hearing", "thinking", "speaking", "acting", "reconnecting")
-CUES = ("arc", "band", "band_wave", "motes", "core", "hollow")
+CUES = ("arc", "arc_gap", "band", "band_wave", "motes", "core", "hollow")
 
 
 def _settled_frame(qapp, state: str, animations: bool):
@@ -539,7 +539,7 @@ def test_every_live_state_carries_its_still_cue_with_motion_on_and_off(qapp):
     """The mark a state paints is the same whether the orb moves or not."""
     expect = {
         "idle": set(), "connecting": {"arc"}, "listening": {"band"}, "hearing": {"band", "band_wave"},
-        "thinking": {"motes"}, "speaking": {"core"}, "acting": {"hollow"}, "reconnecting": {"arc"},
+        "thinking": {"motes"}, "speaking": {"core"}, "acting": {"hollow"}, "reconnecting": {"arc", "arc_gap"},
         "error": set(), "paused": set(), "done": set(),
     }
     for state in VISUAL_STATES:
@@ -557,7 +557,8 @@ def test_every_pair_of_states_differs_in_a_still_without_colour(qapp):
     colours, brightness and size as listening; what is left (arc, ring, wave,
     points of light, core, hole, sign, swirl) must still differ between every
     pair, at 40 and 56 px, light and dark glass, over white and over a dark app.
-    Connecting and reconnecting share the arc on purpose and differ by colour.
+    Connecting and reconnecting share the arc; reconnecting's is broken in the
+    middle, because orange and amber alone are neighbours. They differ by hue too.
 
     Without the cues the live states are identical here (0.0 apart); with them
     the closest pair is 3.7 levels of luminance apart on average over the drop."""
@@ -581,8 +582,7 @@ def test_every_pair_of_states_differs_in_a_still_without_colour(qapp):
                     for b in VISUAL_STATES[i + 1:]:
                         if {a, b} == {"connecting", "reconnecting"}:
                             hue = np.abs(rgb[a][mask].mean(axis=0) - rgb[b][mask].mean(axis=0)).sum()
-                            assert hue > 60.0, (a, b, diameter, dark, bg, hue)
-                            continue
+                            assert hue > 30.0, (a, b, diameter, dark, bg, hue)
                         d = float(np.abs(lum[a] - lum[b]).mean())
                         assert d > 2.0, (a, b, diameter, dark, bg, round(d, 2))
 
