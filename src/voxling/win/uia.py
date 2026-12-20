@@ -769,6 +769,22 @@ class _Ctx:
         return unknown.QueryInterface(getattr(self.U, "IUIAutomation%sPattern" % name))
 
 
+def line_side(left: float, right: float, lines: list[tuple]) -> str:
+    """"rtl" when every text line that is shorter than its box sits against the box's right edge, "ltr" when
+    against the left, "mixed" when both, "" when no line tells (none, or all fill the box)."""
+    width = right - left
+    if width <= 0:
+        return ""
+    seen: set[str] = set()
+    for line in lines:
+        x, _y, w, _h = (float(v) for v in line[:4])
+        if w <= 0 or w > width * 0.85:
+            continue  # an empty line, or one that fills the box, sits on both sides
+        gap_left, gap_right = x - left, right - (x + w)
+        seen.add("rtl" if gap_right < gap_left else "ltr")
+    return seen.pop() if len(seen) == 1 else ("mixed" if seen else "")
+
+
 class _Ref:
     """What ``Element.ref`` holds: the live COM element and what the snapshot knew."""
 
@@ -1217,6 +1233,51 @@ class UIAElements:
             return bool(self._submit(lambda ctx: self._is_current(ctx, element, ref), 3.0))
         except Exception:  # noqa: BLE001 - "cannot tell" is "not current"
             return False
+
+    def text_direction(self, element: Element) -> str:
+        """Which side an element's text lines sit on: "rtl" (against the right edge, as right-to-left or right
+        aligned text does), "ltr", "mixed", or "" when it can't be told (no Text pattern, the lines fill the
+        box, the window closed).
+
+        Read from where the lines are, not from the Text pattern's direction attributes: Chromium reports
+        those as left to right even for ``dir="rtl"`` text (seen in Chrome, Edge and Brave, Dec 2026)."""
+        ref = getattr(element, "ref", None)
+        if not isinstance(ref, _Ref):
+            return ""
+        try:
+            return str(self._submit(lambda ctx: self._text_direction(ctx, ref), 3.0) or "")
+        except Exception:  # noqa: BLE001 - "cannot tell"
+            return ""
+
+    def _text_direction(self, ctx: _Ctx, ref: _Ref) -> str:
+        text = ctx.pattern(ref.el, "Text")
+        if text is None:
+            return ""
+        box = ref.el.CurrentBoundingRectangle
+        left, right = float(box.left), float(box.right)
+        rects = list(text.DocumentRange.GetBoundingRectangles() or ())
+        return line_side(left, right, [tuple(rects[i:i + 4]) for i in range(0, len(rects) - 3, 4)])
+
+    def select_text(self, element: Element) -> bool:
+        """Select all of an element's text through its Text pattern (no keyboard, no pointer)."""
+        ref = getattr(element, "ref", None)
+        if not isinstance(ref, _Ref):
+            return False
+        try:
+            return bool(self._submit(lambda ctx: self._select_text(ctx, ref), 3.0))
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _select_text(self, ctx: _Ctx, ref: _Ref) -> bool:
+        text = ctx.pattern(ref.el, "Text")
+        if text is None:
+            return False
+        try:
+            ref.el.SetFocus()
+        except (ctx.COMError, OSError):
+            pass
+        text.DocumentRange.Select()
+        return True
 
     def focused_element(self, frame: Frame | None, hwnd: int | None = None) -> Element | None:
         """The element with keyboard focus, if it is inside ``hwnd`` (``None`` = foreground).

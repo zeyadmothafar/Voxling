@@ -14,13 +14,14 @@ Manual smoke test (moves the pointer and taps Shift; never run by pytest):
 from __future__ import annotations
 
 import ctypes
+import os
 import logging
 import secrets
 import sys
 import threading
 import time
 from ctypes import wintypes
-from typing import Sequence
+from typing import Callable, Sequence
 
 from voxling.core.types import CommandError, InputBlocked, InputEvent
 from voxling.win.dpi import ensure_dpi_aware
@@ -268,8 +269,85 @@ def _global_bytes(data: bytes) -> int | None:
     return handle
 
 
-def _clipboard_set_text(text: str | None) -> int | None:
-    """Put ``text`` on the clipboard (None: leave it empty), out of the clipboard history.
+# --------------------------------------------------------------------------- right-to-left paste
+
+# Pasting Arabic into a web email's body left it running left to right (20 Dec, Gmail). In a browser (and in
+# Outlook), text that is mostly right-to-left script goes on the clipboard as HTML too, each line a
+# right-to-left paragraph; plain fields still take the plain text.
+RTL_PASTE_APPS = frozenset({"chrome", "msedge", "brave", "firefox", "opera", "vivaldi", "arc", "chromium",
+                            "outlook", "olk"})
+
+
+def rtl_text(text: str) -> bool:
+    """Most of the letters are in a right-to-left script (Arabic, Persian, Urdu, Hebrew)."""
+    letters = [ch for ch in str(text or "") if ch.isalpha()]
+    if len(letters) < 2:
+        return False
+    rtl = sum(1 for ch in letters if 0x0590 <= ord(ch) <= 0x08FF or 0xFB1D <= ord(ch) <= 0xFDFF
+              or 0xFE70 <= ord(ch) <= 0xFEFF)
+    return rtl / len(letters) >= 0.5
+
+
+def rtl_html(text: str) -> str:
+    """The HTML for right-to-left text: one ``<div dir="rtl">`` paragraph a line, aligned right."""
+    from html import escape
+
+    lines = str(text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    return "".join(f'<div dir="rtl" style="text-align:right">{escape(line) if line else "<br>"}</div>'
+                   for line in lines)
+
+
+def cf_html(fragment: str) -> bytes:
+    """The Windows "HTML Format" clipboard data for an HTML fragment (UTF-8, with its byte offsets)."""
+    head = ("Version:0.9\r\nStartHTML:{0:010d}\r\nEndHTML:{1:010d}\r\nStartFragment:{2:010d}\r\n"
+            "EndFragment:{3:010d}\r\n")
+    pre = '<html><body dir="rtl"><!--StartFragment-->'
+    post = "<!--EndFragment--></body></html>"
+    size = len(head.format(0, 0, 0, 0).encode("ascii"))
+    start_html = size
+    start_frag = start_html + len(pre.encode("utf-8"))
+    end_frag = start_frag + len(fragment.encode("utf-8"))
+    end_html = end_frag + len(post.encode("utf-8"))
+    return (head.format(start_html, end_html, start_frag, end_frag) + pre + fragment + post).encode("utf-8")
+
+
+def _foreground_app() -> str:
+    """The program of the window in front ("chrome"), "" when it can't be told."""
+    if sys.platform != "win32":
+        return ""
+    try:
+        u = ctypes.WinDLL("user32", use_last_error=True)
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        u.GetForegroundWindow.restype = wintypes.HWND
+        hwnd = u.GetForegroundWindow()
+        if not hwnd:
+            return ""
+        pid = wintypes.DWORD(0)
+        u.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        k.OpenProcess.restype = wintypes.HANDLE
+        handle = k.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return ""
+        try:
+            size = wintypes.DWORD(1024)
+            buf = ctypes.create_unicode_buffer(size.value)
+            if not k.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+                return ""
+            name = os.path.basename(buf.value).lower()
+            return name[:-4] if name.endswith(".exe") else name
+        finally:
+            k.CloseHandle(handle)
+    except Exception:  # noqa: BLE001 - "cannot tell" pastes plain text, as before
+        return ""
+
+
+# Tests replace this.
+FOREGROUND_APP: Callable[[], str] = _foreground_app
+
+
+def _clipboard_set_text(text: str | None, html: str | None = None) -> int | None:
+    """Put ``text`` on the clipboard (None: leave it empty), out of the clipboard history; with ``html``
+    (a fragment), the same text as "HTML Format" too, for editors that take rich text.
 
     Returns the new sequence number, or None when the clipboard could not be had.
     """
@@ -292,6 +370,10 @@ def _clipboard_set_text(text: str | None) -> int | None:
                 if not u.SetClipboardData(CF_UNICODETEXT, handle):
                     k.GlobalFree(handle)
                     return None
+                html_id = u.RegisterClipboardFormatW("HTML Format") if html else 0
+                rich = _global_bytes(cf_html(html) + b"\0") if html_id else None
+                if rich is not None and not u.SetClipboardData(html_id, rich):
+                    k.GlobalFree(rich)
                 for name in _PRIVATE_FORMATS:
                     fmt_id = u.RegisterClipboardFormatW(name)
                     flag = _global_bytes(b"\0\0\0\0")
@@ -754,7 +836,8 @@ class SendInputBackend:
                     saved = self._clip_saved
                 else:
                     saved = _clipboard_get_text()
-                seq = _clipboard_set_text(body) if saved is not None else None
+                html = rtl_html(text) if rtl_text(text) and FOREGROUND_APP() in RTL_PASTE_APPS else None
+                seq = (None if saved is None else _clipboard_set_text(body, html) if html else _clipboard_set_text(body))
                 if seq is None:
                     if pending is not None:
                         self._arm_restore(saved, self._clip_seq)
