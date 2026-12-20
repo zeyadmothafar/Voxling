@@ -407,7 +407,7 @@ SKILL_MODULES: tuple[str, ...] = (
     "apps", "calendar_event", "chains", "clipboard", "command", "draw", "files", "images",
     "media", "office", "office_model", "system", "video", "web", "webmail", "winget",
 )
-NOT_SKILL_MODULES: tuple[str, ...] = ("base", "browsers", "runner", "undo")  # the machinery, not skills
+NOT_SKILL_MODULES: tuple[str, ...] = ("base", "browsers", "chart_layout", "runner", "undo")  # the machinery, not skills
 
 _loaded = False
 _load_lock = threading.Lock()
