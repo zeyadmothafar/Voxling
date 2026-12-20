@@ -11,6 +11,14 @@ No version has been released on GitHub yet. Versions 0.4.0, 0.5.0, 0.5.1 and
 
 ## [Unreleased]
 
+### Fixed
+
+- **Voxling keeps speaking your language when you ask for text in another one.** Asking in English for an
+  Arabic email body (or a French translation) no longer switches the conversation to Arabic: Voxling writes
+  the Arabic and keeps talking to you in English, and corrects itself at once if it slips. "Talk to me in
+  Arabic" still switches. Changing an email Voxling opened now changes that draft instead of opening a second
+  one, and an Arabic body is set right to left; Voxling says it is right to left only when it could check it.
+
 ## [0.5.2] - draft release
 
 ### Changed
