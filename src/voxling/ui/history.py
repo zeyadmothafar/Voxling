@@ -246,10 +246,10 @@ class RunRows(QStyledItemDelegate):
         W.paint_glyph(p, glyph, QRectF(at(r.left() + 18, 17), r.top() + 13, 17, 17), SG.ink(tone), 1.6)
         width = max(0.0, r.right() - (r.left() + 46) - 12)
         x = at(r.left() + 46, width)
-        tf = theme.font(10.5, 600)
+        title = str(index.data(_TITLE_ROLE) or "")
+        tf = theme.font(10.5, 600, text=title)
         p.setFont(tf)
         p.setPen(SG.ink("text"))
-        title = str(index.data(_TITLE_ROLE) or "")
         fm = QFontMetricsF(tf)
         # The title is the user's own words: it reads in its own direction
         # (an Arabic request right to left in an English window, and the other way round).
@@ -259,10 +259,10 @@ class RunRows(QStyledItemDelegate):
         p.drawText(QRectF(x, r.top() + 9, width, fm.height()),
                    int(Qt.AlignmentFlag.AlignAbsolute | side | Qt.AlignmentFlag.AlignVCenter),
                    fm.elidedText(title, Qt.TextElideMode.ElideRight, width))
-        mf = theme.font(9.5)
+        meta = str(index.data(_META_ROLE) or "")
+        mf = theme.font(9.5, text=meta)
         p.setFont(mf)
         p.setPen(SG.ink("muted"))
-        meta = str(index.data(_META_ROLE) or "")
         mfm = QFontMetricsF(mf)
         p.setLayoutDirection(option.direction)
         side = Qt.AlignmentFlag.AlignRight if rtl else Qt.AlignmentFlag.AlignLeft
@@ -643,6 +643,7 @@ class HistoryWindow(W.Window):
             return
         self._current = Path(run.path)
         self.title.setText(run.title or tr("Untitled request"))
+        theme.mark_script(self.title, self.title.text())  # the user's words: Arabic in Tajawal in any language
         # The request is the user's own words: it reads in its own direction.
         own = Qt.LayoutDirection.RightToLeft if SG.text_is_rtl(self.title.text()) else Qt.LayoutDirection.LeftToRight
         self.title.setLayoutDirection(own)
@@ -657,6 +658,7 @@ class HistoryWindow(W.Window):
         self.meta.setText("  ·  ".join(b for b in bits if b))
         # The summary is written by the planner, in English.
         self.summary.setText(tr(run.summary) if run.summary else "")
+        theme.mark_script(self.summary, self.summary.text())
         self.summary.setVisible(bool(run.summary))
         try:
             from ..brain.history import read_run

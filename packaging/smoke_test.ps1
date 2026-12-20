@@ -226,7 +226,9 @@ if (-not $SkipInstaller) {
         "/DIR=`"$dir`"", "/LOG=`"$(Join-Path $Work 'setup.log')`"")
     $sw.Stop()
     Check ($p.ExitCode -eq 0) "silent install finished (exit $($p.ExitCode), $([math]::Round($sw.Elapsed.TotalSeconds, 1)) s)"
-    foreach ($f in @("Voxling.exe", "voxling-cli.exe", "unins000.exe", "_internal\voxling\ui\locales\ar.json", "_internal\voxling\ui\assets\voxling-app.ico")) {
+    foreach ($f in @("Voxling.exe", "voxling-cli.exe", "unins000.exe", "_internal\voxling\ui\locales\ar.json", "_internal\voxling\ui\assets\voxling-app.ico",
+                     "_internal\voxling\ui\assets\fonts\Tajawal-Regular.ttf", "_internal\voxling\ui\assets\fonts\Tajawal-Medium.ttf",
+                     "_internal\voxling\ui\assets\fonts\Tajawal-Bold.ttf", "_internal\voxling\ui\assets\fonts\OFL.txt")) {
         Check (Test-Path (Join-Path $dir $f)) "installed: $f"
     }
     $entry = Get-ItemProperty $UninstallKey -ErrorAction SilentlyContinue

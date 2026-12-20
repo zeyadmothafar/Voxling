@@ -86,7 +86,9 @@ def _lr(left: int, top: int, right: int, bottom: int) -> tuple[int, int, int, in
 
 def _own_direction(label, text: str) -> None:
     """The user's own words (a request, a transcript) keep their direction
-    whatever the interface language is; anything else follows the interface."""
+    whatever the interface language is; anything else follows the interface.
+    Arabic words are written in Tajawal in any interface language."""
+    theme.mark_script(label, text or (label.text() if hasattr(label, "text") else ""))
     if text:
         label.setLayoutDirection(Qt.LayoutDirection.RightToLeft if SG.text_is_rtl(text)
                                  else Qt.LayoutDirection.LeftToRight)
@@ -253,6 +255,8 @@ class AskEdit(QPlainTextEdit):
         self._placeholder_ink()
         self.textChanged.connect(self._align)
         self._align()
+        # Arabic typed in any interface language is written in Tajawal (theme.arabic_rule).
+        self.textChanged.connect(lambda: theme.mark_script(self, self.toPlainText()))
         self.textChanged.connect(self.fit)
         self.cursorPositionChanged.connect(self.viewport().update)
         self.fit()

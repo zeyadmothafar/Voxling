@@ -63,7 +63,7 @@ voxlingw = "voxling.__main__:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-voxling = ["ui/assets/*", "ui/locales/*.json"]
+voxling = ["ui/assets/*", "ui/assets/fonts/*", "ui/locales/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

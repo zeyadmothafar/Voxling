@@ -270,9 +270,9 @@ class LiveButton(QAbstractButton):
         """(font, text) for wrapped words that fit ``rect``: each size in turn,
         then the last one shortened at a word with an ellipsis."""
         flags = int(Qt.TextFlag.TextWordWrap)
-        f = theme.font(sizes[0], 600)
+        f = theme.font(sizes[0], 600, text=words)
         for size in sizes:
-            f = theme.font(size, 600)
+            f = theme.font(size, 600, text=words)
             if QFontMetricsF(f).boundingRect(QRectF(0, 0, rect.width(), 10000), flags, words).height() <= rect.height():
                 return f, words
         fm = QFontMetricsF(f)
@@ -360,13 +360,13 @@ class LiveButton(QAbstractButton):
                     caps = m(QRectF(right - kw, body.center().y() - 13, kw, 26))
                     paint_keycaps(p, caps.topLeft(), self.keys, muted=True)
                     right -= kw + 14
-            f = theme.font(13, 600)
+            words = self.text_now()
+            f = theme.font(13, 600, text=words)
             p.setFont(f)
             if error:
                 p.setPen(SG.ink("danger"))
             else:
                 p.setPen(SG.text_color(self.isEnabled()))
-            words = self.text_now()
             # AlignLeft is the leading side: beside the drop in both directions.
             if error:
                 text_rect = QRectF(x, body.top() + 6, right - x, body.height() - 12)
@@ -382,7 +382,7 @@ class LiveButton(QAbstractButton):
                 if QFontMetricsF(f).horizontalAdvance(words) > text_rect.width():
                     # A long line (a step title, a longer language) steps down, then takes
                     # two lines, and only then shortens (the tooltip has it whole).
-                    f = theme.font(11, 600)
+                    f = theme.font(11, 600, text=words)
                     if QFontMetricsF(f).horizontalAdvance(words) > text_rect.width():
                         text_rect = text_rect.adjusted(0, 6, 0, -6)
                         f, shown = self._fit_wrapped(words, text_rect, (11,))
@@ -442,7 +442,7 @@ class MuteButton(QAbstractButton):
         self.setToolTip(tr("Voxling does not hear you while the microphone is muted."))  # tr: Read by screen readers for the mute button beside the orb
 
     def _font(self):
-        return theme.font(10.5, 600)
+        return theme.font(10.5, 600, text=self.text())
 
     def sizeHint(self) -> QSize:  # noqa: N802
         w = QFontMetricsF(self._font()).horizontalAdvance(self.text())
@@ -559,7 +559,7 @@ class CaptionsView(QWidget):
         return min(max_w, w + 1), h
 
     def _layout(self, line: Line, width: float) -> QTextLayout:
-        layout = QTextLayout(line.text, self._font(line.who))
+        layout = QTextLayout(line.text, theme.for_text(self._font(line.who), line.text))
         opt = QTextOption()
         opt.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
         rtl = SG.text_is_rtl(line.text)

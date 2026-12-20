@@ -582,6 +582,7 @@ def shell_stylesheet(p: theme.Palette) -> str:
     }}
     QAbstractScrollArea > QWidget {{ background: transparent; }}
     QStackedWidget, QFrame {{ background: transparent; border: none; }}
+{theme.arabic_rule()}
     """
 
 
@@ -714,7 +715,7 @@ class GlassTip(QWidget):
     pane_rect = _pane
 
     def _font(self):
-        return theme.font(9.5)
+        return theme.font(9.5, text=getattr(self, "text", "") or "")
 
     def set_text(self, text: str) -> None:
         self.text = text
@@ -1011,7 +1012,7 @@ class GlassMenu(QMenu):
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(ink("accent"))
                 p.drawEllipse(QPointF(i18n.mirror_x(row.left() + 16, self.width(), rtl), row.center().y()), 3.6, 3.6)
-            f = theme.font(10.5, 600 if a.font().bold() else 400)
+            f = theme.font(10.5, 600 if a.font().bold() else 400, text=a.text())
             p.setFont(f)
             p.setPen(text_color(enabled))
             text_rect = QRectF(row.left() + 30, row.top(), row.width() - 30 - 30, row.height())
