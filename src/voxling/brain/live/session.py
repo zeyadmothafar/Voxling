@@ -563,6 +563,7 @@ class LiveSession:
             # Calls made from the conversation's own tasks (checks, the resolver) are booked as checks;
             # the screen worker, typed jobs and pictures mark their own.
             spending.set_kind("check")
+            spending.set_conversation(time.time())  # the spending window adds up each conversation
             self._spend = spending.Watch(d.settings, conversation=True, own=self._usage.cost_usd)
         self._last_frame = None
         self._last_watch = -1e9

@@ -5,6 +5,11 @@ services' public prices, never the bill itself. Three limits, each "No limit" at
 conversation, one day, one month. At 80% Voxling says so once. At a conversation's limit it asks
 whether to raise it for that conversation; at a day's or a month's it ends the conversation or task
 politely and starts nothing paid until the limit is raised or the period is over. Models on this PC cost nothing and are never limited.
+
+"See the details" opens the spending window (``spending_window``). With a Voxling key saved
+(``core.subscription``) the "So far" card shows the plan instead of dollars: the share of this month's
+allowance used, the hours of conversation left at the user's pace, the day it resets, and "Manage
+subscription".
 """
 from __future__ import annotations
 
@@ -12,11 +17,11 @@ import logging
 from typing import Any
 
 import shiboken6
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QValidator
 from PySide6.QtWidgets import QHBoxLayout, QSpinBox, QVBoxLayout, QWidget
 
-from ..core import spending
+from ..core import spending, spending_report as R, subscription as S
 from . import widgets as W
 from .i18n import N_, tr
 
@@ -127,16 +132,36 @@ class SpendingPage:
         self.breakdown = W.label("", "muted", wrap=True)
         self.today_row = W.setting_row(tr("Today"), "", self.today)
         self.month_row = W.setting_row(tr("This month"), "", self.month)
-        window._rows(totals, self.today_row, self.month_row)
+        # A subscriber's plan, in place of the dollars (shown only with a Voxling key).
+        self.plan = W.label("", "strong")
+        self.plan_row = W.setting_row(tr("Your plan"), "", self.plan)  # tr: the Voxling subscription plan
+        allowance = QWidget()
+        al = QVBoxLayout(allowance)
+        al.setContentsMargins(0, 2, 0, 2)
+        al.setSpacing(8)
+        self.allowance_words = W.label("", "strong", wrap=True)
+        from .spending_window import Meter
+
+        self.allowance = Meter()
+        self.allowance.setAccessibleName(tr("This month's allowance used"))
+        self.allowance_left = W.label("", "muted", wrap=True)
+        al.addWidget(self.allowance_words)
+        al.addWidget(self.allowance)
+        al.addWidget(self.allowance_left)
+        self.allowance_row = allowance
+        window._rows(totals, self.today_row, self.month_row, self.plan_row, self.allowance_row)
         totals.addWidget(self.breakdown)
-        note = W.label(tr("Estimates from each service's public prices. Your bill from the service is what counts. "
-                          "Models on this PC cost nothing."), "caption", wrap=True)
-        totals.addWidget(note)
+        self.note = W.label("", "caption", wrap=True)
+        totals.addWidget(self.note)
         actions = QHBoxLayout()
         actions.setContentsMargins(0, 2, 0, 0)
-        self.open_record = W.button(tr("Open the spending record"))  # tr: opens the folder with the local record of what Voxling spent
-        self.open_record.setToolTip(tr("Amounts, model names and times only. Never what was said or seen."))  # tr: what the spending record holds
+        actions.setSpacing(6)
+        self.open_record = W.button(tr("See the details"))  # tr: opens the spending window: each day, what it went on, the costliest conversations
+        self.open_record.setToolTip(tr("Each day, what it went on, and the costliest conversations."))  # tr: what the spending window shows
+        self.manage = W.button(tr("Manage subscription"), "ghost")  # tr: opens the page to change or cancel the plan and see invoices
+        self.manage.clicked.connect(self._manage)
         actions.addWidget(self.open_record)
+        actions.addWidget(self.manage)
         actions.addStretch(1)
         holder = QWidget()
         holder.setLayout(actions)
@@ -157,6 +182,10 @@ class SpendingPage:
         page.addStretch(1)
 
         self.open_record.clicked.connect(self._open_record)
+        self.spending_window = None
+        self.status: S.SubscriptionStatus | None = None
+        self._relay = _StatusRelay()
+        self._relay.got.connect(self._on_status)
         self._timer = QTimer(page.parentWidget() or None)
         self._timer.setInterval(REFRESH_MS)
         self._timer.timeout.connect(self.refresh_totals)
@@ -173,6 +202,22 @@ class SpendingPage:
         if not shiboken6.isValid(self.today):
             self._timer.stop()
             return
+        subscriber = S.is_subscriber(getattr(self.ctx, "secrets", None))
+        for row in (self.today_row, self.month_row):
+            W.show_row(row, not subscriber)
+        for row in (self.plan_row, self.allowance_row):
+            W.show_row(row, subscriber)
+        if getattr(self.plan_row, "_sep", None) is not None:
+            self.plan_row._sep.hide()  # the plan is the card's first row
+        if subscriber:
+            sub = S.subscription()
+            self.status = sub.cached(self.ctx.secrets)
+            sub.refresh(self.ctx.secrets, self._relay.got.emit)
+            self._show_plan()
+            return
+        self.manage.hide()
+        self.note.setText(tr("Estimates from each service's public prices. Your bill from the service is what counts. "
+                             "Models on this PC cost nothing."))
         try:
             summary = spending.ledger().summary()
         except Exception:
@@ -180,13 +225,64 @@ class SpendingPage:
             summary = spending.Summary()
         self.today.setText(spending.money(summary.today))
         self.month.setText(spending.money(summary.month))
-        parts = [f"{tr(KIND_NAMES[k])} {spending.money(v)}" for k, v in
+        from .spending_window import money
+
+        parts = [f"{tr(KIND_NAMES[k])} {money(v)}" for k, v in
                  sorted(summary.by_kind.items(), key=lambda kv: -kv[1]) if k in KIND_NAMES and v > 0]
         if parts:
             self.breakdown.setText(tr("Where it went: {parts}", parts=" · ".join(parts)))  # tr: {parts} lists what this month's money went to, such as "conversations $1.20 · typed tasks $0.30"
         else:
             self.breakdown.setText(tr("Nothing paid yet this month."))
         self.breakdown.show()
+
+    def _on_status(self, status: object) -> None:
+        if not shiboken6.isValid(self.plan):
+            return
+        self.status = status if isinstance(status, S.SubscriptionStatus) else None
+        if S.is_subscriber(getattr(self.ctx, "secrets", None)):
+            self._show_plan()
+
+    def _show_plan(self) -> None:
+        """A subscriber's "So far": the plan and its allowance, never dollars."""
+        from .spending_window import KIND_TITLES, hours_left_text, isolate, long_date_text, percent_text, plan_hours_left
+
+        st = self.status
+        self.note.setText(tr("Shares of your plan's allowance, worked out from the record on this PC. "
+                             "Your subscription page shows what counts. Models on this PC use none of it."))
+        if st is None:
+            self.plan.setText(tr("Voxling subscription"))  # tr: shown while the plan's name is not known
+            self.allowance_words.setText(tr("Voxling can't show your allowance right now."))
+            self.allowance.hide()
+            self.allowance_left.setText(tr("It shows here once Voxling reaches your account. Your conversations keep working."))
+            self.breakdown.hide()
+            self.manage.hide()
+            return
+        self.plan.setText(st.plan)
+        self.allowance.show()
+        self.allowance.set_value(st.used_share)
+        self.allowance_words.setText(tr("{percent} of this month's allowance used", percent=percent_text(st.used_share)))  # tr: {percent} is a percentage such as 62%
+        left = hours_left_text(plan_hours_left(st))
+        resets = tr("Resets on {date}.", date=long_date_text(st.resets_on)) if st.resets_on else ""  # tr: when the allowance starts again; {date} is a date such as "1 January 2027"
+        inactive = "" if st.active else tr("Your subscription isn't active, so paid conversations and tasks don't start. "
+                                           "Manage subscription to start it again.")
+        self.allowance_left.setText(" ".join(x for x in (inactive, left, resets) if x))
+        try:
+            kinds = R.report(R.this_month()).by_kind
+        except Exception:
+            kinds = []
+        shares = R.allowance_shares(kinds, st.used_share, st.by_kind or None)
+        parts = [f"{tr(KIND_NAMES.get(k, KIND_TITLES.get(k, k)))} {isolate(percent_text(v))}" for k, v in shares]
+        if parts:
+            self.breakdown.setText(tr("Where it went: {parts}", parts=" · ".join(parts)))
+            self.breakdown.show()
+        else:
+            self.breakdown.hide()
+        self.manage.setVisible(bool(st.portal))
+
+    def _manage(self) -> None:
+        st = self.status
+        if st is not None and st.portal:
+            W.open_url(st.portal)
 
     def shown(self, visible: bool) -> None:
         """The page came into view (refresh now and every few seconds) or left it."""
@@ -202,9 +298,17 @@ class SpendingPage:
         self.window._set(name, spending.sanitize_limit(cents / 100))
 
     def _open_record(self) -> None:
-        folder = spending.ledger().folder
-        try:
-            folder.mkdir(parents=True, exist_ok=True)
-        except OSError:
-            pass
-        W.open_folder(folder)
+        """The spending window: each day, what it went on, the costliest conversations."""
+        from .spending_window import SpendingWindow
+
+        win = self.spending_window
+        if win is None or not shiboken6.isValid(win):
+            win = self.spending_window = SpendingWindow(self.ctx)
+        win.reload()
+        win.present()
+
+
+class _StatusRelay(QObject):
+    """Brings a subscription status fetched on another thread to the window's thread."""
+
+    got = Signal(object)
