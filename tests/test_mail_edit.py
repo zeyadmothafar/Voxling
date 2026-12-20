@@ -244,6 +244,7 @@ def test_the_change_patterns():
     assert DraftTracker("Add a professional email body.").mail_change
     assert DraftTracker("خلي الايميل بالعربي").mail_change
     assert not DraftTracker("Write a new email to Dana.").mail_change
+    assert not DraftTracker("Make another copy of that draft.").mail_change
     assert not DraftTracker("Open the calculator.").mail_change
 
 
