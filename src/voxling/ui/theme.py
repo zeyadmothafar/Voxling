@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 
 from PySide6.QtGui import QColor, QFont, QFontDatabase
 
@@ -84,13 +85,14 @@ DARK = Palette(
     shadow="rgba(0, 0, 0, 0.45)",
 )
 
-# Companion state colours (same in both themes: they sit on top of any app).
+# Companion state colours (same in both themes: they sit on top of any app):
+# the orb's own (``ORB_COLORS``' hot colour), never the old blue.
 STATE_COLORS: dict[str, str] = {
-    "idle": "#5B8CFF",
-    "listening": "#5B8CFF",
-    "thinking": "#8FA8FF",
-    "working": "#5B8CFF",
-    "paused": "#F5A524",
+    "idle": "#FF7A2E",
+    "listening": "#FF7A2E",
+    "thinking": "#FF6A22",
+    "working": "#FF7A2E",
+    "paused": "#F8C04A",
     "error": "#F26464",
     "done": "#34C77B",
 }
@@ -108,7 +110,6 @@ INK_CORE = "#FFE1D2"
 # orb, and (paused) a liquid lying flat and still, so they never depend on
 # colour alone.
 LIQUID: tuple[str, str, str] = ("#E4470F", "#FF7A2E", "#FFC27A")  # ember, brand-hot, gold
-AURORA = LIQUID  # old name, for anything that imported it
 # What the orb is doing, as colour. Live states first, then the task states.
 ORB_COLORS: dict[str, tuple[str, str, str]] = {
     "off": LIQUID,  # the resting bead: the liquid, dimmed by the orb itself
@@ -156,11 +157,17 @@ DUR_FLIGHT = 420
 
 FONT_FAMILIES = ("Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", "Arial")
 MONO_FAMILIES = ("Cascadia Mono", "Consolas", "Courier New")
-# Segoe UI Variable has no Arabic letters (and is missing on Windows 10). Segoe
-# UI has them on every supported Windows; Tahoma is the older fallback. While
-# the interface is in Arabic these lead, and every font lists them as
-# fallbacks so Arabic text in an English interface also renders well.
-ARABIC_FAMILIES = ("Segoe UI", "Tahoma", "Arial")
+# Arabic is written in Tajawal (SIL Open Font License, bundled in assets/fonts,
+# loaded by ``load_fonts``). While the interface is in Arabic it leads; every
+# font lists it right after the UI font, so Arabic letters in another language
+# fall to it where the UI font has none (Segoe UI Variable). Segoe UI, which has
+# Arabic letters too, would win over a later fallback, so text known to hold
+# Arabic letters takes ``for_text`` (a Tajawal-led copy of its font). Without
+# the bundled files (a broken install) Segoe UI and Tahoma take over.
+TAJAWAL = "Tajawal"
+ARABIC_FAMILIES = (TAJAWAL, "Segoe UI", "Tahoma", "Arial")
+FONT_DIR = Path(__file__).with_name("assets") / "fonts"
+FONT_FILES = ("Tajawal-Regular.ttf", "Tajawal-Medium.ttf", "Tajawal-Bold.ttf")
 
 
 def system_is_dark() -> bool:
@@ -188,9 +195,50 @@ def palette(theme: str = "system") -> Palette:
 
 
 _families_cache: dict[tuple[str, ...], str] = {}
+_fonts_loaded: bool | None = None  # None: not tried yet (needs a QGuiApplication)
+
+
+def load_fonts(folder=None) -> bool:
+    """Register the bundled Tajawal files with Qt, once per process. True when
+    Tajawal can be used. Needs a QGuiApplication; before one exists nothing is
+    tried, so the first font asked for afterwards loads them."""
+    global _fonts_loaded
+    if _fonts_loaded is not None and folder is None:
+        return _fonts_loaded
+    from PySide6.QtGui import QGuiApplication
+
+    if QGuiApplication.instance() is None:
+        return False
+    ok = False
+    base = FONT_DIR if folder is None else Path(folder)
+    for name in FONT_FILES:
+        path = base / name
+        try:
+            if path.is_file() and QFontDatabase.addApplicationFont(str(path)) >= 0:
+                ok = True
+        except Exception:
+            pass
+    try:
+        ok = ok or TAJAWAL in QFontDatabase.families()  # installed in Windows already
+    except Exception:
+        pass
+    _fonts_loaded = ok
+    _families_cache.clear()
+    if not ok:
+        import logging
+
+        logging.getLogger(__name__).warning("Tajawal not loaded from %s: Arabic uses Segoe UI", base)
+    return ok
+
+
+def tajawal_ready() -> bool:
+    """Is Tajawal there to write Arabic in?"""
+    return bool(load_fonts())
 
 
 def _first_available(families: tuple[str, ...]) -> str:
+    if TAJAWAL in families and not load_fonts():
+        families = tuple(f for f in families if f != TAJAWAL)  # never a family that failed to load
     if families in _families_cache:
         return _families_cache[families]
     try:
@@ -205,6 +253,45 @@ def _first_available(families: tuple[str, ...]) -> str:
     return families[-1]
 
 
+# Arabic script: Arabic, its Supplement and Extended-A, and the presentation forms.
+_ARABIC_RANGES = ((0x0600, 0x06FF), (0x0750, 0x077F), (0x0870, 0x08FF), (0xFB50, 0xFDFF), (0xFE70, 0xFEFF))
+
+
+def has_arabic(text: str) -> bool:
+    """Does ``text`` hold a letter of the Arabic script (Arabic, Persian, Urdu)?"""
+    for ch in text or "":
+        o = ord(ch)
+        if o >= 0x0600 and any(lo <= o <= hi for lo, hi in _ARABIC_RANGES):
+            return True
+    return False
+
+
+def _has_latin(text: str) -> bool:
+    return any(("a" <= ch.lower() <= "z") or ("\u00c0" <= ch <= "\u024f") for ch in text or "")
+
+
+def for_text(f: QFont, text: str) -> QFont:
+    """The font to draw ``text`` in, from ``f`` (size, weight and style kept):
+    led by Tajawal when the words hold Arabic letters (any interface language);
+    words in Latin letters only (an English caption in the Arabic interface)
+    keep the Latin UI font. Without Tajawal, ``f`` as it is."""
+    if not text or not tajawal_ready():
+        return f
+    families = list(f.families()) or [f.family()]
+    if has_arabic(text):
+        if families[0] == TAJAWAL:
+            return f
+        out = QFont(f)
+        out.setFamilies([TAJAWAL] + [x for x in families if x != TAJAWAL])
+        return out
+    if families[0] == TAJAWAL and _has_latin(text):
+        latin = _first_available(FONT_FAMILIES)
+        out = QFont(f)
+        out.setFamilies([latin] + [x for x in families if x != latin])
+        return out
+    return f
+
+
 def _arabic_ui() -> bool:
     try:
         from . import i18n
@@ -215,13 +302,38 @@ def _arabic_ui() -> bool:
 
 
 def ui_families() -> list[str]:
-    """The UI font and its fallbacks, in order, for the current language."""
+    """The UI font and its fallbacks, in order, for the current language:
+    Tajawal first in Arabic, else right after the UI font (when it loaded)."""
     lead = _first_available(ARABIC_FAMILIES if _arabic_ui() else FONT_FAMILIES)
     out = [lead]
     for f in ARABIC_FAMILIES:
+        if f == TAJAWAL and not tajawal_ready():
+            continue
         if f not in out:
             out.append(f)
     return out
+
+
+def arabic_rule() -> str:
+    """A style sheet rule: a widget marked by ``mark_script`` (it holds Arabic
+    letters) writes in Tajawal whatever the interface language is."""
+    if not tajawal_ready():
+        return ""
+    fam = ", ".join(f'"{name}"' for name in [TAJAWAL] + [f for f in ui_families() if f != TAJAWAL])
+    return f'    *[script="arabic"] {{ font-family: {fam}; }}'
+
+
+def mark_script(widget, text: str) -> None:
+    """Mark ``widget`` for ``arabic_rule`` while ``text`` (what it shows or
+    holds) has Arabic letters; re-styled only when that changes."""
+    want = "arabic" if has_arabic(text) else ""
+    if str(widget.property("script") or "") == want:
+        return
+    widget.setProperty("script", want)
+    style = widget.style()
+    style.unpolish(widget)
+    style.polish(widget)
+    widget.update()
 
 
 def language_changed() -> None:
@@ -229,8 +341,9 @@ def language_changed() -> None:
     _families_cache.clear()
 
 
-def font(size: float = 10.0, weight: int = 400, mono: bool = False) -> QFont:
-    """A UI font. Sizes are points: 9 caption, 10 body, 11 emphasis, 14 title, 20 display."""
+def font(size: float = 10.0, weight: int = 400, mono: bool = False, text: str = "") -> QFont:
+    """A UI font. Sizes are points: 9 caption, 10 body, 11 emphasis, 14 title, 20 display.
+    With ``text``, the font to draw those words in: led by Tajawal when they hold Arabic letters."""
     if mono:
         f = QFont(_first_available(MONO_FAMILIES))
     else:
@@ -240,7 +353,7 @@ def font(size: float = 10.0, weight: int = 400, mono: bool = False) -> QFont:
     f.setPointSizeF(size)
     f.setWeight(QFont.Weight(weight))
     f.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
-    return f
+    return for_text(f, text) if text and not mono else f
 
 
 def color(hex_or_rgba: str, alpha: float | None = None) -> QColor:
@@ -336,4 +449,5 @@ def stylesheet(p: Palette) -> str:
     QMenu::item {{ padding: 6px 22px 6px 12px; border-radius: {RADIUS_SM}px; }}
     QMenu::item:selected {{ background: {p.surface_hover}; }}
     QMenu::separator {{ height: 1px; background: {p.border}; margin: 6px 4px; }}
+{arabic_rule()}
     """

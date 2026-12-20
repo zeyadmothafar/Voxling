@@ -322,6 +322,8 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationName("Voxling")
     app.setApplicationDisplayName("Voxling")
     app.setQuitOnLastWindowClosed(False)
+    if theme.load_fonts():  # Tajawal, for Arabic: before any font is chosen
+        log.debug("fonts: Tajawal loaded")
 
     settings = load_settings()
     if args.mode:
