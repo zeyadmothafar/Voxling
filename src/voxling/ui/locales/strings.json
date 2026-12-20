@@ -11300,7 +11300,7 @@
     "where": "src/voxling/ui/widgets.py:85"
   },
   {
-    "text": "Works inside the app. Your mouse stays free.",
+    "text": "Works inside the app and leaves your mouse alone. If a step needs the mouse, Voxling asks first.",
     "where": "src/voxling/ui/widgets.py:86"
   },
   {
@@ -11316,7 +11316,7 @@
     "where": "src/voxling/ui/widgets.py:91"
   },
   {
-    "text": "In the background: works inside the app. Your mouse stays free.",
+    "text": "In the background: works inside the app and leaves your mouse alone. If a step needs the mouse, Voxling asks first.",
     "where": "src/voxling/ui/widgets.py:92"
   },
   {

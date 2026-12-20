@@ -83,13 +83,13 @@ MODE_LABELS: dict[str, str] = {
 # One line each, without the name (shown beside it).
 MODE_DESCRIPTIONS: dict[str, str] = {
     "dry-run": N_("Voxling shows what it would do and changes nothing."),
-    "background": N_("Works inside the app. Your mouse stays free."),
+    "background": N_("Works inside the app and leaves your mouse alone. If a step needs the mouse, Voxling asks first."),
     "drive": N_("Moves your mouse and types like a person. Move the mouse to take over."),
     "guide": N_("Points and explains; you do the clicking."),
 }
 MODE_HELP: dict[str, str] = {
     "dry-run": N_("Practice: Voxling shows what it would do and changes nothing."),
-    "background": N_("In the background: works inside the app. Your mouse stays free."),
+    "background": N_("In the background: works inside the app and leaves your mouse alone. If a step needs the mouse, Voxling asks first."),
     "drive": N_("Use my mouse: moves your mouse and types like a person. Move the mouse to take over."),
     "guide": N_("Show me how: points and explains; you do the clicking."),
 }
