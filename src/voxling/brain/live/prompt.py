@@ -485,18 +485,24 @@ KNOWLEDGE_NO_SEARCH = (
 
 
 def system_instruction(mode: str, language: str = "", skills: str = "", dialect: str = "match", *,
-                       web_search: bool = True, fallback: str = "", talk: str = "little") -> str:
+                       web_search: bool = True, fallback: str = "", talk: str = "little",
+                       subscriber: bool = False) -> str:
     """The live model's system instruction for this mode. ``skills`` is the skill catalogue
     (``SkillRunner.catalogue``); empty when background skills are off or none are loaded.
     ``language`` is the conversation's language code (empty: the language the user speaks);
     ``fallback`` the display language, used only until the user's language can be told;
-    ``talk`` how much it says while it works (``talk_rule``)."""
+    ``talk`` how much it says while it works (``talk_rule``); ``subscriber``: the user has a Voxling
+    subscription, so the model is only "Voxling" (``brain.prompt.IDENTITY_RULE``)."""
     text = _LIVE.replace("{talk_rule}", talk_rule(talk)).replace(
         "{language_rule}", language_rule(language, dialect, fallback)).replace(
         "{knowledge_rule}", KNOWLEDGE_WITH_SEARCH if web_search else KNOWLEDGE_NO_SEARCH)
     if skills.strip():
         text += _SKILLS.format(catalogue=skills.strip(), workflow=DOCUMENT_WORKFLOW.strip())
     text += "\n" + _MODE.get(mode, _MODE["background"]) + " " + MODE_NAMES_FOR_USERS + "\n"
+    if subscriber:
+        from ..prompt import IDENTITY_RULE
+
+        text += IDENTITY_RULE + "\n"
     return text
 
 

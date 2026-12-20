@@ -18,7 +18,7 @@ from PySide6.QtCore import QObject, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QGuiApplication, QIcon
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
-from ..core import allow_all
+from ..core import allow_all, branding
 from . import i18n, motion, theme
 from . import shell_glass as SG
 from . import shell_live as L
@@ -641,6 +641,8 @@ class Tray(QObject):
             self._error = True
             self._refresh_state()
         # message and hint: English from voxling/controller.py (and voxling/brain through it), through tr.
+        if branding.is_subscriber(self.ctx):
+            message, hint = branding.neutral_notice(message, hint)  # a subscriber never reads a service's name
         body = " ".join(tr(part) for part in (message.strip(), hint.strip()) if part)
         if level == "warn":
             title = tr("Voxling needs your attention")  # tr: title of a Windows notification
