@@ -23,6 +23,9 @@ and 0.5.3 have draft releases.
 - **Saving a new document no longer asks a needless yes/no question.** A document that was never saved goes where
   you said ("on my desktop"), or Voxling asks where to save it. Reading a document Voxling just made needs no
   approval.
+- **Voxling says "done" only when it is close to certain.** Its screen check now asks whether the change is fully
+  and exactly there: nothing doubled, nothing old left over, the right language and direction. It never says yes
+  when it couldn't see the window. Otherwise Voxling tells you what it did and what it could not confirm.
 - **New:** Voxling can read the email open in the browser (to, subject, body, attached files) before changing it.
 
 ## [0.5.3] - draft release

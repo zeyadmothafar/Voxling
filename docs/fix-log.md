@@ -79,6 +79,24 @@ The spoken language stayed English throughout.
   `prompt.done_question` now adds: "the body contains only the requested text, once, in the requested language;
   duplicated paragraphs, old text left in it or two languages mixed mean no". `CHECK_SYSTEM` has the same rule for
   any written text.
+- **"Done" only when close to certain, for every job** (the user: "only when it's 99% sure"). The completion
+  contract (`brain/evidence.py`, 0.2.0) already ends a job unconfirmed without a read-back or a check that said
+  yes: an unverified skill result carries `data.unconfirmed`, `act` steps prove nothing, and the ending and History
+  say "Finished, not confirmed". What let duplicates through was the check itself:
+  - The live done question (`done_question`, every job) asks whether the change is fully and exactly visible:
+    nothing duplicated, no old content left beside the new, the right language and direction. Anything it can't
+    see is "unsure". `CHECK_SYSTEM` adds: no picture means never yes.
+  - In code, `LiveTools.check` turns a "yes" into "unsure" when no picture of the window could be looked at. That
+    covers a picture withheld because the window couldn't be checked for password fields, or one that couldn't
+    be taken.
+  - A strict check (`strict`, sent by `_confirm_on_screen`) takes the decision model's yes only at P ≥ 0.9
+    (`DONE_YES_AT`; it was 0.6). The typed path (`loop._verify_by_decision`) uses the same threshold.
+  - `VERIFY_SYSTEM` said "Answer yes unless the screenshot clearly shows the task is not done". It now asks for
+    fully and exactly done, with yes, no or unsure.
+  - The check reads the whole text of the box being edited (the focused field, else a web email's body) through
+    the Text pattern (`_editor_text`, at most 4,000 characters, 1.2 s, never a password box), first in STATE. The
+    controls table keeps 200 characters, so a second copy further down was invisible to it.
+  - Both prompts: without proof, never a plain "done": say what was done and what could not be confirmed.
 - Not done: Excel (`excel_new` twice) is not merged into one workbook. Filling over cells asks first, so it is a
   follow-up. PowerPoint was already handled (`deck_created`). A Gmail signature inside the body is replaced along
   with the old body.
