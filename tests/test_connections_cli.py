@@ -129,15 +129,15 @@ def test_cli_specs_check_out_and_presets_are_safe_by_default():
     assert claude.output == "json" and claude.json_field == "result" and "--safe-mode" in claude.args
     assert "--tools=Read,Grep,Glob" in claude.args and claude.args[claude.args.index("--permission-mode") + 1] == "dontAsk"
     assert "bypassPermissions" not in claude.args and "--dangerously-skip-permissions" not in claude.args
-    cursor = cli_preset("cursor").spec()
-    assert cursor.json_field == "result" and cursor.args[cursor.args.index("--mode") + 1] == "ask"
+    cursor = cli_preset("grok-build").variants[0].spec()  # Cursor's agent CLI, one of Grok Build's tools
+    assert problem(cursor) == "" and cursor.json_field == "result" and cursor.args[cursor.args.index("--mode") + 1] == "ask"
     assert "--force" not in cursor.args and "--yolo" not in cursor.args
-    for preset in CLI_PRESETS:
+    for preset in [t for p in CLI_PRESETS for t in p.programs()]:
         if preset.fallback_args:
             assert sum(a.count(QUESTION) for a in preset.fallback_args) == 1
         assert preset.login_args, preset.id  # every ready-made app can be signed in from Voxling
-    assert "--dangerously-skip-permissions" not in agy.args and "--yolo" not in cli_preset("grok").args
-    grok = cli_preset("grok").spec()
+    assert "--dangerously-skip-permissions" not in agy.args and "--yolo" not in cli_preset("grok-build").args
+    grok = cli_preset("grok-build").spec()
     assert grok.output == "json" and grok.json_field == "text" and "dontAsk" in grok.args
     bad = ServerSpec("xy", "X", transport="cli", command="x", args=("-p",), auth="none")
     assert "{question}" in problem(bad)
@@ -210,7 +210,7 @@ def test_ask_says_plainly_what_went_wrong(home, monkeypatch):
     out = cli.ask(missing, "q", None)
     assert out.code == "missing" and "no-such-program-xyz" in str(out.message) and "Browse" in str(out.message)
     monkeypatch.setattr(cli, "locate", lambda s: "")
-    grok = cli_preset("grok").spec()
+    grok = cli_preset("grok-build").spec()
     out = cli.ask(grok, "q", None)
     assert out.code == "missing" and "https://docs.grok.com/build/overview" in str(out.message)
 
@@ -247,7 +247,7 @@ def test_detection_of_ready_made_apps(tmp_path, monkeypatch):
     monkeypatch.delenv("XAI_API_KEY", raising=False)
     monkeypatch.delenv("GROK_HOME", raising=False)
     monkeypatch.setattr(programs, "resolve", lambda command, args=(): None)  # nothing on PATH
-    grok = cli_preset("grok")
+    grok = cli_preset("grok-build")
     assert cli.detect(grok.spec()).state == cli.MISSING
     exe = tmp_path / ".grok" / "bin" / "grok.exe"
     exe.parent.mkdir(parents=True)
@@ -297,10 +297,11 @@ def test_the_users_grok_entry_becomes_the_ready_made_one(tmp_path):
                              "own": [USERS_ENTRY, real_mcp], "approved": {"grok": "old"}}), encoding="utf-8")
     cfg = load_config(p)
     assert [s.id for s in cfg.own] == ["files"] and cfg.own[0].transport == "stdio"  # the real MCP server stays
-    assert cfg.is_on("grok") and "grok" not in cfg.approved and cfg.migrated
-    assert cfg.notices and cfg.notices[0]["app"] == "Grok"
-    spec = cfg.catalog().get("grok")
-    assert spec.transport == "cli" and spec.curated and spec.args == cli_preset("grok").args
+    assert cfg.is_on("grok-build") and "grok" not in cfg.enabled and not cfg.approved and cfg.migrated
+    assert cfg.notices and cfg.notices[0]["app"] == "Grok Build"
+    spec = cfg.catalog().get("grok-build")
+    assert spec.transport == "cli" and spec.curated and spec.args == cli_preset("grok-build").args
+    assert cfg.catalog().get("grok") is None  # the old id is no one's now
     mgr = M.ConnectionManager(MemorySecretStore(), cfg, save=lambda c: save_config(c, p))
     try:
         saved = json.loads(p.read_text(encoding="utf-8"))  # kept once, so it is not migrated again
@@ -375,10 +376,10 @@ def test_the_ask_skill_labels_the_answer_untrusted(mgr):
 
 def test_the_ask_skill_says_when_an_app_is_missing_or_signed_out(home, monkeypatch):
     monkeypatch.setattr(cli, "locate", lambda s: "")
-    cfg = ConnectionsConfig(enabled={"grok": True})
+    cfg = ConnectionsConfig(enabled={"grok-build": True})
     m = M.ConnectionManager(MemorySecretStore(), cfg, save=None)
     try:
-        skill = make_skills(m)["mcp.grok.ask"]
+        skill = make_skills(m)["mcp.grok-build.ask"]
         assert skill.risk({"question": "x"}, SkillContext(settings=None)).level == "safe"  # read-only by default
         res = run(skill.run({"question": "hi"}, SkillContext(settings=None)))
         assert not res.ok and res.data["problem"] == "missing" and "docs.grok.com" in str(res.error)
@@ -504,8 +505,8 @@ def test_detection_by_known_path_path_and_start_menu(tmp_path, monkeypatch):
     monkeypatch.setenv("ProgramData", str(tmp_path / "programdata"))
     monkeypatch.delenv("GROK_HOME", raising=False)
     monkeypatch.setattr(programs, "resolve", lambda command, args=(): None)
-    cursor, grok = cli_preset("cursor"), cli_preset("grok")
-    assert cli.detect(cursor.spec()) == cli.Found(cli.MISSING)
+    grok = cli_preset("grok-build")
+    assert cli.detect(grok.spec()) == cli.Found(cli.MISSING)
     menu = tmp_path / "roaming" / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Grok Build"
     menu.mkdir(parents=True)
     (menu / "Grok Build.lnk").write_bytes(b"L")
@@ -514,15 +515,15 @@ def test_detection_by_known_path_path_and_start_menu(tmp_path, monkeypatch):
     desktop = tmp_path / "local" / "Programs" / "cursor" / "Cursor.exe"
     desktop.parent.mkdir(parents=True)
     desktop.write_bytes(b"MZ")
-    assert cli.detect(cursor.spec()).desktop == str(desktop)
+    assert cli.detect(grok.spec()).desktop == str(desktop)
     agent = tmp_path / "local" / "cursor-agent" / "cursor-agent.cmd"
     agent.parent.mkdir(parents=True)
     agent.write_text("@echo off\r\n", encoding="utf-8")
-    assert cli.detect(cursor.spec()) == cli.Found(cli.INSTALLED, str(agent))  # its known install folder
+    assert cli.detect(grok.spec()) == cli.Found(cli.INSTALLED, str(agent))  # Cursor's agent, in its install folder
     on_path = tmp_path / "bin" / "grok.exe"
     monkeypatch.setattr(programs, "resolve", lambda command, args=(): programs.Program(str(on_path), ())
                         if command == "grok" else None)
-    assert cli.detect(grok.spec()).path == str(on_path)  # on PATH
+    assert cli.detect(grok.spec()).path == str(on_path)  # the Grok Build CLI on PATH comes first
 
 
 def test_the_manager_checks_sign_in_after_the_yes_and_caches_what_it_found(home, monkeypatch):
@@ -554,4 +555,183 @@ def test_the_catalogue_says_which_apps_need_sign_in(mgr):
     srv = mgr._cli_srv(mgr.spec("fake"))
     mgr._set(srv, M.NEEDS_SIGN_IN, "x")
     text = catalogue(make_skills(mgr))
-    assert "mcp.fake.ask (Fake): needs sign-in" in text and "ask Claude" in text and "ask Cursor" in text
+    assert "mcp.fake.ask (Fake): needs sign-in" in text and "ask Claude" in text and "ask Grok Build" in text
+
+
+# --------------------------------------------------------------------------- Grok Build, formerly Cursor
+
+
+def _grok_build_pc(tmp_path, monkeypatch):
+    """A PC laid out in a temporary folder: nothing on PATH, no Grok CLI, no Cursor agent."""
+    for var, sub in (("USERPROFILE", ""), ("LOCALAPPDATA", "local"), ("APPDATA", "roaming"),
+                     ("ProgramData", "programdata")):
+        monkeypatch.setenv(var, str(tmp_path / sub) if sub else str(tmp_path))
+    monkeypatch.delenv("GROK_HOME", raising=False)
+    monkeypatch.delenv("XAI_API_KEY", raising=False)
+    monkeypatch.setattr(programs, "resolve", lambda command, args=(): None)
+
+
+def _file(path: Path, text: str = "@echo off\r\n") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_grok_and_cursor_are_one_ready_made_entry():
+    from voxling.connections.catalog import RENAMED, examples
+
+    ids = [p.id for p in CLI_PRESETS]
+    assert ids.count("grok-build") == 1 and "grok" not in ids and "cursor" not in ids
+    gb = cli_preset("grok-build")
+    assert gb.name == "Grok Build" and "formerly Cursor" in gb.about and gb.formerly == "formerly Cursor"
+    assert gb.install_url.startswith("https://docs.grok.com/build") and gb.desktop_name == "Grok Build"
+    assert [t.command for t in gb.programs()] == ["grok", "cursor-agent"]
+    assert all(t.id == "grok-build" and t.name == "Grok Build" for t in gb.programs())
+    spec = Catalog().get("grok-build")
+    assert examples(spec) == gb.examples and len(examples(spec)) == 2  # one set of example phrases
+    assert Catalog().get("grok") is None and Catalog().get("cursor") is None
+    assert RENAMED == {"grok": "grok-build", "cursor": "grok-build"}
+    # an own server with an old id stays hidden: the old id is never someone else's
+    own = ServerSpec("cursor", "Mine", url="https://example.com/mcp", curated=False)
+    assert Catalog(own=[own], allow_own=True).get("cursor") is None
+    assert problem(ServerSpec("my-app", "X", url="https://example.com/mcp", curated=False))  # own ids: no hyphen
+
+
+def test_grok_build_finds_whichever_command_line_tool_is_here(tmp_path, monkeypatch):
+    _grok_build_pc(tmp_path, monkeypatch)
+    gb = cli_preset("grok-build")
+    grok_tool, cursor_tool = gb.programs()
+    spec = gb.spec()
+    found = cli.detect(spec)  # nothing here: it looks for the Grok Build CLI, with its arguments
+    assert found.state == cli.MISSING and found.spec.command == "grok" and found.spec.args == grok_tool.args
+    # Cursor's agent CLI, as its installer leaves it (agent.cmd alone, then cursor-agent.cmd too)
+    agent = _file(tmp_path / "local" / "cursor-agent" / "agent.cmd")
+    found = cli.detect(spec)
+    assert found.state == cli.INSTALLED and found.path == str(agent)
+    assert found.spec.args == cursor_tool.args and found.spec.json_field == "result" and "--mode" in found.spec.args
+    agent2 = _file(tmp_path / "local" / "cursor-agent" / "cursor-agent.cmd")
+    assert cli.program(spec) == programs.Program(str(agent2), cursor_tool.args)
+    assert cli.resolved(spec)[1].status_args == ("status",) and "Cursor account" in cli.sign_in_how(spec)
+    # the Grok Build CLI, under either name, comes first, with its own arguments and answer field
+    grok_build = _file(tmp_path / ".grok" / "bin" / "grok-build.exe", "MZ")
+    found = cli.detect(spec)
+    assert found.path == str(grok_build) and found.spec.args == grok_tool.args and found.spec.json_field == "text"
+    assert found.state == cli.SIGN_IN  # no sign-in found for it yet
+    _file(tmp_path / ".grok" / "auth.json", "{}")
+    grok = _file(tmp_path / ".grok" / "bin" / "grok.exe", "MZ")
+    assert cli.detect(spec) == cli.Found(cli.INSTALLED, str(grok))
+    assert cli.resolved(spec)[1] is grok_tool and "xAI account" in cli.sign_in_how(spec)
+    # a program the user picked runs as the tool it is
+    picked = Catalog(apps={"grok-build": {"command": str(agent2)}}).get("grok-build")
+    run_as, tool = cli.resolved(picked)
+    assert tool is cursor_tool and run_as.command == str(agent2) and run_as.args == cursor_tool.args
+    assert cli.program(picked) == programs.Program(str(agent2), cursor_tool.args)
+
+
+def test_grok_build_never_takes_the_desktop_apps_editor_launchers(tmp_path, monkeypatch):
+    _grok_build_pc(tmp_path, monkeypatch)
+    desktop = _file(tmp_path / "local" / "Programs" / "cursor" / "Cursor.exe", "MZ")
+    launchers = desktop.parent / "resources" / "app" / "bin"
+    on_path = {"grok-build": _file(launchers / "grok-build.cmd"), "cursor": _file(launchers / "cursor.cmd")}
+    monkeypatch.setattr(programs, "resolve", lambda command, args=(): programs.Program(str(on_path[command]), ())
+                        if command in on_path else None)
+    spec = cli_preset("grok-build").spec()
+    found = cli.detect(spec)  # as on a PC with only the desktop app: it is here, its command-line tool is not
+    assert found.state == cli.MISSING and found.desktop == str(desktop) and cli.program(spec) is None
+    real = _file(tmp_path / "tools" / "grok-build.exe", "MZ")  # a headless grok-build elsewhere on PATH is taken
+    on_path["grok-build"] = real
+    assert cli.detect(spec).path == str(real)
+
+
+def test_saved_grok_or_cursor_state_moves_to_grok_build_once(tmp_path, monkeypatch, caplog):
+    import logging
+
+    p = tmp_path / "connections.json"
+    p.write_text(json.dumps({"enabled": {"grok": True, "codex": True}, "approved": {"grok": "yes-grok"},
+                             "apps": {"grok": {"timeout_s": 300}}}), encoding="utf-8")
+    with caplog.at_level(logging.INFO, logger="voxling.connections.store"):
+        cfg = load_config(p)
+    assert cfg.enabled == {"codex": True, "grok-build": True} and cfg.approved == {"grok-build": "yes-grok"}
+    assert cfg.apps == {"grok-build": {"timeout_s": 300}} and cfg.migrated
+    assert cfg.catalog().get("grok-build").timeout_s == 300
+    moved = [r for r in caplog.records if "became grok-build" in r.getMessage()]
+    assert len(moved) == 1 and "yes kept True" in moved[0].getMessage()  # one line in the log
+    save_config(cfg, p)
+    again = load_config(p)
+    assert again.migrated is False and again.approved == {"grok-build": "yes-grok"}  # once
+    # Cursor on and approved, Grok merely set up: Cursor's yes is the one kept, and it is on
+    p.write_text(json.dumps({"enabled": {"grok": False, "cursor": True}, "approved": {"cursor": "yes-cursor"},
+                             "apps": {"grok": {"timeout_s": 90}}}), encoding="utf-8")
+    cfg = load_config(p)
+    assert cfg.enabled == {"grok-build": True} and cfg.approved == {"grok-build": "yes-cursor"}
+    assert cfg.apps == {} and cfg.migrated  # Grok's changes were for another program than the yes
+    # a state already under the new id is never overwritten
+    p.write_text(json.dumps({"enabled": {"grok-build": False, "grok": True}, "approved": {"grok-build": "new"}}),
+                 encoding="utf-8")
+    cfg = load_config(p)
+    assert cfg.enabled == {"grok-build": False} and cfg.approved == {"grok-build": "new"}
+
+
+def test_a_migrated_cursor_yes_still_fits_cursors_agent(tmp_path, monkeypatch):
+    _grok_build_pc(tmp_path, monkeypatch)
+    monkeypatch.setenv("VOXLING_HOME", str(tmp_path / "home"))
+    agent = _file(tmp_path / "local" / "cursor-agent" / "cursor-agent.cmd")
+    cursor_tool = cli_preset("grok-build").variants[0]
+    old_yes = programs.Program(str(agent), cursor_tool.args).key  # what 0.5.2 remembered for "cursor"
+    p = tmp_path / "connections.json"
+    p.write_text(json.dumps({"enabled": {"cursor": True}, "approved": {"cursor": old_yes}}), encoding="utf-8")
+    m = M.ConnectionManager(MemorySecretStore(), load_config(p), save=lambda c: save_config(c, p))
+    try:
+        assert m.config.is_on("grok-build") and not m.needs_approval("grok-build")  # the yes was not lost
+        assert m.program("grok-build").path == str(agent)
+        saved = json.loads(p.read_text(encoding="utf-8"))
+        assert saved["approved"] == {"grok-build": old_yes} and "cursor" not in saved["enabled"]
+    finally:
+        m.shutdown()
+
+
+def test_ask_grok_cursor_or_grok_build_reaches_grok_build(monkeypatch):
+    from voxling.connections.skills import CLI_HEAD
+
+    monkeypatch.setattr(cli, "locate", lambda s: "")
+    m = M.ConnectionManager(MemorySecretStore(), ConnectionsConfig(enabled={"grok-build": True}), save=None)
+    try:
+        skills = make_skills(m)
+        new, old_grok, old_cursor = skills["mcp.grok-build.ask"], skills["mcp.grok.ask"], skills["mcp.cursor.ask"]
+        assert new.offered and not old_grok.offered and not old_cursor.offered  # the old names work, unnamed
+        assert old_grok.spec.id == old_cursor.spec.id == "grok-build"
+        text = catalogue(skills)
+        assert text.count("mcp.grok-build.ask (Grok Build; also Grok, Cursor)") == 1
+        assert "mcp.grok.ask" not in text and "mcp.cursor.ask" not in text and "Grok Build" in CLI_HEAD
+        for skill in (old_grok, old_cursor):
+            res = run(skill.run({"question": "hi"}, SkillContext(settings=None)))
+            assert res.data["source"] == "mcp.grok-build" and "docs.grok.com" in str(res.error)
+    finally:
+        m.shutdown()
+
+
+def test_the_prompts_name_grok_build_once_with_its_other_names():
+    from voxling.brain import prompt as text_prompt
+    from voxling.brain.live import prompt as live_prompt
+
+    for module in (text_prompt, live_prompt):
+        source = Path(module.__file__).read_text(encoding="utf-8")
+        line = next(ln for ln in source.splitlines() if '"Ask ChatGPT …"' in ln)
+        assert line.count("Grok Build") == 1 and '"ask Grok …"' in line and '"ask Cursor …"' in line
+
+
+def test_the_catalogues_stay_within_their_budgets_with_every_app_on(monkeypatch):
+    from voxling.connections.skills import MCP_CATALOGUE_BUDGET
+    from voxling.skills.base import load_all
+    from voxling.skills.runner import CATALOGUE_BUDGET
+    from voxling.skills.runner import catalogue as skills_catalogue
+
+    assert len(skills_catalogue(load_all()).encode()) <= CATALOGUE_BUDGET
+    monkeypatch.setattr(cli, "locate", lambda s: "")
+    cfg = ConnectionsConfig(enabled={p.id: True for p in CLI_PRESETS})
+    m = M.ConnectionManager(MemorySecretStore(), cfg, save=None)
+    try:
+        text = catalogue(make_skills(m))
+        assert len(text.encode()) <= MCP_CATALOGUE_BUDGET and text.count("Grok Build") == 2  # head + its line
+    finally:
+        m.shutdown()

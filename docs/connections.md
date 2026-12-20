@@ -122,8 +122,8 @@ a time limit, and how to read the answer (plain text, or one JSON field). The mo
 | ChatGPT (OpenAI Codex, `codex`) | `exec --ignore-user-config --ignore-rules --disable plugins --disable remote_plugin --disable apps --disable hooks --sandbox read-only --skip-git-repo-check --ephemeral --color never -- {question}` | stdout: the final message only | `codex exec --help`, `codex features list` (codex-cli 0.160.0) |
 | Claude (Claude Code, `claude`) | `-p --output-format json --safe-mode --tools=Read,Grep,Glob --permission-mode dontAsk --no-session-persistence --strict-mcp-config -- {question}` | JSON `.result` (`is_error` must not be true) | `claude --help`, `claude auth --help` (2.1.333) |
 | Antigravity (`agy`) | `-p {question} --sandbox --disable-slash-commands --output-format json` | JSON `.response` (`status` must be `SUCCESS`) | `agy --help`, `agy login --help` (1.6.1) |
-| Grok (xAI Grok Build, `grok`) | `--no-auto-update -p {question} --output-format json --permission-mode dontAsk --tools read_file,grep,list_dir` | JSON `.text` | docs.grok.com/build/cli/headless-scripting.md, /build/overview#install; the installer x.ai/cli/unified/install.ps1 (read, not run) |
-| Cursor (`cursor-agent`) | `-p --output-format json --mode ask --trust {question}` | JSON `.result` | Cursor's CLI docs (cursor.com/docs/cli now redirects to docs.grok.com/build). Not checked on a PC: none here had the CLI |
+| Grok Build, formerly Cursor (`grok-build`): the Grok Build CLI (`grok`, or `grok-build`) | `--no-auto-update -p {question} --output-format json --permission-mode dontAsk --tools read_file,grep,list_dir` | JSON `.text` | docs.grok.com/build/cli/headless-scripting.md, /build/overview#install; the installer x.ai/cli/unified/install.ps1 (read, not run) |
+| Grok Build, else Cursor's agent CLI (`cursor-agent`, or `agent`) | `-p --output-format json --mode ask --trust {question}` | JSON `.result` | Cursor's CLI docs (cursor.com/docs/cli now redirects to docs.grok.com/build). Not checked on a PC: none here had the CLI |
 
 What each needed on the PC checked (2026-12-19):
 
@@ -138,19 +138,48 @@ What each needed on the PC checked (2026-12-19):
   1.6.1 knows `--mode accept-edits|auto|plan` only: "default" was ignored with a warning, and `plan` has no
   effect while slash commands are off, so no mode is passed. Slash commands stay off, because a question that
   starts with `/` runs one even with a leading space. Unapproved edits and commands are refused in print mode.
-- **Grok Build** and **Cursor**: the Start menu's "Grok Build" and "Cursor" both open
+- **Grok Build** (formerly Cursor): the Start menu's "Grok Build" and "Cursor" both open
   `%LOCALAPPDATA%\Programs\cursor\Cursor.exe`, a desktop app with no headless mode (its `grok-build.cmd` and
   `cursor.cmd` open the editor). The headless tool is the separate `grok` CLI (`%USERPROFILE%\.grok\bin`, also
   installed as `agent.exe`) or Cursor's `cursor-agent`; neither was installed. The card says the desktop app is
   there but its command-line tool is not, with "Get it" opening the official install page.
+
+### Grok Build, formerly Cursor
+
+SpaceX (which merged with xAI) bought Cursor's maker Anysphere in 2026 and renamed the Cursor app **Grok Build** on
+2026-11-30. Up to 0.5.2 Voxling had two cards, Grok and Cursor, whose "Get it" opened the same page. Now there is
+one ready-made entry, `grok-build` ("Grok Build", with a small "formerly Cursor" note under the name), and
+`mcp.grok-build.ask` is its skill.
+
+- **Two tools, one entry.** `CliPreset.variants` lists the command-line tools that answer for the app, in order:
+  the Grok Build CLI (`grok` on PATH, else `grok-build`, else `%GROK_HOME%\bin` or `%USERPROFILE%\.grok\bin`),
+  then Cursor's agent CLI (`cursor-agent` on PATH, else `cursor-agent.cmd` or `agent.cmd` in
+  `%LOCALAPPDATA%\cursor-agent`). `cli.resolved` picks the first one found, and that tool's own arguments,
+  answer field, sign-in check and safe mode are used (the table above). When neither is found it looks for the
+  Grok Build CLI. A program the user picks with Browse runs as the tool it is, by its name. Arguments the user
+  changed stay theirs.
+- **Never the editor launchers.** A program found on PATH inside the desktop app's folder (`resources\app\bin\
+  grok-build.cmd`, `cursor.cmd`) opens the editor, so it is skipped. That folder is on PATH on the PC checked.
+- **The desktop app alone** (`Cursor.exe`, or a "Grok Build" or "Cursor" Start menu shortcut) means "the app is
+  here, it needs its command-line tool", and "Get it" opens docs.grok.com/build/overview#install.
+- **Saved state moves once** (`store._rename`, from `catalog.RENAMED`): the new entry is on if `grok` or `cursor`
+  was on. The yes (approval) and the user's changes come from the one they used most: on and approved, then on,
+  then approved, then changed, with Grok before Cursor. The approval is for the exact program and arguments.
+  Each tool keeps the arguments it had, so a yes given to `cursor-agent` still fits when Cursor's agent is the
+  tool found. A value already under `grok-build` is never overwritten. The old ids leave `connections.json` on
+  the next save, and one line is logged: `ready-made grok became grok-build: on True, yes kept True, ...`.
+  A server of the user's own with an old id stays hidden, as before.
+- **Voice:** the prompts name it once ("ask Grok Build …", also "ask Grok …" or "ask Cursor …"). Its line in
+  the catalogue says `mcp.grok-build.ask (Grok Build; also Grok, Cursor)`. `mcp.grok.ask` and `mcp.cursor.ask`
+  still reach it (in a saved workflow, say) but are not named to the model.
 
 Safe defaults:
 
 - Codex runs in its read-only sandbox, and `codex exec` turns down every approval instead of waiting.
 - Claude Code runs with `--safe-mode` (no CLAUDE.md, plugins, hooks or MCP servers), only its reading tools, and
   `dontAsk`, which says no to anything else.
-- Grok's `dontAsk` mode refuses anything not allowed, and its tools are limited to reading. Cursor runs in `ask`
-  mode without `--force`, so it changes no file.
+- Grok Build's CLI runs in `dontAsk` mode, which refuses anything not allowed, and its tools are limited to
+  reading. Cursor's agent CLI runs in `ask` mode without `--force`, so it changes no file.
 - Each one runs in an empty folder of Voxling's own (`%APPDATA%\Voxling\apps\<id>`) unless the user picks one.
 - Not checked: whether Grok's `--sandbox` is enforced on Windows (it is not used here).
 
@@ -167,17 +196,17 @@ goes to the log, secrets scrubbed and the question replaced by `<the question>`.
 
 Sign-in: once approved, each ready-made app's own quick check runs hidden when the page opens (at most every
 10 minutes): `codex login status`, `claude auth status` (`loggedIn`), `agy login --status`, `cursor-agent
-status`. Grok has none, so its credentials file (`~/.grok/auth.json`) or `XAI_API_KEY` is used. "Sign in" opens
+status` (Grok Build through Cursor's agent). The Grok Build CLI has none, so its credentials file (`~/.grok/auth.json`) or `XAI_API_KEY` is used. "Sign in" opens
 a console window running the app's own sign-in (`codex login`, `claude auth login`, `agy login`, `grok login`,
 `cursor-agent login`); the user signs in there and in their browser, and Voxling asks the app again when the
 window closes.
 
 Detection: each app is looked up when the page opens (then cached for 15 s): its program on PATH and in its
-known install folders, and for Grok and Cursor their desktop app (its known path or Start menu shortcut).
+known install folders, and for Grok Build its desktop app (its known path or Start menu shortcut).
 Browse in Details picks a program installed somewhere else.
 
 Migration: an entry of the user's own that is a stdio "server" with a prompt flag (`-p`, `--prompt`, ...) and
-a question placeholder, or whose program is `grok`, `codex` or `agy`, is changed on load. A known app becomes
+a question placeholder, or whose program is `grok`, `grok-build`, `cursor-agent`, `codex` or `agy`, is changed on load. A known app becomes
 its ready-made entry; anything else becomes a `cli` entry of its own. A one-time note says so on the page.
 Real MCP servers are left alone.
 

@@ -25,7 +25,7 @@ from typing import Any
 
 from ..core.config import config_dir
 from ..core.text import N_
-from .catalog import QUESTION, Catalog, ServerSpec, cli_preset
+from .catalog import QUESTION, RENAMED, Catalog, ServerSpec, cli_preset
 
 log = logging.getLogger("voxling.connections.store")
 
@@ -82,7 +82,8 @@ def load_config(path: Path | None = None) -> ConnectionsConfig:
     if isinstance(raw.get("approved"), dict):
         cfg.approved = {str(k): v for k, v in raw["approved"].items() if isinstance(v, str)}
     if isinstance(raw.get("apps"), dict):
-        cfg.apps = {str(k): _app_overrides(v) for k, v in raw["apps"].items() if cli_preset(str(k)) and isinstance(v, dict)}
+        cfg.apps = {str(k): _app_overrides(v) for k, v in raw["apps"].items()
+                    if (cli_preset(str(k)) or str(k) in RENAMED) and isinstance(v, dict)}
     if isinstance(raw.get("notices"), list):
         cfg.notices = [{str(k): str(v)[:200] for k, v in n.items()} for n in raw["notices"][:10]
                        if isinstance(n, dict) and n.get("text") in (MIGRATED_TO_PRESET, MIGRATED_TO_CLI)]
@@ -95,7 +96,42 @@ def load_config(path: Path | None = None) -> ConnectionsConfig:
             cfg.own.append(spec)
         elif spec is None:
             log.warning("a server of the user's own in connections.json was not usable and is ignored")
+    _rename(cfg)
     return cfg
+
+
+def _rename(cfg: ConnectionsConfig) -> None:
+    """Ready-made entries that were merged or renamed (``catalog.RENAMED``: Grok and Cursor became Grok Build):
+    the user's switch, yes and changes move to the new id, once. It is on when any old one was on; the yes and
+    the changes come from the one the user used most (on and approved, then on, then approved, then changed;
+    Grok before Cursor), so the yes still fits the program it was given for (``programs.Program.key``: the tool
+    found there runs with its own arguments, as before)."""
+    merged: dict[str, list[str]] = {}
+    for old, new in RENAMED.items():
+        merged.setdefault(new, []).append(old)
+    for new, olds in merged.items():
+        had = [o for o in olds if o in cfg.enabled or o in cfg.approved or o in cfg.apps]
+        if not had:
+            continue
+
+        def used(o: str) -> tuple[bool, bool, bool, bool]:
+            on = cfg.enabled.get(o) is True
+            return on and o in cfg.approved, on, o in cfg.approved, bool(cfg.apps.get(o))
+
+        best = max(had, key=used)  # the first of the most used
+        if new not in cfg.enabled and any(o in cfg.enabled for o in had):
+            cfg.enabled[new] = any(cfg.enabled.get(o) is True for o in had)
+        if new not in cfg.approved and best in cfg.approved:
+            cfg.approved[new] = cfg.approved[best]
+        if new not in cfg.apps and cfg.apps.get(best):
+            cfg.apps[new] = cfg.apps[best]
+        for o in had:
+            cfg.enabled.pop(o, None)
+            cfg.approved.pop(o, None)
+            cfg.apps.pop(o, None)
+        cfg.migrated = True
+        log.info("ready-made %s became %s: on %s, yes kept %s, own settings %s", "+".join(had), new,
+                 cfg.enabled.get(new, False), new in cfg.approved, bool(cfg.apps.get(new)))
 
 
 _ALLOWED_OVERRIDES = {"command": str, "args": list, "cwd": str, "timeout_s": (int, float), "output": str,
@@ -111,7 +147,8 @@ def _app_overrides(raw: dict) -> dict:
 _PLACEHOLDER = re.compile(r"""["']?[{<$%\[]?\s*(?:question|prompt|query|your question|text|message)\s*[}>%\]]?["']?""", re.I)
 _PROMPT_FLAGS = {"-p", "--prompt", "--print", "--single", "-q", "--query"}
 # A program name that is a known command-line app -> the ready-made entry for it
-_KNOWN_CLI = {"grok": "grok", "codex": "codex", "agy": "antigravity", "antigravity": "antigravity"}
+_KNOWN_CLI = {"grok": "grok-build", "grok-build": "grok-build", "cursor-agent": "grok-build", "codex": "codex",
+              "agy": "antigravity", "antigravity": "antigravity"}
 
 MIGRATED_TO_PRESET = N_("Your connection {name} started a command-line app as if it were an MCP server, so it could not work. Voxling now uses its ready-made {app} entry instead: press Try it to check it.")  # tr: a one-time note on the Connections page; {name} is the user's name for it, {app} an app such as Grok
 MIGRATED_TO_CLI = N_("Your connection {name} is a command-line app, not an MCP server, so Voxling now runs it as one, with the question as {question}. Press Try it to check it.")  # tr: a one-time note on the Connections page; {name} is the user's name for it; keep {question} as is
