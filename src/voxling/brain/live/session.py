@@ -157,6 +157,13 @@ BACK_S = 60.0  # ... for this long after the reconnect; a later note is about so
 ACTIVITY_STUCK_S = 30.0  # the user 'speaking' this long with no words heard: a lost end-of-speech signal
 STALL_S = 8.0  # mid-request, the model silent this long (no words, no tool, no turn end): check the job
 JOB_REMINDERS = 4  # reminders for one request at most: a model that keeps stopping is left to the user
+# Reminders in a row that moved the request nowhere (no answer at all, words alone, or the same steps again): at
+# this many Voxling stops reminding and has the user told where the request stands (20 Dec: "separate the charts"
+# got three unanswered reminders in a noisy room, and the user heard nothing until they gave up).
+FRUITLESS_REMINDERS = 2
+STUCK_TEXT = ("(Voxling: the user's request is stuck: \"{request}\". {why}Stop working on it now and call no tool. "
+              "Tell the user aloud, in one or two short sentences, that you could not finish it, where it stands now "
+              "({status}), and ask whether to try again. Then wait for their answer.)")
 FRAGMENT_S = 3.0  # a line finished this soon after the last one may be the rest of the same sentence
 TIMING_FRESH_S = 15.0  # a sign the user stopped speaking older than this is not about the line just finished
 NOISE_S = 15.0  # the local detector says "speaking" but no word was heard this long: noise, for the reminders
@@ -298,6 +305,35 @@ def _step_line(ev: LiveEvent, result: dict[str, Any]) -> str:
     return f"{name}: {ok}. {' '.join(what.split())[:160]}".strip()
 
 
+def _step_key(line: str) -> str:
+    """A step line without its numbers (a chart's name, a count, a time): the same step done again is the same."""
+    line = line.replace(" (after the user's yes)", "")
+    return " ".join(re.sub(r"\d+(?:[.,]\d+)?", "#", line.casefold()).split())
+
+
+def _job_marks(steps: list[str]) -> frozenset[str]:
+    """The request's real state, as far as the steps tell it: each different step that worked. A step that
+    failed, a screen check that did not see it done, or the same step again adds nothing."""
+    marks = set()
+    for line in steps:
+        if not re.match(r"^[^:]{1,80}: ok\b", line):
+            continue
+        if line.startswith("check:") and not line.startswith("check: ok. answered yes"):
+            continue
+        marks.add(_step_key(line))
+    return frozenset(marks)
+
+
+def _job_status(steps: list[str]) -> str:
+    """Where a stuck request stands, from its last two steps (the results say what is where), for the model to
+    tell the user."""
+    if not steps:
+        return "nothing has been changed yet"
+    lines = [line.removeprefix("skill ") for line in steps[-2:]]
+    text = "; ".join(" ".join(line.split()) for line in lines).replace('"', "'")
+    return text if len(text) <= 320 else text[:319] + "…"
+
+
 def unverified_change(steps: list[str]) -> bool:
     """The completion contract (``brain.evidence``): the request changed something that nothing confirmed.
 
@@ -393,6 +429,9 @@ class LiveSession:
         self._job_steps: list[str] = []  # the tool calls made for it, one short line each
         self._job_said = ""  # what the model said while working on it
         self._job_reminders = 0
+        self._job_fruitless = 0  # reminders in a row after which the request moved nowhere (see _stuck)
+        self._job_mark: frozenset[str] | None = None  # what had worked when the last reminder went out
+        self._job_stuck = False  # the user was told the request is stuck: no more reminders for it
         self._job_gave_up_checked = False  # with every reminder used, the request was checked once more
         self._job_screen_checked = False  # the screen was already checked after this request's last claim
         self._last_out_at = 0.0  # when the model last said or did anything
@@ -1749,6 +1788,7 @@ class LiveSession:
         self._interrupted = False
         self._job_request = " ".join(str(request or "").split())
         self._job_steps, self._job_said, self._job_reminders = [], "", 0
+        self._job_fruitless, self._job_mark, self._job_stuck = 0, None, False
         self._back_at = None  # a new request: that the connection came back is old news
         self._drift_fixes = 0
         self._job_gave_up_checked = False
@@ -1792,7 +1832,11 @@ class LiveSession:
             if now - since >= REPLY_GRACE_S:
                 if self._remind_again(now):
                     return
-                log.warning("live: still no answer after one reminder, returning to listening")
+                told = self._prompt_kind == "status"  # the user already saw where the request stands
+                if told:
+                    log.info("live: no answer to the note about the stuck request either; returning to listening")
+                else:
+                    log.warning("live: still no answer after one reminder, returning to listening")
                 if self._timing is not None:
                     self._timing.gave_up(now)  # waiting for that answer was part of the request
                 self._reply_since = None
@@ -1800,7 +1844,8 @@ class LiveSession:
                 self._awaiting = False
                 self._stall_checked = self._progress
                 self._last_activity = now
-                self.d.events.notice("warn", N_("No answer yet. Check your internet connection and try again."))
+                if not told:
+                    self.d.events.notice("warn", N_("No answer yet. Check your internet connection and try again."))
             return
         if ended is not None:
             if now - ended < TURN_END_REPLY_S:
@@ -1828,9 +1873,11 @@ class LiveSession:
         went unanswered: no words, no tool call. Send the next one while the request has reminders left,
         rather than going back to listening with the job half done (the user's folder job stopped after
         "Create the folder" this way, and only went on when they asked again)."""
-        if (self._prompt_kind not in ("nudge", "job") or not self._job_request
+        if (self._prompt_kind not in ("nudge", "job") or not self._job_request or self._job_stuck
                 or self._job_reminders >= JOB_REMINDERS or not self._can_remind(self._progress)):
             return False
+        if self._stuck(now, answered=False):
+            return True
         self._job_reminders += 1
         log.info("live: no answer to the reminder; reminding it again (%d of %d)", self._job_reminders, JOB_REMINDERS)
         self._reply_since = now
@@ -1842,6 +1889,56 @@ class LiveSession:
         self._timing_reminded()
         self._spawn(self._send_text_safe(RETRY_TEXT.format(request=request) + self._language_reminder()))
         return True
+
+    def _stuck(self, now: float, *, answered: bool) -> bool:
+        """Called just before the next reminder would go out. Progress is the request's real state, not the
+        model's words: a step that worked and had not worked before (``_job_marks``). When the last
+        FRUITLESS_REMINDERS reminders brought none (no answer at all, words alone, the same step again, or a
+        step that failed again), remind no more: the user is told where the request stands (``_tell_stuck``),
+        once, and True comes back. ``answered``: the model did answer, but moved nothing."""
+        if self._job_stuck:
+            return True
+        mark = _job_marks(self._job_steps)
+        if self._job_mark is not None and mark <= self._job_mark:
+            self._job_fruitless += 1
+        else:
+            self._job_fruitless = 0
+        self._job_mark = mark
+        if self._job_fruitless < FRUITLESS_REMINDERS:
+            return False
+        self._tell_stuck(now, answered=answered)
+        return True
+
+    def _tell_stuck(self, now: float, *, answered: bool) -> None:
+        """Stop reminding for this request; have the model say where it stands and ask whether to try again,
+        and show it on the screen too (the model may stay silent). In a noisy room the user's turn is ended
+        first, as for a request heard in noise (``_watch_turn_end``): the service answers nothing while it
+        thinks the user is still speaking."""
+        self._job_stuck = True
+        log.info("live: the request moved nowhere after %d reminders (%s); telling the user where it stands "
+                 "instead of reminding again", self._job_fruitless,
+                 "the same steps again" if answered else "no answer")
+        self.record_outcome("gave_up")
+        self.d.events.notice("warn", N_("Voxling couldn't finish this request."),
+                             N_("Say \"try again\", or say what to change."))
+        self._reply_since = now
+        self._reply_prompted = True
+        self._prompt_kind = "status"
+        self._awaiting = True
+        self._stall_checked = self._progress
+        self._last_activity = now
+        self._update_state()
+        if self._user_speaking():
+            self._turn_end_at = now  # the room's noise goes out as silence for a moment (_holding_audio)
+            if self._timing is not None:
+                self._timing.turn_ends += 1
+            self._spawn(self._end_turn())
+        why = ("You answered the last notes without moving it on. " if answered
+               else "There was no answer to the last notes. ")
+        self._timing_reminded()
+        self._spawn(self._send_text_safe(
+            STUCK_TEXT.format(request=self._job_request[:300].replace('"', "'"), why=why,
+                              status=_job_status(self._job_steps)) + self._language_reminder()))
 
     async def _request_reply(self, steps: list[str], *, room_noise: bool = False) -> None:
         """``room_noise``: Voxling ended the turn itself, so the detectors' "speaking" is the room's noise."""
@@ -1914,6 +2011,8 @@ class LiveSession:
     def _judge_left(self) -> bool:
         """A reminder is left for this request, or the one check of whether it was left unfinished
         once they ran out (that check reminds no more: it records that Voxling gave up)."""
+        if self._job_stuck:
+            return False  # the user was told where it stands: their answer decides what comes next
         return self._job_reminders < JOB_REMINDERS or not self._job_gave_up_checked
 
     def _can_remind(self, progress: int, *, room_noise: bool = False) -> bool:
@@ -2045,7 +2144,9 @@ class LiveSession:
             await asyncio.sleep(TICK_S)
         if not self._can_remind(out_before):
             return
-        if request != self._job_request or self._job_reminders >= JOB_REMINDERS:
+        if request != self._job_request or self._job_reminders >= JOB_REMINDERS or self._job_stuck:
+            return
+        if self._stuck(self.clock(), answered=True):
             return
         self._job_reminders += 1
         log.info("live: the request is not finished and the model stopped; reminding it (%d of %d)",
@@ -2115,6 +2216,8 @@ class LiveSession:
             return
         if self._job_reminders >= JOB_REMINDERS:
             self.record_outcome("gave_up")  # the screen does not show it done, and no reminder is left
+            return
+        if self._job_stuck or self._stuck(self.clock(), answered=True):
             return
         self._job_reminders += 1
         self._reply_since = self.clock()

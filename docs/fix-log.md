@@ -16,6 +16,36 @@ updated.
 
 ---
 
+## 2026-12-20: Two charts moved and separated in one go, and no more silent reminder loops
+Status: Fixed (branch `claude/excel-arrange-44ab85`, not pushed).
+"Make two charts, then move them to the right and separate them so they don't overlap" (log, 20:11-20:14): both
+new charts went to the same spot right of the data, one on top of the other; for the move the model called
+`office.excel_chart` twice more, which added two more charts on that spot, and said done. The request check said
+unfinished; the reminders went unanswered in a noisy room ("1 of 4", "2 of 4", "3 of 4"), and the user heard
+nothing until they gave up.
+- **`office.excel_charts_arrange`** (new): every chart on the sheet (or the named ones) one under another right of
+  the data, or side by side below it ("next to each other", "below the table", a cell, or "right 3" from where they
+  are), a gap apart (15 points), one size. Every chart's left, top, width and height is read back from Excel; it is
+  verified only when each chart is where it was put, no two charts overlap (a chart left out counts too) and none
+  covers the used range. Otherwise it is not done, and says which chart and why.
+- **A new chart goes under the one already there**, so two charts of the same data never sit on top of each other.
+- **Charts made in the conversation are changed, never duplicated** (`skills/runner.py`, like the Word document and
+  email draft memory): a request asks for a number of charts ("two charts" 2, "a pie and a line chart" 2, "another
+  chart" 1, "move them" 0); beyond that, a further `office.excel_chart` for the same data becomes
+  `office.excel_chart_update`, and in a later request that moves, recolours or separates them it changes them
+  ("separate them", "next to each other": `office.excel_charts_arrange`). A chart the user deleted is made again.
+- **No silent loops** (`brain/live/session.py`): progress is the request's real state, each different step that
+  worked (numbers aside; a failed step, a screen check that said no or words alone add nothing). After two
+  reminders that moved nothing (no answer, words alone, or the same step again), Voxling stops reminding: the model
+  is told to say where the request stands (the last two results) and ask whether to try again, the screen shows
+  "Voxling couldn't finish this request.", the request ends "gave up", and the log has one line
+  (`the request moved nowhere after 2 reminders (no answer); telling the user where it stands instead of reminding
+  again`). In a noisy room that note first ends the user's turn and holds the noise back, as for a request heard in
+  noise; noise never resets the count.
+- Catalogue budget 6,964 to 7,047 bytes: the new line only, every other line as before. 20 new strings in ar, es,
+  fr and nl. Tested with a fake Excel with real geometry and on a hidden private Excel (two overlapping charts
+  arranged, then side by side below the data, read straight from Excel). Not yet tried by voice.
+
 ## 2026-12-20: Release 0.5.4
 Status: Pushed (tag `v0.5.4`).
 Gmail drafts read and replaced once with right to left, done only with proof, reconnect after a drop, the

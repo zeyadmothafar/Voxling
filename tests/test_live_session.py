@@ -1193,7 +1193,11 @@ def test_no_reminder_when_the_job_is_done_or_nothing_was_asked_and_at_most_two_p
             h.backend.push(LiveEvent("transcript_out", text=f"Working on it {i}.", final=True))
             h.backend.push(LiveEvent("turn_complete"))
             await asyncio.sleep(0.25)
-        assert len(_reminders(h)) == 4, "four reminders per request at most"
+        # Words alone move nothing: after two such reminders the user is told where it stands, once, and the
+        # reminders stop (JOB_REMINDERS stays the limit for a request that does move on).
+        assert len(_reminders(h)) == 2, "two reminders that moved nothing, then no more"
+        stuck = [t for t in h.backend.texts if t.startswith("(Voxling: the user's request is stuck")]
+        assert len(stuck) == 1 and "Email the summary" in stuck[0]
         await h.session.stop()
 
     run(main())
