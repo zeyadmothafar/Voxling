@@ -1541,6 +1541,14 @@ class LiveSession:
 
     def _note_step_state(self, name: str, result: dict[str, Any]) -> None:
         """After an acting step: is it one the model must not call done (failed, unconfirmed, still running)?"""
+        if name == "check" and isinstance(result, dict):
+            # The model's own look at whether it worked: "no" or unsure is the request's latest evidence.
+            answer = str(result.get("answer") or "")
+            if answer == "yes":
+                self._claim_state, self._claim_said, self._claim_fixed = "", "", False
+            elif answer in ("no", "unsure") or result.get("ok") is False:
+                self.evidence_unconfirmed(str(result.get("why") or result.get("error") or ""))
+            return
         if name not in ("act", "skill", "confirm") or not isinstance(result, dict):
             return
         if "needs_confirmation" in result or result.get("waiting") or result.get("status") == "asking":
@@ -1558,6 +1566,12 @@ class LiveSession:
         self._claim_state, self._claim_said, self._claim_fixed = state, "", False
         self._claim_what = str(result.get("error") or result.get("summary") or result.get("note") or "")[:300]
 
+    def evidence_unconfirmed(self, why: str = "") -> None:
+        """A check of the screen answered no or was unsure: until a new step, "done" is corrected at once."""
+        why = " ".join(str(why or "").split())
+        self._claim_state, self._claim_said, self._claim_fixed = done_claim.UNCONFIRMED, "", False
+        self._claim_what = f"The check of the screen said: {why}" if why else ""
+
     def _watch_claim(self) -> None:
         """The model tells the user it worked right after a step that failed, is unconfirmed or still runs:
         correct it once, at once (like the language-drift catch)."""
@@ -1566,7 +1580,7 @@ class LiveSession:
         self._claim_fixed = True
         if self._timing is not None:
             self._timing.done_fixes += 1
-        log.info("live: the model said it was done after a %s step; corrected it", self._claim_state)
+        log.info("live: the model said it was done, but the latest step was %s; corrected it", self._claim_state)
         text = done_claim.correction(self._claim_state, self._claim_what) + self._language_reminder()
         if self._tool_tasks:
             # A tool call of the model's is open: the correction goes with its result.
@@ -2276,6 +2290,10 @@ class LiveSession:
                  time.perf_counter() - started)
         if request != self._job_request:
             return
+        if answer != "yes":
+            # Unsure, no or no answer: the latest evidence does not confirm it, so a "done" from here on is
+            # corrected at once (``done_claim``), whatever the note below makes the model say.
+            self.evidence_unconfirmed(str((result or {}).get("why") or ""))
         if answer == "yes":
             self._job_steps.append(f"check: ok. answered yes: {(result or {}).get('why') or ''}"[:200])
             self._note_evidence()

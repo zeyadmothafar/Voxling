@@ -51,7 +51,11 @@ The user's test (log and run receipts, 23:07-23:12): "copy the Chocolatey instal
   offered; nothing there is "the install failed: …". And the live session corrects the model at once
   (`brain/live/done_claim.py`, like the language-drift catch) when it says "done", "installed", "finished" (English,
   Arabic, Spanish, French, Dutch) right after a step that failed, a command or install that wasn't confirmed, or one
-  still running: logged, and counted as `done_fixes` in the request timing line.
+  still running: logged, and counted as `done_fixes` in the request timing line. It also fires whenever the
+  request's latest evidence does not confirm it (23:19, five Chrome tabs: both screen checks unsure, and the model
+  said it had finished successfully): after the screen check that follows an unconfirmed "done" answers unsure, no
+  or nothing, or the model's own `check` does, the next "done" gets "[Voxling] That wasn't confirmed: tell the user
+  exactly what you did and what you couldn't confirm".
 - **The new PATH.** Voxling's own process kept its old PATH, so the PowerShell windows it opened did not find `grok`
   either. After an install (`command.run`'s official lines and `apps.install`) Voxling adds the registry PATH's new
   folders to its own and broadcasts `WM_SETTINGCHANGE` "Environment" (`SendMessageTimeout`), so windows started from

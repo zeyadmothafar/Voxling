@@ -1451,7 +1451,9 @@ class LiveTools:
         started = time.perf_counter()
         out: dict | None = None
         try:
-            out = await self._call(name, args)
+            again = self._repeated_step(args) if name == SKILL_TOOL and isinstance(args, dict) else None
+            # Answered at once, before the tools' lock: the step it repeats may hold it for minutes.
+            out = again if again is not None else await self._call(name, args)
             return out
         except asyncio.CancelledError:
             stats.kind = stats.kind or "cancelled"
@@ -1557,10 +1559,6 @@ class LiveTools:
                     name == "task" and args.get("op") in ("status", "stop")):
                 out = await handler(args)
                 return out
-            if name == SKILL_TOOL:
-                again = self._repeated_step(args)
-                if again is not None:
-                    return again  # answered at once: the step it repeats may hold the lock for minutes
             limit = self._limit(name, args)
             if limit is None:
                 out = await self._locked(lambda: handler(args), fresh=True)
