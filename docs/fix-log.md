@@ -16,6 +16,50 @@ updated.
 
 ---
 
+## 2026-12-20: "Summarise 5 articles, each in its own document" stalled after two and made no document
+Status: Fixed (branch `claude/articles-to-docs-c18623`, not pushed).
+The user's test (log, 23:22-23:24): "Open 5 news articles, summarise each one, and put each summary in a separate
+document." The model opened the links with `look`, `find` and `act` (the OCR worker timed out twice), then for each
+page pressed Ctrl+A and Ctrl+C and called `clipboard.read`, which asked the user's approval every time. After two
+pages it stalled; two reminders went unanswered and the stall guard gave up. No Word document was made.
+- **Reading pages.** New `web.read` (`skills/web_read.py`) reads up to ten pages in one call, by address (`urls`)
+  or the pages open in the browser (`tabs`; `list_tabs` only lists them). Each page is fetched over HTTPS with a
+  normal browser's user agent, three at a time (12 s each), and its readable text kept: the published
+  `articleBody` when there is one, else the paragraphs of its `<article>` or `<main>` without menus, headers,
+  footers, share bars, adverts, cookie banners, related links and comments. Each page is capped at about 8,000
+  characters at a paragraph end (`cut` says so), all pages together at 48,000. A refused (401, 403, 429), sign-in or
+  unreachable page that is open in a tab is read from that tab instead, through the page's UI Automation document
+  (Text pattern, new `UIAElements.document_text`): no keys, no clipboard, and the site is not asked again. A refused
+  page that is not open is reported ("the site refused automatic reading") and never retried. Tabs are listed
+  through UI Automation (names from the tab strip, addresses from the address bar; a tab not in front is selected
+  for a moment and the user's tab put back). The browser's own pages, mail, calendar and other signed-in sites and
+  pages on this PC or the local network are left out of "the open tabs" unless named. A public page cannot
+  redirect the fetch to this PC. Nothing logs an address, a title or any text.
+- **One document per item.** New whole-job skill `office.word_many` (`skills/chains.py`): a list of
+  {title, paragraphs}, each made with `office.word_new` through the runner and saved as `<title>.docx` (a safe file
+  name: no characters Windows refuses, at most 80 characters, never a device name; " (2)" when taken) in the place
+  the user chose, asked once for the whole batch; each is read back (its paragraphs and the file on disk). A
+  document this conversation already made under that title is not made again: a retry makes no copy, and
+  "continue" makes only the missing ones, in the folder the others went to, without asking again. Inside it,
+  `office.word_new` never turns into "change the document made earlier" (`runner.NEW_EACH`). A "where should I
+  save it?" from it has the runner's `asking` status, like every other save.
+- **Prompts** (planner and live): pages and articles are read with `web.read`, several at once, never by
+  select-all and copy or the clipboard; "summarise each and put each in its own document" is two calls (`web.read`,
+  then `office.word_many` once); fewer articles open than asked: `web.open` them first.
+- **The clipboard.** `clipboard.read` asks nothing when the clipboard still holds Voxling's own copy from this
+  request: text `clipboard.set` put there, or what Voxling's own Ctrl+C (or a Copy click) copied, tracked by
+  Windows' clipboard sequence number (`clipboard.note_own_copy`, `note_copy_keys`; `executor.run` notes its own
+  copy). Anything else on the clipboard, an earlier request's copy, or a copy older than five minutes still asks.
+- **Speed.** In a test with a local site answering each page after 0.4 s, reading 5 pages took 0.8 s and making 5
+  documents (fake Word) 0.1 s; a real hidden Word made, saved and read back 3 documents in about 3 s, starting
+  Word included.
+- Catalogue budget 7,248 -> 7,375 bytes: the two new lines alone (`tests/test_job_chains.py` counts them as later
+  additions); every other line is as it was. Five new strings, translated into ar, es, fr and nl.
+- Touched outside the new module: `web.py` none; `brain/live/tools.py` none; `session.py` none; `safety.py` none;
+  `brain/executor.py` (`run` notes Voxling's own copy: two helper functions, three lines in `run`); `win/uia.py`
+  (`document_text`); `skills/runner.py` (`NEW_EACH`, the budget, `asking` for `office.word_many`, `web.read` results
+  kept whole for the planner); `skills/clipboard.py`; `skills/base.py` (the module list).
+
 ## 2026-12-20: Extra charts, charts stacked when "side by side" was said, and a save that stalled the email
 Status: Fixed (branch `claude/excel-layout-2571da`, not pushed).
 The user's chart test (log, 21:54-21:58): "put two charts, one for assets and one for debt", then side by side, then
