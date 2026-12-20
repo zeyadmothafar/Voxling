@@ -19,8 +19,8 @@ Every id was checked on the route's own page in December 2026:
   https://console.groq.com/docs/speech-to-text
 * Whisper on this PC (faster-whisper): https://github.com/SYSTRAN/faster-whisper
 
-What does not work with open models at all (live conversations, image
-generation, YouTube summaries) is in ``LIMITS``, as short sentences.
+What open models cannot do, or do differently (image generation, YouTube summaries,
+conversations that hear and speak in separate steps), is in ``LIMITS``, as short sentences.
 
 Detection asks each route what it has: Ollama ``GET /api/tags``, LM Studio
 ``GET /v1/models``, Groq ``GET /models`` with the saved key. ``pull_ollama``
@@ -264,8 +264,11 @@ LIMITS: tuple[Limit, ...] = (
                     "the first time you talk."), ("ollama", "lmstudio")),
     Limit("stt", N_("Whisper on Groq sends your recording to Groq."), ("groq",)),
     Limit("tts", N_("Spoken replies use the voices built into Windows. More natural voices need an OpenAI key.")),
-    Limit("live", N_("Live conversations need Google's Gemini; with open models you hold a key to talk.")),
-    Limit("live", N_("Hold the shortcut, speak, and let go. Voxling answers with a Windows voice.")),
+    Limit("live", N_("Conversations work with open models too: Whisper hears you and a voice answers, one sentence "
+                     "at a time. Answers come slower than with Gemini or OpenAI.")),
+    Limit("live", N_("With Whisper on this PC (or a speech server here) and Windows voices, a conversation never "
+                     "leaves your PC."), ("ollama", "lmstudio")),
+    Limit("live", N_("On Groq, Groq hears you and answers aloud in English or Arabic. Both cost a little."), ("groq",)),
     Limit("images", N_("Image generation needs a Gemini or OpenAI key.")),
     Limit("images", N_("Ollama makes pictures only on Macs for now, not on Windows."), ("ollama",)),
     Limit("images", N_("Summaries of YouTube videos need a Gemini key too.")),

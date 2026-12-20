@@ -694,6 +694,32 @@ class Controller(QObject):
                 return False
         return False
 
+    def _conversation_stays_here(self) -> bool:
+        """A conversation would run wholly on this PC: a model here, Whisper or a speech server here, and
+        Windows voices (brain/live/voice_parts.py)."""
+        try:
+            from .brain.live.engines import conversation_engine
+            from .brain.live.voice_parts import stays_on_pc
+
+            return (conversation_engine(self.settings, self.secrets) == "own"
+                    and stays_on_pc(self.settings, self.secrets))
+        except Exception:  # noqa: BLE001 - cannot tell: treat it as online
+            log.warning("could not tell whether a conversation stays on this PC", exc_info=True)
+            return False
+
+    def _live_through_own_model(self) -> bool:
+        """The conversation that is on talks through the chosen provider's own model (brain/live/cascade.py)."""
+        from .brain.providers.catalog import canonical_vendor
+
+        backend = getattr(getattr(self.live, "d", None), "backend", None)
+        spec = str(getattr(backend, "memory_spec", "") or "")
+        return bool(spec) and spec.split(":", 1)[0] == canonical_vendor(self.settings.vendor())
+
+    def _live_stays_here(self) -> bool:
+        """The conversation that is on runs wholly on this PC."""
+        backend = getattr(getattr(self.live, "d", None), "backend", None)
+        return getattr(backend, "stays_on_pc", False) is True
+
     def _paid(self, provider_spec: str | None = None) -> bool:
         """Whether a task with this model costs money (not the demo, not a model on this PC or network)."""
         from .brain.providers.catalog import self_hosted
@@ -1031,9 +1057,9 @@ class Controller(QObject):
 
     @Slot()
     def _talks_live(self) -> bool:
-        """The talk shortcut starts a conversation (not while private mode keeps everything on this PC:
-        then it is held to talk, like "Hold to talk")."""
-        return self.settings.interaction == "live" and not private.local_only()
+        """The talk shortcut starts a conversation (while private mode keeps everything on this PC, only one
+        that runs wholly on this PC: otherwise it is held to talk, like "Hold to talk")."""
+        return self.settings.interaction == "live" and (not private.local_only() or self._conversation_stays_here())
 
     def on_talk_pressed(self) -> None:
         if self._talks_live():
@@ -1172,23 +1198,12 @@ class Controller(QObject):
                 N_("Restart Voxling. The log file has details."),
             )
             return
-        if private.local_only():
-            # Private and on this PC only: a conversation always goes online.
+        if private.local_only() and not self._conversation_stays_here():
+            # Private and on this PC only: only a conversation whose every part runs on this PC may start.
             self.bridge.notice.emit(
                 "warn", N_("This conversation is private and stays on this PC, so Voxling does not start a "
                            "conversation online."),
                 N_("Hold the shortcut to talk, or type your request."),
-            )
-            self.bridge.liveState.emit("off", "")
-            return
-        if self._local_model_selected():
-            # A conversation always goes through Google (Gemini Live): never send the voice and
-            # screen of someone who chose a model on this PC there.
-            self.bridge.notice.emit(
-                "warn",
-                N_("Conversations go online, so Voxling does not start one while an AI on this PC is selected."),
-                N_('To talk with Voxling, pick Google or OpenAI in Settings > Your key. Or choose "Hold to talk" in '
-                   "Settings > Conversation and speak one request at a time."),
             )
             self.bridge.liveState.emit("off", "")
             return
@@ -1694,7 +1709,7 @@ class Controller(QObject):
             hint = "" if local or not self.local_ai_ready() else N_(
                 "To keep it off the internet too, choose Private and on this PC only.")
             self.bridge.notice.emit("info", self._private_line(local), hint)
-        if local and self.live is not None:
+        if local and self.live is not None and not self._live_stays_here():
             # The conversation that is on goes online: it ends here, and the next request stays on this PC.
             self._private_keep = True  # ending it does not end private mode
             try:
@@ -1784,11 +1799,11 @@ class Controller(QObject):
         if (bool(s.private_always), bool(s.private_local)) != self._private_setting_seen:
             self._private_setting_seen = (bool(s.private_always), bool(s.private_local))
             self._apply_private_setting(quiet=not s.private_always)
-        if self.live is not None and self._local_model_selected():
-            # The user just chose a model on this PC: stop sending their voice and screen to Google.
+        if self.live is not None and self._local_model_selected() and not self._live_through_own_model():
+            # The user just chose a model on this PC: stop sending their voice and screen to the online service.
             self.bridge.notice.emit(
-                "info", N_("The conversation ended because you picked an AI on this PC. Conversations go through Google."),
-                N_('To keep talking, choose "Hold to talk" in Settings > Conversation.'),
+                "info", N_("The conversation ended because you picked an AI on this PC."),
+                N_("Start a new conversation to talk with it."),
             )
             self._go(self._stop_live_locked())
         try:

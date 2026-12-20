@@ -399,16 +399,19 @@ def test_6_changing_a_compatible_servers_address_also_clears_memory():
     ("openai-compatible:m", {"openai-compatible": "http://127.0.0.1:8080/v1"}),
     ("openai-compatible:m", {"openai-compatible": "http://localhost:8080/v1"}),
 ])
-def test_7_a_local_model_refuses_to_start_a_conversation(provider, urls):
+def test_7_a_local_model_talks_through_itself_never_through_google(provider, urls):
+    from voxling.brain.live.engines import conversation_engine
+
     async def main():
         c, rec = make_controller(provider=provider, base_urls=urls)
+        c.secrets.set("gemini", "AIzaSavedGeminiKey0123456789")
+        c.settings.live_engine = "gemini"  # even when Gemini Live is chosen
+        assert conversation_engine(c.settings, c.secrets) == "own", "audio and the screen would have gone to Google"
         built = []
         c._live_parts = lambda: built.append(1) or (FakeLiveBackend(), FakeMic(), FakeSpeaker(), None, None)
         await c._start_live()
         try:
-            assert built == [], "audio and the screen would have gone to Google"
-            assert rec.notices and "online" in rec.notices[-1][1] and "Hold to talk" in rec.notices[-1][2]
-            assert not c.live_running()
+            assert built == [1] and c.live_running(), "a conversation through the model on this PC starts"
         finally:
             await c._stop_live()
 

@@ -72,9 +72,14 @@ tests/           each owner writes tests for their own files
 
 ## The live conversation
 
-The main way to use Voxling. One realtime model (Gemini Live) hears the
-microphone, sees the screen at about one frame a second, speaks, and acts only
-by calling tools.
+The main way to use Voxling. One realtime model (Gemini Live or OpenAI Realtime)
+hears the microphone, sees the screen at about one frame a second, speaks, and
+acts only by calling tools. Every other provider talks through its own chat model
+in three steps behind the same `LiveBackend` (`brain/live/cascade.py`): its own
+speech detector ends the user's line, a hearing part turns it into text, the
+model answers (calling tools as `<call>{...}</call>` lines), and a voice speaks
+each sentence as it is written. `brain/live/voice_parts.py` picks the hearing and
+the voice per provider (Settings `live_engine`, `live_hear`, `live_speak`).
 
 ```
 MicStream (16 kHz) -> EchoGuard -> GeminiLiveBackend.send_audio
@@ -89,6 +94,7 @@ screen (change-gated, <= 1 fps) ->            .send_frame
 |---|---|---|
 | Contracts | `brain/live/base.py` | `LiveBackend`, `LiveEvent`, `ToolSpec`, `LiveUsage`, `Microphone`, `Speaker`, `LiveEvents` |
 | Connection | `brain/live/gemini.py` | raw WebSocket; key in a header; reconnects with a resumption handle; sliding context window so a conversation is not capped at two minutes of video |
+| Any provider | `brain/live/cascade.py`, `voice_parts.py` | hear (Whisper on this PC, Groq, OpenAI, Gemini, OpenRouter, a speech server), think (the chosen chat model, text tool calls), speak (Windows voices, Groq, OpenAI, Gemini, a speech server); interruptible; `stays_on_pc` when every part runs here |
 | Session | `brain/live/session.py` | pumps, states, captions, the cost guard, tool dispatch |
 | Tools | `brain/live/tools.py`, `resolve.py` | `act`, `look`, `find`, `check`, `say`, `draw`, `confirm`, `task`, `screen_job` (see The screen worker), `mode`, `skill` (see Background skills) |
 | Audio | `voice/stream.py` | continuous capture and playback, barge-in flush, the echo guard |
@@ -531,9 +537,11 @@ delegated job.
 6. **Keys stay in Windows Credential Manager.** Never in settings, logs, run
    history, error messages or process command lines.
 7. **No telemetry.** Screens and voice go only to the AI service doing the
-   work: Google for live conversations, the picked provider for typed and
-   hold-to-talk requests. With a local model selected, a live conversation does
-   not start (it would send audio and the screen to Google). The short memory
+   work: the service holding the conversation (Gemini Live, OpenAI Realtime, or
+   the picked provider with the hearing and voice chosen for it), the picked
+   provider for typed and hold-to-talk requests. With a local model selected, a
+   conversation's automatic parts never go online: Whisper or a speech server on
+   this PC hears, Windows voices speak. The short memory
    of earlier requests belongs to one provider and is cleared when the provider
    or its address changes. The separate persistent profile in `brain/memory.py`
    is stored in Local AppData, excluded from Git and retrieved locally.
