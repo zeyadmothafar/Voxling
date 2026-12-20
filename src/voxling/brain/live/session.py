@@ -1999,7 +1999,7 @@ class LiveSession:
             return
         self._job_screen_checked = True
         front = getattr(getattr(getattr(self.tools, "_cache", None), "window", None), "title", "") or ""
-        question = {"question": done_question(request, str(front)), "compare": True}
+        question = {"question": done_question(request, str(front)), "compare": True, "strict": True}
         started = time.perf_counter()
         self.tool_started()
         # Like a tool call: it takes the tools' lock (an act the model starts meanwhile waits for it)
