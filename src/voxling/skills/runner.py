@@ -1140,11 +1140,11 @@ class SkillRunner:
                          "of adding another", "arranging the charts" if name == "office.excel_charts_arrange"
                          else "changing it")
         if name == "office.excel_charts_arrange" and mode != "dry-run":
-            args, refused = self._arrange_layout(args, chart_from is not None)
+            laid, refused = self._arrange_layout(args, chart_from is not None)
             if refused is not None:
                 return refused
-            if chart_from is not None or info["args"] is not None:
-                info["args"] = args
+            if laid is not args:  # the receipt says the layout used
+                args = info["args"] = laid
         ctx = SkillContext(settings=self.settings, secrets=self.secrets, mode=mode, events=self.events,
                            home=self.home, made=tuple(m["path"] for m in self.made if m["path"]))
 
