@@ -16,6 +16,61 @@ updated.
 
 ---
 
+## 2026-12-20: Voxling switched to Arabic when asked for an Arabic email; a second draft; right to left claimed
+Status: Fixed (branch `claude/lang-sticky-rtl-2f30f3`, not pushed).
+Log 13:59-14:02 and run `20261220-135940-2046fd8e`: the user spoke English throughout (speech language Auto;
+Voxling's display was actually **Arabic**, `ui_language: ar`). After "I want the email draft to be in Arabic"
+every line Voxling said was Arabic; it opened a second Gmail draft (`web.mail_draft` again at 14:01:54); asked
+for a right-to-left body it clicked, pressed and pasted, said it was done, and the body ran left to right.
+- **Why the language moved:** with an Arabic display an English line was never trusted (Gemini sometimes writes
+  Arabic speech down as English), so no reminder, `answer_in` or note named English, and the instruction's only
+  fallback named Arabic. Writing Arabic content then pulled the native-audio model into speaking it.
+- **Fix 1, the spoken language stays put** (`brain/live/keep_language.py`, `session.py`, `prompt.py`):
+  the rule says writing, translating or typing text in another language never changes the spoken language
+  (live and cascade share the instruction). English is trusted once Voxling has answered the user's English
+  in English twice (the model hears the voice), unless an Arabic-script line was heard. A line naming another
+  language for text (`named_languages`: "in Arabic", "بالعربي", "translate to French", a dialect by name) gets a
+  note at once, while the words are still coming in: "Write the text ... in Arabic, but keep speaking English".
+  Tool results add "only the text you write is in Arabic" (the cascade takes the note with the user's line,
+  `send_note`). The model's own words are watched: a turn in another language than the conversation's gets
+  one correction at once (at most two per request), logged (`live: Voxling spoke Arabic, not English;
+  corrected it`) and counted as `lang_fixes` in the request timing line. Quotes, file names, short words and
+  a question about a language or dialect are not drift. "Talk to me in Arabic" / "كلمني بالعربي" / a dialect
+  by name still switch (`asked_language`); the Arabic dialect is kept as before.
+- **Gemini's `speechConfig.languageCode`:** Google's docs (AI Studio "Change voice and language", Vertex
+  "Configure language and voice") say `gemini-live-1`, `gemini-4-live` and `gemini-3.8-live` accept it for
+  "voice language and accent conditioning", not as a lock on the language spoken; legacy 2.5 native-audio
+  models don't support it. Voxling already sets it when a language is chosen in Settings (not on Auto), so
+  nothing changed; Google recommends the system instruction for the response language, which is what Fix 1
+  strengthens. Possible follow-up: `inputAudioTranscription.languageCodes` hints, for the Arabic speech that
+  is written down as English.
+- **Fix 2, the open draft is changed:** `web.mail_draft` / `office.outlook_draft` with `edit=true` change the
+  draft already open (only the fields given), never a new one: web through UI Automation on the compose
+  window, Outlook on this PC through COM on the compose window found by its subject. The runner remembers the
+  conversation's draft and turns a later draft call for a change request into an edit, without attaching the
+  same file twice. `edit`/`rtl` are `x-unlisted`: the prompt names them and the catalogue is byte for byte
+  as before (`CATALOGUE_BUDGET` unchanged).
+- **Fix 3, right to left, checked:** an Arabic body is right to left by default. Web: the body is selected
+  through its Text pattern and the service's own right-to-left button pressed (Gmail shows it only with
+  Settings > General > "Right-to-left editing support" on; the result explains that once). The direction is
+  read back from where the body's lines sit (`uia.text_direction`): Chromium reports the Text pattern's
+  direction attributes as left to right even for `dir="rtl"` (seen in Chrome, Edge, Brave). Results say
+  "checked", "set but couldn't check it", or NOT right to left with the next step. Outlook: HTML body with
+  `dir="rtl"` and `text-align:right`; not read back (Outlook's security prompt guards the body), so it says
+  "set but couldn't check". A paste of right-to-left text into a browser or Outlook also puts CF_HTML with
+  `dir="rtl"` on the clipboard. Tried and dropped: posted keystrokes (Chrome takes posted characters but not
+  Ctrl or Delete), the Text pattern's direction attributes.
+- **Real-browser tests work again:** Chromium now counts a window on the hidden desktop as covered and shows
+  UI Automation no page ("compose page not found" in every browser); the test browsers start with native
+  window occlusion off. `VOXLING_REAL_BROWSER_TESTS=1`: 21 passed in Chrome, Edge and Brave (attach, edit and
+  right to left on a mock Gmail page, no button).
+- **Live probe** (the user's Gemini key, text only, fake mail tool, the 20 Dec lines, Arabic display): before
+  the fix the model spoke Arabic from "in Arabic" on; with it, English in every turn of three runs, the
+  Arabic body written, and changes sent with `edit=true`.
+- Not verified: real Gmail and Outlook on the web (their right-to-left buttons' names and behaviour, whether
+  Gmail saves a body set through UI Automation, Gmail keeping `dir` from a pasted CF_HTML), real Outlook,
+  the voice itself (the probe is text in).
+
 ## 2026-12-20: Arabic in Tajawal, the orb checked everywhere (0.5.2)
 Status: Fixed (branch `claude/tajawal-orb-07f9d9`, not pushed).
 The user asked for Tajawal for the Arabic view and the captions, and sent a screenshot of a blue orb.
