@@ -59,6 +59,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..core import branding
 from ..core.config import Settings, config_dir
 from ..core.types import ProviderInfo
 from . import glass, i18n, motion, theme
@@ -125,12 +126,25 @@ DISCLOSURE_POINTS: tuple[str, ...] = (
 )
 
 
-def disclosure_text() -> str:
-    return tr(DISCLOSURE_TEXT)
+# A subscriber's words: Voxling's own service, never the company behind it (core.branding).
+SUBSCRIBER_DISCLOSURE_TEXT = N_(
+    "While Voxling is working, it sends pictures of your screen, the text of the app you are "
+    "using and, if you talk to it, your voice to Voxling's service. "
+    "Password fields are never read."
+)
+SUBSCRIBER_DISCLOSURE_POINTS: tuple[str, ...] = (
+    N_("While Voxling is working, it sends pictures of your screen, the text of the app you are "
+       "using and, if you talk to it, your voice to Voxling's service."),
+    N_("Password fields are never read."),
+)
 
 
-def disclosure_points() -> list[str]:
-    return [tr(point) for point in DISCLOSURE_POINTS]
+def disclosure_text(subscriber: bool = False) -> str:
+    return tr(SUBSCRIBER_DISCLOSURE_TEXT if subscriber else DISCLOSURE_TEXT)
+
+
+def disclosure_points(subscriber: bool = False) -> list[str]:
+    return [tr(point) for point in (SUBSCRIBER_DISCLOSURE_POINTS if subscriber else DISCLOSURE_POINTS)]
 
 
 PROJECT_URL = "https://github.com/zeyadmothafar/Voxling"
@@ -503,6 +517,10 @@ def provider_note(info: ProviderInfo | None) -> str:
     return _tr_catalog(PROVIDER_NOTES.get(info.id, info.note))
 
 
+# A subscriber's key: saved like the others (Credential Manager "Voxling:voxling", core.subscription).
+VOXLING_KEY = ProviderInfo(id="voxling", label="Voxling", key_name="voxling")
+
+
 def is_demo(vendor: str) -> bool:
     return vendor in ("demo", "fake")
 
@@ -547,6 +565,8 @@ def voice_vendor(settings: Settings, secrets: Any = None) -> str | None:
 def privacy_sentence(settings: Settings, secrets: Any = None) -> str:
     """One plain sentence about where the screen and the voice go (in the
     interface language). Every variant is a whole sentence of its own."""
+    if branding.is_subscriber(secrets):
+        return _subscriber_privacy_sentence(settings, secrets)
     vendor = settings.vendor()
     info = provider_info(vendor)
     name = short_label(info, vendor)
@@ -590,6 +610,16 @@ def privacy_sentence(settings: Settings, secrets: Any = None) -> str:
               service=name, voice_service=voice_name)
 
 
+def _subscriber_privacy_sentence(settings: Settings, secrets: Any) -> str:
+    """Where a subscriber's screen and voice go: Voxling's service, by no other name."""
+    voice = voice_vendor(settings, secrets)
+    if voice == "local":
+        return tr("Your screen goes to Voxling's service while Voxling works. Voice stays on this PC.")
+    if voice == "":
+        return tr("Your screen goes to Voxling's service while Voxling works.")
+    return tr("Your screen and voice go to Voxling's service while Voxling works.")
+
+
 def stt_choices() -> list[tuple[str, str]]:
     """(spec, label) for the cloud speech-to-text options, from the voice module when it is there."""
     try:
@@ -615,6 +645,9 @@ def stt_status_safe(settings: Settings, secrets: Any) -> tuple[bool | None, str]
         ok, sentence = stt_status(settings, secrets)
     except Exception:
         return None, tr("Voice is not set up in this build yet. You can still type.")
+    if branding.is_subscriber(secrets) and branding.names_vendor(str(sentence)):
+        sentence = (N_("Voice uses your Voxling subscription.") if ok  # tr: a status line in Settings > Voice for a subscriber
+                    else branding.neutral_sentence(str(sentence)))
     return bool(ok), tr(str(sentence))
 
 
@@ -3440,7 +3473,8 @@ class KeyField(QWidget):
         url = info.key_url if info else ""
         self.get_key.set_url(url)
         self.get_key.setVisible(bool(url) and self.needs_key() and self.show_get_key)
-        self.test.setVisible(not (info is not None and is_demo(info.id)))  # nothing to test in the demo
+        # Nothing to test in the demo; a Voxling key is checked by Voxling's service, not by a test call here.
+        self.test.setVisible(not (info is not None and (is_demo(info.id) or info.id == VOXLING_KEY.id)))
         if info is not None and not info.key_name:
             if is_demo(info.id):
                 self.none_label.setText(tr("No key needed. The demo is scripted and nothing leaves this PC."))
@@ -3557,6 +3591,10 @@ class KeyField(QWidget):
         self.changed.emit()
 
     def _on_test(self) -> None:
+        if self.info is not None and self.info.id == VOXLING_KEY.id:
+            if self.typed_key():  # Voxling's service checks a Voxling key: Enter saves it, nothing is tested here
+                self.save_typed()
+            return
         if self.needs_key() and not self.ready():
             self.result.set("warn", tr("Paste a key first."))
             self.edit.setFocus()

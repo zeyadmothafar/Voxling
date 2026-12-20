@@ -44,6 +44,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from ..core import spending
+from ..core.branding import is_subscriber
 from ..core.config import Settings
 from ..core.types import (
     ChatMessage,
@@ -734,7 +735,7 @@ class Brain:
                     shared_earlier = earlier if earlier and allowed(s, planner.spec, history=True) else []
                     system = ChatMessage(role="system",
                                          text=system_prompt(mode, provider.coordinate_space, GRAMMAR_HELP,
-                                                            skills=skills))
+                                                            skills=skills, subscriber=is_subscriber(self.d.secrets)))
                     turn = Turn(
                         request=request, frame=frame, table=table, window=window, steps=steps,
                         notes=turn_notes + context, earlier=shared_earlier, coordinate_space=provider.coordinate_space,

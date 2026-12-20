@@ -411,6 +411,28 @@ def csv_text(charges: Iterable[Charge], headers: Sequence[str], kind_names: Mapp
     return out.getvalue()
 
 
-def write_csv(path: Path, charges: Iterable[Charge], headers: Sequence[str], kind_names: Mapping[str, str]) -> None:
-    """Write ``csv_text`` with a byte-order mark, so Excel reads it as UTF-8."""
-    Path(path).write_text(csv_text(charges, headers, kind_names), encoding="utf-8-sig", newline="")
+def plan_csv_text(charges: Iterable[Charge], headers: Sequence[str], kind_names: Mapping[str, str],
+                  scale: float) -> str:
+    """A subscriber's export: no service, no model and no dollars (``core.branding``). ``headers``: six column
+    names (date, time, what, share of the allowance in percent, tokens in, tokens out) and a seventh
+    (conversation started). ``scale``: the share of the allowance one dollar of the record stands for
+    (0: not known, and the share column stays empty)."""
+    out = io.StringIO()
+    w = csv.writer(out, lineterminator="\r\n")
+    w.writerow([_cell(h) for h in headers])
+    for c in sorted(charges, key=lambda c: c.at):
+        when = datetime.fromtimestamp(c.at)
+        started = datetime.fromtimestamp(c.conversation).strftime("%Y-%m-%d %H:%M:%S") if c.conversation else ""
+        share = f"{c.usd * scale * 100:.4f}" if scale > 0 else ""
+        w.writerow([when.strftime("%Y-%m-%d"), when.strftime("%H:%M:%S"), _cell(kind_names.get(c.kind, c.kind)),
+                    share, c.tokens_in, c.tokens_out, started])
+    return out.getvalue()
+
+
+def write_csv(path: Path, charges: Iterable[Charge], headers: Sequence[str], kind_names: Mapping[str, str],
+              *, plan_scale: float | None = None) -> None:
+    """Write ``csv_text`` (``plan_csv_text`` with ``plan_scale``: a subscriber's) with a byte-order mark, so
+    Excel reads it as UTF-8."""
+    text = (csv_text(charges, headers, kind_names) if plan_scale is None
+            else plan_csv_text(charges, headers, kind_names, plan_scale))
+    Path(path).write_text(text, encoding="utf-8-sig", newline="")

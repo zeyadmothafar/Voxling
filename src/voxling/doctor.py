@@ -23,25 +23,48 @@ def _safe(text: str) -> str:
     return scrub(text)
 
 
+SUBSCRIBER_FIX = "Check your Voxling key in Settings > Your key."
+
+
 class _Report:
     def __init__(self) -> None:
         self.failed = 0
         self.warned = 0
+        # A Voxling subscriber: no service or model behind Voxling is named (core.branding). Known once the
+        # key store is open; the lines before it name none.
+        self.subscriber = False
+
+    def _print(self, text: str) -> None:
+        if self.subscriber:
+            from .core.branding import scrub_names
+
+            text = scrub_names(text)
+        print(_safe(text))
+
+    def _fix(self, fix: str) -> str:
+        if self.subscriber and fix:
+            from .core.branding import names_vendor
+
+            if names_vendor(fix) or "google.com" in fix or "Your key" in fix:
+                return SUBSCRIBER_FIX
+        return fix
 
     def ok(self, what: str, detail: str = "") -> None:
-        print(_safe(f"  [ ok ] {what}" + (f": {detail}" if detail else "")))
+        self._print(f"  [ ok ] {what}" + (f": {detail}" if detail else ""))
 
     def warn(self, what: str, detail: str, fix: str = "") -> None:
         self.warned += 1
-        print(_safe(f"  [warn] {what}: {detail}" + (f"\n         -> {fix}" if fix else "")))
+        fix = self._fix(fix)
+        self._print(f"  [warn] {what}: {detail}" + (f"\n         -> {fix}" if fix else ""))
 
     def fail(self, what: str, detail: str, fix: str = "") -> None:
         self.failed += 1
-        print(_safe(f"  [FAIL] {what}: {detail}" + (f"\n         -> {fix}" if fix else "")))
+        fix = self._fix(fix)
+        self._print(f"  [FAIL] {what}: {detail}" + (f"\n         -> {fix}" if fix else ""))
 
     def off(self, what: str, detail: str) -> None:
         """Something the user turned off on purpose: neither a problem nor a warning."""
-        print(_safe(f"  [ off] {what}: {detail}"))
+        self._print(f"  [ off] {what}: {detail}")
 
 
 GOOGLE_KEY_URL = "https://aistudio.google.com/apikey"
@@ -220,6 +243,12 @@ def run_doctor() -> int:
 
     _check(r, "Key storage", creds, "Voxling keeps keys in Windows Credential Manager. Sign in to Windows with your "
                                     "own account (not a guest or temporary profile) and run the doctor again.")
+    if secrets is not None:
+        from .core.branding import is_subscriber
+
+        r.subscriber = is_subscriber(secrets)
+        if r.subscriber:
+            r.ok("Voxling subscription", "a Voxling key is saved")
 
     def provider() -> str:
         from .brain.providers import info, make_provider
