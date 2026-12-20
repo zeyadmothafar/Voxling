@@ -166,6 +166,17 @@ def _parse_keyed(a: Any, q: Question) -> Answer:
                   confidence=_num(a.get("confidence"), max(probs.values(), default=0.0)) if choice else 0.0)
 
 
+def _pictures(jpeg: Any, most: int) -> Any:
+    """One picture (bytes or None) or several (a list, oldest first): more than ``most`` keeps the last ones,
+    and a backend that takes one gets the last (the screen now)."""
+    if not isinstance(jpeg, (list, tuple)):
+        return jpeg
+    pictures = [bytes(p) for p in jpeg if p]
+    if not pictures:
+        return None
+    return pictures[-1] if most <= 1 else (pictures[-most:] if len(pictures) > 1 else pictures[0])
+
+
 def _fit_jpeg(jpeg: bytes, limit: int) -> bytes:
     """``jpeg`` made smaller (lower quality, then smaller) until it is under ``limit`` bytes."""
     if len(jpeg) <= limit:
@@ -198,6 +209,7 @@ class _HttpDecider:
     key_hint = ""  # where to fix the key
     model_hint = N_("Check the model's name in Settings > Advanced > Decision model, or leave it empty.")
     local = False
+    max_images = 1  # pictures one request takes; given more, the last (the screen now) is sent
 
     def __init__(self, api_key: str, *, model: str, client: httpx.AsyncClient | None = None) -> None:
         self._key = api_key
@@ -232,6 +244,7 @@ class _HttpDecider:
         _check(questions)
         if not questions:
             return {}
+        jpeg = _pictures(jpeg, self.max_images)
         try:
             body = self.body(jpeg, context, questions)
         except ValueError as exc:
@@ -311,9 +324,12 @@ class _HttpDecider:
 
 
 class GoogleDecisions(_HttpDecider):
-    """Google's Decisions API: every question in one forward pass, probabilities back."""
+    """Google's Decisions API: every question in one forward pass, probabilities back. Takes several
+    pictures in one request (the screen check sends BEFORE and NOW), each at ``resolution``: "low"
+    (266 tokens a picture, measured 2026-12-20), "medium" (540) or "high" (1064)."""
 
     service = "Google"
+    max_images = 4
     key_hint = N_("Check the Gemini key in Settings > Your key.")
 
     def __init__(self, api_key: str, *, model: str = GOOGLE_MODEL, base_url: str = GOOGLE_BASE_URL,
@@ -334,8 +350,8 @@ class GoogleDecisions(_HttpDecider):
         content: list[dict[str, Any]] = []
         if context:
             content.append({"type": "text", "text": context.rstrip("\n") + "\n"})
-        if jpeg:
-            content.append({"type": "image", "data": base64.b64encode(jpeg).decode("ascii"),
+        for picture in (jpeg if isinstance(jpeg, list) else [jpeg] if jpeg else []):
+            content.append({"type": "image", "data": base64.b64encode(picture).decode("ascii"),
                             "mime_type": "image/jpeg", "resolution": self.resolution})
         if not content:
             content.append({"type": "text", "text": NO_SCREEN})
@@ -603,7 +619,7 @@ class GenerativeDecider:
                 levels = "; ".join(f"{i} = {v}" for i, v in enumerate(q.levels))
                 lines.append(f"{q.key}: {q.text} Levels: {levels}")
         text = (context + "\n\n" if context else "") + "\n".join(lines)
-        messages = _messages(_GEN_SYSTEM, text, jpeg)
+        messages = _messages(_GEN_SYSTEM, text, _pictures(jpeg, 1))
         t = time.perf_counter()
         reply = ""
         try:

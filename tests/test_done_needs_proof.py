@@ -105,8 +105,8 @@ def test_a_check_with_the_picture_withheld_never_says_yes():
 
 def test_a_strict_check_needs_a_near_certain_yes_from_the_decision_model():
     async def main():
-        h = await started(["?"])  # the check model's reply is unclear: the decision model answers
-        h.tools._check_by_model = _fails
+        h = await started(["?"])
+        h.deps.make_provider = _no_vision  # the vision model fails: the decision model answers alone
         h.deps.decider = lambda: FakeDecider(0.75)
         loose = await call_tool(h, "check", call_id="c1", question="Is the Email field filled in?")
         strict = await call_tool(h, "check", call_id="c2", question="Is the request done?", strict=True)
@@ -120,10 +120,14 @@ async def _fails(*_a, **_kw):
     raise RuntimeError("the check model did not answer")
 
 
+def _no_vision(spec):
+    raise RuntimeError("the check model did not answer")
+
+
 def test_the_live_done_check_is_strict():
     text = open(tools_mod.__file__.replace("tools.py", "session.py"), encoding="utf-8").read()
     assert '"compare": True, "strict": True' in text
-    assert tools_mod.DONE_YES_AT >= 0.9
+    assert tools_mod.DONE_YES_AT >= 0.97
 
 
 # --------------------------------------------------------------------------- 4: never blind to long text

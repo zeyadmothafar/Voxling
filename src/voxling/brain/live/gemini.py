@@ -524,6 +524,20 @@ class GeminiLiveBackend:
         self._out.append(_Out("frame", _dumps({"realtimeInput": {"video": {"data": data, "mimeType": "image/jpeg"}}})))
         self._kick()
 
+    async def send_still(self, jpeg: bytes) -> None:
+        """One picture that goes out now, past the frame rate: the window in front, sharp, for a tool call that
+        reads the screen (look, check). Through the same video input as the frames: measured on 20 Dec 2026, a
+        picture sent as a ``clientContent`` part cost 60 tokens and misread small text, and neither a per-part
+        nor a session ``mediaResolution`` changed the ~265 tokens a video frame costs on gemini-4-live."""
+        if not jpeg or self._state != "open":
+            return
+        self._last_frame = self._clock()
+        for old in [m for m in self._out if m.kind == "frame"]:
+            self._out.remove(old)
+        data = base64.b64encode(jpeg).decode("ascii")
+        self._out.append(_Out("frame", _dumps({"realtimeInput": {"video": {"data": data, "mimeType": "image/jpeg"}}})))
+        self._kick()
+
     async def send_text(self, text: str) -> None:
         if not text or self._state == "closed" or self._closing:
             return

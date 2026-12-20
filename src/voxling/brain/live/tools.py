@@ -898,6 +898,11 @@ LOOK_TEXT_MIN = 20  # look lists at least this many OCR lines (and at most LOOK_
 LOOK_OCR_S = 2.0  # look's picture and OCR together
 SPARSE_NAMED = 5  # look reads the window's text when it has fewer named controls than this ...
 BLIND_SHARE = 0.25  # ... or an area this share of the window with almost no named controls in it
+# look and check send the live model one sharp picture of the window in front (cropped to it, at the
+# screen's resolution) past the frame rate, through the same video input as the frames. One costs
+# about 265 image tokens on gemini-4-live whatever its size (measured 20 Dec 2026).
+STILL_EDGE = 1600
+STILL_S = 1.0  # taking it; slower and look answers without it
 BLIND_NAMED = 3
 _CONTAINER_ROLES = frozenset({"document", "group", "image", "pane", "custom", "window"})
 _ADDRESS_NAME = re.compile(r"address|\burl\b|location|search or type|adres|direcci|adresse|عنوان", re.I)
@@ -954,6 +959,7 @@ class _Evidence:
     state: str
     sources: list[str]
     frame: Frame | None  # the picture NOW as a Frame, for the decision model
+    editor: str = ""  # the whole text of the box being edited, exactly as read ("" when none)
 
 
 def _intersect(a: tuple, b: tuple) -> tuple[int, int, int, int] | None:
@@ -1244,7 +1250,7 @@ def _load_ocr() -> Any:
 
 EDITOR_TEXT_S = 1.2  # reading the text box being edited, for check
 EDITOR_TEXT_MAX = 4000  # characters of it that check sends
-DONE_YES_AT = 0.9  # the decision model's P(yes) that counts as "the screen shows the request done"
+from .judge import DONE_YES_AT  # noqa: E402 - the decision model's P(yes) for "the screen shows the request done"
 
 # A line that carries on the one before it (the live service cuts a long request into lines).
 _CONTINUES = re.compile(r"^\s*(?:and|then|also|after that|و|ثم|وبعدين|بعدين|وكمان)(?:\s|$|,)", re.I)
@@ -3033,7 +3039,8 @@ class LiveTools:
                     break
                 lines.append(element_line(e))
             more = more or obs.table.truncated
-        text = await self._look_text(obs, len(lines))
+        text, still, exact = await asyncio.gather(self._look_text(obs, len(lines)), self._look_still(obs),
+                                                  self._look_editor(obs))
         out: dict[str, Any] = {
             "screen": screen_sentence(obs.window),
             "elements": "\n".join(lines) if lines else (
@@ -3044,6 +3051,11 @@ class LiveTools:
             out["text"] = "\n".join(text)
             out["text_note"] = ("Read from the picture by OCR, with where it is in the window; may have small "
                                 "reading errors. These lines have no refs: use find to get one.")
+        if exact:
+            out["box_text"] = exact  # the whole text of the box being edited, exactly (the table keeps 200 chars)
+        if still:
+            out["picture"] = ("A sharp picture of this window alone was just sent with the video; the next frames "
+                              "show the whole screen again.")
         if target:
             out["target"] = element_line(match) if match else "No unique match yet. Check the controls."
         plan = self._calendar_target(obs)
@@ -3055,6 +3067,47 @@ class LiveTools:
         if more:
             out["more"] = "More controls are not listed. Use find for a specific one."
         return out
+
+    async def _look_still(self, obs: Observation) -> bool:
+        """Send the live model one sharp picture of the window in front (``send_still``); True when it went."""
+        window = obs.window
+        if window is None or window.own or self.h.halted or getattr(self.h, "_camera", None) is not None:
+            return False
+        if getattr(self.h.deps.backend, "send_still", None) is None:
+            return False
+        try:
+            shot = await asyncio.wait_for(asyncio.to_thread(self._window_shot, window, STILL_EDGE), STILL_S)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - withheld (password fields unknown), slow, gone: look goes on
+            log.info("look: no sharp picture (%s)", type(exc).__name__)
+            return False
+        return await self.send_still(shot.jpeg if shot is not None else b"")
+
+    async def send_still(self, jpeg: bytes) -> bool:
+        """One picture to the live model now, past its frame rate. Only pictures taken through the capture
+        (password fields painted over, limited to what the user shares) come here."""
+        send = getattr(self.h.deps.backend, "send_still", None)
+        if not jpeg or send is None or getattr(self.h, "_camera", None) is not None:
+            return False
+        try:
+            await send(jpeg)
+        except Exception as exc:  # noqa: BLE001 - the tool's own answer still goes out
+            log.info("sending a sharp picture failed (%s)", type(exc).__name__)
+            return False
+        log.info("live: sent a sharp picture of the window (%d KB)", len(jpeg) // 1024)
+        return True
+
+    async def _look_editor(self, obs: Observation) -> str:
+        """The whole text of the box being edited (focused, or a web mail's body), exactly; "" when none."""
+        window = obs.window
+        if window is None or window.own or window.elevated or self.h.halted:
+            return ""
+        block = await self._editor_text(obs.table)
+        if not block or ":\n" not in block:
+            return ""
+        label, text = block.strip().split(":\n", 1)
+        return f"{label.strip()}: {text}"
 
     async def _look_text(self, obs: Observation, used: int) -> list[str]:
         """The window's text read by OCR, as ``"text" (top left)`` lines, when its controls say little
@@ -3144,8 +3197,9 @@ class LiveTools:
     async def check(self, args: dict) -> dict:
         """A yes / no / unsure answer about the screen now: from the window's controls and values and the
         text OCR reads in it (exact), the window at full resolution, and for a question about a change,
-        the same window just before the last action. Asks ``CHECK_MODEL_GEMINI`` when the chat model is
-        Gemini (the vendor's fast model otherwise); the decision model answers when that fails."""
+        the same window just before the last action. The decision model answers first, and the vision model
+        (``CHECK_MODEL_GEMINI`` for Gemini, the vendor's fast model otherwise) when it is not sure enough
+        (``voxling.brain.live.judge``)."""
         question = _text_arg(args, "question", 1000 if args.get("strict") is True else 400)
         strict = args.get("strict") is True  # a "done" check (``_confirm_on_screen``): only a near-certain yes
         compare = args.get("compare")
@@ -3161,25 +3215,43 @@ class LiveTools:
             log.warning("check failed: %s", type(exc).__name__)
             return {"error": "I could not check the screen just now."}
         read_s = time.perf_counter() - started
-        out: dict | None = None
-        tried_decision = False
-        try:
-            out = await self._check_by_model(question, ev)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            log.warning("check failed: %s", type(exc).__name__)
-        if out is None and ev.frame is not None:
-            tried_decision = True
-            out = await self._check_by_decision(question, ev.frame, ev.window, context=ev.state,
-                                                yes_at=DONE_YES_AT if strict else 0.6)
-        log.info("check: %s in %.2f s (read %.2f s; %s)", out["answer"] if out else "failed",
-                 time.perf_counter() - started, read_s, ", ".join(ev.sources) or "nothing read")
-        if out is None:
+        from .judge import Evidence, judge
+
+        spec = self._check_spec()
+        effort = CHECK_EFFORT if spec == CHECK_MODEL_GEMINI else "low"
+
+        async def ask_vision(messages: list) -> str:
+            asked = time.perf_counter()
+            try:
+                return await _hedged(lambda: self._ask_once(spec, messages, effort), CHECK_MODEL_S, CHECK_HEDGE_S)
+            finally:
+                stats = CALL_STATS.get()
+                if stats is not None:
+                    stats.model_s += time.perf_counter() - asked
+                    stats.models += 1
+
+        if ev.now is not None and ev.now.jpeg:
+            # The live model sees what the check looked at: the window, sharp, with the answer.
+            await self.send_still(ev.now.jpeg)
+        evidence = Evidence(question=question, now=ev.now.jpeg if ev.now is not None else None,
+                            before=ev.before.jpeg if ev.before is not None else None, state=ev.state,
+                            editor=ev.editor, about=screen_sentence(ev.window))
+        asked = time.perf_counter()
+        verdict = await judge(evidence, decider=self.decision_backend if getattr(self.h.deps, "decider", None) else None,
+                              ask_vision=ask_vision, strict=strict)
+        if "decision" in verdict.calls:
+            stats = CALL_STATS.get()
+            if stats is not None and "vision" not in verdict.calls:
+                stats.model_s += time.perf_counter() - asked
+                stats.models += 1
+        log.info("check: %s in %.2f s (read %.2f s; %s; %s)", verdict.answer, time.perf_counter() - started, read_s,
+                 verdict.path, ", ".join(ev.sources) or "nothing read")
+        if verdict.path == "none":
             return {"error": "I could not check the screen just now."}
+        out = verdict.as_dict()
         out["seen"] = ", ".join(ev.sources) if ev.sources else "nothing"
-        if tried_decision:
-            out["seen"] += " (decision model)"
+        if verdict.path.startswith("decision"):
+            out["seen"] += " (decision model)" if verdict.path == "decision" else " (decision model, then vision model)"
         if out.get("answer") == "yes" and ev.now is None:
             # Blind: the window's picture was withheld (it could not be checked for password fields) or could not
             # be taken. Controls and text alone never prove the request done.
@@ -3259,7 +3331,9 @@ class LiveTools:
             before = None
         state = state_text(window, table, frame, text_now, before=before, text_before=text_before)
         editor = await self._editor_text(table) if readable else None
+        raw = ""
         if editor is not None:
+            raw = editor.split(":\n", 1)[1] if ":\n" in editor else ""
             state = f"{editor.lstrip()}\n\n{state}"  # first: the exact text is the strongest evidence, never cut
         sources = []
         if table is not None and table.elements:
@@ -3275,7 +3349,7 @@ class LiveTools:
         pic = None
         if now is not None and now.jpeg:
             pic = Frame(jpeg=now.jpeg, width=now.width, height=now.height, region=now.region)
-        return _Evidence(window=window, now=now, before=old, state=state, sources=sources, frame=pic)
+        return _Evidence(window=window, now=now, before=old, state=state, sources=sources, frame=pic, editor=raw)
 
     async def _editor_text(self, table: ElementTable | None) -> str | None:
         """The whole text of the text box being edited (the focused one, else a web email's body), read through
@@ -3374,24 +3448,6 @@ class LiveTools:
         if split_spec(s.provider)[0] == "gemini" and not (getattr(s, "fast_provider", "") or "").strip():
             return CHECK_MODEL_GEMINI
         return self.h.deps.fast_spec(s.provider)
-
-    async def _check_by_model(self, question: str, ev: "_Evidence") -> dict:
-        from .prompt import check_messages, parse_check
-
-        spec = self._check_spec()
-        effort = CHECK_EFFORT if spec == CHECK_MODEL_GEMINI else "low"
-        messages = check_messages(question, ev.now.jpeg if ev.now is not None else b"", state=ev.state,
-                                  before=ev.before.jpeg if ev.before is not None else None)
-        asked = time.perf_counter()
-        try:
-            reply = await _hedged(lambda: self._ask_once(spec, messages, effort), CHECK_MODEL_S, CHECK_HEDGE_S)
-        finally:
-            stats = CALL_STATS.get()
-            if stats is not None:
-                stats.model_s += time.perf_counter() - asked
-                stats.models += 1
-        answer, why = parse_check(reply)
-        return {"answer": answer, "why": why[:200]}
 
     async def _ask_once(self, spec: str, messages: list, effort: str) -> str:
         provider = self.h.deps.make_provider(spec)

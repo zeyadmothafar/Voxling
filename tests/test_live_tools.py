@@ -923,8 +923,9 @@ class ChoiceDecider:
         return out
 
 
-def test_check_falls_back_to_the_decision_model_and_maps_its_probability():
-    """The check model answers first (it reads exact text best); the decision model answers when it fails."""
+def test_check_takes_the_decision_model_alone_when_the_vision_model_fails():
+    """Not sure enough for the decision model's own yes (0.90) or no (0.90): the vision model is asked; when it
+    fails, a check during the work takes the decision model's looser answer, as before."""
     from voxling.core.types import ProviderError
 
     async def main():
@@ -934,8 +935,9 @@ def test_check_falls_back_to_the_decision_model_and_maps_its_probability():
             raise ProviderError("Google did not answer.")
 
         h.session.tools.h.deps.make_provider = broken
-        for yes, answer, why in ((0.87, "yes", "Decision model, 87% sure."), (0.2, "no", "Decision model, 80% sure."),
-                                 (0.55, "unsure", "Decision model, not sure (55% yes).")):
+        for yes, answer, why in ((0.87, "yes", "Decision model, 87% sure."),
+                                 (0.2, "no", "Decision model, 80% sure it is not."),
+                                 (0.55, "unsure", "Decision model, not sure enough (55% yes).")):
             dec = ChoiceDecider(yes=yes)
             h.deps.decider = lambda dec=dec: dec
             out = await call_tool(h, "check", call_id=f"c{yes}", question="Is the file saved?")
@@ -951,16 +953,20 @@ def test_check_falls_back_to_the_decision_model_and_maps_its_probability():
     run(main())
 
 
-def test_check_asks_the_check_model_before_the_decision_model():
+def test_check_asks_the_decision_model_first_and_the_vision_model_only_when_it_is_not_sure():
     from voxling.core.types import ProviderError
 
     async def main():
-        h = await started(checker_turns=[["no: a dialog is open"]])
-        dec = ChoiceDecider(yes=0.9)
+        h = await started(checker_turns=[["no: a dialog is open"], ["no: a dialog is open"]])
+        dec = ChoiceDecider(yes=0.95)
         h.deps.decider = lambda: dec
         out = await call_tool(h, "check", question="Is the file saved?")
-        assert out == {"answer": "no", "why": "a dialog is open", "seen": "controls, picture"}
-        assert dec.asked == [] and h.checker.calls == 1
+        assert out["answer"] == "yes" and out["seen"] == "controls, picture (decision model)", out
+        assert len(dec.asked) == 1 and h.checker.calls == 0, "sure enough: no second opinion"
+        dec.yes = 0.7
+        out = await call_tool(h, "check", call_id="c1b", question="Is the file saved?")
+        assert out["answer"] == "no" and out["why"] == "a dialog is open", out
+        assert out["seen"] == "controls, picture (decision model, then vision model)" and h.checker.calls == 1
         h.deps.decider = lambda: (_ for _ in ()).throw(ProviderError("no key"))  # cannot even be made
         out = await call_tool(h, "check", call_id="c2", question="Is it saved?")
         assert out["answer"] in ("yes", "no", "unsure") and h.checker.calls == 2

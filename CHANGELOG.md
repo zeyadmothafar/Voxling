@@ -24,6 +24,22 @@ and 0.5.3 have draft releases.
 
 ### Fixed
 
+- **"Done" is checked faster and more carefully.** Voxling now asks Google's
+  decision model first whether the screen shows your request done. It answers
+  in about half a second, a fifth of the cost. A "done" needs it to be at least
+  97% sure, and the text read back from the box you were editing has to agree.
+  When it is less sure, a second model looks, and if neither is sure, Voxling
+  says it could not confirm. In a test of 28 windows the old check called two
+  left-to-right Arabic emails "done" where right to left was asked; the new one
+  never said done wrongly.
+- **No more blindness when a window's fields can't be read.** If Voxling could
+  not check the window in front for password fields, it sent no picture at all,
+  which left it blind in Gmail. Now it reads the picture on your PC, paints over
+  password, PIN and card fields, and sends the rest. It still holds the picture
+  back on sign-in pages, or when it cannot read the window's language.
+- **A sharp look when it matters.** When Voxling reads the screen or checks
+  its work, the live model also gets a sharp picture of the window in front,
+  and the whole text of the box being edited.
 - **A dropped connection no longer ends the conversation.** When the line to
   Gemini Live dropped in the middle of a job, Google sometimes still held the
   old connection and refused the reconnect, and Voxling gave up. Now it waits

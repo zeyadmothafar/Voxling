@@ -1,0 +1,131 @@
+"""How often the screen check is right about "is it done?", how fast, and what it costs.
+
+    python -m voxling.bench.done_check --order vision,decision --repeat 2 --out done.json
+
+Runs every labelled case of ``voxling.bench.done_cases`` (synthetic windows drawn off screen) through
+``voxling.brain.live.judge.judge`` exactly as ``check`` calls it for a "done" check (``strict``), in each
+order: ``vision`` (before 2026-12-20: the vision chat model first) and ``decision`` (the decision model
+first, the vision model as the second opinion). Reports false yes (said done when it is not), false no,
+unsure, time and cost. Cost comes from the spending ledger, which for the run is a throwaway folder.
+
+Costs real money on the user's saved Gemini key: about a cent per case in the vision order, a fraction of
+that in the decision order. Never prints the key; never looks at the real screen.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import statistics
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+def _settings():
+    from ..core.config import Settings
+
+    s = Settings()
+    s.provider = s.provider if (s.provider or "").startswith("gemini") else "gemini:gemini-3.5-flash"
+    s.decider = "google"
+    return s
+
+
+async def _run(order: str, cases, settings, secrets, repeat: int, yes_at: float | None) -> list[dict]:
+    from ..brain.decide import decision_backend
+    from ..brain.live import judge as J
+    from ..brain.live.tools import CHECK_EFFORT, CHECK_MODEL_GEMINI, LiveTools
+    from ..brain.live.prompt import done_question
+    from ..brain.providers import make_provider
+    from ..core import spending
+
+    if yes_at is not None:
+        J.DONE_YES_AT = yes_at
+    rows: list[dict] = []
+    for rep in range(repeat):
+        for case in cases:
+            charges: list = []
+            book = spending.ledger()
+            book.listen(charges.append)
+
+            async def ask_vision(messages):
+                p = make_provider(CHECK_MODEL_GEMINI, settings, secrets)
+                try:
+                    return await asyncio.wait_for(LiveTools._collect(p, messages, CHECK_EFFORT), 15)
+                finally:
+                    await p.aclose()
+
+            ev = J.Evidence(question=done_question(case.request, case.title), now=case.now, before=case.before,
+                            state=case.state, editor=case.editor, about=f'In front: window "{case.title}".')
+            t = time.perf_counter()
+            try:
+                v = await J.judge(ev, decider=lambda: decision_backend(settings, secrets), ask_vision=ask_vision,
+                                  strict=True, order=order)
+                answer, path, p_yes, p_text, vision = v.answer, v.path, v.p_yes, v.p_text, v.vision
+            except Exception as exc:  # noqa: BLE001 - counted, the run goes on
+                answer, path, p_yes, p_text, vision = "error", f"{type(exc).__name__}", None, None, ""
+            secs = time.perf_counter() - t
+            await asyncio.sleep(0.05)
+            book.unlisten(charges.append)
+            cost = sum(c.usd for c in charges)
+            rows.append({"order": order, "run": rep + 1, "case": case.id, "kind": case.kind, "label": case.label,
+                         "answer": answer, "path": path, "p_yes": p_yes, "p_text": p_text, "vision": vision,
+                         "seconds": round(secs, 2), "cost": cost,
+                         "models": sorted({c.model for c in charges})})
+            print(f"{order:8} {case.id:16} label={case.label:3} got={answer:6} via={path:16} "
+                  f"p={'-' if p_yes is None else f'{p_yes:.3f}'} {secs:5.2f}s ${cost:.5f}", flush=True)
+    return rows
+
+
+def summary(rows: list[dict]) -> str:
+    lines = [f"{'order':9} {'n':>3} {'right':>6} {'falseYes':>8} {'falseNo':>7} {'unsure':>6} {'medianS':>7} "
+             f"{'p90S':>5} {'$/check':>8}"]
+    for order in dict.fromkeys(r["order"] for r in rows):
+        rs = [r for r in rows if r["order"] == order]
+        right = sum(r["answer"] == r["label"] for r in rs)
+        fy = sum(r["answer"] == "yes" and r["label"] == "no" for r in rs)
+        fn = sum(r["answer"] == "no" and r["label"] == "yes" for r in rs)
+        un = sum(r["answer"] not in ("yes", "no") for r in rs)
+        secs = sorted(r["seconds"] for r in rs)
+        p90 = secs[min(len(secs) - 1, int(len(secs) * 0.9))]
+        lines.append(f"{order:9} {len(rs):3} {right:6} {fy:8} {fn:7} {un:6} {statistics.median(secs):7.2f} "
+                     f"{p90:5.2f} {sum(r['cost'] for r in rs) / len(rs):8.5f}")
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m voxling.bench.done_check")
+    ap.add_argument("--order", default="vision,decision")
+    ap.add_argument("--repeat", type=int, default=1)
+    ap.add_argument("--cases", default="all", help="comma-separated case ids")
+    ap.add_argument("--yes-at", type=float, default=None, help="override judge.DONE_YES_AT (calibration)")
+    ap.add_argument("--out", default=str(Path(tempfile.gettempdir()) / "voxling-bench" / "done-check.json"))
+    args = ap.parse_args(argv)
+    home = tempfile.mkdtemp(prefix="voxling-done-check-")
+    os.environ["VOXLING_HOME"] = home  # the run's spending ledger and settings stay out of the user's own
+    from ..core import spending
+    from ..win.credentials import CredentialStore
+    from .done_cases import build
+
+    spending.use_ledger(spending.Ledger(folder=Path(home) / "spending"))
+    cases = build()
+    if args.cases != "all":
+        want = set(args.cases.split(","))
+        cases = [c for c in cases if c.id in want]
+    settings, secrets = _settings(), CredentialStore()
+    rows: list[dict] = []
+    for order in args.order.split(","):
+        rows += asyncio.run(_run(order, cases, settings, secrets, args.repeat, args.yes_at))
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(rows, indent=1), encoding="utf-8")
+    print(summary(rows))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

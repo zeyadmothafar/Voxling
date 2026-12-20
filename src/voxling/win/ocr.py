@@ -382,6 +382,16 @@ def available() -> bool:
     return _available
 
 
+def profile_languages() -> list[str]:
+    """BCP-47 tags of the user's Windows languages, preferred first (empty when unknown)."""
+    if not available():
+        return []
+    try:
+        return list(_run(_profile_languages))
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def installed_languages() -> list[str]:
     """BCP-47 tags of the OCR languages installed in Windows (empty when there are none)."""
     if not available():
@@ -453,13 +463,14 @@ def _max_edge() -> int:
 _limit: int | None = None
 
 
-def recognize(image: Any, languages: Sequence[str] = (), *, scale: float | None = None) -> OcrResult:
+def recognize(image: Any, languages: Sequence[str] = (), *, scale: float | None = None,
+              timeout: float = TIMEOUT_S) -> OcrResult:
     """Read the text of ``image`` (a PIL image, or JPEG / PNG bytes).
 
     ``languages``: BCP-47 tags tried in order; the first with OCR installed reads the picture. Empty:
     the user's Windows languages. ``scale``: how much to enlarge before reading (None: 2x for a small
-    picture, since Windows misses text under about 10 px). Boxes are always in ``image`` px.
-    Raises RuntimeError when OCR is not available, TimeoutError when Windows does not answer.
+    picture, since Windows misses text under about 10 px). Boxes are always in ``image`` px. ``timeout``: the
+    longest wait for Windows, in seconds. Raises RuntimeError when OCR is not available, TimeoutError when Windows does not answer.
     """
     global _limit
     img = _as_image(image)
@@ -478,7 +489,7 @@ def recognize(image: Any, languages: Sequence[str] = (), *, scale: float | None 
         gray = gray.resize((max(1, round(width * s)), max(1, round(height * s))),
                            Image.LANCZOS if s > 1 else Image.BILINEAR)
     try:
-        raw, tag = _run(_recognize_gray, gray.tobytes(), gray.width, gray.height, tuple(languages))
+        raw, tag = _run(_recognize_gray, gray.tobytes(), gray.width, gray.height, tuple(languages), timeout=timeout)
     except concurrent.futures.TimeoutError:
         raise TimeoutError("Windows text recognition did not answer in time.") from None
     sx, sy = gray.width / width, gray.height / height

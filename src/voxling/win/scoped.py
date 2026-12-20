@@ -285,7 +285,14 @@ def secret_mask_for(capture: Any, shell: Any, elements: Any) -> SecretMask | Non
         return SecretMask(_NoWindow(), None) if real else None
     if not callable(scan):
         return SecretMask(shell, None) if real else None
-    return SecretMask(shell, scan)
+    fallback = None
+    if real:
+        from voxling.win.secret_ocr import for_screen
+
+        # A window whose controls cannot be read this time: its picture is read on this PC instead.
+        # (Nothing to read controls with at all stays as it was: no picture.)
+        fallback = for_screen(capture)
+    return SecretMask(shell, scan, fallback=fallback)
 
 
 class _NoWindow:

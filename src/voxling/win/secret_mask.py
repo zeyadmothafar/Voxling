@@ -16,9 +16,12 @@ The rule
   box (a revealed password in Chrome or Edge is still one, and so is a field a password manager
   filled), and every text box whose name, help text or automation id says password, PIN, code, card
   number or key, in five languages (``voxling.win.uia.secret_field``).
-* When that read fails, runs out of time, or finds a browser whose web content is not built yet,
-  ``SecretsUnknown`` is raised and **no picture goes out** (the Live stream skips the frame; the
-  reason is logged once per window, not once per picture). A read that worked and found no
+* When that read fails, runs out of time, or finds a browser whose web content is not built yet, the
+  picture itself is read on this PC (``voxling.win.secret_ocr``, Windows OCR): masking dots and the
+  fields next to a password, PIN, code or card label are painted over, and the rest goes out. Only when
+  that cannot run either (no OCR, too slow, a sign-in page, a window with no known place) is
+  ``SecretsUnknown`` raised and **no picture goes out** (the Live stream skips the frame; the reason
+  is logged once per window, not once per picture). A read that worked and found no
   text-entry control at all is a window with nothing to hide: its picture goes out as it is. The
   camera has no controls and is never asked.
 * A read is used again for up to ``FRESH_S`` after it finished, while the same window (same handle,
@@ -107,9 +110,13 @@ class SecretMask:
     """
 
     def __init__(self, shell: Any, scan: Callable[[int], Any] | None, *, clock: Callable[[], float] = time.monotonic,
-                 fresh_s: float = FRESH_S, wait_s: float = WAIT_S, slow_wait_s: float = SLOW_WAIT_S) -> None:
+                 fresh_s: float = FRESH_S, wait_s: float = WAIT_S, slow_wait_s: float = SLOW_WAIT_S,
+                 fallback: Callable[[WindowInfo, str], list[Rect]] | None = None) -> None:
         self.shell = shell
         self.scan = scan
+        #: the second way when the read fails: ``(window, why) -> rects`` or ``SecretsUnknown``
+        #: (``voxling.win.secret_ocr.OcrSecrets``); None: the picture is withheld
+        self.fallback = fallback
         self.clock = clock
         self.fresh_s = fresh_s
         self.wait_s = wait_s
@@ -122,7 +129,7 @@ class SecretMask:
         self._took: dict[int, float] = {}  # window handle -> seconds its last finished read took
         self._said: dict[int, bool] = {}  # window handle -> True while failing, False once it recovered
         #: counts for the doctor and the benchmark (no content)
-        self.stats = {"reads": 0, "reused": 0, "unknown": 0, "read_s": 0.0, "slow": 0}
+        self.stats = {"reads": 0, "reused": 0, "unknown": 0, "read_s": 0.0, "slow": 0, "by_ocr": 0}
 
     # ------------------------------------------------------------------ the answer
 
@@ -145,7 +152,25 @@ class SecretMask:
             if region is not None:
                 return out + [tuple(region)], False
             raise self._unknown("a window that cannot be read has no known place", window.hwnd)
-        rects, reused = self._secrets_of(window)
+        try:
+            rects, reused = self._secrets_of(window)
+        except SecretsUnknown as exc:
+            if self.fallback is None:
+                raise
+            try:
+                rects = list(self.fallback(window, str(exc)))
+            except SecretsUnknown:
+                raise exc from None  # the first reason, said once per window as before
+            self.stats["by_ocr"] += 1
+            hwnd = int(window.hwnd)
+            with self._cv:
+                first = not self._said.get(-hwnd)
+                self._said[-hwnd] = True
+                _trim(self._said)
+            if first:
+                log.info("the controls of the window in front could not be read; its picture was read on this PC "
+                         "instead: %d password area(s) painted over", len(rects))
+            return out + rects, False
         return out + rects, reused
 
     def moved(self, frame: Frame, reused: bool) -> bool:

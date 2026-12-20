@@ -245,7 +245,13 @@ a chat model. `brain/decide.py` has the backends, chosen by `settings.decider`:
 | `generative` | the fast chat model, asked for one line | |
 
 The live `check` tool, request completion checks and control selection use
-the configured decision model. The resolver prefers exact accessible labels,
+the configured decision model. `check` asks it first (`brain/live/judge.py`):
+both pictures (before and now) at high resolution with the text read
+exactly; its yes counts at 0.97 for a "done" check (0.90 otherwise) and only
+when the edited box's text read back agrees, its no at P(no) 0.90; anything
+else goes to the vision chat model as a second opinion, and both unsure is
+"unsure". `python -m voxling.bench.done_check` measures it on a labelled set
+of synthetic windows. The resolver prefers exact accessible labels,
 then considers up to six similar controls. A choice among weak matches must
 reach 0.85 confidence. Target decisions get two seconds and the fallback
 visual lookup gets 4.5 seconds. A timeout requests fresh controls. Live
@@ -522,7 +528,12 @@ delegated job.
    which paints the secure fields of the window in front, the Windows
    credential and sign-in prompts, and an elevated window in front over
    before encoding (`win/secret_mask.py`). When the window in front cannot be
-   read for them, no picture is taken (`SecretsUnknown`): Live skips the
+   read for them, its picture is read on this PC with Windows OCR instead
+   (`win/secret_ocr.py`, every installed script): masking dots and a band
+   beside and under any password, PIN, code or card label are painted over,
+   and the rest goes out. Only when that cannot run (no OCR for a script the
+   user reads, too slow, a sign-in page) no picture is taken
+   (`SecretsUnknown`): Live skips the
    frame, a typed request or a Live tool waits up to 3 s and then stops with
    a message, the screen summary waits for the next beat and the settle after
    an action goes on by time. A slow window (VS Code takes 0.4-0.9 s) is not
