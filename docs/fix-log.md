@@ -16,6 +16,40 @@ updated.
 
 ---
 
+## 2026-12-20: Conversations with every provider
+Status: Fixed (branch `claude/any-provider-voice-2f5157`, not merged).
+Seen: with Claude, Groq, OpenRouter or a compatible server, Settings said the provider "can't hold a spoken
+conversation" and quietly used a saved Gemini key. With Ollama or LM Studio it said conversations were "not
+available".
+Why: only Gemini Live and OpenAI Realtime could hold a conversation, because they hear and speak inside the
+model.
+Changed:
+- **Every provider talks.** A new engine (`brain/live/cascade.py`) runs in three steps: it hears the user,
+  the chosen model answers with the same tools and prompt, and a voice speaks each sentence as soon as it
+  is written. Speaking over an answer stops it, and Esc twice still stops everything.
+- **Hearing and voice per provider** (`brain/live/voice_parts.py`):
+  - Groq hears with Groq's Whisper and speaks with Groq's English and Arabic voices.
+  - OpenRouter hears with its own Whisper.
+  - Claude has no speech service of its own. It hears with Whisper on this PC, a speech server, or a
+    saved Groq, OpenAI or Gemini key, and speaks with Windows voices.
+  - Ollama and LM Studio hear with Whisper or a speech server on this PC and speak with Windows voices,
+    so nothing leaves the PC. That also works in private "on this PC only" mode.
+- **Settings > Conversation** has a new "Who holds conversations" card: the engine, hearing, speaking and
+  a speech server address. It shows a plain warning that answers come slower, and recommends Gemini or
+  OpenAI. Gemini Live and OpenAI Realtime with a saved key are now an explicit choice there. Texts are in
+  all five languages.
+- **Spending:** cloud hearing and voices are counted in the conversation's cost and spending limits, and
+  the chat model's calls are booked once.
+Tests: `tests/test_live_cascade.py` runs whole conversations with Claude, Groq and Ollama offline, plus
+barge-in, Esc twice and privacy. There is also a new Settings test.
+Not done:
+- The installer has no Whisper inside, so installed users with a local model need a speech server for
+  now.
+- There is no xAI (Grok) provider yet. Its realtime API is OpenAI-compatible.
+- These are follow-ups. The design and the research are in the session notes (any-provider-voice-*.md).
+
+---
+
 ## 2026-12-20: Vayke is now Voxling (0.5.0)
 Status: Pushed (see the commit after `1790ff9`).
 The user renamed the product to Voxling. Session rename-voxling (`1790ff9`): package `voxling`, command

@@ -284,19 +284,33 @@ def run_doctor() -> int:
     _check(r, "Microphone and speaker", live_audio, "Check the sound devices in Windows Settings > System > Sound.")
 
     def live_model() -> str:
+        from .brain.live.engines import LABELS, conversation_engine, model_for
+
+        engine = conversation_engine(settings, secrets)
+        if engine == "own":
+            from .brain.live import voice_parts
+
+            what, hint = voice_parts.problem(settings, secrets)
+            if what:
+                raise RuntimeError(f"{what} {hint}")
+            hear, speak = voice_parts.hear_part(settings, secrets), voice_parts.speak_part(settings, secrets)
+            where = "everything stays on this PC" if voice_parts.stays_on_pc(settings, secrets) else "online"
+            return (f"through {settings.provider}, hearing with {hear.label}, speaking with {speak.label} "
+                    f"({where}; slower than Gemini Live or OpenAI Realtime)")
+        if not engine:
+            return "the demo's practice conversation (scripted, nothing is sent)"
         import websockets  # noqa: F401  (the conversation runs over a WebSocket)
 
-        from .brain.live.engines import LABELS, conversation_vendor, make_conversation_backend, model_for
+        from .brain.live.engines import make_conversation_backend
 
         make_conversation_backend(settings, secrets)  # raises, with a plain message, when no engine can be used
-        vendor = conversation_vendor(settings, secrets)
-        return (f"{model_for(settings, vendor)} with your {LABELS[vendor]} key "
+        return (f"{model_for(settings, engine)} with your {LABELS[engine]} key "
                 "(not contacted: a conversation is billed while it is open)")
 
     if secrets is not None:
-        _check(r, "Live conversation", live_model, "Conversations need a Google (Gemini) or OpenAI key. "
-                                                   f"Get a free Google key at {GOOGLE_KEY_URL} and paste it in "
-                                                   "Settings > Your key.")
+        _check(r, "Live conversation", live_model, "Save a Groq key for hearing, or run a speech server on this "
+                                                   "PC; for the quickest conversations get a free Google key at "
+                                                   f"{GOOGLE_KEY_URL} and paste it in Settings > Your key.")
 
     _camera(r)
 

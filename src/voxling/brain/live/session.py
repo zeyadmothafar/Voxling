@@ -441,8 +441,8 @@ class LiveSession:
         if self._running or self._starting:
             return
         d = self.d
-        if private.local_only():
-            raise private.CloudBlocked()  # a conversation is always online
+        if private.local_only() and getattr(d.backend, "stays_on_pc", False) is not True:
+            raise private.CloudBlocked()  # online unless every part runs on this PC (cascade.py)
         self._starting = True
         self._loop = asyncio.get_running_loop()
         self._loop_thread = threading.get_ident()
@@ -474,7 +474,9 @@ class LiveSession:
             recall = allowed(d.settings, LIVE_SPEC, history=True)
             if shared:
                 engine = str(getattr(d.backend, "name", "") or "gemini").split("-", 1)[0]  # "gemini-live:…", "openai-realtime:…"
-                instruction += await asyncio.to_thread(model_context, d.settings, f"{engine}:live", index=True)
+                # A conversation through the user's own chat model (cascade.py) is as local as that model.
+                spec = str(getattr(d.backend, "memory_spec", "") or f"{engine}:live")
+                instruction += await asyncio.to_thread(model_context, d.settings, spec, index=True)
                 instruction += ("\nMemory: when the user states a lasting preference about themselves or how they "
                                 "like things done, call remember with it in their words, then carry on. Voxling itself "
                                 "saves lines that start with 'remember that'; do not save those twice. Never save "
@@ -2024,6 +2026,12 @@ class LiveSession:
                 task.cancel()
         if camera and self._camera is not None:  # stop everything includes the camera
             self._spawn(self.set_camera(None))
+        cancel = getattr(d.backend, "cancel_reply", None)
+        if callable(cancel):  # an answer the backend is still writing or speaking stops too (cascade.py)
+            try:
+                cancel()
+            except Exception:
+                log.warning("stopping the answer failed", exc_info=True)
         try:
             d.speaker.flush()
         except Exception:
@@ -2344,8 +2352,8 @@ class LiveSession:
 
     def _book(self, usage: LiveUsage) -> None:
         """One turn's tokens go into the spending ledger (not the practice demo's)."""
-        if self._free:
-            return
+        if self._free or usage.booked:
+            return  # booked: the chat model wrote its own call into the ledger (cascade.py)
         tokens_in = usage.in_text + usage.in_audio + usage.in_image + usage.cached_text + usage.cached_audio + usage.cached_image
         spending.record("conversation", str(getattr(self.d.backend, "name", "") or "live"), usage.cost_usd(),
                         tokens_in=tokens_in, tokens_out=usage.out_text + usage.out_audio)
