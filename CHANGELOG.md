@@ -11,6 +11,17 @@ No version has been released on GitHub yet. Versions 0.4.0, 0.5.0, 0.5.1 and
 
 ## [Unreleased]
 
+### Changed
+
+- **Grok and Cursor are one connection: Grok Build.** The Cursor app was renamed
+  Grok Build, so Settings > Connections now shows one "Grok Build" card, with a
+  small "formerly Cursor" note. It uses whichever command-line tool is on your
+  PC: the Grok Build CLI or Cursor's agent CLI. If only the desktop app is
+  there, the card says it needs its command-line tool, and **Get it** opens the
+  Grok Build CLI page. "Ask Grok …", "Ask Cursor …" and "Ask Grok Build …" all
+  reach it. If you had turned on, approved or set up Grok or Cursor, Grok Build
+  keeps that.
+
 ## [0.5.2] - draft release
 
 ### Changed

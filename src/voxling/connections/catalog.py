@@ -19,6 +19,7 @@ from urllib.parse import urlparse
 from ..core.text import N_, fmt
 
 ID_RE = re.compile(r"[a-z][a-z0-9_]{1,23}")
+CURATED_ID_RE = re.compile(r"[a-z][a-z0-9_-]{1,23}")  # a ready-made entry's id may hold a hyphen (grok-build)
 JSON_FIELD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_\-]*(\.[A-Za-z0-9_\-]+){0,7}")
 QUESTION = "{question}"  # in a command-line app's arguments: where the question goes
 
@@ -73,7 +74,7 @@ class ServerSpec:
 
 def problem(spec: ServerSpec) -> str:
     """Why a server definition cannot be used (English, for the log and the add form), or ""."""
-    if not ID_RE.fullmatch(spec.id):
+    if not (CURATED_ID_RE if spec.curated else ID_RE).fullmatch(spec.id):
         return "The id must be 2 to 24 lower-case letters, digits or underscores, starting with a letter."
     if spec.transport not in ("http", "stdio", "cli"):
         return "The kind must be http, stdio or cli."
@@ -183,6 +184,29 @@ class CliPreset:
     desktop_name: str = ""  # its desktop app, which cannot answer Voxling on its own (shown by name)
     desktop_paths: tuple[str, ...] = ()  # where that desktop app is installed
     desktop_shortcuts: tuple[str, ...] = ()  # or its Start menu shortcut, under Programs
+    also_on_path: tuple[str, ...] = ()  # other names of the same program on PATH (never the desktop app's launchers)
+    # Other command-line tools that answer for the same app, tried in order after this one (each a CliPreset of
+    # the same id and name: its own program, arguments, sign-in and safe mode). Used for an app that was renamed
+    # (Grok Build, formerly Cursor): the tool found on this PC is the one that runs (``cli.resolved``).
+    variants: tuple["CliPreset", ...] = ()
+    formerly: str = ""  # N_: a small note under the name, for an app that was renamed ("formerly Cursor")
+    also_called: tuple[str, ...] = ()  # other names the user may say for it ("Ask Cursor …"), for the model
+
+    def programs(self) -> tuple["CliPreset", ...]:
+        """Every command-line tool that can answer for this app, in the order Voxling looks for them."""
+        return (self, *self.variants)
+
+    def program_for(self, command: str) -> "CliPreset":
+        """The tool a program name or path stands for (cursor-agent.exe: Cursor's agent), else this one."""
+        name = os.path.basename(str(command or "").strip().strip('"').replace("/", "\\").rstrip("\\")).lower()
+        for ext in (".exe", ".cmd", ".bat"):
+            name = name.removesuffix(ext)
+        for program in self.programs():
+            names = {program.command, *program.also_on_path}
+            names |= {os.path.splitext(os.path.basename(p))[0].lower() for p in program.known_paths}
+            if name in names:
+                return program
+        return self
 
     def spec(self, overrides: dict | None = None) -> ServerSpec:
         """This app as a connection, with the user's changes (program, arguments, folder, time limit)."""
@@ -206,9 +230,62 @@ def _seconds(value: Any, default: float) -> float:
     return v if 1 <= v <= 600 else default
 
 
-# Where the Grok Build / Cursor desktop app installs (on PCs checked 2026-12-19 the Start menu's "Grok Build"
-# and "Cursor" both open this one program). It cannot answer Voxling: only its command-line tool can.
-_CURSOR_DESKTOP = (r"%LOCALAPPDATA%\Programs\cursor\Cursor.exe", r"%ProgramFiles%\Cursor\Cursor.exe")
+# Grok Build, formerly Cursor: SpaceX (which merged with xAI) bought Cursor's maker Anysphere in 2026 and renamed the
+# Cursor app Grok Build on 2026-11-30. The Start menu's "Grok Build" and "Cursor" both open one program, the desktop
+# app, which cannot answer Voxling: only a command-line tool can. Two tools answer for it, and the one found runs:
+# the Grok Build CLI (xAI's installer puts it in %GROK_HOME%\bin, else %USERPROFILE%\.grok\bin), then Cursor's
+# agent CLI (cursor-agent, or agent, in %LOCALAPPDATA%\cursor-agent). The desktop app's own bin folder holds
+# grok-build.cmd and cursor.cmd: editor launchers, never taken for the command-line tool (``cli.locate``).
+_GROK_BUILD_ABOUT = N_("Ask Grok through the Grok Build app on this PC (formerly Cursor).")  # tr: what the Grok Build connection does; keep "Grok Build" and "Cursor"
+_GROK_BUILD_DESKTOP = (r"%LOCALAPPDATA%\Programs\cursor\Cursor.exe", r"%ProgramFiles%\Cursor\Cursor.exe")
+_GROK_BUILD_URL = "https://docs.grok.com/build/overview#install"  # the Grok Build CLI; Cursor's CLI pages redirect here
+
+_CURSOR_AGENT = CliPreset(
+    "grok-build", "Grok Build", _GROK_BUILD_ABOUT,
+    "cursor-agent",
+    # Cursor's headless CLI: print mode with one JSON result whose .result is the answer; "ask" mode only
+    # reads, and without --force it changes no file. --trust: its own empty folder, no trust question.
+    ("-p", "--output-format", "json", "--mode", "ask", "--trust", QUESTION),
+    install_url=_GROK_BUILD_URL,
+    sign_in_hint=N_("Press Sign in: a window opens where Cursor signs you in with your Cursor account."),  # tr: how to sign in to Cursor's command-line app; "Sign in" is a button
+    known_paths=(r"%LOCALAPPDATA%\cursor-agent\cursor-agent.cmd", r"%LOCALAPPDATA%\cursor-agent\agent.cmd",
+                 r"%USERPROFILE%\.local\bin\cursor-agent.exe"),
+    output="json", json_field="result",
+    mode=N_("Ask mode: it reads and answers, and changes nothing."),  # tr: the safe mode a command-line app runs in
+    login_args=("login",), status_args=("status",),
+    fallback_args=("-p", "--output-format", "json", QUESTION),
+)
+
+_GROK_BUILD = CliPreset(
+    "grok-build", "Grok Build", _GROK_BUILD_ABOUT,
+    "grok",
+    # docs.grok.com/build/cli/headless-scripting and reference; the answer is .text of the JSON
+    ("--no-auto-update", "-p", QUESTION, "--output-format", "json", "--permission-mode", "dontAsk",
+     "--tools", "read_file,grep,list_dir"),
+    install_url=_GROK_BUILD_URL,
+    sign_in_hint=N_("Press Sign in: a window opens where Grok signs you in with your xAI account."),  # tr: how to sign in to Grok's command-line app; "Sign in" is a button
+    known_paths=(r"%GROK_HOME%\bin\grok.exe", r"%USERPROFILE%\.grok\bin\grok.exe",
+                 r"%GROK_HOME%\bin\grok-build.exe", r"%USERPROFILE%\.grok\bin\grok-build.exe",
+                 r"%LOCALAPPDATA%\Programs\grok\grok.exe", r"%USERPROFILE%\.local\bin\grok.exe",
+                 r"%APPDATA%\npm\grok.cmd"),
+    sign_in_files=(r"%GROK_HOME%\auth.json", r"%USERPROFILE%\.grok\auth.json"),
+    sign_in_env=("XAI_API_KEY",),
+    output="json", json_field="text",
+    examples=(N_("Ask Grok what's new in AI this week"),  # tr: an example of what the user can say
+              N_("Ask Grok to explain this error in simple words")),  # tr: an example of what the user can say
+    mode=N_("It can only read files, and only in its own folder."),  # tr: the safe mode a command-line app runs in
+    login_args=("login",),
+    desktop_name="Grok Build", desktop_paths=_GROK_BUILD_DESKTOP,
+    desktop_shortcuts=(r"Grok Build\Grok Build.lnk", "Grok Build.lnk", "Cursor.lnk", r"Cursor\Cursor.lnk"),
+    also_on_path=("grok-build",),
+    variants=(_CURSOR_AGENT,),
+    formerly=N_("formerly Cursor"),  # tr: a small note under the name Grok Build: the app was called Cursor before; keep "Cursor"
+    also_called=("Grok", "Cursor"),
+)
+
+# Ready-made entries that were merged or renamed: their old id -> the entry that took their place. The user's
+# switch, yes and changes move over once (``store.load_config``); the old skill names keep working.
+RENAMED: dict[str, str] = {"grok": "grok-build", "cursor": "grok-build"}
 
 CLI_PRESETS: tuple[CliPreset, ...] = (
     CliPreset(
@@ -270,47 +347,7 @@ CLI_PRESETS: tuple[CliPreset, ...] = (
         mode=N_("It asks before any change, and with no one to answer, it changes nothing."),  # tr: the safe mode a command-line app runs in
         login_args=("login",), status_args=("login", "--status"),
     ),
-    CliPreset(
-        "grok", "Grok",
-        N_("Ask Grok, xAI's assistant, through Grok Build's command-line tool on this PC."),  # tr: what the Grok connection does
-        "grok",
-        # docs.grok.com/build/cli/headless-scripting and reference; the answer is .text of the JSON
-        ("--no-auto-update", "-p", QUESTION, "--output-format", "json", "--permission-mode", "dontAsk",
-         "--tools", "read_file,grep,list_dir"),
-        install_url="https://docs.grok.com/build/overview#install",
-        sign_in_hint=N_("Press Sign in: a window opens where Grok signs you in with your xAI account."),  # tr: how to sign in to Grok's command-line app; "Sign in" is a button
-        # The installer (x.ai/cli/unified/install.ps1) puts it in %GROK_HOME%\bin, else %USERPROFILE%\.grok\bin
-        known_paths=(r"%GROK_HOME%\bin\grok.exe", r"%USERPROFILE%\.grok\bin\grok.exe",
-                     r"%LOCALAPPDATA%\Programs\grok\grok.exe", r"%USERPROFILE%\.local\bin\grok.exe",
-                     r"%APPDATA%\npm\grok.cmd"),
-        sign_in_files=(r"%GROK_HOME%\auth.json", r"%USERPROFILE%\.grok\auth.json"),
-        sign_in_env=("XAI_API_KEY",),
-        output="json", json_field="text",
-        examples=(N_("Ask Grok what's new in AI this week"),  # tr: an example of what the user can say
-                  N_("Ask Grok to explain this error in simple words")),  # tr: an example of what the user can say
-        mode=N_("It can only read files, and only in its own folder."),  # tr: the safe mode a command-line app runs in
-        login_args=("login",),
-        desktop_name="Grok Build", desktop_paths=_CURSOR_DESKTOP,
-        desktop_shortcuts=(r"Grok Build\Grok Build.lnk", "Grok Build.lnk"),
-    ),
-    CliPreset(
-        "cursor", "Cursor",
-        N_("Ask Cursor's agent a question, through its command-line tool on this PC."),  # tr: what the Cursor connection does
-        "cursor-agent",
-        # Cursor's headless CLI: print mode with one JSON result whose .result is the answer; "ask" mode only
-        # reads, and without --force it changes no file. --trust: its own empty folder, no trust question.
-        ("-p", "--output-format", "json", "--mode", "ask", "--trust", QUESTION),
-        install_url="https://cursor.com/docs/cli/installation",
-        sign_in_hint=N_("Press Sign in: a window opens where Cursor signs you in with your Cursor account."),  # tr: how to sign in to Cursor's command-line app; "Sign in" is a button
-        known_paths=(r"%LOCALAPPDATA%\cursor-agent\cursor-agent.cmd", r"%LOCALAPPDATA%\cursor-agent\agent.cmd",
-                     r"%USERPROFILE%\.local\bin\cursor-agent.exe"),
-        output="json", json_field="result",
-        examples=(N_("Ask Cursor how this website's code is organised"),),  # tr: an example of what the user can say
-        mode=N_("Ask mode: it reads and answers, and changes nothing."),  # tr: the safe mode a command-line app runs in
-        login_args=("login",), status_args=("status",),
-        fallback_args=("-p", "--output-format", "json", QUESTION),
-        desktop_name="Cursor", desktop_paths=_CURSOR_DESKTOP, desktop_shortcuts=("Cursor.lnk", r"Cursor\Cursor.lnk"),
-    ),
+    _GROK_BUILD,
 )
 
 
@@ -351,7 +388,7 @@ class Catalog:
     def all(self) -> list[ServerSpec]:
         out = list(CURATED) + [p.spec(self.apps.get(p.id)) for p in CLI_PRESETS]
         if self.allow_own:
-            taken = {s.id for s in out}
+            taken = {s.id for s in out} | set(RENAMED)  # an old id stays the ready-made entry's: never someone else's
             out += [s for s in self.own if s.id not in taken]
         return out
 
