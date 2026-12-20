@@ -28,7 +28,7 @@ from . import shell_glass as SG
 from . import widgets as W
 from .receipt_view import ReceiptView
 from ..brain.evidence import CHECKED_LABEL, UNCONFIRMED_LABEL
-from ..core import allow_all
+from ..core import allow_all, branding
 from .bridge import AppContext
 from .i18n import N_, tr, tr_n
 
@@ -118,8 +118,10 @@ def when_text(epoch: float, now: float | None = None) -> str:
               year=then.tm_year)  # tr: an older date such as "3 Jan 2025": order it as your language does
 
 
-def steps_from_rows(rows: list[dict]) -> list[dict]:
-    """Turn a run log into rows for ``StepList`` (text, state, detail, when)."""
+def steps_from_rows(rows: list[dict], subscriber: bool = False) -> list[dict]:
+    """Turn a run log into rows for ``StepList`` (text, state, detail, when). For a ``subscriber``, a detail
+    or an error that names a service is said in Voxling's own words (core.branding)."""
+    plain = branding.neutral_sentence if subscriber else (lambda text: text)
     start = 0.0
     for r in rows:
         if r.get("kind") == "start":
@@ -151,7 +153,7 @@ def steps_from_rows(rows: list[dict]) -> list[dict]:
             if state not in W.STEP_STATES or state in ("pending", "running"):
                 ok = r.get("ok")
                 state = "failed" if ok is False else ("skipped" if state == "skipped" else "ok")
-            detail = str(r.get("detail") or r.get("error") or "")
+            detail = plain(str(r.get("detail") or r.get("error") or ""))
             # Step titles and details come from the planner and the executor, in English.
             shown_detail = tr(detail) if detail else ""
             if r.get("unasked") is True and state == "ok":
@@ -163,6 +165,8 @@ def steps_from_rows(rows: list[dict]) -> list[dict]:
         else:
             if not text:
                 continue
+            if kind == "error":
+                text = plain(text)
             shown = text if kind in _USER_KINDS else tr(text)
             template = _NOTE_KINDS.get(kind)
             if template:
@@ -675,8 +679,10 @@ class HistoryWindow(W.Window):
         if run.steps:
             bits.append(tr_n("{n} step", "{n} steps", run.steps))
         self.meta.setText("  ·  ".join(b for b in bits if b))
-        # The summary is written by the planner, in English.
-        self.summary.setText(tr(run.summary) if run.summary else "")
+        # The summary is written by the planner, in English. A subscriber's failed run says why in Voxling's words.
+        sub = branding.is_subscriber(self.ctx)
+        summary = branding.neutral_sentence(run.summary) if sub and run.summary and run.state != "done" else run.summary
+        self.summary.setText(tr(summary) if summary else "")
         theme.mark_script(self.summary, self.summary.text())
         self.summary.setVisible(bool(run.summary))
         try:
@@ -686,7 +692,7 @@ class HistoryWindow(W.Window):
         except Exception:
             rows = []
         self._show_receipts(receipts_from_rows(rows))
-        steps = steps_from_rows(rows)
+        steps = steps_from_rows(rows, sub)
         self.steps.set_steps(steps)
         self.steps.setVisible(bool(steps))
         self.no_steps.setVisible(not steps)

@@ -17,7 +17,7 @@ from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QFontMetricsF
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QPlainTextEdit, QVBoxLayout, QWidget
 
-from ..core import allow_all
+from ..core import allow_all, branding
 from ..core.config import Settings, data_dir, log_path
 from ..core.types import ProviderInfo
 from . import autostart, i18n, theme
@@ -215,7 +215,18 @@ OPENAI_LIVE_VOICES: tuple[tuple[str, str], ...] = (  # used when the module is n
 )
 
 
-def openai_voice_choices() -> list[tuple[str, str]]:
+def neutral_voice_choices(pairs: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """A subscriber's voice list: the same voice ids, named by number and how they sound ("Voice 3: Warm"),
+    never by the names the voices' maker gives them (core.branding)."""
+    rows = [("", tr("Default (Voxling chooses)"))]  # tr: the first choice in a subscriber's list of conversation voices
+    for n, (name, character) in enumerate(pairs, 1):
+        how = tr(character)
+        rows.append((name, tr("Voice {number}: {character}", number=n,  # tr: a voice in a subscriber's list, e.g. "Voice 3: warm"
+                              character=how[:1].upper() + how[1:])))
+    return rows
+
+
+def openai_voice_choices(subscriber: bool = False) -> list[tuple[str, str]]:
     """(value, label) for OpenAI Realtime's voices, in the interface language."""
     try:
         from ..brain.live.openai_realtime import REALTIME_VOICES
@@ -223,14 +234,18 @@ def openai_voice_choices() -> list[tuple[str, str]]:
         pairs = [(name, str(character)) for name, character in REALTIME_VOICES]
     except Exception:  # noqa: BLE001 - the engine module is not there yet
         pairs = list(OPENAI_LIVE_VOICES)
+    if subscriber:
+        return neutral_voice_choices(pairs)
     rows = [("", tr("Default (OpenAI chooses)"))]  # tr: the first choice in the list of OpenAI conversation voices
     for name, character in pairs:
         rows.append((name, tr("{voice}: {character}", voice=name.capitalize(), character=tr(character))))
     return rows
 
 
-def live_voice_choices() -> list[tuple[str, str]]:
+def live_voice_choices(subscriber: bool = False) -> list[tuple[str, str]]:
     """(value, label) for the conversation voice list, in the interface language."""
+    if subscriber:
+        return neutral_voice_choices(list(LIVE_VOICES))
     rows = [("", tr(LIVE_VOICE_DEFAULT))]
     for name, character in LIVE_VOICES:
         rows.append((name, tr("{voice}: {character}", voice=name,  # tr: a voice in a list, e.g. "Kore: firm"
@@ -342,6 +357,10 @@ class SettingsWindow(W.Window):
         root.addWidget(right, 1)
         self.header_height = 56
 
+        from .spending_page import _StatusRelay
+
+        self._plan_relay = _StatusRelay(self)  # a subscription status fetched on another thread, back on this one
+        self._plan_relay.got.connect(self._on_plan_status)
         builders = {
             "conversation": self._build_conversation, "models": self._build_models, "voice": self._build_voice,
             "shortcuts": self._build_shortcuts, "safety": self._build_safety, "privacy": self._build_privacy,
@@ -384,6 +403,7 @@ class SettingsWindow(W.Window):
         return lay
 
     def _card(self, page: QVBoxLayout, heading: str = "") -> QVBoxLayout:
+        head = None
         if heading:
             page.addSpacing(12)  # more room above a heading than below it
             head = W.label(heading, "section", wrap=True)
@@ -391,7 +411,12 @@ class SettingsWindow(W.Window):
             page.addWidget(head)
         frame, lay = W.card(18, 14)
         page.addWidget(frame)
+        self._last_card = tuple(w for w in (head, frame) if w is not None)  # to hide a whole card later
         return lay
+
+    def subscriber(self) -> bool:
+        """A Voxling key is saved: no service, model or company behind Voxling is named (core.branding)."""
+        return branding.is_subscriber(self.ctx)
 
     @staticmethod
     def _rows(card: QVBoxLayout, *rows: QWidget) -> None:
@@ -514,15 +539,17 @@ class SettingsWindow(W.Window):
             tr("Mute button beside the orb"),
             tr("During a conversation, a small button next to the orb mutes your microphone."),
             self.live_mute_button)
+        self.web_search_row = W.setting_row(
+            tr("Search the web for current facts"),
+            tr("For news, weather, prices and other things that change, Voxling asks Google Search. "
+               "Everything else it answers from what it knows."), self.live_web_search)
         self._rows(
             how,
             self.interaction_row,
             self.live_voice_row,
             self.live_talk_row,
             self.arabic_dialect_row,
-            W.setting_row(tr("Search the web for current facts"),
-                          tr("For news, weather, prices and other things that change, Voxling asks Google Search. "
-                             "Everything else it answers from what it knows."), self.live_web_search),
+            self.web_search_row,
             self.speaker_row,
             self.noise_row,
             W.setting_row(tr("Captions on screen"), tr("Shows what you and Voxling say, next to the orb."),
@@ -533,6 +560,7 @@ class SettingsWindow(W.Window):
         # Which AI holds a conversation, and with the provider's own model how it hears and speaks
         # (brain/live/voice_parts.py). Rows show only when they apply.
         talk = self._card(page, tr("Who holds conversations"))  # tr: a group of settings: which AI hears and answers in a conversation
+        self.talk_card = self._last_card  # hidden for a subscriber: Voxling holds every conversation
         self.live_engine = W.Combo()
         self.live_engine.setMinimumWidth(300)
         self.live_engine.setAccessibleName(tr("Who holds conversations"))
@@ -700,13 +728,26 @@ class SettingsWindow(W.Window):
         from ..brain.live.engines import conversation_vendor
 
         engine = conversation_vendor(s, self.ctx.secrets)
-        voices = openai_voice_choices() if engine == "openai" else live_voice_choices()
+        sub = self.subscriber()
+        voices = openai_voice_choices(sub) if engine == "openai" else live_voice_choices(sub)
         if s.live_voice and s.live_voice not in dict(voices) and engine != "openai":
-            voices.append((s.live_voice, s.live_voice))  # a name typed in an older version
+            # A name typed in an older version.
+            voices.append((s.live_voice, tr("Your own voice choice") if sub else s.live_voice))  # tr: a subscriber's voice typed into the settings file
         self.live_voice.set_items(voices, s.live_voice if s.live_voice in dict(voices) else "")
-        self.live_voice_row.description_label.setText(
-            tr("The OpenAI voice Voxling talks with in a conversation.") if engine == "openai"
-            else tr("The Google voice Voxling talks with in a conversation."))
+        if sub:
+            self.live_voice_row.description_label.setText(tr("The voice Voxling talks with in a conversation."))
+            self.web_search_row.description_label.setText(
+                tr("For news, weather, prices and other things that change, Voxling searches the web. "
+                   "Everything else it answers from what it knows."))
+        else:
+            self.live_voice_row.description_label.setText(
+                tr("The OpenAI voice Voxling talks with in a conversation.") if engine == "openai"
+                else tr("The Google voice Voxling talks with in a conversation."))
+            self.web_search_row.description_label.setText(
+                tr("For news, weather, prices and other things that change, Voxling asks Google Search. "
+                   "Everything else it answers from what it knows."))
+        for w in self.talk_card:
+            w.setVisible(not sub)
         self.live_web_search.set_checked(bool(getattr(s, "live_web_search", True)))
         talk = getattr(s, "live_talk", "little")
         talk = talk if talk in TALK_HELP else "little"
@@ -755,6 +796,18 @@ class SettingsWindow(W.Window):
         page = self._new_page("models", tr("Your key"), tr("Voxling uses your own key to understand you, see your "
                                                            "screen and decide what to do. One Gemini or OpenAI key "
                                                            "covers it all, conversations included."))
+        self.models_lead = page.itemAt(1).widget()
+        # A subscriber's plan, in place of the services: only "Voxling" is named (core.branding).
+        plan_card = self._card(page)
+        self.plan_card = self._last_card
+        self.plan_name = W.label("", "strong", wrap=True)
+        self.plan_row = W.setting_row(tr("Voxling subscription"), "", self.plan_name)  # tr: a row on the Your key page for a subscriber
+        self.manage_plan = W.button(tr("Manage subscription"), "secondary")  # tr: opens the page to change or cancel the plan and see invoices
+        self.manage_plan.clicked.connect(self._manage_plan)
+        self.manage_row = W.setting_row(tr("Your plan"), tr("Change or cancel your plan, and see your invoices."),  # tr: the Voxling subscription plan
+                                        self.manage_plan)
+        self._rows(plan_card, self.plan_row, self.manage_row)
+        self._plan_status = None
         card = self._card(page)
         self.provider = W.Combo()
         self.provider.setMinimumWidth(300)
@@ -783,6 +836,7 @@ class SettingsWindow(W.Window):
 
         # Names of the service's own versions: for people who know them. The defaults just work.
         tune = self._card(page, tr("For experts"))
+        self.tune_card = self._last_card  # a subscriber has no models to pick
         tune.addWidget(W.label(tr("Voxling picks all of these for you. Change them only if you know you need to."),
                                "muted", wrap=True))
         self.model = W.ModelPicker()
@@ -858,6 +912,16 @@ class SettingsWindow(W.Window):
 
     def _load_models(self) -> None:
         s = self.ctx.settings
+        sub = self.subscriber()
+        for w in (*self.plan_card, *self.tune_card):
+            w.setVisible(sub if w in self.plan_card else not sub)
+        if sub:
+            self._load_plan()
+            return
+        self.models_lead.setText(tr("Voxling uses your own key to understand you, see your screen and decide what to "
+                                    "do. One Gemini or OpenAI key covers it all, conversations included."))
+        W.show_row(self.provider_row, True)
+        self.key_row._sep.setVisible(True)
         rows = [(info.id, W.provider_label(info)) for info in W.catalog()]
         vendor = "demo" if W.is_demo(s.vendor()) else s.vendor()
         if vendor not in [r[0] for r in rows]:
@@ -873,6 +937,51 @@ class SettingsWindow(W.Window):
         if not self.fast.hasFocus():
             self.fast.setText(self._fast_display(s.fast_provider))
         self._load_live_model()
+
+    def _load_plan(self) -> None:
+        """A subscriber's Your key page: the plan, Manage subscription and the Voxling key. No service list,
+        no model pickers, no address."""
+        from ..core import subscription as S
+
+        self.models_lead.setText(tr("Your Voxling subscription covers everything: understanding you, seeing your "
+                                    "screen and conversations."))
+        for row in (self.provider_row, self.base_url_row, self.open_models_row):
+            W.show_row(row, False)
+        self.key_row._sep.setVisible(False)  # the key is the card's first row
+        if self.key.info is not W.VOXLING_KEY:
+            self.key.set_provider(W.VOXLING_KEY)
+        self.key_row.title_label.setText(tr("Voxling key"))  # tr: the key from the Voxling subscription email
+        self.key_row.description_label.setVisible(True)
+        sub = S.subscription()
+        self._plan_status = sub.cached(self.ctx.secrets)
+        self._show_plan_status()
+        sub.refresh(self.ctx.secrets, self._plan_relay.got.emit)
+        speed = self.ctx.settings.planner_speed if self.ctx.settings.planner_speed in SPEED_HELP else "balanced"
+        if self.planner_speed.value() != speed:
+            self.planner_speed.set_value(speed)
+        self.speed_row.description_label.setText(tr(SPEED_HELP[speed]))
+        self.where.set("info", W.privacy_sentence(self.ctx.settings, self.ctx.secrets))
+
+    def _show_plan_status(self) -> None:
+        st = self._plan_status
+        self.plan_name.setText(st.plan if st is not None else tr("Voxling subscription"))  # tr: shown while the plan's name is not known
+        self.manage_plan.setEnabled(bool(st is not None and st.portal))
+        self.manage_row.description_label.setText(
+            tr("Change or cancel your plan, and see your invoices.") if st is not None and st.portal
+            else tr("This opens once Voxling reaches your account."))  # tr: under Manage subscription while the account can't be reached
+
+    def _on_plan_status(self, status: object) -> None:
+        from ..core import subscription as S
+
+        if not shiboken6.isValid(self) or not shiboken6.isValid(self.plan_name):
+            return
+        self._plan_status = status if isinstance(status, S.SubscriptionStatus) else None
+        self._show_plan_status()
+
+    def _manage_plan(self) -> None:
+        st = self._plan_status
+        if st is not None and st.portal:
+            W.open_url(st.portal)
 
     def _show_vendor(self, vendor: str, model: str) -> None:
         s = self.ctx.settings
@@ -969,6 +1078,9 @@ class SettingsWindow(W.Window):
     def _on_key_changed(self) -> None:
         # The key itself lives in the secret store; saving tells the controller to pick it up.
         self.bridge.settingsSaved.emit()
+        if self.key.info is W.VOXLING_KEY and not self.subscriber():
+            self.refresh()  # the Voxling key was removed: the services and models show again
+            return
         self._refresh_voice_status()
         self.where.set("info", W.privacy_sentence(self.ctx.settings, self.ctx.secrets))
         self._load_privacy()
@@ -1080,9 +1192,10 @@ class SettingsWindow(W.Window):
 
         s, secrets = self.ctx.settings, self.ctx.secrets
         current = s.stt or "auto"
+        sub = self.subscriber()
         rows = [(value, tr(text)) for value, text in STT_BASE]
         cloud = [(spec, label) for spec, label in W.stt_choices()
-                 if spec == current or read_key(secrets, spec.split(":", 1)[0])]
+                 if not sub and (spec == current or read_key(secrets, spec.split(":", 1)[0]))]
         rows[1:1] = cloud
         try:
             from ..voice.stt import LABELS as STT_LABELS, resolve_auto
@@ -1093,9 +1206,11 @@ class SettingsWindow(W.Window):
         if auto:
             vendor = auto.split(":", 1)[0]
             now = tr("on this PC") if vendor == "local" else STT_LABELS.get(vendor, vendor)  # tr: where speech is turned into text
+            if sub and vendor != "local":
+                now = branding.PUBLIC_NAME
             rows[0] = ("auto", tr("Automatic (now: {service})", service=now))  # tr: {service} is where speech goes now
         if current not in [r[0] for r in rows]:
-            rows.append((current, current))
+            rows.append((current, branding.PUBLIC_NAME if sub else current))
         return rows
 
     def _tts_engine_value(self) -> str:
@@ -1117,14 +1232,16 @@ class SettingsWindow(W.Window):
         from ..brain.providers.base import read_key
 
         s = self.ctx.settings
+        sub = self.subscriber()
         engine = conversation_vendor(s, self.ctx.secrets)
+        service = branding.PUBLIC_NAME if sub else LIVE_LABELS.get(engine, engine)
         self.voice_lead.setText(
             tr("Only for holding to talk and for typed requests. In a conversation, {service} hears you.",
-               service=LIVE_LABELS[engine]) if engine
+               service=service) if engine
             else tr("How Voxling hears you when you hold the shortcut to talk, and how it reads its answers aloud."))
         self.tts_enabled_row.description_label.setText(
             tr("For typed requests and hold-to-talk. In a conversation, Voxling uses the {service} voice from the "
-               "Conversation page.", service=LIVE_LABELS[engine]) if engine
+               "Conversation page.", service=service) if engine
             else tr("For typed requests and hold-to-talk."))
         self.open_conversation_voice.setVisible(bool(engine))
         openai_key = bool(read_key(self.ctx.secrets, "openai"))
@@ -1132,7 +1249,10 @@ class SettingsWindow(W.Window):
         # The service is named in the lines above and below: a longer label is cut short in some languages.
         engines = [("match", tr("Same voice as conversations")),
                    ("windows", tr("Windows voices (free, stay on this PC)"))]
-        if openai_key:
+        if sub:
+            if choice == "openai":  # chosen before the subscription: kept, by no service's name
+                engines.append(("openai", tr("Voxling's other voices")))  # tr: a subscriber's choice of voice for spoken replies
+        elif openai_key:
             engines.append(("openai", tr("OpenAI voices (use your OpenAI key)")))
         elif choice == "openai":
             engines.append(("openai", tr("OpenAI voices (need an OpenAI key)")))
@@ -1161,6 +1281,8 @@ class SettingsWindow(W.Window):
         """The short line under "Speak with": where the words go and what it costs."""
         from ..brain.providers.base import read_key
 
+        if now in ("gemini", "openai") and self.subscriber():
+            return tr("Sends the answer's text to Voxling's service. It counts toward your plan.")  # tr: under the choice of voice, for a subscriber
         if now == "gemini":
             if not read_key(self.ctx.secrets, "gemini"):
                 return tr("No Gemini key is saved, so Windows voices read the answers.")
@@ -1180,21 +1302,23 @@ class SettingsWindow(W.Window):
         self.tts_engine_row.description_label.setText(note)
         self.tts_engine_row.description_label.setVisible(bool(note))
         voice_note = ""
+        sub = self.subscriber()
         if choice == "match" and now == "openai":
-            rows = openai_voice_choices()
+            rows = openai_voice_choices(sub)
             if s.live_voice and s.live_voice not in dict(rows):
                 rows.append((s.live_voice, s.live_voice))
             self.tts_voice.set_items(rows, s.live_voice)
             voice_note = tr("Also the voice in conversations.")
         elif choice == "match" and now == "gemini":
-            rows = live_voice_choices()
+            rows = live_voice_choices(sub)
             if s.live_voice and s.live_voice not in dict(rows):
                 rows.append((s.live_voice, s.live_voice))
             self.tts_voice.set_items(rows, s.live_voice)
             voice_note = tr("Also the voice in conversations.")
         elif choice == "openai":
             current = s.tts.split(":", 1)[1] if ":" in s.tts else OPENAI_VOICES[0]
-            rows = [(v, v.capitalize()) for v in OPENAI_VOICES]
+            rows = ([(v, tr("Voice {number}", number=n)) for n, v in enumerate(OPENAI_VOICES, 1)] if sub  # tr: a subscriber's voice, by number
+                    else [(v, v.capitalize()) for v in OPENAI_VOICES])
             if current not in OPENAI_VOICES:
                 rows.append((current, current))
             self.tts_voice.set_items(rows, current)
@@ -1205,7 +1329,8 @@ class SettingsWindow(W.Window):
             self.tts_voice.set_items(rows, s.tts_voice)
         self.tts_voice_row.description_label.setText(voice_note)
         self.tts_voice_row.description_label.setVisible(bool(voice_note))
-        pace = tr("Google's voices follow this roughly.") if now == "gemini" else ""  # tr: under the speed slider
+        pace = "" if now != "gemini" else (tr("Voxling's voices follow this roughly.") if sub  # tr: under the speed slider, for a subscriber
+                                           else tr("Google's voices follow this roughly."))  # tr: under the speed slider
         self.tts_rate_row.description_label.setText(pace)
         self.tts_rate_row.description_label.setVisible(bool(pace))
 
@@ -1313,8 +1438,11 @@ class SettingsWindow(W.Window):
             from ..voice.tts import CLOUD_LABELS
 
             note = self.voice_rows[-1].description_label
-            note.setText(tr("{service} did not answer, so a Windows voice spoke instead.",
-                            service=CLOUD_LABELS[name]))
+            if self.subscriber():
+                note.setText(tr(branding.VOICE_FELL_BACK))
+            else:
+                note.setText(tr("{service} did not answer, so a Windows voice spoke instead.",
+                                service=CLOUD_LABELS[name]))
             W.set_tone(note, "warn")
 
     # ------------------------------------------------------------------ Shortcuts
@@ -1495,6 +1623,7 @@ class SettingsWindow(W.Window):
     def _build_spending(self) -> None:
         page = self._new_page("spending", tr("Spending"), tr("What Voxling costs at the AI service you chose, and the "
                                                              "limits you set on it."))
+        self.spending_lead = page.itemAt(1).widget()
         from .spending_page import SpendingPage
 
         self.spending = SpendingPage(self, page)
@@ -1671,7 +1800,8 @@ class SettingsWindow(W.Window):
     def _build_privacy(self) -> None:
         page = self._new_page("privacy", tr("Privacy"), tr("What leaves this PC, and what Voxling keeps on it."))
         leaves = self._card(page, tr("What leaves your computer"))
-        leaves.addWidget(W.label(W.disclosure_text(), wrap=True))
+        self.disclosure_label = W.label(W.disclosure_text(), wrap=True)
+        leaves.addWidget(self.disclosure_label)
         self.privacy_now = W.StatusLine()
         leaves.addWidget(self.privacy_now)
         self.accepted = W.label("", "caption", wrap=True)
@@ -2236,6 +2366,7 @@ class SettingsWindow(W.Window):
     # ---- the decision model
     def _build_decider(self, page: QVBoxLayout) -> None:
         card = self._card(page, tr("Decision model"))  # tr: a fast AI model that only answers yes-or-no and pick-one questions
+        self.decider_card = self._last_card  # a subscriber has no models to pick
         card.addWidget(W.label(tr("Answers quick questions about the screen, such as “is this step done?” or "
                                   "“which of these buttons is it?”, much faster than the chat model."),
                                "muted", wrap=True))
@@ -2286,6 +2417,8 @@ class SettingsWindow(W.Window):
     def _load_decider(self) -> None:
         from ..brain.decide import DECIDERS
 
+        for w in self.decider_card:
+            w.setVisible(not self.subscriber())
         s = self.ctx.settings
         choice = s.decider if s.decider in DECIDERS else "auto"
         if self.decider.data() != choice:
@@ -2362,8 +2495,7 @@ class SettingsWindow(W.Window):
             W.setting_row(tr("Licence"), tr("Free and open source."), W.label("MIT")),  # tr: the software licence
             W.setting_row(tr("Credit"), tr("Built on ideas from Freefall (MIT)."), self.freefall_link),
             W.setting_row(tr("Source code"), tr("Read it, report a problem, or help out."), self.project_link),
-            W.setting_row(tr("No telemetry"), tr("Voxling sends nothing to its makers. Your screen and voice go only "
-                                                 "to the service whose key you added."), None),
+            self._telemetry_row(),
         )
         self._build_updates(page)
         row = QHBoxLayout()
@@ -2378,6 +2510,11 @@ class SettingsWindow(W.Window):
         page.addStretch(1)
         self.welcome_again.clicked.connect(self.bridge.showOnboardingRequested)
         self.open_logs.clicked.connect(lambda: W.open_folder(log_path().parent))
+
+    def _telemetry_row(self) -> QWidget:
+        self.telemetry_row = W.setting_row(tr("No telemetry"), tr("Voxling sends nothing to its makers. Your screen and voice go only "
+                                                                  "to the service whose key you added."), None)
+        return self.telemetry_row
 
     def _build_updates(self, page: QVBoxLayout) -> None:
         from . import updates
@@ -2437,6 +2574,16 @@ class SettingsWindow(W.Window):
 
     def _load_about(self) -> None:
         self.check_updates.set_checked(self.ctx.settings.check_updates)
+        sub = self.subscriber()
+        self.telemetry_row.description_label.setText(
+            tr("Voxling collects nothing about how you use it. Your screen and voice go only to Voxling's service, "
+               "while it works for you.") if sub
+            else tr("Voxling sends nothing to its makers. Your screen and voice go only to the service whose key you added."))
+        # The pages whose words name a service: the plan's words for a subscriber.
+        self.spending_lead.setText(
+            tr("How much of your plan you have used, and when it starts again.") if sub  # tr: the Spending page's lead for a subscriber
+            else tr("What Voxling costs at the AI service you chose, and the limits you set on it."))
+        self.disclosure_label.setText(W.disclosure_text(sub))
 
     # ------------------------------------------------------------------ refresh
     def apply_theme(self) -> None:

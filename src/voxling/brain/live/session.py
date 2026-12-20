@@ -51,6 +51,7 @@ from typing import Any, Awaitable, Callable
 
 from ...core import allow_all, private
 from ...core import spending
+from ...core.branding import is_subscriber
 from ...core.config import Settings
 from ...core.text import N_, fmt, fmt_n
 from ...core.types import Frame, Provider, ProviderError, frame_diff
@@ -486,7 +487,8 @@ class LiveSession:
             instruction = system_instruction(d.settings.mode, self._language, catalogue,
                                              getattr(d.settings, "arabic_dialect", "match"), web_search=searches,
                                              fallback=self._fallback,
-                                             talk=getattr(d.settings, "live_talk", "little"))
+                                             talk=getattr(d.settings, "live_talk", "little"),
+                                             subscriber=is_subscriber(d.secrets))
             if not getattr(d.settings, "camera_allowed", False):
                 instruction += ("\nThe camera is off in Settings: you have no camera tool. If the user asks you to "
                                 "look through the camera, tell them they can turn on \"Let Voxling look through the "

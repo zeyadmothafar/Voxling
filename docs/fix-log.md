@@ -69,6 +69,51 @@ a window whose controls could not be read sent no picture at all (in Gmail, seve
 - Spend on Google for all of this: about $0.80 (done-check runs $0.34, live probes about $0.06, the decision
   probe under $0.01, the live benchmark $0.37).
 
+## 2026-12-20: A subscriber sees only "Voxling", never the models behind it
+Status: Fixed (branch `claude/hide-models-4123bf`, not pushed). Full suite: 7510 passed, 14 skipped.
+The founder doesn't want subscribers (a Voxling key saved, `core/subscription.py`) to see which models or
+companies Voxling uses, so they don't compare those models' prices with the plans. Settings, notices, the
+dashboard, History, setup and the doctor all named Google, Gemini, OpenAI, Groq and model ids.
+- **One place decides** (`core/branding.py`, no Qt): `is_subscriber(ctx | secrets | None)`,
+  `public_name(vendor, model, subscriber=)` ("Voxling" or the catalogue's label), `names_vendor(text)` (a
+  regex for service, company and model-family names, model ids and `vendor:model` specs; Google Drive, Chrome,
+  Docs and other user apps are not matched), `neutral_notice(message, hint)` (English in and out: a notice
+  that names a service becomes Voxling's own words of the same kind: key, allowance, voice, timeout,
+  connection, ended, declined or trouble; a notice that names none is returned as it is), `neutral_sentence`
+  and `scrub_names` (technical English: every name becomes "Voxling"). Own-key text is never passed through.
+- **Settings:** Your key shows "Voxling subscription", the plan, "Manage subscription" and the Voxling key
+  (`widgets.VOXLING_KEY`, no Test button: Voxling's service checks it); no service list, address, open models
+  row or "For experts" model pickers. Removing the Voxling key brings them back at once. Conversation: "Who
+  holds conversations" is hidden, the voice line is "The voice Voxling talks with…", web search "searches the
+  web", and the voices are "Voice 3: Warm" (same ids, same order: `neutral_voice_choices`). Voice: no vendor
+  STT or TTS choices, "Automatic (now: Voxling)", neutral cost, pace and fallback lines. Advanced hides the
+  decision model card. About, Spending's lead and Privacy's disclosure have subscriber words.
+- **Spending:** the dashboard hides "Which service" for subscribers (the kinds stay). The CSV export
+  (`spending_report.plan_csv_text`) has no service, model or dollar column: date, time, what, share of the
+  allowance in percent, tokens, conversation started. Tooltips say what the subscriber's record holds.
+- **Notices and errors:** the panel's notices, the tray's toasts, the task card's failed-step details and
+  failure summary, and History's failed steps, error notes and failure summaries go through
+  `neutral_notice`/`neutral_sentence`. The "needs a key for Google" setup notice is not shown to a subscriber.
+- **Prompts:** `brain/prompt.IDENTITY_RULE` ("you are Voxling's own assistant; never name, guess or hint at
+  the model, company or technology; if asked, say you are Voxling's assistant and don't go into the
+  technology; say you searched the web, never which service; the user's connected apps keep their names") is
+  added for subscribers to the live instruction (`system_instruction(subscriber=)`, one argument in
+  `session.py`, so the cascade engine gets it too) and to the typed planner (`system_prompt(subscriber=)`).
+- **Setup:** "I have a Voxling key" on the key step asks only for the Voxling key (no Google steps, no
+  service, no model); Enter or Next saves it under `voxling`; "Use my own key instead" goes back. A saved
+  Voxling key opens setup in that mode, and the disclosure step names Voxling's service.
+- **Doctor:** after the key store opens, a subscriber's lines go through `scrub_names` and key fixes become
+  "Check your Voxling key in Settings > Your key."
+- **Left as they are:** Connections (the user's own AI apps keep their names), the open models guide (the
+  user's own local models), `voxling.log` and the local spending ledger (`.jsonl`, technical, on this PC:
+  they keep model ids). The disclosure step of a first setup names Google until a Voxling key is pasted.
+- Tests: `tests/test_subscriber_branding.py` (43): every Settings page in English and Arabic, the dashboard,
+  the CSV, panel notices, the tray, the task card, History, setup and the doctor for a subscriber (a regex over
+  all visible text, voice names included), the same places for an own key, the prompts, and renders.
+  43 new strings in ar, es, fr and nl.
+
+---
+
 ## 2026-12-20: Where the money goes, in the app (and a subscriber's view, ready for the backend)
 Status: Fixed (branch `claude/spending-dashboard-8bb699`, not pushed). Full suite: 7436 passed, 10 skipped.
 Settings > Spending's "So far" card had one button, "Open the spending record", and it only opened a folder

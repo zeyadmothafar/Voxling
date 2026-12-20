@@ -105,16 +105,31 @@ Skills: name(arguments; ? marks optional ones): what it does
 """
 
 
-def system_prompt(mode: str, coordinate_space: str, grammar: str, skills: str = "") -> str:
+# For a Voxling subscriber (core.branding): the AI is simply Voxling. The models and companies behind it
+# are never named, so subscribers do not compare those models' prices with the plans.
+IDENTITY_RULE = (
+    "Who you are: you are Voxling's own assistant. Never name, guess or hint at the AI model, the company or the "
+    "technology behind you: no model or company names such as Gemini, Google, GPT, OpenAI, Claude, Anthropic, "
+    "Groq or Whisper, in anything you say, write or show. If the user asks which model or AI you are, who made "
+    "you or what runs you, say you are Voxling's assistant and that you don't go into the technology behind it, "
+    "then offer to help. When you look something up, say you searched the web, never which search service. Apps "
+    "the user connected on this PC (such as ChatGPT, Claude Code, Codex or Grok Build) are theirs: name those "
+    "as usual.")
+
+
+def system_prompt(mode: str, coordinate_space: str, grammar: str, skills: str = "", *,
+                  subscriber: bool = False) -> str:
     """The planner's system prompt. ``skills`` is the skill catalogue (``SkillRunner.catalogue``);
-    empty when background skills are off."""
+    empty when background skills are off. ``subscriber``: the user has a Voxling subscription
+    (``IDENTITY_RULE``)."""
     text = _CORE.format(coords=_COORDS.get(coordinate_space, _COORDS["pixels"]), grammar=grammar.strip())
     if skills.strip():
         text += "\n" + _SKILLS.format(catalogue=skills.strip(), workflow=DOCUMENT_WORKFLOW.strip())
-    return (text + "\n" + _MODE.get(mode, _MODE["background"]) + "\n"
+    text = (text + "\n" + _MODE.get(mode, _MODE["background"]) + "\n"
             + "When you talk to the user about modes, use the names they see: Practice (dry run), Show me how "
             "(guide), In the background, Use my mouse (drive). If the mode stops you doing what they asked, "
             "tell them which mode they are in and that they can switch in the panel under How Voxling works.\n")
+    return text + IDENTITY_RULE + "\n" if subscriber else text
 
 
 @dataclass

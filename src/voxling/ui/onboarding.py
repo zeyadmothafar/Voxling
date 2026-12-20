@@ -24,6 +24,7 @@ from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication, QKeyEvent, QPainter
 from PySide6.QtWidgets import QButtonGroup, QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
 
+from ..core import branding
 from . import first_run as FR
 from . import glass, i18n, theme
 from . import shell_glass as SG
@@ -195,6 +196,9 @@ class Onboarding(W.Window):
         self._loading = False
         self._practicing = False
         self._others_open = False
+        # A Voxling subscription: the key step asks only for the Voxling key and names no service
+        # (core.branding). On by itself when a Voxling key is saved.
+        self._voxling = branding.is_subscriber(ctx)
         self._key_problem = ""
         self._mode_pick = ""  # the mode picked on "How Voxling helps" (kept across a settings echo)
         self._kept_mode = ""  # a saved mode setup does not offer ("Use my mouse"), kept unless another is picked
@@ -335,7 +339,7 @@ class Onboarding(W.Window):
     def _build_disclosure(self) -> QWidget:
         page, lay = _page(tr("What leaves your computer"))
         frame, c = W.card(20, 16)
-        sentences = W.disclosure_points()
+        sentences = W.disclosure_points(branding.is_subscriber(self.ctx))
         self.disclosure_labels = []
         glyphs = (("info", "accent"), ("shield", "ok"), ("shield", "ok"))
         for i, sentence in enumerate(sentences):
@@ -427,8 +431,11 @@ class Onboarding(W.Window):
         self.other_link = W.LinkButton(tr("Other options"))  # tr: shows the other services and models on this PC
         self.other_link.setToolTip(tr("Another service, or a model that runs on this PC"))
         self.demo_link = W.LinkButton(tr("Try without a key"))
+        self.voxling_link = W.LinkButton(tr("I have a Voxling key"))  # tr: a link: the user subscribed to Voxling and got a key by email
+        self.voxling_link.setToolTip(tr("The key from your Voxling subscription email"))
         links.addWidget(self.other_link, 0, Qt.AlignmentFlag.AlignVCenter)
         links.addWidget(self.demo_link, 0, Qt.AlignmentFlag.AlignVCenter)
+        links.addWidget(self.voxling_link, 0, Qt.AlignmentFlag.AlignVCenter)
         self.demo_note = W.label("", "caption", wrap=True)
         lay.addWidget(self.demo_note)
         lay.addStretch(1)
@@ -442,6 +449,7 @@ class Onboarding(W.Window):
         self.key.changed.connect(self._refresh_key_parts)
         self.key.edited.connect(self._on_key_edited)
         self.demo_link.clicked.connect(self.use_demo)
+        self.voxling_link.clicked.connect(lambda: self.use_voxling_key(not self._voxling))
         self.other_link.clicked.connect(self._on_other_link)
         self.open_models_link.clicked.connect(self.open_models_guide)
         return page
@@ -788,7 +796,8 @@ class Onboarding(W.Window):
             return
         s = self.ctx.settings
         info = W.provider_info(vendor)
-        same = vendor == self._vendor and self.key.info is info
+        key_info = W.VOXLING_KEY if self._voxling else info  # a subscriber's key is the Voxling key
+        same = vendor == self._vendor and self.key.info is key_info
         self._vendor = vendor
         note = W.provider_note(info)
         self.provider_note.setText(note)
@@ -813,10 +822,10 @@ class Onboarding(W.Window):
             self.base_url.setPlaceholderText(W.BASE_URL_VENDORS[vendor])
             self.base_url.setText(s.base_urls.get(vendor, ""))
         if not same:
-            self.key.set_provider(info)  # this clears a typed key, so only when the provider really changed
+            self.key.set_provider(key_info)  # this clears a typed key, so only when the provider really changed
             self._set_key_problem("")
             self._clip_dismissed = False
-        self.key.show_get_key = vendor != RECOMMENDED_VENDOR  # Google has its own button above
+        self.key.show_get_key = vendor != RECOMMENDED_VENDOR and not self._voxling  # Google has its own button above
         self.key.get_key.setVisible(self.key.show_get_key and bool(info and info.key_url) and self.key.needs_key())
         self.key_label.setText(tr("Key") if (info is None or info.key_name) else "")
         self.key_label.setVisible(bool(info is None or info.key_name))
@@ -825,10 +834,43 @@ class Onboarding(W.Window):
         self.demo_note.setText(tr("Nothing here needs a key. You can add one later in Settings."))
         self.demo_note.setVisible(demo)
         self.show_others(self._others_open)  # another service in use keeps its choices in view
+        self._show_voxling_parts()
         if not from_settings:
             self._write_provider()
         self._refresh_key_parts()
         self._update_nav()
+
+    def use_voxling_key(self, on: bool = True) -> None:
+        """The key step asks for a Voxling subscription key (on) or the user's own key (off)."""
+        if bool(on) == self._voxling:
+            return
+        self._voxling = bool(on)
+        self.key.set_provider(W.VOXLING_KEY if self._voxling else W.provider_info(self._vendor))
+        self._set_key_problem("")
+        self._clip_dismissed = False
+        if not self._voxling:
+            self.use_google()
+        self._show_voxling_parts()
+        self._refresh_key_parts()
+        self._update_nav()
+
+    def voxling_mode(self) -> bool:
+        return self._voxling
+
+    def _show_voxling_parts(self) -> None:
+        """With a Voxling key: no service, no model, no Google steps; only the key."""
+        sub = self._voxling
+        self.voxling_link.setText(tr("Use my own key instead") if sub else tr("I have a Voxling key"))  # tr: a link back to the user's own AI key
+        self.voxling_link.setVisible(sub or not branding.is_subscriber(self.ctx))
+        self.other_link.setVisible(not sub)
+        self.demo_link.setVisible(not sub and not W.is_demo(self._vendor))
+        if sub:
+            self.others.setVisible(False)
+            self.google_steps.setVisible(False)
+            self.key.get_key.setVisible(False)
+            self.demo_note.setVisible(False)
+            self.key_label.setText(tr("Voxling key"))  # tr: the key from the Voxling subscription email
+            self.key_label.setVisible(True)
 
     def show_others(self, on: bool) -> None:
         """Other services and models on this PC, behind a link. A service other
@@ -851,8 +893,21 @@ class Onboarding(W.Window):
         return self._others_open
 
     def _refresh_key_parts(self) -> None:
-        google = self._vendor == RECOMMENDED_VENDOR
         saved = self.key.has_saved()
+        if self._voxling:
+            page = self.model_page.inner
+            self.google_steps.setVisible(False)
+            self.others.setVisible(False)
+            page.title_label.setText(tr("Connect your Voxling subscription"))  # tr: title of the key step for a subscriber
+            page.lead_label.setText(
+                tr("Your Voxling key is saved. Voxling is ready to hear you and see your screen.") if saved else
+                tr("Paste the Voxling key from your subscription email. Voxling keeps it in Windows Credential "
+                   "Manager, never in a file."))
+            page.lead_label.setVisible(True)
+            if saved:
+                self._show_clip_notice(False)
+            return
+        google = self._vendor == RECOMMENDED_VENDOR
         self.google_steps.setVisible(google and not saved)
         page = self.model_page.inner
         if google:
@@ -927,7 +982,7 @@ class Onboarding(W.Window):
         """Offer to paste when the clipboard holds a key for this service.
         The text is only matched against the key's pattern: never shown or kept."""
         if self._index != MODEL_STEP or self._clip_dismissed or not self.key.needs_key() \
-                or self.key.has_saved() or self.key.typed_key():
+                or self.key.has_saved() or self.key.typed_key() or self._voxling:
             self._show_clip_notice(False)
             return False
         found = FR.looks_like_key(self.clipboard_text(), self._vendor)

@@ -21,6 +21,11 @@ and 0.5.3 have draft releases.
   record of the days shown. With a Voxling subscription the same places show
   your plan, the share of this month's allowance used, about how many hours
   of conversation are left and the day it resets, and never dollars.
+- **With a Voxling subscription, the AI is simply Voxling.** Settings, notices,
+  the spending window and its CSV export, History, setup and the doctor name no
+  AI model or company; the conversation voices have plain names ("Voice 3:
+  Warm"); and Voxling answers "which model are you?" as Voxling's assistant.
+  Setup has "I have a Voxling key". With your own key everything shows as before.
 
 ### Fixed
 
