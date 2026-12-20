@@ -28,6 +28,10 @@ it, and GitHub's own first commit had it as author. Scans only looked at file di
 - Still reachable on GitHub by an old commit ID until GitHub Support purges them; the user can ask.
 - From now on the pre-push checks scan commit messages and authors too.
 - Also, from the main session: the version tests read `voxling.__version__` instead of a pinned 0.5.0.
+- **0.5.1** (orb + conversations with any provider): tag `v0.5.1` on `27001ed`; GitHub's full tests, the build
+  and the clean install test passed (silent install 6.7 s, start 0.56-0.87 s, uninstall leaves nothing).
+  `Voxling-Setup-0.5.1.exe` (92.4 MB) is on a private draft release. The pane-motion test now waits up to
+  10 s: 3 s failed on GitHub's Windows runner.
 
 ## 2026-12-20: The orb is now orange liquid glass, to match the brand
 Status: Fixed (branch `claude/orange-orb-b0d779`, not pushed).
