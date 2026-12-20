@@ -172,6 +172,7 @@ class Tray(QObject):
             (b.showPanelRequested, lambda: self.show_panel("orb")),
             (b.showSettingsRequested, self.show_settings),
             (b.showHistoryRequested, self.show_history),
+            (b.showHistoryAtRequested, self.show_history_at),
             (b.showOnboardingRequested, self.show_onboarding),
             (b.showExamplesRequested, self.show_examples),
             (b.askTextRequested, self._ask_again),
@@ -442,6 +443,12 @@ class Tray(QObject):
             self.history_window.saveAsWorkflow.connect(self._workflow_draft)
         self.history_window.reload()
         self.history_window.present()
+
+    def show_history_at(self, started: float) -> None:
+        """History, at the run that started about ``started`` (a conversation in the spending window)."""
+        self.show_history()
+        if self.history_window is not None:
+            self.history_window.show_run_near(started)
 
     def _workflow_draft(self, draft: dict) -> None:
         """History's "Save as workflow": the run's steps in Settings > Workflows, to check and name."""
