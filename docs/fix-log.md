@@ -16,6 +16,76 @@ updated.
 
 ---
 
+## 2026-12-20: The Gmail job: one Word document, the body replaced once, right to left
+Status: Fixed (branch `claude/gmail-compose-97a90b`, not pushed). Related tests pass; the full suite is in the
+session's report. Real browsers (hidden desktop, mock Gmail, `VOXLING_REAL_BROWSER_TESTS=1`): the edit checks pass
+in Chrome, Edge and Brave.
+"Summarise the Excel file, put it in Word, put it in a Gmail email, translate the body to Arabic, make it right to
+left" failed on the user's real Gmail in 0.5.3 (log 16:47–16:56, runs `20261220-164841-*`, `-165058-*`, `-165338-*`).
+The spoken language stayed English throughout.
+- **Two Word documents.** The second request ("more detailed and formatted in a better way") called
+  `office.word_new` again and made Document2. Now the runner remembers the Word document of the conversation
+  (`SkillRunner.last_doc`, renamed when it is saved). A later `word_new` changes that document: its text is
+  replaced (hidden `document` argument), or added to with `word_append` when the user said "add". This happens when
+  the request asks for a change (`DraftTracker.doc_change`: more detailed, better, translate, "put it in…"), or
+  when the same request writes the same content again. A new or separate copy is made when asked for
+  (`doc_new`/`doc_two`). The model cannot set `document` itself. If the user closed the document, a new one is made.
+- **An empty draft in 0.03 s.** `web.mail_draft` handed the address to the browser and returned without looking:
+  the draft opened, with no body and no file. The attach came before the document was saved, and the call was
+  withdrawn when the user spoke. Now a new draft is read back from the page (`read_compose`, up to 15 s), and the
+  result has `data.email`. If a field is missing, it says so with `verified` None, never "failed", because a retry
+  would open a second email. A signature is allowed.
+- **Saving blocked.** `office.word_save` without a path asked "Saves the changes over the Word file on disk?" for
+  Document2, which had no file, then failed "never saved". The live service had split "save the file on my
+  desktop" and "and then attach this file" into two lines, so the place was lost. Now a save of a never-saved
+  document (`office.never_saved_file`) becomes a save as a new file through `save_place`: to the place the user
+  named, or the usual "Where should I save it?". A line that starts with "and / then / ثم" keeps the line before's
+  save place (`tools._CONTINUES`).
+- **Reading blocked.** `office.word_read` asked because its path was in a protected area. That path led to no file:
+  the real path, found next, read without asking. Now `_found` maps a path that leads to no file to the file of
+  that name Voxling made in this conversation, or to the one file with that name on the Desktop, Documents or
+  Downloads, before the risk check. A file Voxling made asks nothing, and neither does a path in the profile of a
+  user the PC does not have (a guessed `C:\Users\User`). A missing file in a system folder still asks (the audit
+  tests).
+- **The body edit failed and act pasted on top.** UI Automation's `set_value` does nothing to Gmail's
+  contenteditable body ("did not take the text"). The model then pasted with `act` four times, adding text each
+  time. Now `replace_body`:
+  - focuses the body and selects only the body through its Text pattern;
+  - puts the new body on the clipboard as CF_HTML (`body_html`, `<div dir="rtl">` for Arabic) and plain text;
+  - posts Ctrl+V to the browser window. The keys are window messages with scan codes, and Ctrl is shown as held by
+    joining the browser's input thread for 0.35 s. No real keyboard is used and nothing is brought to the front.
+    On a hidden desktop this pastes in Chrome, Edge and Brave, and the page gets a real paste event with
+    text/html.
+  - reads the body back by words and counts (`body_check`). Chromium reads a right-to-left line with numbers in
+    another order. The result is ok only with exactly one copy and nothing else.
+  - if the paste came out with duplicates or leftover text, presses Ctrl+Z, checks the old body is back, and
+    retries once. Then it falls back to `set_value` and reports honestly.
+  - puts the user's clipboard back in every format that can be copied (`clipboard_save/restore`), unless something
+    else was copied meanwhile.
+- **Right to left never applied.** It now comes with the replace (the pasted HTML). For a direction-only change,
+  the body is pasted again as right-to-left text. Gmail's right-to-left button is only a fallback. `line_side`
+  joins the rectangles of one line, because a number in Arabic text is its own run and made the line read
+  "mixed".
+- **Never paste over a body with act.** In the prompt (`DOCUMENT_WORKFLOW`): always give the complete new body; to
+  translate, replace, never add; never paste or type into a body with act. In code, `LiveTools._mail_body_typing`
+  refuses an act type or paste into a Gmail or Outlook-on-the-web body that already has text. This covers a paste
+  aimed at the body, a paste after a click on the body, and typing into the focused body. The refusal names
+  `web.mail_draft` edit with the complete body. An empty body, other fields, and a PC with skills off still take
+  typing. The old "use act: click, ctrl+a, paste" advice in `rtl_summary` is gone.
+- **New `web.mail_read`:** reads the open email's to, subject, whole body (`UIAElements.full_text`; the controls
+  table keeps 200 characters), the files shown as attached, and the direction. It is read only.
+  `CATALOGUE_BUDGET` 6,905 → 6,964, exactly its line: every other line is byte for byte as before.
+- **A false pass.** The screen check asked only "does the screen show this request done". For an email,
+  `prompt.done_question` now adds: "the body contains only the requested text, once, in the requested language;
+  duplicated paragraphs, old text left in it or two languages mixed mean no". `CHECK_SYSTEM` has the same rule for
+  any written text.
+- Not done: Excel (`excel_new` twice) is not merged into one workbook. Filling over cells asks first, so it is a
+  follow-up. PowerPoint was already handled (`deck_created`). A Gmail signature inside the body is replaced along
+  with the old body.
+- Untested live: the posted Ctrl+V and Ctrl+Z on the user's real Gmail (only the mock page was tested), and whether
+  Gmail keeps `dir="rtl"` from pasted HTML. If it drops it, the right-to-left button is tried, and the result says
+  "not right to left" when that fails too.
+
 ## 2026-12-20: Release 0.5.3
 Status: Pushed (tag `v0.5.3`).
 Grok Build as one connection, and the spoken language staying put with drafts edited in place and

@@ -54,7 +54,7 @@ GROUP_TIMEOUT_S: dict[str, float] = {"office": 120.0, "images": 180.0}
 # Kinds whose question the setting "Ask before risky actions" may skip. Everything else always asks.
 SKIPPABLE_KINDS = frozenset({"files", "system"})
 ALWAYS_ASK_KINDS = frozenset({"delete", "send", "command", "install", "network", "privacy", "power", "quit"})
-CATALOGUE_BUDGET = 6_905  # bytes of skill catalogue in a prompt (room for office.do, office.excel_total_row, the three whole-job skills and files.find's count: the others stay as they were)
+CATALOGUE_BUDGET = 6_964  # bytes of skill catalogue in a prompt (room for office.do, office.excel_total_row, the three whole-job skills, files.find's count and web.mail_read: the others stay as they were)
 MAX_ARGS_TEXT = 20_000  # characters of arguments given as JSON text
 
 Confirm = Callable[[dict], Awaitable[bool]]
@@ -616,6 +616,7 @@ class DraftTracker:
         # a path. Preserve an explicit open request, never infer it from a
         # document's contents or from the mere presence of a file in Explorer.
         text = " ".join(request.casefold().replace("’", "'").split())
+        self.request = text
         self.deck_created = ""
         self.deck_pending = False
         self.deck_revision = bool(re.search(
@@ -651,6 +652,25 @@ class DraftTracker:
             and not re.search(r"\b(?:new|another|second|separate|different|other)\s+(?:\w+\s+){0,3}"
                               r"(?:email|e-mail|mail|draft|message|copy|version)\b|\b(?:copy|copies|duplicate)\b|"
                               r"(?:ايميل|إيميل|رسالة|مسودة)\s+(?:جديد|جديدة|ثاني|ثانية|آخر|اخرى|أخرى)", text))
+        # The Word document made earlier in this conversation is the one being talked about: "more detailed", "in
+        # Arabic", "put it in a Word document" change it (20 Dec: a second office.word_new made Document2 beside
+        # Document1). A new or separate one is made only when asked for; within one request, only when two are asked.
+        self.doc_two = bool(re.search(
+            r"\b(?:two|2|both|separate|another|second|extra)\b.{0,30}\b(?:documents?|docs?|files?|cop(?:y|ies)|"
+            r"versions?)\b|\b(?:a|separate|another)\s+copy\b|\bcop(?:y|ies) of\b|"
+            r"(?:مستند|ملف|وثيقة|نسخة)\s*(?:آخر|اخر|ثاني|ثانية|منفصل|منفصلة|أخرى|اخرى)", text))
+        self.doc_new = self.doc_two or bool(re.search(
+            r"\b(?:new|different|fresh)\s+(?:\w+\s+){0,2}(?:documents?|docs?|files?)\b|"
+            r"(?:مستند|ملف|وثيقة)\s*(?:جديد|جديدة)", text))
+        self.doc_change = bool(re.search(
+            r"\b(?:change|edit|update|fix|rewrite|redo|revise|improve|translate|reformat|format(?:ted|ting)?|expand|"
+            r"shorten|lengthen|replace|correct)\b|\bmore\s+(?:detail(?:s|ed)?|information|info|professional|formal|"
+            r"clear)\b|\b(?:better|shorter|longer|detailed|clearer|neater|nicer)\b|"
+            r"\b(?:make|put|turn|write|place)\s+(?:it|this|that|them|the\s+\w+)\b|"
+            r"\bin\s+(?:arabic|english|french|spanish|dutch|german)\b|"
+            r"(?:عدل|عدّل|غير|غيّر|ترجم|حسن|حسّن|اجعله|خليه|اكتبه|حطه|ضعه|بالعربي|بالإنجليزي|أكثر|اكثر|تفصيل|مفصل)", text))
+        self.doc_add = bool(re.search(r"\b(?:add|append|insert)\b|\bat the end\b|(?:أضف|اضف|ضيف|زود)", text)
+                            and not re.search(r"\b(?:detail(?:s|ed)?|instead|rewrite|replace|format(?:ting)?)\b", text))
         self.read_document = False
         self.opened_summary = False
         self.opened: set[bytes] = set()
@@ -689,6 +709,9 @@ class SkillRunner:
         self.last_mail: tuple[str, str, float] | None = None
         self.last_mail_files: set[str] = set()  # ... and the names of the files attached to it
         self._made_answered: set[bytes] = set()  # files.find calls the made files answered (a repeat searches the disk)
+        # The Word document made in this conversation (``same_document``): its name in Word, when, and the request
+        # (``DraftTracker``) that made it or last changed it.
+        self.last_doc: dict[str, Any] | None = None
 
     # ------------------------------------------------------------------ what exists
 
@@ -789,6 +812,8 @@ class SkillRunner:
                     self._undo_for[id(out)] = undo
             self._saved(name, args if info["args"] is None else info["args"], out)
             self._note_made(out.get("skill") or name, args if info["args"] is None else info["args"], out)
+            used = args if info["args"] is None else info["args"]
+            self._note_doc(str(out.get("skill") or name or ""), out, parse_args_text(used)[0])
             return out
         except asyncio.CancelledError:
             out = {"status": "cancelled"}
@@ -882,6 +907,8 @@ class SkillRunner:
             old = next((m for m in self.made if not m["path"] and m["name"] == doc), None)
             if old is not None:
                 self.made.remove(old)
+            if self.last_doc and self.last_doc.get("name") == doc:
+                self.last_doc = {**self.last_doc, "name": Path(path).name}  # Word calls it by its file name now
             self.made = [m for m in self.made if m["path"].casefold() != path.casefold()]
             self.made.append({"path": path, "name": Path(path).name, "app": old["app"] if old else "",
                               "ext": Path(path).suffix[1:], "title": old["title"] if old else ""})
@@ -1068,6 +1095,16 @@ class SkillRunner:
                                 f"done. {name}({hint}): {about}")
         if info["fixes"]:
             info["args"] = args
+        rerouted = ""
+        if name == "office.word_new":
+            args = {k: v for k, v in args.items() if k != "document"}  # only Voxling names the document to replace
+            redirect = self.same_document(args)
+            if redirect is not None and self.registry.get(redirect[0]) is not None:
+                rerouted, (name, args) = name, redirect
+                skill = self.registry[name]
+                info["args"] = args
+                log.info("skill office.word_new: the Word document of this conversation is still the one meant: "
+                         "%s it instead of making another", "adding to" if name == "office.word_append" else "replacing")
         ctx = SkillContext(settings=self.settings, secrets=self.secrets, mode=mode, events=self.events,
                            home=self.home, made=tuple(m["path"] for m in self.made if m["path"]))
 
@@ -1082,6 +1119,19 @@ class SkillRunner:
                 f"how they can do it themselves ({what}), step by step, pointing at the screen with draw. If they "
                 "want it done for them, offer to switch to In the background.", GUIDE_ERROR)
 
+        if name in ("office.word_save", "office.excel_save", "office.ppt_save") and not args.get("path") \
+                and mode != "guide":
+            # A document that was never saved has no file to save over (20 Dec: "Saves the changes over the Word file
+            # on disk?" was asked for Document2, then it failed "never saved"). It is saved as a new file instead,
+            # where this request's new files go: the place the user named ("on my desktop"), or the question.
+            from .office import never_saved_file
+
+            hit = await never_saved_file(name, args)
+            if hit is not None:
+                key, doc, file_name = hit
+                args = {**args, key: doc, "path": file_name}
+                info["args"] = args
+                log.info("skill %s: the document was never saved; saving it as a new file", name)
         if name in save_place.SAVERS:
             # Where a new file goes (Settings > General, "Ask me where to save each time"): decided once per
             # request, in the user's own folders only. A question for the user, or a refusal, runs nothing.
@@ -1269,6 +1319,20 @@ class SkillRunner:
                     self.last_mail_files = {Path(str(f)).name.casefold() for f in args.get("attachments") or []}
             return out
         out = await self._run(skill, name, args, ctx, risk.level)
+        if rerouted and not out["ok"] and re.search(r"No open document is called|Word is not open|No document is open",
+                                                    f"{out.get('summary', '')} {out.get('error', '')}"):
+            # The user closed it meanwhile: make the new document after all.
+            log.info("skill office.word_new: the document of this conversation is not open any more; making a new one")
+            self.last_doc = None
+            original = {k: v for k, v in args.items() if k != "document"}
+            if name == "office.word_append":
+                original = self._unappend(original)
+            name, skill = rerouted, self.registry[rerouted]
+            info["args"] = original
+            out = await self._run(skill, name, original, ctx, risk.level)
+        if rerouted and out["ok"]:
+            out["summary"] = (f"{out.get('summary', '')} This changed the document made earlier in this conversation "
+                              "instead of making a second one; if the user wants a separate copy, say so and ask.")
         if name == "office.ppt_new":
             drafts.deck_pending = out["status"] == TIMEOUT
         if out["ok"] and name in ("office.ppt_new", "office.ppt_update", "office.ppt_save", "office.ppt_read"):
@@ -1290,6 +1354,68 @@ class SkillRunner:
             drafts.read_document = True
             drafts.opened_summary = False
         return out
+
+    LAST_DOC_S = 1800.0  # a document made this long ago is not "the document" any more
+
+    def same_document(self, args: dict) -> tuple[str, dict] | None:
+        """(skill, args) when an office.word_new call means the Word document this conversation already made:
+        replace its text (office.word_new with ``document``), or add to its end (office.word_append) when the user
+        asked to add. None: make a new one (none made yet, too long ago, or the user asked for a new or separate
+        document). Within the request that made it, a second one only when two were asked for ("a separate copy")."""
+        last, drafts = self.last_doc, self.drafts
+        if not last or not last.get("name") or not getattr(drafts, "request", ""):
+            return None  # no request to go by (a step written out in full, a test): as asked
+        if last.get("request") is drafts:
+            # The same request again: a retry or a second try of the same document, not "a report and a letter".
+            if getattr(drafts, "doc_two", False) or not _same_content(last, args):
+                return None
+        elif (getattr(drafts, "doc_new", False)
+              or not (getattr(drafts, "doc_change", False) or getattr(drafts, "doc_add", False))
+              or time.monotonic() - float(last.get("when", 0)) > self.LAST_DOC_S):
+            return None
+        doc = str(last["name"])
+        if getattr(drafts, "doc_add", False):
+            paragraphs = list(args.get("paragraphs") or [])
+            if args.get("title"):
+                paragraphs.insert(0, {"style": "Title", "text": str(args["title"])})
+            out: dict = {"document": doc}
+            if paragraphs:
+                out["paragraphs"] = paragraphs
+            if args.get("text"):
+                out["text"] = args["text"]
+            return "office.word_append", out
+        return "office.word_new", {**args, "document": doc}
+
+    @staticmethod
+    def _unappend(args: dict) -> dict:
+        """office.word_append's arguments back as office.word_new's (its title was made the first paragraph)."""
+        out = {k: v for k, v in args.items() if k in ("paragraphs", "text")}
+        paragraphs = list(out.get("paragraphs") or [])
+        if paragraphs and isinstance(paragraphs[0], dict) and paragraphs[0].get("style") == "Title":
+            out["title"] = paragraphs.pop(0).get("text", "")
+            if paragraphs:
+                out["paragraphs"] = paragraphs
+            else:
+                out.pop("paragraphs", None)
+        return out
+
+    def _note_doc(self, name: str, out: dict, info_args: Any = None) -> None:
+        """Remember the Word document this conversation made, under its name in Word now (saving renames it)."""
+        if name not in ("office.word_new", "office.word_append", "office.word_save", "office.word_replace") or \
+                out.get("status") != DONE:
+            return
+        data = out.get("data") if isinstance(out.get("data"), dict) else {}
+        doc = str(data.get("document") or "")
+        if not doc:
+            return
+        if name == "office.word_new":
+            args = info_args if isinstance(info_args, dict) else {}
+            self.last_doc = {"name": doc, "when": time.monotonic(), "request": self.drafts,
+                             "title": " ".join(str(args.get("title") or "").casefold().split()),
+                             "words": _doc_words(args)}
+        elif self.last_doc and self.last_doc.get("name") in (doc, data.get("was")):
+            # Saving renames it in Word ("Document2" becomes "Summary.docx"); a change keeps it the one meant.
+            self.last_doc = {**self.last_doc, "name": doc, "when": time.monotonic()}
 
     LAST_MAIL_S = 1800.0  # a draft opened this long ago is not "the draft" any more
 
@@ -1421,6 +1547,25 @@ _MAKERS: dict[str, tuple[str, str, str]] = {
     "office.excel_to_word": ("Word", "docx", "document"),
 }
 MADE_KEPT = 40
+
+
+def _doc_words(args: dict) -> set[str]:
+    """The words of an office.word_new call's text (title, paragraphs, text), to tell the same document again."""
+    parts = [str(args.get("title") or ""), str(args.get("text") or "")]
+    for p in args.get("paragraphs") or []:
+        parts.append(str(p.get("text") or "") if isinstance(p, dict) else str(p))
+    return set(re.findall(r"\w{3,}", " ".join(parts).casefold()))
+
+
+def _same_content(last: dict, args: dict) -> bool:
+    """A second office.word_new in one request writes the same document: the same title, or mostly the same words."""
+    title = " ".join(str(args.get("title") or "").casefold().split())
+    if title and title == last.get("title"):
+        return True
+    old, new = set(last.get("words") or ()), _doc_words(args)
+    if not old or not new:
+        return not title and not last.get("title")
+    return len(old & new) / min(len(old), len(new)) >= 0.5
 SAVED_FIRST_KEY = "_saved_first"  # office.SAVED_FIRST_KEY: in prepared arguments, [(document name, saved path)]
 
 

@@ -196,6 +196,7 @@ def _clip():
             ("SetClipboardData", ctypes.c_void_p, [wintypes.UINT, ctypes.c_void_p]),
             ("IsClipboardFormatAvailable", wintypes.BOOL, [wintypes.UINT]),
             ("CountClipboardFormats", ctypes.c_int, []),
+            ("EnumClipboardFormats", wintypes.UINT, [wintypes.UINT]),
             ("GetClipboardSequenceNumber", wintypes.DWORD, []),
             ("RegisterClipboardFormatW", wintypes.UINT, [wintypes.LPCWSTR]),
             ("CreateWindowExW", wintypes.HWND, [wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
@@ -297,11 +298,22 @@ def rtl_html(text: str) -> str:
                    for line in lines)
 
 
-def cf_html(fragment: str) -> bytes:
+def body_html(text: str, rtl: bool) -> str:
+    """The HTML for a whole email body: one ``<div>`` paragraph a line (empty lines kept), right to left and
+    aligned right when ``rtl``."""
+    if rtl:
+        return rtl_html(text)
+    from html import escape
+
+    lines = str(text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    return "".join(f'<div dir="ltr">{escape(line) if line else "<br>"}</div>' for line in lines)
+
+
+def cf_html(fragment: str, rtl: bool = True) -> bytes:
     """The Windows "HTML Format" clipboard data for an HTML fragment (UTF-8, with its byte offsets)."""
     head = ("Version:0.9\r\nStartHTML:{0:010d}\r\nEndHTML:{1:010d}\r\nStartFragment:{2:010d}\r\n"
             "EndFragment:{3:010d}\r\n")
-    pre = '<html><body dir="rtl"><!--StartFragment-->'
+    pre = f'<html><body dir="{"rtl" if rtl else "ltr"}"><!--StartFragment-->'
     post = "<!--EndFragment--></body></html>"
     size = len(head.format(0, 0, 0, 0).encode("ascii"))
     start_html = size
@@ -345,7 +357,7 @@ def _foreground_app() -> str:
 FOREGROUND_APP: Callable[[], str] = _foreground_app
 
 
-def _clipboard_set_text(text: str | None, html: str | None = None) -> int | None:
+def _clipboard_set_text(text: str | None, html: str | None = None, rtl: bool = True) -> int | None:
     """Put ``text`` on the clipboard (None: leave it empty), out of the clipboard history; with ``html``
     (a fragment), the same text as "HTML Format" too, for editors that take rich text.
 
@@ -371,7 +383,7 @@ def _clipboard_set_text(text: str | None, html: str | None = None) -> int | None
                     k.GlobalFree(handle)
                     return None
                 html_id = u.RegisterClipboardFormatW("HTML Format") if html else 0
-                rich = _global_bytes(cf_html(html) + b"\0") if html_id else None
+                rich = _global_bytes(cf_html(html, rtl) + b"\0") if html_id else None
                 if rich is not None and not u.SetClipboardData(html_id, rich):
                     k.GlobalFree(rich)
                 for name in _PRIVATE_FORMATS:
@@ -385,6 +397,86 @@ def _clipboard_set_text(text: str | None, html: str | None = None) -> int | None
     finally:
         if owner:
             u.DestroyWindow(owner)
+
+
+# Clipboard formats whose data is not memory Voxling can copy (pictures as GDI handles, owner-drawn data), and the
+# ones Windows makes by itself from another (plain text from Unicode text, a bitmap from a DIB).
+_HANDLE_FORMATS = frozenset({2, 3, 9, 14, 0x80, 0x82, 0x83, 0x8E})
+_SYNTHESIZED = {1: 13, 7: 13, 2: 8, 17: 8}  # CF_TEXT, CF_OEMTEXT <- CF_UNICODETEXT; CF_BITMAP, CF_DIBV5 <- CF_DIB
+CLIPBOARD_KEEP_MAX = 64 * 1024 * 1024  # a bigger clipboard is not copied (it is not put back either)
+
+
+def clipboard_save() -> list[tuple[int, bytes]] | None:
+    """Everything on the clipboard that can be put back (text, HTML, pictures as DIB, files, app formats), as
+    (format, bytes). [] for an empty clipboard; None when it is busy or too big to keep."""
+    u, k = _clip()
+    if not _open_clipboard(None):
+        return None
+    try:
+        present: list[int] = []
+        fmt_id = 0
+        while True:
+            fmt_id = int(u.EnumClipboardFormats(fmt_id) or 0)
+            if not fmt_id:
+                break
+            present.append(fmt_id)
+        out: list[tuple[int, bytes]] = []
+        total = 0
+        for fmt_id in present:
+            if fmt_id in _HANDLE_FORMATS or _SYNTHESIZED.get(fmt_id) in present:
+                continue
+            handle = u.GetClipboardData(fmt_id)
+            if not handle:
+                continue
+            size = int(k.GlobalSize(handle) or 0)
+            ptr = k.GlobalLock(handle) if size else None
+            if not ptr:
+                continue
+            try:
+                total += size
+                if total > CLIPBOARD_KEEP_MAX:
+                    return None
+                out.append((fmt_id, ctypes.string_at(ptr, size)))
+            finally:
+                k.GlobalUnlock(handle)
+        return out
+    finally:
+        u.CloseClipboard()
+
+
+def clipboard_put(text: str, html: str | None = None, rtl: bool = True) -> int | None:
+    """Put ``text`` (and ``html``, a fragment, as "HTML Format") on the clipboard, out of its history. Returns the
+    clipboard's new sequence number, or None when it could not be had."""
+    body = str(text or "").replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n")
+    return _clipboard_set_text(body, html, rtl)
+
+
+def clipboard_restore(saved: list[tuple[int, bytes]] | None, seq: int | None) -> bool:
+    """Put back what ``clipboard_save`` kept, unless something else was copied since Voxling's own text went on
+    (``seq``). True when it was put back."""
+    if saved is None:
+        return False
+    u, k = _clip()
+    if seq is not None and _clipboard_seq() != seq:
+        return False  # the user (or an app) copied something since: that stays
+    owner = u.CreateWindowExW(0, "STATIC", None, 0, 0, 0, 0, 0, HWND_MESSAGE, None, None, None)
+    if not owner:
+        return False
+    try:
+        if not _open_clipboard(owner):
+            return False
+        try:
+            if not u.EmptyClipboard():
+                return False
+            for fmt_id, data in saved:
+                handle = _global_bytes(data)
+                if handle is not None and not u.SetClipboardData(fmt_id, handle):
+                    k.GlobalFree(handle)
+            return True
+        finally:
+            u.CloseClipboard()
+    finally:
+        u.DestroyWindow(owner)
 
 
 def _send_input(inputs: Sequence[INPUT]) -> int:

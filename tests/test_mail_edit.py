@@ -48,8 +48,21 @@ class EditMail(FakeMail):
     rtl_works: bool = True
     direction: str = "ltr"
     reads: bool = True  # the screen can tell which side the lines sit on
-    takes_text: bool = True
+    takes_text: bool = True  # UI Automation's set_value changes the body (real Gmail: it does not)
     selected: int = 0
+    # A posted Ctrl+V: "replace" puts the clipboard over the selected body (as a browser does), "append" adds it at
+    # the end (a page where the selection was lost), "nothing" (keys that never arrive).
+    paste: str = ""  # default: "replace" when set_value works, else "nothing" (an old fake page)
+    html_dir: bool = True  # the page keeps dir="rtl" of pasted HTML (Gmail might drop it)
+    clip: tuple = ("text", "the user's own clipboard")
+    clip_restored: int = 0
+    undo: list = None  # bodies before each paste, for Ctrl+Z
+    pasted: int = 0
+
+    def __post_init__(self):
+        self.undo = []
+        if not self.paste:
+            self.paste = "replace" if self.takes_text else "nothing"
 
     def elements(self, hwnd):
         out = [e for e in super().elements(hwnd) if e.name != "Subject"]
@@ -85,6 +98,35 @@ class EditMail(FakeMail):
         self.selected += 1
         return True
 
+    def read_text(self, element):
+        return {"Message Body": self.body, "Subject": self.subject, "To recipients": self.to}.get(element.name)
+
+    def clipboard_save(self):
+        return [self.clip]
+
+    def clipboard_put(self, text, html, rtl):
+        self.clip = ("voxling", text, html, rtl)
+        return 7
+
+    def clipboard_restore(self, saved, seq):
+        self.clip, self.clip_restored = saved[0], self.clip_restored + 1
+        return True
+
+    def post_ctrl_key(self, hwnd, letter):
+        self.acted.append((f"ctrl+{letter}", "posted"))
+        if letter == "z":
+            if self.undo:
+                self.body, self.direction = self.undo.pop()
+            return True
+        if self.paste == "nothing" or self.clip[0] != "voxling":
+            return True
+        _kind, text, html, _rtl = self.clip
+        self.undo.append((self.body, self.direction))
+        self.pasted += 1
+        self.body = text if self.paste == "replace" else f"{self.body}\n{text}"
+        self.direction = "rtl" if html and 'dir="rtl"' in html and self.html_dir else "ltr"
+        return True
+
 
 def _edit(fake, monkeypatch, tmp_path, **args):
     monkeypatch.setattr(webmail, "MAIL_UI", lambda: fake)
@@ -115,14 +157,15 @@ def test_subject_and_recipients_change_in_place_too(monkeypatch, fast, launched,
 
 def test_without_gmails_right_to_left_button_it_is_not_claimed_and_the_setting_is_explained_once(
         monkeypatch, fast, launched, tmp_path):
-    fake = EditMail(rtl_button=False)
+    fake = EditMail(rtl_button=False, html_dir=False)  # a page that drops the pasted HTML's direction
     result = _edit(fake, monkeypatch, tmp_path, body=ARABIC_BODY)
     assert result.ok and fake.body == ARABIC_BODY, "the text itself changed"
     assert result.verified is False and result.data["direction"] == "ltr"
     assert result.data["direction_reason"] == "no_rtl_button"
-    assert "The body is NOT right to left yet (the email shows no right-to-left button). Do not say it is." in (
+    assert ("The body is NOT right to left yet (pasting it again as right-to-left text did not change it, and the "
+            "email shows no right-to-left button). Do not say it is.") in (
         result.summary)
-    assert "Right-to-left editing support" in result.summary and "paste the whole body text again" in result.summary
+    assert "Right-to-left editing support" in result.summary and "Never try it with act" in result.summary
     again = _edit(fake, monkeypatch, tmp_path, rtl=True)
     assert "Right-to-left editing support" not in again.summary, "told once"
     assert "NOT right to left" in again.summary
@@ -137,7 +180,7 @@ def test_a_direction_the_screen_cannot_read_is_reported_as_set_but_unchecked(mon
 
 
 def test_a_button_that_changes_nothing_is_not_right_to_left(monkeypatch, fast, launched, tmp_path):
-    fake = EditMail(rtl_works=False)
+    fake = EditMail(rtl_works=False, html_dir=False)
     result = _edit(fake, monkeypatch, tmp_path, body=ARABIC_BODY)
     assert result.data["direction"] == "ltr" and result.data["direction_reason"] == "not_taken"
     assert result.verified is False and "NOT right to left" in result.summary
@@ -173,10 +216,12 @@ def test_a_new_arabic_draft_is_made_right_to_left_and_checked(monkeypatch, fast,
     result = run("web.mail_draft", {"service": "gmail", "subject": "الملخص", "body": ARABIC_BODY}, mail_ctx(tmp_path))
     assert len(launched) == 1 and result.ok and fake.direction == "rtl"
     assert result.data["direction"] == "rtl" and "checked on the screen" in result.summary
-    english = EditMail()
-    monkeypatch.setattr(webmail, "MAIL_UI", lambda: pytest.fail("an English draft needs no screen"))
+    english = EditMail(subject="Summary")
+    monkeypatch.setattr(webmail, "MAIL_UI", lambda: english)
     result = run("web.mail_draft", {"service": "gmail", "subject": "Summary", "body": english.body}, mail_ctx(tmp_path))
     assert result.ok and "direction" not in result.data
+    assert result.verified is True and result.data["email"]["body"] == english.body, "read back from the page"
+    assert not english.pasted, "an English draft is left as the page made it"
 
 
 # --------------------------------------------------------------------------- the runner: a change is an edit
@@ -235,7 +280,7 @@ def test_a_request_for_another_email_still_opens_one(monkeypatch, fast, launched
                                                                     "subject": "Hi", "body": "Hello"})
 
     out = asyncio.run(main())
-    assert out["ok"] and len(launched) == 2
+    assert out["ok"] and len(launched) == 2, out
 
 
 def test_the_change_patterns():

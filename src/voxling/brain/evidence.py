@@ -38,7 +38,7 @@ READ_ONLY_SKILLS = frozenset({
     "system.battery", "system.brightness_get", "system.datetime", "system.displays", "system.info",
     "system.network", "system.power_plans", "system.storage", "system.theme_get", "system.volume_get",
     "system.wifi_networks", "system.wifi_status",
-    "web.video_summary", "web.video_time",
+    "web.mail_read", "web.video_summary", "web.video_time",
 })
 
 

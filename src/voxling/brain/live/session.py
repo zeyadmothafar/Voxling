@@ -61,8 +61,8 @@ from ...win.capture import CaptureError
 from ..stall import run_blocking, within
 from .base import LiveBackend, LiveEvent, LiveUsage, Microphone, Speaker
 from . import keep_language as keep
-from .prompt import (DialectTrack, asked_language, language_code, language_name, named_languages, spoken_language,
-                     system_instruction)
+from .prompt import (DialectTrack, asked_language, done_question, language_code, language_name, named_languages,
+                     spoken_language, system_instruction)
 from .workflow_tool import INSTRUCTION as WORKFLOW_INSTRUCTION, workflow_spec
 from .timing import RequestTiming
 from .tools import _TOOL_NAMES, PRIVATE_OFF_NOTE, PRIVATE_ON_NOTE, SKILL_TOOL, LiveTools, close_camera, tool_specs
@@ -1998,7 +1998,8 @@ class LiveSession:
         if self._job_screen_checked or request != self._job_request or not self._can_remind(out_before):
             return
         self._job_screen_checked = True
-        question = {"question": f"Does the screen show this request done: {request[:300]}?", "compare": True}
+        front = getattr(getattr(getattr(self.tools, "_cache", None), "window", None), "title", "") or ""
+        question = {"question": done_question(request, str(front)), "compare": True}
         started = time.perf_counter()
         self.tool_started()
         # Like a tool call: it takes the tools' lock (an act the model starts meanwhile waits for it)

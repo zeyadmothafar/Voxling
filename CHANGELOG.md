@@ -11,6 +11,20 @@ and 0.5.3 have draft releases.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Changing a Gmail or Outlook email body now replaces it, once.** Voxling selects only the body and pastes the
+  new text over it, without your keyboard. Then it reads the body back: exactly one copy, nothing of the old text
+  left. Your clipboard is put back afterwards. A translation replaces the body and is never added to it. Arabic
+  comes out right to left. Voxling says it is right to left only when the screen shows it. Voxling no longer pastes
+  into an email body that already has text, and a new email is read back from the page.
+- **One Word document per job.** Asking again ("more detailed", "in Arabic", "put it in a Word document") changes
+  the document Voxling made instead of making a second one. A separate copy is made when you ask for one.
+- **Saving a new document no longer asks a needless yes/no question.** A document that was never saved goes where
+  you said ("on my desktop"), or Voxling asks where to save it. Reading a document Voxling just made needs no
+  approval.
+- **New:** Voxling can read the email open in the browser (to, subject, body, attached files) before changing it.
+
 ## [0.5.3] - draft release
 
 ### Changed
