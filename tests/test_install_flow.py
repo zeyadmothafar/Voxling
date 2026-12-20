@@ -464,7 +464,7 @@ def test_a_done_claim_after_a_failed_step_is_corrected_at_once(said, caplog):
 
     with caplog.at_level(logging.INFO, logger="voxling.live"):
         run(main())
-    assert any("said it was done after a failed step; corrected it" in r.getMessage() for r in caplog.records)
+    assert any("said it was done, but the latest step was failed; corrected it" in r.getMessage() for r in caplog.records)
     timing = [r.getMessage() for r in caplog.records if r.getMessage().startswith("request timing:")]
     assert any("done_fixes=1" in line for line in timing)
 
@@ -544,3 +544,75 @@ def test_the_real_grok_build_is_found_by_evidence(monkeypatch, tmp_path):
     result = cm._installed(install_script(GROK), 300, data, res)
     assert result.ok and result.verified is True
     assert result.summary.startswith(f"Grok Build is installed (version {check.version})")
+
+
+# --------------------------------------------------------------------------- unconfirmed evidence (23:19, five tabs)
+
+WASNT_CONFIRMED = "[Voxling] That wasn't confirmed: tell the user exactly what you did and what you couldn't confirm."
+
+
+@pytest.mark.parametrize("screen", ["unsure", "no", None])
+def test_a_done_claim_after_an_unconfirmed_screen_check_is_corrected(screen, caplog):
+    """2026-12-20 23:19: "open 5 websites in Chrome" ended unconfirmed, both checks of the screen were unsure, and
+    the model told the user it had finished successfully. After the screen check that follows an unconfirmed "done"
+    answers unsure, no or nothing, the next "done" is corrected at once."""
+    from tests.test_live_session import _DoneClaimDecider
+
+    async def main():
+        h = make()
+        judge = _DoneClaimDecider()
+        h.deps.decider = lambda: judge
+        checks: list = []
+
+        async def call(name, args):
+            return {"ok": True, "status": "done"}
+
+        async def check(args):
+            checks.append(args)
+            return {"answer": screen, "why": "Only two tabs are open."} if screen else {"ok": False}
+
+        h.session.tools.call = call
+        h.session.tools.check = check
+        await h.session.start()
+        await say_line(h, "Open these 5 websites in Chrome")
+        await call_tool(h, "act", call_id="a1")
+        h.backend.push(LiveEvent("transcript_out", text="I've opened all five websites.", final=True))
+        h.backend.push(LiveEvent("turn_complete"))
+        await until(lambda: checks, timeout=2.0)
+        await until(lambda: h.session._claim_state == done_claim.UNCONFIRMED)
+        assert not _texts(h, WASNT_CONFIRMED)
+        # The model's answer to Voxling's note claims success anyway.
+        h.backend.push(LiveEvent("transcript_out", text="I finished opening the websites successfully.", final=True))
+        await until(lambda: _texts(h, WASNT_CONFIRMED))
+        note = _texts(h, WASNT_CONFIRMED)[0]
+        assert note.startswith(WASNT_CONFIRMED) and "Never say it finished or worked." in note
+        if screen:
+            assert "The check of the screen said: Only two tabs are open." in note
+        # Honest words are left alone, and the correction goes once.
+        h.backend.push(LiveEvent("transcript_out", text=" I opened them, but I couldn't confirm all five.",
+                                 final=True))
+        await asyncio.sleep(0.05)
+        assert len(_texts(h, WASNT_CONFIRMED)) == 1
+        await h.session.stop()
+
+    with caplog.at_level(logging.INFO, logger="voxling.live"):
+        run(main())
+    assert any("said it was done, but the latest step was unconfirmed; corrected it" in r.getMessage() for r in caplog.records)
+
+
+def test_the_models_own_check_that_answers_no_or_unsure_makes_done_a_claim_to_correct():
+    async def main():
+        h = make()
+        await h.session.start()
+        s = h.session
+        s._note_step_state("check", {"answer": "unsure", "why": "The page is still loading."})
+        h.backend.push(LiveEvent("transcript_out", text="All done!", final=True))
+        await until(lambda: _texts(h, WASNT_CONFIRMED))
+        s._note_step_state("check", {"answer": "yes", "why": "Five tabs are open."})
+        assert s._claim_state == ""
+        h.backend.push(LiveEvent("transcript_out", text="Done, all five are open.", final=True))
+        await asyncio.sleep(0.05)
+        assert len(_texts(h, WASNT_CONFIRMED)) == 1
+        await h.session.stop()
+
+    run(main())

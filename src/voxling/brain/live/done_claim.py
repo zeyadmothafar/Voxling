@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
-FAILED, UNVERIFIED, RUNNING = "failed", "unverified", "running"
+FAILED, UNVERIFIED, RUNNING, UNCONFIRMED = "failed", "unverified", "running", "unconfirmed"
 
 # Success words, as whole words (a few are short phrases), in the five interface languages.
 _SUCCESS = re.compile(
@@ -63,6 +63,11 @@ _NOTES = {
              "in a few words: tell the user exactly what happened, and never say it is done."),
     UNVERIFIED: ("[Voxling] That step wasn't confirmed: {what} You just told the user it worked. Correct it now in "
                  "a few words: tell the user exactly what happened and that it is not confirmed."),
+    # The request's latest evidence: a check of the screen answered "no" or was unsure (the screen check after an
+    # unconfirmed "done", or the model's own check). 20 Dec 2026, 23:19: five Chrome tabs, two unsure checks, and
+    # the model said it had finished successfully.
+    UNCONFIRMED: ("[Voxling] That wasn't confirmed: tell the user exactly what you did and what you couldn't "
+                  "confirm. {what} Never say it finished or worked."),
     RUNNING: ("[Voxling] That step is still running, so it is not done yet: {what} Correct it now in a few words: "
               "it is still working, and its result comes as a note when it finishes."),
 }
