@@ -38,7 +38,7 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Iterable
 
-from .commands import MOUSE
+from .commands import MOUSE, is_paste
 from .installs import BASH, CMD, POWERSHELL, InstallScript, install_script
 from .keys import base_modifier
 from .text import N_, fmt, join, marked
@@ -542,22 +542,90 @@ def _app(window: WindowInfo | None) -> str:
 # Windows where typed text runs as a command when Enter goes down: the shells and terminals, the Run dialog and
 # Start search (both start what is typed). Everywhere else (Notepad, Word, an editor, a browser, a chat box)
 # typing a command only puts its text there.
-SHELL_WINDOW_APPS = frozenset({
+# Programs whose whole window is a terminal: what is typed there is a command line.
+TERMINAL_APPS = frozenset({
     "cmd", "powershell", "powershell_ise", "pwsh", "wt", "windowsterminal", "openconsole", "conhost", "wsl",
     "bash", "sh", "mintty", "git-bash", "alacritty", "wezterm-gui", "wezterm", "hyper", "tabby", "conemu",
-    "conemu64", "cmder", "putty", "kitty",
+    "conemu64", "cmder", "putty", "kitty", "warp", "termius", "mobaxterm", "kitty", "fluentterminal",
+})
+SHELL_WINDOW_APPS = TERMINAL_APPS | frozenset({
     # a remote desktop or a virtual machine: what is typed may land in a shell there
     "mstsc", "msrdc", "vmconnect", "vmware", "vmplayer", "virtualboxvm", "virtualbox",
+})
+# Window classes of terminals, whatever their program is called: the console host (cmd, PowerShell 5),
+# Windows Terminal, mintty (Git Bash, Cygwin, MSYS2), PuTTY, ConEmu, the hidden pseudo console.
+TERMINAL_WINDOW_CLASSES = frozenset({
+    "consolewindowclass", "cascadia_hosting_window_class", "mintty", "putty", "virtualconsoleclass",
+    "pseudoconsolewindow",
 })
 _START_SEARCH_APPS = frozenset({"searchapp", "searchhost", "searchui", "startmenuexperiencehost"})
 _RUN_DIALOG_TITLES = frozenset({"run", "ausfuhren", "executer", "ejecutar", "uitvoeren", "تشغيل", "esegui",
                                 "executar", "uruchamianie"})
 _TERMINAL_ELEMENT = re.compile(r"\b(?:terminal|console|powershell|pwsh|command prompt|bash|xterm)\b")
+# The focused control of an embedded terminal, by its own name: xterm.js's "Terminal input", VS Code's
+# "Terminal 1, powershell", JetBrains' "Terminal", "Local (2)" tabs aside.
+_TERMINAL_NAME = re.compile(r"^(?:terminal|console|integrated terminal|xterm)\b|\bterminal input\b")
+# An ancestor that is the terminal itself: its whole name ("Terminal", "Terminal 2"), never a sentence that
+# mentions one ("Never type into a terminal" is a link in a list, seen in the Claude app, 20 Dec 2026).
+_TERMINAL_PANEL = re.compile(r"(?:integrated )?(?:terminal|console)(?: \d+)?|terminal input|xterm")
+# CSS classes on xterm.js's own elements (VS Code, Cursor, Grok Build, Antigravity, the Claude app, Hyper,
+# Tabby): "xterm-helper-textarea" is the box keys go to; "terminal xterm focus", "terminal-xterm-host" and
+# "integrated-terminal" are its parents in VS Code (read from VS Code 1.10x on this PC, 20 Dec 2026).
+_XTERM_CLASS = re.compile(r"(?:^|[\s_-])(?:xterm|xterm-[a-z-]+|integrated-terminal|terminal-xterm-host|"
+                          r"terminal-wrapper|terminal-container|jediterm)(?:$|\s)")
 
 
-def types_into_shell(window: WindowInfo | None, element: Element | None = None) -> bool:
+_TEXT_KINDS = frozenset({"edit", "textbox", "document", "text", "terminal", ""})
+
+
+def terminal_reason(nodes: Iterable[dict], window_class: str = "") -> str:
+    """Why the focused control is a terminal's input, or "" when nothing says so.
+
+    ``nodes`` is the focused element first, then its parents, each a dict with ``class`` (the UIA class name:
+    CSS classes in a browser or an Electron app), ``name``, ``type`` (the localized control type, which is the
+    ARIA role description when a page sets one) and ``role`` (the ARIA role). Pure: the UIA side collects the
+    nodes (``voxling.win.uia``), this decides, so it is tested on real samples without a window."""
+    if _fold(window_class).replace(" ", "_") in TERMINAL_WINDOW_CLASSES:
+        return "window"
+    for depth, node in enumerate(nodes):
+        cls = str(node.get("class") or "").lower()
+        if "xterm-helper-textarea" in cls or _XTERM_CLASS.search(cls):
+            return "xterm"
+        if cls.replace(" ", "_") in TERMINAL_WINDOW_CLASSES or cls == "termcontrol":
+            return "window"  # a console or Windows Terminal's own control inside another window
+        kinds = {_fold(str(node.get(key) or "")) for key in ("type", "role")}
+        if "terminal" in kinds:
+            return "role"  # aria-roledescription="terminal", role="terminal"
+        name = _fold(str(node.get("name") or ""))
+        if depth == 0 and name and kinds & _TEXT_KINDS and _TERMINAL_NAME.search(name):
+            return "name"  # a text box named for a terminal; a "Terminal" menu, tab or button is not one
+        if depth and name and _TERMINAL_PANEL.fullmatch(name):
+            return "panel"
+    return ""
+
+
+def in_terminal(window: WindowInfo | None, element: Element | None = None, terminal: bool = False) -> bool:
+    """Is what is typed here a command line: a terminal window, or a terminal built into another app (an
+    editor's, the Claude app's)? ``terminal`` is what the focused control says (``terminal_reason``). Unlike
+    ``types_into_shell`` it needs a sign: the Run dialog, Start search and an unknown window do not count."""
+    if terminal:
+        return True
+    if window is not None:
+        app = _app(window)
+        if app in TERMINAL_APPS or any(tag in app for tag in _SHELL_APP_IDS):
+            return True
+    if element is not None:
+        name = _fold(element.name or "")
+        if name and _TERMINAL_NAME.search(name) and element.role in ("field", "document", "edit", "text", "group"):
+            return True
+    return False
+
+
+def types_into_shell(window: WindowInfo | None, element: Element | None = None, terminal: bool = False) -> bool:
     """Does text typed here run as a command (a shell, a terminal, the Run dialog, Start search, or an
     editor's built-in terminal)? An unknown window counts as one: unsure means careful."""
+    if terminal:
+        return True
     if window is None:
         return True
     app = _app(window)
@@ -572,6 +640,50 @@ def types_into_shell(window: WindowInfo | None, element: Element | None = None) 
         if _TERMINAL_ELEMENT.search(named):
             return True  # VS Code's terminal: "Terminal 1, powershell"
     return False
+
+
+def shown_text(text: str, limit: int = 400) -> str:
+    """Text exactly as it would be typed, for a question: a new line shows as ⏎ and a tab as ⇥, nothing is
+    trimmed inside it, only a very long text is cut (and says so with …)."""
+    shown = (text or "").replace("\r\n", "\n").replace("\r", "\n").replace("\n", " \u23ce ").replace("\t", "\u21e5")
+    return shown if len(shown) <= limit else shown[:limit] + "\u2026"
+
+
+# Chords that paste the clipboard: in a terminal, the clipboard's text goes in as typed (and a line break in it
+# runs it). Right-click also pastes in the console host, but a click is judged by what it lands on.
+_PASTE_CHORDS = (frozenset({"ctrl", "v"}), frozenset({"shift", "insert"}), frozenset({"ctrl", "shift", "v"}))
+
+
+def pastes(keys: Iterable[str]) -> bool:
+    down = frozenset(base_modifier(k) or k for k in keys)
+    return any(chord <= down for chord in _PASTE_CHORDS)
+
+
+# --------------------------------------------------------------------------- "copy" means only copy
+
+# A request to copy ("copy the install command", "انسخ الأمر"), in the languages Voxling speaks.
+_COPY_WORDS = re.compile(
+    r"\b(?:copy|copies|copying|kopieer|kopieren|kopiëren|copie|copier|copiez|copia|copiar|copiame|cópialo)\b|"
+    r"(?:^|\s)(?:ا?نسخ|انسخه|انسخها|انسخي|نسخ)(?:\s|$)", re.I)
+# Words that ask for more than a copy: to put the text somewhere, or to run it.
+_BEYOND_COPY = re.compile(
+    r"\b(?:paste|pasting|type|typing|run|execute|insert|write|send|launch|plak|typ|voer|colle|coller|collez|"
+    r"tape|tapez|exécute|exécuter|pega|pegar|pégalo|escribe|ejecuta|ejecutar|"
+    r"(?:in|into) (?:the |a |my )?(?:terminal|powershell|cmd|command prompt|console|notepad|word|chat))\b|"
+    r"(?:^|\s)[وف]?(?:الصق|الصقه|الصقها|اكتب|اكتبه|شغل|شغله|نفذ|نفذه)(?:\s|$)", re.I)
+
+
+def asks_only_to_copy(request: str) -> bool:
+    """Does the user's request ask only to copy something ("copy the Grok Build install command for
+    PowerShell")? Then Voxling copies (clipboard.set) and never types or pastes it anywhere."""
+    text = " ".join(unicodedata.normalize("NFKC", request or "").split())
+    if not text or not _COPY_WORDS.search(text):
+        return False
+    return not _BEYOND_COPY.search(text)
+
+
+COPY_ONLY_REFUSAL = N_("You asked only to copy it, so Voxling does not type or paste it anywhere. "
+                       "Ask again to paste or run it.")  # tr: why Voxling stopped before typing after a request to copy
 
 
 def _install_typed(recent_text: str, text: str) -> InstallScript | None:
@@ -727,6 +839,7 @@ class _Seen:
     held: frozenset[str] = frozenset()  # keys Voxling is holding down from an earlier "hold"
     resolved: tuple[str, ...] | None = None  # what an open target resolved to: (kind, value, display)
     link: str = ""  # the program a resolved Start Menu shortcut starts
+    terminal: bool = False  # the focused control is a terminal's input (``terminal_reason``)
 
 
 class SafetyGate:
@@ -754,6 +867,7 @@ class SafetyGate:
         link: str = "",
         point: tuple[int, int] | None = None,
         target: WindowInfo | None = None,
+        terminal: bool = False,
     ) -> Verdict:
         """The verdict for ``cmd``.
 
@@ -767,11 +881,13 @@ class SafetyGate:
         what the shell found for the target (``(kind, value, display)``) and
         ``link`` the program a shortcut it found starts: the gate judges what
         would really start, not only the words. ``point`` is the screen point a pointer verb lands
-        on and ``target`` the window under it, for the user's limits (``access``).
+        on and ``target`` the window under it, for the user's limits (``access``). ``terminal``: the focused
+        control is a terminal's input, such as an editor's or the Claude app's built-in terminal (the UIA
+        side reads it, ``terminal_reason``): typing, pasting and Enter there ask, Allow everything or not.
         """
         seen = _Seen(element, window, recent_text or "",
                      frozenset(base_modifier(k) or k for k in (held or ()) if k != MOUSE),
-                     tuple(resolved) if resolved else None, link or "")
+                     tuple(resolved) if resolved else None, link or "", bool(terminal))
         verdict = self._assess(cmd, mode, seen)
         if verdict.decision == "deny":
             return verdict
@@ -820,9 +936,11 @@ class SafetyGate:
     def _protected(self, cmd: Command, verdict: Verdict, seen: _Seen, target: WindowInfo | None) -> str:
         """The protected area of a step the gate would ask about, or "" when Allow everything skips it."""
         risk = verdict.risk
-        if cmd.verb == "type" and types_into_shell(seen.window, seen.element) and \
+        if cmd.verb == "type" and types_into_shell(seen.window, seen.element, seen.terminal) and \
                 _install_typed(seen.recent_text, cmd.text) is not None:
             return _allow_all.SECURITY  # download-and-run: Allow everything still asks
+        if self._runs_in_terminal(cmd, seen):
+            return _allow_all.SECURITY  # typing, pasting or Enter in a terminal runs commands: always asks
         if risk == "pay":
             return _allow_all.MONEY
         if risk == "credentials":
@@ -889,6 +1007,18 @@ class SafetyGate:
                 return found if leaves else ""
             return found
         return ""
+
+    @staticmethod
+    def _runs_in_terminal(cmd: Command, seen: _Seen) -> bool:
+        """Typing, pasting, or Enter in a terminal: the steps that put a command line in and run it."""
+        if not in_terminal(seen.window, seen.element, seen.terminal):
+            return False
+        if cmd.verb == "type":
+            return True
+        if cmd.verb in ("press", "hold") and cmd.keys != (MOUSE,):
+            keys = frozenset(base_modifier(k) or k for k in cmd.keys) | seen.held
+            return "enter" in keys or pastes(keys)
+        return False
 
     def _limits(self, cmd: Command, mode: str, window: WindowInfo | None, point: tuple[int, int] | None,
                 target: WindowInfo | None) -> Verdict | None:
@@ -969,7 +1099,7 @@ class SafetyGate:
         element, recent_text = seen.element, seen.recent_text
         # A command's text runs only where it is typed into a shell; in Notepad, a document or a chat box
         # it is only text, so the command rules judge it only there.
-        shell = types_into_shell(seen.window, element)
+        shell = types_into_shell(seen.window, element, seen.terminal)
         if shell:
             install = _install_typed(recent_text, cmd.text)
             if install is not None:
@@ -984,6 +1114,14 @@ class SafetyGate:
             ran = _text_verdict(line, "run")
             if ran is not None and ran.decision == "deny":
                 return ran
+        if in_terminal(seen.window, element, seen.terminal):
+            # Whatever it is, it lands on a command line: the user sees the exact text and says yes first (a
+            # recursive delete says so too, and keeps its risk).
+            ask = fmt(_PASTE_IN_TERMINAL if is_paste(cmd) else _TYPE_IN_TERMINAL, text=shown_text(cmd.text))
+            known = next((v for v in (refused, joined) if v is not None), None)
+            if known is not None:
+                return Verdict("confirm", join(known.reason, ask), known.risk or "system")
+            return Verdict("confirm", ask, "system")
         if looks_like_path(cmd.text) and is_mail_field(element, seen.window):
             return Verdict("deny", PATH_IN_MAIL_FIELD)
         if element is not None and element.secure:
@@ -1041,7 +1179,7 @@ class SafetyGate:
                                          "so Voxling asks first."), "system")
         if "enter" in keys and _starts_shell_or_tool(_current_line(recent_text)):
             return _ENTER_STARTS_TOOL
-        if "enter" in keys and types_into_shell(window, seen.element):
+        if "enter" in keys and types_into_shell(window, seen.element, seen.terminal):
             line = _current_line(recent_text)
             # An official install line got the user's yes when it was typed (``_type``); anything else that
             # would run a dangerous line typed so far is refused. Enter in Notepad runs nothing.
@@ -1049,6 +1187,15 @@ class SafetyGate:
                 refused = _text_verdict(line, "run")
                 if refused is not None and refused.decision == "deny":
                     return refused
+        if in_terminal(window, seen.element, seen.terminal):
+            if pastes(keys):
+                return Verdict("confirm", _PASTE_KEYS_IN_TERMINAL, "system")
+            if "enter" in keys and _install_typed(recent_text, "") is None:
+                # Enter runs the command line: the one Voxling typed, or whatever is there already.
+                line = _current_line(recent_text).strip()
+                if line:
+                    return Verdict("confirm", fmt(_ENTER_IN_TERMINAL, text=shown_text(line)), "system")
+                return Verdict("confirm", _ENTER_IN_TERMINAL_UNKNOWN, "system")
         if {"shift", "delete"} <= keys and not keys & {"ctrl", "alt"}:
             return Verdict("confirm", _SHIFT_DELETE, "delete")
         if app in FILE_MANAGERS and ("delete" in keys or {"ctrl", "d"} <= keys):
@@ -1068,6 +1215,14 @@ class SafetyGate:
                 return labelled
         return _ALLOW
 
+
+_TYPE_IN_TERMINAL = N_("Voxling will type this into a terminal, where it is a command: {text}")  # tr: {text} is the exact text, shown as typed
+_PASTE_IN_TERMINAL = N_("Voxling will paste this into a terminal, where it is a command: {text}")  # tr: {text} is the exact text, shown as pasted
+_ENTER_IN_TERMINAL = N_("Pressing Enter in this terminal runs this command: {text}")  # tr: {text} is the exact command line
+_ENTER_IN_TERMINAL_UNKNOWN = N_("Pressing Enter in this terminal runs whatever is on its command line, so Voxling "
+                                "asks first.")
+_PASTE_KEYS_IN_TERMINAL = N_("This pastes the clipboard into a terminal, where it is a command (a line break in it "
+                             "runs it), so Voxling asks first.")
 
 _ENTER_STARTS_TOOL = Verdict(
     "confirm", N_("Pressing Enter would start a command shell or a system tool, so Voxling asks first."), "system")

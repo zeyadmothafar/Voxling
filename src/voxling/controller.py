@@ -132,6 +132,10 @@ class _Events:
         """A conversation saved a workflow: Settings > Workflows shows it."""
         self.c.bridge.workflowsChanged.emit()
 
+    def show_settings(self, page: str = "") -> None:
+        """Open Voxling's own Settings at a page (the ``voxling.settings`` and ``connections.setup`` skills)."""
+        self.c.bridge.showSettingsRequested.emit(str(page or ""))
+
     async def confirm(self, request: dict) -> bool:
         return await self.c._confirm(request)
 

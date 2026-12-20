@@ -25,7 +25,7 @@ from typing import Any, Callable, Protocol
 from ..core.commands import MOUSE, is_paste
 from ..core.config import Settings
 from ..core.keys import base_modifier
-from ..core.safety import opens_remote
+from ..core.safety import COPY_ONLY_REFUSAL, asks_only_to_copy, in_terminal, opens_remote, pastes
 from ..core.types import (
     INK_VERBS,
     ActionResult,
@@ -98,6 +98,10 @@ class TurnContext:
     skill_out: dict | None = None
     skill_ran: bool = False
     proof: Any = None  # brain.evidence.Proof: the job's changes and what confirmed them (the loop keeps it)
+    # The user's request this command serves ("copy the install command"), and whether something was copied
+    # for it already: a request only to copy never types or pastes anywhere (``core.safety.asks_only_to_copy``).
+    request: str = ""
+    copied: bool = False
 
 
 def _lock_workstation() -> bool:
@@ -243,6 +247,8 @@ class Executor:
         token = _UNASKED.set(unasked)
         try:
             result = await self._run(cmd, ctx)
+            if result.ok and result.via not in ("dry-run", "noop", "overlay") and self._copies(cmd, ctx):
+                ctx.copied = True
             if unasked and result.ok and result.via not in ("dry-run", "noop", "overlay"):
                 result = replace(result, unasked=True)  # done without its question: the receipt says so
             return result
@@ -296,6 +302,11 @@ class Executor:
         # What the command really lands on when it names no element: the element under the pointer for
         # a bare click or a held button, the focused control for Enter or Space.
         seen = element if element is not None or not acting else await self._implicit_element(cmd, ctx)
+        # Typing, pasting or Enter into a terminal built into another app (an editor's, the Claude app's) is
+        # running a command: the focused control says so (xterm.js and the like), the window alone does not.
+        terminal = acting and self._puts_text(cmd) and await self._focus_terminal(ctx)
+        if acting and self._copy_only_refuses(cmd, ctx, seen, bool(terminal)):
+            return _fail("denied", COPY_ONLY_REFUSAL)
         # An open target is judged by what it resolves to ("Command Prompt" is cmd.exe), and exactly
         # that is launched. A share on another computer is looked up only after the user's yes.
         resolved, link, looked_up = None, "", False
@@ -309,7 +320,7 @@ class Executor:
         lands, target = await self._landing(cmd, point)
         verdict = self.gate.check(
             cmd, mode=ctx.mode, element=seen, window=ctx.window, recent_text=ctx.recent_text,
-            held=self._held(), resolved=resolved, link=link, point=lands, target=target,
+            held=self._held(), resolved=resolved, link=link, point=lands, target=target, terminal=terminal,
         )
         if verdict.decision == "deny":
             return _fail("denied", verdict.reason or N_("Voxling does not do that."))
@@ -484,6 +495,53 @@ class Executor:
             return await asyncio.to_thread(fn, ctx.frame, ctx.window.hwnd)
         except Exception:
             return None
+
+    async def _focus_terminal(self, ctx: TurnContext) -> bool:
+        """Is the focused control in the target window a terminal's input (``elements.focus_terminal``)?"""
+        fn = getattr(self.elements, "focus_terminal", None)
+        if fn is None or ctx.window is None or not ctx.window.hwnd:
+            return False
+        try:
+            return bool(await asyncio.to_thread(fn, ctx.window.hwnd))
+        except Exception:
+            return False
+
+    @staticmethod
+    def _puts_text(cmd: Command) -> bool:
+        """Typing, pasting, or a key that runs or pastes a command line (Enter, Ctrl+V, Shift+Insert)."""
+        if cmd.verb == "type":
+            return True
+        if cmd.verb in ("press", "hold") and tuple(cmd.keys or ()) != (MOUSE,):
+            keys = set(cmd.keys or ())
+            return "enter" in keys or pastes(keys)
+        return False
+
+    def _copy_only_refuses(self, cmd: Command, ctx: TurnContext, seen: Element | None, terminal: bool) -> bool:
+        """In a request only to copy ("copy the install command"): no typing or pasting into a terminal, and once
+        something was copied, none anywhere; Enter in a terminal neither. Other keys (Enter in a dialog) go on."""
+        if not self._puts_text(cmd) or not asks_only_to_copy(ctx.request):
+            return False
+        here = terminal or in_terminal(ctx.window, seen)
+        if cmd.verb == "type" or pastes(cmd.keys or ()):
+            return here or ctx.copied
+        return here  # Enter: it runs the command line only in a terminal
+
+    @staticmethod
+    def _copies(cmd: Command, ctx: TurnContext) -> bool:
+        """Did this command copy something: clipboard.set, Ctrl+C or Ctrl+Insert, a "Copy" button?"""
+        if cmd.verb == "do":
+            out = ctx.skill_out or {}
+            return out.get("skill") == "clipboard.set" or str(cmd.text or "").lstrip().startswith("clipboard.set")
+        if cmd.verb == "press":
+            keys = {base_modifier(k) or k for k in cmd.keys or ()}
+            return "ctrl" in keys and bool(keys & {"c", "insert"}) and not keys & {"alt", "win"}
+        if cmd.verb in ("click", "double"):
+            label = cmd.text or ""
+            if not label and cmd.n is not None and ctx.table is not None:
+                found = ctx.table.get(cmd.n)
+                label = found.name if found is not None else ""
+            return label.strip().lower().startswith(("copy", "kopi", "copi", "نسخ"))
+        return False
 
     @staticmethod
     def _presses_focused(cmd: Command) -> bool:
@@ -702,7 +760,7 @@ class Executor:
                 if not brought or not await asyncio.to_thread(self._is_front, hwnd):
                     return _fail("not_in_front", NOT_IN_FRONT)
                 if seen is None and cmd.n is None and not cmd.has_point and (
-                        cmd.verb == "type" or self._presses_focused(cmd)):
+                        cmd.verb == "type" or self._presses_focused(cmd) or self._puts_text(cmd)):
                     stopped = await self._check_focus_again(cmd, ctx, verdict)
                     if stopped is not None:
                         return stopped
@@ -740,8 +798,11 @@ class Executor:
 
             remember_secret(cmd.text)  # a password: scrubbed from history, logs and errors from now on
             ctx.secure_target = True
+        terminal = self._puts_text(cmd) and await self._focus_terminal(ctx)
+        if self._copy_only_refuses(cmd, ctx, focused, bool(terminal)):
+            return _fail("denied", COPY_ONLY_REFUSAL)
         verdict = self.gate.check(cmd, mode=ctx.mode, element=focused, window=ctx.window,
-                                  recent_text=ctx.recent_text, held=self._held())
+                                  recent_text=ctx.recent_text, held=self._held(), terminal=terminal)
         if verdict.decision == "deny":
             return _fail("denied", verdict.reason or N_("Voxling does not do that."))
         if verdict.decision != "confirm":

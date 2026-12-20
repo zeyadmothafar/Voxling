@@ -1305,6 +1305,7 @@ class LiveTools:
         self._hwnd = 0
         self._seq = 0
         self.last_user_line: tuple[str, float] | None = None  # (what the user said or typed, when)
+        self._copied = False  # something was copied for the user's current request ("copy" means only copy)
         self._camera_line: tuple[str, float] | None = None  # the line that last turned the camera on (used once)
         self.user_lines: deque[str] = deque(maxlen=12)  # the user's own recent words: what remember may save
         self._private_heard: deque[tuple[str, float]] = deque(maxlen=6)  # their lines that may ask for private
@@ -2156,6 +2157,8 @@ class LiveTools:
         status = out.get("status", "")
         if status == "done":
             self.forget_table()  # it may have changed what is on the screen
+            if out.get("skill") == "clipboard.set":
+                self._copied = True  # "copy the command": now it is copied, and nothing types it anywhere
             if out.get("skill") == "web.calendar":
                 self._calendar = dict(out.get("data", {}))
         if not out.get("ok"):
@@ -2425,6 +2428,7 @@ class LiveTools:
         ctx = TurnContext(
             mode=self.settings.mode, frame=obs.frame, table=obs.table, window=obs.window,
             recent_text=self.recent_text, should_stop=lambda: self.h.halted,
+            request=self.last_user_line[0] if self.last_user_line is not None else "", copied=self._copied,
         )
         self.cur_ctx = ctx
         raised = asyncio.Event()
@@ -2460,6 +2464,7 @@ class LiveTools:
 
     def _absorb(self, ctx: TurnContext) -> None:
         self.recent_text = ctx.recent_text  # a keyboard approval is never carried to the next step
+        self._copied = self._copied or ctx.copied
         if ctx.posted_input:
             self._act_input = True  # until the act ends, the user's own input stops the rest of it
 
@@ -2743,6 +2748,7 @@ class LiveTools:
     def on_user_line(self, text: str) -> None:
         """A finished line the user said (or typed). A clear yes or no answers a waiting step."""
         self.last_user_line = (text, self.h.clock())
+        self._copied = False  # a new line, a new request: what it may type is judged afresh
         self.user_lines.append(text)
         self._private_heard.append(self.last_user_line)
         pc = self.pending

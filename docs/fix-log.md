@@ -51,6 +51,49 @@ The user's chart test (log, 21:54-21:58): "put two charts, one for assets and on
   tops at 0 pt). A live Gemini probe with stand-in skills: "make two charts ... and put them side by side" passed
   layout row, "put them on top of each other instead" passed column.
 
+## 2026-12-20: A command typed and run in the Claude app's terminal unasked; Connections setup offered, not done
+Status: Fixed (branch `claude/terminal-setup-6a1cce`, not pushed).
+"Copy the Grok Build install command for PowerShell" (log, 21:51:56): the live model's act `click type press`
+clicked into the Claude desktop app's terminal panel, typed `winget install xai.grok` (a guessed id; the real one is
+`xAI.GrokBuild`) and pressed Enter. winget ran ("No package found"). Nothing asked: the shell rules knew only whole
+shell windows (PowerShell, cmd, Windows Terminal), and the Claude app (`claude.exe`, Electron) is not one; its
+terminal is xterm.js inside it. Earlier (21:50) Voxling installed Grok Build, offered to finish its setup in
+Connections, called `system.open_settings` (Windows Settings), failed and said it couldn't.
+- **Embedded terminals are recognised** (`core/safety.py` `terminal_reason`, `in_terminal`; `win/uia.py`
+  `focus_terminal`): the focused control and up to 16 parents are read (class, name, control type, ARIA role).
+  xterm.js's `xterm-helper-textarea` and its parents' classes (`terminal xterm`, `integrated-terminal`,
+  `terminal-xterm-host`), a role or role description "terminal", a text box named "Terminal …"/"Terminal input",
+  a parent named just "Terminal", and console window classes (ConsoleWindowClass, CASCADIA_HOSTING_WINDOW_CLASS,
+  mintty, PuTTY, ConEmu). Read from this PC: VS Code's terminal on a hidden desktop (fixture
+  `tests/fixtures/uia_terminals.json`), cmd and mintty windows, and the Claude app's controls (its terminal panel was
+  closed, so its xterm chain is xterm.js's defaults). A "Terminal" menu, tab or button is not a terminal.
+- **Typing, pasting or Enter in any terminal asks**, showing the exact text (or the command line Enter would run),
+  also with Allow everything or "Ask before risky actions" off (security, always asks). Ctrl+V / Shift+Insert
+  there asks too. The executor reads the focus for `type`, `paste`, Enter and paste keys, and again after it
+  brings the window forward. Typing into Notepad, a document or the Claude app's chat box is unchanged.
+- **"Copy" means only copy** (`asks_only_to_copy`, en/ar/es/fr/nl): in a request only to copy, typing or pasting
+  into a terminal is refused, and after something was copied (clipboard.set, Ctrl+C, a Copy button) nothing is
+  typed or pasted anywhere until a new request. Both prompts say: copy with clipboard.set and stop.
+- **winget only through `apps.install`**: `command.run` refuses `winget install/upgrade/uninstall` (and add,
+  update, remove, rm, import) with "use apps.install"; the prompt says never to guess a package id.
+- **`voxling.settings`** (new) opens Voxling's own Settings at a page through the bridge
+  (`events.show_settings` -> `showSettingsRequested`). `system.open_settings` failing now points to it.
+- **`connections.setup`** (new) runs the Connections page's steps through the manager: rescan and find the program;
+  the page's "Turn on" yes (`approve`, `sign_in`); its own sign-in check, and when signed out the visible sign-in
+  window (`open_sign_in`), waiting up to 2 minutes for it to close and the check to answer; then "Try it".
+  Online apps: the program's yes if it runs here, then the page's Connect (OAuth in the browser); access-key apps
+  open Settings > Connections. A sign-in still open says so; calling it again carries on.
+- The prompt: after installing an AI app that has a connection, offer to set it up and do it with
+  `connections.setup`.
+- `CATALOGUE_BUDGET` 7,115 -> 7,241: exactly the two new skill lines and their two group lines; no other line
+  changed.
+Not verified here: the Claude app's own terminal panel (closed during the test, not opened by the session), Windows
+Terminal (not installed), JetBrains IDEs (not installed; their Swing terminal may show nothing to UI Automation
+without the Java Access Bridge). Reading the focus itself was not possible on the hidden desktop (it has no keyboard
+focus); the same ancestor walk was run on VS Code's real terminal element there and said "xterm".
+
+---
+
 ## 2026-12-20: Two charts moved and separated in one go, and no more silent reminder loops
 Status: Fixed (branch `claude/excel-arrange-44ab85`, not pushed).
 "Make two charts, then move them to the right and separate them so they don't overlap" (log, 20:11-20:14): both
