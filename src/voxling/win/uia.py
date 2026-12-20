@@ -1438,6 +1438,38 @@ class UIAElements:
             self._secret_local.ctx = ctx
         return _scan_secrets(ctx, int(hwnd))
 
+    def document_text(self, hwnd: int, max_chars: int = 200_000) -> str:
+        """The text of the page (or other document) window ``hwnd`` shows, through the Text pattern of its first
+        Document element: what a browser already has on the screen, read without a key press, a selection or the
+        clipboard. "" when the window has no readable document (a covered Chromium window exposes none)."""
+        try:
+            return str(self._submit(lambda ctx: self._document_text(ctx, int(hwnd), int(max_chars)),
+                                    HARD_BUDGET_S * 2 + 2.0) or "")
+        except UIAError as exc:
+            self.last_error = str(exc)
+            log.info("document text: %s", exc)
+            return ""
+
+    @staticmethod
+    def _document_text(ctx: _Ctx, hwnd: int, max_chars: int) -> str:
+        U = ctx.U
+        root = ctx.auto.ElementFromHandle(hwnd)
+        if not root:
+            return ""
+        cond = ctx.auto.CreatePropertyCondition(U.UIA_ControlTypePropertyId, U.UIA_DocumentControlTypeId)
+        doc = None
+        for _ in range(4):  # Chromium builds its page tree only once an accessibility client has asked
+            doc = root.FindFirst(U.TreeScope_Descendants, cond)
+            if doc:
+                break
+            time.sleep(0.25)
+        if not doc:
+            return ""
+        pattern = ctx.pattern(doc, "Text")
+        if pattern is None:
+            return ""
+        return str(pattern.DocumentRange.GetText(max_chars) or "")
+
     def close(self) -> None:
         """Stop the COM thread. Elements from earlier snapshots become unusable."""
         with self._lock:
