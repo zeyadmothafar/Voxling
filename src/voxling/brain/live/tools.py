@@ -1242,6 +1242,14 @@ def _load_ocr() -> Any:
 # --------------------------------------------------------------------------- the tools
 
 
+EDITOR_TEXT_S = 1.2  # reading the text box being edited, for check
+EDITOR_TEXT_MAX = 4000  # characters of it that check sends
+DONE_YES_AT = 0.9  # the decision model's P(yes) that counts as "the screen shows the request done"
+
+# A line that carries on the one before it (the live service cuts a long request into lines).
+_CONTINUES = re.compile(r"^\s*(?:and|then|also|after that|و|ثم|وبعدين|بعدين|وكمان)(?:\s|$|,)", re.I)
+
+
 class LiveTools:
     """Carries out the live model's tool calls. ``host`` is the ``LiveSession``."""
 
@@ -1294,6 +1302,7 @@ class LiveTools:
         self._cur_label = ""
         self._resuming: Pending | None = None  # the parked step running again after the user's yes
         self._act_input = False  # the act running now has used the real mouse or keyboard
+        self._body_aimed = False  # this act clicked or focused a web email's body (a paste with no target lands there)
         self._line_vias: list[str] = []  # how each command of the line running now was done
         self._continuations: set[asyncio.Future] = set()
         self.job: asyncio.Task | None = None
@@ -2002,6 +2011,7 @@ class LiveTools:
         await self.drop_pending("moved_on")  # the user spoke since: they moved on
         self._before_open = True
         self._act_input = False
+        self._body_aimed = False
         try:
             return await self._run_lines(lines, [], 0, ink_only=False)
         finally:
@@ -2204,6 +2214,13 @@ class LiveTools:
                     _kind("chart_drag")
                     results.append(f"Line {i + 1} not done: {error}")
                     return await self._outcome(False, results)
+            if not ink_only and mode in ("background", "drive"):
+                error = self._mail_body_typing(prep, obs)
+                if error:
+                    _kind("mail_body")
+                    log.info("live: act would paste or type into a web email body that has text; refused")
+                    results.append(f"Line {i + 1} not done: {error}")
+                    return await self._outcome(False, results)
             if not ink_only and mode in ("background", "drive") and self._calendar_save(prep, obs):
                 error = await self._calendar_problem(obs)
                 if error:
@@ -2219,6 +2236,53 @@ class LiveTools:
                 return out
             obs = await self._after(prep.commands, obs)
         return await self._outcome(True, results)
+
+    def _mail_body_typing(self, prep, obs: Observation) -> str:
+        """Typing or pasting with act into the body of a Gmail or Outlook-on-the-web email that already has text:
+        refused, with the skill to use. It adds to the text: on 20 Dec four pastes left the English and two Arabic
+        copies in one body. An empty body takes typed text as before, and so does every other field."""
+        win, table = obs.window, obs.table
+        if win is None or table is None:
+            return ""
+        from ...skills import webmail
+
+        if not webmail.service_of(str(win.title or "")):
+            return ""
+        bodies = webmail._field(table.elements, webmail.BODY_NAMES)
+        if len(bodies) != 1:
+            return ""
+        body = bodies[0]
+
+        def on_body(cmd: Command) -> bool:
+            if cmd.n is not None:
+                return cmd.n == body.n
+            if cmd.has_point and cmd.x is not None and cmd.y is not None:
+                hit = table.at(cmd.x, cmd.y)
+                return hit is not None and hit.n == body.n
+            return False
+
+        typing = [c for c in prep.commands if c.verb == "type"]
+        if not typing:
+            if any(c.verb in ("click", "double", "focus") and on_body(c) for c in prep.commands) or (
+                    prep.element is not None and prep.element.n == body.n):
+                self._body_aimed = True
+            return ""
+        if not str(body.value or "").strip():
+            return ""  # an empty body: nothing to add to
+        try:
+            if not self.skills.enabled or "web.mail_draft" not in self.skills.names():
+                return ""  # no skill can do it: the keyboard is the only way
+        except Exception:  # noqa: BLE001 - cannot tell: the skill is the safer way
+            pass
+        lands = any(on_body(c) or (c.n is None and not c.has_point and (
+            body.focused or self._body_aimed or any(on_body(k) for k in prep.commands))) for c in typing)
+        if not lands:
+            return ""
+        return ("the email's body already has text, and typing or pasting into it adds to that text (that left "
+                "duplicate paragraphs, and two languages, in one email). Nothing was typed. To change the body, call "
+                "the skill tool with name \"web.mail_draft\" and args {\"edit\": true, \"body\": the COMPLETE "
+                "new body}: it replaces the whole body, once, and checks it (for a translation, the whole translated "
+                "text; add \"rtl\": true for right to left). To see what the body holds now: web.mail_read.")
 
     async def _chart_drag(self, prep, obs: Observation, line: str) -> str:
         """A drag in Excel that would grab a chart: nothing is dragged, the model is sent to the chart skill.
@@ -2673,7 +2737,15 @@ class LiveTools:
         if pc is None or pc.decision.done():
             if self.skills.drafts.save.hear(text):
                 return  # "on the desktop": the answer to "where should I save it?", the same request goes on
+            before = self.skills.drafts.save
             self.skills.drafts = DraftTracker(text)
+            if _CONTINUES.match(text) and (before.request or before.folder is not None or before.heard is not None):
+                # "And then attach this file": the rest of the line before ("save the file on my desktop"), which
+                # the service cut in two. Where that line said to save still holds.
+                from ...core.save_place import SaveJob
+
+                self.skills.drafts.save = SaveJob(f"{before.request} {text}".strip(), folder=before.folder,
+                                                  heard=before.heard, sources=list(before.sources))
             if self._calendar and self.skills.drafts.calendar_edit:
                 # "Fix that time" can arrive as a new turn. Keep the goal
                 # until an explicit correction or a new calendar call replaces it.
@@ -3074,7 +3146,8 @@ class LiveTools:
         text OCR reads in it (exact), the window at full resolution, and for a question about a change,
         the same window just before the last action. Asks ``CHECK_MODEL_GEMINI`` when the chat model is
         Gemini (the vendor's fast model otherwise); the decision model answers when that fails."""
-        question = _text_arg(args, "question", 400)
+        question = _text_arg(args, "question", 1000 if args.get("strict") is True else 400)
+        strict = args.get("strict") is True  # a "done" check (``_confirm_on_screen``): only a near-certain yes
         compare = args.get("compare")
         if isinstance(compare, str):
             compare = {"true": True, "false": False}.get(compare.strip().lower())
@@ -3098,7 +3171,8 @@ class LiveTools:
             log.warning("check failed: %s", type(exc).__name__)
         if out is None and ev.frame is not None:
             tried_decision = True
-            out = await self._check_by_decision(question, ev.frame, ev.window, context=ev.state)
+            out = await self._check_by_decision(question, ev.frame, ev.window, context=ev.state,
+                                                yes_at=DONE_YES_AT if strict else 0.6)
         log.info("check: %s in %.2f s (read %.2f s; %s)", out["answer"] if out else "failed",
                  time.perf_counter() - started, read_s, ", ".join(ev.sources) or "nothing read")
         if out is None:
@@ -3106,6 +3180,12 @@ class LiveTools:
         out["seen"] = ", ".join(ev.sources) if ev.sources else "nothing"
         if tried_decision:
             out["seen"] += " (decision model)"
+        if out.get("answer") == "yes" and ev.now is None:
+            # Blind: the window's picture was withheld (it could not be checked for password fields) or could not
+            # be taken. Controls and text alone never prove the request done.
+            log.info("check: a yes without a picture of the window counts as unsure")
+            out.update(answer="unsure", why="No picture of the window could be looked at (it was withheld because "
+                                            "it could not be checked for password fields, or could not be taken).")
         if out.get("answer") == "unsure":
             out["hint"] = ("The screen does not show it clearly. Do not say it is done: look, or bring it into "
                            "view, then check again.")
@@ -3178,9 +3258,14 @@ class LiveTools:
         if old is None:
             before = None
         state = state_text(window, table, frame, text_now, before=before, text_before=text_before)
+        editor = await self._editor_text(table) if readable else None
+        if editor is not None:
+            state = f"{editor.lstrip()}\n\n{state}"  # first: the exact text is the strongest evidence, never cut
         sources = []
         if table is not None and table.elements:
             sources.append("controls")
+        if editor is not None:
+            sources.append("editor text")
         if text_now:
             sources.append("text")
         if now is not None:
@@ -3191,6 +3276,38 @@ class LiveTools:
         if now is not None and now.jpeg:
             pic = Frame(jpeg=now.jpeg, width=now.width, height=now.height, region=now.region)
         return _Evidence(window=window, now=now, before=old, state=state, sources=sources, frame=pic)
+
+    async def _editor_text(self, table: ElementTable | None) -> str | None:
+        """The whole text of the text box being edited (the focused one, else a web email's body), read through
+        UI Automation's Text pattern: the controls table keeps only a field's first 200 characters, so a paragraph
+        pasted twice further down did not show (20 Dec). Never a password box; None when there is none, it can't
+        be read, or the read is slow. Read only."""
+        backend = self.h.deps.elements
+        read = getattr(backend, "full_text", None)
+        if read is None or table is None:
+            return None
+        boxes = [e for e in table.elements if e.role in ("field", "document") and not e.secure]
+        target = next((e for e in boxes if e.focused), None)
+        if target is None:
+            from ...skills import webmail
+
+            bodies = webmail._field(boxes, webmail.BODY_NAMES)
+            target = bodies[0] if len(bodies) == 1 else None
+        if target is None:
+            return None
+        try:
+            text = await run_blocking(read, target, limit_s=EDITOR_TEXT_S, name="editor-text")
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - slow or gone: the check goes on without it
+            return None
+        if not isinstance(text, str) or not text.strip():
+            return None
+        text = text.strip()
+        cut = len(text) > EDITOR_TEXT_MAX
+        label = (target.name or target.role).replace('"', "'")[:60]
+        return (f'\nThe whole text of the box "{label}", read exactly through accessibility'
+                + (f" (its first {EDITOR_TEXT_MAX} characters)" if cut else "") + ":\n" + text[:EDITOR_TEXT_MAX])
 
     def _before_for(self, window: WindowInfo | None, question: str, compare: bool | None) -> _Before | None:
         """The screen before the last action, when it was this window, recent, and the question is about
@@ -3311,8 +3428,8 @@ class LiveTools:
             return None
 
     async def _check_by_decision(self, question: str, frame: Any, window: WindowInfo | None,
-                                 context: str = "") -> dict | None:
-        """A yes / no question through the decision model: P(yes) >= 0.6 is yes, <= 0.4 no, else unsure.
+                                 context: str = "", yes_at: float = 0.6) -> dict | None:
+        """A yes / no question through the decision model: P(yes) >= ``yes_at`` is yes, <= 0.4 no, else unsure.
         None when there is no decision model or it failed. ``context``: what was read exactly."""
         from ..decide import Question, ask_or_none, yes_no_verdict
 
@@ -3332,7 +3449,7 @@ class LiveTools:
         if answers is None:
             return None
         a = answers.get("answer")
-        verdict = yes_no_verdict(a)
+        verdict = yes_no_verdict(a, yes_at=yes_at)
         yes = a.yes if a is not None and a.yes is not None else 0.5
         if a is None or a.refused:
             why = "Decision model could not answer this one."

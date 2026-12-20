@@ -69,6 +69,7 @@ from .prompt import Step, Turn, parse_verdict, system_prompt, user_message, veri
 from .workflows import STEP_VIEW
 
 log = logging.getLogger("voxling.brain")
+DONE_YES_AT = 0.9  # the decision model's P(yes) that counts as "the screen shows it done"
 
 MAX_COMMANDS_PER_TURN = 16  # a whole form (fields, a checkbox, the button) fits in one reply
 MAX_CHECKS = 2  # a done the screen check disputes twice is reported as not finished
@@ -1281,12 +1282,15 @@ class Brain:
             "done", "yes_no",
             "Looking at the screenshot and the commands that ran, is the task complete? Parts of the task done "
             "in other windows may not be visible now: judge what the screenshot can show.",
-            yes_means="The screen shows the task, or its last part, finished, and nothing on it shows a step "
-                      "missing or wrong.",
-            no_means="The screenshot shows that something the task needs is missing, wrong or not done yet.")])
+            yes_means="The screen shows the task, or its last part, finished fully and exactly: nothing on it "
+                      "shows a step missing or wrong, nothing duplicated, no old content left beside the new, in the "
+                      "language and direction asked for.",
+            no_means="The screenshot shows that something the task needs is missing, wrong, doubled or not done "
+                     "yet.")])
         if answers is None:
             return None
-        verdict = yes_no_verdict(answers.get("done"))
+        # "Done" needs near certainty (the user: "only when it's 99% sure"): a lukewarm yes asks the chat model.
+        verdict = yes_no_verdict(answers.get("done"), yes_at=DONE_YES_AT)
         if verdict == "yes":
             return True, ""
         if verdict == "no":
