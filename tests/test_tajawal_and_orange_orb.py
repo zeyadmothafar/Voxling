@@ -128,8 +128,18 @@ def test_painted_text_widgets_pick_tajawal_for_arabic(app):
 
 
 def test_without_the_font_files_arabic_falls_back_cleanly(app, tmp_path):
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from PySide6.QtWidgets import QApplication
     from voxling.ui import shell_glass as SG
 
+    # Widgets left by earlier tests still hold Tajawal fonts. Removing the font files under them made Qt crash
+    # (an access violation in setLayoutDirection) about every other run, so close and delete them first. The
+    # app itself never removes its fonts; this is only how the test makes them missing.
+    for w in QApplication.topLevelWidgets():
+        w.close()
+        w.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    QCoreApplication.processEvents()
     QFontDatabase.removeAllApplicationFonts()
     try:
         assert theme.load_fonts(tmp_path) is False, "an empty folder loads nothing"
