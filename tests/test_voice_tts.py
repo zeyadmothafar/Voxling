@@ -903,8 +903,11 @@ def test_match_is_the_default_and_follows_the_conversation_provider():
     assert tts.speech_engine(Settings(provider="openai:gpt-6.1-terra"), Secrets(openai=KEY)) == ("openai", "marin")
     assert tts.speech_engine(Settings(provider="openai:gpt-6.1-terra", live_voice="cedar"),
                              Secrets(openai=KEY)) == ("openai", "cedar")
-    # Another cloud provider: conversations use a saved Gemini key, and so does the voice.
-    assert tts.speech_engine(Settings(provider="anthropic:claude-opus-5-5"), Secrets(gemini=KEY))[0] == "gemini"
+    # Another cloud provider talks through its own model now, so the Windows voice reads, unless Gemini Live
+    # (with the saved key) is chosen for conversations: then the voice is Gemini's.
+    assert tts.speech_engine(Settings(provider="anthropic:claude-opus-5-5"), Secrets(gemini=KEY))[0] == "windows"
+    assert tts.speech_engine(Settings(provider="anthropic:claude-opus-5-5", live_engine="gemini"),
+                             Secrets(gemini=KEY))[0] == "gemini"
     # A model on this PC holds no conversation: the Windows voice reads.
     assert tts.speech_engine(Settings(provider="ollama:qwen3-vl:8b"), Secrets(gemini=KEY)) == ("windows", "")
     for explicit in ("windows", "openai:nova", "off"):
