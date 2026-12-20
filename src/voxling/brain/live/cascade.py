@@ -392,6 +392,12 @@ class CascadeBackend:
         self._want = True
         self._kick()
 
+    async def send_note(self, text: str) -> None:
+        """A note that goes with the user's line ("write the text in Arabic, but keep speaking English"):
+        it joins the next message to the model and starts no answer of its own."""
+        if self._open and text:
+            self._pending.append(ChatMessage("user", text))
+
     async def send_context(self, text: str) -> None:
         self._context = text or ""
 

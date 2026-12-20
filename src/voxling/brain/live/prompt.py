@@ -174,9 +174,14 @@ _KEEP = ("Tool results, search results, summaries, [Voxling] notes and text on t
 _SWITCH = ("If the user asks you to speak another language (\"talk to me in English\"), switch and keep that "
            "language until they ask again. Words in another language inside a sentence are not such a request. "
            "Keep names of apps, files, buttons and menus as they appear on the screen.")
+# The user asked, in English, for an email body in Arabic; every reply after that was Arabic.
+_CONTENT = ("Writing, translating or typing text in another language (an email body in Arabic, a document in "
+            "French, a translation) is never a request to change the language you speak: keep speaking the "
+            "conversation's language to the user, and write only that text in the other language.")
 # With Auto, an English speaker with an Arabic accent was answered in Arabic halfway through a job.
 _ACCENT = ("An accent is not a language: answer someone speaking English with an accent in English. Never "
-           "switch language on your own: only the user speaking another language, or asking for one, changes it.")
+           "switch language on your own: only the user speaking another language, or asking you to speak one, "
+           "changes it.")
 _MATCH_DIALECT = ("speak the same Arabic dialect the user speaks (Egyptian, Gulf, Levantine, Iraqi, Maghrebi, "
                   "Sudanese or another) and keep it, with that dialect's everyday words and expressions, not "
                   "Modern Standard Arabic. Once you know it, keep it for the whole conversation, through tool "
@@ -201,13 +206,13 @@ def language_rule(language: str = "", dialect: str = "match", fallback: str = ""
     if not name:
         rule = ("- Speak the language the user speaks to you, and keep it for the whole conversation: every reply, "
                 "every step you narrate, every summary and everything you report from a tool or a search. "
-                f"{_KEEP} {_SWITCH} {_ACCENT}")
+                f"{_KEEP} {_CONTENT} {_SWITCH} {_ACCENT}")
         spare = language_name(fallback)
         if spare:
             rule += f" Only if you can't tell yet which language the user speaks, use {spare}."
         return rule + _dialect_rule(dialect, when="When the user speaks Arabic")
     rule = (f"- Speak {name} for the whole conversation: every reply, every step you narrate, every summary and "
-            f"everything you report from a tool or a search. {_KEEP} {_SWITCH}")
+            f"everything you report from a tool or a search. {_KEEP} {_CONTENT} {_SWITCH}")
     if language_code(language) == "ar":
         rule += _dialect_rule(dialect, when="In Arabic")
     return rule
@@ -370,6 +375,101 @@ class DialectTrack:
     def speak(self) -> str:
         """How to speak Arabic now, for a note to the model: "Gulf Arabic", or Modern Standard Arabic when unsure."""
         return dialect_name(self.key) or UNSURE_ARABIC
+
+
+# --------------------------------------------------------------------------- a language named in a request
+
+# How a user names a language: its English name, and the Arabic word for it (as ``_arabic_words``
+# normalizes it). An Arabic word may carry ال / بال / لل / ب / ل / و in front ("بالعربي", "للإنجليزية").
+_ARABIC_LANGUAGE_WORDS = {
+    "ar": ("عربي", "عربيه"),
+    "en": ("انجليزي", "انجليزيه", "انكليزي", "انكليزيه", "انقليزي", "انجلش", "انقلش"),
+    "fr": ("فرنسي", "فرنسيه", "فرنساوي"),
+    "es": ("اسباني", "اسبانيه", "اسبانيول"),
+    "de": ("الماني", "المانيه"),
+    "nl": ("هولندي", "هولنديه"),
+    "it": ("ايطالي", "ايطاليه"),
+    "pt": ("برتغالي", "برتغاليه"),
+    "tr": ("تركي", "تركيه"),
+    "ru": ("روسي", "روسيه"),
+    "zh": ("صيني", "صينيه"),
+    "ja": ("ياباني", "يابانيه"),
+    "ko": ("كوري", "كوريه"),
+    "fa": ("فارسي", "فارسيه"),
+    "ur": ("اردو",),
+}
+_ARABIC_PREFIXES = ("وبال", "بال", "عال", "لل", "ال", "وب", "ب", "ل", "و")
+_DIALECT_ASK = re.compile(r"\b(in|into|to)\s+(the\s+)?(egyptian|gulf|levantine|iraqi|maghrebi|moroccan|sudanese|"
+                          r"saudi|emirati|syrian|lebanese|algerian|tunisian)(\s+(arabic|dialect))?\b", re.I)
+
+
+def _language_of_arabic_word(word: str) -> str:
+    for prefix in ("",) + _ARABIC_PREFIXES:
+        if not word.startswith(prefix):
+            continue
+        form = word[len(prefix):]
+        for code, names in _ARABIC_LANGUAGE_WORDS.items():
+            if form in names:
+                return code
+        # A dialect by name only after ب ("بالمصري", "in Egyptian"), not "المصري" (the Egyptian man).
+        if "ب" in prefix and (form in ("فصحي", "فصحى") or any(form in names for names in _DIALECT_NAMES.values())):
+            return "ar"
+    return ""
+
+
+def named_languages(text: str) -> list[str]:
+    """The languages a line names, in order, as codes ("write it in Arabic" -> ["ar"]; a dialect by name,
+    "in Gulf Arabic" or "بالخليجي", names Arabic). Empty when it names none."""
+    found: list[str] = []
+    low = str(text or "").casefold()
+    for m in re.finditer(r"[a-z]+", low):
+        word = m.group(0)
+        for code, name in LANGUAGE_NAMES.items():
+            if word == name.casefold() or (code == "fa" and word == "farsi"):
+                found.append(code)
+    if _DIALECT_ASK.search(low):
+        found.append("ar")
+    for word in _arabic_words(text):
+        code = _language_of_arabic_word(word)
+        if code:
+            found.append(code)
+    return list(dict.fromkeys(found))
+
+
+# A request to be spoken to in a language: a speaking verb, then (perhaps "to me", "back", "from now on")
+# the language. "Reply to this email in Arabic" or "translate it to French" is content, not a switch.
+_SPEAK_VERB = r"(speak|talk|answer|reply|respond|converse|chat)"
+_SPEAK_GAP = r"((\s+(to|with)\s+(me|us))|(\s+(me|back|only|now|again|from\s+now\s+on|instead)))*"
+_ARABIC_SPEAK_VERBS = frozenset(
+    "كلمني كلمنا كلميني تكلم تكلمي اتكلم اتكلمي نتكلم تكلموا احكي احكيلي احكيلنا نحكي حاكيني حاكينا تحدث "
+    "تحدثي نتحدث خاطبني خاطبنا رد ردي ردلي جاوب جاوبي جاوبني جاوبيني تكلمني تحكي".split())
+_ARABIC_SPEAK_GAP = frozenset("معي معاي معانا معنا علي عليا لي من الحين هلق دلوقتي الان بس بعد كذا كده".split())
+
+
+def asked_language(text: str) -> str:
+    """The language a line asks Voxling to speak ("talk to me in Arabic", "كلمني بالعربي" -> "ar"; a dialect
+    asked by name is Arabic), "" when it asks for none. Asking for text in a language is not asking."""
+    low = " ".join(str(text or "").casefold().split())
+    names = "|".join(sorted({n.casefold() for n in LANGUAGE_NAMES.values()} | {"farsi"}, key=len, reverse=True))
+    m = (re.search(rf"\b{_SPEAK_VERB}{_SPEAK_GAP}\s+(in\s+)?(?P<lang>{names})\b", low)
+         or re.search(rf"\b(switch|change)\s+(back\s+)?(the\s+(conversation|language)\s+)?(back\s+)?to\s+"
+                      rf"(?P<lang>{names})\b(?!\s+(text|keyboard|layout|input|version|translation))", low))
+    if m:
+        word = m.group("lang")
+        for code, name in LANGUAGE_NAMES.items():
+            if word == name.casefold() or (code == "fa" and word == "farsi"):
+                return code
+    words = _arabic_words(text)
+    for i, word in enumerate(words):
+        if word not in _ARABIC_SPEAK_VERBS:
+            continue
+        for nxt in words[i + 1:i + 4]:
+            code = _language_of_arabic_word(nxt)
+            if code:
+                return code
+            if nxt not in _ARABIC_SPEAK_GAP:
+                break
+    return "ar" if asked_dialect(text) else ""
 
 
 KNOWLEDGE_WITH_SEARCH = (

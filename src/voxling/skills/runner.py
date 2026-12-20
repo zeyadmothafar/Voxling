@@ -474,10 +474,12 @@ def _type_hint(spec: dict) -> str:
 def args_hint(params: dict, *, upto: int | None = None, types: bool = True) -> str:
     """``path, text, overwrite?:bool`` from a skill's ``params``: every required argument, then
     optional ones marked ``?`` while fewer than ``upto`` are shown (None: all), then ``…`` for any
-    left out; with short types."""
+    left out; with short types. An argument marked ``"x-unlisted": true`` is not listed: the prompt names it
+    where it is needed (web.mail_draft's edit), and the catalogue's bytes stay for the other skills."""
     props = params.get("properties") if isinstance(params, dict) else None
     if not isinstance(props, dict) or not props:
         return ""
+    props = {k: v for k, v in props.items() if not (isinstance(v, dict) and v.get("x-unlisted"))}
     required = set(params.get("required", []) or [])
     room = None if upto is None else max(0, upto - sum(1 for k in props if k in required))
     parts, left_out = [], False
@@ -638,6 +640,17 @@ class DraftTracker:
             r"(?:افتح|إفتح|اعرض|أعرض)(?: لي)? (?:ال)?(?:عرض|بوربوينت|برزنتيشن)", text)
             and not re.search(r"\b(?:don't|do not|never|without|already|in the background)\b|لا |بدون|بالخلفية", text))
         self.shown: dict[Path, bool] = {}
+        # "I want the email draft to be in Arabic", "add a professional body", "make it right to left": a change
+        # to the email already open, not a new one (20 Dec: a second Gmail draft opened in a new tab).
+        self.mail_change = bool(re.search(
+            r"\b(?:the|this|that|my|your)\s+(?:email|e-mail|mail|draft|message|body|subject)\b|"
+            r"\b(?:change|edit|update|fix|rewrite|translate|replace|add|put|make|set|turn)\b.{0,40}"
+            r"\b(?:body|subject|recipient|cc|bcc|text|it|right[- ]to[- ]left|left[- ]to[- ]right|arabic|english)\b|"
+            r"\bright[- ]to[- ]left\b|\brtl\b|"
+            r"(?:الايميل|الإيميل|المسودة|الرسالة|نص الرسالة|الموضوع|من اليمين|عدل|عدّل|غير|غيّر|ترجم)", text)
+            and not re.search(r"\b(?:new|another|second|separate|different|other)\s+(?:\w+\s+){0,3}"
+                              r"(?:email|e-mail|mail|draft|message|copy|version)\b|\b(?:copy|copies|duplicate)\b|"
+                              r"(?:ايميل|إيميل|رسالة|مسودة)\s+(?:جديد|جديدة|ثاني|ثانية|آخر|اخرى|أخرى)", text))
         self.read_document = False
         self.opened_summary = False
         self.opened: set[bytes] = set()
@@ -671,6 +684,10 @@ class SkillRunner:
         self.confirm_timeout_s: float | None = None  # None: confirm_timeout_s + 5 s from the settings
         self._undo_for: dict[int, list[dict]] = {}  # a result's undo calls (SkillResult.undo), until call() notes it
         self.made: list[dict[str, str]] = []  # the files and documents Voxling made in this conversation (``_note_made``)
+        # The last email draft Voxling opened in this conversation: (skill, service, when). A later request to change
+        # it changes that draft (``edit``) instead of opening a second one.
+        self.last_mail: tuple[str, str, float] | None = None
+        self.last_mail_files: set[str] = set()  # ... and the names of the files attached to it
         self._made_answered: set[bytes] = set()  # files.find calls the made files answered (a repeat searches the disk)
 
     # ------------------------------------------------------------------ what exists
@@ -1203,6 +1220,22 @@ class SkillRunner:
                 if opened["status"] != DONE:
                     return {**opened, "skill": name}
                 drafts.shown[deck] = bool(opened.get("data", {}).get("foreground"))
+        if name in ("office.outlook_draft", "web.mail_draft") and not args.get("edit") and self._same_mail(name, args):
+            log.info("skill %s: the draft from this conversation is open and the request changes it: editing it",
+                     name)
+            args["edit"] = True
+            had = set(self.last_mail_files)
+            rest = [f for f in args.get("attachments") or [] if Path(str(f)).name.casefold() not in had]
+            if rest:
+                args["attachments"] = rest
+            else:
+                args.pop("attachments", None)  # already attached to that draft: never twice
+        if name in ("office.outlook_draft", "web.mail_draft") and args.get("edit"):
+            out = await self._run(skill, name, args, ctx, risk.level)
+            if out["ok"] and self.last_mail is not None:
+                self.last_mail = (self.last_mail[0], self.last_mail[1], time.monotonic())
+                self.last_mail_files |= {Path(str(f)).name.casefold() for f in args.get("attachments") or []}
+            return out
         if name in ("office.outlook_draft", "web.email", "web.mail_draft"):
             if drafts.uncertain:
                 return self._refuse(name, risk.level, REFUSED,
@@ -1231,6 +1264,9 @@ class SkillRunner:
                 drafts.opened.add(key)
                 if summary:
                     drafts.opened_summary = True
+                if name != "web.email":
+                    self.last_mail = (name, str(args.get("service") or ""), time.monotonic())
+                    self.last_mail_files = {Path(str(f)).name.casefold() for f in args.get("attachments") or []}
             return out
         out = await self._run(skill, name, args, ctx, risk.level)
         if name == "office.ppt_new":
@@ -1254,6 +1290,20 @@ class SkillRunner:
             drafts.read_document = True
             drafts.opened_summary = False
         return out
+
+    LAST_MAIL_S = 1800.0  # a draft opened this long ago is not "the draft" any more
+
+    def _same_mail(self, name: str, args: dict) -> bool:
+        """A new draft asked for while the one opened in this conversation is still the one being talked about,
+        and the request changes it ("the email draft in Arabic", "add a body", "make it right to left")."""
+        last = self.last_mail
+        if last is None or not getattr(self.drafts, "mail_change", False):
+            return False
+        skill, service, when = last
+        if time.monotonic() - when > self.LAST_MAIL_S or skill != name:
+            return False
+        asked = str(args.get("service") or "")
+        return name != "web.mail_draft" or not asked or not service or asked == service
 
     def _risk(self, skill: Skill, args: dict, ctx: SkillContext) -> Risk:
         """The skill's own verdict. A skill whose risk check fails is asked about, never run blind."""
