@@ -65,6 +65,10 @@ CSV_HEADERS = (N_("Date"), N_("Time of day"), N_("What"), N_("Service"),  # tr: 
                N_("Model"), N_("Estimated cost (US dollars)"),  # tr: a column of the exported spending record
                N_("Words in (tokens)"), N_("Words out (tokens)"),  # tr: a column of the exported spending record: the units services charge by
                N_("Conversation started"))  # tr: a column of the exported spending record
+# A subscriber's export: no service, no model, no dollars (core.branding).
+PLAN_CSV_HEADERS = (N_("Date"), N_("Time of day"), N_("What"),
+                    N_("Share of allowance (%)"),  # tr: a column of a subscriber's exported record: percent of the monthly allowance
+                    N_("Words in (tokens)"), N_("Words out (tokens)"), N_("Conversation started"))
 
 
 # --------------------------------------------------------------------------- words for numbers
@@ -783,15 +787,24 @@ class SpendingWindow(W.Window):
             self._show_empty(anything)
         for box in (self.days_box, self.kinds_box, self.models_box, self.convs_box, self.plain_box):
             box.setVisible(not empty)
+        self.models_box.setVisible(not empty and not sub)  # a subscriber never sees the services behind the plan
         if not empty:
             self._show_days(rep, sub)
             self._show_kinds(rep, sub)
-            self._show_models(rep, sub)
+            if not sub:
+                self._show_models(rep, sub)
             self._show_conversations(rep, sub, now)
             self._show_plain(rep, sub)
         self._show_limits(sub, now)
         self.export.setVisible(anything)
         self.export.setEnabled(not empty)
+        if sub:
+            self.export.setToolTip(tr("A spreadsheet file of the days shown: each call's time, kind and share of "
+                                      "your allowance."))  # tr: the export button's tooltip for a subscriber
+            self.open_folder.setToolTip(tr("What was used and when. Never what was said or seen."))  # tr: what the spending record holds, for a subscriber
+        else:
+            self.export.setToolTip(tr("A spreadsheet file of the days shown: each paid call's time, kind, service and cost."))
+            self.open_folder.setToolTip(tr("Amounts, model names and times only. Never what was said or seen."))
         if sub:
             self.foot_note.setText(tr("Shares of your plan's allowance, worked out from the record on this PC. "
                                       "Your subscription page shows what counts. Models on this PC use none of it."))
@@ -1063,11 +1076,21 @@ class SpendingWindow(W.Window):
             pass
         W.open_folder(folder)
 
+    def _plan_csv_scale(self) -> float | None:
+        """None for an own-key user; a subscriber's share of the allowance per dollar of the record (0: unknown)."""
+        if not self.subscriber:
+            return None
+        return self._share_of_allowance(self.report) if self.status is not None else 0.0
+
     def csv_for_view(self) -> str:
         rep = self.report
         if rep is None:
             return ""
-        return R.csv_text(rep.charges, [tr(h) for h in CSV_HEADERS], {k: tr(v) for k, v in KIND_TITLES.items()})
+        kinds = {k: tr(v) for k, v in KIND_TITLES.items()}
+        scale = self._plan_csv_scale()
+        if scale is not None:
+            return R.plan_csv_text(rep.charges, [tr(h) for h in PLAN_CSV_HEADERS], kinds, scale)
+        return R.csv_text(rep.charges, [tr(h) for h in CSV_HEADERS], kinds)
 
     def _export(self) -> None:
         rep = self.report
@@ -1082,7 +1105,10 @@ class SpendingWindow(W.Window):
         if not target:
             return
         try:
-            R.write_csv(Path(target), rep.charges, [tr(h) for h in CSV_HEADERS], {k: tr(v) for k, v in KIND_TITLES.items()})
+            scale = self._plan_csv_scale()
+            headers = PLAN_CSV_HEADERS if scale is not None else CSV_HEADERS
+            R.write_csv(Path(target), rep.charges, [tr(h) for h in headers], {k: tr(v) for k, v in KIND_TITLES.items()},
+                        plan_scale=scale)
         except OSError:
             log.warning("the spending record could not be exported", exc_info=True)
             self.notice.setText(tr("The file could not be saved there. Try another folder."))

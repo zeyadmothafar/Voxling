@@ -36,7 +36,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QSizePolicy, QVBoxLayout, QWidget
 
-from ..core import allow_all, private
+from ..core import allow_all, branding, private
 from . import glass, i18n, motion, theme
 from . import shell_glass as SG
 from . import shell_live as L
@@ -643,13 +643,21 @@ class TaskCard(W.GlassCard):
         self.title.setText(request or tr("Working on your request"))
         _own_direction(self.title, request)
         steps = task.get("steps") or []
-        self.steps.set_steps(self._shown_steps(steps if isinstance(steps, list) else []))
+        steps = steps if isinstance(steps, list) else []
+        summary = str(task.get("summary", "") or "")
+        # The key store is read only when a line names a service (this runs on every step of a task).
+        named = any(isinstance(st, dict) and branding.names_vendor(str(st.get("detail", "") or "")) for st in steps) \
+            or (self.state() != "done" and branding.names_vendor(summary))
+        sub = named and branding.is_subscriber(getattr(self, "ctx", None))
+        self.steps.set_steps(self._shown_steps(steps, sub))
         active = self.is_active()
         self.dismiss.setVisible(not active)
         self._stop_row.setVisible(active)
         # Step texts and the summary come from voxling/brain (English, or the model's own words): a
         # catalogue entry is used when one exists; the summary keeps the direction of its own words.
-        summary = tr(str(task.get("summary", "") or ""))
+        if sub and self.state() != "done":  # a failure in Voxling's own words, never a service's name
+            summary = branding.neutral_sentence(summary)
+        summary = tr(summary)
         _own_direction(self.summary, summary)
         self.summary.setText(summary)
         self.summary.setVisible(bool(summary))
@@ -667,14 +675,18 @@ class TaskCard(W.GlassCard):
         self.changed.emit()
 
     @staticmethod
-    def _shown_steps(steps: list) -> list[dict]:
+    def _shown_steps(steps: list, subscriber: bool = False) -> list[dict]:
         """Steps with their text and detail in the interface language where a
-        catalogue entry exists (they are written by voxling/brain in English)."""
+        catalogue entry exists (they are written by voxling/brain in English).
+        A subscriber's details never name a service (core.branding)."""
         out = []
         for s in steps:
             if not isinstance(s, dict):
                 continue
-            out.append(dict(s, text=tr(str(s.get("text", "") or "")), detail=tr(str(s.get("detail", "") or ""))))
+            detail = str(s.get("detail", "") or "")
+            if subscriber:
+                detail = branding.neutral_sentence(detail)
+            out.append(dict(s, text=tr(str(s.get("text", "") or "")), detail=tr(detail)))
         return out
 
     def _started(self) -> float:
@@ -912,6 +924,7 @@ class Panel(SG.GlassWindow):
 
         # the current task
         self.task_card = TaskCard()
+        self.task_card.ctx = self.ctx  # a subscriber's task card names no service (core.branding)
         self.task_card.setVisible(False)
         root.addWidget(self.task_card)
 
@@ -1182,8 +1195,8 @@ class Panel(SG.GlassWindow):
         kind = ""
         if not s.onboarded and not s.disclosure_accepted:
             kind = "welcome"
-        elif not W.has_key(self.ctx, info):
-            kind = "key:" + s.vendor()
+        elif not W.has_key(self.ctx, info) and not branding.is_subscriber(self.ctx):
+            kind = "key:" + s.vendor()  # a subscriber's Voxling key covers every service
         if kind == self._setup_kind:
             return
         if self._setup_notice is not None:
@@ -1565,6 +1578,8 @@ class Panel(SG.GlassWindow):
             return None
         if not message:
             message, hint = hint, ""
+        if branding.is_subscriber(self.ctx):
+            message, hint = branding.neutral_notice(message, hint)  # a subscriber never reads a service's name
         for old in list(self._notices):
             if getattr(old, "source", ("",))[0] == message:
                 self._drop_notice(old)
