@@ -212,3 +212,14 @@ def _glass_sees_an_unlocked_session(monkeypatch):
     shared._locked, shared._lock_read = False, -1e9
     yield
     shared._locked, shared._lock_read = False, -1e9
+
+
+@pytest.fixture(autouse=True)
+def _no_own_clipboard_copy_left_over():
+    """Voxling's own clipboard copy (``clipboard.note_own_copy``) is noted per process: a test's fake
+    clipboard.set must not make a later test's clipboard.read skip its question."""
+    from voxling.skills import clipboard
+
+    clipboard._own.update(seq=None, when=0.0, job=None)
+    yield
+    clipboard._own.update(seq=None, when=0.0, job=None)
