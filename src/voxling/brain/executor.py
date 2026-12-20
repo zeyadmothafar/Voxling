@@ -544,6 +544,16 @@ class Executor:
         return False
 
     @staticmethod
+    def _address_bar(element: Element | None, ctx: TurnContext) -> bool:
+        """Is ``element`` the address bar of a browser window (typing there replaces its text)?"""
+        if element is None:
+            return False
+        from ..win.input import is_address_bar
+
+        app = str(getattr(ctx.window, "app", "") or "") if ctx.window is not None else ""
+        return is_address_bar(str(element.role or ""), str(element.name or ""), app)
+
+    @staticmethod
     def _presses_focused(cmd: Command) -> bool:
         """Enter or Space on its own presses the focused control (a button, a link)."""
         return cmd.verb in ("press", "hold") and bool(set(cmd.keys or ()) & {"enter", "space"})
@@ -700,7 +710,9 @@ class Executor:
                 return _fail("element_disabled", fmt('"{name}" is disabled.', name=element.name or element.role))
             if not await self._is_current(element):
                 return _fail("stale_element", N_("The screen changed and that field is gone or has moved."))
-            text = cmd.text if cmd.n is not None else (element.value or "") + cmd.text
+            # Typing into the focused field adds to it, except in a browser's address bar: there it replaces.
+            replace_all = cmd.n is not None or self._address_bar(element, ctx)
+            text = cmd.text if replace_all else (element.value or "") + cmd.text
             return await asyncio.to_thread(self.elements.act, element, "set_value", text)
 
         if verb == "focus":
@@ -770,6 +782,10 @@ class Executor:
             cmd = replace(cmd, keys=())  # a password is typed, never put on the clipboard
         cursor = await asyncio.to_thread(self.capture.cursor_pos)
         events: list[InputEvent] = plan_events(cmd, ctx.frame, ctx.table, cursor=cursor)
+        if cmd.verb == "type" and self._address_bar(element if element is not None else seen, ctx):
+            from ..win.input import select_all_first
+
+            events = select_all_first(events)  # the address replaces the one there, never runs on after it
         covered = await asyncio.to_thread(self._covered, events)
         if covered is not None:
             return covered

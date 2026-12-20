@@ -16,6 +16,45 @@ updated.
 
 ---
 
+## 2026-12-20: "Open 5 tabs" gave 7, "open these 5 websites" called a missing tool and ran two addresses together
+Status: Fixed (branch `claude/browser-tabs-b69021`, not pushed).
+The user's browser test (log, 23:17-23:19).
+- **7 tabs for 5.** "Open 5 tabs" ran as one `act` of five Ctrl+T presses; the user's next words stopped it after two
+  tabs, and the result said only "cancelled", not how far it got, so "continue" sent all five presses again. Now a
+  stopped, cancelled or failed `act` of two or more lines says exactly which ran: `lines_ran`, `lines_total`, `ran`
+  ("2 of 5 lines ran before the stop (lines 1-2). Line 3 was running when it stopped and may have partly happened...
+  Lines 3-5 did not run. To continue, send only the lines that did not run") and `not_run`. A line parked for the
+  user's yes is not counted as stopped (it runs by itself after the yes). A stopped workflow says how many of its
+  steps finished and the `from_step` to go on with. The live prompt says to send only `not_run`.
+- **"web" is not a tool.** The model called a tool named `web` five times; all failed. The live dispatcher now maps
+  a skill family called as a tool to its skill: a verb in the arguments (`{"action": "open"}` -> `web.open`), the only
+  skill of the family that takes those arguments, or the family's usual one for an address (`web.open`). When it
+  is not clear, the error names the family's skills and the `skill` tool.
+- **Addresses ran together.** The model then opened tabs with keys (Ctrl+T, click the address bar, type the
+  address); on the last site Ctrl+T opened nothing, so it typed into the existing tab's address bar after the
+  address already there. Typing into a browser's address bar (Chrome, Edge, Brave, Firefox, Opera, Vivaldi, known by
+  its UI Automation name, in the five languages) now replaces its text: through UI Automation the value is set
+  rather than added to, and with the keyboard Ctrl+A goes first. Other fields still add to their text.
+- **Several pages and tabs in one call, checked.** `web.open` takes `urls` (several pages) and `count` (new empty
+  tabs) besides `url`. The pages go to the browser in one start (`chrome.exe url1 url2 ...`: a running browser opens
+  them as new tabs of its window, in order); each new empty tab is its own start, because Chrome, Edge and Brave open
+  a new-tab page given twice in one command only once (seen on a hidden desktop). It then reads the browser's tab
+  strips through UI Automation (only the browser's own tabs: a web page's tabs are never counted) until the count
+  rose by that many: `verified` with the tab count and the new tabs' titles, `verified: false` (and the pages not
+  seen) when fewer showed, and no claim when the tab strip cannot be read. Chrome's "- Memory usage - 78 MB" is taken
+  off tab names.
+- **"Continue" opens only what is missing.** The runner keeps what `web.open` opened in the conversation (pages,
+  browser, the tabs before). The same call again reads the tab strip: everything showing opens nothing ("Not opened
+  again", unless `again: true`); otherwise only the missing pages or tabs open.
+- **Prompts.** Both prompts: pages and tabs are one `web.open` call (url, urls, count), never Ctrl+T or typing into
+  the address bar. `web.open`'s catalogue line keeps all its arguments (`CATALOGUE_BUDGET` 7,248 -> 7,281; no other
+  line changed).
+- **Not done here:** the false "done" after `unconfirmed` screen checks is the done-claim guard of the install-flow
+  session; `web.open` results now carry `verified` for it.
+- Tests: `tests/test_browser_tabs.py` (23); `tests/test_browser_tabs_real.py` (opt-in `VOXLING_REAL_BROWSER_TESTS=1`:
+  Chrome, Edge and Brave on a hidden desktop with local pages: 3 pages in one call verified, 2 new tabs verified,
+  "continue" opened nothing more; all pass).
+
 ## 2026-12-20: Extra charts, charts stacked when "side by side" was said, and a save that stalled the email
 Status: Fixed (branch `claude/excel-layout-2571da`, not pushed).
 The user's chart test (log, 21:54-21:58): "put two charts, one for assets and one for debt", then side by side, then

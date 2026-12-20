@@ -1338,6 +1338,38 @@ class UIAElements:
             log.error("focused element lookup failed unexpectedly: %s", type(exc).__name__, exc_info=True)
             return None
 
+    def browser_tabs(self, hwnd: int, *, budget_s: float = 4.0) -> list[str]:
+        """The names of the tabs in browser window ``hwnd``'s own tab strip, in order (a tab's name is its page's
+        title, or its address while it loads). The page itself is never entered, so tabs a web page draws are
+        not counted. Raises ``UIAError`` when the window cannot be read."""
+        return self._submit(lambda ctx: self._browser_tabs(ctx, int(hwnd)), budget_s)
+
+    @staticmethod
+    def _browser_tabs(ctx: _Ctx, hwnd: int, limit: int = 3000) -> list[str]:
+        from collections import deque
+
+        req = getattr(ctx, "_req_tabs", None)
+        if req is None:
+            req = ctx._request(("ControlType", "Name"), ctx.U.TreeScope_Element)
+            ctx._req_tabs = req  # type: ignore[attr-defined]
+        root = ctx.auto.ElementFromHandle(hwnd)
+        if not root:
+            raise UIAError("The browser window is gone.")
+        walker = ctx.walker
+        names: list[str] = []
+        queue, seen = deque([root]), 0
+        while queue and seen < limit:
+            child = walker.GetFirstChildElementBuildCache(queue.popleft(), req)
+            while child and seen < limit:
+                seen += 1
+                ct = int(child.CachedControlType)
+                if ct == CT_TABITEM:
+                    names.append(str(child.CachedName or ""))
+                elif ct != CT_DOCUMENT:  # a page: its own tabs are not the browser's
+                    queue.append(child)
+                child = walker.GetNextSiblingElementBuildCache(child, req)
+        return names
+
     def focus_terminal(self, hwnd: int | None = None) -> str:
         """Why the control with keyboard focus in ``hwnd`` (``None`` = foreground) is a terminal's input, or "".
 
