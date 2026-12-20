@@ -7802,7 +7802,7 @@
   },
   {
     "text": "{day} {month} {year}",
-    "where": "src/voxling/ui/history.py:117, src/voxling/ui/spending_window.py:88",
+    "where": "src/voxling/ui/history.py:117, src/voxling/ui/spending_window.py:102",
     "note": "an older date such as \"3 Jan 2025\": order it as your language does Placeholders {day}, {month}, {year} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -9164,7 +9164,7 @@
   },
   {
     "text": "Spending",
-    "where": "src/voxling/ui/settings.py:35, src/voxling/ui/settings.py:1496, src/voxling/ui/spending_window.py:574, src/voxling/ui/spending_window.py:756",
+    "where": "src/voxling/ui/settings.py:35, src/voxling/ui/settings.py:1496, src/voxling/ui/spending_window.py:591, src/voxling/ui/spending_window.py:778",
     "note": "settings page name in the side rail: what Voxling costs, and limits Page title or the lead sentence under it. the spending window's heading the spending window's heading for a subscriber"
   },
   {
@@ -11044,7 +11044,7 @@
   },
   {
     "text": "Each day",
-    "where": "src/voxling/ui/spending_page.py:34, src/voxling/ui/spending_window.py:641",
+    "where": "src/voxling/ui/spending_page.py:34, src/voxling/ui/spending_window.py:660",
     "note": "a spending limit for one calendar day heading over a bar for each day"
   },
   {
@@ -11112,22 +11112,22 @@
   },
   {
     "text": "Today",
-    "where": "src/voxling/ui/spending_page.py:133, src/voxling/ui/spending_window.py:838, src/voxling/ui/spending_window.py:1004",
+    "where": "src/voxling/ui/spending_page.py:133, src/voxling/ui/spending_window.py:860, src/voxling/ui/spending_window.py:1026",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "This month",
-    "where": "src/voxling/ui/spending_page.py:134, src/voxling/ui/spending_window.py:733, src/voxling/ui/spending_window.py:1004",
+    "where": "src/voxling/ui/spending_page.py:134, src/voxling/ui/spending_window.py:755, src/voxling/ui/spending_window.py:1026",
     "note": "Settings row: a title or its one-line description. a choice of days to show"
   },
   {
     "text": "Your plan",
-    "where": "src/voxling/ui/spending_page.py:137, src/voxling/ui/spending_window.py:756, src/voxling/ui/spending_window.py:803, src/voxling/ui/spending_window.py:812",
+    "where": "src/voxling/ui/spending_page.py:137, src/voxling/ui/spending_window.py:778, src/voxling/ui/spending_window.py:825, src/voxling/ui/spending_window.py:834",
     "note": "Settings row: a title or its one-line description. the Voxling subscription plan the spending window's heading for a subscriber over the subscription plan's name"
   },
   {
     "text": "This month's allowance used",
-    "where": "src/voxling/ui/spending_page.py:146, src/voxling/ui/spending_window.py:815",
+    "where": "src/voxling/ui/spending_page.py:146, src/voxling/ui/spending_window.py:837",
     "note": "Accessible name, read aloud by screen readers."
   },
   {
@@ -11142,7 +11142,7 @@
   },
   {
     "text": "Manage subscription",
-    "where": "src/voxling/ui/spending_page.py:161, src/voxling/ui/spending_window.py:617",
+    "where": "src/voxling/ui/spending_page.py:161, src/voxling/ui/spending_window.py:636",
     "note": "Button label: keep it short. opens the page to change or cancel the plan and see invoices"
   },
   {
@@ -11156,47 +11156,47 @@
   },
   {
     "text": "Estimates from each service's public prices. Your bill from the service is what counts. Models on this PC cost nothing.",
-    "where": "src/voxling/ui/spending_page.py:219, src/voxling/ui/spending_window.py:777"
+    "where": "src/voxling/ui/spending_page.py:219, src/voxling/ui/spending_window.py:799"
   },
   {
     "text": "Where it went: {parts}",
-    "where": "src/voxling/ui/spending_page.py:231, src/voxling/ui/spending_page.py:274",
+    "where": "src/voxling/ui/spending_page.py:233, src/voxling/ui/spending_page.py:276",
     "note": "{parts} lists what this month's money went to, such as \"conversations $1.20 · typed tasks $0.30\" Placeholders {parts} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Nothing paid yet this month.",
-    "where": "src/voxling/ui/spending_page.py:233"
+    "where": "src/voxling/ui/spending_page.py:235"
   },
   {
     "text": "Shares of your plan's allowance, worked out from the record on this PC. Your subscription page shows what counts. Models on this PC use none of it.",
-    "where": "src/voxling/ui/spending_page.py:248, src/voxling/ui/spending_window.py:774"
+    "where": "src/voxling/ui/spending_page.py:250, src/voxling/ui/spending_window.py:796"
   },
   {
     "text": "Voxling subscription",
-    "where": "src/voxling/ui/spending_page.py:251, src/voxling/ui/spending_window.py:804",
+    "where": "src/voxling/ui/spending_page.py:253, src/voxling/ui/spending_window.py:826",
     "note": "shown while the plan's name is not known"
   },
   {
     "text": "Voxling can't show your allowance right now.",
-    "where": "src/voxling/ui/spending_page.py:252, src/voxling/ui/spending_window.py:806"
+    "where": "src/voxling/ui/spending_page.py:254, src/voxling/ui/spending_window.py:828"
   },
   {
     "text": "It shows here once Voxling reaches your account. Your conversations keep working.",
-    "where": "src/voxling/ui/spending_page.py:254, src/voxling/ui/spending_window.py:807"
+    "where": "src/voxling/ui/spending_page.py:256, src/voxling/ui/spending_window.py:829"
   },
   {
     "text": "{percent} of this month's allowance used",
-    "where": "src/voxling/ui/spending_page.py:261, src/voxling/ui/spending_window.py:816",
+    "where": "src/voxling/ui/spending_page.py:263, src/voxling/ui/spending_window.py:838",
     "note": "{percent} is a percentage such as 62% Placeholders {percent} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Resets on {date}.",
-    "where": "src/voxling/ui/spending_page.py:263, src/voxling/ui/spending_window.py:818",
+    "where": "src/voxling/ui/spending_page.py:265, src/voxling/ui/spending_window.py:840",
     "note": "when the allowance starts again; {date} is a date such as \"1 January 2027\" Placeholders {date} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Your subscription isn't active, so paid conversations and tasks don't start. Manage subscription to start it again.",
-    "where": "src/voxling/ui/spending_page.py:264, src/voxling/ui/spending_window.py:822"
+    "where": "src/voxling/ui/spending_page.py:266, src/voxling/ui/spending_window.py:844"
   },
   {
     "text": "January",
@@ -11310,302 +11310,302 @@
   },
   {
     "text": "< 1%",
-    "where": "src/voxling/ui/spending_window.py:79",
+    "where": "src/voxling/ui/spending_window.py:93",
     "note": "a percentage under one percent"
   },
   {
     "text": "{n}%",
-    "where": "src/voxling/ui/spending_window.py:80, src/voxling/ui/spending_window.py:77, src/voxling/ui/spending_window.py:886",
+    "where": "src/voxling/ui/spending_window.py:94, src/voxling/ui/spending_window.py:91, src/voxling/ui/spending_window.py:908",
     "note": "a percentage, such as 62%; write it as your language does Placeholders {n} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{day} {month}",
-    "where": "src/voxling/ui/spending_window.py:84",
+    "where": "src/voxling/ui/spending_window.py:98",
     "note": "a short date such as \"12 Dec\": order it as your language does Placeholders {day}, {month} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{month} {year}",
-    "where": "src/voxling/ui/spending_window.py:94",
+    "where": "src/voxling/ui/spending_window.py:108",
     "note": "a month and its year, such as \"December 2026\" Placeholders {month}, {year} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "under a minute",
-    "where": "src/voxling/ui/spending_window.py:101",
+    "where": "src/voxling/ui/spending_window.py:115",
     "note": "how long a conversation was"
   },
   {
     "text": "{n} min",
-    "where": "src/voxling/ui/spending_window.py:104, src/voxling/ui/spending_window.py:104",
+    "where": "src/voxling/ui/spending_window.py:118, src/voxling/ui/spending_window.py:118",
     "note": "how long a conversation was, in minutes (abbreviated) A count: one of two forms (one / many); {n} is the number. Singular: '{n} min'; plural: '{n} min'. Placeholders {n} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{h} h {mm} min",
-    "where": "src/voxling/ui/spending_window.py:106, src/voxling/ui/widgets.py:730",
+    "where": "src/voxling/ui/spending_window.py:120, src/voxling/ui/widgets.py:730",
     "note": "a duration: {h} hours and {mm} minutes (two digits), abbreviated Placeholders {h}, {mm} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Talk for a while and Voxling works out how long the rest lasts.",
-    "where": "src/voxling/ui/spending_window.py:111",
+    "where": "src/voxling/ui/spending_window.py:125",
     "note": "a subscriber's allowance: no conversation yet to measure the pace"
   },
   {
     "text": "Less than an hour of conversation left at your usual pace.",
-    "where": "src/voxling/ui/spending_window.py:113",
+    "where": "src/voxling/ui/spending_window.py:127",
     "note": "a subscriber's allowance"
   },
   {
     "text": "About {n} hour of conversation left at your usual pace.",
-    "where": "src/voxling/ui/spending_window.py:115",
+    "where": "src/voxling/ui/spending_window.py:129",
     "note": "a subscriber's allowance; {n} is a whole number of hours A count: one of two forms (one / many); {n} is the number. Singular: 'About {n} hour of conversation left at your usual pace.'; plural: 'About {n} hours of conversation left at your usual pace.'. Placeholders {n} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "About {n} hours of conversation left at your usual pace.",
-    "where": "src/voxling/ui/spending_window.py:116",
+    "where": "src/voxling/ui/spending_window.py:130",
     "note": "a subscriber's allowance; {n} is a whole number of hours A count: one of two forms (one / many); {n} is the number. Singular: 'About {n} hour of conversation left at your usual pace.'; plural: 'About {n} hours of conversation left at your usual pace.'. Placeholders {n} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling spending",
-    "where": "src/voxling/ui/spending_window.py:552",
+    "where": "src/voxling/ui/spending_window.py:569",
     "note": "the window's title"
   },
   {
     "text": "Which days",
-    "where": "src/voxling/ui/spending_window.py:595",
+    "where": "src/voxling/ui/spending_window.py:612",
     "note": "Accessible name, read aloud by screen readers. picks the days the spending window shows"
   },
   {
     "text": "What each day cost",
-    "where": "src/voxling/ui/spending_window.py:643",
+    "where": "src/voxling/ui/spending_window.py:662",
     "note": "Accessible name, read aloud by screen readers. the bar chart of each day's spending"
   },
   {
     "text": "What it went on",
-    "where": "src/voxling/ui/spending_window.py:650, src/voxling/ui/spending_window.py:652, src/voxling/ui/spending_window.py:919, src/voxling/ui/spending_window.py:915",
+    "where": "src/voxling/ui/spending_window.py:669, src/voxling/ui/spending_window.py:671, src/voxling/ui/spending_window.py:941, src/voxling/ui/spending_window.py:937",
     "note": "heading: spending by kind (conversations, pictures, ...) Accessible name, read aloud by screen readers."
   },
   {
     "text": "Which service",
-    "where": "src/voxling/ui/spending_window.py:654, src/voxling/ui/spending_window.py:656, src/voxling/ui/spending_window.py:932",
+    "where": "src/voxling/ui/spending_window.py:673, src/voxling/ui/spending_window.py:675, src/voxling/ui/spending_window.py:954",
     "note": "heading: spending by AI service (Google, OpenAI, ...) Accessible name, read aloud by screen readers. heading for a subscriber"
   },
   {
     "text": "The costliest conversations",
-    "where": "src/voxling/ui/spending_window.py:660",
+    "where": "src/voxling/ui/spending_window.py:679",
     "note": "heading over a short list"
   },
   {
     "text": "In plain numbers",
-    "where": "src/voxling/ui/spending_window.py:662",
+    "where": "src/voxling/ui/spending_window.py:681",
     "note": "heading over a few simple averages"
   },
   {
     "text": "Your limits",
-    "where": "src/voxling/ui/spending_window.py:664",
+    "where": "src/voxling/ui/spending_window.py:683",
     "note": "heading: the spending limits set in Settings"
   },
   {
     "text": "Export as CSV",
-    "where": "src/voxling/ui/spending_window.py:678, src/voxling/ui/spending_window.py:1059",
+    "where": "src/voxling/ui/spending_window.py:697, src/voxling/ui/spending_window.py:1081",
     "note": "Button label: keep it short. saves the spending record as a spreadsheet file (CSV) the file type in the save box"
   },
   {
     "text": "A spreadsheet file of the days shown: each paid call's time, kind, service and cost.",
-    "where": "src/voxling/ui/spending_window.py:679",
+    "where": "src/voxling/ui/spending_window.py:698",
     "note": "Tooltip."
   },
   {
     "text": "Open the folder",
-    "where": "src/voxling/ui/spending_window.py:680",
+    "where": "src/voxling/ui/spending_window.py:699",
     "note": "Button label: keep it short. opens the folder with the spending record"
   },
   {
     "text": "Amounts, model names and times only. Never what was said or seen.",
-    "where": "src/voxling/ui/spending_window.py:681",
+    "where": "src/voxling/ui/spending_window.py:700",
     "note": "Tooltip. what the spending record holds"
   },
   {
     "text": "Last 30 days",
-    "where": "src/voxling/ui/spending_window.py:731",
+    "where": "src/voxling/ui/spending_window.py:753",
     "note": "a choice of days to show"
   },
   {
     "text": "{share} of your allowance",
-    "where": "src/voxling/ui/spending_window.py:787, src/voxling/ui/spending_window.py:901",
+    "where": "src/voxling/ui/spending_window.py:809, src/voxling/ui/spending_window.py:923",
     "note": "{share} is a percentage such as 3% Placeholders {share} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "A private conversation is on. What it costs is still counted here: amounts only, never what was said.",
-    "where": "src/voxling/ui/spending_window.py:793",
+    "where": "src/voxling/ui/spending_window.py:815",
     "note": "private mode"
   },
   {
     "text": "The last 30 days",
-    "where": "src/voxling/ui/spending_window.py:830",
+    "where": "src/voxling/ui/spending_window.py:852",
     "note": "over the total of the last 30 days"
   },
   {
     "text": "This month so far",
-    "where": "src/voxling/ui/spending_window.py:832",
+    "where": "src/voxling/ui/spending_window.py:854",
     "note": "over this month's total"
   },
   {
     "text": "The busiest day",
-    "where": "src/voxling/ui/spending_window.py:841",
+    "where": "src/voxling/ui/spending_window.py:863",
     "note": "the day that cost the most"
   },
   {
     "text": "A day on average",
-    "where": "src/voxling/ui/spending_window.py:843",
+    "where": "src/voxling/ui/spending_window.py:865",
     "note": "the average cost of one day"
   },
   {
     "text": "By the month's end",
-    "where": "src/voxling/ui/spending_window.py:846",
+    "where": "src/voxling/ui/spending_window.py:868",
     "note": "{amount} is money, such as $14.00"
   },
   {
     "text": "about {amount}",
-    "where": "src/voxling/ui/spending_window.py:846",
+    "where": "src/voxling/ui/spending_window.py:868",
     "note": "{amount} is money, such as $14.00 Placeholders {amount} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "An estimate at this month's pace",
-    "where": "src/voxling/ui/spending_window.py:847",
+    "where": "src/voxling/ui/spending_window.py:869",
     "note": "under the month-end figure: it is a guess"
   },
   {
     "text": "Nothing paid in these days",
-    "where": "src/voxling/ui/spending_window.py:860",
+    "where": "src/voxling/ui/spending_window.py:882",
     "note": "the chosen days have no spending"
   },
   {
     "text": "Pick other days above to see what they cost.",
-    "where": "src/voxling/ui/spending_window.py:861"
+    "where": "src/voxling/ui/spending_window.py:883"
   },
   {
     "text": "Models on this PC cost nothing",
-    "where": "src/voxling/ui/spending_window.py:863",
+    "where": "src/voxling/ui/spending_window.py:885",
     "note": "the user uses a model that runs on their own PC"
   },
   {
     "text": "Voxling uses a model on this PC, so there is nothing to pay. If you use an online service, what it costs shows here, day by day.",
-    "where": "src/voxling/ui/spending_window.py:864"
+    "where": "src/voxling/ui/spending_window.py:886"
   },
   {
     "text": "Nothing paid yet",
-    "where": "src/voxling/ui/spending_window.py:867",
+    "where": "src/voxling/ui/spending_window.py:889",
     "note": "no spending has been recorded"
   },
   {
     "text": "When Voxling uses an online service, what it costs shows here, day by day.",
-    "where": "src/voxling/ui/spending_window.py:868"
+    "where": "src/voxling/ui/spending_window.py:890"
   },
   {
     "text": "Average {amount}",
-    "where": "src/voxling/ui/spending_window.py:877",
+    "where": "src/voxling/ui/spending_window.py:899",
     "note": "a dashed line on the chart: the average day Placeholders {amount} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Daily limit {amount}",
-    "where": "src/voxling/ui/spending_window.py:880",
+    "where": "src/voxling/ui/spending_window.py:902",
     "note": "a dashed line on the chart: the daily spending limit Placeholders {amount} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "A bar for each day. The left and right arrow keys pick a day.",
-    "where": "src/voxling/ui/spending_window.py:888",
+    "where": "src/voxling/ui/spending_window.py:910",
     "note": "Accessible description, read aloud by screen readers."
   },
   {
     "text": "Today, {date}",
-    "where": "src/voxling/ui/spending_window.py:898",
+    "where": "src/voxling/ui/spending_window.py:920",
     "note": "{date} is a short date such as \"20 Dec\" Placeholders {date} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{day}: {amount}",
-    "where": "src/voxling/ui/spending_window.py:902",
+    "where": "src/voxling/ui/spending_window.py:924",
     "note": "the chosen day and what it cost, such as \"12 Dec: $0.42\" Placeholders {amount}, {day} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "What it went on, as a share of your allowance",
-    "where": "src/voxling/ui/spending_window.py:912",
+    "where": "src/voxling/ui/spending_window.py:934",
     "note": "heading for a subscriber"
   },
   {
     "text": "Other",
-    "where": "src/voxling/ui/spending_window.py:925, src/voxling/ui/widgets.py:418",
+    "where": "src/voxling/ui/spending_window.py:947, src/voxling/ui/widgets.py:418",
     "note": "a service whose name is not known \"another service\", used as the name of a service inside sentences"
   },
   {
     "text": "Which service, as a share of what was used",
-    "where": "src/voxling/ui/spending_window.py:932",
+    "where": "src/voxling/ui/spending_window.py:954",
     "note": "heading for a subscriber"
   },
   {
     "text": "Show in History",
-    "where": "src/voxling/ui/spending_window.py:954",
+    "where": "src/voxling/ui/spending_window.py:976",
     "note": "Button label: keep it short. opens this conversation in the History window"
   },
   {
     "text": "Show the conversation of {when} in History",
-    "where": "src/voxling/ui/spending_window.py:955",
+    "where": "src/voxling/ui/spending_window.py:977",
     "note": "Accessible name, read aloud by screen readers. Placeholders {when} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "A conversation uses about {share} of your allowance.",
-    "where": "src/voxling/ui/spending_window.py:976",
+    "where": "src/voxling/ui/spending_window.py:998",
     "note": "Placeholders {share} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "An hour of conversation uses about {share} of your allowance.",
-    "where": "src/voxling/ui/spending_window.py:978",
+    "where": "src/voxling/ui/spending_window.py:1000",
     "note": "Placeholders {share} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "A conversation costs about {amount}.",
-    "where": "src/voxling/ui/spending_window.py:981",
+    "where": "src/voxling/ui/spending_window.py:1003",
     "note": "{amount} is money, such as $0.42 Placeholders {amount} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "An hour of conversation costs about {amount}.",
-    "where": "src/voxling/ui/spending_window.py:983",
+    "where": "src/voxling/ui/spending_window.py:1005",
     "note": "{amount} is money, such as $1.80 Placeholders {amount} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{n} conversation, {length} in all.",
-    "where": "src/voxling/ui/spending_window.py:985",
+    "where": "src/voxling/ui/spending_window.py:1007",
     "note": "{length} is a duration such as \"2 h 05 min\" A count: one of two forms (one / many); {n} is the number. Singular: '{n} conversation, {length} in all.'; plural: '{n} conversations, {length} in all.'. Placeholders {length}, {n} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{n} conversations, {length} in all.",
-    "where": "src/voxling/ui/spending_window.py:985",
+    "where": "src/voxling/ui/spending_window.py:1007",
     "note": "{length} is a duration such as \"2 h 05 min\" A count: one of two forms (one / many); {n} is the number. Singular: '{n} conversation, {length} in all.'; plural: '{n} conversations, {length} in all.'. Placeholders {length}, {n} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "No conversations in these days.",
-    "where": "src/voxling/ui/spending_window.py:988"
+    "where": "src/voxling/ui/spending_window.py:1010"
   },
   {
     "text": "{period}: {spent} of {limit}",
-    "where": "src/voxling/ui/spending_window.py:1012",
+    "where": "src/voxling/ui/spending_window.py:1034",
     "note": "such as \"Today: $2.22 of $5.00\" Placeholders {limit}, {period}, {spent} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Reached: nothing paid starts until you raise it or the period is over.",
-    "where": "src/voxling/ui/spending_window.py:1020"
+    "where": "src/voxling/ui/spending_window.py:1042"
   },
   {
     "text": "Each conversation: up to {limit}. Voxling asks before going past it.",
-    "where": "src/voxling/ui/spending_window.py:1024",
+    "where": "src/voxling/ui/spending_window.py:1046",
     "note": "{limit} is money, such as $1.00 Placeholders {limit} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Spreadsheet (*.csv)",
-    "where": "src/voxling/ui/spending_window.py:1059",
+    "where": "src/voxling/ui/spending_window.py:1081",
     "note": "the file type in the save box"
   },
   {
     "text": "The file could not be saved there. Try another folder.",
-    "where": "src/voxling/ui/spending_window.py:1066"
+    "where": "src/voxling/ui/spending_window.py:1088"
   },
   {
     "text": "Ask Voxling…",
