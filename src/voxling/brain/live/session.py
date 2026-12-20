@@ -148,6 +148,11 @@ NOT_DONE_TEXT = ("(Voxling: you said it is done, but the screen does not show it
 UNCONFIRMED_TEXT = ("(Voxling: you said it is done, but nothing could confirm it: the screen does not show it clearly "
                     "and no result read the change back. Tell the user in one short sentence what you did and that "
                     "you could not confirm it worked. Do not repeat the steps.)")
+# The connection dropped and came back: the next note to the model in this request starts with this, so the
+# user hears it once, in their language (the screen shows it too).
+BACK_TEXT = ("(Voxling: the connection dropped for a moment and is back. First tell the user so in a few words, "
+             "then go on.) ")
+BACK_S = 60.0  # ... for this long after the reconnect; a later note is about something else
 ACTIVITY_STUCK_S = 30.0  # the user 'speaking' this long with no words heard: a lost end-of-speech signal
 STALL_S = 8.0  # mid-request, the model silent this long (no words, no tool, no turn end): check the job
 JOB_REMINDERS = 4  # reminders for one request at most: a model that keeps stopping is left to the user
@@ -410,6 +415,9 @@ class LiveSession:
         self._got_output = False
         self._model_turn_open = False
         self._reconnecting = False
+        self._reconnects = 0  # the connection dropped and was restored this often in this conversation
+        self._back_at: float | None = None  # it came back then, and the user has not heard so from the model yet
+        self._away_results = 0  # tool results sent while it was away: they carry the job on by themselves
         self._error = ""
         self._started_at = 0.0
         self._last_activity = 0.0
@@ -504,6 +512,8 @@ class LiveSession:
             if names:
                 log.info("live instruction: %d bytes, %d skills", len(instruction.encode("utf-8")), len(names))
             instruction += WORKFLOW_INSTRUCTION  # saved workflows (workflow_tool.py)
+            if hasattr(d.backend, "restore_note"):
+                d.backend.restore_note = self._restore_note  # what a fresh session after a drop must know
             await d.backend.connect(instruction, tool_specs(names, recall=recall, remember=shared,
                                                               camera=bool(getattr(d.settings, "camera_allowed", False)),
                                                               share=d.share is not None)
@@ -918,6 +928,11 @@ class LiveSession:
         return task
 
     async def _send_text_safe(self, text: str) -> None:
+        back = self._back_at
+        if back is not None and text.startswith("(Voxling"):
+            self._back_at = None
+            if self.clock() - back < BACK_S:
+                text = BACK_TEXT + text  # once: the user hears that the connection is back
         try:
             await self.d.backend.send_text(text)
         except Exception:
@@ -1194,13 +1209,20 @@ class LiveSession:
                 self._usage.add(ev.usage)
                 self._book(ev.usage)
         elif k == "reconnecting":
+            if not self._reconnecting:
+                self._reconnects += 1
+                self._away_results = 0
+                if self._timing is not None:
+                    self._timing.reconnects += 1
+                log.info("live: the connection dropped; reconnecting (%d in this conversation, request open: %s)",
+                         self._reconnects, bool(self._job_request))
             self._model_turn_open = False
             self._drop_audio = False
             self._activity = False
             self._reconnecting = True
         elif k == "ready":
             if self._reconnecting:
-                self._after_reconnect()
+                self._after_reconnect(fresh=ev.fresh)
             self._reconnecting = False
             self._error = ""
         elif k == "error":
@@ -1454,13 +1476,54 @@ class LiveSession:
         if self._spoken == "en" and spoken_language(keep.spoken_part(line)) == "en":
             self._english_replies += 1
 
-    def _after_reconnect(self) -> None:
-        """The connection is back. A fresh session has lost what the user said, so the model is told
-        again which language and dialect to keep (a resumed one hears it once more, harmlessly)."""
+    def _after_reconnect(self, *, fresh: bool = False) -> None:
+        """The connection is back. The user sees so once; the next note to the model in this request asks it
+        to say so too. A resumed session is told again which language and dialect to keep (a fresh one got
+        that in ``_restore_note``, with the request and its steps). A request left half done is picked up by
+        the usual check of whether it is finished, at once rather than after STALL_S of silence."""
+        log.info("live: the connection is back (%s)", "fresh session" if fresh else "resumed")
+        self.d.events.notice("info", N_("The connection dropped for a moment. Voxling is back."), "")
+        self._back_at = self.clock()
+        if not fresh:
+            name = self.reply_language()
+            if name and not self._english_by_settings(name):
+                self._spawn(self.write_context(f"[Voxling] The connection was restored. Keep speaking "
+                                               f"{self._speak_as()}, as before."))
+        self._pick_up_job()
+
+    def _pick_up_job(self) -> None:
+        """After a reconnect mid-request: judge at once whether it is finished, and remind the model if not."""
+        if not self._running or self._stopping or not self._job_request or self.halted or self._interrupted:
+            return
+        if (self._tool_tasks_running() or self.tools.pending is not None or self.tools.job_running
+                or self._away_results):
+            return  # a result still to come, or one that went out on its own, carries the job on (the nudge watches)
+        if self._reply_since is not None:
+            return  # no reply to the request yet: the reply watch asks for one
+        if not self._judge_left():
+            return
+        self._stall_checked = self._progress  # one check: the stall watch does not add a second
+        self._job_gave_up_checked = self._job_reminders >= JOB_REMINDERS
+        log.info("live: back mid-request; checking whether the request is finished")
+        self._spawn(self._judge_unfinished(self._job_request, list(self._job_steps),
+                                           " ".join(self._job_said.split()), "", 0, self._progress))
+
+    def _restore_note(self) -> str:
+        """What a fresh session after a drop must know besides what was said (the backend adds that):
+        the open request, the steps done for it, and the language to keep."""
+        parts: list[str] = []
+        if self._job_request and not self.halted:
+            request = self._job_request[:300].replace('"', "'")
+            parts.append(f'The user\'s latest request: "{request}".')
+            if self._job_steps:
+                parts.append("Steps already done for it (never repeat them):\n"
+                             + "\n".join(f"- {line}" for line in self._job_steps[-12:]))
+            else:
+                parts.append("No step was done for it yet.")
         name = self.reply_language()
         if name and not self._english_by_settings(name):
-            self._spawn(self.write_context(f"[Voxling] The connection was restored. Keep speaking "
-                                           f"{self._speak_as()}, as before."))
+            parts.append(f"Keep speaking {self._speak_as()}, as before.")
+        return ("[Voxling] " + "\n".join(parts)) if parts else ""
 
     def _finish_in(self) -> None:
         line = " ".join(self._in_line.split())
@@ -1655,6 +1718,8 @@ class LiveSession:
             steps.append(_step_line(ev, result))
             if steps is self._job_steps:
                 self._note_evidence()
+            if self._reconnecting:
+                self._away_results += 1  # it goes out once the connection is back and carries the job on
             try:
                 await self.d.backend.send_tool_result(ev.call_id, ev.name, self._tag_language(result))
             except Exception:
@@ -1681,6 +1746,7 @@ class LiveSession:
         self._interrupted = False
         self._job_request = " ".join(str(request or "").split())
         self._job_steps, self._job_said, self._job_reminders = [], "", 0
+        self._back_at = None  # a new request: that the connection came back is old news
         self._drift_fixes = 0
         self._job_gave_up_checked = False
         self.record_outcome("done")  # a new request: how the last one ended is no longer the end
