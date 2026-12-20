@@ -11,6 +11,16 @@ draft releases.
 
 ## [Unreleased]
 
+### Added
+
+- **"Install VLC", "set up Grok Build".** Voxling installs, updates and
+  removes programs with winget, the Windows Package Manager: it finds the
+  program, shows you its name and publisher once, installs it silently and
+  checks it is there. The official install commands of Grok Build, Claude
+  Code, Codex, Antigravity, uv and a few others can run too, after you see
+  the exact command and the site it downloads from. Any other command that
+  downloads and runs a program is still refused, with winget offered instead.
+
 ### Fixed
 
 - **Several charts are moved and separated in one go.** "Move them to the right and
@@ -20,6 +30,9 @@ draft releases.
   later "move" or "recolour" changes the charts made in the conversation instead of
   adding more. When a request is stuck, Voxling now tells you where it stands and
   asks whether to try again instead of going quiet.
+- Pasting text with a command in it into Notepad, a document or a chat no
+  longer refuses; only a command window asks first. Voxling now tells a
+  Linux command from a Windows one and never offers the wrong one.
 
 ## [0.5.4] - draft release
 

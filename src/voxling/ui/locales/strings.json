@@ -3482,164 +3482,199 @@
   },
   {
     "text": "A file path does not go in an email's To, Cc, Bcc or Subject, so Voxling will not put it there. To attach the file, use web.mail_attach (or attachments in web.mail_draft).",
-    "where": "src/voxling/core/safety.py:120"
+    "where": "src/voxling/core/safety.py:125"
   },
   {
     "text": "it looks like a command that erases files or a whole drive",
-    "where": "src/voxling/core/safety.py:157",
-    "note": "the end of \"Voxling will not type this because {reason}.\""
-  },
-  {
-    "text": "it looks like a command that changes how Windows starts or is protected",
-    "where": "src/voxling/core/safety.py:158",
-    "note": "the end of \"Voxling will not type this because {reason}.\""
-  },
-  {
-    "text": "it looks like a command that shuts down or restarts the computer",
-    "where": "src/voxling/core/safety.py:159",
-    "note": "the end of \"Voxling will not type this because {reason}.\""
-  },
-  {
-    "text": "it looks like a command that adds a user account",
-    "where": "src/voxling/core/safety.py:160",
-    "note": "the end of \"Voxling will not type this because {reason}.\""
-  },
-  {
-    "text": "it looks like a command that downloads and runs a program",
-    "where": "src/voxling/core/safety.py:161",
-    "note": "the end of \"Voxling will not type this because {reason}.\""
-  },
-  {
-    "text": "it looks like a command that turns off Windows security",
     "where": "src/voxling/core/safety.py:162",
     "note": "the end of \"Voxling will not type this because {reason}.\""
   },
   {
-    "text": "it is a kind of link that has been used to run harmful programs",
+    "text": "it looks like a command that changes how Windows starts or is protected",
     "where": "src/voxling/core/safety.py:163",
+    "note": "the end of \"Voxling will not type this because {reason}.\""
+  },
+  {
+    "text": "it looks like a command that shuts down or restarts the computer",
+    "where": "src/voxling/core/safety.py:164",
+    "note": "the end of \"Voxling will not type this because {reason}.\""
+  },
+  {
+    "text": "it looks like a command that adds a user account",
+    "where": "src/voxling/core/safety.py:165",
+    "note": "the end of \"Voxling will not type this because {reason}.\""
+  },
+  {
+    "text": "it looks like a command that downloads and runs a program",
+    "where": "src/voxling/core/safety.py:166",
+    "note": "the end of \"Voxling will not type this because {reason}.\""
+  },
+  {
+    "text": "it looks like a command that turns off Windows security",
+    "where": "src/voxling/core/safety.py:167",
+    "note": "the end of \"Voxling will not type this because {reason}.\""
+  },
+  {
+    "text": "it is a kind of link that has been used to run harmful programs",
+    "where": "src/voxling/core/safety.py:168",
     "note": "the end of \"Voxling will not open this because {reason}.\""
   },
   {
     "text": "Voxling will not type this because {reason}.",
-    "where": "src/voxling/core/safety.py:167",
+    "where": "src/voxling/core/safety.py:172",
     "note": "why Voxling refuses a step; {reason} is a reason such as \"it looks like a command that adds a user account\" Placeholders {reason} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling will not open this because {reason}.",
-    "where": "src/voxling/core/safety.py:168",
+    "where": "src/voxling/core/safety.py:173",
     "note": "why Voxling refuses a step; {reason} is a reason such as \"it looks like a command that adds a user account\" Placeholders {reason} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling will not run this because {reason}.",
-    "where": "src/voxling/core/safety.py:169",
+    "where": "src/voxling/core/safety.py:174",
     "note": "why Voxling refuses a step; {reason} is a reason such as \"it looks like a command that adds a user account\" Placeholders {reason} are filled in by Voxling: keep them, you may move them."
   },
   {
+    "text": "To install a program, Voxling can use winget, the Windows Package Manager (say \"install it with winget\"), or you can run the command yourself.",
+    "where": "src/voxling/core/safety.py:263",
+    "note": "said after Voxling refuses a command that downloads and runs a program"
+  },
+  {
+    "text": "Voxling will not run this because it is a Linux or Mac command (bash), which does not work on Windows. Use the Windows (PowerShell) command from the same page, or let Voxling install the program with winget.",
+    "where": "src/voxling/core/safety.py:265",
+    "note": "why Voxling does not run a command"
+  },
+  {
+    "text": "Voxling will not run this because it downloads a script over a connection that is not secure (the address does not start with https://).",
+    "where": "src/voxling/core/safety.py:268",
+    "note": "why Voxling refuses a command"
+  },
+  {
+    "text": "Voxling will not run this because it downloads and runs a script from {domain}, which is not on Voxling's list of program publishers' own sites.",
+    "where": "src/voxling/core/safety.py:270",
+    "note": "why Voxling refuses a command; {domain} is a web address such as example.com Placeholders {domain} are filled in by Voxling: keep them, you may move them."
+  },
+  {
+    "text": "Voxling will type this into the command window, where it downloads an install script from {domain} and runs it: {command}",
+    "where": "src/voxling/core/safety.py:278",
+    "note": "{domain} is a web address such as x.ai; {command} is the exact command Placeholders {command}, {domain} are filled in by Voxling: keep them, you may move them."
+  },
+  {
+    "text": "Voxling will download an install script from {domain} and run it in {shell}: {command}",
+    "where": "src/voxling/core/safety.py:281",
+    "note": "{domain} is a web address such as x.ai; {shell} is PowerShell or Command Prompt; {command} is the exact command Placeholders {command}, {domain}, {shell} are filled in by Voxling: keep them, you may move them."
+  },
+  {
+    "text": "Warning: this runs a program from the internet on your PC, with your permissions. Say yes only if you want this program and {domain} is its publisher's own site.",
+    "where": "src/voxling/core/safety.py:283",
+    "note": "{domain} is a web address such as x.ai Placeholders {domain} are filled in by Voxling: keep them, you may move them."
+  },
+  {
     "text": "This command deletes a folder and everything in it.",
-    "where": "src/voxling/core/safety.py:254"
+    "where": "src/voxling/core/safety.py:296"
   },
   {
     "text": "Shift+Delete deletes for good, without the Recycle Bin.",
-    "where": "src/voxling/core/safety.py:255"
+    "where": "src/voxling/core/safety.py:297"
   },
   {
     "text": "\"{name}\" opens a command shell or a system tool, so Voxling asks first.",
-    "where": "src/voxling/core/safety.py:582, src/voxling/core/safety.py:610, src/voxling/skills/apps.py:992",
+    "where": "src/voxling/core/safety.py:669, src/voxling/core/safety.py:697, src/voxling/skills/apps.py:992",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step. Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" is a program or script file, and opening it runs it.",
-    "where": "src/voxling/core/safety.py:585, src/voxling/core/safety.py:616, src/voxling/skills/apps.py:995, src/voxling/skills/apps.py:1071, src/voxling/skills/files.py:2387",
+    "where": "src/voxling/core/safety.py:672, src/voxling/core/safety.py:703, src/voxling/skills/apps.py:995, src/voxling/skills/apps.py:1071, src/voxling/skills/files.py:2387",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step. Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" is on another computer or a network share, so Voxling asks first.",
-    "where": "src/voxling/core/safety.py:588",
+    "where": "src/voxling/core/safety.py:675",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step. Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" is a link that another app opens, so Voxling asks first.",
-    "where": "src/voxling/core/safety.py:594",
+    "where": "src/voxling/core/safety.py:681",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step. Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{label}\" looks like it pays for or orders something.",
-    "where": "src/voxling/core/safety.py:623",
+    "where": "src/voxling/core/safety.py:710",
     "note": "why Voxling asks first; {label} is the caption of a button Placeholders {label} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "\"{label}\" looks like it deletes something.",
-    "where": "src/voxling/core/safety.py:624",
+    "where": "src/voxling/core/safety.py:711",
     "note": "why Voxling asks first; {label} is the caption of a button Placeholders {label} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "\"{label}\" looks like it sends or publishes something.",
-    "where": "src/voxling/core/safety.py:625",
+    "where": "src/voxling/core/safety.py:712",
     "note": "why Voxling asks first; {label} is the caption of a button Placeholders {label} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "\"{label}\" looks like it signs you in with what was just typed.",
-    "where": "src/voxling/core/safety.py:626",
+    "where": "src/voxling/core/safety.py:713",
     "note": "why Voxling asks first; {label} is the caption of a button Placeholders {label} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling does not know the mode \"{mode}\", so it will not act.",
-    "where": "src/voxling/core/safety.py:833, src/voxling/skills/runner.py:1141",
+    "where": "src/voxling/core/safety.py:923, src/voxling/skills/runner.py:1141",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step. Placeholders {mode} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "In \"Show me how\", Voxling only shows you where things are; it never clicks or types.",
-    "where": "src/voxling/core/safety.py:836",
+    "where": "src/voxling/core/safety.py:926",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Voxling does not act on its own windows.",
-    "where": "src/voxling/core/safety.py:839, src/voxling/skills/apps.py:950",
+    "where": "src/voxling/core/safety.py:929, src/voxling/skills/apps.py:950",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step. Why a step did not work. Shown under a step in the panel's list of what Voxling did."
   },
   {
     "text": "This window runs as administrator, so Voxling cannot and will not control it.",
-    "where": "src/voxling/core/safety.py:841",
+    "where": "src/voxling/core/safety.py:931",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "This is a password field, so Voxling asks before typing into it.",
-    "where": "src/voxling/core/safety.py:893",
+    "where": "src/voxling/core/safety.py:990",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "This text ends with a new line, which sends the message in a chat app.",
-    "where": "src/voxling/core/safety.py:910",
+    "where": "src/voxling/core/safety.py:1007",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Win+R opens the Run dialog, which can start any program, so Voxling asks first.",
-    "where": "src/voxling/core/safety.py:940",
+    "where": "src/voxling/core/safety.py:1037",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Win+X opens a menu that can start a command shell or a system tool, so Voxling asks first.",
-    "where": "src/voxling/core/safety.py:943",
+    "where": "src/voxling/core/safety.py:1040",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "This deletes the selected files or folders.",
-    "where": "src/voxling/core/safety.py:954",
+    "where": "src/voxling/core/safety.py:1055",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Pressing Enter here may send the message Voxling just typed.",
-    "where": "src/voxling/core/safety.py:959",
+    "where": "src/voxling/core/safety.py:1060",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Alt+S sends the email in this app.",
-    "where": "src/voxling/core/safety.py:961",
+    "where": "src/voxling/core/safety.py:1062",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Pressing Enter would start a command shell or a system tool, so Voxling asks first.",
-    "where": "src/voxling/core/safety.py:972",
+    "where": "src/voxling/core/safety.py:1073",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
@@ -3684,7 +3719,7 @@
   },
   {
     "text": "Could not find a free name next to \"{path}\".",
-    "where": "src/voxling/core/save_place.py:619, src/voxling/skills/clipboard.py:286",
+    "where": "src/voxling/core/save_place.py:619, src/voxling/skills/clipboard.py:294",
     "note": "Placeholders {path} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -4208,136 +4243,155 @@
   },
   {
     "text": "Say whether to save the screenshot, put it on the clipboard, or both.",
-    "where": "src/voxling/skills/clipboard.py:320"
+    "where": "src/voxling/skills/clipboard.py:328"
   },
   {
     "text": "Windows reported no displays.",
-    "where": "src/voxling/skills/clipboard.py:330"
+    "where": "src/voxling/skills/clipboard.py:338"
   },
   {
     "text": "There is no window in front to capture.",
-    "where": "src/voxling/skills/clipboard.py:336"
+    "where": "src/voxling/skills/clipboard.py:344"
   },
   {
     "text": "There is no display {n}; this PC has {count}.",
-    "where": "src/voxling/skills/clipboard.py:341",
+    "where": "src/voxling/skills/clipboard.py:349",
     "note": "Placeholders {count}, {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "Voxling could not check the window in front for password fields, so it took no screenshot. Try again in a moment.",
-    "where": "src/voxling/skills/clipboard.py:354"
+    "where": "src/voxling/skills/clipboard.py:362"
   },
   {
     "text": "it looks like a command that changes system-wide settings in the registry",
-    "where": "src/voxling/skills/command.py:77",
+    "where": "src/voxling/skills/command.py:83",
     "note": "the end of \"Voxling will not run this because {reason}.\""
   },
   {
     "text": "it looks like a command that makes a program start on its own or creates a service",
-    "where": "src/voxling/skills/command.py:78",
+    "where": "src/voxling/skills/command.py:84",
     "note": "the end of \"Voxling will not run this because {reason}.\""
   },
   {
     "text": "it looks like a command that reads saved passwords or other credentials",
-    "where": "src/voxling/skills/command.py:79",
+    "where": "src/voxling/skills/command.py:85",
     "note": "the end of \"Voxling will not run this because {reason}.\""
   },
   {
     "text": "it looks like a command that clears or turns off the Windows event logs",
-    "where": "src/voxling/skills/command.py:80",
+    "where": "src/voxling/skills/command.py:86",
     "note": "the end of \"Voxling will not run this because {reason}.\""
   },
   {
     "text": "it runs hidden, encoded code",
-    "where": "src/voxling/skills/command.py:81",
+    "where": "src/voxling/skills/command.py:87",
     "note": "the end of \"Voxling will not run this because {reason}.\""
   },
   {
     "text": "There is no command to run.",
-    "where": "src/voxling/skills/command.py:521, src/voxling/skills/command.py:919"
+    "where": "src/voxling/skills/command.py:536, src/voxling/skills/command.py:947"
   },
   {
     "text": "This command is longer than {limit} characters, so Voxling will not run it.",
-    "where": "src/voxling/skills/command.py:523, src/voxling/skills/command.py:922",
+    "where": "src/voxling/skills/command.py:538, src/voxling/skills/command.py:950",
     "note": "Placeholders {limit} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling will run this Command Prompt command: {command}",
-    "where": "src/voxling/skills/command.py:548",
+    "where": "src/voxling/skills/command.py:574",
     "note": "{command} is the exact command Placeholders {command} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling will run this PowerShell command: {command}",
-    "where": "src/voxling/skills/command.py:550",
+    "where": "src/voxling/skills/command.py:576",
     "note": "{command} is the exact command Placeholders {command} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "This command is long ({count} characters), so only its start is shown.",
-    "where": "src/voxling/skills/command.py:552",
+    "where": "src/voxling/skills/command.py:578",
     "note": "A sentence shown on its own beside another one (a message and its hint). Placeholders {count} are filled in by Voxling: keep them, you may move them."
   },
   {
+    "text": "It looks like a Linux or Mac (bash) command, so it may not work on Windows.",
+    "where": "src/voxling/skills/command.py:581",
+    "note": "A sentence shown on its own beside another one (a message and its hint)."
+  },
+  {
     "text": "Voxling will not run commands in a folder of passwords, keys or its own data.",
-    "where": "src/voxling/skills/command.py:574"
+    "where": "src/voxling/skills/command.py:602"
   },
   {
     "text": "Voxling will not run a Command Prompt command in a folder whose name has any of & | < > ^ % ! ( ). Use PowerShell there.",
-    "where": "src/voxling/skills/command.py:578"
+    "where": "src/voxling/skills/command.py:606"
   },
   {
     "text": "Voxling runs a check after a command only when the check just reads (such as Test-Path or Get-ChildItem), so it will not run this one.",
-    "where": "src/voxling/skills/command.py:586",
+    "where": "src/voxling/skills/command.py:614",
     "note": "why a step did not work"
   },
   {
     "text": "Then it runs this check, which only reads: {check}",
-    "where": "src/voxling/skills/command.py:615",
+    "where": "src/voxling/skills/command.py:643",
     "note": "{check} is the exact command Placeholders {check} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "It runs in the folder {folder}.",
-    "where": "src/voxling/skills/command.py:636",
+    "where": "src/voxling/skills/command.py:664",
     "note": "A sentence shown on its own beside another one (a message and its hint). Placeholders {folder} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Run this Command Prompt command, hidden: {command}",
-    "where": "src/voxling/skills/command.py:642",
+    "where": "src/voxling/skills/command.py:670",
     "note": "Placeholders {command} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Run this PowerShell command, hidden: {command}",
-    "where": "src/voxling/skills/command.py:643",
+    "where": "src/voxling/skills/command.py:671",
     "note": "Placeholders {command} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Command Prompt runs one line at a time. Use PowerShell for several lines.",
-    "where": "src/voxling/skills/command.py:934"
+    "where": "src/voxling/skills/command.py:962"
   },
   {
     "text": "The folder to run the command in does not exist.",
-    "where": "src/voxling/skills/command.py:949, src/voxling/skills/command.py:570"
+    "where": "src/voxling/skills/command.py:980, src/voxling/skills/command.py:598"
   },
   {
     "text": "Commands can only run on Windows.",
-    "where": "src/voxling/skills/command.py:951"
+    "where": "src/voxling/skills/command.py:982"
   },
   {
     "text": "Windows could not start {shell}.",
-    "where": "src/voxling/skills/command.py:961",
+    "where": "src/voxling/skills/command.py:992",
     "note": "Placeholders {shell} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "The command was stopped before it finished.",
-    "where": "src/voxling/skills/command.py:970"
+    "where": "src/voxling/skills/command.py:1003"
   },
   {
     "text": "The command took longer than {seconds} seconds, so Voxling stopped it.",
-    "where": "src/voxling/skills/command.py:974",
+    "where": "src/voxling/skills/command.py:1007",
     "note": "Placeholders {seconds} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "The command ended with exit code {code}.",
-    "where": "src/voxling/skills/command.py:980",
+    "where": "src/voxling/skills/command.py:1013",
+    "note": "Placeholders {code} are filled in by Voxling: keep them, you may move them."
+  },
+  {
+    "text": "The installer took longer than {seconds} seconds, so Voxling stopped it.",
+    "where": "src/voxling/skills/command.py:1046",
+    "note": "Placeholders {seconds} are filled in by Voxling: keep them, you may move them."
+  },
+  {
+    "text": "The installer wanted to ask you something, which Voxling cannot answer for you in the background.",
+    "where": "src/voxling/skills/command.py:1052"
+  },
+  {
+    "text": "The installer ended with exit code {code}.",
+    "where": "src/voxling/skills/command.py:1058",
     "note": "Placeholders {code} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -6617,6 +6671,69 @@
   {
     "text": "Something went wrong while writing the email.",
     "where": "src/voxling/skills/webmail.py:1761"
+  },
+  {
+    "text": "winget, the Windows Package Manager, is not on this PC. Install \"App Installer\" from the Microsoft Store, then try again.",
+    "where": "src/voxling/skills/winget.py:52",
+    "note": "why Voxling cannot install a program; keep \"winget\" and \"App Installer\""
+  },
+  {
+    "text": "Windows asked for administrator permission to install this, and it was not given, so nothing was installed. Only you can give that permission; Voxling never does.",
+    "where": "src/voxling/skills/winget.py:54",
+    "note": "why an install did not happen"
+  },
+  {
+    "text": "Say which program to install.",
+    "where": "src/voxling/skills/winget.py:234"
+  },
+  {
+    "text": "winget did not answer in time, so nothing was changed.",
+    "where": "src/voxling/skills/winget.py:248"
+  },
+  {
+    "text": "\"{name}\" is not installed, as far as winget can tell.",
+    "where": "src/voxling/skills/winget.py:301",
+    "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
+  },
+  {
+    "text": "winget has no package called \"{name}\".",
+    "where": "src/voxling/skills/winget.py:322, src/voxling/skills/winget.py:319, src/voxling/skills/winget.py:373",
+    "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
+  },
+  {
+    "text": "a publisher winget does not name",
+    "where": "src/voxling/skills/winget.py:334",
+    "note": "stands for the company that makes a program, when winget does not say"
+  },
+  {
+    "text": "Voxling will uninstall {name} by {publisher} ({id}) with winget.",
+    "where": "src/voxling/skills/winget.py:338",
+    "note": "{name} is a program, {publisher} the company that makes it, {id} winget's id for it Placeholders {id}, {name}, {publisher} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
+  },
+  {
+    "text": "Voxling will update {name} by {publisher} ({id}, from {source}) to its newest version with winget, the Windows Package Manager. Saying yes also accepts the package's licence terms.",
+    "where": "src/voxling/skills/winget.py:341",
+    "note": "{name} is a program, {publisher} the company that makes it, {id} winget's id for it, {source} is winget or msstore Placeholders {id}, {name}, {publisher}, {source} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
+  },
+  {
+    "text": "Voxling will install {name} by {publisher} ({id}, from {source}) with winget, the Windows Package Manager. Saying yes also accepts the package's licence terms.",
+    "where": "src/voxling/skills/winget.py:345",
+    "note": "{name} is a program, {publisher} the company that makes it, {id} winget's id for it, {source} is winget or msstore Placeholders {id}, {name}, {publisher}, {source} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
+  },
+  {
+    "text": "Windows may ask for administrator permission; only you can give it.",
+    "where": "src/voxling/skills/winget.py:348",
+    "note": "A sentence shown on its own beside another one (a message and its hint)."
+  },
+  {
+    "text": "winget could not do it (exit code {code}).",
+    "where": "src/voxling/skills/winget.py:376",
+    "note": "Placeholders {code} are filled in by Voxling: keep them, you may move them."
+  },
+  {
+    "text": "It took longer than {minutes} minutes, so Voxling stopped it.",
+    "where": "src/voxling/skills/winget.py:409",
+    "note": "Placeholders {minutes} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Use your mouse and keyboard, click and type anywhere",

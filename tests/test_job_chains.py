@@ -123,8 +123,9 @@ def test_the_catalogue_lists_the_chains_within_its_budget():
     # the arguments that make the job one call are listed
     assert "chart?, chart_update?, title?, paragraphs?" in text and "service, find?, attachments?" in text
     # every other skill's line is exactly as it was before the chains were added: nothing else was shortened
-    without = {k: v for k, v in base.REGISTRY.items() if k not in CHAINS}
-    others = [line for line in text.splitlines() if not any(c in line for c in CHAINS)]
+    # (apps.install came later, with its own room: 68 bytes on top of the budget)
+    without = {k: v for k, v in base.REGISTRY.items() if k not in CHAINS and k != "apps.install"}
+    others = [line for line in text.splitlines() if not any(c in line for c in (*CHAINS, "apps.install("))]
     assert others == catalogue(without, budget=6_760).splitlines()  # 6_760: the budget before the chains
 
 
