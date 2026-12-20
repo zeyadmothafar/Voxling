@@ -16,6 +16,12 @@ updated.
 
 ---
 
+## 2026-12-20: Release 0.5.3
+Status: Pushed (tag `v0.5.3`).
+Grok Build as one connection, and the spoken language staying put with drafts edited in place and
+right to left checked. Merged both; full suite on main: 7,389 passed, 0 failed. GitHub builds and install-tests
+the installer for the private draft release.
+
 ## 2026-12-20: Grok and Cursor are one connection, Grok Build
 Status: Fixed (branch `claude/grok-build-merge-1dde12`, not pushed). Full suite: 7360 passed, 10 skipped.
 Settings > Connections showed two cards, "Grok" and "Cursor", for one product: Cursor was renamed **Grok
