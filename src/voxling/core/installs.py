@@ -22,9 +22,11 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import subprocess
 import sys
 import unicodedata
 from dataclasses import dataclass
+from typing import Any
 from urllib.parse import urlsplit
 
 # --------------------------------------------------------------------------- the allowlist
@@ -190,11 +192,12 @@ class InstallScript:
     host: str  # lower case, "" when the address has none
     shell: str  # powershell | cmd | bash
     secure: bool  # https, no user name, no odd port
+    whole: bool = True  # the whole text is one known install shape (``install_script``); False: found inside more
 
     @property
     def official(self) -> bool:
-        """May Voxling run it after a yes? A Windows line, over https, from a publisher's own site."""
-        return self.shell in (POWERSHELL, CMD) and self.secure and official_host(self.host)
+        """May Voxling run it after a yes? A Windows line on its own, over https, from a publisher's own site."""
+        return self.whole and self.shell in (POWERSHELL, CMD) and self.secure and official_host(self.host)
 
 
 # A plain address: letters, digits and . - _ ~ / % + only, so nothing else can hide in it.
@@ -214,6 +217,9 @@ _EP = r"(?:\s+-(?:executionpolicy|ep|exec)\s+(?:bypass|remotesigned|unrestricted
 _SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple((shell, re.compile(p, re.I)) for shell, p in (
     # irm https://x.ai/cli/unified/install.ps1 | iex
     (POWERSHELL, _FETCH.format(url=_url("u")) + _PIPE_IEX),
+    # iex (irm https://x.ai/cli/unified/install.ps1), the same line written the other way round
+    (POWERSHELL, r"(?:iex|invoke-expression)\s*\(\s*" + _FETCH.format(url=_url("u")) + r"\s*\)"),
+    (POWERSHELL, r"(?:iex|invoke-expression)\s*\(\s*\(\s*" + _FETCH.format(url=_url("u")) + r"\s*\)\s*\)"),
     # & ([scriptblock]::Create((irm https://claude.ai/install.ps1))) stable
     (POWERSHELL, r"&\s*\(\s*\[scriptblock\]::create\(\s*\(\s*" + _FETCH.format(url=_url("u"))
      + r"\s*\)\s*\)\s*\)" + _ARGS),
@@ -256,6 +262,37 @@ def _script(command: str, url: str, shell: str) -> InstallScript:
     return InstallScript(command, url, host, shell, secure)
 
 
+# Download-and-run inside a longer text (``downloaded_script``): something that fetches, something that runs what
+# came down, and a web address. Chocolatey's line is one (20 Dec 2026: "Set-ExecutionPolicy Bypass …; iex
+# ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))").
+_FETCH_SIGN = re.compile(r"(?<![\w\-])(?:irm|iwr|curl|wget|invoke-restmethod|invoke-webrequest|start-bitstransfer)"
+                         r"(?![\w\-])|\.download(?:string|file|data)(?:async)?\b|net\.webclient\b", re.I)
+_RUN_SIGN = re.compile(r"(?<![\w\-])(?:iex|invoke-expression)(?![\w\-])|scriptblock\]::create\b"
+                       r"|\|\s*(?:sudo\s+)?(?:\w+=\S*\s+)*(?:(?:ba|z|da|k)?sh|cmd|powershell|pwsh)\b", re.I)
+_BASH_RUN = re.compile(r"\|\s*(?:sudo\s+)?(?:\w+=\S*\s+)*(?:ba|z|da|k)?sh\b", re.I)
+_WEB_ADDRESS = re.compile(r"https?://[^\s'\"`()|;,<>]+", re.I)
+
+
+def downloaded_script(text: str) -> InstallScript | None:
+    """The script ``text`` downloads and runs, read loosely: ``install_script`` when the whole text is one known
+    install line (``whole`` True), else the first web address of a text that fetches and runs what came down
+    (``whole`` False, so never ``official``: another command rides along). None when it does neither."""
+    script = install_script(text)
+    if script is not None:
+        return script
+    plain = _plain(text)
+    if not (_FETCH_SIGN.search(plain) and _RUN_SIGN.search(plain)):
+        return None
+    address = _WEB_ADDRESS.search(plain)
+    if address is None:
+        return None
+    url = address.group(0).rstrip(".")
+    shell = BASH if _BASH_RUN.search(plain) and not re.search(r"(?<![\w\-])(?:iex|invoke-expression)(?![\w\-])",
+                                                             plain, re.I) else POWERSHELL
+    found = _script(" ".join(plain.split()), url, shell)
+    return InstallScript(found.command, found.url, found.host, found.shell, found.secure, whole=False)
+
+
 def program_for(script: InstallScript) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """(program names, where its installer puts it) for an official install script; empty when unknown."""
     try:
@@ -286,22 +323,206 @@ def _catalogue_places(names: tuple[str, ...]) -> tuple[str, ...]:
 _EXTENSIONS = (".exe", ".cmd", ".bat", ".com")
 
 
-def _registry_path() -> list[str]:
-    """The PATH an installer just wrote (user and machine), which this process has not seen yet."""
+# The PATH kept in the registry, which new programs start with (``HKCU\\Environment`` and the machine's). An
+# installer writes it there; Voxling's own process, and every terminal already open, keep the PATH they started
+# with (20 Dec 2026: "grok" was not found in a PowerShell Voxling opened right after the install).
+_USER_ENV = "Environment"
+_MACHINE_ENV = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
+
+
+def _read_registry_path(scope: str) -> str:
+    """The raw Path value of ``scope`` ("user" or "machine"), "" when there is none. Read-only."""
     if sys.platform != "win32":
-        return []
+        return ""
     import winreg
 
+    root, key = ((winreg.HKEY_CURRENT_USER, _USER_ENV) if scope == "user"
+                 else (winreg.HKEY_LOCAL_MACHINE, _MACHINE_ENV))
+    try:
+        with winreg.OpenKey(root, key) as k:
+            value, _kind = winreg.QueryValueEx(k, "Path")
+    except OSError:
+        return ""
+    return str(value or "")
+
+
+def registry_path(scopes: tuple[str, ...] = ("machine", "user")) -> list[str]:
+    """The folders of the PATH in the registry (machine first, then user, as Windows joins them), ``%VARS%``
+    expanded, each once."""
     out: list[str] = []
-    for root, key in ((winreg.HKEY_CURRENT_USER, "Environment"),
-                      (winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment")):
+    for scope in scopes:
+        out += [os.path.expandvars(p.strip()) for p in _read_registry_path(scope).split(";") if p.strip()]
+    return list(dict.fromkeys(out))
+
+
+def _registry_path() -> list[str]:
+    """The PATH an installer just wrote (user and machine), which this process has not seen yet."""
+    return registry_path(("user", "machine"))
+
+
+def _same_folder(a: str, b: str) -> bool:
+    return os.path.normcase(os.path.normpath(a.rstrip("\\/") or a)) == os.path.normcase(os.path.normpath(b.rstrip("\\/") or b))
+
+
+def on_saved_path(program: str) -> bool:
+    """Is the folder of ``program`` on the user's or the machine's PATH in the registry (what a new window gets)?"""
+    folder = os.path.dirname(program or "")
+    return bool(folder) and any(_same_folder(folder, p) for p in registry_path())
+
+
+def refresh_process_path() -> list[str]:
+    """Add the registry PATH's folders that Voxling's own PATH lacks to it, so the commands and windows Voxling
+    starts from now on find a program just installed. Nothing is removed. The folders added."""
+    current = [p for p in os.environ.get("PATH", "").split(os.pathsep) if p]
+    added = [p for p in registry_path() if not any(_same_folder(p, c) for c in current)]
+    if added:
+        os.environ["PATH"] = os.pathsep.join(current + added)
+    return added
+
+
+_HWND_BROADCAST = 0xFFFF
+_WM_SETTINGCHANGE = 0x001A
+_SMTO_ABORTIFHUNG = 0x0002
+BROADCAST_TIMEOUT_MS = 2000
+
+
+def _send_setting_change() -> bool:
+    """``SendMessageTimeout(HWND_BROADCAST, WM_SETTINGCHANGE, 0, "Environment")``: Explorer, and so every window
+    started from the Start menu or File Explorer from now on, reads the new PATH. Changes no setting itself."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    send = ctypes.windll.user32.SendMessageTimeoutW
+    send.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPCWSTR, wintypes.UINT, wintypes.UINT,
+                     ctypes.POINTER(ctypes.c_size_t))
+    send.restype = ctypes.c_size_t
+    result = ctypes.c_size_t(0)
+    return bool(send(_HWND_BROADCAST, _WM_SETTINGCHANGE, 0, "Environment", _SMTO_ABORTIFHUNG, BROADCAST_TIMEOUT_MS,
+                     ctypes.byref(result)))
+
+
+def path_after_install() -> list[str]:
+    """After an install: the folders it added to PATH (in the registry) that Voxling's own PATH did not have. When
+    there are any, Voxling's PATH gets them and every window is told the environment changed (``WM_SETTINGCHANGE``).
+    Never raises."""
+    try:
+        added = refresh_process_path()
+    except Exception:  # noqa: BLE001 - a PATH that cannot be read changes nothing
+        return []
+    if added:
         try:
-            with winreg.OpenKey(root, key) as k:
-                value, _kind = winreg.QueryValueEx(k, "Path")
-        except OSError:
-            continue
-        out += [os.path.expandvars(p) for p in str(value).split(";") if p.strip()]
-    return out
+            _send_setting_change()
+        except Exception:  # noqa: BLE001 - the windows Voxling starts still find it
+            pass
+    return added
+
+
+# --------------------------------------------------------------------------- is it really installed?
+
+VERSION_TIMEOUT_S = 10.0
+_VERSION = re.compile(r"\b\d+(?:\.\d+){1,3}(?:[-+][0-9a-z.\-]+)?\b", re.I)
+
+
+def _run_hidden(args: list[str], timeout: float) -> tuple[int, str]:
+    env = {k: v for k, v in os.environ.items() if k.upper() not in ("PYTHONPATH", "PYTHONHOME")}
+    flags = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW
+    done = subprocess.run(args, capture_output=True, timeout=timeout, env=env, creationflags=flags,
+                          stdin=subprocess.DEVNULL, cwd=os.path.expanduser("~"))
+    out = (done.stdout or b"") + b"\n" + (done.stderr or b"")
+    return done.returncode, out.decode("utf-8", "replace")
+
+
+def program_version(program: str, timeout: float = VERSION_TIMEOUT_S) -> str:
+    """What ``<program> --version`` says, started by its full path, hidden ("2.0.25"); "" when it does not start or
+    answer. Only reads."""
+    if not program or not os.path.isfile(program):
+        return ""
+    args = [program, "--version"]
+    if os.path.splitext(program)[1].lower() in (".cmd", ".bat"):
+        args = [os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "cmd.exe"), "/d", "/c",
+                program, "--version"]
+    try:
+        code, out = _run_hidden(args, timeout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return ""
+    found = _VERSION.search(out)
+    if found:
+        return found.group(0)
+    first = next((line.strip() for line in out.splitlines() if line.strip()), "")
+    return first[:60] if code == 0 else ""
+
+
+@dataclass(frozen=True)
+class InstallCheck:
+    """What is on the PC after an install, by evidence, not the installer's exit code."""
+
+    name: str  # for the user: "Grok Build"
+    command: str  # what is typed to start it: "grok"
+    path: str = ""  # its full path, "" when it is nowhere
+    version: str = ""  # what --version said, "" when it did not answer
+    saved_path: bool = False  # its folder is on the user's or the machine's PATH (what new windows get)
+    signed_in: bool | None = None  # by its sign-in files (connections catalogue); None when unknown
+    connection: str = ""  # its entry in the connections catalogue ("grok-build"), for connections.setup
+
+    @property
+    def present(self) -> bool:
+        return bool(self.path)
+
+    @property
+    def runs(self) -> bool:
+        return bool(self.path and self.version)
+
+
+def _preset_for(names: tuple[str, ...] | list[str]) -> Any:
+    try:
+        from ..connections.catalog import cli_preset
+    except Exception:  # the catalogue is optional here
+        return None
+    for name in names:
+        preset = cli_preset(_CATALOGUE_IDS.get(name, ""))
+        if preset is not None:
+            return preset
+    return None
+
+
+def signed_in(preset: Any) -> bool | None:
+    """Is the app signed in, by its own files or environment (``CliPreset.sign_in_files``)? Read-only; None when
+    the catalogue does not say how to tell."""
+    if preset is None or not (getattr(preset, "sign_in_files", ()) or getattr(preset, "sign_in_env", ())):
+        return None
+    for place in preset.sign_in_files:
+        path = os.path.expandvars(place)
+        if "%" not in path and os.path.isfile(path):
+            return True
+    return any(os.environ.get(name) for name in preset.sign_in_env)
+
+
+def install_name(script: InstallScript) -> str:
+    """What an official install script installs, by name for the user ("Grok Build"); its site when unknown."""
+    names, _places = program_for(script)
+    preset = _preset_for(names)
+    return str(getattr(preset, "name", "") or (names[0] if names else script.host))
+
+
+def check_install(names: tuple[str, ...] | list[str], places: tuple[str, ...] | list[str] = (),
+                  found: str | None = None) -> InstallCheck:
+    """Is one of ``names`` installed: where it is (its installer's folder, the registry PATH, this process's PATH),
+    what ``--version`` says when it is started by that full path, whether new windows will find it, and whether it
+    is signed in. ``found``: the path already looked up. Only reads; never raises for a missing program."""
+    names = tuple(names)
+    preset = _preset_for(names)
+    path = find_program(names, places) if found is None else found
+    return InstallCheck(
+        name=str(getattr(preset, "name", "") or (names[0] if names else "the program")),
+        command=names[0] if names else "",
+        path=path,
+        version=program_version(path) if path else "",
+        saved_path=on_saved_path(path) if path else False,
+        signed_in=signed_in(preset) if path else None,
+        connection=str(getattr(preset, "id", "") or ""),
+    )
 
 
 def find_program(names: tuple[str, ...] | list[str], places: tuple[str, ...] | list[str] = ()) -> str:

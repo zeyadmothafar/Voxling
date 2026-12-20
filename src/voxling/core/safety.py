@@ -39,7 +39,7 @@ from dataclasses import dataclass
 from typing import Iterable
 
 from .commands import MOUSE, is_paste
-from .installs import BASH, CMD, POWERSHELL, InstallScript, install_script
+from .installs import BASH, CMD, POWERSHELL, InstallScript, downloaded_script, install_script, official_host
 from .keys import base_modifier
 from .text import N_, fmt, join, marked
 from .types import MODES, Command, Element, Verdict, WindowInfo
@@ -269,6 +269,8 @@ _NOT_SECURE = N_("Voxling will not run this because it downloads a script over a
                  "(the address does not start with https://).")  # tr: why Voxling refuses a command
 _NOT_LISTED = N_("Voxling will not run this because it downloads and runs a script from {domain}, which is not on "
                  "Voxling's list of program publishers' own sites.")  # tr: why Voxling refuses a command; {domain} is a web address such as example.com
+_NOT_ALONE = N_("Voxling will not run this because it runs other commands along with the install script from "
+                "{domain}. Only the publisher's install line on its own can run, after your yes.")  # tr: why Voxling refuses a command; {domain} is a web address such as x.ai
 _SHELL_NAMES = {POWERSHELL: "PowerShell", CMD: "Command Prompt"}
 
 
@@ -291,7 +293,19 @@ def install_refusal(script: InstallScript) -> str:
         return _BASH_ON_WINDOWS
     if not script.secure:
         return join(_NOT_SECURE, INSTALL_ALTERNATIVE)
+    if not script.whole and official_host(script.host):
+        return join(fmt(_NOT_ALONE, domain=script.host), INSTALL_ALTERNATIVE)
     return join(fmt(_NOT_LISTED, domain=script.host or script.url), INSTALL_ALTERNATIVE)
+
+
+def download_refusal(text: str) -> str:
+    """Why ``text`` is refused when it downloads and runs a script that is not an official install line on its own
+    (``core.installs.downloaded_script``): the same reason everywhere, whether ``command.run`` would run it or it
+    would be typed or pasted into a terminal. "" when it does not download and run, or is an official line."""
+    script = downloaded_script(text)
+    if script is None or script.official:
+        return ""
+    return install_refusal(script)
 # Deletes that skip the Recycle Bin: Allow everything still asks before these.
 _DELETES_FOLDER = N_("This command deletes a folder and everything in it.")
 _SHIFT_DELETE = N_("Shift+Delete deletes for good, without the Recycle Bin.")
@@ -414,6 +428,12 @@ def _text_verdict(text: str, action: str) -> Verdict | None:
     norm = _shell_text(text)
     if not norm:
         return None
+    if action != "open":
+        refusal = download_refusal(text)
+        if refusal:
+            # Download-and-run: the reason command.run gives too (which site, and winget instead), not "it changes
+            # how Windows starts" for Chocolatey's line because it sets the execution policy first.
+            return Verdict("deny", refusal, "system")
     kind = _denied_kind(norm)
     deletes = "" if kind else _delete_command(norm)
     if deletes == "deny":

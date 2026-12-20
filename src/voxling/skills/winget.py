@@ -28,6 +28,7 @@ import sys
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from voxling.core.installs import path_after_install
 from voxling.core.text import N_, fmt, join, marked
 
 from .base import FunctionSkill, Risk, SkillContext, SkillResult, register
@@ -442,8 +443,15 @@ async def _do(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         return SkillResult(True, f"winget finished, but {name} still has version {have.available} waiting.", data,
                            verified=False, seen=f"winget list shows {have.available} available")
     done = "Updated" if action == "upgrade" else "Installed"
-    return SkillResult(True, f"{done} {name} ({pid}), version {have.version or '?'}. It is in the Start menu (or on "
-                       "PATH for a command-line tool; a new terminal may be needed).", data,
+    where = "It is in the Start menu (or on PATH for a command-line tool; a new terminal may be needed)."
+    added = path_after_install()  # a command-line tool's new PATH: Voxling's own commands and new windows find it
+    if added:
+        data["path_added"] = added
+        where = ("It is in the Start menu, or on PATH for a command-line tool: Voxling told Windows about the new "
+                 "PATH, so a new PowerShell opened from the Start menu finds it, and so do the commands Voxling runs. "
+                 "A terminal inside another app (VS Code, the Claude app) keeps its old settings until that app "
+                 "restarts.")
+    return SkillResult(True, f"{done} {name} ({pid}), version {have.version or '?'}. {where}", data,
                        verified=True, seen=f"winget list shows {pid} {have.version}".strip())
 
 
