@@ -54,7 +54,7 @@ GROUP_TIMEOUT_S: dict[str, float] = {"office": 120.0, "images": 180.0}
 # Kinds whose question the setting "Ask before risky actions" may skip. Everything else always asks.
 SKIPPABLE_KINDS = frozenset({"files", "system"})
 ALWAYS_ASK_KINDS = frozenset({"delete", "send", "command", "install", "network", "privacy", "power", "quit"})
-CATALOGUE_BUDGET = 7_115  # bytes of skill catalogue in a prompt (room for office.do, office.excel_total_row, the three whole-job skills, files.find's count, web.mail_read, office.excel_charts_arrange and apps.install: the others stay as they were)
+CATALOGUE_BUDGET = 7_241  # bytes of skill catalogue in a prompt (room for office.do, office.excel_total_row, the three whole-job skills, files.find's count, web.mail_read, office.excel_charts_arrange, apps.install, voxling.settings and connections.setup with their two group lines: the others stay as they were)
 MAX_ARGS_TEXT = 20_000  # characters of arguments given as JSON text
 
 Confirm = Callable[[dict], Awaitable[bool]]

@@ -1,0 +1,393 @@
+{
+ "_about": "UI Automation read from this PC on 20 Dec 2026 (read-only): VS Code 1.10x with its terminal open, on a hidden desktop; the Claude desktop app (its terminal panel closed). Each chain is the element first, then its parents: class name, name, localized control type, ARIA role. 'xterm_default' is built from xterm.js's own defaults (its helper textarea is labelled 'Terminal input'), not read.",
+ "vscode_terminal_focus": [
+  {
+   "class": "xterm-helper-textarea",
+   "name": "Terminal 1, hello Use Alt+F1 for terminal accessibility help",
+   "type": "edit",
+   "role": "textbox"
+  },
+  {
+   "class": "xterm-helpers",
+   "name": "",
+   "type": "group",
+   "role": "group"
+  },
+  {
+   "class": "xterm-screen",
+   "name": "",
+   "type": "group",
+   "role": "group"
+  },
+  {
+   "class": "terminal xterm focus",
+   "name": "",
+   "type": "group",
+   "role": "group"
+  },
+  {
+   "class": "terminal-xterm-host",
+   "name": "",
+   "type": "group",
+   "role": "group"
+  },
+  {
+   "class": "split-view-view visible",
+   "name": "",
+   "type": "group",
+   "role": "group"
+  },
+  {
+   "class": "split-view-container",
+   "name": "",
+   "type": "group",
+   "role": "group"
+  },
+  {
+   "class": "monaco-split-view2 horizontal",
+   "name": "",
+   "type": "group",
+   "role": "group"
+  },
+  {
+   "class": "terminal-groups-container",
+   "name": "",
+   "type": "group",
+   "role": "group"
+  },
+  {
+   "class": "split-view-view visible",
+   "name": "",
+   "type": "group",
+   "role": "group"
+  },
+  {
+   "class": "split-view-container",
+   "name": "",
+   "type": "group",
+   "role": "group"
+  },
+  {
+   "class": "monaco-split-view2 horizontal",
+   "name": "",
+   "type": "group",
+   "role": "group"
+  },
+  {
+   "class": "pane-body shell-integration integrated-terminal wide",
+   "name": "",
+   "type": "group",
+   "role": "group"
+  },
+  {
+   "class": "split-view-view visible",
+   "name": "",
+   "type": "group",
+   "role": "group"
+  },
+  {
+   "class": "split-view-container",
+   "name": "",
+   "type": "group",
+   "role": "group"
+  }
+ ],
+ "vscode_other_controls": [
+  [
+   {
+    "class": "menubar-menu-button",
+    "name": "Terminal",
+    "type": "menu item",
+    "role": "menuitem"
+   }
+  ],
+  [
+   {
+    "class": "action-item",
+    "name": "Debug Console (Ctrl+Shift+Y)",
+    "type": "tab item",
+    "role": "tab"
+   }
+  ],
+  [
+   {
+    "class": "action-label",
+    "name": "Debug Console (Ctrl+Shift+Y)",
+    "type": "group",
+    "role": "group"
+   }
+  ],
+  [
+   {
+    "class": "action-item checked",
+    "name": "Terminal (Ctrl+`)",
+    "type": "tab item",
+    "role": "tab"
+   }
+  ],
+  [
+   {
+    "class": "action-label",
+    "name": "Terminal (Ctrl+`)",
+    "type": "group",
+    "role": "group"
+   }
+  ],
+  [
+   {
+    "class": "actions-container",
+    "name": "Terminal actions",
+    "type": "tool bar",
+    "role": "toolbar"
+   }
+  ],
+  [
+   {
+    "class": "action-container menu-entry",
+    "name": "New Terminal (Ctrl+Shift+`) [Alt] Split Terminal (Ctrl+Shift+5)",
+    "type": "button",
+    "role": "button"
+   }
+  ],
+  [
+   {
+    "class": "action-label codicon codicon-plus",
+    "name": "New Terminal (Ctrl+Shift+`) [Alt] Split Terminal (Ctrl+Shift+5)",
+    "type": "button",
+    "role": "button"
+   }
+  ],
+  [
+   {
+    "class": "action-label codicon codicon-split-horizontal",
+    "name": "Split Terminal (Ctrl+Shift+5)",
+    "type": "button",
+    "role": "button"
+   }
+  ],
+  [
+   {
+    "class": "action-label codicon codicon-trash",
+    "name": "Kill Terminal",
+    "type": "button",
+    "role": "button"
+   }
+  ],
+  [
+   {
+    "class": "",
+    "name": " *  Terminal will be reused by tasks, press any key to close it. ",
+    "type": "list item",
+    "role": "listitem"
+   }
+  ],
+  [
+   {
+    "class": "",
+    "name": "* Executing task: echo hello hello * Terminal will be reused by tasks, press any key to close it.",
+    "type": "text",
+    "role": "description"
+   }
+  ]
+ ],
+ "claude_app_controls": [
+  [
+   {
+    "class": "cds-btn group/btn shrink-0",
+    "name": "Side panel, Terminal, New output",
+    "type": "button",
+    "role": "button"
+   },
+   {
+    "class": "dframe-chrome-page-part pointer-events-auto flex shrink-0 items-center empty:hidden",
+    "name": "",
+    "type": "group",
+    "role": "group"
+   },
+   {
+    "class": "dframe-chrome-bar draggable absolute top-0 inset-x-0 flex items-center gap-1 z-20",
+    "name": "",
+    "type": "group",
+    "role": "group"
+   },
+   {
+    "class": "dframe-root draggable-none cds-root text-primary",
+    "name": "",
+    "type": "group",
+    "role": "group"
+   },
+   {
+    "class": "row-start-2 flex min-h-0 min-w-0 w-full overflow-x-clip relative [overflow-y:clip] print:b",
+    "name": "",
+    "type": "group",
+    "role": "group"
+   },
+   {
+    "class": "",
+    "name": "",
+    "type": "group",
+    "role": "group"
+   },
+   {
+    "class": "",
+    "name": "",
+    "type": "group",
+    "role": "group"
+   },
+   {
+    "class": "bg-surface-1 text-primary font-sans min-h-dvh",
+    "name": "",
+    "type": "group",
+    "role": "group"
+   },
+   {
+    "class": "",
+    "name": "Freefall for Windows - Claude Code",
+    "type": "document",
+    "role": "document"
+   }
+  ],
+  [
+   {
+    "class": "sb-row-main hit-row-main",
+    "name": "Never type into a terminal unasked; finish connection setup itself Started by Claude from ",
+    "type": "link",
+    "role": "link"
+   },
+   {
+    "class": "relative df-drag-shiftable",
+    "name": "",
+    "type": "group",
+    "role": "group"
+   },
+   {
+    "class": "df-accordion-guide flex flex-col [--df-row-indent:calc(var(--df-icon-size)+var(--df-row-ga",
+    "name": "Freefall for Windows",
+    "type": "group",
+    "role": "group"
+   },
+   {
+    "class": "group/section relative isolate flex flex-col gap-px rounded-lg",
+    "name": "",
+    "type": "group",
+    "role": "group"
+   },
+   {
+    "class": "",
+    "name": "",
+    "type": "group",
+    "role": "group"
+   },
+   {
+    "class": "dframe-nav-scroll",
+    "name": "Navigation",
+    "type": "navigation",
+    "role": "navigation"
+   },
+   {
+    "class": "",
+    "name": "",
+    "type": "group",
+    "role": "group"
+   },
+   {
+    "class": "contents",
+    "name": "",
+    "type": "group",
+    "role": "group"
+   },
+   {
+    "class": "dframe-sidebar-body flex flex-col flex-1 min-h-0 gap-2 px-[8px] pb-1.5 [overflow:clip]",
+    "name": "",
+    "type": "group",
+    "role": "group"
+   }
+  ],
+  [
+   {
+    "class": "cds-btn group/btn size-[var(--df-row-ctl)] text-primary",
+    "name": "More options for Never type into a terminal unasked; finish connection setup itself",
+    "type": "button",
+    "role": "button"
+   },
+   {
+    "class": "",
+    "name": "",
+    "type": "group",
+    "role": "group"
+   },
+   {
+    "class": "relative df-drag-shiftable",
+    "name": "",
+    "type": "group",
+    "role": "group"
+   },
+   {
+    "class": "df-accordion-guide flex flex-col [--df-row-indent:calc(var(--df-icon-size)+var(--df-row-ga",
+    "name": "Freefall for Windows",
+    "type": "group",
+    "role": "group"
+   },
+   {
+    "class": "group/section relative isolate flex flex-col gap-px rounded-lg",
+    "name": "",
+    "type": "group",
+    "role": "group"
+   },
+   {
+    "class": "",
+    "name": "",
+    "type": "group",
+    "role": "group"
+   },
+   {
+    "class": "dframe-nav-scroll",
+    "name": "Navigation",
+    "type": "navigation",
+    "role": "navigation"
+   },
+   {
+    "class": "",
+    "name": "",
+    "type": "group",
+    "role": "group"
+   },
+   {
+    "class": "contents",
+    "name": "",
+    "type": "group",
+    "role": "group"
+   }
+  ]
+ ],
+ "window_classes": {
+  "cmd.exe": "ConsoleWindowClass",
+  "mintty.exe": "mintty"
+ },
+ "xterm_default": [
+  {
+   "class": "xterm-helper-textarea",
+   "name": "Terminal input",
+   "type": "edit",
+   "role": "textbox"
+  },
+  {
+   "class": "xterm-helpers",
+   "name": "",
+   "type": "group",
+   "role": "group"
+  },
+  {
+   "class": "xterm-screen",
+   "name": "",
+   "type": "group",
+   "role": "group"
+  },
+  {
+   "class": "xterm",
+   "name": "",
+   "type": "group",
+   "role": "group"
+  }
+ ]
+}

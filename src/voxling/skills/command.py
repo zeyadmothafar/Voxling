@@ -529,6 +529,13 @@ def _one_line(text: str) -> str:
     return re.sub(r"\s*\n\s*", " ", _joined(text))
 
 
+# winget changing what is installed, with its short forms (add, update, remove, rm): apps.install does that.
+_WINGET_CHANGE = re.compile(r"(?:^|[\s;&|(`'\"])(?:[\w:\\.%$-]*[\\/])?winget(?:\.exe)?['\"]?\s+"
+                            r"(?:install|add|upgrade|update|uninstall|remove|rm|import)\b", re.I)
+USE_APPS_INSTALL = N_("Installing, updating or removing a program goes through apps.install, not a winget command: it "
+                      "finds the exact package id with winget's search and shows its publisher before you say yes.")  # tr: why Voxling does not run a "winget install" command; keep "apps.install" and "winget"
+
+
 def command_risk(command: str, shell: str = "powershell", policy: str = "ask") -> Risk:
     """The risk of running ``command`` in ``shell`` under the user's command policy."""
     text = command or ""
@@ -537,6 +544,9 @@ def command_risk(command: str, shell: str = "powershell", policy: str = "ask") -
     if len(text) > MAX_COMMAND_CHARS:
         return Risk("deny", fmt("This command is longer than {limit} characters, so Voxling will not run it.",
                                 limit=MAX_COMMAND_CHARS), "command")
+    if _WINGET_CHANGE.search(_one_line(text)):
+        # A guessed id ran once ("winget install xai.grok"; the real one is xAI.GrokBuild): apps.install searches.
+        return Risk("deny", USE_APPS_INSTALL, "install")
     script = install_script(text)
     if script is not None:
         # A download-and-run install line, read whole (``core.installs``): a publisher's own site asks,

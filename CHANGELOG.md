@@ -20,9 +20,21 @@ draft releases.
   Code, Codex, Antigravity, uv and a few others can run too, after you see
   the exact command and the site it downloads from. Any other command that
   downloads and runs a program is still refused, with winget offered instead.
+- **"Set up Grok Build" is finished, not just offered.** After installing an
+  AI app, Voxling offers to set up its connection and does it: turns it on
+  with your yes, opens its sign-in, waits, then asks it a test question. It
+  connects online apps the same way, and can open any page of its own
+  Settings.
 
 ### Fixed
 
+- **Voxling never types or runs a command in a terminal without asking.** It
+  now recognises terminals inside other apps (VS Code, Cursor, Grok Build, the
+  Claude app and other apps built on xterm.js), not only PowerShell and Command
+  Prompt. Typing, pasting or pressing Enter in any terminal shows the exact
+  command and waits for your yes, even with Allow everything on. "Copy the
+  command" now only copies it, and winget installs always go through the
+  install step that finds the real package, never a guessed name.
 - **Several charts are moved and separated in one go.** "Move them to the right and
   separate them" places every chart one under another (or side by side) beside the
   data, reads each chart's place back from Excel and checks none overlaps another

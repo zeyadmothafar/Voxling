@@ -1359,8 +1359,13 @@ async def _dnd(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
 async def _open_settings(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     uri = settings_uri(args["page"])
     if uri is None:
-        return _fail(fmt("Voxling does not know a Settings page called \"{page}\". Try a simpler name, such as "
-                         "display, sound, Bluetooth, Wi-Fi or Windows Update.", page=args["page"]))
+        failed = _fail(fmt("Voxling does not know a Settings page called \"{page}\". Try a simpler name, such as "
+                           "display, sound, Bluetooth, Wi-Fi or Windows Update.", page=args["page"]))
+        # "Finish the setup in Connections" (20 Dec 2026) came here: Voxling's own Settings is another skill.
+        failed.summary += (" This skill opens Windows Settings only. Voxling's own Settings (Connections, Your key, "
+                           "Voice, Safety, Spending...) opens with voxling.settings; to set up a connection, call "
+                           "connections.setup.")
+        return failed
     await _call(backend().open_uri, uri)
     return _ok(f"Opened Settings ({uri}).", opened=uri)
 
