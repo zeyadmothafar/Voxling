@@ -11,6 +11,17 @@ and 0.5.3 have draft releases.
 
 ## [Unreleased]
 
+### Added
+
+- **See where the money goes.** Settings > Spending has "See the details", a
+  window with a bar for each day (this month, the last 30 days or an earlier
+  month), what it went on, which service, the costliest conversations (each
+  opens in History), what a conversation and an hour of conversation cost,
+  an estimate for the month's end and your limits. "Export as CSV" saves the
+  record of the days shown. With a Voxling subscription the same places show
+  your plan, the share of this month's allowance used, about how many hours
+  of conversation are left and the day it resets, and never dollars.
+
 ### Fixed
 
 - **A dropped connection no longer ends the conversation.** When the line to

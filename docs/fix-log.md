@@ -16,6 +16,36 @@ updated.
 
 ---
 
+## 2026-12-20: Where the money goes, in the app (and a subscriber's view, ready for the backend)
+Status: Fixed (branch `claude/spending-dashboard-8bb699`, not pushed). Full suite: 7436 passed, 10 skipped.
+Settings > Spending's "So far" card had one button, "Open the spending record", and it only opened a folder
+with a raw `.jsonl` file. An everyday user could not see where the money went, and a future subscriber (a
+Voxling key, no Google bill) would have seen dollars that look like a Google bill.
+- **Now:** "See the details" opens a spending window (`ui/spending_window.py`, thick glass like History):
+  this month so far, today, a day on average and an estimate for the month's end (labelled as one); a bar for
+  each day (this month, the last 30 days, or any earlier month with a record), the picked day in orange and
+  read out under the chart (arrow keys pick a day); what it went on and which service and model, with amounts
+  and shares; the five costliest conversations, each with "Show in History"; a conversation's and an hour's
+  cost; and the limits from Settings as meters. "Export as CSV" and "Open the folder" are the small actions
+  at the foot. Empty, models-on-this-PC and private-mode states say so in plain words.
+- **Adding up** (`core/spending_report.py`, no Qt): each month file is read once and again only when its
+  size or time changes; a view's report is kept until a file under it changes or the day turns (a year of
+  records: one read per month, then nothing). Conversations: from 0.5.4 each charge carries `c`, the time its
+  conversation started (`spending.set_conversation`, set once in `LiveSession.start`, a context variable like
+  `set_kind`); older lines group conversation turns closer than 5 minutes.
+- **A subscriber** (`core/subscription.py`): `SubscriptionStatus` (plan, used and allowance dollars as the
+  backend meters them, reset date, active, billing portal URL, optional share per kind), `StatusSource`
+  (`NoBackend` in the app until the backend exists, `FixedSource` for tests), and `Subscription`, which keeps
+  a status for 5 minutes and fetches on its own thread. Who is one: a Voxling key saved under the name
+  `voxling` in the key store (Credential Manager entry `Voxling:voxling`), the `key_name` the key setup will
+  use. The card and the window then show no dollars: the plan, "62% of this month's allowance used", hours of
+  conversation left at the user's own pace, "Resets on 1 January 2027", "Manage subscription" (https only),
+  and every breakdown as a share of the allowance, scaled so the shares add up to the service's figure.
+- **Still to do:** the backend client (a `StatusSource` that calls it), the `voxling` row in the provider
+  catalogue, and what the spending limits (in dollars of public-price estimates) mean for a subscriber: they
+  still apply and still show in dollars on the Limits card.
+- Tests: `tests/test_spending_dashboard.py` (35), offscreen renders in English and Arabic for both faces.
+
 ## 2026-12-20: A dropped Gemini Live connection comes back and the job goes on
 Status: Fixed (branch `claude/live-reconnect-ee76e3`, not pushed). Full suite: 7401 passed, 10 skipped.
 Mid-job, right after `web.mail_attach` succeeded, the log showed `gemini live dropped (code 1006);
