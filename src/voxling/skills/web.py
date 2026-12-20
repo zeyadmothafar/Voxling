@@ -18,6 +18,8 @@ import ipaddress
 import logging
 import re
 import socket
+import time
+from collections import Counter
 from typing import Any, Callable
 from urllib.parse import quote, quote_plus, urlsplit
 
@@ -220,44 +222,340 @@ def is_local_address(host: str) -> bool:
     return not ip.is_global or ip.is_multicast
 
 
+MAX_TABS = 20  # pages and new tabs in one call
+TABS_WAIT_S = 8.0  # how long the new tabs may take to show in the tab strip
+RESUME_S = 30 * 60  # a call for the same pages this soon in the conversation continues the earlier one
+
+# A browser's own page for a new, empty tab (``WindowsShell.open_tabs`` accepts exactly these).
+NEW_TAB = {"chrome": "chrome://newtab/", "chromium": "chrome://newtab/", "vivaldi": "chrome://newtab/",
+           "msedge": "edge://newtab/", "brave": "brave://newtab/", "firefox": "about:newtab"}
+
+
+def new_tab_page(browser: browsers.Browser | None) -> str:
+    return NEW_TAB.get(browser.key if browser is not None else "", "about:blank")
+
+
+def tab_arguments(browser: browsers.Browser, links: list[str]) -> list[str]:
+    """The one command that opens ``links`` as new tabs: ``chrome.exe url1 url2 ...``. A running browser opens
+    them in its window, in order (Chrome, Edge, Brave, Opera, Vivaldi and Firefox all take this form)."""
+    return [browser.exe, *links]
+
+
+def _launch_tabs_windows(browser: browsers.Browser, links: list[str]) -> tuple[bool, str]:
+    from voxling.win.shell import WindowsShell
+
+    program, *rest = tab_arguments(browser, links)
+    result = WindowsShell(warm_index=False).open_tabs(program, rest)
+    return result.ok, result.detail
+
+
+def _tabs_windows(key: str) -> list[str] | None:
+    """The names of every tab in the browser ``key``'s windows (its tab strips, through UI Automation); [] when
+    it has no window, None when they cannot be read. Never logged: tab names are page titles."""
+    try:
+        windows = [w for w in browsers.WINDOWS() if str(getattr(w, "app", "") or "").lower() == key]
+    except Exception:  # noqa: BLE001
+        return None
+    if not windows:
+        return []
+    from voxling.win.uia import UIAElements
+
+    names: list[str] = []
+    try:
+        with UIAElements() as uia:
+            for w in windows:
+                names += uia.browser_tabs(int(w.hwnd))
+    except Exception:  # noqa: BLE001 - a window that does not answer: the count is unknown
+        log.debug("could not read the tab strip", exc_info=True)
+        return None
+    return names
+
+
+# Tests replace these; they are looked up at call time.
+LAUNCH_TABS: Callable[[browsers.Browser, list[str]], tuple[bool, str]] = _launch_tabs_windows
+TABS: Callable[[str], list[str] | None] = _tabs_windows
+SLEEP: Callable[[float], None] = time.sleep
+CLOCK: Callable[[], float] = time.monotonic
+
+
+def _links(args: dict[str, Any]) -> list[str]:
+    raw: list[str] = []
+    if isinstance(args.get("url"), str) and args["url"].strip():
+        raw.append(args["url"])
+    urls = args.get("urls")
+    if isinstance(urls, str):
+        urls = [urls]
+    if isinstance(urls, list):
+        raw += [str(u) for u in urls if str(u or "").strip()]
+    return [normalize_url(u) for u in raw]
+
+
+def _wanted(args: dict[str, Any]) -> tuple[list[str], int]:
+    """(the pages to open, how many new empty tabs besides), or raise ``Refused``. ``count`` alone is that many
+    new tabs; with pages, it adds empty tabs only beyond them."""
+    links = _links(args)
+    count = args.get("count")
+    n = count if isinstance(count, int) and not isinstance(count, bool) else 0
+    if isinstance(count, str) and count.strip().isdigit():
+        n = int(count.strip())
+    blank = max(0, n - len(links))
+    if not links and blank <= 0:
+        raise Refused(N_("Say which web address to open, or how many new tabs."))
+    if len(links) + blank > MAX_TABS:
+        raise Refused(fmt("Voxling opens at most {n} tabs at a time.", n=MAX_TABS))
+    return links, blank
+
+
 def _open_risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
     try:
-        url = normalize_url(str(args.get("url") or ""))
+        links, _blank = _wanted(args)
     except Refused as exc:
         return Risk("deny", exc.message, "network")
-    if _RUNNABLE_URL.search(urlsplit(url).path):
+    if any(_RUNNABLE_URL.search(urlsplit(url).path) for url in links):
         return Risk("confirm", N_("This address downloads a program or script file."), "install")
-    if is_local_address(urlsplit(url).hostname or ""):
+    if any(is_local_address(urlsplit(url).hostname or "") for url in links):
         return Risk("confirm", N_("This address is on this PC or your local network (such as a router), so Voxling "
                                   "asks first."), "network")
     return Risk.safe()
 
 
+def _host(url: str) -> str:
+    return (urlsplit(url).hostname or url).removeprefix("www.")
+
+
+def _what(links: list[str], blank: int) -> str:
+    parts = []
+    if links:
+        hosts = ", ".join(_host(u) for u in links[:8]) + (", ..." if len(links) > 8 else "")
+        parts.append(_host(links[0]) if len(links) == 1 else f"{len(links)} pages ({hosts})")
+    if blank:
+        parts.append(f"{blank} new empty tab{'s' if blank != 1 else ''}")
+    return " and ".join(parts)
+
+
+# Chrome, Edge and Brave add the tab's memory use to its name ("Inbox - Memory usage - 78.1 MB"): not part of it.
+_TAB_EXTRA = re.compile(r"\s+-\s+(?:high\s+)?memory usage\b.*$", re.I)
+
+
+def tab_names(names: list[str] | None) -> list[str] | None:
+    return None if names is None else [_TAB_EXTRA.sub("", str(n or "")).strip() for n in names]
+
+
+def _new_names(after: list[str], before: list[str]) -> list[str]:
+    """The tab names in ``after`` that ``before`` did not have (as many times as they are new)."""
+    extra = Counter(after) - Counter(before)
+    out = []
+    for name in after:
+        if extra[name] > 0:
+            out.append(name)
+            extra[name] -= 1
+    return out
+
+
+def _label(url: str) -> str:
+    host = _host(url).lower()
+    return host.split(".")[-2] if host.count(".") >= 1 else host
+
+
+def _shows(name: str, url: str, links: list[str]) -> bool:
+    """Does a tab name look like this page: its address, or its site's name ("YouTube" for youtube.com) when no
+    other page asked for has that name too?"""
+    low = (name or "").lower()
+    if not low:
+        return False
+    if _host(url).lower() in low:
+        return True
+    label = _label(url)
+    return len(label) >= 3 and label in low and sum(_label(u) == label for u in links) == 1
+
+
+def _wait_for_tabs(key: str, before: list[str] | None, want: int) -> list[str] | None:
+    """The tab strip once ``want`` more tabs show than ``before`` (or after ``TABS_WAIT_S``); None: unreadable."""
+    if not key or before is None:
+        return None
+    deadline = CLOCK() + TABS_WAIT_S
+    after = tab_names(TABS(key))
+    while after is not None and len(after) - len(before) < want and CLOCK() < deadline:
+        SLEEP(0.4)
+        after = tab_names(TABS(key))
+    return after
+
+
+def _clip_names(names: list[str]) -> list[str]:
+    return [(n[:60] + "...") if len(n) > 60 else n for n in names[:MAX_TABS]]
+
+
+def _open_now(links: list[str], blank: int, choice: browsers.Choice) -> None:
+    """Start the browser once with every page (a single page: as before), then once per new empty tab: Chrome,
+    Edge and Brave open a new-tab page given twice in one command only once (seen on a hidden desktop, Dec 2026)."""
+    browser = choice.browser
+
+    def tabs(every: list[str]) -> None:
+        assert browser is not None
+        ok, detail = LAUNCH_TABS(browser, every)
+        if not ok:
+            raise Refused(fmt("Could not open {what}: {detail}", what=marked(N_("the pages")),
+                              detail=detail or "unknown error"))
+
+    if len(links) == 1:
+        _launch(links[0], marked(N_("the page")), choice)
+    elif links and browser is not None and browser.exe:
+        tabs(links)
+    else:  # Windows' default browser through the shell, one page at a time (no new empty tabs this way)
+        for url in links:
+            _launch(url, marked(N_("the page")), None)
+    for i in range(blank):
+        if i or links:
+            SLEEP(0.15)
+        tabs([new_tab_page(browser)])
+
+
 def _open(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
-    url = normalize_url(str(args.get("url") or ""))
-    choice = pick_browser(args, ctx, url, "web.open")
-    _launch(url, marked(N_("the page")), choice)
-    host = urlsplit(url).hostname or url
-    data: dict[str, Any] = {"url": url}
+    links, blank = _wanted(args)
+    signed = next((u for u in links if browsers.signed_in_site(urlsplit(u).hostname or "")), "")
+    choice = pick_browser(args, ctx, signed or (links[0] if links else ""), "web.open")
+    browser = choice.browser
+    if blank and (browser is None or not browser.exe):
+        raise Refused(N_("Voxling could not tell which program your browser is, so it cannot open new empty tabs. "
+                         "Say which browser to use."))
+    key = browser.key if browser is not None else browsers.default_key()
+    memory = ctx.opened_tabs if isinstance(ctx.opened_tabs, dict) else None
+    mkey = (key, tuple(links), blank)
+    earlier = memory.get(mkey) if memory is not None else None
+    if (earlier is not None and earlier.get("launched") and args.get("again") is not True
+            and CLOCK() - float(earlier.get("when", 0.0)) < RESUME_S):
+        return _resume(earlier, links, blank, key, choice)
+    before = tab_names(TABS(key)) if key else None
+    if before is not None and key and not before and any(
+            str(getattr(w, "app", "") or "").lower() == key for w in _browser_windows()):
+        SLEEP(0.4)  # a browser builds its accessibility tree on the first question: ask again
+        before = tab_names(TABS(key))
+    entry: dict[str, Any] = {"launched": False, "when": CLOCK(), "before": before}
+    if memory is not None:
+        memory[mkey] = entry
+    _open_now(links, blank, choice)
+    entry["launched"] = True
+    return _checked(links, blank, key, before, choice, entry)
+
+
+def _browser_windows() -> list[Any]:
+    try:
+        return list(browsers.WINDOWS())
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _checked(links: list[str], blank: int, key: str, before: list[str] | None, choice: browsers.Choice,
+             entry: dict[str, Any], *, resumed: str = "") -> SkillResult:
+    """Read the tab strip back and say what opened: verified when exactly that many new tabs show."""
+    want = len(links) + blank
+    after = _wait_for_tabs(key, before, want)
+    what = _what(links, blank)
+    data: dict[str, Any] = {"urls": links} if len(links) > 1 or blank else {"url": links[0]}
+    if blank:
+        data["new_empty_tabs"] = blank
     if choice.browser is not None:
         data["browser"] = choice.browser.label
-    return SkillResult(True, f"Opened {host}{opened_in(choice)}.", data)
+    lead = f"{resumed}Opened {what}{opened_in(choice)}"
+    if after is None or before is None:
+        entry["verified"] = None
+        return SkillResult(True, f"{lead}. Voxling could not read the browser's tabs to check them, so say it was "
+                           "opened, not that it is showing.", data)
+    new = _new_names(after, before)
+    grew = len(after) - len(before)
+    data.update(tabs_now=len(after), new_tabs=grew, titles=_clip_names(new))
+    entry.update(after=after)
+    label = choice.browser.label if choice.browser is not None else "the browser"
+    if grew >= want:
+        entry["verified"] = True
+        extra = (f" (also {grew - want} more: the browser restored its earlier tabs as it started)"
+                 if grew > want and not before else
+                 f" (and {grew - want} more that something else opened)" if grew > want else "")
+        return SkillResult(True, f"{lead}. Checked: the tab strip of {label} now shows {len(after)} tabs, {grew} new"
+                           f"{extra}.", data, verified=True,
+                           seen=f"{grew} new tab{'s' if grew != 1 else ''} in {label} ({len(after)} in all)")
+    entry["verified"] = False
+    shown = [u for u in links if any(_shows(n, u, links) for n in new)]
+    missing = [u for u in links if u not in shown]
+    data["not_seen"] = missing[:MAX_TABS]
+    return SkillResult(
+        True, f"{lead}, but only {max(grew, 0)} of {want} new tabs showed in the tab strip of {label} after "
+        f"{int(TABS_WAIT_S)} s. Do not say they are all open. Calling web.open again with the same arguments opens only "
+        "the ones still missing.", data, verified=False,
+        seen=f"{max(grew, 0)} of {want} new tabs in {label}")
+
+
+def _resume(earlier: dict[str, Any], links: list[str], blank: int, key: str,
+            choice: browsers.Choice) -> SkillResult:
+    """The same pages were already opened in this conversation (20 Dec: a stopped "open 5 tabs" and then
+    "continue" gave 7). Open only what is not showing; when the tabs cannot be read, open nothing and say so."""
+    before = earlier.get("before")
+    now = tab_names(TABS(key)) if key else None
+    want = len(links) + blank
+    what = _what(links, blank)
+    if before is None or now is None:
+        return SkillResult(True, f"Not opened again: {what} {'was' if want == 1 else 'were'} already opened in this "
+                           "conversation; Voxling could not read the browser's tabs to check them. Call web.open "
+                           "with again: true only if the user wants a second copy.",
+                           {"already_opened": True, "urls": links})
+    new = _new_names(now, before)
+    have = len(now) - len(before)
+    if have >= want:
+        earlier["verified"] = True
+        return SkillResult(True, f"Not opened again: {what} {'was' if want == 1 else 'were'} already opened in this "
+                           f"conversation and the tab strip shows them ({len(now)} tabs, {have} new since). Nothing "
+                           "is missing. Call web.open with again: true only if the user wants a second copy.",
+                           {"already_opened": True, "urls": links, "tabs_now": len(now),
+                            "titles": _clip_names(new)}, verified=True, seen=f"{have} new tabs still open")
+    missing = max(0, want - max(have, 0))
+    open_blank = min(blank, missing)
+    unseen = [u for u in links if not any(_shows(n, u, links) for n in new)]
+    rest = unseen[-(missing - open_blank):] if missing - open_blank > 0 else []
+    if not rest and not open_blank:  # every page still shows by name (some other tab was closed since)
+        return SkillResult(True, f"Not opened again: {what} {'was' if want == 1 else 'were'} already opened in this "
+                           "conversation and each still shows in the tab strip by name. Call web.open with again: "
+                           "true only if the user wants a second copy.",
+                           {"already_opened": True, "urls": links, "tabs_now": len(now), "titles": _clip_names(new)},
+                           verified=True, seen="the pages still show in the tab strip")
+    entry: dict[str, Any] = {"launched": False, "when": CLOCK(), "before": now}
+    _open_now(rest, open_blank, choice)
+    entry["launched"] = True
+    earlier.update(when=CLOCK())
+    done = want - len(rest) - open_blank
+    return _checked(rest, open_blank, key, now, choice, entry,
+                    resumed=f"Continued: {done} of {want} were already open, so only the rest was opened. ")
 
 
 _skill(
     "web.open",
-    "Open a web page (http or https address, or a bare domain like example.com) in the user's browser: the one "
-    "they named, else their browser for web tasks, else the Windows default.",
+    "Open web pages or new empty tabs as new tabs in one go, and check the browser's tab strip: url for one page, "
+    "urls for several, count for new empty tabs. In the browser the user named, else their browser for web tasks, "
+    "else the Windows default. A repeat for the same pages opens only what is missing.",
     {"type": "object", "properties": {
         "url": {"type": "string", "minLength": 1, "maxLength": URL_MAX,
                 "description": 'e.g. "https://example.com/page" or "example.com".'},
-        **BROWSER_PARAMS},
-     "required": ["url"], "additionalProperties": False},
+        "urls": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": URL_MAX},
+                 "maxItems": MAX_TABS, "description": "Several pages, each in its own new tab."},
+        "count": {"type": "integer", "minimum": 1, "maximum": MAX_TABS,
+                  "description": "How many new empty tabs (\"open 5 tabs\")."},
+        **BROWSER_PARAMS,
+        "again": {"type": "boolean", "description": "true only when the user wants pages opened again that "
+                                                    "this conversation already opened."}},
+     "additionalProperties": False},
     _open,
     risk=_open_risk,
-    describe=lambda a: f"Open {a.get('url')} in the browser.",
+    describe=lambda a: _describe_open(a),
 )
 
+
+def _describe_open(a: dict[str, Any]) -> str:
+    urls = [u for u in (a.get("urls") or []) if isinstance(u, str)] if isinstance(a.get("urls"), list) else []
+    if a.get("url") and not urls and not a.get("count"):
+        return f"Open {a.get('url')} in the browser."
+    pages = len(urls) + (1 if a.get("url") else 0)
+    if pages:
+        return f"Open {pages} page{'s' if pages != 1 else ''} in new browser tabs."
+    return f"Open {a.get('count')} new browser tabs."
 
 # =========================================================================== web.calendar
 

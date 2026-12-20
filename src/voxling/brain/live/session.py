@@ -1833,6 +1833,9 @@ class LiveSession:
             if ev.name == "act" and done:
                 # Steps that already happened stay done: never redo them or doubt them.
                 result["done_before_stop"] = done[-10:]
+            cut = getattr(self.tools, "cut_off_report", None)
+            if ev.name == "act" and callable(cut):
+                result.update(cut())  # which lines ran and which did not: "continue" sends only the rest
         except Exception:
             log.exception("live tool failed: %s", ev.name)
             result = {"ok": False, "error": "That did not work because of a problem inside Voxling."}
