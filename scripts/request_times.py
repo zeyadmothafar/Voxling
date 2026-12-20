@@ -30,7 +30,7 @@ ORDER = (
 )
 NOT_NUMBERS = frozenset({"id"})  # a number, but not a measurement
 WORDS = ("end", "how", "engine", "model", "slowest")  # counted, not averaged
-_LINE = re.compile(r"^(\d{4}-\d{2}-\d{2})[ T]\S+ \S+ voxling\.live: " + re.escape(PREFIX) + r" (.*)$")
+_LINE = re.compile(r"^(\d{4}-\d{2}-\d{2})[ T]\S+ \S+ (?:voxling|vayke)\.live: " + re.escape(PREFIX) + r" (.*)$")
 
 
 def default_log() -> Path:

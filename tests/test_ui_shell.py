@@ -2221,16 +2221,16 @@ def test_with_motion_on_panes_grow_in_and_controls_ease(app, ctx, keep):
     assert motion.enabled()
     win.present()
     assert win.isVisible() and win.is_animating() and win.appear < 1.0, "it arrives, growing from 0.94"
-    # Real timers: under a loaded test run a frame can come late, so wait for the
-    # end of the motion (up to 3 s) rather than a fixed time.
-    assert _wait_for(lambda: win.appear == pytest.approx(1.0) and not win.is_animating(), 3000)
+    # Real timers: under a loaded test run (or on a slow CI machine) frames can come late, so wait for
+    # the end of the motion (up to 10 s) rather than a fixed time. 3 s was too short on GitHub's runner.
+    assert _wait_for(lambda: win.appear == pytest.approx(1.0) and not win.is_animating(), 10000)
     toggle = win.live_captions
     toggle.click()
     assert 0.0 < toggle.thumb_position() <= 1.0 or toggle.thumb_position() == 1.0
-    assert _wait_for(lambda: toggle.thumb_position() in (0.0, 1.0), 3000)
+    assert _wait_for(lambda: toggle.thumb_position() in (0.0, 1.0), 10000)
     win.close()
     assert win.isVisible(), "closing plays the leaving motion first"
-    assert _wait_for(lambda: not win.isVisible(), 3000)
+    assert _wait_for(lambda: not win.isVisible(), 10000)
 
 
 def test_history_rows_arriving_together_stagger_within_150_ms(app, ctx, keep):
