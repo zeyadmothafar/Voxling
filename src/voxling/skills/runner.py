@@ -54,7 +54,7 @@ GROUP_TIMEOUT_S: dict[str, float] = {"office": 120.0, "images": 180.0}
 # Kinds whose question the setting "Ask before risky actions" may skip. Everything else always asks.
 SKIPPABLE_KINDS = frozenset({"files", "system"})
 ALWAYS_ASK_KINDS = frozenset({"delete", "send", "command", "install", "network", "privacy", "power", "quit"})
-CATALOGUE_BUDGET = 6_964  # bytes of skill catalogue in a prompt (room for office.do, office.excel_total_row, the three whole-job skills, files.find's count and web.mail_read: the others stay as they were)
+CATALOGUE_BUDGET = 7_047  # bytes of skill catalogue in a prompt (room for office.do, office.excel_total_row, the three whole-job skills, files.find's count, web.mail_read and office.excel_charts_arrange: the others stay as they were)
 MAX_ARGS_TEXT = 20_000  # characters of arguments given as JSON text
 
 Confirm = Callable[[dict], Awaitable[bool]]
@@ -671,6 +671,20 @@ class DraftTracker:
             r"(?:عدل|عدّل|غير|غيّر|ترجم|حسن|حسّن|اجعله|خليه|اكتبه|حطه|ضعه|بالعربي|بالإنجليزي|أكثر|اكثر|تفصيل|مفصل)", text))
         self.doc_add = bool(re.search(r"\b(?:add|append|insert)\b|\bat the end\b|(?:أضف|اضف|ضيف|زود)", text)
                             and not re.search(r"\b(?:detail(?:s|ed)?|instead|rewrite|replace|format(?:ting)?)\b", text))
+        # Charts made earlier in this conversation are the ones being talked about: "move them to the right and
+        # separate them" moves those (20 Dec: two more office.excel_chart calls put two more charts on top of the
+        # first two). A new chart is made only as many times as this request asks for one.
+        self.chart_count = _charts_asked(text)
+        self.chart_change = bool(re.search(
+            r"\b(?:move|moving|put|place|shift|drag|recolou?r|colou?r|paint|change|edit|update|fix|resize|bigger|"
+            r"smaller|larger|separate|apart|spread|arrange|line (?:them |it )?up|align|overlap\w*|side by side|"
+            r"next to each other|beside each other|stack|title|legend|labels?|make (?:it|them|the|both|all)|"
+            r"turn (?:it|them))\b|(?:حرك|حرّك|انقل|غير|غيّر|لون|افصل|رتب|رتّب|كبر|صغر)", text))
+        self.charts_apart = bool(re.search(
+            r"\b(?:separate|apart|spread|arrange|line (?:them |the charts |both )?up|align|overlap\w*|side by side|"
+            r"next to each other|beside each other|one (?:under|below|above|beside|next to) (?:the )?(?:other|"
+            r"another)|stack(?:ed)?|on top of each other|not on top)\b|(?:افصل|رتب|رتّب|جنب بعض|بجانب بعض|"
+            r"متداخل|فوق بعض)", text))
         self.read_document = False
         self.opened_summary = False
         self.opened: set[bytes] = set()
@@ -712,6 +726,8 @@ class SkillRunner:
         # The Word document made in this conversation (``same_document``): its name in Word, when, and the request
         # (``DraftTracker``) that made it or last changed it.
         self.last_doc: dict[str, Any] | None = None
+        # The charts made in this conversation (``same_chart``): workbook, sheet, data, name, when, and the request.
+        self.charts: list[dict[str, Any]] = []
 
     # ------------------------------------------------------------------ what exists
 
@@ -1105,6 +1121,18 @@ class SkillRunner:
                 info["args"] = args
                 log.info("skill office.word_new: the Word document of this conversation is still the one meant: "
                          "%s it instead of making another", "adding to" if name == "office.word_append" else "replacing")
+        chart_from: dict | None = None
+        if name == "office.excel_chart" and mode != "dry-run":
+            redirect = self.same_chart(args)
+            if isinstance(redirect, dict):
+                return redirect  # nothing to change, and the chart is there: no second one
+            if redirect is not None and self.registry.get(redirect[0]) is not None:
+                chart_from, (name, args) = args, redirect
+                skill = self.registry[name]
+                info["args"] = args
+                log.info("skill office.excel_chart: a chart made in this conversation is the one meant: %s instead "
+                         "of adding another", "arranging the charts" if name == "office.excel_charts_arrange"
+                         else "changing it")
         ctx = SkillContext(settings=self.settings, secrets=self.secrets, mode=mode, events=self.events,
                            home=self.home, made=tuple(m["path"] for m in self.made if m["path"]))
 
@@ -1333,6 +1361,23 @@ class SkillRunner:
         if rerouted and out["ok"]:
             out["summary"] = (f"{out.get('summary', '')} This changed the document made earlier in this conversation "
                               "instead of making a second one; if the user wants a separate copy, say so and ask.")
+        if chart_from is not None:
+            if not out["ok"] and re.search(r"There is no chart on|No chart on .{1,60} is called",
+                                           f"{out.get('summary', '')} {out.get('error', '')}"):
+                # The user deleted it meanwhile: make the chart after all.
+                log.info("skill office.excel_chart: the chart of this conversation is not there any more; adding one")
+                self.charts = [c for c in self.charts if c.get("request") is not drafts]
+                name, skill, args = "office.excel_chart", self.registry["office.excel_chart"], chart_from
+                info["args"] = args
+                out = await self._run(skill, name, args, ctx, risk.level)
+            elif out["ok"]:
+                out["summary"] = f"{out.get('summary', '')} " + (
+                    "This arranged the charts already on the sheet instead of adding more."
+                    if name == "office.excel_charts_arrange" else
+                    "This changed the chart made earlier in this conversation instead of adding another; if the "
+                    "user wants a separate chart, say so and ask.")
+        if name == "office.excel_chart" and out.get("status") == DONE:
+            self._note_chart(args, out)
         if name == "office.ppt_new":
             drafts.deck_pending = out["status"] == TIMEOUT
         if out["ok"] and name in ("office.ppt_new", "office.ppt_update", "office.ppt_save", "office.ppt_read"):
@@ -1385,6 +1430,71 @@ class SkillRunner:
                 out["text"] = args["text"]
             return "office.word_append", out
         return "office.word_new", {**args, "document": doc}
+
+    LAST_CHART_S = 1800.0  # a chart made this long ago is not "the chart" any more
+
+    def same_chart(self, args: dict) -> tuple[str, dict] | dict | None:
+        """(skill, args) when an office.excel_chart call means charts this conversation already made: change the
+        chart (office.excel_chart_update) or, for "separate them" / "next to each other", arrange the charts
+        (office.excel_charts_arrange). None: add the chart (none made yet, the request asks for a new one, or
+        it says nothing about changing one). Within one request a chart of the same data is added as many times
+        as the request asks for charts ("make two charts": two), then the next call changes it. A result (dict)
+        when the call would change nothing on a chart that is already there."""
+        drafts = self.drafts
+        if not self.charts or not getattr(drafts, "request", ""):
+            return None  # no request to go by (a step written out in full, a test): as asked
+        now = time.monotonic()
+        book, sheet = str(args.get("workbook") or ""), str(args.get("sheet") or "").strip().casefold()
+        here = [c for c in self.charts if now - float(c.get("when", 0)) <= self.LAST_CHART_S
+                and (not book or _same_book(book, c["workbook"])) and (not sheet or sheet == c["sheet"].casefold())]
+        if not here:
+            return None
+        same = [c for c in here if _same_chart_data(args, c)]
+        mine = [c for c in here if c.get("request") is drafts]
+        asked = int(getattr(drafts, "chart_count", 0) or 0)
+        if mine:
+            if len(mine) < max(1, asked) or not same:
+                return None  # the request asked for this many (or this is other data)
+        elif asked or not getattr(drafts, "chart_change", False):
+            return None
+        target = (same or here)[-1]
+        place = {"workbook": target["workbook"], "sheet": target["sheet"]}
+        on_sheet = {c["chart"] for c in here if c["workbook"] == target["workbook"] and c["sheet"] == target["sheet"]}
+        if getattr(drafts, "charts_apart", False) and len(on_sheet) >= 2:
+            out = dict(place)
+            move = args.get("move_to")
+            rows, cols = args.get("shift_rows"), args.get("shift_columns")
+            if move:
+                out["place"] = move
+            elif rows or cols:
+                parts = []
+                if isinstance(cols, (int, float)) and cols:
+                    parts.append(f"{'right' if cols > 0 else 'left'} {abs(int(cols))}")
+                if isinstance(rows, (int, float)) and rows:
+                    parts.append(f"{'down' if rows > 0 else 'up'} {abs(int(rows))}")
+                out["place"] = " ".join(parts)
+            for key in ("size", "width", "height"):
+                if args.get(key) is not None:
+                    out[key] = args[key]
+            return "office.excel_charts_arrange", out
+        changes = {k: v for k, v in args.items() if k not in ("range", "workbook", "sheet") and v not in (None, "", [])}
+        if not changes:
+            return self._refuse("office.excel_chart", "-", REFUSED,
+                                f"Not added: {target['chart']} of this data was already made in this conversation (on "
+                                f"{target['sheet']}), so no second chart was added. To change it, use "
+                                "office.excel_chart_update; if the user wants another chart of the same data, ask "
+                                "them first.")
+        return "office.excel_chart_update", {**changes, **place, "chart": target["chart"]}
+
+    def _note_chart(self, args: dict, out: dict) -> None:
+        """Remember a chart this conversation made, for ``same_chart``."""
+        data = out.get("data") if isinstance(out.get("data"), dict) else {}
+        if not data.get("chart"):
+            return
+        self.charts.append({"workbook": str(data.get("workbook") or ""), "sheet": str(data.get("sheet") or ""),
+                            "range": _range_key(data.get("range")), "asked": _range_key(args.get("range")),
+                            "chart": str(data["chart"]), "when": time.monotonic(), "request": self.drafts})
+        del self.charts[:-20]
 
     @staticmethod
     def _unappend(args: dict) -> dict:
@@ -1555,6 +1665,51 @@ def _doc_words(args: dict) -> set[str]:
     for p in args.get("paragraphs") or []:
         parts.append(str(p.get("text") or "") if isinstance(p, dict) else str(p))
     return set(re.findall(r"\w{3,}", " ".join(parts).casefold()))
+
+
+_COUNT_WORDS = {"one": 1, "a": 1, "an": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6}
+_CHART_KINDS = ("column", "bar", "line", "pie", "doughnut", "donut", "area", "scatter")
+
+
+def _charts_asked(text: str) -> int:
+    """How many new charts a request asks for: "make two charts" 2, "a pie and a line chart" 2, "another chart"
+    1, "move them to the right" 0."""
+    noun = r"(?:charts?|graphs?|plots?|diagrams?)"
+    best = 0
+    for word in re.findall(r"(?<!the )(?<!these )(?<!those )(?<!my )(?<!all )(?<!both )\b(one|a|an|two|three|four|"
+                           r"five|six|\d)\s+(?:\w+\s+){0,2}?" + noun + r"\b", text):
+        best = max(best, int(word) if word.isdigit() else _COUNT_WORDS[word])
+    if re.search(r"\b(?:another|second|new|extra|additional|one more|third)\s+(?:\w+\s+){0,2}?" + noun, text):
+        best = max(best, 1)
+    if re.search(noun, text):
+        kinds = {k.replace("donut", "doughnut") for k in _CHART_KINDS if re.search(rf"\b{k}\b", text)}
+        if len(kinds) >= 2:
+            best = max(best, len(kinds))
+    if re.search(r"(?:رسمين|مخططين|رسمتين)", text):
+        best = max(best, 2)
+    elif re.search(r"(?:اعمل|سوي|أنشئ|انشئ|ارسم|اضف|أضف|ضيف).{0,20}(?:رسم|مخطط|شارت)", text):
+        best = max(best, 1)
+    if best == 1 and re.search(r"\b(?:make|turn|change|switch|convert)\s+(?:it|them|that|this|these|those)\b", text):
+        return 0  # "make it a pie chart": that chart, as a pie
+    return best
+
+
+def _range_key(raw: Any) -> str:
+    return "".join(str(raw or "").split()).replace("$", "").upper()
+
+
+def _same_book(asked: str, made: str) -> bool:
+    """A workbook named in a call is the one made there: "Sales" is Sales.xlsx."""
+    a, b = asked.strip().casefold(), made.strip().casefold()
+    return a == b or Path(a).stem == Path(b).stem
+
+
+def _same_chart_data(args: dict, chart: dict) -> bool:
+    """A chart call for the data of a chart made before: the same cells, or both the sheet's own data."""
+    asked = _range_key(args.get("range"))
+    if not asked:
+        return not chart.get("asked")
+    return asked in (chart.get("range"), chart.get("asked"))
 
 
 def _same_content(last: dict, args: dict) -> bool:

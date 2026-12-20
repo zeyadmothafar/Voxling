@@ -34,6 +34,10 @@ async def _call_skill(h, call_id, **args):
 # --------------------------------------------------------------------------- failure 1: one unanswered reminder
 
 
+def _stuck_notes(h) -> list[str]:
+    return [t for t in h.backend.texts if t.startswith("(Voxling: the user's request is stuck")]
+
+
 def test_an_unanswered_job_reminder_is_sent_again_while_reminders_are_left(caplog):
     async def main():
         h = make(live_silence_end_s=20)
@@ -45,27 +49,145 @@ def test_an_unanswered_job_reminder_is_sent_again_while_reminders_are_left(caplo
         h.backend.push(LiveEvent("transcript_out", text="I'm creating three text files.", final=True))
         h.backend.push(LiveEvent("turn_complete"))
         await until(lambda: _reminders(h), timeout=2.0)
-        # The model never answers: no words, no tool call. Each wait ends in the next reminder, not in
-        # "No answer yet", and the silence guard does not count the waits as quiet.
-        for n in range(1, 4):
-            h.clock.advance(12.5)
-            await h.session.tick()
-            await until(lambda: len(_retries(h)) == n, timeout=2.0)
-            assert h.session.running and not h.ev.notices
-        assert "Test folder" in _retries(h)[0] and len(_reminders(h)) == 1
-        assert h.ev.usages[-1]["silence_left_s"] is None
-        # Every reminder used: back to listening, and the user is told.
+        # The model never answers: no words, no tool call. The first wait ends in the next reminder, not in
+        # "No answer yet", and the silence guard does not count the wait as quiet.
         h.clock.advance(12.5)
         await h.session.tick()
-        await asyncio.sleep(0.01)
-        assert len(_retries(h)) == 3 and h.ev.notices[-1][0] == "warn"
-        assert h.session.running
+        await until(lambda: len(_retries(h)) == 1, timeout=2.0)
+        assert h.session.running and not h.ev.notices
+        assert "Test folder" in _retries(h)[0] and len(_reminders(h)) == 1
+        assert h.ev.usages[-1]["silence_left_s"] is None
         await h.session.stop()
 
     with caplog.at_level("INFO", logger="voxling.live"):
         run(main())
-    assert "reminding it again (4 of 4)" in caplog.text
+    assert "reminding it again (2 of 4)" in caplog.text
     assert "Test folder" not in caplog.text  # the log never holds what the user asked
+
+
+def test_after_two_unanswered_reminders_voxling_tells_the_user_once_and_stops(caplog):
+    """The charts case (20 Dec): "separate them" got reminder after reminder, none answered, and the user heard
+    nothing. After two reminders that moved nothing, Voxling has the user told where the request stands (the last
+    results say where the charts are) and asks whether to try again, once; then it reminds no more."""
+    async def main():
+        h = make(live_silence_end_s=60, skills=_charts_registry())
+        judge = _AnnouncedDecider(0.9)
+        h.deps.decider = lambda: judge
+        await h.session.start()
+        await say_line(h, "Move the two charts to the right and separate them")
+        await _call_skill(h, "c1", name="office.charts_stand_in")
+        h.backend.push(LiveEvent("transcript_out", text="Moving them now.", final=True))
+        h.backend.push(LiveEvent("turn_complete"))
+        await until(lambda: _reminders(h), timeout=2.0)
+        h.clock.advance(12.5)
+        await h.session.tick()
+        await until(lambda: len(_retries(h)) == 1, timeout=2.0)
+        h.clock.advance(12.5)
+        await h.session.tick()
+        await until(lambda: _stuck_notes(h), timeout=2.0)
+        note = _stuck_notes(h)[0]
+        assert "separate them" in note and "Chart 1 at H2:O20" in note and "try again" in note
+        assert "There was no answer to the last notes" in note and "call no tool" in note
+        assert h.ev.notices[-1][:2] == ("warn", "Voxling couldn't finish this request.")
+        assert h.session._history.outcome == "gave_up"
+        for _ in range(4):  # nothing more for this request: no reminder, no second note, no second notice
+            h.clock.advance(12.5)
+            await h.session.tick()
+            await asyncio.sleep(0.01)
+        assert len(_retries(h)) == 1 and len(_reminders(h)) == 1 and len(_stuck_notes(h)) == 1
+        assert len(h.ev.notices) == 1 and h.session.running
+        await h.session.stop()
+
+    with caplog.at_level("INFO", logger="voxling.live"):
+        run(main())
+    assert caplog.text.count("telling the user where it stands instead of reminding again") == 1
+    assert "after 2 reminders (no answer)" in caplog.text
+    assert "separate" not in caplog.text
+
+
+def _charts_registry() -> dict:
+    async def arrange(args, ctx):
+        return SkillResult(False, "The read-back shows: Chart 1 and Chart 2 overlap. Chart 1 at H2:O20, "
+                                  "Chart 2 at H4:O22.", error="overlap")
+
+    skill = FunctionSkill("office.charts_stand_in", "Arrange charts.", {"type": "object", "properties": {}},
+                          arrange, describe_fn=lambda a: "Arrange the charts", risk_fn=lambda a, ctx: Risk("safe"))
+    return {skill.name: skill}
+
+
+def test_the_same_failing_step_again_is_no_progress():
+    """The model answers each reminder by running the same failing step: the request moves nowhere, so the
+    second such reminder becomes the note to the user, not a third reminder."""
+    async def main():
+        h = make(live_silence_end_s=60, skills=_charts_registry())
+        h.deps.decider = lambda: _AnnouncedDecider(0.9)
+        await h.session.start()
+        await say_line(h, "Separate the charts so they don't overlap")
+        for i in range(3):
+            await _call_skill(h, f"c{i}", name="office.charts_stand_in")
+            h.backend.push(LiveEvent("turn_complete"))
+            await until(lambda: len(_reminders(h)) + len(_stuck_notes(h)) == i + 1, timeout=2.0)
+        await asyncio.sleep(0.01)
+        assert len(_reminders(h)) == 2 and len(_stuck_notes(h)) == 1
+        assert "You answered the last notes without moving it on" in _stuck_notes(h)[0]
+        await h.session.stop()
+
+    run(main())
+
+
+def test_a_step_that_worked_counts_as_progress():
+    from voxling.brain.live.session import _job_marks
+
+    async def write(args, ctx):
+        return SkillResult(True, f"Wrote file {'abc'[int(args.get('n', 0))]}.txt.")
+
+    skill = FunctionSkill("files.write_stand_in", "Write.", {"type": "object", "properties": {"n": {"type": "integer"}}},
+                          write, describe_fn=lambda a: "Write a file", risk_fn=lambda a, ctx: Risk("safe"))
+
+    async def main():
+        h = make(live_silence_end_s=60, skills={skill.name: skill})
+        h.deps.decider = lambda: _AnnouncedDecider(0.9)
+        await h.session.start()
+        await say_line(h, "Make three files and move the folder")
+        for i in range(3):  # each answer makes a different file: the request moves on, so reminders go on
+            await _call_skill(h, f"c{i}", name="files.write_stand_in", n=i)
+            h.backend.push(LiveEvent("turn_complete"))
+            await until(lambda: len(_reminders(h)) == i + 1, timeout=2.0)
+        assert not _stuck_notes(h)
+        await h.session.stop()
+
+    run(main())
+    # the same step again, numbers aside, is the same step; a failure or a screen check that said no is nothing
+    assert _job_marks(["skill x: ok. Added Chart 3.", "skill x: ok. Added Chart 4."]) == {"skill x: ok. added chart #."}
+    assert not _job_marks(["skill x: failed. no", "check: ok. answered no: not there", "act: failed. x"])
+    assert len(_job_marks(["act: ok. 1 lines", "check: ok. answered yes: it is there"])) == 2
+
+
+def test_room_noise_does_not_reset_the_count_and_the_note_ends_the_noisy_turn():
+    """A noisy room (the detector says "speaking", no words) is not the user: it neither resets the count nor
+    holds the note back once the noise limit has passed; the note ends the user's turn first, so the service
+    answers it."""
+    async def main():
+        h = make(live_silence_end_s=60)
+        h.deps.decider = lambda: _AnnouncedDecider(0.9)
+        await h.session.start()
+        await say_line(h, "Move the two charts to the right and separate them")
+        h.backend.push(LiveEvent("transcript_out", text="Moving them.", final=True))
+        h.backend.push(LiveEvent("turn_complete"))
+        await until(lambda: _reminders(h), timeout=2.0)
+        h.deps.detector.speaking = True  # a fan: sound, never a word
+        ends = h.backend.audio_ends
+        for _ in range(6):
+            h.clock.advance(12.5)
+            await h.session.tick()
+            await asyncio.sleep(0.01)
+            if _stuck_notes(h):
+                break
+        assert len(_retries(h)) == 1 and len(_stuck_notes(h)) == 1
+        assert h.backend.audio_ends == ends + 1 and h.session._holding_audio()
+        await h.session.stop()
+
+    run(main())
 
 
 def test_a_reminder_that_is_answered_is_not_sent_again():
