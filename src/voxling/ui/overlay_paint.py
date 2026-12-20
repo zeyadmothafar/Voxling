@@ -5,13 +5,17 @@ display's local coordinates.
 Nothing here keeps state or creates a widget, so the same code paints the
 live windows and the review stills.
 
-The orb is a glass bead with light inside it. From the bottom up: a real
-shadow (offset, soft, darker where it touches), the glass body (what is
-behind, blurred and bent at the rim, or frosted), the aurora (two or three
-moving colour blobs clipped to the drop), a shading that gives it volume, a
-caustic where light gathers at the bottom, the state's still mark (an arc on
-the rim, a ring or a wave inside it, points of light, a hot core; acting's
-hole is cut in the outline), a specular glint at the top left, and the edges.
+The orb is a clear glass ball with molten orange liquid inside it. From the
+bottom up: a real shadow (offset, soft, darker where it touches) with the
+liquid's warm light reflected under it, the glass body (what is behind,
+blurred and bent at the rim, or frosted), the liquid (a warm wash through the
+glass, the liquid rocking in the bottom of the drop with a translucent fold
+and a bright crest, or drawn into a turning S swirl, and bubbles rising), a
+shading that gives it volume, a caustic where light gathers at the bottom, the
+rim lit by the liquid, the state's still mark (an arc on the rim, a ring or a
+wave inside it, points of light, a hot core; acting's hole is cut in the
+outline, with a light running round it), a specular glint at the top left,
+and the edges. It is all vector paint: no blur is computed per frame.
 
 ``paint_orb_still`` paints any state at rest at any size, for windows that
 show the orb as an icon. ``paint_mute_button`` paints the small glass button
@@ -20,6 +24,7 @@ beside the resting orb that mutes the microphone in a conversation.
 from __future__ import annotations
 
 import math
+from collections import OrderedDict
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (
@@ -31,6 +36,7 @@ from PySide6.QtGui import (
     QPainter,
     QPainterPath,
     QPen,
+    QPixmap,
     QRadialGradient,
     QTextLayout,
     QTextOption,
@@ -68,8 +74,7 @@ INK_PAD = 22.0  # strokes, under-stroke and arrow head beyond the shape's box
 ARROW_HEAD = 13.0
 INK = QColor(theme.INK_STROKE)  # the accent orange
 INK_CORE = QColor(theme.INK_CORE)  # a pale core, so a stroke still reads over something orange
-# The listening ring inside the orb keeps the aurora's lapis: it is part of the orb's state colour.
-LAPIS = QColor(theme.AURORA[0])
+# The listening ring inside the orb is drawn in the state's own colours: light over the liquid on dark glass, deep ember on light.
 # While the microphone is muted the ring turns a quiet grey (deep on light glass, pale on dark).
 MUTED_RING = {"light": (88.0, 95.0, 106.0), "dark": (110.0, 116.0, 128.0)}
 
@@ -423,7 +428,10 @@ def _elliptic(grad: QRadialGradient, cx: float, cy: float, sx: float, sy: float)
     return brush
 
 
-def _paint_orb_shadow(p: QPainter, cx: float, cy: float, rad: float, dark: bool, ring: float, opacity: float) -> None:
+def _paint_orb_shadow(
+    p: QPainter, cx: float, cy: float, rad: float, dark: bool, ring: float, opacity: float,
+    glow: tuple[float, float, float] | None = None, energy: float = 0.0,
+) -> None:
     k = (1.0 - 0.45 * ring) * opacity
     # Ambient: wide and soft, dropped below.
     oy = cy + rad * 0.34 + 3.0
@@ -440,6 +448,202 @@ def _paint_orb_shadow(p: QPainter, cx: float, cy: float, rad: float, dark: bool,
     g2.setColorAt(0.0, QColor(6, 10, 26, int(255 * a2)))
     g2.setColorAt(1.0, QColor(6, 10, 26, 0))
     p.fillRect(QRectF(cx - rad, oy2 - rad * 0.5, rad * 2, rad), _elliptic(g2, cx, oy2, 1.0, 0.36))
+    if glow is not None and energy > 0.0:
+        # The reflection: the liquid's light thrown on the surface just under the drop.
+        oy3 = cy + rad * 0.98
+        g3 = QRadialGradient(QPointF(cx, oy3), rad * 0.78)
+        a3 = (0.26 if dark else 0.14) * k * clamp(energy, 0.0, 1.0)
+        g3.setColorAt(0.0, _mix(_lighter(glow, 0.25), a3))
+        g3.setColorAt(0.6, _mix(glow, a3 * 0.35))
+        g3.setColorAt(1.0, _mix(glow, 0.0))
+        p.fillRect(QRectF(cx - rad * 0.8, oy3 - rad * 0.2, rad * 1.6, rad * 0.4), _elliptic(g3, cx, oy3, 1.0, 0.22))
+
+
+# The liquid inside the drop, in the drop's own units (its radius is 1, y points down).
+LIQUID_LEVEL = 0.12  # where the surface rests: a little below the middle
+LIQUID_TILT = 0.20  # it climbs towards the right...
+LIQUID_FLOW = 0.13  # ...through a gentle S, the swirl it becomes while thinking
+LIQUID_SWIRL = 0.46  # thinking: how far the S swirl's two halves reach
+LIQUID_N = 24  # points along the surface
+# Bubbles: where each rests (x, y), its size, how fast it rises (cycles a second) and where in its rise it starts.
+# With motion off each sits at its start, all of them clear of the glint at the top left.
+BUBBLES: tuple[tuple[float, float, float, float, float], ...] = (
+    (-0.42, 0.40, 0.085, 0.11, 0.50),
+    (0.30, 0.50, 0.062, 0.15, 0.62),
+    (0.04, 0.68, 0.050, 0.13, 0.40),
+    (0.48, -0.14, 0.055, 0.07, 0.55),
+    (-0.06, -0.26, 0.042, 0.09, 0.45),
+)
+BUBBLE_RISE = 0.34  # how far a bubble climbs before it fades
+_BUBBLE_SPRITES: "OrderedDict[tuple, QPixmap]" = OrderedDict()  # each drawn once, not every frame
+_BUBBLE_SPRITES_MAX = 48
+
+
+def _bubble_sprite(unit: float, size: float, c0: tuple[float, float, float], c2: tuple[float, float, float]) -> QPixmap:
+    """One bubble of ``size`` (drop units) in a drop ``unit`` device px across its radius, its colours
+    from the state's (deep, bright): a faint fill, a soft dark edge below, a ring of light and a
+    specular point at the top left. Kept in a small cache; a state's morph adds a few entries."""
+    unit = round(unit * 2.0) / 2.0
+    key = (unit, size, tuple(int(round(v)) for v in c0), tuple(int(round(v)) for v in c2))
+    pm = _BUBBLE_SPRITES.get(key)
+    if pm is not None:
+        _BUBBLE_SPRITES.move_to_end(key)
+        return pm
+    n = int(math.ceil(2.0 * (size + 0.03) * unit)) + 2
+    pm = QPixmap(n, n)
+    pm.fill(Qt.GlobalColor.transparent)
+    q = QPainter(pm)
+    q.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    q.translate(n / 2.0, n / 2.0)
+    q.scale(unit, unit)
+    q.setBrush(_mix(c2, 0.10))
+    q.setPen(QPen(_mix(_deep(c0, 0.5), 0.22), 0.018))
+    q.drawEllipse(QPointF(0.0, 0.012), size, size)
+    q.setPen(QPen(_mix(_lighter(c2, 0.60), 0.62), 0.012 + size * 0.14))
+    q.drawEllipse(QPointF(0.0, 0.0), size, size)
+    q.setPen(Qt.PenStyle.NoPen)
+    q.setBrush(QColor(255, 255, 255, 205))
+    q.drawEllipse(QPointF(-size * 0.36, -size * 0.36), size * 0.30, size * 0.30)
+    q.end()
+    _BUBBLE_SPRITES[key] = pm
+    while len(_BUBBLE_SPRITES) > _BUBBLE_SPRITES_MAX:
+        _BUBBLE_SPRITES.popitem(last=False)
+    return pm
+
+
+def _surface(x: float, ph: float, amp: float, gather: float) -> float:
+    """The liquid's surface height at ``x`` (drop units): calm rocking waves, or with
+    ``gather`` the S of the swirl."""
+    flow = min(1.0, amp) * (LIQUID_FLOW * math.sin(math.pi * (x + 0.15)) - LIQUID_TILT * x)  # flat when amp is 0
+    calm = LIQUID_LEVEL + flow + amp * (0.11 * math.sin(1.7 * x + ph) + 0.05 * math.sin(3.3 * x - 1.4 * ph + 0.9))
+    if gather <= 0.0:
+        return calm
+    swirl = LIQUID_SWIRL * math.sin(math.pi * x) + 0.05 * amp * math.sin(2.4 * x - ph)
+    return lerp(calm, swirl, gather)
+
+
+def _fold(x: float, ph: float, amp: float) -> float:
+    """How thick the translucent fold riding on the surface is at ``x``: a tongue that travels."""
+    x0 = 0.12 + 0.28 * math.sin(ph * 0.6)
+    bell = 1.0 - ((x - x0) / 0.95) ** 2
+    return 0.24 * max(0.0, bell) * min(1.0, amp)
+
+
+def _paint_liquid(p: QPainter, f: OrbFrame, cx: float, cy: float, rad: float, e: float, dark: bool) -> None:
+    """The molten orange: a warm wash through the glass, the liquid with its
+    surface, a translucent fold riding it and a bright crest, and the bubbles.
+    Painted inside the drop's clip. All vector work, nothing blurred."""
+    lit = clamp(1.1 * e, 0.0, 1.0)  # how strongly the liquid is laid in
+    ring_k = 1.0 - 0.55 * clamp(f.ring, 0.0, 1.0)  # a ring is thin: less liquid, more glass
+    amp = f.slosh * (1.0 + 6.0 * f.ripple)  # the voice makes it surge
+    ph = f.spin
+    g = clamp(f.gather, 0.0, 1.0)
+    rot = math.degrees(g * f.spin * 0.9)  # thinking: the swirl turns
+
+    p.save()
+    p.translate(cx, cy)
+    p.scale(rad, rad)
+    # The glass is warm all through: light from the liquid, strongest low down.
+    wash = QRadialGradient(QPointF(0.0, 0.30), 1.15)
+    wash.setColorAt(0.0, _mix(f.c0, (0.42 if dark else 0.30) * lit))
+    wash.setColorAt(0.7, _mix(f.c0, (0.22 if dark else 0.14) * lit))
+    wash.setColorAt(1.0, _mix(f.c0, 0.0))
+    p.fillRect(QRectF(-1.3, -1.3, 2.6, 2.6), wash)
+    p.rotate(rot)
+
+    xs = [-1.25 + 2.5 * i / (LIQUID_N - 1) for i in range(LIQUID_N)]
+    ys = [_surface(x, ph, amp, g) for x in xs]
+    body = QPainterPath(QPointF(xs[0], ys[0]))
+    for x, y in zip(xs[1:], ys[1:]):
+        body.lineTo(QPointF(x, y))
+    body.lineTo(QPointF(1.3, 1.6))
+    body.lineTo(QPointF(-1.3, 1.6))
+    body.closeSubpath()
+    top = min(ys)
+    a = lit * ring_k
+    grad = QLinearGradient(QPointF(0.0, top), QPointF(0.0, 1.0))
+    grad.setColorAt(0.0, _mix(_lighter(f.c2, 0.20), 0.96 * a))
+    grad.setColorAt(0.16, _mix(f.c1, 0.94 * a))
+    grad.setColorAt(0.55, _mix(f.c0, 0.88 * a))
+    grad.setColorAt(0.82, _mix(f.c0, 0.86 * a))
+    grad.setColorAt(1.0, _mix(_lighter(f.c1, 0.15), 0.92 * a))  # light gathers again at the bottom
+    p.setPen(Qt.PenStyle.NoPen)
+    p.fillPath(body, grad)
+    # It glows from inside: a hot heart low in the liquid, as molten glass does.
+    heart = QRadialGradient(QPointF(0.08, 0.52), 0.78)
+    heart.setColorAt(0.0, _mix(_lighter(f.c2, 0.35), 0.70 * a))
+    heart.setColorAt(0.5, _mix(f.c2, 0.30 * a))
+    heart.setColorAt(1.0, _mix(f.c2, 0.0))
+    if dark:
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Screen)
+    p.fillPath(body, heart)
+    p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+
+    # Depth under the surface: a soft darker line just below it.
+    under = QPainterPath(QPointF(xs[0], ys[0] + 0.09))
+    for x, y in zip(xs[1:], ys[1:]):
+        under.lineTo(QPointF(x, y + 0.09))
+    pen = QPen(_mix(_deep(f.c0, 0.55), 0.30 * a), 0.10)
+    p.setPen(pen)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawPath(under)
+
+    # The fold: a translucent tongue of brighter liquid riding the surface, with a crest of light.
+    folds = [_fold(x, ph, amp) * (1.0 - g) for x in xs]
+    crest_line = QPainterPath(QPointF(xs[0], ys[0] - folds[0]))
+    for x, y, t in zip(xs[1:], ys[1:], folds[1:]):
+        crest_line.lineTo(QPointF(x, y - t))
+    if max(folds) > 0.01:
+        sheet = QPainterPath(crest_line)
+        for x, y in zip(reversed(xs), reversed(ys)):
+            sheet.lineTo(QPointF(x, y))
+        sheet.closeSubpath()
+        p.setPen(Qt.PenStyle.NoPen)
+        sg = QLinearGradient(QPointF(0.0, top - 0.25), QPointF(0.0, top + 0.35))
+        sg.setColorAt(0.0, _mix(_lighter(f.c2, 0.30), 0.62 * a))
+        sg.setColorAt(1.0, _mix(f.c1, 0.30 * a))
+        p.fillPath(sheet, sg)
+    fade = QLinearGradient(QPointF(-1.0, 0.0), QPointF(1.0, 0.0))
+    hot = _lighter(f.c2, 0.55)
+    fade.setColorAt(0.0, _mix(hot, 0.0))
+    fade.setColorAt(0.30, _mix(hot, 0.90 * a))
+    fade.setColorAt(0.75, _mix(hot, 0.80 * a))
+    fade.setColorAt(1.0, _mix(hot, 0.0))
+    pen = QPen(QBrush(fade), 0.055)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    p.setPen(pen)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    if dark:
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Screen)
+    p.drawPath(crest_line)
+    p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+    p.rotate(-rot)
+
+    p.restore()
+
+    # Bubbles: small rings of light rising slowly through the drop, fading in and out.
+    bub = clamp(1.4 * e, 0.0, 1.0) * ring_k
+    if bub > 0.02:
+        # Device pixels per DIP where the painter is drawing (the shell scales it to paint big orbs).
+        dev = p.device()
+        dpr = dev.devicePixelRatioF() if dev is not None else 1.0
+        unit = rad * math.hypot(p.transform().m11(), p.transform().m12()) * dpr  # device px per drop unit
+        base = p.opacity()
+        for bx, by, size, speed, start in BUBBLES:
+            if size * rad < 1.0:  # too small to read at this size
+                continue
+            t = (start + f.wave * speed) % 1.0
+            vis = math.sin(math.pi * t) ** 0.6 * bub
+            if vis <= 0.02:
+                continue
+            x = cx + rad * (bx + 0.025 * math.sin(f.wave * 1.3 + start * 9.0))
+            y = cy + rad * (by + BUBBLE_RISE * (0.5 - t))
+            sprite = _bubble_sprite(unit, size, f.c0, f.c2)
+            half = sprite.width() / (unit / rad) / 2.0
+            p.setOpacity(base * vis)
+            p.drawPixmap(QRectF(x - half, y - half, 2 * half, 2 * half), sprite, QRectF(sprite.rect()))
+        p.setOpacity(base)
 
 
 def paint_orb(p: QPainter, f: OrbFrame, mon: Monitor, *, dark: bool, placed: Placed | None = None, clarity: float = 0.0) -> None:
@@ -451,21 +655,21 @@ def paint_orb(p: QPainter, f: OrbFrame, mon: Monitor, *, dark: bool, placed: Pla
     path, rect = orb_path(f, cx, cy)
     rad = max(rect.width(), rect.height()) / 2.0
     e = clamp(f.energy, 0.0, 1.2)
-    if f.muted > 0.0 and f.band > 0.0:  # muted while listening: the aurora quietens
+    if f.muted > 0.0 and f.band > 0.0:  # muted while listening: the liquid dims
         e *= 1.0 - 0.45 * clamp(f.muted, 0.0, 1.0) * clamp(f.band, 0.0, 1.0)
     p.save()
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     p.setOpacity(p.opacity() * f.opacity)
     p.setPen(Qt.PenStyle.NoPen)
 
-    _paint_orb_shadow(p, cx, cy, rad, dark, f.ring, 1.0)
-    if f.bloom > 0.0:  # a very faint coloured light while it is busy, never a halo
+    _paint_orb_shadow(p, cx, cy, rad, dark, f.ring, 1.0, f.c1, e)
+    if f.bloom > 0.0:  # a very faint warm light while it is busy, never a halo
         g = QRadialGradient(QPointF(cx, cy), rad * 1.55)
-        g.setColorAt(0.55, _mix(f.c0, f.bloom * e))
-        g.setColorAt(1.0, _mix(f.c0, 0.0))
+        g.setColorAt(0.55, _mix(f.c1, f.bloom * e))
+        g.setColorAt(1.0, _mix(f.c1, 0.0))
         p.fillRect(QRectF(cx - rad * 1.6, cy - rad * 1.6, rad * 3.2, rad * 3.2), g)
 
-    # The glass body. The orb is mostly light and colour, so its tint is thinner.
+    # The glass body: clear glass, what is behind showing through, bent at the rim.
     paint_glass(
         p, path, rect, level="thin", dark=dark, placed=placed, clarity=clarity, tint_scale=0.32 if dark else 0.5,
         sheen=False, edges=False, rim=max(2.0, rad * 0.16),
@@ -473,42 +677,15 @@ def paint_orb(p: QPainter, f: OrbFrame, mon: Monitor, *, dark: bool, placed: Pla
 
     p.setClipPath(path)
     area = rect.adjusted(-2, -2, 2, 2)
-    # The aurora: colour blobs moving inside the drop, softly blended. On dark
-    # glass they add light (screen); on light glass they lay colour in.
-    spread = lerp(0.40, 0.10, f.gather)
-    size = lerp(1.0, 0.56, f.gather)
-    strength = (0.80, 0.80, 0.74) if dark else (0.86, 0.72, 0.66)
-    for i, col in enumerate((f.c0, f.c1, f.c2)):
-        if dark and i == 1:  # the first colour is laid in; the others add light
-            p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Screen)
-        direction = 1.0 if i != 1 else -0.62
-        ang = f.spin * direction + i * 2.0 * math.pi / 3.0 - 0.9
-        bx = cx + math.cos(ang) * spread * rad
-        by = cy + math.sin(ang) * spread * rad * 0.92
-        g = QRadialGradient(QPointF(bx, by), rad * size)
-        a = strength[i] * e
-        g.setColorAt(0.0, _mix(col, a))
-        g.setColorAt(0.5, _mix(col, a * 0.55))
-        g.setColorAt(1.0, _mix(col, 0.0))
-        p.fillRect(area, g)
-    if f.gather > 0.01:  # thinking: the colour gathers at the centre and circulates
-        cg = QConicalGradient(QPointF(cx, cy), math.degrees(-f.spin * 1.7))
-        a = 0.55 * f.gather * min(1.0, e)
-        cg.setColorAt(0.00, _mix(f.c0, a))
-        cg.setColorAt(0.25, _mix(f.c2, 0.0))
-        cg.setColorAt(0.50, _mix(f.c1, a))
-        cg.setColorAt(0.75, _mix(f.c2, 0.0))
-        cg.setColorAt(1.00, _mix(f.c0, a))
-        swirl = QPainterPath()
-        swirl.addEllipse(QPointF(cx, cy), rad * 0.78, rad * 0.78)
-        p.fillPath(swirl, cg)
+    _paint_liquid(p, f, cx, cy, rad, e, dark)
+    if f.gather > 0.01:  # thinking: a gold core where the swirl turns
         core = QRadialGradient(QPointF(cx, cy), rad * 0.42)
-        core.setColorAt(0.0, _mix(_lighter(f.c2, 0.55), 0.75 * f.gather * min(1.0, e)))
+        core.setColorAt(0.0, _mix(_lighter(f.c2, 0.55), 0.80 * f.gather * min(1.0, e)))
         core.setColorAt(1.0, _mix(f.c2, 0.0))
         p.fillRect(area, core)
     if f.light > 0.004:  # speaking: the inner light rises and falls with the voice
         core = QRadialGradient(QPointF(cx, cy + rad * 0.05), rad * 0.85)
-        lit = _lighter(f.c2 if not dark else f.c1, 0.30 if not dark else 0.62)
+        lit = _lighter(f.c2, 0.30 if not dark else 0.55)
         core.setColorAt(0.0, _mix(lit, 0.95 * f.light))
         core.setColorAt(0.45, _mix(lit, 0.55 * f.light))
         core.setColorAt(1.0, _mix(lit, 0.0))
@@ -517,21 +694,29 @@ def paint_orb(p: QPainter, f: OrbFrame, mon: Monitor, *, dark: bool, placed: Pla
         hot.setColorAt(0.0, QColor(255, 255, 255, int(200 * f.light)))
         hot.setColorAt(1.0, QColor(255, 255, 255, 0))
         p.fillRect(area, hot)
-    p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
 
     # Volume: lit from the top left, shaded towards the bottom right.
     vol = QRadialGradient(QPointF(cx - rad * 0.32, cy - rad * 0.38), rad * 1.55)
     vol.setColorAt(0.0, QColor(255, 255, 255, 0))
     vol.setColorAt(0.55, QColor(255, 255, 255, 0))
-    vol.setColorAt(1.0, QColor(4, 8, 28, 92 if dark else 64))
+    vol.setColorAt(1.0, QColor(28, 8, 0, 84 if dark else 52))
     p.fillRect(area, vol)
     # The caustic: light gathering inside the bottom of the bead.
-    cyc = cy + rad * 0.60
+    cyc = cy + rad * 0.62
     caustic = QRadialGradient(QPointF(cx, cyc), rad * 0.62)
-    caustic.setColorAt(0.0, _mix(_lighter(f.c1, 0.65), clamp(0.30 + 0.42 * e, 0.0, 0.85)))
-    caustic.setColorAt(1.0, _mix(_lighter(f.c1, 0.65), 0.0))
-    p.fillRect(area, _elliptic(caustic, cx, cyc, 1.0, 0.42))
+    caustic.setColorAt(0.0, _mix(_lighter(f.c2, 0.55), clamp(0.30 + 0.45 * e, 0.0, 0.88)))
+    caustic.setColorAt(1.0, _mix(_lighter(f.c2, 0.55), 0.0))
+    p.fillRect(area, _elliptic(caustic, cx, cyc, 1.0, 0.40))
+    # The rim: the liquid's light caught in the edge of the glass, brightest low down.
+    rim = QRadialGradient(QPointF(cx, cy + rad * 0.06), rad)
+    rim.setColorAt(0.0, _mix(f.c1, 0.0))
+    rim.setColorAt(0.58, _mix(f.c1, 0.0))
+    rim.setColorAt(0.84, _mix(f.c1, 0.40 * min(1.0, e)))
+    rim.setColorAt(0.95, _mix(_lighter(f.c1, 0.20), 0.78 * min(1.0, e)))
+    rim.setColorAt(1.0, _mix(_lighter(f.c2, 0.40), 0.90 * min(1.0, e)))
+    p.fillRect(area, rim)
     _paint_cues(p, f, cx, cy, dark)
+    _paint_runner(p, f, cx, cy, e)
     # The glint: a soft specular highlight at the top left, and its bright point.
     gx, gy = cx - rad * 0.30, cy - rad * 0.44
     glint = QPainterPath()
@@ -550,10 +735,10 @@ def paint_orb(p: QPainter, f: OrbFrame, mon: Monitor, *, dark: bool, placed: Pla
     p.fillRect(area, spark)
     p.setClipping(False)
 
-    # Edges: the specular rim, a coloured inner line, and the hairline that holds it on white.
+    # Edges: the specular rim, a warm inner line, and the hairline that holds it on white.
     paint_edges(p, path, rect, dark, 1.0)
     p.setBrush(Qt.BrushStyle.NoBrush)
-    p.setPen(QPen(_mix(_lighter(f.c1, 0.3), 0.28 * min(1.0, e)), 1.0))
+    p.setPen(QPen(_mix(_lighter(f.c1, 0.3), 0.40 * min(1.0, e)), 1.0))
     from .overlay_glass import inner_path
 
     inner = inner_path(path, rect, 2.2)
@@ -561,6 +746,38 @@ def paint_orb(p: QPainter, f: OrbFrame, mon: Monitor, *, dark: bool, placed: Pla
         p.drawPath(inner)
 
     _paint_sign(p, f, cx, cy, rad, dark)
+    p.restore()
+
+
+RUNNER_SPAN = 70.0  # degrees of glass acting's light covers
+RUNNER_TURNS = 2.6  # how much faster than the liquid it runs
+
+
+def _paint_runner(p: QPainter, f: OrbFrame, cx: float, cy: float, e: float) -> None:
+    """Acting: a light running round the glass between the hole and the rim,
+    and round the ring once it sits on a target. Painted inside the clip."""
+    if f.hollow <= 0.004:
+        return
+    r = f.radius
+    mid = lerp(r * (1.0 + HOLLOW_K) / 2.0, (RING_OUT_D + RING_IN_D) / 4.0, clamp(f.ring, 0.0, 1.0))
+    width = lerp(r * (1.0 - HOLLOW_K) * 0.62, (RING_OUT_D - RING_IN_D) / 2.0 * 0.62, clamp(f.ring, 0.0, 1.0))
+    head = -40.0 - math.degrees(f.spin * RUNNER_TURNS)  # clockwise, resting at the upper right
+    a = f.hollow * min(1.0, e)
+    rect = QRectF(cx - mid, cy - mid, 2 * mid, 2 * mid)
+    arc = QPainterPath()
+    arc.arcMoveTo(rect, head)
+    arc.arcTo(rect, head, RUNNER_SPAN)
+    hot = _lighter(f.c2, 0.5)
+    cg = QConicalGradient(QPointF(cx, cy), head)
+    cg.setColorAt(0.0, _mix(hot, 0.95 * a))
+    cg.setColorAt(RUNNER_SPAN / 360.0, _mix(hot, 0.0))
+    cg.setColorAt(0.999, _mix(hot, 0.95 * a))
+    pen = QPen(QBrush(cg), width)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    p.save()
+    p.setPen(pen)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawPath(arc)
     p.restore()
 
 
@@ -587,6 +804,7 @@ def paint_orb_still(
 
 
 ARC_SPAN = 120.0  # degrees of rim the connecting arc lights
+ARC_GAP = 30.0  # degrees missing from the middle of reconnecting's arc
 ARC_AT = -75.0  # where its head rests with motion off (Qt degrees, counter-clockwise from 3 o'clock):
 # the arc then lights the right-hand third of the rim, clear of the glint at the top left
 
@@ -665,22 +883,23 @@ def _paint_cues(p: QPainter, f: OrbFrame, cx: float, cy: float, dark: bool) -> N
                 p.drawEllipse(QPointF(mx, my + 0.6), dot * 1.08, dot * 1.08)
             p.setBrush(QColor(255, 255, 255, int(250 * a)))
             p.drawEllipse(QPointF(mx, my), dot, dot)
-    if f.band > 0.004:  # listening: a thin lapis ring inside the rim; hearing: that ring as a wave
+    if f.band > 0.004:  # listening: a thin bright ring inside the rim; hearing: that ring as a wave
         a = f.band * k
         mu = clamp(f.muted, 0.0, 1.0)
         w = max(1.6, r * 0.085)
         rb = r * 0.74
         amp = rb * (0.075 * f.band_wave + 0.9 * f.ripple) * (1.0 - mu)  # muted: the ring stops answering the voice
         path = _band_path(cx, cy, rb, amp, f.wave)
-        lapis = (float(LAPIS.red()), float(LAPIS.green()), float(LAPIS.blue()))
+        # A line of light over the liquid on dark glass, a deep ember line pressed in on light glass.
+        ring_c = _lighter(f.c2, 0.55) if dark else _deep(f.c0, 0.50)
         if mu > 0.0:  # muted: the ring turns a quiet grey
             grey = MUTED_RING["dark" if dark else "light"]
-            lapis = tuple(lerp(c, g, mu) for c, g in zip(lapis, grey))  # type: ignore[assignment]
+            ring_c = tuple(lerp(c, g, mu) for c, g in zip(ring_c, grey))  # type: ignore[assignment]
         if dark:
-            _groove(p, path, w, _mix(_lighter(lapis, 0.45), 0.95 * a), QColor(0, 6, 30, int(70 * a)),
+            _groove(p, path, w, _mix(ring_c, 0.95 * a), QColor(30, 6, 0, int(90 * a)),
                     QColor(255, 255, 255, int(200 * a)))
         else:
-            _groove(p, path, w, _mix(_deep(lapis, 0.72), 0.92 * a), QColor(255, 255, 255, int(120 * a)),
+            _groove(p, path, w, _mix(ring_c, 0.92 * a), QColor(255, 255, 255, int(130 * a)),
                     QColor(255, 255, 255, int(150 * a)))
         if mu > 0.004:  # and a struck-through microphone sits inside it
             g = r * 0.80
@@ -699,11 +918,19 @@ def _paint_cues(p: QPainter, f: OrbFrame, cx: float, cy: float, dark: bool) -> N
         head = ARC_AT - math.degrees(f.spin)  # it runs clockwise
         rect = QRectF(cx - ra, cy - ra, 2 * ra, 2 * ra)
         arc = QPainterPath()
-        arc.arcMoveTo(rect, head)
-        arc.arcTo(rect, head, ARC_SPAN)
-        col = _lighter(f.c0, 0.40) if dark else _deep(f.c0, 0.66)
+        gap = ARC_GAP * clamp(f.arc_gap, 0.0, 1.0)
+        if gap > 0.5:  # reconnecting: the line is broken in the middle
+            half = (ARC_SPAN - gap) / 2.0
+            arc.arcMoveTo(rect, head)
+            arc.arcTo(rect, head, half)
+            arc.arcMoveTo(rect, head + half + gap)
+            arc.arcTo(rect, head + half + gap, half)
+        else:
+            arc.arcMoveTo(rect, head)
+            arc.arcTo(rect, head, ARC_SPAN)
+        col = _lighter(f.c2, 0.45) if dark else _deep(f.c0, 0.55)
         layers = (
-            (w + 1.8, (0.0, 4.0, 30.0) if dark else (255.0, 255.0, 255.0), 0.30 if dark else 0.55),
+            (w + 1.8, (30.0, 6.0, 0.0) if dark else (255.0, 255.0, 255.0), 0.34 if dark else 0.55),
             (w, col, 1.0),
             (max(0.7, w * 0.36), (255.0, 255.0, 255.0), 0.95),
         )

@@ -14,11 +14,10 @@ colors:
   orange-allow-fill: "#A3340A"
   ink-stroke: "#FE5014"
   ink-stroke-core: "#FFE1D2"
-  aurora-lapis: "#3D7BFF"
-  aurora-cyan: "#38D6FF"
-  aurora-violet: "#8B6BFF"
-  aurora-mint: "#5CF2C8"
-  aurora-orchid: "#C06BFF"
+  liquid-ember: "#E4470F"
+  liquid-hot: "#FF7A2E"
+  liquid-gold: "#FFC27A"
+  liquid-amber: "#EFA514"
   state-amber: "#F5A524"
   state-amber-light: "#FFD27A"
   state-red: "#F26464"
@@ -201,21 +200,21 @@ All values below come from the shipped code: `src/voxling/ui/theme.py`, `glass.p
 
 Voxling is not a window. Its face is a 56 px glass orb that rests at the bottom centre of the work area, 28 px above the taskbar on whichever display the user is on. Each surface around it (captions, the Ask panel, menus, tooltips, settings, history, setup) is made from one material: the desktop behind it is captured, blurred, made more vivid and bent at a thick lens rim. Light falls on it from the top left, with a soft caustic at the bottom. The opaque chat box and the settings dialog are deliberately not the face of the product. The user's work owns the screen, and Voxling sits on top of it.
 
-Colour stays quiet everywhere except one place. The panes are neutral: milk-white glass in light mode, ink glass in dark, following the Windows setting. Voxling orange, the orange of the logo, is the only accent and marks the one main action, the focus ring, the caret, the current row and checked states. The aurora (lapis, cyan, violet, plus mint and orchid in some states) lives only inside the orb. The orb is also the only thing that moves without being asked. All other motion answers something the user did or something that changed.
+Colour stays quiet everywhere except one place. The panes are neutral: milk-white glass in light mode, ink glass in dark, following the Windows setting. Voxling orange, the orange of the logo, is the only accent and marks the one main action, the focus ring, the caret, the current row and checked states. The orb is that orange made into light: a clear glass ball with molten orange liquid inside, and the liquid (its glowing gradient, its swirl and its bubbles) lives only there. The orb is also the only thing that moves without being asked. All other motion answers something the user did or something that changed.
 
 Text sits directly on the glass. The glass adds its own tint until body text holds 4.5:1 over whatever is behind it, so readability is a property of the material and not of the backdrop.
 
 **Key Characteristics:**
 - One material, three thicknesses (thin, regular, thick). It is live when the screen can be captured and frosted when it cannot. Both versions have the same shape and the same light.
 - Continuous-curvature squircles and capsules. There are no plain-arc corners and no square corners.
-- One accent (the logo's orange). The aurora belongs to the orb alone.
+- One accent (the logo's orange). The molten liquid belongs to the orb alone.
 - Glass-safe "ink" colours for all text and line icons. Opaque-surface palette colours are never used as text on glass.
 - One easing curve (exponential ease-out), four meaningful durations, and the Windows "Show animations" setting is respected.
 - The orb's states differ by size, shape and motion, not by colour alone. Paused, error and done also carry a painted sign.
 
 ## Colors
 
-The palette is neutral glass with a single orange accent: the orange of the logo (`docs/assets/voxling-logo.png`, sampled `#FE4F14` to `#FE5014`). Status colours are reserved for status, and the aurora exists only inside the orb.
+The palette is neutral glass with a single orange accent: the orange of the logo (`docs/assets/voxling-logo.png`, sampled `#FE4F14` to `#FE5014`). Status colours are reserved for status, and the liquid exists only inside the orb.
 
 ### Primary
 - **Brand orange** (`brand-orange` `#FE5014`, `theme.BRAND`): the logo's own orange. It is a light colour (white on it is only 3.3:1), so it is used as it is only where it is a mark or a stroke, or under near-black words: the window mark (the orange V of the logo), the dark theme's accent and fill, and the ink Voxling draws on the screen.
@@ -224,10 +223,11 @@ The palette is neutral glass with a single orange accent: the orange of the logo
 - **Allow fill** (`orange-allow-fill` `#A3340A`, `overlay_pill.ALLOW_FILL`): the confirmation pill's primary button in both themes; it deepens to `#952F08` hovered and `#882A07` pressed. Its white words hold 4.66:1 on light glass and 5.52:1 on dark at rest, under its sheen.
 - **Orange ink** (`ink-accent-light` `#963210` / `ink-accent-dark` `#FF8A5C`): orange for text and line icons sitting on glass, such as links, the caret and the checked dot in a menu. They measure 4.74:1 against the darkest light glass and 6.07:1 against the lightest dark glass. The palette accent falls under 4.5:1 on light glass and is never used for text there.
 
-### Tertiary: the aurora (orb only)
-- **Aurora lapis / cyan / violet** (`#3D7BFF`, `#38D6FF`, `#8B6BFF`): the resting orb's colours (`theme.AURORA`).
-- **Aurora mint** (`#5CF2C8`) and **aurora orchid** (`#C06BFF`) appear in hearing, acting and done (mint) and in thinking (orchid).
-- The orb keeps the aurora while the accent is orange. Its colour says what the conversation is doing, and the warm colours inside it stay reserved for amber (reconnecting, paused), red (error) and green (done): an orange resting orb would read as amber at a glance. The listening ring stays aurora lapis; while the microphone is muted it turns a quiet grey round a struck-through microphone, and the aurora dims.
+### Tertiary: the liquid (orb only)
+- **Liquid ember / hot / gold** (`liquid-ember` `#E4470F`, `liquid-hot` `#FF7A2E`, `liquid-gold` `#FFC27A`, `theme.LIQUID`): the resting orb. Each state's look (`theme.ORB_COLORS`) is three colours: the liquid's deep body, its hot surface and rim glow, and the bright crest, caustic and core. Hearing runs a touch hotter, thinking a deeper ember round a gold core, speaking a pale hot core; all stay within 12° of the logo's hue.
+- **Liquid amber** (`liquid-amber` `#EFA514`, with `#F8C04A` and `#FFE6A8`): reconnecting and paused, 24° yellower than the resting orange. Error is red (`#D63838`, `#F26464`, `#FFB4A6`) and done green (`#1FA862`, `#34C77B`, `#A6F5CC`).
+- Orange and amber are neighbours, so the orb never relies on that difference alone (see The Amber Is Not Orange Rule). The listening ring is light over the liquid on dark glass and a deep ember line on light glass; while the microphone is muted it turns a quiet grey round a struck-through microphone, and the liquid dims.
+- The tray icon is the orb's silhouette in the same colours. Its listening and busy states are both orange, so they also carry the orb's marks: a ring of light (listening) and the S swirl, turning (busy). Idle is the orange dimmed toward a warm grey `#857C78`.
 - The ink strokes Voxling draws on the screen (circles, arrows, highlights) are the brand orange (`ink-stroke` `#FE5014`) with a pale `#FFE1D2` core over a soft dark under-stroke, so they hold on a white page (3.30:1), on a dark app and over something orange.
 
 ### Status
@@ -249,7 +249,9 @@ Measured contrast (`scratch/overlay2/contrast.txt`, live glass, worst case of wh
 ### Named Rules
 **The One Orange Rule.** The logo's orange is the only accent. Per surface it marks the single main action, plus focus, selection and the current choice. A second accent hue does not exist.
 
-**The Aurora Stays Home Rule.** Blue, cyan, violet, mint and orchid move only inside the orb. No pane, button, background, gradient or drawn ink borrows them.
+**The Liquid Stays Home Rule.** The molten liquid moves only inside the orb: its glowing ember-to-gold gradient, its fold and crest, its swirl and its bubbles. Elsewhere the orange is a flat accent under The One Orange Rule. No pane, button, background or drawn ink borrows the liquid.
+
+**The Amber Is Not Orange Rule.** The resting orb is orange and "wait" is amber, and at a glance those are neighbours. So every waiting or failing state carries a shape as well as its colour: paused shows pause bars and its liquid lies flat and still, reconnecting's arc is broken in the middle, error shakes once and shows "!", and all three put a word beside the orb. A still frame with every state repainted in one colour must still tell each pair apart (`test_every_pair_of_states_differs_in_a_still_without_colour`).
 
 **The Ink Rule.** Text and line icons on glass use `ink()` tones, never the palette's `text_muted`, `accent` or status hexes. Those palette colours were tuned for opaque surfaces and drop to about 3.3:1 on thin glass.
 
@@ -306,7 +308,7 @@ Depth comes from the material and not from layered opaque cards. Each surface is
 ### Shadow Vocabulary
 - **Pane shadow** (`glass.paint_shadow`): the pane's squircle, dropped 12 px, blurred 30 px, tinted RGB 6, 10, 22, at strength 0.26 (light) / 0.46 (dark). Every floating pane and window has one.
 - **Overlay text glass shadow**: the same idea, smaller (say card: blur 18, drop 7).
-- **Orb shadow**: two radial pools of RGB 6, 10, 26. An ambient one sits 0.34r + 3 px below the centre (alpha 0.20 light / 0.34 dark). A tight contact one sits at 0.78r (0.18 / 0.30). Both soften by 45% when the orb becomes a ring.
+- **Orb shadow**: two radial pools of RGB 6, 10, 26. An ambient one sits 0.34r + 3 px below the centre (alpha 0.20 light / 0.34 dark). A tight contact one sits at 0.78r (0.18 / 0.30). On top of them is the liquid's reflection: a flat pool of the hot colour at 0.98r (0.14 light / 0.26 dark, times the energy). All three soften by 45% when the orb becomes a ring.
 - **Toggle bead**: a 1.2 px contact shadow, `rgba(0,10,40,0.24)`.
 
 ### Named Rules
@@ -368,25 +370,27 @@ A 72 px capsule that sums up the conversation in one line. When off, it is glass
 - **Levels:** Ask panel is regular at R_PANE 28. Settings, history and setup are thick at R_WINDOW 22.
 
 ### The orb (signature)
-The orb is a glass bead with light inside. Its layers, from the bottom: the orb shadow, an optional bloom (a faint coloured light, never a halo), thin glass (with the tint scaled to 0.5 in light and 0.32 in dark, because the orb is mostly light), and three aurora blobs. In dark mode the second and third blobs are added with screen blending. Above those come a volume shade toward the bottom right, a caustic tinted with the second colour, a specular glint rotated −28° at the top left with a bright spark, the specular rim, and a 1 px coloured inner line.
+The orb is a clear glass ball with molten orange liquid inside. Its layers, from the bottom: the orb shadow and the liquid's warm reflection, an optional bloom (a faint warm light, never a halo), thin glass (with the tint scaled to 0.5 in light and 0.32 in dark, so what is behind shows through the top of the ball), and the liquid. The liquid is a warm wash through the glass (strongest low down), then the liquid itself: it rests a little below the middle and climbs to the right through a gentle S, filled from a gold surface through the hot orange to the ember body and back to hot at the bottom, with a hot heart low inside it (added with screen blending on dark glass). A translucent fold rides the surface with a bright crest line along its top. Five bubbles (small rings of light with a specular point) rise slowly and fade in and out. Above the liquid come a volume shade toward the bottom right, a gold caustic at the bottom, the rim lit by the liquid (brightest at the edge), the state's mark, a specular glint rotated −28° at the top left with a bright spark, the specular rim, and a 1 px warm inner line.
 
-Each state blends into the next over `DUR_ORB` 520 ms on the one curve. Sizes are diameters. *Energy* is the aurora's brightness, and *spin* is in turns per second.
+The liquid's waves travel with *spin*, and the voice makes them surge (hearing). *Slosh* is how high they wave: 0 lies flat and still. Thinking draws the liquid into an S swirl that turns. Each state blends into the next over `DUR_ORB` 520 ms on the one curve. Sizes are diameters. *Energy* is the liquid's brightness, and *spin* is in turns per second.
 
-| State | Size | Shape and motion | Colours (c0, c1, c2) | Energy |
+| State | Size | Shape and motion | Liquid (deep, hot, bright) | Energy |
 |---|---|---|---|---|
-| **idle** | 40 | a small still bead, no motion, no frames | lapis, cyan, violet | 0.40 |
-| **connecting** | 56 | the aurora turns quickly (0.75), bloom 0.05 | lapis, cyan, violet | 0.80 |
-| **listening** | 56 | a slow 4 s breath (±2.5%), barely turning (0.05) | lapis, cyan, violet | 0.80 |
-| **hearing** (user speaking) | 56 | the rim ripples with the microphone (0.08 of radius per unit level, 3/5/2-lobe waves), swells up to +12%, energy rises with the voice | cyan, lapis, mint | 0.84 |
-| **thinking** | 56 | colour gathers to the centre and swirls (0.28 turns/s, a conical swirl and an orchid core) | violet, lapis, orchid | 0.86 |
-| **speaking** | 56 | the inner light rises and falls with Voxling's voice (glow 0.95, swell +6%) | lapis, violet, cyan | 0.74 |
-| **acting** | 46 | flies to the target in 420 ms, stretching up to 1.5x along its path, then opens into a 50/26 px ring around the target with the target's label beside it | lapis, mint, cyan | 0.86 |
-| **reconnecting** | 50 | a slow amber pulse (2.4 s, ±0.24 energy, ±2% size) | amber, amber-light, amber | 0.62 |
-| **error** | 50 | one short shake (360 ms, 5 px, decaying) and a painted "!" sign | red, red-light, red | 0.86 |
-| **paused** | 52 | still, with painted pause bars | amber, amber-light, amber | 0.84 |
-| **done** | 56 | a green wash with a check that draws itself in (300 ms), lingering for 1.5 s before fading back | green, mint, green | 0.92 |
+| **idle** | 40 | a small still bead, the liquid still (slosh 0.7), no mark, no frames | ember, hot, gold | 0.26 |
+| **connecting** | 56 | a bright arc running round a third of the rim (0.75 turns/s), the liquid stirring with it, bloom 0.05 | ember, hot, gold | 0.80 |
+| **listening** | 56 | a thin ring of light just inside the rim, a slow 4 s breath (±2.5%), the liquid rocking gently (0.08) | ember, hot, gold | 0.80 |
+| **hearing** (user speaking) | 56 | the ring as a travelling wave; the rim ripples with the microphone (0.08 of radius per unit level, 3/5/2-lobe waves), swells up to +12%, and the liquid moves faster (0.24, slosh 1.15) and surges higher with the voice | `#F04A10`, `#FF8A3D`, `#FFD08A` | 0.84 |
+| **thinking** | 56 | the liquid drawn into an S swirl turning round a gold core (0.28 turns/s), three points of light circling | `#C2360A`, `#FF6A22`, `#FFB45C` | 0.86 |
+| **speaking** | 56 | a hot white core; the inner light rises and falls with Voxling's voice (glow 0.95, swell +6%) | `#E4470F`, `#FF8A3D`, `#FFE0B0` | 0.74 |
+| **acting** | 46 | a hole at the centre with a light running round it (70°, 2.6x the liquid's speed); flies to the target in 420 ms, stretching up to 1.5x along its path, then opens into a 50/26 px ring around the target, the light running round the ring, with the target's label beside it | `#E4470F`, `#FF7A2E`, `#FFE1D2` | 0.86 |
+| **reconnecting** | 50 | the connecting arc broken in the middle (a 30° gap), a slow pulse (2.4 s, ±0.24 energy, ±2% size), low waves (0.6) | amber | 0.62 |
+| **error** | 50 | one short shake (360 ms, 5 px, decaying), a painted "!" sign, low waves (0.45) | red | 0.86 |
+| **paused** | 52 | still, painted pause bars, the liquid lying flat (slosh 0) | amber | 0.84 |
+| **done** | 56 | green liquid with a check that draws itself in (300 ms), lingering for 1.5 s before fading back | green | 0.92 |
 
 Signs are pressed into the glass so that state never relies on colour alone. In light mode the sign is a deep shade (0.42) of the state colour with a light edge 0.8 px below. In dark mode it is white over a dark edge. Only error, paused and reconnecting show a word label beside the orb; the other states speak through shape. Microphone level is smoothed with a 28 ms attack and 220 ms release, the speaker with 35 / 180 ms.
+
+The orb is vector paint: nothing is blurred per frame, and each bubble is a small sprite drawn once per size and colour (`_bubble_sprite`). Measured with `demo_overlay --measure` (2560 x 1440 at 125 %, live glass): a hearing frame paints in about 2.5 ms (2.0 ms with the old aurora), and a resting orb paints nothing.
 
 ### Overlay text
 - **Captions:** thin glass capsules, padding 18/9 (Voxling) and 14/6 (the user), growing word by word. A finished line lingers for 2.5 s and fades over 260 ms.
@@ -397,8 +401,8 @@ Signs are pressed into the glass so that state never relies on colour alone. In 
 ### Motion
 - **Curve:** `EASE_OUT` cubic-bezier(0.16, 1, 0.3, 1). Frame-by-frame code uses the matching exponential `1 − 2^(−10t)`. There is one curve and no bounce.
 - **Durations:** press 110 ms (`DUR_PRESS`), routine state change 200 ms (`DUR_STATE`: hover, focus, toggles, menus, caption fade-in), pane arrival 380 ms (`DUR_PANE`, leaving in 253 ms), orb state change 520 ms (`DUR_ORB`). The overlay also uses older constants: 120 ms (label detach), 180 ms (label attach), 260 ms (caption, ink and say-card fades, orb disappearing) and 420 ms (orb flight).
-- **What moves and why:** a control acknowledges a press, a pane arrives or leaves, a page changes, and the orb shows what Voxling is doing. Only the orb moves on its own, and only in states that mean something (listening breath, hearing ripple, thinking swirl, speaking light, reconnecting pulse). Idle, error after its shake, and paused are still.
-- **Reduced motion:** `motion.enabled()` follows Windows' "Show animations" (`SPI_GETCLIENTAREAANIMATION`) unless the user forces it on or off in Settings > General > Animation. When motion is off, every duration is 0 and changes land in one step. The orb jumps straight to its state's look, does not spin, ripple, breathe or shake, and shows voice level as brightness (quantised to 16 steps) instead of a ripple. Flights become jumps, signs are drawn in full, and spinners stop.
+- **What moves and why:** a control acknowledges a press, a pane arrives or leaves, a page changes, and the orb shows what Voxling is doing. Only the orb moves on its own, and only in states that mean something (the liquid rocking, listening breath, hearing ripple and surge, thinking swirl, speaking light, acting's running light, reconnecting pulse). Idle, error after its shake, and paused are still.
+- **Reduced motion:** `motion.enabled()` follows Windows' "Show animations" (`SPI_GETCLIENTAREAANIMATION`) unless the user forces it on or off in Settings > General > Animation. When motion is off, every duration is 0 and changes land in one step. The orb jumps straight to its state's look, its liquid and bubbles hold still, it does not spin, ripple, breathe or shake, and shows voice level as brightness (quantised to 16 steps) instead of a ripple. Flights become jumps, signs are drawn in full, and spinners stop.
 
 ## Copy
 
@@ -420,7 +424,7 @@ Signs are pressed into the glass so that state never relies on colour alone. In 
 - **Do** give every orb state a difference in shape or motion, and a painted sign where colour would otherwise carry the meaning.
 
 ### Don't:
-- **Don't** put the aurora colours, or any gradient of them, outside the orb and its on-screen ink.
+- **Don't** paint the molten liquid (its ember-to-gold gradient, swirl or bubbles) anywhere but inside the orb.
 - **Don't** use `theme.LIGHT/DARK.text_muted`, `accent` or status hexes as text on glass. They fall to about 3.3:1.
 - **Don't** add a second accent hue, or use the orange for anything other than the main action, focus, selection and current state.
 - **Don't** draw opaque cards or windows. The opaque `theme.stylesheet()` with its 6/10/14 px radii is a leftover from before the glass, not a pattern.
