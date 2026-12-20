@@ -206,6 +206,29 @@ def choose_click_action(element: Element, double: bool = False) -> str | None:
     return None
 
 
+def _clipboard_number(cmd: Command, ctx: TurnContext) -> int:
+    """The clipboard's change number before a Ctrl+C or a Copy click (0 for any other command)."""
+    try:
+        if cmd.verb in ("press", "click", "double") and Executor._copies(cmd, ctx):
+            from ..skills import clipboard
+
+            return clipboard.SEQUENCE()
+    except Exception:  # noqa: BLE001 - never stop an action for this
+        log.debug("clipboard number failed", exc_info=True)
+    return 0
+
+
+def _own_copy(before: int) -> None:
+    """What that copy put on the clipboard is Voxling's own: reading it back asks nothing (clipboard.read)."""
+    try:
+        if before:
+            from ..skills import clipboard
+
+            clipboard.note_copy_keys(before)
+    except Exception:  # noqa: BLE001
+        log.debug("noting Voxling's own copy failed", exc_info=True)
+
+
 class Executor:
     def __init__(
         self,
@@ -246,9 +269,11 @@ class Executor:
         unasked: list = []
         token = _UNASKED.set(unasked)
         try:
+            before = _clipboard_number(cmd, ctx)
             result = await self._run(cmd, ctx)
             if result.ok and result.via not in ("dry-run", "noop", "overlay") and self._copies(cmd, ctx):
                 ctx.copied = True
+                _own_copy(before)
             if unasked and result.ok and result.via not in ("dry-run", "noop", "overlay"):
                 result = replace(result, unasked=True)  # done without its question: the receipt says so
             return result

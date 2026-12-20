@@ -1,6 +1,9 @@
 """The clipboard and screenshots.
 
-Reading the clipboard asks first (it may hold a password). Screenshots are
+Reading the clipboard asks first (it may hold a password), except when what is there is Voxling's own copy from
+this request: text ``clipboard.set`` put there, or what Voxling's own Ctrl+C copied. Windows numbers every change
+of the clipboard (``GetClipboardSequenceNumber``); Voxling notes the number its own copy left, and while the
+clipboard still has that number, nobody else has put anything there since. Screenshots are
 PNG files in Pictures\\Screenshots (or a given path) and/or an image on the
 clipboard; Voxling's own windows are left out of every grab Voxling makes
 (``voxling.win.capture.own_windows_hidden``), so they are never in the picture. Nothing logged here contains clipboard text.
@@ -12,11 +15,12 @@ import ctypes
 import io
 import logging
 import sys
+import threading
 import time
 from ctypes import wintypes
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from voxling.core.text import N_, fmt
 
@@ -175,6 +179,92 @@ def CLIPBOARD() -> Any:  # noqa: N802 - a replaceable factory
     return WindowsClipboard()
 
 
+# --------------------------------------------------------------------------- Voxling's own copy
+
+OWN_COPY_S = 300.0  # how long Voxling's own copy counts as this request's (a request of several pages takes minutes)
+COPY_SETTLE_S = 1.5  # an app's Ctrl+C lands on the clipboard a moment after the keys
+_own_lock = threading.Lock()
+_own: dict[str, Any] = {"seq": None, "when": 0.0, "job": None}
+
+
+def _sequence() -> int:
+    """Windows' number for the clipboard's contents: it changes whenever anything is put there."""
+    if sys.platform != "win32":
+        return 0
+    try:
+        fn = ctypes.windll.user32.GetClipboardSequenceNumber
+        fn.restype = wintypes.DWORD
+        return int(fn())
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+SEQUENCE: Callable[[], int] = _sequence
+
+
+def _job() -> Any:
+    try:
+        from voxling.core.save_place import JOB
+
+        return JOB.get()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def note_own_copy(seq: int | None = None) -> None:
+    """The clipboard now holds what Voxling itself put there (``seq``: its number then; default: now)."""
+    import weakref
+
+    seq = SEQUENCE() if seq is None else seq
+    if not seq:
+        return
+    job = _job()
+    with _own_lock:
+        _own.update(seq=seq, when=time.monotonic(), job=weakref.ref(job) if job is not None else None)
+
+
+def note_copy_keys(before: int) -> None:
+    """Voxling pressed Ctrl+C (or clicked Copy): once the app has put its copy on the clipboard, note it as
+    Voxling's own. Runs on a short thread so the action is not slowed down."""
+    if not before:
+        return
+
+    def wait() -> None:
+        end = time.monotonic() + COPY_SETTLE_S
+        seq = before
+        while time.monotonic() < end:
+            now = SEQUENCE()
+            if now != seq:  # changed: wait until the app has written every format
+                seq = now
+                time.sleep(0.12)
+                continue
+            if seq != before:
+                break
+            time.sleep(0.05)
+        if seq != before:
+            note_own_copy(seq)
+
+    threading.Thread(target=wait, name="own-copy", daemon=True).start()
+
+
+def own_copy() -> bool:
+    """Does the clipboard still hold Voxling's own copy from this request?"""
+    with _own_lock:
+        seq, when, ref = _own["seq"], _own["when"], _own["job"]
+    if not seq or time.monotonic() - when > OWN_COPY_S or SEQUENCE() != seq:
+        return False
+    job = _job()
+    if ref is not None and job is not None and ref() is not job:
+        return False  # copied for an earlier request
+    return True
+
+
+def _read_risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
+    if own_copy():
+        return Risk.safe()
+    return Risk("confirm", N_("The clipboard may hold a password or other private text."), "privacy")
+
+
 def GRABBER() -> Any:  # noqa: N802 - a replaceable factory
     return WindowsGrabber()
 
@@ -211,7 +301,10 @@ def _read(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     truncated = len(text) > READ_MAX_CHARS
     shown = text[:READ_MAX_CHARS]
     summary = f"The clipboard holds {len(text)} characters of text" + ("; the first part is shown." if truncated else ".")
-    return SkillResult(True, summary, {"text": shown, "chars": len(text), "truncated": truncated})
+    data = {"text": shown, "chars": len(text), "truncated": truncated}
+    if own_copy():
+        data["own_copy"] = True  # what Voxling itself copied in this request
+    return SkillResult(True, summary, data)
 
 
 _skill(
@@ -219,7 +312,7 @@ _skill(
     "Read the text on the clipboard (what the user copied). Asks first, since it may hold a password.",
     {"type": "object", "properties": {}, "additionalProperties": False},
     _read,
-    risk=lambda a, c: Risk("confirm", N_("The clipboard may hold a password or other private text."), "privacy"),
+    risk=_read_risk,
     describe=lambda a: "Read the text on the clipboard.",
 )
 
@@ -235,6 +328,7 @@ def _set(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         raise Refused(fmt("The text is too long (more than {n} characters).", n=SET_MAX_CHARS))
     board = CLIPBOARD()
     board.set_text(text)
+    note_own_copy()
     from voxling.core.installs import UNKNOWN, classify, describe_kind
 
     kind = classify(text)

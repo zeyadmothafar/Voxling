@@ -4,7 +4,11 @@
 * ``office.excel_to_word``: from a workbook, add or change a chart, read the data and put the model's summary
   into a new Word document (saved where the user wants, when asked);
 * ``web.mail_with_files``: find the files and draft one email with them attached (Gmail, Outlook on the web
-  or Outlook on this PC). Drafting only: nothing here sends.
+  or Outlook on this PC). Drafting only: nothing here sends;
+* ``office.word_many``: several new Word documents in one call ("summarise each article into its own
+  document"), each saved under a file name made from its title in the place the user chose (asked once for
+  the whole batch) and read back. A document this conversation already made under that title is not made
+  again, so a retry or "continue" makes only the missing ones.
 
 Each model round trip costs about a second of thinking and a fair chance the model stops before the job is
 done; a chain saves two to four of them.
@@ -44,6 +48,7 @@ log = logging.getLogger("voxling.skills.chains")
 FIND_READ = "files.find_and_read"
 EXCEL_WORD = "office.excel_to_word"
 MAIL_FILES = "web.mail_with_files"
+WORD_MANY = "office.word_many"
 
 FIND_LIMIT = 10  # matches asked of files.find: enough to list for the user, few enough to say aloud
 
@@ -72,6 +77,7 @@ NO_FILES = N_("Say which files to attach.")  # tr: why a step did not work
 STOPPED = N_("Voxling stopped part-way through this job.")  # tr: why a job of several steps did not finish
 AMBIGUOUS_NAME = N_("More than one file has that name. Give its full path.")  # tr: why a step did not work
 NO_RUNNER = N_("That did not work because of a problem inside Voxling.")  # tr: why a step did not work
+NO_DOCUMENTS = N_("Say what each document should hold.")  # tr: why a step did not work
 
 
 # --------------------------------------------------------------------------- running the steps
@@ -592,6 +598,190 @@ def _describe_mail(a: dict[str, Any]) -> str:
     return f"{first} {'an' if where == 'an' else 'a ' + where} email with {files} attached (not sent)."
 
 
+# --------------------------------------------------------------------------- office.word_many
+
+
+MANY_MAX = 10  # documents in one call
+NAME_MAX = 80  # characters of a file name made from a title
+_BAD_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
+_RESERVED = frozenset({"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))})
+
+
+def safe_name(title: str, fallback: str = "Document") -> str:
+    """A Windows file name (without extension) made from a document's title: no characters Windows refuses, no
+    trailing dots or spaces, at most ``NAME_MAX`` characters (cut between words), never a device name."""
+    text = _BAD_NAME.sub(" ", str(title or ""))
+    text = " ".join(text.split()).strip(" .")
+    if len(text) > NAME_MAX:
+        cut = text[:NAME_MAX]
+        text = (cut.rsplit(" ", 1)[0] if " " in cut[NAME_MAX // 2:] else cut).strip(" .,;-")
+    if not text:
+        text = fallback
+    if text.split(".", 1)[0].strip().casefold() in _RESERVED:
+        text = f"{text}_"
+    return text
+
+
+def _made_docx(made: tuple[str, ...] | list[str]) -> list[PureWindowsPath]:
+    from pathlib import Path
+
+    out = []
+    for raw in made or ():
+        p = PureWindowsPath(str(raw))
+        if p.suffix.lower() == ".docx":
+            try:
+                if Path(str(p)).is_file():
+                    out.append(p)
+            except OSError:
+                continue
+    return out
+
+
+def _made_before(base: str, made: list[PureWindowsPath], claimed: set[str]) -> PureWindowsPath | None:
+    """The document this conversation already made for a title (its file is "<base>.docx", or "<base> (2).docx"
+    when the name was taken), not yet matched to another document of this call."""
+    want = base.casefold()
+    for p in made:
+        key = str(p).casefold()
+        if key in claimed:
+            continue
+        stem = p.stem.casefold()
+        if stem == want or re.fullmatch(re.escape(want) + r" \(\d+\)", stem):
+            return p
+    return None
+
+
+def _doc_args(spec: dict[str, Any]) -> dict[str, Any]:
+    out = {k: spec[k] for k in ("title", "paragraphs", "text") if spec.get(k)}
+    return out
+
+
+async def _word_many(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    from pathlib import Path
+
+    from .runner import NEW_EACH
+
+    steps = _Steps(WORD_MANY)
+    specs = [d for d in args.get("documents") or [] if isinstance(d, dict)][:MANY_MAX]
+    specs = [d for d in specs if d.get("title") or d.get("paragraphs") or d.get("text")]
+    if not specs:
+        return SkillResult(False, "Not done: give documents, each with its title and paragraphs (or text).",
+                           {"done": []}, error=NO_DOCUMENTS)
+    again = args.get("again") is True
+    made = _made_docx(ctx.made)
+    claimed: set[str] = set()
+    plan: list[tuple[dict[str, Any], str, str, PureWindowsPath | None]] = []
+    for i, spec in enumerate(specs):
+        title = " ".join(str(spec.get("title") or "").split())
+        base = safe_name(title, f"Document {i + 1}")
+        before = None if again else _made_before(base, made, claimed)
+        if before is not None:
+            claimed.add(str(before).casefold())
+        plan.append((spec, title, base, before))
+    missing = [p for p in plan if p[3] is None]
+
+    folder: Path | None = None
+    if missing:
+        raw = str(args.get("folder") or "").strip()
+        job = save_place.current_job()
+        earlier = next((p[3] for p in plan if p[3] is not None), None)
+        if earlier is not None and not raw:
+            # "continue": the documents still missing go where the others of this batch are, without asking again
+            if job is not None and job.folder is None and job.heard is None:
+                job.folder = Path(str(earlier.parent))
+            elif job is None:
+                raw = str(earlier.parent)
+        try:
+            folder = await asyncio.to_thread(save_place.resolve, ctx, raw, kind="document", folder_only=True,
+                                             mode=ctx.mode)
+        except save_place.NeedPlace as exc:
+            asking = save_place.asking_result(exc.question, WORD_MANY)
+            return SkillResult(False, asking["summary"], {**asking["data"], "done": []}, error=exc.question)
+        except save_place.PlaceRefused as exc:
+            return SkillResult(False, f"Refused, not done: {exc.message}", {"refused_place": True, "done": []},
+                               error=exc.message)
+        try:
+            await asyncio.to_thread(folder.mkdir, parents=True, exist_ok=True)
+        except OSError:
+            pass  # office.word_new says what is wrong with it
+
+    documents: list[dict[str, Any]] = []
+    token = NEW_EACH.set(True)  # each one is a new document, never "the document this conversation made"
+    try:
+        for spec, title, base, before in plan:
+            if before is not None:
+                documents.append({"title": title, "path": str(before), "made": "earlier"})
+                continue
+            assert folder is not None
+            path = await asyncio.to_thread(save_place.unique, folder / f"{base}.docx")
+            out = await steps.do("office.word_new", {**_doc_args(spec), "path": str(path)})
+            if not _worked(out):
+                result = steps.stopped("office.word_new", out)
+                result.data["documents"] = documents
+                if documents:
+                    result.summary += (f" {len(documents)} of the {len(plan)} documents are made (data.documents); "
+                                       f"call {WORD_MANY} again with all of them: it makes only the missing ones.")
+                return result
+            data = _data(out)
+            saved = str(data.get("path") or path)
+            documents.append({"title": title, "path": saved, "document": str(data.get("document") or ""),
+                              "made": "now", "verified": out.get("verified") is True})
+    finally:
+        NEW_EACH.reset(token)
+    now = [d for d in documents if d["made"] == "now"]
+    earlier = [d for d in documents if d["made"] == "earlier"]
+    on_disk = all(Path(d["path"]).is_file() for d in documents)
+    if not on_disk:
+        missing_files = [d["path"] for d in documents if not Path(d["path"]).is_file()]
+        return SkillResult(False, "Not done: Voxling read the folder back and these files are not there: "
+                           + "; ".join(missing_files) + ".", {"documents": documents, "done": steps.names},
+                           error=STOPPED, verified=False)
+    parts = []
+    if now:
+        parts.append(f"Made {len(now)} Word document{'s' if len(now) != 1 else ''}, each saved and read back: "
+                     + "; ".join(d["path"] for d in now) + ".")
+    if earlier:
+        parts.append(f"{len(earlier)} {'were' if len(earlier) != 1 else 'was'} already made earlier in this "
+                     "conversation and not made again: " + "; ".join(d["path"] for d in earlier) + ".")
+    parts.append(f"All {len(documents)} documents asked for exist. Tell the user the folder and the file names.")
+    folders = {str(PureWindowsPath(d["path"]).parent) for d in documents}
+    data = {"documents": documents, "count": len(documents), "made_now": len(now), "made_before": len(earlier),
+            "paths": [d["path"] for d in documents]}
+    if len(folders) == 1:
+        data["folder"] = folders.pop()
+    result = steps.finish(" ".join(parts), data)
+    if not now:
+        result.verified = True  # nothing changed now: every file is there (read back above)
+        result.seen = f"the {len(earlier)} files are in their folder"
+    return result
+
+
+def _describe_word_many(a: dict[str, Any]) -> str:
+    n = len([d for d in a.get("documents") or [] if isinstance(d, dict)])
+    return f"Make {n} Word document{'s' if n != 1 else ''}, each saved under its title."
+
+
+def _normalize_word_many(args: dict[str, Any]) -> dict[str, Any]:
+    """Each document in the shapes office.word_new takes; "docs" or "items" for documents."""
+    from .office import _normalize_word_text
+
+    if not args.get("documents"):
+        for key in ("docs", "items", "files"):
+            if isinstance(args.get(key), list):
+                args["documents"] = args.pop(key)
+                break
+    docs = args.get("documents")
+    if isinstance(docs, list):
+        args["documents"] = [_normalize_word_text(dict(d), has_title=True, has_path=False) if isinstance(d, dict)
+                             else d for d in docs]
+    if not args.get("folder"):
+        for key in ("path", "save_to", "location", "directory"):
+            if isinstance(args.get(key), str) and args[key].strip():
+                args["folder"] = args.pop(key)
+                break
+    return args
+
+
 # --------------------------------------------------------------------------- registration
 
 
@@ -669,6 +859,22 @@ _chain(
                                                    "is saved first."},
     }, "required": ["service"], "additionalProperties": False},
     _mail_with_files, _describe_mail, 360.0)
+
+_chain(
+    WORD_MANY,
+    "Several new Word documents in one call, one per item (\"each summary in its own document\"): documents is "
+    "a list of {title, paragraphs}; each is saved as its title in the user's save place and read back.",
+    {"type": "object", "properties": {
+        "documents": {"type": "array", "minItems": 1, "maxItems": MANY_MAX,
+                      "items": {"type": "object", "properties": {
+                          "title": {"type": "string", "maxLength": 300}, "paragraphs": _PARAS,
+                          "text": {"type": "string", "description": "Plain text; each line becomes a paragraph."}},
+                          "required": ["title"], "additionalProperties": False}},
+        "folder": {"type": "string", "maxLength": 1024,
+                   "description": "Only a folder the user named; Voxling otherwise puts them where the user wants."},
+        "again": {"type": "boolean", "description": "true only when the user asks to make them again as new files."},
+    }, "required": ["documents"], "additionalProperties": False},
+    _word_many, _describe_word_many, 600.0, _normalize_word_many)
 
 # The Word document's path is settled the way every new file is (``core.save_place``): the runner asks "where
 # should I save it?" before the chain makes anything, and hands the chain the full path in the chosen folder.
