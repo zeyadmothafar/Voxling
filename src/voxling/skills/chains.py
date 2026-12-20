@@ -550,6 +550,20 @@ async def _mail_with_files(args: dict[str, Any], ctx: SkillContext) -> SkillResu
             return _choice_or_failure(held)
         if path not in files:
             files.append(path)
+    if args.get("save"):
+        # "Save it and attach it to an email": each attached document that is open in Word, Excel or PowerPoint is
+        # saved first, in place (no question: it is the document's own file), then attached from that file.
+        from .office import open_saved_document
+
+        for i, file in enumerate(list(files)):
+            hit = await open_saved_document(file)
+            if hit is None:
+                continue
+            skill, key, name, full = hit
+            out = await steps.do(skill, {key: name})
+            if not _worked(out):
+                return steps.stopped(skill, out)
+            files[i] = str(_data(out).get("path") or full)
     mail: dict[str, Any] = {k: args[k] for k in ("to", "cc", "bcc", "subject", "body") if args.get(k)}
     mail["attachments"] = files
     service = str(args.get("service") or "gmail")
@@ -574,7 +588,8 @@ def _describe_mail(a: dict[str, Any]) -> str:
     where = {"gmail": "Gmail", "outlook": "Outlook on the web" if a.get("on_the_web") else "Outlook"}.get(
         str(a.get("service") or ""), "an")
     files = f"{n} file{'s' if n != 1 else ''}" if n else "files"
-    return f"Draft {'an' if where == 'an' else 'a ' + where} email with {files} attached (not sent)."
+    first = "Save the open files, then draft" if a.get("save") else "Draft"
+    return f"{first} {'an' if where == 'an' else 'a ' + where} email with {files} attached (not sent)."
 
 
 # --------------------------------------------------------------------------- registration
@@ -649,6 +664,9 @@ _chain(
         "body": {"type": "string"},
         "cc": _ADDRESSES, "bcc": _ADDRESSES,
         "on_the_web": {"type": "boolean", "description": "Outlook only: Outlook on the web, not on this PC."},
+        "save": {"type": "boolean", "description": "The user asked to save the file too (\"save it and attach "
+                                                   "it\"): each attached document open in Word, Excel or PowerPoint "
+                                                   "is saved first."},
     }, "required": ["service"], "additionalProperties": False},
     _mail_with_files, _describe_mail, 360.0)
 

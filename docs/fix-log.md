@@ -16,6 +16,41 @@ updated.
 
 ---
 
+## 2026-12-20: Extra charts, charts stacked when "side by side" was said, and a save that stalled the email
+Status: Fixed (branch `claude/excel-layout-2571da`, not pushed).
+The user's chart test (log, 21:54-21:58): "put two charts, one for assets and one for debt", then side by side, then
+"save it and attach it to a new Outlook email".
+- **Extra charts.** `office.excel_chart` ran seven times in one request (two at once, one of which failed, then five
+  more), and each added a chart. Why: the per-request count only stopped a call for the *same cells*, and the model
+  named other cells every time (A2:B10, C2:D10, A1:B10, C1:D10...); parallel calls also checked before either was
+  recorded. Now a request adds at most the charts it asks for ("two charts": two; no number: one), whatever cells a
+  call names: a chart call holds its place in the count before anything is awaited, so parallel calls see it; a
+  failed call gives its place back; exactly the same call twice adds no copy (and tells the model to give the
+  second chart its own cells); a call past the count is refused with the charts already made and what to use instead
+  (`office.excel_chart_update`, `office.excel_charts_arrange`). Charts the user (or `office.do`) deleted meanwhile
+  are checked in Excel and made again.
+- **Stacked, not side by side.** The model said "side by side" but called `office.excel_charts_arrange` without a
+  layout (`layout` was not even in its catalogue line), and the default right of the data is one under another;
+  the read-back only checked overlaps. Now the layout is explicit: the user's words decide ("side by side", "next to
+  each other", "in a row": a row; "above each other", "stacked", "one under another", "on top of each other": a
+  column; Arabic too), the model's layout or its own words for it otherwise, and a call with neither is sent back to
+  say which. The read-back checks the layout itself: a row has every top level (within 2 points) and each chart a gap
+  right of the one before; a column has every left edge lined up and each chart under the one before. The screen
+  check after a "done" names the layout ("charts one under another mean no"). Catalogue line, prompts and the Excel
+  screen hint name `layout`; the receipt says the layout actually used.
+- **The save stalled.** `office.excel_save` (in place) asked "Saves the changes over the Excel file on disk?"; the
+  `confirm` tool waited 2 s for the transcript of the yes, answered "I did not hear the user say yes" 0.1 s before
+  it came, the save then ran on that yes, and the model, told otherwise, went quiet until the loop guard spoke.
+  Now saving a document to its own file (in place, or its own path named in full) or over a file Voxling made in
+  this conversation asks nothing (`office._save_risk`; `core/safety.py` and `core/access.py` have no save rule and
+  were not changed); replacing another existing file or saving to an unusual place still asks. `confirm` waits 3 s,
+  and up to 6 s more while the user is speaking or their words are still being written out; with no yes it answers
+  "waiting for the user", not an error. `web.mail_with_files` has `save`: "save it and attach it" saves the open
+  document, then drafts the email with it, in one call.
+- Tests: `tests/test_chart_count_layout_save.py` (34, one on a private hidden Excel: side by side read back with both
+  tops at 0 pt). A live Gemini probe with stand-in skills: "make two charts ... and put them side by side" passed
+  layout row, "put them on top of each other instead" passed column.
+
 ## 2026-12-20: Two charts moved and separated in one go, and no more silent reminder loops
 Status: Fixed (branch `claude/excel-arrange-44ab85`, not pushed).
 "Make two charts, then move them to the right and separate them so they don't overlap" (log, 20:11-20:14): both

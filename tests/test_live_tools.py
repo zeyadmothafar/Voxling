@@ -9,7 +9,7 @@ import re
 from voxling.brain.live.base import LiveEvent
 from voxling.brain.live.prompt import parse_check, parse_point, system_instruction
 from voxling.brain.live.resolve import Observation, match_element, parse_query
-from voxling.brain.live.tools import TOOL_SPECS, element_line, spoken_answer
+from voxling.brain.live.tools import NOT_HEARD_YES, TOOL_SPECS, element_line, spoken_answer
 from voxling.core.types import ActionResult, Element, ElementTable, Frame, WindowInfo
 from tests.test_brain_loop import FakeElements
 from tests.test_live_session import call_tool, make, run, say_line, until
@@ -428,7 +428,7 @@ def test_the_model_cannot_approve_without_hearing_yes():
         await say_line(h, "what does that button do")
         out = await call_tool(h, "confirm", call_id="k1", id=cid, approved=True)
         out.pop("answer_in", None)  # the user's language, named once their English is heard
-        assert out == {"ok": False, "error": "I did not hear the user say yes. Ask them."}
+        assert out == {"ok": False, "waiting": True, "error": NOT_HEARD_YES}
         assert h.els.acts == []
         await say_line(h, "ok")  # now the user says it
         out = await call_tool(h, "confirm", call_id="k2", id=cid, approved=True)
@@ -1259,7 +1259,7 @@ def test_a_skill_that_wants_a_yes_runs_after_a_spoken_yes_heard_after_asking():
         cid = await raise_remove(h)
         assert calls.ran == []
         out = await call_tool(h, "confirm", call_id="k1", id=cid, approved=True)
-        assert out == {"ok": False, "error": "I did not hear the user say yes. Ask them."} and calls.ran == []
+        assert out == {"ok": False, "waiting": True, "error": NOT_HEARD_YES} and calls.ran == []
         await say_line(h, "yes, go ahead")
         out = await call_tool(h, "confirm", call_id="k2", id=cid, approved=True)
         assert out["ok"] is True and out["summary"] == "Moved it to the Recycle Bin."
