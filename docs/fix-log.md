@@ -16,6 +16,12 @@ updated.
 
 ---
 
+## 2026-12-20: Release 0.5.4
+Status: Pushed (tag `v0.5.4`).
+Gmail drafts read and replaced once with right to left, done only with proof, reconnect after a drop, the
+spending dashboard with a subscriber view, the decision-model-first done check with OCR password masking, and
+subscribers seeing only Voxling. Full suite on main: 7,552 passed, 0 failed.
+
 ## 2026-12-20: Seeing the screen better and faster: the decision model first, never blind for privacy
 Status: Fixed (branch `claude/screen-vision-1acf4c`, not pushed). Full suite: 7509 passed, 13 skipped.
 The user wanted "done" only when Voxling is about 99% sure, no blindness in Gmail, and speed. The done check
