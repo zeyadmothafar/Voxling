@@ -3488,32 +3488,32 @@
   },
   {
     "text": "Voxling saves into a folder, not straight onto \"{folder}\". Name a folder there.",
-    "where": "src/voxling/core/save_place.py:461, src/voxling/core/save_place.py:473",
+    "where": "src/voxling/core/save_place.py:462, src/voxling/core/save_place.py:474",
     "note": "Placeholders {folder} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling will not save into \"{folder}\": it is a Windows or program folder. Choose one of your own folders, such as Documents or the desktop.",
-    "where": "src/voxling/core/save_place.py:470, src/voxling/core/save_place.py:457",
+    "where": "src/voxling/core/save_place.py:471, src/voxling/core/save_place.py:458",
     "note": "Placeholders {folder} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling will not save into \"{folder}\": it belongs to Windows, another app or another user. Choose one of your own folders.",
-    "where": "src/voxling/core/save_place.py:476",
+    "where": "src/voxling/core/save_place.py:477",
     "note": "Placeholders {folder} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "I could not find a folder called \"{name}\" on {drive}:. Which folder should I save it in?",
-    "where": "src/voxling/core/save_place.py:572",
+    "where": "src/voxling/core/save_place.py:573",
     "note": "Placeholders {drive}, {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "I could not find a folder called \"{name}\". Which folder should I save it in?",
-    "where": "src/voxling/core/save_place.py:574",
+    "where": "src/voxling/core/save_place.py:575",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Could not find a free name next to \"{path}\".",
-    "where": "src/voxling/core/save_place.py:618, src/voxling/skills/clipboard.py:286",
+    "where": "src/voxling/core/save_place.py:619, src/voxling/skills/clipboard.py:286",
     "note": "Placeholders {path} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -11149,7 +11149,7 @@
     "where": "src/voxling/ui/widgets.py:85"
   },
   {
-    "text": "Works inside the app. Your mouse stays free.",
+    "text": "Works inside the app and leaves your mouse alone. If a step needs the mouse, Voxling asks first.",
     "where": "src/voxling/ui/widgets.py:86"
   },
   {
@@ -11165,7 +11165,7 @@
     "where": "src/voxling/ui/widgets.py:91"
   },
   {
-    "text": "In the background: works inside the app. Your mouse stays free.",
+    "text": "In the background: works inside the app and leaves your mouse alone. If a step needs the mouse, Voxling asks first.",
     "where": "src/voxling/ui/widgets.py:92"
   },
   {
