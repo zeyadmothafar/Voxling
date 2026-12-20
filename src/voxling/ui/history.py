@@ -537,6 +537,25 @@ class HistoryWindow(W.Window):
     def runs(self) -> list:
         return list(self._shown)
 
+    NEAR_S = 180.0  # a conversation's run starts a moment before its first paid turn
+
+    def show_run_near(self, started: float) -> bool:
+        """Select the run that started closest to ``started`` (within ``NEAR_S``), clearing the search.
+        False when none is that close (a private conversation keeps no run, for one)."""
+        if self.search.text():
+            self.search.clear()  # the filter runs again, showing every run
+            self._apply_filter()
+        best, gap = -1, self.NEAR_S
+        for i, run in enumerate(self._shown):
+            d = abs(float(run.started or 0.0) - float(started))
+            if d <= gap:
+                best, gap = i, d
+        if best < 0:
+            return False
+        self.list.setCurrentRow(best)
+        self._show_run(self._shown[best])
+        return True
+
     def _apply_filter(self) -> None:
         query = self.search.text().strip().casefold()
         if query:

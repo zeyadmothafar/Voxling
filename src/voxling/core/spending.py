@@ -5,6 +5,10 @@ a generated picture) is written to one local ledger in the data folder, one line
 
     %LOCALAPPDATA%\\Voxling\\spending\\2026-12.jsonl
     {"t": 1766050000.0, "k": "task", "m": "gemini:gemini-4-hydrogen", "usd": 0.0021, "in": 1200, "out": 90, "est": true}
+    {"t": 1766050100.0, "k": "conversation", "m": "gemini-live:gemini-4-live", "usd": 0.012, "c": 1766050012, "est": true}
+
+``c`` is the time the conversation the call belongs to started (``set_conversation``), so the
+spending window can add up each conversation and its length; lines from before 0.5.4 have none.
 
 The ledger holds amounts, model names and token counts only: never what was said, typed or
 seen. One file per calendar month keeps reading cheap (only the current month is read to add
@@ -54,6 +58,22 @@ class LedgerUnreadable(OSError):
 
 # What a paid call is for, when its caller says so (``spend_kind``). Unset: a typed task.
 _KIND: contextvars.ContextVar[str] = contextvars.ContextVar("voxling_spend_kind", default="")
+# When the conversation a paid call belongs to started (epoch seconds; 0: none), set by the conversation.
+_CONVERSATION: contextvars.ContextVar[float] = contextvars.ContextVar("voxling_spend_conversation", default=0.0)
+
+
+def set_conversation(started: float) -> None:
+    """Mark every paid call made from here on in this task (and the tasks it starts) as part of the
+    conversation that started at ``started`` (wall-clock epoch seconds; 0 for none)."""
+    try:
+        started = float(started)
+    except (TypeError, ValueError):
+        started = 0.0
+    _CONVERSATION.set(started if math.isfinite(started) and started > 0 else 0.0)
+
+
+def current_conversation() -> float:
+    return _CONVERSATION.get()
 
 
 def current_kind(default: str = "task") -> str:
@@ -123,6 +143,7 @@ class Charge:
     tokens_in: int = 0
     tokens_out: int = 0
     estimate: bool = True
+    conversation: float = 0.0  # when the conversation this call belongs to started; 0: none known
 
     def line(self) -> str:
         row: dict[str, Any] = {"t": round(self.at, 3), "k": self.kind, "m": self.model, "usd": round(self.usd, 6)}
@@ -130,6 +151,8 @@ class Charge:
             row["in"] = self.tokens_in
         if self.tokens_out:
             row["out"] = self.tokens_out
+        if self.conversation:
+            row["c"] = round(self.conversation, 3)
         row["est"] = self.estimate
         return json.dumps(row, separators=(",", ":"), ensure_ascii=True)
 
@@ -145,7 +168,16 @@ class Charge:
             return None
         kind = str(row.get("k") or "task")
         return Charge(at=at, kind=kind if kind in KINDS else "task", model=str(row.get("m") or "")[:120], usd=usd,
-                      tokens_in=_int(row.get("in")), tokens_out=_int(row.get("out")), estimate=bool(row.get("est", True)))
+                      tokens_in=_int(row.get("in")), tokens_out=_int(row.get("out")), estimate=bool(row.get("est", True)),
+                      conversation=_epoch(row.get("c")))
+
+
+def _epoch(value: Any) -> float:
+    try:
+        v = float(value or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+    return v if math.isfinite(v) and v > 0 else 0.0
 
 
 def _int(value: Any) -> int:
@@ -254,8 +286,9 @@ class Ledger:
     # -- writing
 
     def record(self, kind: str, model: str, usd: float, *, tokens_in: int = 0, tokens_out: int = 0,
-               estimate: bool = True) -> Charge | None:
-        """Write one paid call down. A call that cost nothing is not written. Never raises."""
+               estimate: bool = True, conversation: float | None = None) -> Charge | None:
+        """Write one paid call down. A call that cost nothing is not written. Never raises.
+        ``conversation`` None: the conversation the caller's context belongs to (``set_conversation``)."""
         try:
             usd = float(usd)
         except (TypeError, ValueError):
@@ -263,7 +296,8 @@ class Ledger:
         if not math.isfinite(usd) or usd <= 0:
             return None
         charge = Charge(at=self.clock(), kind=kind if kind in KINDS else "task", model=str(model or "")[:120],
-                        usd=usd, tokens_in=_int(tokens_in), tokens_out=_int(tokens_out), estimate=bool(estimate))
+                        usd=usd, tokens_in=_int(tokens_in), tokens_out=_int(tokens_out), estimate=bool(estimate),
+                        conversation=_epoch(current_conversation() if conversation is None else conversation))
         month = _month(charge.at)
         with self._lock:
             self._load(month)
