@@ -317,8 +317,10 @@ def test_the_arrange_skill_is_in_the_catalogue_within_its_budget():
     registry = load_all()
     text = catalogue(registry)
     assert "office.excel_charts_arrange" in text and len(text.encode()) <= CATALOGUE_BUDGET
-    # the budget grew by the new line alone (6,964 bytes before it): every other skill's line is as it was
-    without = catalogue({k: v for k, v in registry.items() if k != "office.excel_charts_arrange"}, budget=6_964)
+    # the budget grew by the new line alone: without it, at the budget less its line, every other line is as it was
+    line = next(l for l in text.splitlines() if l.startswith("office.excel_charts_arrange"))
+    without = catalogue({k: v for k, v in registry.items() if k != "office.excel_charts_arrange"},
+                        budget=CATALOGUE_BUDGET - len(line.encode()) - 1)
     assert [l for l in text.splitlines() if not l.startswith("office.excel_charts_arrange")] == without.splitlines()
 
 
