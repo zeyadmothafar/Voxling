@@ -61,6 +61,7 @@ from ..receipt import JobLedger
 from ...win.capture import CaptureError
 from ..stall import run_blocking, within
 from .base import LiveBackend, LiveEvent, LiveUsage, Microphone, Speaker
+from . import done_claim
 from . import keep_language as keep
 from .prompt import (DialectTrack, asked_language, done_question, language_code, language_name, named_languages,
                      spoken_language, system_instruction)
@@ -270,6 +271,10 @@ def _whole_sentences(text: str) -> str:
     return ""
 
 
+# Skills whose change no look at the screen can confirm later (an install, a hidden command): "unconfirmed" and
+# then "done" is corrected at once (``done_claim``).
+_NO_SCREEN_PROOF = frozenset({"command.run", "apps.install"})
+
 _LEAKED_CALL = re.compile(r"[,{]\s*\"?name\"?\s*:\s*\"?[\w.]+\"?\s*}?")  # ",name:files.open}"
 _GLUED = re.compile(r"(?<=[a-z0-9\)][.!?])(?=[A-Z])")
 
@@ -398,6 +403,12 @@ class LiveSession:
         self._drift_fixed = False  # ... and this turn was already corrected
         self._drift_fixes = 0  # corrections for the current request
         self._drift_quiet = False  # the current request asks about a language itself: no drift check
+        # The done-claim catch (``done_claim``): the last acting step failed, is unconfirmed or still runs, what it
+        # said, the model's words since, and whether this step was already corrected.
+        self._claim_state = ""
+        self._claim_what = ""
+        self._claim_said = ""
+        self._claim_fixed = False
         self._screen_black = False  # the last frame was all black (protected or exclusive full-screen)
         self._cancel_why = "stop"  # why running tools were cancelled: "stop" (Esc twice) or "takeover"
         self._camera = None  # a CameraSource while the user has the camera on; frames come from it
@@ -1204,6 +1215,9 @@ class LiveSession:
             self._job_said += piece
             self._drift_said += piece
             self._watch_drift()
+            if self._claim_state:
+                self._claim_said += piece
+                self._watch_claim()
             self._awaiting = False
             self._last_activity = now
             if ev.final:
@@ -1525,6 +1539,66 @@ class LiveSession:
         else:
             self._spawn(self._send_text_safe(text))
 
+    def _note_step_state(self, name: str, result: dict[str, Any]) -> None:
+        """After an acting step: is it one the model must not call done (failed, unconfirmed, still running)?"""
+        if name == "check" and isinstance(result, dict):
+            # The model's own look at whether it worked: "no" or unsure is the request's latest evidence.
+            answer = str(result.get("answer") or "")
+            if answer == "yes":
+                self._claim_state, self._claim_said, self._claim_fixed = "", "", False
+            elif answer in ("no", "unsure") or result.get("ok") is False:
+                self.evidence_unconfirmed(str(result.get("why") or result.get("error") or ""))
+            return
+        if name not in ("act", "skill", "confirm") or not isinstance(result, dict):
+            return
+        if "needs_confirmation" in result or result.get("waiting") or result.get("status") == "asking":
+            return  # a question, not an outcome
+        ok = result.get("ok", "error" not in result) is not False
+        skill = str(result.get("skill") or "")
+        if result.get("running"):
+            state = done_claim.RUNNING
+        elif not ok:
+            state = done_claim.FAILED
+        elif skill in _NO_SCREEN_PROOF and skill_verdict(result) is False:
+            state = done_claim.UNVERIFIED  # an install or a command: no look at the screen can confirm it later
+        else:
+            state = ""
+        self._claim_state, self._claim_said, self._claim_fixed = state, "", False
+        self._claim_what = str(result.get("error") or result.get("summary") or result.get("note") or "")[:300]
+
+    def evidence_unconfirmed(self, why: str = "") -> None:
+        """A check of the screen answered no or was unsure: until a new step, "done" is corrected at once."""
+        why = " ".join(str(why or "").split())
+        self._claim_state, self._claim_said, self._claim_fixed = done_claim.UNCONFIRMED, "", False
+        self._claim_what = f"The check of the screen said: {why}" if why else ""
+
+    def _watch_claim(self) -> None:
+        """The model tells the user it worked right after a step that failed, is unconfirmed or still runs:
+        correct it once, at once (like the language-drift catch)."""
+        if self._claim_fixed or not self._claim_state or not done_claim.claims_done(self._claim_said):
+            return
+        self._claim_fixed = True
+        if self._timing is not None:
+            self._timing.done_fixes += 1
+        log.info("live: the model said it was done, but the latest step was %s; corrected it", self._claim_state)
+        text = done_claim.correction(self._claim_state, self._claim_what) + self._language_reminder()
+        if self._tool_tasks:
+            # A tool call of the model's is open: the correction goes with its result.
+            self._lang_pending = (self._lang_pending + " " + text).strip()
+        else:
+            self._spawn(self._send_text_safe(text))
+
+    def quiet_now(self) -> bool:
+        """Nobody is speaking and no tool call of the model's is open: a short note can go out now without cutting
+        into anything (a long step's "still working", ``LiveTools._narrate``). A step Voxling runs by itself after
+        the user's yes does not count as busy, and neither does a reply still owed to the user's "yes": a model that
+        stays silent then is exactly who the note is for."""
+        return (
+            self._running and not self._stopping and not self._tool_tasks and not self._out_line
+            and not self._in_line and not self._model_turn_open
+            and not self._user_speaking() and not self._speaker_has_audio() and not self._reconnecting
+        )
+
     def _drift_turn_over(self) -> None:
         self._drift_said, self._drift_fixed = "", False
 
@@ -1772,6 +1846,8 @@ class LiveSession:
             except Exception:  # noqa: BLE001
                 log.debug("live: noting screen steps failed", exc_info=True)
         if self._running and result is not None:
+            if steps is self._job_steps:
+                self._note_step_state(str(ev.name or ""), result)
             steps.append(_step_line(ev, result))
             if steps is self._job_steps:
                 self._note_evidence()
@@ -1806,6 +1882,7 @@ class LiveSession:
         self._job_fruitless, self._job_mark, self._job_stuck = 0, None, False
         self._back_at = None  # a new request: that the connection came back is old news
         self._drift_fixes = 0
+        self._claim_state, self._claim_said, self._claim_fixed = "", "", False
         self._job_gave_up_checked = False
         self.record_outcome("done")  # a new request: how the last one ended is no longer the end
         self._job_screen_checked = False
@@ -2213,6 +2290,10 @@ class LiveSession:
                  time.perf_counter() - started)
         if request != self._job_request:
             return
+        if answer != "yes":
+            # Unsure, no or no answer: the latest evidence does not confirm it, so a "done" from here on is
+            # corrected at once (``done_claim``), whatever the note below makes the model say.
+            self.evidence_unconfirmed(str((result or {}).get("why") or ""))
         if answer == "yes":
             self._job_steps.append(f"check: ok. answered yes: {(result or {}).get('why') or ''}"[:200])
             self._note_evidence()
@@ -2276,6 +2357,7 @@ class LiveSession:
         except Exception:  # noqa: BLE001 - a step line never breaks the conversation
             return
         self._job_steps.append(f"{line} (after the user's yes)"[:220])
+        self._note_step_state("confirm" if name == "confirm" else "skill", dict(result or {}))
         self._note_evidence()
         self._answer_owed = True
         self._last_out_at = self.clock()
