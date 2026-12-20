@@ -16,6 +16,7 @@ from __future__ import annotations
 import ctypes
 import os
 import logging
+import re
 import secrets
 import sys
 import threading
@@ -674,6 +675,37 @@ def _blocked_message(sent: int, wanted: int) -> str:
         "The window may be running as administrator: Voxling cannot control it unless Voxling is started as "
         "administrator too."
     )
+
+
+# --------------------------------------------------------------------------- a browser's address bar (pure)
+
+# Programs whose windows are web browsers (as ``voxling.skills.browsers.WINDOW_APPS``).
+BROWSER_APPS = frozenset({"chrome", "msedge", "brave", "firefox", "opera", "vivaldi", "chromium", "arc"})
+# What browsers name their address bar in UI Automation: "Address and search bar" (Chrome, Edge, Brave),
+# "Search with Google or enter address" (Firefox), and the same in the languages Voxling speaks.
+ADDRESS_BAR_NAME = re.compile(
+    r"address and search bar|address bar|\benter address\b|search or (?:type|enter) (?:a )?(?:web )?(?:url|address)|"
+    r"\burl\b|omnibox|location bar|شريط العناوين|العنوان والبحث|barra de direcciones|"
+    r"barre d.adresse|adres- en zoekbalk|adresbalk", re.I)
+
+
+def is_address_bar(role: str, name: str, app: str = "") -> bool:
+    """Is this control a browser's address bar? Typing there must replace what it holds: typed after the address
+    already in it, the two run together ("https://example.com/pathhttps://example.org", 20 Dec)."""
+    if app and app.strip().lower().removesuffix(".exe") not in BROWSER_APPS:
+        return False
+    return role in ("field", "combobox") and bool(ADDRESS_BAR_NAME.search(name or ""))
+
+
+def select_all_first(events: Sequence[InputEvent]) -> list[InputEvent]:
+    """``events`` with Ctrl+A just before the first text or paste, so the text replaces what the field holds."""
+    out = list(events)
+    at = next((i for i, ev in enumerate(out) if ev.kind in ("text", "paste")), None)
+    if at is None:
+        return out
+    select = [InputEvent("key_down", key="ctrl"), InputEvent("key_down", key="a"),
+              InputEvent("key_up", key="a"), InputEvent("key_up", key="ctrl")]
+    return out[:at] + select + out[at:]
 
 
 # --------------------------------------------------------------------------- backend

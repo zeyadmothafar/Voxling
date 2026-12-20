@@ -214,6 +214,9 @@ class SkillContext:
     extra_folders: list[Path] = field(default_factory=list)  # tests: stand-ins for folders open in Explorer
     active_folder: Path | None = None  # tests: the active Explorer tab's folder
     made: tuple[str, ...] = ()  # full paths of the files Voxling made in this conversation (the runner's record)
+    # The web pages and tabs web.open opened in this conversation (the runner's record, changed in place): a
+    # "continue" opens only what is missing.
+    opened_tabs: dict | None = None
 
     def known_folder(self, name: str) -> Path:
         """Desktop, Documents, ...: where Windows really keeps it (OneDrive can move them)."""

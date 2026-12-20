@@ -1299,6 +1299,11 @@ class LiveTools:
         self.cur_ctx: TurnContext | None = None
         self._running_cmd: asyncio.Future | None = None  # the executor run of the command now going
         self.act_results: list[str] = []  # the running act's finished lines
+        # The running act's lines and how far it got (``cut_off_report``): the index of the line running now,
+        # and whether that line had started acting. A stopped act tells the model exactly which lines ran.
+        self._act_lines: list[str] = []
+        self._act_next = 0
+        self._act_started_line = False
         # Act lines done without their question because Allow everything was on (the session's receipt marks them)
         self.unasked_lines: set[str] = set()
         self.recent_text = ""
@@ -1372,6 +1377,8 @@ class LiveTools:
         token = CALL_STATS.set(stats)
         started = time.perf_counter()
         out: dict | None = None
+        if name == "act" and not self.lock.locked():
+            self._act_lines, self._act_next = [], 0  # stopped before it starts: no earlier act's lines to report
         try:
             out = await self._call(name, args)
             return out
@@ -1466,6 +1473,16 @@ class LiveTools:
                 # Use the same lock, timeout and pointer cleanup as a normal call. In
                 # particular, a direct call and its retry must never run side by side.
                 return await self._call(SKILL_TOOL, {"name": skill_name, "args": inner})
+            family = self._family_call(name, args)
+            if family is not None:
+                skill_name, inner, error = family
+                if skill_name:
+                    log.info("live: the model called the skill family %s as a tool; running %s through the skill tool",
+                             _safe_name(name), skill_name)
+                    return await self._call(SKILL_TOOL, {"name": skill_name, "args": inner})
+                log.info("live: the model called the skill family %s as a tool; it is not clear which skill",
+                         _safe_name(name))
+                return {"error": error}
             log.info("live: the model called a tool that does not exist (%s)", _safe_name(name))
             return {"error": (f'There is no tool called "{str(name)[:40]}". Background skills are called through '
                               f'the "{SKILL_TOOL}" tool, for example {SKILL_TOOL}(name="files.open", '
@@ -1899,11 +1916,14 @@ class LiveTools:
         return screen_sentence(window)
 
     async def _outcome(self, ok: bool, results: list[str]) -> dict:
+        cut = {} if ok else self.cut_off_report()
+        if cut and cut["lines_total"] < 2:
+            cut = {}  # one line: its own result says it all
         try:
             window = await asyncio.to_thread(self.h.deps.shell.foreground)
         except Exception:
-            return {"ok": ok, "results": results, "screen": "The window in front is unknown."}
-        out: dict[str, Any] = {"ok": ok, "results": results, "screen": screen_sentence(window)}
+            return {"ok": ok, "results": results, "screen": "The window in front is unknown.", **cut}
+        out: dict[str, Any] = {"ok": ok, "results": results, "screen": screen_sentence(window), **cut}
         if (self.summaries and window is not None and not window.own
                 and (window.hwnd != self._told_hwnd or window.title != self._told_title)
                 and not self.h.halted):
@@ -2025,6 +2045,7 @@ class LiveTools:
         self._before_open = True
         self._act_input = False
         self._body_aimed = False
+        self.act_results, self._act_lines, self._act_next, self._act_started_line = [], list(lines), 0, False
         try:
             return await self._run_lines(lines, [], 0, ink_only=False)
         finally:
@@ -2046,6 +2067,7 @@ class LiveTools:
 
     async def draw(self, args: dict) -> dict:
         lines = _lines_arg(args)
+        self._act_lines, self._act_next = [], 0  # a drawing is not an act to continue
         return await self._run_lines(lines, [], 0, ink_only=True)
 
     # ------------------------------------------------------------------ background skills
@@ -2086,6 +2108,54 @@ class LiveTools:
             if f"{head}.{tail}" in names:
                 return f"{head}.{tail}"
         return ""
+
+    # A family called as a tool ("web" with a url): the skill it means when several would take the arguments.
+    _FAMILY_DEFAULT = {"web": "web.open"}
+    _VERB_KEYS = ("action", "op", "command", "skill", "tool", "name", "verb")
+
+    def _family_call(self, name: Any, args: Any) -> tuple[str, dict, str] | None:
+        """A call to a skill family by its own name ("web", "default_api:web") instead of one of its skills (20 Dec:
+        five calls to "web" with an address, all "no such tool"). (skill, args, "") when it means one skill: the
+        family and a verb in the arguments ({"action": "open"} -> web.open), the only skill that takes these
+        arguments, or the family's usual one for them (an address: web.open). ("", {}, error naming the skills)
+        when it is not clear. None when ``name`` is no family."""
+        if not isinstance(name, str):
+            return None
+        raw = name.strip().split(":")[-1].split("/")[-1].strip().lower().removeprefix("default_api.")
+        try:
+            names = set(self.skills.names())
+            registry = self.skills.registry
+        except Exception:
+            return None
+        family = sorted(n for n in names if n.split(".", 1)[0] == raw)
+        if not raw or "." in raw or not family:
+            return None
+        inner = args if isinstance(args, dict) else {}
+        if set(inner) == {"args"} and isinstance(inner.get("args"), dict):
+            inner = inner["args"]
+        inner = dict(inner)
+        for key in self._VERB_KEYS:
+            verb = inner.get(key)
+            if isinstance(verb, str) and f"{raw}.{verb.strip().lower()}" in names:
+                inner.pop(key)
+                return f"{raw}.{verb.strip().lower()}", inner, ""
+
+        def takes(skill_name: str) -> bool:
+            params = getattr(registry.get(skill_name), "params", None) or {}
+            props = set((params.get("properties") or {}))
+            required = set(params.get("required") or [])
+            return bool(inner) and set(inner) <= props and required <= set(inner)
+
+        fits = [n for n in family if takes(n)]
+        usual = self._FAMILY_DEFAULT.get(raw, "")
+        if len(fits) == 1:
+            return fits[0], inner, ""
+        if usual in fits and set(inner) & {"url", "urls", "count"}:
+            return usual, inner, ""
+        example = usual or family[0]
+        return "", {}, (f'There is no tool called "{raw}": "{raw}" is a family of background skills, run through the '
+                        f'"{SKILL_TOOL}" tool with the skill\'s full name: {", ".join(family[:14])}. For example '
+                        f'{SKILL_TOOL}(name="{example}", args={{...}}). Nothing was done.')
 
     async def skill(self, args: dict) -> dict:
         """One background skill call. A call whose skill wants the user's yes is parked like a risky
@@ -2196,7 +2266,11 @@ class LiveTools:
                          obs: Observation | None = None) -> dict:
         mode = self.settings.mode
         self.act_results = results  # what's done so far, for a result when the action is cut off
+        if not ink_only:
+            self._act_lines = list(lines)
         for i in range(start, len(lines)):
+            if not ink_only:
+                self._act_next, self._act_started_line = i, False
             if self.h.halted:
                 _kind("stopped")
                 results.append("Stopped by the user.")
@@ -2249,8 +2323,33 @@ class LiveTools:
             out = await self._run_commands(prep.commands, obs, prep.label, lines, i, results, ink_only)
             if out is not None:
                 return out
+            if not ink_only:
+                self._act_next, self._act_started_line = i + 1, False
             obs = await self._after(prep.commands, obs)
+        if not ink_only:
+            self._act_next = len(lines)
         return await self._outcome(True, results)
+
+    def cut_off_report(self) -> dict[str, Any]:
+        """For an act that was stopped, cancelled or failed part way: exactly which of its lines ran, so a later
+        "continue" sends only the rest (21 Dec: "open 5 tabs" was stopped after 2 presses, and "continue" sent all
+        5 again: 7 tabs). {} when there is nothing to say (no lines, or all of them ran)."""
+        lines, k = list(self._act_lines), self._act_next
+        total = len(lines)
+        if total == 0 or k >= total:
+            return {}
+        ran = f"{k} of {total} line{'s' if total != 1 else ''} ran before the stop"
+        if k:
+            ran += f" (line{'s 1-' + str(k) if k > 1 else ' 1'})"
+        ran += "."
+        if self._act_started_line:
+            ran += (f" Line {k + 1} was running when it stopped and may have partly happened: check the screen "
+                    "before repeating it.")
+        rest = lines[k:]
+        ran += (f" Line{'s' if len(rest) != 1 else ''} {k + 1}" + (f"-{total}" if len(rest) > 1 else "")
+                + " did not run. To continue, send only the lines that did not run, never the whole list again: "
+                "what already ran stays done.")
+        return {"lines_ran": k, "lines_total": total, "ran": ran, "not_run": rest[:20]}
 
     def _mail_body_typing(self, prep, obs: Observation) -> str:
         """Typing or pasting with act into the body of a Gmail or Outlook-on-the-web email that already has text:
@@ -2398,6 +2497,8 @@ class LiveTools:
             if cmd.acts and self.settings.mode in ("background", "drive"):
                 self.forget_table()  # whatever it does, the controls are read afresh afterwards
                 self._note_before(obs)
+                if not ink_only:
+                    self._act_started_line = True
             res, pc = await self._exec(cmd, obs)
             if pc is not None:
                 _kind("needs_confirmation")
@@ -2410,6 +2511,8 @@ class LiveTools:
                 self._continuations.add(pc.continuation)
                 pc.continuation.add_done_callback(self._continuations.discard)
                 out = await self._outcome(False, list(results))
+                for key in ("lines_ran", "lines_total", "ran", "not_run"):
+                    out.pop(key, None)  # the rest runs by itself after a yes: nothing to continue by hand
                 out["needs_confirmation"] = _asking(pc)
                 return out
             assert res is not None

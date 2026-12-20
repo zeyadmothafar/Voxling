@@ -982,6 +982,43 @@ class WindowsShell:
             return ActionResult(ok=False, via="shell", error="failed", detail=f"Windows could not start {name}: {reason}")
         return ActionResult(ok=True, via="shell", detail=f"Opened the page in {name}")
 
+    def open_tabs(self, program: str, links: list[str], *, activate: bool = True) -> ActionResult:
+        """Open several web addresses (and the browser's own new-tab pages) in one start of ``program``, a
+        browser's full path: a browser that is already running opens them as new tabs of its window, in order.
+        Each address reaches it as one quoted argument; nothing but http(s) and a new-tab page is accepted."""
+        args = []
+        for raw in links:
+            link = launch_link(raw)
+            if not (re.match(r"^https?://", link, re.I) or link in NEW_TAB_PAGES):
+                return ActionResult(ok=False, via="shell", error="refused", detail="Only web addresses open in a browser.")
+            args.append('"' + link + '"')
+        params = " ".join(args)
+        if not args or len(params) > 30000:
+            return ActionResult(ok=False, via="shell", error="refused", detail="Too many addresses for one start.")
+        name = os.path.basename(program)
+        try:
+            L = _api()
+            if activate:
+                self._claim_last_input()
+                L.user32.AllowSetForegroundWindow(0xFFFFFFFF)  # ASFW_ANY
+            info = _SHELLEXECUTEINFOW()
+            info.cbSize = ctypes.sizeof(info)
+            info.fMask = _SEE_MASK_NOASYNC | _SEE_MASK_FLAG_NO_UI
+            info.lpVerb = "open"
+            info.lpFile = program
+            info.lpParameters = params
+            info.lpDirectory = os.path.expanduser("~")
+            info.nShow = _SW_SHOWNORMAL if activate else _SW_SHOWNOACTIVATE
+            with _Com():
+                ok = L.shell32.ShellExecuteExW(ctypes.byref(info))
+                err = ctypes.get_last_error()
+            if not ok:
+                raise ctypes.WinError(err or 1)
+        except OSError as exc:
+            reason = (exc.strerror or str(exc)).strip().rstrip(".")
+            return ActionResult(ok=False, via="shell", error="failed", detail=f"Windows could not start {name}: {reason}")
+        return ActionResult(ok=True, via="shell", detail=f"Opened {len(args)} tab(s) in {name}")
+
     def shortcut_target(self, lnk: str) -> str:
         """The program a .lnk shortcut starts ("" when there is none, such as a Store app's)."""
         if sys.platform != "win32" or not str(lnk).lower().endswith(".lnk"):
@@ -1213,6 +1250,10 @@ class WindowsShell:
 def _explorer_exe() -> str:
     windir = os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows"
     return os.path.join(windir, "explorer.exe")
+
+
+# A browser's own page for a new, empty tab: the only addresses besides http(s) a browser is started with.
+NEW_TAB_PAGES = frozenset({"chrome://newtab/", "edge://newtab/", "brave://newtab/", "about:newtab", "about:blank"})
 
 
 def launch_link(value: str) -> str:
