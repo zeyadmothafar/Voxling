@@ -2,8 +2,9 @@
 
 Two kinds of connection, each in its own card:
 
-* **AI assistants on this PC**: command-line apps such as ChatGPT (Codex), Claude, Grok, Cursor and
-  Antigravity, asked one question at a time (``connections.cli``). Each card has the app's name, one
+* **AI assistants on this PC**: command-line apps such as ChatGPT (Codex), Claude, Grok Build (formerly
+  Cursor: one card, whichever of its command-line tools is here) and Antigravity, asked one question at a
+  time (``connections.cli``). Each card has the app's name, one
   plain sentence, one status line and ONE main button for the next step: "Get it" (not on this PC:
   the official page; when only its desktop app is here the status says so), "Turn on" (asks once,
   showing the program and the safe mode it runs in; ``connections.programs``), "Sign in" (a window
@@ -611,6 +612,12 @@ class ConnectionsPage(QObject):
         main = W.button(tr(TRY_IT), "primary")
         about = tr(spec.about) if spec.curated else spec.about or tr("A command-line app you added.")  # tr: description of a command-line app of the user's own
         head = W.setting_row(name, about, main)
+        preset = cli_preset(spec.id) if spec.curated else None
+        formerly = None
+        if preset is not None and preset.formerly:  # a renamed app: a small note under its name
+            formerly = W.label(tr(preset.formerly), "caption")
+            words = head.layout().itemAt(0).layout()
+            words.insertWidget(1, formerly)
         lay.addWidget(head)
         state = W.label("", "caption", wrap=True)
         lay.addWidget(state)
@@ -653,7 +660,7 @@ class ConnectionsPage(QObject):
         if old is not None:
             old["box"].setParent(None)
         row = {"box": box, "main": main, "main_kind": "", "state": state, "answer": answer, "approve": approve,
-               "program": None, "head": head, "details": details, "details_box": inner, "facts": facts,
+               "program": None, "head": head, "formerly": formerly, "details": details, "details_box": inner, "facts": facts,
                "turn_off": turn_off, "settings_btn": settings_btn, "settings": settings, "remove": remove,
                "spec_kind": "cli", "after_yes": "", "last": None}
         approve.actionClicked.connect(lambda sid=spec.id: self._approve(sid))
@@ -709,6 +716,7 @@ class ConnectionsPage(QObject):
 
     def _fill_settings(self, spec: ServerSpec) -> None:
         s = self._rows[spec.id]["settings"]
+        spec = cli.resolved(spec)[0]  # what runs here: for Grok Build, the command-line tool found
         s["program"].setText(spec.command)
         s["args"].setText(join_args(spec.args))
         s["cwd"].setText(spec.cwd)
@@ -743,10 +751,11 @@ class ConnectionsPage(QObject):
         if spec.curated:
             preset = cli_preset(sid)
             assert preset is not None
+            tool = preset.program_for(new.command)  # Grok Build: the Grok Build CLI, or Cursor's agent
             changes: dict[str, Any] = {}
-            if new.command != preset.command:
+            if new.command not in {t.command for t in preset.programs()}:
                 changes["command"] = new.command
-            if new.args != preset.args:
+            if new.args != tool.args:
                 changes["args"] = list(new.args)
             if new.cwd:
                 changes["cwd"] = new.cwd
@@ -866,6 +875,7 @@ class ConnectionsPage(QObject):
             mgr.check_sign_in(spec.id)  # its own quick check, when not asked lately
         key = self._cli_key(spec, found, st, on, approved)
         preset = cli_preset(spec.id) if spec.curated else None
+        tool = self._tool(spec, found)
         desktop = preset.desktop_name if preset is not None else ""
         text = tr(CLI_STATE[key], desktop=desktop) if key == DESKTOP_ONLY else tr(CLI_STATE[key])
         if key == M.NEEDS_SIGN_IN:
@@ -879,7 +889,7 @@ class ConnectionsPage(QObject):
             kind = "get" if spec.curated else "find"
         elif key in (OFF_HERE, M.APPROVE):
             kind = "on"
-        elif key in (M.NEEDS_SIGN_IN, M.SIGNING_IN) and preset is not None and preset.login_args:
+        elif key in (M.NEEDS_SIGN_IN, M.SIGNING_IN) and tool is not None and tool.login_args:
             kind = "sign_in"
         else:
             kind = "try"
@@ -889,22 +899,34 @@ class ConnectionsPage(QObject):
         row["turn_off"].setVisible(on)
         row["facts"].setText(self._facts(spec, found, row.get("last")))
 
+    @staticmethod
+    def _tool(spec: ServerSpec, found: Any) -> Any:
+        """The ready-made command-line tool the app runs as here (Grok Build: the Grok Build CLI or Cursor's
+        agent, by what was found), or None for an app of the user's own. Reads nothing from the disk."""
+        preset = cli_preset(spec.id) if spec.curated else None
+        run = getattr(found, "spec", None) or spec
+        return preset.program_for(run.command) if preset is not None else None
+
     def _facts(self, spec: ServerSpec, found: Any, last: Any) -> str:
         """The technical part, for Details: where the program is, what Voxling runs, its safe mode, the last run."""
-        preset = cli_preset(spec.id) if spec.curated else None
+        main = cli_preset(spec.id) if spec.curated else None
+        preset = self._tool(spec, found)
+        spec = getattr(found, "spec", None) or spec  # what runs here, with its own arguments
         lines = []
         if found.path:
             lines.append(tr("Program: {path}", path=found.path))
         else:
-            lines.append(tr("Voxling looks for: {program}", program=spec.command))  # tr: in Details of an app that was not found; {program} is a name such as grok
+            looks = (" / ".join(t.command for t in main.programs()) if main is not None and main.variants
+                     else spec.command)
+            lines.append(tr("Voxling looks for: {program}", program=looks))  # tr: in Details of an app that was not found; {program} is a name such as grok
             if found.desktop:
                 lines.append(tr("Its desktop app: {path}", path=found.desktop))  # tr: in Details; {path} is where an app's desktop app is
         lines.append(tr("Runs as: {line}", line=" ".join((found.path or spec.command, join_args(spec.args)))))  # tr: in Details: the command line Voxling runs; {line} is that command
         lines.append(tr("It runs in: {folder}", folder=cli.working_folder(spec)))
         if preset is not None and preset.mode:
             lines.append(tr("Safe mode: {mode}", mode=tr(preset.mode)))  # tr: how a command-line app runs safely; {mode} says how
-        if preset is not None and preset.install_url:
-            lines.append(tr("Its page: {link}", link=preset.install_url))  # tr: in Details; {link} is the app's official web page
+        if main is not None and main.install_url:
+            lines.append(tr("Its page: {link}", link=main.install_url))  # tr: in Details; {link} is the app's official web page
         if isinstance(last, cli.Outcome):
             if last.ok:
                 lines.append(tr("Last answer took {seconds} s.", seconds=f"{last.seconds:g}"))  # tr: in Details; {seconds} is a number
@@ -1123,7 +1145,8 @@ class ConnectionsPage(QObject):
     @staticmethod
     def _preset_text(found: "programs.Program", spec: ServerSpec) -> str:
         """The yes for a ready-made AI app, in plain words: what Voxling will do, its safe mode, which program."""
-        preset = cli_preset(spec.id)
+        main = cli_preset(spec.id)
+        preset = main.program_for(found.path) if main is not None else None
         lines = [tr("Voxling runs it hidden when you ask it something, and reads you its answer. Your question goes "  # tr: before Voxling first runs an AI app on this PC
                     "to {app}'s own service, with your account there.", app=tr(spec.name))]
         if preset is not None and preset.mode:

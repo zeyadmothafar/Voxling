@@ -37,7 +37,7 @@ import subprocess
 import sys
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -117,6 +117,9 @@ class Found:
     state: str  # INSTALLED | MISSING | SIGN_IN
     path: str = ""  # its full path ("" when missing)
     desktop: str = ""  # MISSING: its desktop app, which is installed but cannot answer Voxling (path or shortcut)
+    # The app as it runs here: for a ready-made app with more than one command-line tool, the one found (its
+    # program and arguments; ``resolved``). None: the spec as it was given.
+    spec: ServerSpec | None = field(default=None, compare=False, repr=False)
 
 
 def _expand(path: str) -> str:
@@ -148,19 +151,66 @@ def desktop_app(preset: CliPreset | None) -> str:
     return ""
 
 
-def locate(spec: ServerSpec) -> str:
-    """The full path of the app's program: the one set (a path, or a name Windows finds on PATH),
-    else the first of the ready-made app's install folders that has it. "" when there is none."""
-    found = programs.resolve(spec.command)
-    if found is not None:
-        return found.path
-    preset = cli_preset(spec.id) if spec.curated else None
-    if preset is not None:
-        for candidate in preset.known_paths:
+def _main(spec: ServerSpec) -> CliPreset | None:
+    return cli_preset(spec.id) if spec.curated else None
+
+
+def _launcher(path: str, main: CliPreset | None) -> bool:
+    """A program in the desktop app's own folder (Grok Build's ``resources\\app\\bin\\grok-build.cmd``): it opens
+    the editor, it does not answer questions, so it is never taken for the command-line tool."""
+    if main is None:
+        return False
+    where = os.path.normcase(os.path.abspath(path))
+    for candidate in main.desktop_paths:
+        folder = _expand(os.path.dirname(candidate))
+        if "%" not in folder and where.startswith(os.path.normcase(os.path.abspath(folder)) + os.sep):
+            return True
+    return False
+
+
+def _find(command: str, tool: CliPreset | None, main: CliPreset | None) -> str:
+    """The full path of ``command`` (a path, or a name Windows finds on PATH), else of the tool's other names on
+    PATH, else the first of its install folders that has it. "" when there is none."""
+    plain = not any(sep in command for sep in ("\\", "/", ":"))
+    for name in (command, *(tool.also_on_path if tool is not None and plain else ())):
+        found = programs.resolve(name)
+        if found is not None and not (plain and _launcher(found.path, main)):
+            return found.path
+    if tool is not None:
+        for candidate in tool.known_paths:
             path = _expand(candidate)
             if "%" not in path and os.path.isfile(path):
                 return os.path.abspath(path)
     return ""
+
+
+def resolved(spec: ServerSpec) -> tuple[ServerSpec, CliPreset | None]:
+    """(the app as it runs here, the ready-made tool it runs as). For a ready-made app that more than one
+    command-line tool can answer for (Grok Build: the Grok Build CLI, else Cursor's agent CLI), the first one
+    found on this PC runs, with its own arguments, answer field, sign-in and safe mode; when none is found, the
+    first. A program the user picked runs as the tool it is (by its name), and arguments, output or answer field
+    the user changed stay theirs. Any other app: the spec as it is, and its ready-made entry (or None)."""
+    main = _main(spec)
+    if main is None or not main.variants:
+        return spec, main
+    tools = main.programs()
+    if spec.command in {t.command for t in tools}:  # Voxling's own choice: the first tool on this PC
+        tool = next((t for t in tools if _find(t.command, t, main)), main)
+        command = tool.command
+    else:
+        tool, command = main.program_for(spec.command), spec.command
+    if tool is main:
+        return replace(spec, command=command), main
+    return replace(spec, command=command, args=tool.args if spec.args == main.args else spec.args,
+                   output=tool.output if spec.output == main.output else spec.output,
+                   json_field=tool.json_field if spec.json_field == main.json_field else spec.json_field), tool
+
+
+def locate(spec: ServerSpec) -> str:
+    """The full path of the app's program: the one set (a path, or a name Windows finds on PATH),
+    else the first of the ready-made app's install folders that has it. "" when there is none."""
+    spec, tool = resolved(spec)
+    return _find(spec.command, tool, _main(spec))
 
 
 def signed_in(preset: CliPreset | None) -> bool | None:
@@ -178,15 +228,16 @@ def signed_in(preset: CliPreset | None) -> bool | None:
 
 
 def detect(spec: ServerSpec) -> Found:
+    spec, tool = resolved(spec)
     path = locate(spec)
-    preset = cli_preset(spec.id) if spec.curated else None
     if not path:
-        return Found(MISSING, desktop=desktop_app(preset))
-    return Found(SIGN_IN if signed_in(preset) is False else INSTALLED, path)
+        return Found(MISSING, desktop=desktop_app(_main(spec)), spec=spec)
+    return Found(SIGN_IN if signed_in(tool) is False else INSTALLED, path, spec=spec)
 
 
 def program(spec: ServerSpec) -> programs.Program | None:
     """What the user approves for this app: the program's full path and the argument template."""
+    spec, _tool = resolved(spec)
     path = locate(spec)
     return programs.Program(path, tuple(spec.args)) if path else None
 
@@ -438,7 +489,7 @@ def looks_signed_out(stderr: str, stdout: str = "") -> bool:
 
 
 def sign_in_how(spec: ServerSpec) -> str:
-    preset = cli_preset(spec.id) if spec.curated else None
+    preset = resolved(spec)[1]
     if preset is not None and preset.sign_in_hint:
         return preset.sign_in_hint
     return N_("Open the app once yourself and sign in, then try again.")  # tr: how to sign in to a command-line app the user added
@@ -460,6 +511,7 @@ def ask(spec: ServerSpec, question: str, approved_key: str | None, *, stop: thre
     version that does not know one of its options runs with the plainer ``fallback_args``, and an account
     that may not use the model the app is set to runs once with a model from the app's own list."""
     app = spec.name
+    spec, preset = resolved(spec)
     found = program(spec)
     if found is None:
         return Outcome(False, message=missing_message(spec), code="missing")
@@ -472,7 +524,6 @@ def ask(spec: ServerSpec, question: str, approved_key: str | None, *, stop: thre
     if not os.path.isdir(cwd):
         return Outcome(False, message=fmt(N_("The working folder of {app} does not exist: {folder}"), app=app,  # tr: {folder} is a path
                                           folder=cwd[:200]), code="start")
-    preset = cli_preset(spec.id) if spec.curated else None
     template: tuple[str, ...] = tuple(found.args)
     retried = ""
     tried: set[str] = set()
@@ -607,7 +658,7 @@ STATUS_TIMEOUT_S = 15.0
 def sign_in_state(spec: ServerSpec, stop: threading.Event | None = None) -> bool | None:
     """Is the app signed in, by its own quick check (``status_args``, run hidden)? True or False, or None
     when there is no such check or it did not tell (an older version, a time-out). Blocking."""
-    preset = cli_preset(spec.id) if spec.curated else None
+    spec, preset = resolved(spec)
     path = locate(spec)
     if preset is None or not preset.status_args or not path or sys.platform != "win32":
         return None
@@ -632,7 +683,7 @@ def sign_in_state(spec: ServerSpec, stop: threading.Event | None = None) -> bool
 def sign_in_command(spec: ServerSpec) -> str | None:
     """The Command Prompt line that runs the app's own sign-in in a window the user sees, and waits for a key
     once it ends, so its last words stay readable. None when the app has no sign-in command or is missing."""
-    preset = cli_preset(spec.id) if spec.curated else None
+    spec, preset = resolved(spec)
     path = locate(spec)
     if preset is None or not preset.login_args or not path:
         return None
@@ -712,6 +763,6 @@ def read_help(path: str, cwd: str, stop: threading.Event | None = None) -> str:
 
 
 __all__ = ["Found", "Outcome", "Suggestion", "ask", "build_command", "classify", "clean_answer", "clean_question",
-           "desktop_app", "detect", "locate", "open_sign_in", "program", "read_answer", "read_help", "sign_in_command",
+           "desktop_app", "detect", "locate", "resolved", "open_sign_in", "program", "read_answer", "read_help", "sign_in_command",
            "sign_in_state", "signed_in", "suggest", "usable_model", "with_model", "working_folder", "INSTALLED",
            "MISSING", "SIGN_IN"]

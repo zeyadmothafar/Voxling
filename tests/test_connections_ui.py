@@ -171,15 +171,15 @@ def _fake_cli(tmp_path):
 
 
 def _only_codex(monkeypatch, tmp_path, mgr=None):
-    """Ready-made apps as on a PC with only a fake Codex installed, and Cursor's desktop app without its
-    command-line tool (never the real ones)."""
+    """Ready-made apps as on a PC with only a fake Codex installed, and Grok Build's desktop app (formerly Cursor)
+    without its command-line tool (never the real ones)."""
     from voxling.connections import cli
 
     fake = tmp_path / "codex.exe"
     fake.write_bytes(b"MZ")
     monkeypatch.setattr(cli, "locate", lambda spec: str(fake) if spec.id == "codex" else "")
     monkeypatch.setattr(cli, "signed_in", lambda preset: True)
-    monkeypatch.setattr(cli, "desktop_app", lambda preset: "C:\\Apps\\Cursor.exe" if preset and preset.id == "cursor"
+    monkeypatch.setattr(cli, "desktop_app", lambda preset: "C:\\Apps\\Cursor.exe" if preset and preset.id == "grok-build"
                         else "")
     monkeypatch.setattr(cli, "sign_in_state", lambda spec, stop=None: None)  # never runs a real program
     if mgr is not None:
@@ -194,9 +194,11 @@ def test_ready_made_apps_show_one_button_for_the_next_step(app, window, monkeypa
     fake = _only_codex(monkeypatch, tmp_path, mgr)
     page = win.connections
     page.refresh()
-    grok, codex, cursor = page._rows["grok"], page._rows["codex"], page._rows["cursor"]
-    assert grok["state"].text() == "Not on this PC" and grok["main"].text() == "Get it"
-    assert cursor["state"].text().startswith("The Cursor app is on this PC, but Voxling needs its command-line tool")
+    grok, codex = page._rows["grok-build"], page._rows["codex"]
+    assert "grok" not in page._rows and "cursor" not in page._rows  # Grok and Cursor are one card now
+    assert grok["head"].title_label.text() == "Grok Build" and grok["formerly"].text() == "formerly Cursor"
+    assert grok["state"].text().startswith("The Grok Build app is on this PC, but Voxling needs its command-line tool")
+    assert grok["main"].text() == "Get it"
     opened = []
     monkeypatch.setattr(W, "open_url", lambda url: opened.append(url) or True)
     grok["main"].click()
@@ -381,7 +383,7 @@ def test_a_migration_note_shows_once(app, tmp_path, monkeypatch):
         win.open_page("connections")
         page = win.connections
         notes = [page.notices.itemAt(i).widget() for i in range(page.notices.count())]
-        assert len(notes) == 1 and "ready-made Grok entry" in notes[0].message
+        assert len(notes) == 1 and "ready-made Grok Build entry" in notes[0].message
         notes[0].dismissed.emit()
         assert page.notices.count() == 0 and load_config().notices == []
     finally:
