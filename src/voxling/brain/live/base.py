@@ -68,6 +68,8 @@ class LiveUsage:
     cached_image: int = 0
     extra_usd: float = 0.0
     prices: LivePrices | None = field(default=None, compare=False, repr=False)
+    # Already in the spending ledger (a chat model books its own calls): the session counts it, books it not.
+    booked: bool = field(default=False, compare=False, repr=False)
 
     def add(self, other: "LiveUsage") -> None:
         self.in_text += other.in_text

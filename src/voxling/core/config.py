@@ -190,6 +190,14 @@ class Settings:
     # live conversation (always listening while it is on)
     interaction: str = "live"  # live (talk freely) | push (hold the shortcut to talk)
     live_model: str = "gemini-4-live"
+    # Which engine holds a conversation (brain/live/voice_parts.py): "auto" = Gemini Live or OpenAI Realtime when
+    # one of them is the provider, else the provider's own model with separate hearing and speaking; "own" =
+    # always that; "gemini" / "openai" = that speech-to-speech model with its saved key (the fastest).
+    live_engine: str = "auto"
+    # How a conversation through the provider's own model hears and speaks (voice_parts.HEAR_CHOICES and
+    # SPEAK_CHOICES, each optionally ":<model or voice>"): "auto" picks per provider.
+    live_hear: str = "auto"
+    live_speak: str = "auto"
     live_voice: str = ""  # a Gemini voice name ("" = the service's default)
     live_silence_end_s: int = 60  # end the conversation after this much silence (it costs money while open)
     live_max_minutes: int = 20  # and never let one conversation run longer than this
@@ -275,6 +283,7 @@ CHOICES: dict[str, tuple[str, ...]] = {
     "effort": ("none", "minimal", "low", "medium", "high", "xhigh", "max"),  # providers.base.EFFORT_SCALE
     "planner_speed": ("fast", "balanced", "careful"),
     "interaction": ("live", "push"),
+    "live_engine": ("auto", "own", "gemini", "openai"),  # brain.live.voice_parts.ENGINE_CHOICES
     "live_speaker": ("auto", "headphones", "speakers"),
     "live_noise_filter": ("standard", "strong"),
     "live_talk": ("little", "lot"),  # brain.live.prompt.TALK_CHOICES

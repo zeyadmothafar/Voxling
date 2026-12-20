@@ -282,12 +282,14 @@ run on a schedule.
 Turn on private mode from the tray menu, the shield in the panel, or by saying
 "private mode" (or "وضع خاص"). While it is on, Voxling saves no history, reads
 and writes no memory, keeps no request text in its log, and forgets everything
-when the conversation ends. The conversation itself still goes to Google or
-OpenAI.
+when the conversation ends. The conversation itself still goes to the AI service
+that holds it.
 
 Choose **Private and on this PC only** to keep everything on your PC. That
 needs a model running on your PC (see [Models and keys](#models-and-keys));
-online conversations, checks, pictures and web search are then refused.
+online conversations, checks, pictures and web search are then refused. A
+conversation still works when it runs wholly on your PC: a local model, Whisper
+or a speech server on your PC, and Windows voices.
 
 ## Models and keys
 
@@ -297,12 +299,12 @@ Pick a service in **Settings > Your key**. A model is written `vendor:model`.
 |---|---|---|---|
 | Google Gemini (default) | `gemini:gemini-4-hydrogen` | yes, Gemini Live | yes |
 | OpenAI | `openai:gpt-6.1-terra` | yes, OpenAI Realtime | yes |
-| Anthropic (Claude) | `anthropic:claude-opus-5-5` | with a saved Gemini or OpenAI key | no |
-| OpenRouter | `openrouter:<model>` | with a saved Gemini or OpenAI key | no |
-| Groq | `groq:<model>` | with a saved Gemini or OpenAI key | yes |
-| Ollama (on your PC) | `ollama:<model>` | no | no |
-| LM Studio (on your PC) | `lmstudio:<model>` | no | no |
-| OpenAI-compatible server | `openai-compatible:<model>` plus its address | with a saved Gemini or OpenAI key, unless it runs on your PC | no |
+| Anthropic (Claude) | `anthropic:claude-opus-5-5` | yes, slower: Whisper or a Groq key hears, Windows voices speak | no |
+| OpenRouter | `openrouter:<model>` | yes, slower: OpenRouter's Whisper hears, Windows voices speak | no |
+| Groq | `groq:<model>` | yes, slower: Groq's Whisper hears, Groq's voices speak (English, Arabic) | yes |
+| Ollama (on your PC) | `ollama:<model>` | yes, slower: Whisper or a speech server on your PC, Windows voices | no |
+| LM Studio (on your PC) | `lmstudio:<model>` | yes, slower: Whisper or a speech server on your PC, Windows voices | no |
+| OpenAI-compatible server | `openai-compatible:<model>` plus its address | yes, slower, as Claude | no |
 
 What each is for:
 
@@ -311,10 +313,17 @@ What each is for:
   web for current facts.
 - **OpenAI** also covers everything with one key, using OpenAI Realtime for
   conversations.
-- **Local models** (Ollama, LM Studio) keep typed and hold-to-talk requests
-  on your PC. Live conversations are off with them, because a conversation
-  would send your voice and screen to the cloud. For voice input on your PC,
-  install the local add-on:
+- **Every other service** talks too: Voxling hears you with a speech-to-text
+  service, the model answers in writing, and a voice reads it out, one sentence
+  at a time. That is slower than Gemini or OpenAI, which hear and speak in one
+  step. Choose what hears you and what speaks in **Settings > Conversation >
+  Who holds conversations**; with a saved Gemini or OpenAI key you can also
+  pick Gemini Live or OpenAI Realtime there.
+- **Local models** (Ollama, LM Studio) keep typed, hold-to-talk and spoken
+  requests on your PC. A conversation hears you with Whisper on your PC or a
+  speech server on your PC (such as [Speaches](https://speaches.ai), which runs
+  Whisper and voices) and answers with Windows voices, so nothing leaves your
+  PC. For Whisper inside Voxling, install the local add-on:
 
   ```powershell
   .venv\Scripts\python -m pip install -e ".[local-voice]"

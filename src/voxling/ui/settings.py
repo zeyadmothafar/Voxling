@@ -530,6 +530,34 @@ class SettingsWindow(W.Window):
             self.mute_button_row,
         )
 
+        # Which AI holds a conversation, and with the provider's own model how it hears and speaks
+        # (brain/live/voice_parts.py). Rows show only when they apply.
+        talk = self._card(page, tr("Who holds conversations"))  # tr: a group of settings: which AI hears and answers in a conversation
+        self.live_engine = W.Combo()
+        self.live_engine.setMinimumWidth(300)
+        self.live_engine.setAccessibleName(tr("Who holds conversations"))
+        self.live_engine_row = W.setting_row(tr("Conversations"), "", self.live_engine, below=True)
+        self.live_hear = W.Combo()
+        self.live_hear.setFixedWidth(280)
+        self.live_hear.setAccessibleName(tr("Hearing you"))
+        self.live_hear_row = W.setting_row(tr("Hearing you"),  # tr: a setting: what turns the user's voice into words
+                                           tr("What turns your voice into words in a conversation."), self.live_hear)
+        self.live_speak = W.Combo()
+        self.live_speak.setFixedWidth(280)
+        self.live_speak.setAccessibleName(tr("Speaking"))
+        self.live_speak_row = W.setting_row(tr("Speaking"),  # tr: a setting: the voice Voxling answers with
+                                            tr("The voice Voxling answers with in a conversation."), self.live_speak)
+        self.speech_url = W.GlassLineEdit()
+        self.speech_url.setFixedWidth(280)
+        self.speech_url.setPlaceholderText("http://localhost:8000/v1")
+        self.speech_url_row = W.setting_row(
+            tr("Speech server"),  # tr: a setting: the address of a speech program the user runs
+            tr("The address of a speech program on this PC that hears and speaks, such as Speaches (speaches.ai). "
+               "Any model it runs can hear you and answer aloud."), self.speech_url)
+        self.talk_note = W.label("", "caption", wrap=True)
+        self._rows(talk, self.live_engine_row, self.live_hear_row, self.live_speak_row, self.speech_url_row)
+        talk.addWidget(self.talk_note)
+
         ends = self._card(page, tr("When a conversation ends"))
         self.live_silence_end_s = W.Stepper(10, 600, 60, 10, tr(" s"))  # tr: unit after a number of seconds; keep the leading space
         self.live_max_minutes = W.Stepper(1, 120, 20, 1, tr(" min"))  # tr: unit after a number of minutes; keep the leading space
@@ -556,6 +584,112 @@ class SettingsWindow(W.Window):
         self.live_mute_button.toggled.connect(lambda on: self._set("live_mute_button", bool(on)))
         self.live_silence_end_s.valueChanged.connect(lambda v: self._set("live_silence_end_s", int(v)))
         self.live_max_minutes.valueChanged.connect(lambda v: self._set("live_max_minutes", int(v)))
+        self.live_engine.currentIndexChanged.connect(lambda _i: self._on_talk_part("live_engine", self.live_engine))
+        self.live_hear.currentIndexChanged.connect(lambda _i: self._on_talk_part("live_hear", self.live_hear))
+        self.live_speak.currentIndexChanged.connect(lambda _i: self._on_talk_part("live_speak", self.live_speak))
+        self.speech_url.editingFinished.connect(self._on_speech_url)
+
+    def _talk_choices(self, field: str, values: tuple[str, ...], labels: dict[str, str]) -> tuple[list, str]:
+        """(items, current) for a hearing or speaking combo: what can work now, plus the current choice."""
+        from ..brain.live import voice_parts
+        from ..brain.providers.base import read_key
+        from ..voice.stt import local_available
+
+        current = str(getattr(self.ctx.settings, field, "auto") or "auto").split(":", 1)[0].strip().lower()
+        current = current if current in values else "auto"
+        items = []
+        for value in values:
+            usable = {"local": local_available, "server": lambda: True, "windows": lambda: True,
+                      "auto": lambda: True}.get(value)
+            ok = usable() if usable is not None else bool(read_key(self.ctx.secrets, voice_parts.KEY_NAMES.get(value, value)))
+            if ok or value == current:
+                items.append((value, labels[value]))
+        return items, current
+
+    def _load_talk(self) -> None:
+        """The "Who holds conversations" card: the engine, and with the provider's own model its parts."""
+        from ..brain.live import engines, voice_parts
+        from ..brain.providers.catalog import info
+
+        s = self.ctx.settings
+        engine = engines.conversation_engine(s, self.ctx.secrets)
+        row = info(voice_parts.chat_vendor(s))
+        service = tr(row.label) if row is not None else s.vendor()
+        choices = engines.engine_choices(s, self.ctx.secrets)
+        engine_labels = {
+            "auto": tr("Automatic (recommended)"),  # tr: who holds conversations
+            "own": tr("{service}, hearing and speaking separately", service=service),  # tr: who holds conversations; {service} is the chosen AI, such as Claude
+            "gemini": tr("Gemini Live with your saved key (quickest)"),  # tr: who holds conversations
+            "openai": tr("OpenAI Realtime with your saved key (quickest)"),  # tr: who holds conversations
+        }
+        chosen = str(getattr(s, "live_engine", "auto") or "auto")
+        chosen = chosen if chosen in choices else "auto"
+        self.live_engine.set_items([(c, engine_labels[c]) for c in choices], chosen)
+        self.live_engine_row.setVisible(bool(choices))
+        own = engine == "own"
+        names = {row.id: row.label for row in W.catalog()}  # product names, as the service list shows them
+        hear_labels = {"auto": tr("Automatic"), "local": tr("Whisper on this PC"), "groq": names["groq"],
+                       "openai": names["openai"], "gemini": names["gemini"], "openrouter": names["openrouter"],
+                       "server": tr("Your speech server")}
+        speak_labels = {"auto": tr("Automatic"), "windows": tr("Windows voices (free, stay on this PC)"),
+                        "groq": tr("Groq voices (English and Arabic)"), "openai": names["openai"],
+                        "gemini": names["gemini"], "server": tr("Your speech server")}
+        items, current = self._talk_choices("live_hear", voice_parts.HEAR_CHOICES, hear_labels)
+        self.live_hear.set_items(items, current)
+        hear = voice_parts.hear_part(s, self.ctx.secrets)
+        speak = voice_parts.speak_part(s, self.ctx.secrets)
+        if current == "auto" and hear.engine:
+            self.live_hear.setToolTip(tr("Now: {service}", service=tr(hear.label)))  # tr: what the automatic choice uses right now
+        items, current = self._talk_choices("live_speak", voice_parts.SPEAK_CHOICES, speak_labels)
+        self.live_speak.set_items(items, current)
+        if current == "auto" and speak.engine:
+            self.live_speak.setToolTip(tr("Now: {service}", service=tr(speak.label)))  # tr: what the automatic choice uses right now
+        url = voice_parts.speech_url(s)
+        if not self.speech_url.hasFocus():
+            self.speech_url.setText(url)
+        self.live_hear_row.setVisible(own)
+        self.live_speak_row.setVisible(own)
+        self.speech_url_row.setVisible(own and bool(url or "server" in (hear.engine, speak.engine)
+                                                    or str(s.live_hear).startswith("server")
+                                                    or str(s.live_speak).startswith("server")))
+        if own:
+            lines = [tr(line) for line in voice_parts.describe(s, self.ctx.secrets) if line]
+        else:
+            lines = [tr(engines.note(s, self.ctx.secrets))]
+        self.talk_note.setText(" ".join(lines))
+
+    def _on_talk_part(self, field: str, combo) -> None:
+        if self._loading:
+            return
+        value = combo.data() or "auto"
+        old = str(getattr(self.ctx.settings, field, "auto") or "auto")
+        if old.split(":", 1)[0] == value:
+            return  # the same engine: keep a model or voice typed into the settings file
+        self._set(field, value)
+        self._loading = True
+        try:
+            self._load_talk()
+            self._load_live_model()
+        finally:
+            self._loading = False
+
+    def _on_speech_url(self) -> None:
+        if self._loading:
+            return
+        from ..brain.live.voice_parts import SPEECH_URL_KEY
+
+        url = self.speech_url.text().strip()
+        urls = dict(self.ctx.settings.base_urls)
+        if url:
+            urls[SPEECH_URL_KEY] = url
+        else:
+            urls.pop(SPEECH_URL_KEY, None)
+        self._set("base_urls", urls)
+        self._loading = True
+        try:
+            self._load_talk()
+        finally:
+            self._loading = False
 
     def _load_conversation(self) -> None:
         s = self.ctx.settings
@@ -595,6 +729,7 @@ class SettingsWindow(W.Window):
         self.live_mute_button.set_checked(bool(getattr(s, "live_mute_button", True)))
         self.live_silence_end_s.set_value(s.live_silence_end_s)
         self.live_max_minutes.set_value(s.live_max_minutes)
+        self._load_talk()
 
     def _on_interaction(self, value: str) -> None:
         self.interaction_row.description_label.setText(tr(INTERACTION_HELP.get(value, "")))
@@ -700,7 +835,9 @@ class SettingsWindow(W.Window):
         if not self.live_model.hasFocus():
             self.live_model.setText(engines.model_for(s, live) if live else "")
         models = engines.models_for(live)
-        self.live_model.setPlaceholderText(models[0] if models else tr("Not available"))  # tr: no conversation model
+        own = engines.conversation_engine(s, self.ctx.secrets) == "own"
+        self.live_model.setPlaceholderText(models[0] if models else tr("The main model") if own  # tr: conversations use the model chosen above
+                                           else tr("Not available"))  # tr: no conversation model
         about = tr(engines.note(s, self.ctx.secrets))
         if live and len(models) > 1:
             about += " " + tr("Options: {models}.", models=", ".join(models))  # tr: {models} lists model names
@@ -1033,7 +1170,7 @@ class SettingsWindow(W.Window):
                 return tr("No OpenAI key is saved, so Windows voices read the answers.")
             return tr("Sends the answer's text to OpenAI. Costs a little.")  # tr: under the choice of voice
         if choice == "match":
-            return tr("Conversations are off with this AI, so Windows voices read the answers.")
+            return tr("Windows voices read these answers. Conversations use the voice chosen on the Conversation page.")
         return ""
 
     def _fill_voices(self, choice: str) -> None:

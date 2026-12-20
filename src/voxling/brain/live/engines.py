@@ -1,15 +1,16 @@
 """Which engine a live conversation uses: it follows the provider the user picked.
 
-Gemini (Gemini Live) and OpenAI (the Realtime API) can hold a spoken conversation. With another
-cloud provider (Claude, Groq, OpenRouter, a compatible server), a conversation uses a saved Gemini
-key, or else a saved OpenAI key, and the Settings page says so. With a model on this PC (Ollama,
-LM Studio) no conversation starts: the voice and the screen would leave the PC.
+Gemini (Gemini Live) and OpenAI (the Realtime API) hear and speak inside the model. Every other provider
+(Claude, Groq, OpenRouter, a compatible server, Ollama, LM Studio) talks through its own chat model, with
+separate hearing and speaking (``cascade.py``, parts chosen in ``voice_parts.py``): slower, and Settings
+says so. ``Settings.live_engine`` can instead send a conversation to Gemini Live or OpenAI Realtime with
+a saved key (never with a model on this PC: the voice and the screen would leave the PC).
 """
 from __future__ import annotations
 
 from typing import Any
 
-from ...core.text import N_, fmt
+from ...core.text import N_, fmt, join
 
 LIVE_VENDORS = ("gemini", "openai")  # providers with a speech-to-speech model Voxling can drive
 LABELS = {"gemini": "Google Gemini", "openai": "OpenAI"}
@@ -46,17 +47,39 @@ def _local(settings: Any) -> bool:
     return vendor in ("ollama", "lmstudio") or self_hosted(getattr(settings, "provider", "") or "", settings)
 
 
-def conversation_vendor(settings: Any, secrets: Any) -> str:
-    """"gemini", "openai", or "" when no conversation can start with this provider."""
+def conversation_engine(settings: Any, secrets: Any) -> str:
+    """"gemini", "openai" (their speech-to-speech models), "own" (the provider's own chat model with
+    separate hearing and speaking), or "" for the demo (its practice conversation is scripted)."""
     vendor = _vendor(settings)
-    if vendor in LIVE_VENDORS:
-        return vendor
-    if _local(settings):
+    if vendor == "demo":
         return ""
-    for candidate in LIVE_VENDORS:  # another cloud provider: a saved Gemini key, then an OpenAI one
-        if _has_key(secrets, candidate):
-            return candidate
-    return ""
+    if _local(settings):
+        return "own"  # the automatic choice never sends the voice and the screen of a local model online
+    choice = str(getattr(settings, "live_engine", "auto") or "auto").strip().lower()
+    if choice in LIVE_VENDORS and (vendor == choice or _has_key(secrets, choice)):
+        return choice
+    if choice in ("auto", *LIVE_VENDORS) and vendor in LIVE_VENDORS:
+        return vendor
+    return "own"
+
+
+def conversation_vendor(settings: Any, secrets: Any) -> str:
+    """"gemini" or "openai" when one of their speech-to-speech models holds the conversation, else ""."""
+    engine = conversation_engine(settings, secrets)
+    return engine if engine in LIVE_VENDORS else ""
+
+
+def engine_choices(settings: Any, secrets: Any) -> list[str]:
+    """The ``live_engine`` values worth offering in Settings for this provider and these keys."""
+    if _vendor(settings) == "demo" or _local(settings):
+        return []
+    out = ["auto"]
+    if _vendor(settings) in LIVE_VENDORS:
+        out.append("own")
+    out += [v for v in LIVE_VENDORS if v != _vendor(settings) and _has_key(secrets, v)]
+    if _vendor(settings) not in LIVE_VENDORS and len(out) == 1:
+        return []  # nothing to choose: the provider's own model it is
+    return out
 
 
 def openai_models() -> tuple[str, ...]:
@@ -99,34 +122,37 @@ def set_model(settings: Any, vendor: str, model: str) -> None:
 
 
 def note(settings: Any, secrets: Any) -> str:
-    """One plain sentence (English, wrapped for translation) on what a conversation uses right now."""
+    """Plain sentences (English, wrapped for translation) on what a conversation uses right now."""
     vendor = _vendor(settings)
-    live = conversation_vendor(settings, secrets)
-    if live and live == vendor:
-        return fmt("Conversations use {service}, your chosen provider.", service=LABELS[live])
-    if live:
-        return fmt("Your provider can't hold a spoken conversation, so conversations use your saved {service} key.",
-                   service=LABELS[live])
-    if _local(settings):
-        return N_("Conversations aren't available with a model on this PC: they would send your voice and screen "
-                  "online. Hold the shortcut to talk instead.")
-    return N_("Your provider can't hold a spoken conversation. Save a Gemini or OpenAI key to talk freely, or hold "
-              "the shortcut to talk.")
+    engine = conversation_engine(settings, secrets)
+    if engine in LIVE_VENDORS and engine == vendor:
+        return fmt("Conversations use {service}, your chosen provider.", service=LABELS[engine])
+    if engine in LIVE_VENDORS:
+        return fmt("Conversations use {service} with your saved key: the quickest way to talk.",
+                   service=LABELS[engine])
+    if engine == "own":
+        from . import voice_parts
+
+        return join(*(line for line in voice_parts.describe(settings, secrets) if line))  # each part translated
+    return N_("The demo's practice conversation is scripted and needs no key.")
 
 
 def make_conversation_backend(settings: Any, secrets: Any):
     """The live backend for the user's provider. Raises ProviderError when none can be used."""
-    from ..providers.base import ProviderError
-
-    vendor = conversation_vendor(settings, secrets)
-    if vendor == "openai":
+    engine = conversation_engine(settings, secrets)
+    if engine == "openai":
         from .openai_realtime import make_openai_live_backend
 
         return make_openai_live_backend(settings, secrets)
-    if vendor == "gemini":
+    if engine == "gemini":
         from .gemini import make_live_backend
 
         return make_live_backend(settings, secrets)
-    raise ProviderError(N_("Your provider can't hold a spoken conversation."), status=400,
-                        hint=N_("Save a Gemini or OpenAI key in Settings > Your key, or choose \"Hold to talk\" in "
-                                "Settings > Conversation."))
+    if engine == "own":
+        from .voice_parts import make_cascade_backend
+
+        return make_cascade_backend(settings, secrets)
+    from ..providers.base import ProviderError
+
+    raise ProviderError(N_("The demo has no real conversation."), status=400,
+                        hint=N_("Pick a provider and save its key in Settings > Your key."))

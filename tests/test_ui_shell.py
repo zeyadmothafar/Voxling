@@ -597,8 +597,9 @@ def test_footer_says_where_the_screen_goes(app, ctx, keep, monkeypatch):
     monkeypatch.setattr(W, "voice_vendor", lambda settings, secrets=None: None)
     panel = Panel(ctx)
     keep(panel)
-    # Talking freely with Claude, a conversation uses a saved Gemini key: the footer says so.
+    # Talking freely with Claude, and conversations set to Gemini Live with a saved key: the footer says so.
     ctx.secrets.set("gemini", "saved-gemini-key")
+    ctx.settings.live_engine = "gemini"
     ctx.bridge.settingsChanged.emit()
     assert panel.privacy.text() == (
         "In a conversation your screen and voice go to Google Gemini; typed requests go to Anthropic.")
@@ -2047,8 +2048,10 @@ def test_conversation_and_look_settings_apply_at_once(app, ctx, keep):
     changed(win.live_captions.click, "live_captions", False)
     changed(win.live_silence_end_s.plus.click, "live_silence_end_s", 70)
     changed(win.live_max_minutes.minus.click, "live_max_minutes", 19)
-    # With Claude chosen, conversations use a saved Gemini key: the field shows Gemini's model.
+    # With Claude chosen, conversations go through Claude itself unless the user picks Gemini Live with a
+    # saved Gemini key: then the field shows Gemini's model.
     ctx.secrets.set("gemini", "saved-gemini-key")
+    ctx.settings.live_engine = "gemini"
     win.refresh()
     assert win.live_model.isEnabled() and "Gemini" in win.live_model_row.description_label.text()
     win.live_model.setText("gemini-4-live-preview")
@@ -2894,8 +2897,8 @@ def test_the_conversation_model_follows_the_provider(app, ctx, keep):
     win = SettingsWindow(ctx)
     keep(win)
     win.open_page("models")
-    # Claude with no Gemini or OpenAI key: no conversation engine, so the field is off and says why.
-    assert not win.live_model.isEnabled() and "can't hold a spoken conversation" in win.live_model_row.description_label.text()
+    # Claude with no key that can hear: conversations run through Claude itself, and the line says what is missing.
+    assert not win.live_model.isEnabled() and "can't start yet" in win.live_model_row.description_label.text()
     ctx.secrets.set("openai", "saved-openai-key")
     ctx.settings.provider = "openai:gpt-6.1-terra"
     win.refresh()
@@ -2913,6 +2916,38 @@ def test_the_conversation_model_follows_the_provider(app, ctx, keep):
     ctx.settings.provider = "ollama:qwen3-vl:8b"
     win.refresh()
     assert not win.live_model.isEnabled() and "on this PC" in win.live_model_row.description_label.text()
+
+
+def test_the_conversation_page_says_how_claude_and_a_local_model_hear_and_speak(app, ctx, keep, monkeypatch):
+    import voxling.voice.stt as stt
+
+    monkeypatch.setattr(stt, "local_available", lambda: False)
+    ctx.settings.provider = "anthropic:claude-opus-5-5"
+    ctx.secrets.set("groq", "gsk_saved_groq_key_0123")
+    win = SettingsWindow(ctx)
+    keep(win)
+    win.open_page("conversation")
+    assert not win.live_hear_row.isHidden() and not win.live_speak_row.isHidden()
+    note = win.talk_note.text()
+    assert "Groq" in note and "Windows voices" in note and "slower" in note
+    assert win.live_engine_row.isHidden(), "no Gemini or OpenAI key: nothing else could hold it"
+    ctx.secrets.set("gemini", "saved-gemini-key")
+    win.refresh()
+    assert not win.live_engine_row.isHidden() and win.live_engine.findData("gemini") >= 0
+    win.live_engine.setCurrentIndex(win.live_engine.findData("gemini"))
+    assert ctx.settings.live_engine == "gemini" and win.live_hear_row.isHidden()
+    assert "quickest" in win.talk_note.text()
+    win.live_engine.setCurrentIndex(win.live_engine.findData("auto"))
+    win.live_hear.setCurrentIndex(win.live_hear.findData("server"))
+    assert ctx.settings.live_hear == "server" and not win.speech_url_row.isHidden()
+    assert "can't start yet" in win.talk_note.text()
+    win.speech_url.setText("http://localhost:8000/v1")
+    win.speech_url.editingFinished.emit()
+    assert ctx.settings.base_urls["speech"] == "http://localhost:8000/v1"
+    ctx.settings.provider = "ollama:qwen3-vl:8b"
+    win.live_speak.setCurrentIndex(win.live_speak.findData("server"))
+    win.refresh()
+    assert "Everything stays on this PC" in win.talk_note.text() and win.live_engine_row.isHidden()
 
 
 def test_the_voice_page_follows_the_provider_and_keys(app, ctx, keep, monkeypatch):
@@ -3000,7 +3035,7 @@ def test_the_speaking_card_with_another_provider(app, ctx, keep):
     assert win.tts_enabled_row.description_label.text() == "For typed requests and hold-to-talk."
     assert win.open_conversation_voice.isHidden()
     assert _items(win.tts_engine)[0] == ("match", "Same voice as conversations")
-    assert "Windows voices read the answers" in win.tts_engine_row.description_label.text()
+    assert "Windows voices read these answers" in win.tts_engine_row.description_label.text()
     assert _items(win.tts_voice)[0] == ("", "System default")  # the Windows voice reads, so its voices show
     win.tts_voice.setCurrentIndex(win.tts_voice.findData("voice-2"))
     assert ctx.settings.tts_voice == "voice-2" and ctx.settings.live_voice == ""
