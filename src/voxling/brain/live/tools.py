@@ -1242,6 +1242,10 @@ def _load_ocr() -> Any:
 # --------------------------------------------------------------------------- the tools
 
 
+# A line that carries on the one before it (the live service cuts a long request into lines).
+_CONTINUES = re.compile(r"^\s*(?:and|then|also|after that|و|ثم|وبعدين|بعدين|وكمان)(?:\s|$|,)", re.I)
+
+
 class LiveTools:
     """Carries out the live model's tool calls. ``host`` is the ``LiveSession``."""
 
@@ -1294,6 +1298,7 @@ class LiveTools:
         self._cur_label = ""
         self._resuming: Pending | None = None  # the parked step running again after the user's yes
         self._act_input = False  # the act running now has used the real mouse or keyboard
+        self._body_aimed = False  # this act clicked or focused a web email's body (a paste with no target lands there)
         self._line_vias: list[str] = []  # how each command of the line running now was done
         self._continuations: set[asyncio.Future] = set()
         self.job: asyncio.Task | None = None
@@ -2002,6 +2007,7 @@ class LiveTools:
         await self.drop_pending("moved_on")  # the user spoke since: they moved on
         self._before_open = True
         self._act_input = False
+        self._body_aimed = False
         try:
             return await self._run_lines(lines, [], 0, ink_only=False)
         finally:
@@ -2204,6 +2210,13 @@ class LiveTools:
                     _kind("chart_drag")
                     results.append(f"Line {i + 1} not done: {error}")
                     return await self._outcome(False, results)
+            if not ink_only and mode in ("background", "drive"):
+                error = self._mail_body_typing(prep, obs)
+                if error:
+                    _kind("mail_body")
+                    log.info("live: act would paste or type into a web email body that has text; refused")
+                    results.append(f"Line {i + 1} not done: {error}")
+                    return await self._outcome(False, results)
             if not ink_only and mode in ("background", "drive") and self._calendar_save(prep, obs):
                 error = await self._calendar_problem(obs)
                 if error:
@@ -2219,6 +2232,53 @@ class LiveTools:
                 return out
             obs = await self._after(prep.commands, obs)
         return await self._outcome(True, results)
+
+    def _mail_body_typing(self, prep, obs: Observation) -> str:
+        """Typing or pasting with act into the body of a Gmail or Outlook-on-the-web email that already has text:
+        refused, with the skill to use. It adds to the text: on 20 Dec four pastes left the English and two Arabic
+        copies in one body. An empty body takes typed text as before, and so does every other field."""
+        win, table = obs.window, obs.table
+        if win is None or table is None:
+            return ""
+        from ...skills import webmail
+
+        if not webmail.service_of(str(win.title or "")):
+            return ""
+        bodies = webmail._field(table.elements, webmail.BODY_NAMES)
+        if len(bodies) != 1:
+            return ""
+        body = bodies[0]
+
+        def on_body(cmd: Command) -> bool:
+            if cmd.n is not None:
+                return cmd.n == body.n
+            if cmd.has_point and cmd.x is not None and cmd.y is not None:
+                hit = table.at(cmd.x, cmd.y)
+                return hit is not None and hit.n == body.n
+            return False
+
+        typing = [c for c in prep.commands if c.verb == "type"]
+        if not typing:
+            if any(c.verb in ("click", "double", "focus") and on_body(c) for c in prep.commands) or (
+                    prep.element is not None and prep.element.n == body.n):
+                self._body_aimed = True
+            return ""
+        if not str(body.value or "").strip():
+            return ""  # an empty body: nothing to add to
+        try:
+            if not self.skills.enabled or "web.mail_draft" not in self.skills.names():
+                return ""  # no skill can do it: the keyboard is the only way
+        except Exception:  # noqa: BLE001 - cannot tell: the skill is the safer way
+            pass
+        lands = any(on_body(c) or (c.n is None and not c.has_point and (
+            body.focused or self._body_aimed or any(on_body(k) for k in prep.commands))) for c in typing)
+        if not lands:
+            return ""
+        return ("the email's body already has text, and typing or pasting into it adds to that text (that left "
+                "duplicate paragraphs, and two languages, in one email). Nothing was typed. To change the body, call "
+                "the skill tool with name \"web.mail_draft\" and args {\"edit\": true, \"body\": the COMPLETE "
+                "new body}: it replaces the whole body, once, and checks it (for a translation, the whole translated "
+                "text; add \"rtl\": true for right to left). To see what the body holds now: web.mail_read.")
 
     async def _chart_drag(self, prep, obs: Observation, line: str) -> str:
         """A drag in Excel that would grab a chart: nothing is dragged, the model is sent to the chart skill.
@@ -2673,7 +2733,15 @@ class LiveTools:
         if pc is None or pc.decision.done():
             if self.skills.drafts.save.hear(text):
                 return  # "on the desktop": the answer to "where should I save it?", the same request goes on
+            before = self.skills.drafts.save
             self.skills.drafts = DraftTracker(text)
+            if _CONTINUES.match(text) and (before.request or before.folder is not None or before.heard is not None):
+                # "And then attach this file": the rest of the line before ("save the file on my desktop"), which
+                # the service cut in two. Where that line said to save still holds.
+                from ...core.save_place import SaveJob
+
+                self.skills.drafts.save = SaveJob(f"{before.request} {text}".strip(), folder=before.folder,
+                                                  heard=before.heard, sources=list(before.sources))
             if self._calendar and self.skills.drafts.calendar_edit:
                 # "Fix that time" can arrive as a new turn. Keep the goal
                 # until an explicit correction or a new calendar call replaces it.

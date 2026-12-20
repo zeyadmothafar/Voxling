@@ -1736,11 +1736,31 @@ def _source_risk(raws: list[Any], ctx: SkillContext) -> Risk:
             return Risk("deny", fmt('Voxling will not read "{path}" because it looks like a key or password store.',
                                     path=str(p)), "privacy")
         kind = area(p, ctx)
-        if kind:
+        if kind and _needs_asking(p, ctx, kind):
             # "privacy", as for files.read: a kind the user's confirmation setting never skips
             return Risk("confirm", fmt('"{path}" is in {area}, so Voxling asks before reading it.', path=str(p),
                                        area=_area_label(kind)), "privacy")
     return SAFE
+
+
+def _needs_asking(p: Path, ctx: SkillContext, kind: str) -> bool:
+    """A file in a protected area is asked about before it is read, except one Voxling made in this conversation and
+    one in the profile of a user this PC does not have ("C:\\Users\\User\\Desktop\\...", a guessed name): there is
+    nothing there to read, and the run says there is no such file. On 20 Dec reading the document Voxling had just
+    saved waited for a yes that never came, then went through at once with its real path."""
+    made = {os.path.normcase(str(m)) for m in getattr(ctx, "made", ()) or () if m}
+    if os.path.normcase(str(p)) in made:
+        return False
+    if kind == "user":
+        from .files import _users_root
+
+        try:
+            root = _users_root()
+            rel = p.relative_to(root)
+            return not rel.parts or (root / rel.parts[0]).exists()
+        except (ValueError, OSError):
+            return True
+    return True
 
 
 def _source_paths(args: dict[str, Any]) -> list[Any]:
@@ -1760,13 +1780,29 @@ def _sources_risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
 
 
 def _found(raw: Any, ctx: SkillContext) -> Any:
-    """A bare name found the way the run will find it; left as it is when it cannot be (the run says why)."""
+    """A bare name found the way the run will find it; left as it is when it cannot be (the run says why). A path
+    that leads to no file ("C:\\Users\\User\\Desktop\\Summary.docx", a folder guessed wrong) means the file of that
+    name Voxling made in this conversation, else the one in the user's Desktop, Documents or Downloads, when there
+    is exactly one."""
     if not isinstance(raw, str) or not raw.strip():
         return raw
     try:
-        return str(ctx.find_existing(raw))
+        found = ctx.find_existing(raw)
     except (ValueError, OSError):
         return raw
+    try:
+        if found.exists():
+            return str(found)
+        name = PureWindowsPath(raw.strip().strip("\"'")).name
+        if not name or name == raw.strip().strip("\"'"):
+            return str(found)  # a bare name: find_existing looked for it already
+        made = [Path(m) for m in getattr(ctx, "made", ()) or () if m and Path(m).name.casefold() == name.casefold()]
+        if made and made[-1].is_file():
+            return str(made[-1])
+        again = ctx.find_existing(name)
+        return str(again) if again.is_file() else str(found)
+    except (ValueError, OSError):
+        return str(found)
 
 
 async def _prepare_sources(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any]:
@@ -4205,11 +4241,21 @@ async def _word_new(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     if target:
         _ready_to_write(target[0])
 
+    into = _str(args, "document")
+
     def work(com: ComLayer) -> dict[str, Any]:
-        app, _ = _get_app(com, WORD, start=True)
-        doc = app.Documents.Add()
+        app, _ = _get_app(com, WORD, start=not into)
+        if into:
+            # The document this conversation already made (``SkillRunner.same_document``): its text is replaced,
+            # so asking again ("more detailed", "in Arabic") changes it instead of opening a second one.
+            doc = _document(app, into)
+            doc.Content.Text = ""
+        else:
+            doc = app.Documents.Add()
         n, first = _word_write(doc, paras)
         out: dict[str, Any] = {"document": doc.Name, "paragraphs": n}
+        if into:
+            out["replaced"] = True
         since = time.time()
         if target:
             _word_save_as(app, doc, *target)
@@ -4229,6 +4275,9 @@ async def _word_new(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     data = await _job("Word", work, FILE_TIMEOUT_S if target else CALL_TIMEOUT_S)
     back = _read_back(data)
     said = f"Created {data['document']} in Word with {data['paragraphs']} paragraphs"
+    if data.get("replaced"):
+        said = (f"Replaced the text of {data['document']}, the Word document made earlier in this conversation, with "
+                f"{data['paragraphs']} paragraphs (no second document was made)")
     if data.get("format") == "pdf":
         said += f", and saved a PDF of it to {data['path']}"
     elif data.get("path"):
@@ -4395,6 +4444,7 @@ async def _word_save(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     def work(com: ComLayer) -> dict[str, Any]:
         app, _ = _get_app(com, WORD, start=False)
         doc = _document(app, name)
+        was = str(doc.Name)
         since = time.time()
         if target is None:
             if not doc.Path:
@@ -4404,7 +4454,7 @@ async def _word_save(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                     _READ_BACK: _look("office.word_save", lambda: _saved_in_place(doc, "Word"))}
         path, kind = target
         _word_save_as(app, doc, path, kind)
-        return {"document": doc.Name, "path": str(path), "format": kind,
+        return {"document": doc.Name, "was": was, "path": str(path), "format": kind,
                 _READ_BACK: _look("office.word_save", lambda: _saved_as(doc, path, since, kind == "docx"))}
 
     data = await _job("Word", work, FILE_TIMEOUT_S)
@@ -4432,9 +4482,13 @@ _add("office.word_new",
          "title": {"type": "string", "description": "The document's title, first, in Word's Title style."},
          "paragraphs": _PARAS_PARAM, "text": _TEXT_PARAM,
          "path": {"type": "string", "description": "Optional: save it there too, e.g. Documents\\Summary.docx; "
-                                                   "a bare name goes in Documents."}}},
+                                                   "a bare name goes in Documents."},
+         "document": {"type": "string", "x-unlisted": True,
+                      "description": "Voxling's own: an open document whose text is replaced instead of making a "
+                                     "new one (set by the runner for the document this conversation made)."}}},
      _word_new,
-     lambda a: f"Create a Word document with {len(_safe_paras(a))} paragraphs"
+     lambda a: (f"Replace the text of {a['document']} with {len(_safe_paras(a))} paragraphs" if a.get("document")
+                else f"Create a Word document with {len(_safe_paras(a))} paragraphs")
                + (f" and save it to {a['path']}." if a.get("path") else "."),
      lambda a, ctx: _save_risk("Word", _WORD_SAVE_TYPES)(a, ctx) if a.get("path") else SAFE)
 
@@ -5544,16 +5598,62 @@ def _unsaved_open(com: ComLayer, wanted: str) -> tuple[str, str, str, str] | Non
             name = str(getattr(doc, "Name", "") or "")
             if str(getattr(doc, "Path", "") or "") or name.casefold() != stem:
                 continue
-            title = ""
-            if progid == WORD:
-                try:
-                    title = _file_name_from(str(doc.Content.Text)[:400])
-                except Exception:  # noqa: BLE001 - the document's own name will do
-                    title = ""
-            elif progid == POWERPOINT:
-                title = _first_slide_title(doc)  # "Solar power.pptx", not "Presentation1.pptx"
-            return skill, key, name, f"{title or name}.{ext}"
+            return skill, key, name, _title_file_name(progid, doc, name, ext)
     return None
+
+
+def _title_file_name(progid: str, doc: Any, name: str, ext: str) -> str:
+    """The file name for a never-saved document: from its title ("Financial summary.docx"), else its own name."""
+    title = ""
+    if progid == WORD:
+        try:
+            title = _file_name_from(str(doc.Content.Text)[:400])
+        except Exception:  # noqa: BLE001 - the document's own name will do
+            title = ""
+    elif progid == POWERPOINT:
+        title = _first_slide_title(doc)  # "Solar power.pptx", not "Presentation1.pptx"
+    return f"{title or name}.{ext}"
+
+
+_ACTIVE_DOC = {WORD: "ActiveDocument", EXCEL: "ActiveWorkbook", POWERPOINT: "ActivePresentation"}
+
+
+def _never_saved(com: ComLayer, skill: str, wanted: str) -> tuple[str, str, str] | None:
+    """(document argument, the open document's name, file name) when the document a save skill would save (the one
+    named, else the active one) was never saved; None when it has a file, or nothing is open."""
+    for progid, _collection, save_skill, key, ext in _UNSAVED_KINDS:
+        if save_skill != skill:
+            continue
+        if wanted:
+            hit = _unsaved_open(com, wanted)
+            return (key, hit[2], hit[3]) if hit is not None and hit[0] == skill else None
+        app = com.active(progid)
+        if app is None:
+            return None
+        try:
+            doc = getattr(app, _ACTIVE_DOC[progid])
+            name, folder = str(doc.Name or ""), str(doc.Path or "")
+        except Exception:  # noqa: BLE001 - nothing active
+            return None
+        if folder or not name:
+            return None
+        return key, name, _title_file_name(progid, doc, name, ext)
+    return None
+
+
+async def never_saved_file(skill: str, args: dict[str, Any]) -> tuple[str, str, str] | None:
+    """For a save without a path (office.word_save, excel_save, ppt_save): (document argument, its open name, a file
+    name) when that document has never been saved, so it has no file to save over: the runner then saves it as a
+    new file, where Voxling saves new files (the place the user named, or the question where to save). None: it has
+    a file (it is saved in place, which asks first), or this can't be told."""
+    key = next((k for _p, _c, sk, k, _e in _UNSAVED_KINDS if sk == skill), "")
+    if not key or args.get("path"):
+        return None
+    wanted = str(args.get(key) or "").strip()
+    try:
+        return await _job("Office", lambda com: _never_saved(com, skill, wanted))
+    except Exception:  # noqa: BLE001 - cannot tell: the save goes as before
+        return None
 
 
 async def save_unsaved_attachments(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any] | SkillResult:

@@ -54,6 +54,7 @@ import logging
 import re
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 from typing import Any, Callable, Iterable
 from urllib.parse import quote, urlencode
@@ -244,6 +245,11 @@ def _user32() -> Any:
         u.SendMessageTimeoutW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM, W.UINT, W.UINT,
                                           ctypes.POINTER(ctypes.c_size_t)]
         u.SendMessageTimeoutW.restype = ctypes.c_ssize_t
+        u.MapVirtualKeyW.argtypes = [W.UINT, W.UINT]
+        u.MapVirtualKeyW.restype = W.UINT
+        u.AttachThreadInput.argtypes = [W.DWORD, W.DWORD, W.BOOL]
+        u.GetKeyboardState.argtypes = [ctypes.c_void_p]
+        u.SetKeyboardState.argtypes = [ctypes.c_void_p]
         _u32 = u
     return _u32
 
@@ -506,6 +512,48 @@ def _real_click_windows(hwnd: int, x: int, y: int) -> str:
     return ""
 
 
+VK_CONTROL, VK_LCONTROL = 0x11, 0xA2
+WM_KEYDOWN, WM_KEYUP = 0x0100, 0x0101
+_KEY_SETTLE_S = 0.35  # the browser reading the posted keys while Ctrl reads as held
+
+
+def _key_lparam(vk: int, up: bool) -> int:
+    scan = int(_user32().MapVirtualKeyW(vk, 0)) & 0xFF
+    lp = 1 | (scan << 16)
+    return lp | (1 << 30) | (1 << 31) if up else lp
+
+
+def _post_ctrl_key_windows(hwnd: int, letter: str) -> bool:
+    """Ctrl+``letter`` (v: paste, z: undo) posted to the browser window as key messages: no real keyboard, and
+    only that window gets it. Chromium reads the Ctrl state of its own input thread, so for the moment the keys
+    are read that state says Ctrl is down (its thread's input is joined to Voxling's, then let go)."""
+    u = _user32()
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    vk = ord(letter.upper())
+    tid = int(u.GetWindowThreadProcessId(hwnd, None) or 0)
+    me = int(k.GetCurrentThreadId())
+    if not tid:
+        return False
+    joined = bool(u.AttachThreadInput(me, tid, True))
+    state = (ctypes.c_ubyte * 256)()
+    saved = None
+    try:
+        if joined and u.GetKeyboardState(state):
+            saved = bytes(state)
+            state[VK_CONTROL] = state[VK_LCONTROL] = 0x80
+            u.SetKeyboardState(state)
+        sent = all(bool(u.PostMessageW(hwnd, msg, key, _key_lparam(key, msg == WM_KEYUP)))
+                   for msg, key in ((WM_KEYDOWN, VK_CONTROL), (WM_KEYDOWN, vk), (WM_KEYUP, vk),
+                                    (WM_KEYUP, VK_CONTROL)))
+        time.sleep(_KEY_SETTLE_S)
+        return sent
+    finally:
+        if saved is not None:
+            u.SetKeyboardState((ctypes.c_ubyte * 256)(*saved))
+        if joined:
+            u.AttachThreadInput(me, tid, False)
+
+
 def _safe_word(text: Any, limit: int = 32) -> str:
     """A class name, program or automation id for the log: letters, digits and ``_-.:#`` only."""
     return re.sub(r"[^A-Za-z0-9_.:#-]", "", str(text or ""))[:limit] or "-"
@@ -574,6 +622,27 @@ class MailUI:
 
     def select_text(self, element: Any) -> bool:
         return bool(self._uia.select_text(element))
+
+    def read_text(self, element: Any) -> str | None:
+        return self._uia.full_text(element)
+
+    def post_ctrl_key(self, hwnd: int, letter: str) -> bool:
+        return _post_ctrl_key_windows(hwnd, letter)
+
+    def clipboard_save(self) -> Any:
+        from voxling.win.input import clipboard_save
+
+        return clipboard_save()
+
+    def clipboard_put(self, text: str, html: str | None, rtl: bool) -> int | None:
+        from voxling.win.input import clipboard_put
+
+        return clipboard_put(text, html, rtl)
+
+    def clipboard_restore(self, saved: Any, seq: int | None) -> bool:
+        from voxling.win.input import clipboard_restore
+
+        return clipboard_restore(saved, seq)
 
 
 # Tests replace these; they are looked up at call time.
@@ -1029,9 +1098,224 @@ def _field(elements: Iterable[Any], names: Iterable[str], roles: tuple[str, ...]
             and _starts(_name(e), names)]
 
 
+# Marks a page may put in text that a reader cannot see (zero width, direction marks, soft hyphens).
+_INVISIBLE = re.compile("[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]")
+BODY_READ_MAX = 6000  # characters of the body the model gets back
+PASTE_WAIT_S = 4.0  # the page taking the pasted body
+UNDO_WAIT_S = 3.0
+
+
 def _flat(text: Any) -> str:
-    """Text to compare a field with: no white space (the browser joins paragraphs without new lines)."""
-    return "".join(str(text or "").split())
+    """Text to compare a field with: no white space (the browser joins paragraphs without new lines) and no
+    invisible marks."""
+    return "".join(_INVISIBLE.sub("", str(text or "")).split())
+
+
+def _body(ui: Any, hwnd: int) -> Any | None:
+    found = _field(ui.elements(hwnd), BODY_NAMES)
+    return found[0] if len(found) == 1 else None
+
+
+def body_text(ui: Any, element: Any) -> str:
+    """All of the body's text (the controls table keeps only its start)."""
+    read = getattr(ui, "read_text", None)
+    text = read(element) if read is not None else None
+    if text is None:
+        text = getattr(element, "value", None)
+    return str(text or "")
+
+
+_WORD = re.compile(r"\d+|[^\W\d_]+")
+
+
+def _words(text: Any) -> Counter:
+    """The words and numbers of a text, counted. Chromium reads a right-to-left line that holds numbers back with
+    its pieces in another order (20 Dec, "2,201,000" read before the Arabic words around it), so the body is
+    compared by what it holds, and how often, not by where each piece sits."""
+    return Counter(_WORD.findall(_INVISIBLE.sub("", str(text or "")).casefold()))
+
+
+def body_check(now: str, new: str, before: str) -> str:
+    """How the body reads after a change: "ok" (the new text, exactly once, nothing else), "unchanged", "duplicate"
+    (the new text more than once), "leftover" (the new text and other text, such as the old body) or "other"."""
+    if _flat(now) == _flat(new):
+        return "ok"
+    have, want = _words(now), _words(new)
+    if have == want:
+        return "ok"
+    if _flat(now) == _flat(before) or (have and have == _words(before)):
+        return "unchanged"
+    if want and all(have[w] >= 2 * n for w, n in want.items()):
+        return "duplicate"
+    if want and all(have[w] >= n for w, n in want.items()):
+        return "leftover"
+    return "other"
+
+
+_BODY_STATES = {
+    "duplicate": "the new text came out twice",
+    "leftover": "the new text came out with other text still in the body (such as the old text)",
+    "other": "the body came out different from the new text",
+    "unchanged": "the body did not take the new text",
+    "not_found": "the email's body was not found",
+    "several": "more than one email body is open in that window",
+}
+
+
+def _chips(elements: Iterable[Any]) -> list[str]:
+    """File names the open email shows as attached (its chips), outside its text boxes."""
+    out: list[str] = []
+    for e in elements:
+        if getattr(e, "role", "") in ("field", "document", "combobox", "edit"):
+            continue
+        for m in re.finditer(r"([^\\/:*?\"<>|\s][^\\/:*?\"<>|]{0,120}?\.[A-Za-z0-9]{2,5})(?=$|[\s.,;)])",
+                             str(getattr(e, "name", "") or "")):
+            name = re.sub(r"^(?:remove|delete|download|preview|view)?\s*(?:attachment|attached|المرفق|مرفق)\s*:?\s*",
+                          "", m.group(1).strip(), flags=re.I)
+            if name and name not in out and not name.casefold().startswith(("http", "www.")):
+                out.append(name)
+    # "Remove Report.pdf" beside "Report.pdf": the same file
+    out = [n for n in out if not any(o != n and n.endswith(" " + o) for o in out)]
+    return out[:MAX_FILES * 2]
+
+
+_ADDRESS = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+")
+
+
+def read_compose(ui: Any, hwnd: int, kind: str) -> dict[str, Any]:
+    """What the open email shows: recipients, subject, the whole body (cut at ``BODY_READ_MAX``), the files it
+    shows as attached and the body's direction. Read through UI Automation; nothing is changed."""
+    elements = ui.elements(hwnd)
+    out: dict[str, Any] = {"service": SERVICES[kind][0]}
+    for key in ("to", "cc", "bcc"):
+        found = _field(elements, RECIPIENT_NAMES[key])
+        value = str(getattr(found[0], "value", "") or "").strip() if len(found) == 1 else ""
+        if value or key == "to":
+            out[key] = value
+    # Addresses Gmail and Outlook show as chips beside the To box (the box itself is then empty).
+    chips = [a for e in elements if getattr(e, "role", "") in ("option", "listitem", "button")
+             and not _name(e).startswith(("google account", "account manager", "from"))
+             for a in _ADDRESS.findall(str(getattr(e, "name", "") or ""))]
+    if chips:
+        out["recipients_shown"] = list(dict.fromkeys(chips))[:20]
+    subject = _field(elements, SUBJECT_NAMES)
+    out["subject"] = str(getattr(subject[0], "value", "") or "") if len(subject) == 1 else ""
+    bodies = _field(elements, BODY_NAMES)
+    if len(bodies) == 1:
+        text = body_text(ui, bodies[0]).strip("\n")
+        out["body"] = text[:BODY_READ_MAX]
+        if len(text) > BODY_READ_MAX:
+            out["body_truncated"] = True
+        direction = getattr(ui, "text_direction", None)
+        if direction is not None and text.strip():
+            out["direction"] = direction(bodies[0]) or "unknown"
+    else:
+        out["body"] = ""
+        out["body_found"] = False if not bodies else "several"
+    out["attachments"] = _chips(elements)
+    return out
+
+
+def _paste_body(ui: Any, hwnd: int, text: str, html: str, rtl: bool, before: str) -> tuple[str, str]:
+    """Select only the body (UI Automation, inside the body) and paste ``text`` over it as HTML and plain text,
+    with a Ctrl+V posted to the browser window. The user's clipboard is put back afterwards. Returns (state of
+    ``body_check`` or "no_body", "not_selected", "no_clipboard", "no_keys"; what the body reads now)."""
+    target = _body(ui, hwnd)
+    if target is None:
+        return "no_body", before
+    try:
+        ui.act(target, "focus")
+    except Exception:  # noqa: BLE001 - selecting it focuses it too
+        log.debug("could not focus the body first")
+    select = getattr(ui, "select_text", None)
+    if select is None or not select(target):
+        return "not_selected", before
+    saved = ui.clipboard_save()
+    if saved is None:  # busy, or too big to put back: never lose the user's clipboard
+        return "no_clipboard", before
+    seq = ui.clipboard_put(text, html, rtl)
+    if seq is None:
+        return "no_clipboard", before
+    try:
+        if not ui.post_ctrl_key(hwnd, "v"):
+            return "no_keys", before
+
+        def taken() -> str:
+            b = _body(ui, hwnd)
+            now = body_text(ui, b) if b is not None else ""
+            return now if body_check(now, text, before) != "unchanged" else ""
+
+        now = _wait(taken, PASTE_WAIT_S)
+        if not now:
+            b = _body(ui, hwnd)
+            now = body_text(ui, b) if b is not None else before
+        return body_check(now, text, before), now
+    finally:
+        if not ui.clipboard_restore(saved, seq):
+            log.info("edit: the clipboard was not put back (something else was copied meanwhile)")
+
+
+def _undo_paste(ui: Any, hwnd: int, before: str) -> bool:
+    """Undo a paste that came out wrong (Ctrl+Z posted to the window); True when the old body is back."""
+    if not ui.post_ctrl_key(hwnd, "z"):
+        return False
+
+    def back() -> bool:
+        b = _body(ui, hwnd)
+        return b is not None and _flat(body_text(ui, b)) == _flat(before)
+
+    return bool(_wait(back, UNDO_WAIT_S))
+
+
+def replace_body(ui: Any, hwnd: int, text: str, rtl: bool, *, force: bool = False) -> dict[str, Any]:
+    """Make the open email's body exactly ``text``, once: the whole body is selected and the new body pasted over
+    it (as right-to-left HTML when ``rtl``), then read back. A paste that comes out wrong (twice, or with old text
+    left) is undone and tried once more. When pasting cannot work, UI Automation sets the text instead (plain
+    text). Returns {"state": "ok" or a key of ``_BODY_STATES``, "how": "paste" | "set_value" | "same", "body":
+    what it reads now, "undone": bool}. ``force`` pastes even when the text is already there (to make it right to
+    left)."""
+    found = _field(ui.elements(hwnd), BODY_NAMES)
+    if len(found) != 1:
+        return {"state": "not_found" if not found else "several", "how": "", "body": ""}
+    before = body_text(ui, found[0])
+    if not force and _flat(before) == _flat(text):
+        return {"state": "ok", "how": "same", "body": before}
+    from voxling.win.input import body_html
+
+    html = body_html(text, rtl)
+    undone = False
+    wrong = ""  # how a paste came out wrong, before it was undone
+    state, now = "unchanged", before
+    for attempt in range(2):
+        state, now = _paste_body(ui, hwnd, text, html, rtl, before)
+        log.info("edit: pasting the body (try %d): %s", attempt + 1, state)
+        if state == "ok":
+            return {"state": "ok", "how": "paste", "body": now}
+        if state in ("duplicate", "leftover", "other"):
+            wrong = state
+            undone = _undo_paste(ui, hwnd, before)
+            log.info("edit: the wrong paste was %s", "undone" if undone else "NOT undone")
+            if not undone:
+                return {"state": state, "how": "paste", "body": now, "undone": False}
+            now = before
+            continue
+        if state != "unchanged":
+            break  # no body, nothing selected, no clipboard, no keys: pasting cannot work here
+    target = _body(ui, hwnd)
+    if target is None:
+        return {"state": "not_found", "how": "", "body": now}
+    outcome = ui.act(target, "set_value", text)
+    again = _body(ui, hwnd)
+    now = body_text(ui, again) if again is not None else ""
+    result = body_check(now, text, before)
+    log.info("edit: setting the body through UI Automation: %s (%s)", result,
+             "ok" if getattr(outcome, "ok", False) else "refused")
+    out: dict[str, Any] = {"state": result, "how": "set_value", "body": now}
+    if undone:
+        out["undone"] = True
+        if result == "unchanged" and wrong:
+            out.update(state=wrong, how="paste")  # what went wrong is how the paste came out
+    return out
 
 
 def _rtl_wanted(args: dict[str, Any]) -> bool | None:
@@ -1114,12 +1398,50 @@ def rtl_summary(state: str, reason: str, service: str) -> str:
     if reason == "no_rtl_button" and service == GMAIL and not _RTL_TIP_GIVEN:
         _RTL_TIP_GIVEN = True
         tip = f"Tell the user once: {GMAIL_RTL_TIP}. "
-    why = {"no_rtl_button": "the email shows no right-to-left button", "no_body": "the email's body was not found",
-           "not_taken": "the right-to-left button did not change it"}.get(reason, "it did not change")
-    return (f"The body is NOT right to left yet ({why}). Do not say it is. {tip}To make it right to left, use act: "
-            "click the message body, press ctrl+a, then paste the whole body text again (Voxling pastes Arabic "
-            "text right to left in a browser). Then call web.mail_draft with edit true and rtl true, without body, "
-            "to check it. ")
+    why = {"no_rtl_button": "pasting it again as right-to-left text did not change it, and the email shows no "
+                            "right-to-left button", "no_body": "the email's body was not found",
+           "not_taken": "pasting it as right-to-left text and the right-to-left button did not change it"
+           }.get(reason, "it did not change")
+    return (f"The body is NOT right to left yet ({why}). Do not say it is. {tip}Never try it with act: pasting or "
+            "typing into the body adds a second copy of the text. Tell the user, or call web.mail_draft once more with "
+            "edit true and rtl true (and the complete body) to try again. ")
+
+
+def set_direction(ui: Any, hwnd: int, kind: str, *, pasted: bool) -> tuple[str, str]:
+    """Make the open email's body right to left and read it back: (state, reason) as ``make_rtl``. Unless the body
+    was just pasted as right-to-left text (``pasted``), it is pasted again as right-to-left HTML first (the most
+    reliable way: it needs no setting in Gmail); then the service's own right-to-left button, if it shows one."""
+    direction = getattr(ui, "text_direction", None)
+    target = _body(ui, hwnd)
+    if target is None:
+        return "ltr", "no_body"
+    if direction is not None and direction(target) == "rtl":
+        return "rtl", ""
+    if not pasted:
+        text = body_text(ui, target)
+        if text.strip():
+            again = replace_body(ui, hwnd, text, True, force=True)
+            if again["state"] == "ok":
+                now = _body(ui, hwnd)
+                if direction is not None and now is not None and \
+                        _wait(lambda: direction(_body(ui, hwnd) or now) == "rtl", RTL_WAIT_S):
+                    return "rtl", ""
+    return make_rtl(ui, hwnd, kind)
+
+
+def _body_said(outcome: dict[str, Any]) -> str:
+    """What the model reads about a body change that did not come out right."""
+    state = outcome.get("state", "")
+    why = _BODY_STATES.get(state, "the body did not take the new text")
+    said = f"The body was NOT changed as asked: {why}. "
+    if outcome.get("undone"):
+        said += "Voxling undid that, so the body holds what it held before. "
+    elif state in ("duplicate", "leftover", "other"):
+        now = str(outcome.get("body") or "")
+        said += (f"It could NOT be undone: the body now reads: \"{now[:600]}\". Tell the user exactly that. "
+                 if now else "It could NOT be undone. ")
+    return said + ("Never paste or type into the body with act to fix it (that adds another copy). Tell the user, or "
+                   "call web.mail_draft with edit true and the COMPLETE body once more. ")
 
 
 def _set_field(ui: Any, hwnd: int, names: Iterable[str], text: str, what: str) -> str:
@@ -1185,24 +1507,39 @@ def _mail_edit(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = No
         for key in ("to", "cc", "bcc"):
             if args.get(key):
                 fields.append((key, RECIPIENT_NAMES[key], ", ".join(_addresses(args.get(key), key))))
-        if args.get("body") is not None:
-            fields.append(("body", BODY_NAMES, str(args["body"]).replace("\r\n", "\n")))
         for what, names, text in fields:
             state = _set_field(ui, hwnd, names, text, what)
             (done if state == "ok" else unchecked if state == "unchecked" else failed).append(what)
+        want = _rtl_wanted(args)
+        body_note = ""
+        new_body = None if args.get("body") is None else str(args["body"]).replace("\r\n", "\n")
+        outcome: dict[str, Any] = {}
+        if new_body is not None:
+            fields.append(("body", BODY_NAMES, new_body))
+            outcome = replace_body(ui, hwnd, new_body, bool(want))
+            if outcome["state"] == "ok":
+                done.append("body")
+                body_note = ("The body now holds exactly the new text, once, and nothing else (read back from the "
+                             "page). " if outcome["how"] != "same" else "The body already held exactly that text. ")
+            else:
+                failed.append("body")
+                body_note = _body_said(outcome)
         summary = f"Changed the email already open in {name}; no new email was opened. "
         if done:
             summary += f"Changed and checked: {', '.join(done)}. "
         if unchecked:
             summary += f"Changed, but the page could not be read back: {', '.join(unchecked)}. "
         if failed:
-            summary += f"NOT changed: {', '.join(failed)} (the field was not found or did not take the text). "
+            summary += f"NOT changed: {', '.join(failed)}. "
+        summary += body_note
         data: dict[str, Any] = {"service": name, "edit": True, "changed": done, "unchecked": unchecked,
                                 "not_changed": failed}
+        if outcome.get("how"):
+            data["body_how"] = outcome["how"]
         verified: bool | None = bool(done) and not unchecked and not failed
-        want = _rtl_wanted(args)
         if want and "body" not in failed:
-            state, reason = make_rtl(ui, hwnd, kind)
+            pasted = outcome.get("state") == "ok" and outcome.get("how") == "paste"
+            state, reason = set_direction(ui, hwnd, kind, pasted=pasted)
             data["direction"] = state if state != "ltr" else "ltr"
             if reason:
                 data["direction_reason"] = reason
@@ -1221,7 +1558,8 @@ def _mail_edit(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = No
                 verified = False
             elif not fields and not want:
                 verified = True
-        summary += "Not sent: the draft stays for the user."
+        data["email"] = read_compose(ui, hwnd, kind)
+        summary += "Not sent: the draft stays for the user. data.email is what the email shows now."
     ok = not failed and attached_ok
     if not fields and not files and not want:
         ok, summary = False, "Nothing to change: give the new body, subject, recipients, files or rtl."
@@ -1294,11 +1632,18 @@ def _mail_draft(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = N
     data: dict[str, Any] = {"service": name}
     if choice.browser is not None:
         data["browser"] = choice.browser.label
-    if not files and not want_rtl:
-        return SkillResult(True, saved + f"Opened a new {name} email{where} with the fields filled in. Not sent: "
-                           "the draft stays for the user.", data)
     opened = saved + f"Opened a new {name} email{where} with the fields filled in. "
     app = choice.browser.key if choice.browser is not None else browsers.default_key()
+    if not files and not want_rtl:
+        # Read the new email back: a browser that took the address is not yet an email on the screen (20 Dec: the
+        # call came back in 0.03 s, and nothing said what the email held).
+        with MAIL_UI() as ui:
+            found = _wait(lambda: _compose_window(ui, service, app), DRAFT_SEEN_S)
+            shows = read_compose(ui, *found) if found else None
+            if shows is not None and _draft_misses(args, shows):  # the page may still be filling it in
+                shows = _wait(lambda: (lambda now: now if not _draft_misses(args, now) else None)(
+                    read_compose(ui, *found)), SETTLE_S) or read_compose(ui, *found)
+        return _draft_seen(opened, data, args, shows)
     with MAIL_UI() as ui:
         found = _wait(lambda: _compose_window(ui, service, app), COMPOSE_WAIT_S)
         if not found and not files:
@@ -1317,15 +1662,77 @@ def _mail_draft(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = N
                 result = SkillResult(True, opened + "Not sent: the draft stays for the user.", {})
             if want_rtl:
                 settle(ui, hwnd)
-                state, reason = make_rtl(ui, hwnd, kind)
+                state, reason = set_direction(ui, hwnd, kind, pasted=False)
                 result.data["direction"] = state
                 if reason:
                     result.data["direction_reason"] = reason
                 result.summary += " " + rtl_summary(state, reason, kind)
                 if state != "rtl" and result.verified:
                     result.verified = None if state == "unchecked" else False
+            result.data["email"] = read_compose(ui, hwnd, kind)
     result.data = {**data, **result.data}
     return result
+
+
+DRAFT_SEEN_S = 15.0  # a new email showing in the browser, to read it back
+
+
+def _draft_seen(opened: str, data: dict[str, Any], args: dict[str, Any], shows: dict[str, Any] | None) -> SkillResult:
+    """The result for a new email without files: what the browser shows of it, read back."""
+    if shows is None:
+        return SkillResult(True, opened + "Voxling could not see the new email in the browser yet (it may still be "
+                           "loading, or ask the user to sign in), so what it holds is not checked: do not say it is "
+                           "ready; call web.mail_read to look again. Not sent: the draft stays for the user.",
+                           {**data, "seen": False}, verified=None)
+    misses = _draft_misses(args, shows)
+    if misses:
+        # Not "failed": the email is open, and a retry would open a second one. The model hears what is missing.
+        return SkillResult(True, opened + f"But the email in the browser does not show the {' and '.join(misses)} "
+                           "as asked (data.email is what it shows). Tell the user; to fix it call web.mail_draft with "
+                           "edit true and the complete text, never a new email. Not sent: the draft stays for the "
+                           "user.", {**data, "email": shows}, verified=None)
+    empty = "" if args.get("body") else " Its body is empty."
+    return SkillResult(True, opened + f"It shows in the browser as asked (read back).{empty} Not sent: the draft "
+                       "stays for the user.", {**data, "email": shows}, verified=True,
+                       seen="the new email shows in the browser with the fields filled in")
+
+
+def _draft_misses(args: dict[str, Any], shows: dict[str, Any]) -> list[str]:
+    """The fields a new email does not show as asked. Its body may hold more (Gmail adds the user's signature)."""
+    body, subject = str(args.get("body") or ""), str(args.get("subject") or "")
+    misses = []
+    if body and body_check(shows.get("body", ""), body, "") not in ("ok", "leftover"):
+        misses.append("body")
+    if subject and _flat(shows.get("subject")) != _flat(subject):
+        misses.append("subject")
+    return misses
+
+
+def _mail_read(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = None) -> SkillResult:
+    """What the new email open in the browser holds (web.mail_read): read only."""
+    service = str(args.get("service") or "")
+    if service and service not in SERVICES:
+        raise MailRefused("unknown_service", N_("Voxling writes web emails in Gmail or Outlook on the web."))
+    app = ""
+    if args.get("browser"):
+        b = browsers.match(str(args["browser"]), browsers.installed())
+        app = b.key if b else browsers.known_key(str(args["browser"]))
+    with MAIL_UI() as ui:
+        found = _compose_window(ui, service, app)
+        if found is None:
+            result = _fail(NO_COMPOSE)
+            result.summary = ("No new email is open in Gmail or Outlook on the web in a browser window, so there is "
+                              "nothing to read.")
+            result.data = {"reason": "no_compose"}
+            return result
+        shows = read_compose(ui, *found)
+    n = len(shows.get("body") or "")
+    files = shows.get("attachments") or []
+    summary = (f"Read the email open in {shows['service']}: subject {shows.get('subject')!r}, a body of {n} "
+               f"characters" + (f", {len(files)} file(s) shown as attached" if files else "") + ". data has its "
+               "fields. To change the body call web.mail_draft with edit true and the COMPLETE new body: it replaces "
+               "the body. Never paste or type into the body with act.")
+    return SkillResult(True, summary, shows, verified=True, seen="the open email's fields, read from the page")
 
 
 # --------------------------------------------------------------------------- registration
@@ -1550,3 +1957,19 @@ _ATTACH = FunctionSkill(
 _ATTACH.timeout_s = SKILL_TIMEOUT_S  # type: ignore[attr-defined]
 _ATTACH.normalize = _normalize  # type: ignore[attr-defined]
 register(_ATTACH)
+
+_READ = FunctionSkill(
+    "web.mail_read",
+    "Read an open web email. It gives the new email open in Gmail or Outlook on the web: to, subject, the "
+    "whole body and the files shown as attached. Changes nothing.",
+    {"type": "object", "properties": {
+        "service": {"type": "string", "enum": [GMAIL, OUTLOOK],
+                    "description": "Default: whichever the browser window shows."},
+        "browser": BROWSER_PARAMS["browser"],
+    }, "additionalProperties": False},
+    _run("web.mail_read", _mail_read),
+    describe_fn=lambda a: "Read the email open in the browser.",
+    read_only=True,
+)
+_READ.normalize = _normalize  # type: ignore[attr-defined]
+register(_READ)

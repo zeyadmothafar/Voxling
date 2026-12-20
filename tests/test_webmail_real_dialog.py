@@ -134,13 +134,17 @@ def test_attach_through_the_real_open_dialog(tmp_path, key, exe, mode):
 
 
 @pytest.mark.skipif(not ENABLED, reason="starts real browsers: set VOXLING_REAL_BROWSER_TESTS=1")
-@pytest.mark.parametrize("mode", ["edit_rtl", "edit_no_button"])
+@pytest.mark.parametrize("mode", ["edit_rtl", "edit_no_button", "edit_twice"])
 @pytest.mark.parametrize("key, exe", _browsers() or [pytest.param("", "", marks=pytest.mark.skip("no browser"))])
 def test_changing_the_open_draft_and_its_direction_in_a_real_browser(tmp_path, key, exe, mode):
-    """edit_rtl: web.mail_draft with edit changes the open email's Arabic body through UI Automation, presses the
-    right-to-left button on the selected body, and reads the direction back from where the lines sit: checked.
-    edit_no_button: Gmail's right-to-left editing support is off: the text changes, and the result says the
-    body is NOT right to left, never that it is."""
+    """The body is a contenteditable box as in Gmail (``div[contenteditable][role=textbox][aria-label="Message
+    Body"]``) holding two English paragraphs. web.mail_draft with edit selects only the body through UI Automation,
+    pastes the Arabic body over it as right-to-left HTML (a Ctrl+V posted to the browser window: no real keyboard)
+    and reads it back: exactly one Arabic copy, nothing of the English left, right to left by where its lines sit,
+    the subject untouched and the clipboard as it was.
+    edit_rtl: Gmail's right-to-left button is there too. edit_no_button: Gmail's right-to-left editing support is
+    off (no button): the pasted HTML alone makes it right to left. edit_twice: the 20 Dec translation, then a second
+    change: still one copy, of the second text only."""
     from voxling.bench.desktop import HiddenDesktop
 
     out = tmp_path / "result.json"
@@ -151,17 +155,22 @@ def test_changing_the_open_draft_and_its_direction_in_a_real_browser(tmp_path, k
         code = desk.run([sys.executable, __file__, str(out), key, exe, mode], env=env, timeout_s=150)
     result = json.loads(out.read_text(encoding="utf-8"))
     assert code == 0 and result["compose_found"], result
-    assert result["ok"] and "body" in result["changed"] and result["body_shows"], result
     assert result["direction_before"] == "ltr", result
-    if mode == "edit_rtl":
-        assert result["direction"] == "rtl" and result["verified"] is True and result["read_back"] == "rtl", result
-    else:
-        assert result["direction"] == "ltr" and result["verified"] is False, result
-        assert "NOT right to left" in result["summary"] and result["read_back"] == "ltr", result
+    for step in result["steps"]:
+        assert step["ok"] and step["verified"] is True and step["changed"] == ["body"], step
+        assert step["body_how"] == "paste" and step["copies"] == 1 and step["exact"] and not step["english_left"], step
+        assert step["direction"] == "rtl" and step["read_back"] == "rtl", step
+        assert step["subject"] == "Financial summary", step
+    assert len(result["steps"]) == (2 if mode == "edit_twice" else 1), result
+    assert result["clipboard_kept"], result
+
+
+ARABIC_1 = "عزيزي زياد،\nمرفق ملخص البيانات المالية المفصل.\nمع التحية"
+ARABIC_2 = "ملخص التقرير المالي: إجمالي الأصول 2,201,000 وإجمالي الديون 19,000.\nمع خالص التحية"
 
 
 def _inner_edit(out: Path, key: str, exe: str, mode: str) -> int:
-    report: dict = {}
+    report: dict = {"steps": []}
     tmp = Path(tempfile.mkdtemp(prefix="voxling-mailedit-"))
     page = tmp / "compose.html"
     page.write_text(EDIT_MOCK.replace("__RTL__", RTL_BUTTON if mode == "edit_rtl" else ""), encoding="utf-8")
@@ -169,11 +178,15 @@ def _inner_edit(out: Path, key: str, exe: str, mode: str) -> int:
             "--disable-sync", "--new-window", *HIDDEN_DESKTOP_FLAGS] + (["--inprivate"] if key == "msedge" else []) + [
         page.as_uri()]
     browser = subprocess.Popen(args)
-    arabic = "عزيزي زياد،\nمرفق ملخص البيانات المالية المفصل.\nمع التحية"
+    from voxling.win import input as vin
+
+    mark = f"voxling clipboard check {os.getpid()}"
+    saved = vin.clipboard_save()
     try:
         from voxling.skills import webmail
         from voxling.skills.base import SkillContext
 
+        vin.clipboard_put(mark)
         found = None
         for _ in range(80):
             with webmail.MAIL_UI() as ui:
@@ -186,22 +199,36 @@ def _inner_edit(out: Path, key: str, exe: str, mode: str) -> int:
         with webmail.MAIL_UI() as ui:
             body, = webmail._field(ui.elements(hwnd), webmail.BODY_NAMES)
             report["direction_before"] = ui.text_direction(body)
-        result = webmail._mail_edit({"body": arabic, "service": "gmail"}, SkillContext(settings=None, home=tmp))
-        report.update(ok=result.ok, verified=result.verified, summary=result.summary[:600],
-                      changed=result.data.get("changed", []), direction=result.data.get("direction", ""))
-        with webmail.MAIL_UI() as ui:
-            body, = webmail._field(ui.elements(hwnd), webmail.BODY_NAMES)
-            report["body_shows"] = webmail._flat(arabic) in webmail._flat(body.value)
-            report["read_back"] = ui.text_direction(body)
-            report["title"] = next((w.title for w in ui.windows() if int(w.hwnd) == hwnd), "")[:60]
-        save = out.write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
-        del save
+        for text in ([ARABIC_1, ARABIC_2] if mode == "edit_twice" else [ARABIC_1]):
+            result = webmail._mail_edit({"body": text, "service": "gmail"}, SkillContext(settings=None, home=tmp))
+            step = dict(ok=result.ok, verified=result.verified, summary=result.summary[:600],
+                        changed=result.data.get("changed", []), direction=result.data.get("direction", ""),
+                        body_how=result.data.get("body_how", ""))
+            with webmail.MAIL_UI() as ui:
+                body, = webmail._field(ui.elements(hwnd), webmail.BODY_NAMES)
+                now = ui.read_text(body) or ""
+                have, want = webmail._words(now), webmail._words(text)
+                # How many whole copies of the new text the body holds (read by words: Chromium reads a right-to-left
+                # line with numbers back in another order), and whether it holds anything else.
+                step["copies"] = min(have[w] // n for w, n in want.items())
+                step["exact"] = have == want
+                step["now"] = now[:300]
+                step["english_left"] = "Dear" in now or "ملخص البيانات" in now and text == ARABIC_2
+                step["read_back"] = ui.text_direction(body)
+                subject, = webmail._field(ui.elements(hwnd), webmail.SUBJECT_NAMES)
+                step["subject"] = subject.value
+            report["steps"].append(step)
+        got = vin._clipboard_get_text()
+        report["clipboard_kept"] = got == ("text", mark)
+        out.write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
         return 0
     except Exception as exc:  # noqa: BLE001 - reported to the outer test
         report["error"] = f"{type(exc).__name__}: {exc}"
         out.write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
         return 1
     finally:
+        if saved is not None:
+            vin.clipboard_restore(saved, None)  # the clipboard of whoever runs the tests, as it was
         browser.kill()
         subprocess.run(["powershell", "-NoProfile", "-Command",
                         "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*"

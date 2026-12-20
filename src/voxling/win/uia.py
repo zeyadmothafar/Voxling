@@ -775,9 +775,24 @@ def line_side(left: float, right: float, lines: list[tuple]) -> str:
     width = right - left
     if width <= 0:
         return ""
-    seen: set[str] = set()
+    # One line can come as several rectangles (a number inside right-to-left text is its own run): pieces that sit
+    # on the same line are joined first, so each line is judged as a whole.
+    merged: list[list[float]] = []
     for line in lines:
-        x, _y, w, _h = (float(v) for v in line[:4])
+        x, y, w, h = (float(v) for v in line[:4])
+        if w <= 0 or h <= 0:
+            continue
+        for m in merged:
+            if abs((m[1] + m[3] / 2) - (y + h / 2)) < max(2.0, min(m[3], h) / 2):
+                end = max(m[0] + m[2], x + w)
+                m[0] = min(m[0], x)
+                m[2] = end - m[0]
+                break
+        else:
+            merged.append([x, y, w, h])
+    seen: set[str] = set()
+    for line in merged:
+        x, _y, w, _h = line
         if w <= 0 or w > width * 0.85:
             continue  # an empty line, or one that fills the box, sits on both sides
         gap_left, gap_right = x - left, right - (x + w)
@@ -1257,6 +1272,35 @@ class UIAElements:
         left, right = float(box.left), float(box.right)
         rects = list(text.DocumentRange.GetBoundingRectangles() or ())
         return line_side(left, right, [tuple(rects[i:i + 4]) for i in range(0, len(rects) - 3, 4)])
+
+    def full_text(self, element: Element, limit: int = 20000) -> str | None:
+        """All of a field's text (a snapshot keeps only its first ``VALUE_MAX`` characters): its Text pattern, else
+        its Value. None for a password box or when it can't be read. Line breaks are kept."""
+        ref = getattr(element, "ref", None)
+        if not isinstance(ref, _Ref) or ref.secure:
+            return None
+        try:
+            return self._submit(lambda ctx: self._full_text(ctx, ref, limit), 3.0)
+        except Exception:  # noqa: BLE001 - "cannot read"
+            return None
+
+    def _full_text(self, ctx: _Ctx, ref: _Ref, limit: int) -> str | None:
+        try:
+            if bool(ref.el.CurrentIsPassword):
+                return None
+        except (ctx.COMError, OSError, ValueError):
+            return None
+        text = ctx.pattern(ref.el, "Text")
+        raw = None
+        if text is not None:
+            raw = text.DocumentRange.GetText(int(limit))
+        if raw is None:
+            value = ctx.pattern(ref.el, "Value")
+            raw = value.CurrentValue if value is not None else None
+        if raw is None:
+            return None
+        return _JUNK.sub("", str(raw).replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\u0001")
+                         ).replace("\u0001", "\n")[:limit]
 
     def select_text(self, element: Element) -> bool:
         """Select all of an element's text through its Text pattern (no keyboard, no pointer)."""
