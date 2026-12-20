@@ -7160,7 +7160,7 @@
   },
   {
     "text": "Settings",
-    "where": "src/voxling/ui/connections_page.py:634, src/voxling/ui/panel.py:1019, src/voxling/ui/settings.py:318, src/voxling/ui/tray.py:260",
+    "where": "src/voxling/ui/connections_page.py:634, src/voxling/ui/panel.py:1021, src/voxling/ui/settings.py:318, src/voxling/ui/tray.py:260",
     "note": "Button label: keep it short. button that shows a connection's settings Tooltip and accessible name of an icon button. heading above the list of settings pages Menu item."
   },
   {
@@ -7573,7 +7573,7 @@
   },
   {
     "text": "What can I say?",
-    "where": "src/voxling/ui/help_window.py:104, src/voxling/ui/help_window.py:113, src/voxling/ui/history.py:463, src/voxling/ui/panel.py:1647, src/voxling/ui/settings.py:1966, src/voxling/ui/tray.py:218",
+    "where": "src/voxling/ui/help_window.py:104, src/voxling/ui/help_window.py:113, src/voxling/ui/history.py:463, src/voxling/ui/panel.py:1649, src/voxling/ui/settings.py:1966, src/voxling/ui/tray.py:218",
     "note": "Link. opens a list of example requests Button label: keep it short. Menu item. menu item; opens a list of example requests"
   },
   {
@@ -7591,7 +7591,7 @@
   },
   {
     "text": "Put this in the box",
-    "where": "src/voxling/ui/help_window.py:136, src/voxling/ui/onboarding.py:610, src/voxling/ui/panel.py:957",
+    "where": "src/voxling/ui/help_window.py:136, src/voxling/ui/onboarding.py:610, src/voxling/ui/panel.py:959",
     "note": "Tooltip. tooltip of an example request"
   },
   {
@@ -7803,7 +7803,7 @@
   },
   {
     "text": "History",
-    "where": "src/voxling/ui/history.py:319, src/voxling/ui/panel.py:1018, src/voxling/ui/settings.py:1755, src/voxling/ui/tray.py:258",
+    "where": "src/voxling/ui/history.py:319, src/voxling/ui/panel.py:1020, src/voxling/ui/settings.py:1755, src/voxling/ui/tray.py:258",
     "note": "the window's heading: past requests Tooltip and accessible name of an icon button. Heading of a group of settings. Menu item."
   },
   {
@@ -7921,12 +7921,12 @@
   },
   {
     "text": "{n} step",
-    "where": "src/voxling/ui/history.py:656, src/voxling/ui/workflows_page.py:191",
+    "where": "src/voxling/ui/history.py:657, src/voxling/ui/workflows_page.py:191",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} step'; plural: '{n} steps'. Placeholders {n} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{n} steps",
-    "where": "src/voxling/ui/history.py:656, src/voxling/ui/workflows_page.py:191",
+    "where": "src/voxling/ui/history.py:657, src/voxling/ui/workflows_page.py:191",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} step'; plural: '{n} steps'. Placeholders {n} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -8676,7 +8676,7 @@
   },
   {
     "text": "Allow everything is on",
-    "where": "src/voxling/ui/overlay_hit.py:37, src/voxling/ui/panel.py:483",
+    "where": "src/voxling/ui/overlay_hit.py:37, src/voxling/ui/panel.py:485",
     "note": "screen-reader name of the orange lightning badge on Voxling's orb read aloud by screen readers: the setting \"Allow everything\" is on"
   },
   {
@@ -8686,7 +8686,7 @@
   },
   {
     "text": "Private conversation",
-    "where": "src/voxling/ui/overlay_hit.py:42, src/voxling/ui/panel.py:427, src/voxling/ui/tray.py:224",
+    "where": "src/voxling/ui/overlay_hit.py:42, src/voxling/ui/panel.py:429, src/voxling/ui/tray.py:224",
     "note": "screen-reader name of the orange shield badge on Voxling's orb Menu item. menu item; turns private mode on or off"
   },
   {
@@ -8726,7 +8726,7 @@
   },
   {
     "text": "Not now",
-    "where": "src/voxling/ui/overlay_pill.py:66, src/voxling/ui/panel.py:997",
+    "where": "src/voxling/ui/overlay_pill.py:66, src/voxling/ui/panel.py:999",
     "note": "Button on the confirmation pill that declines one risky step. Short: about 14 characters. Button label: keep it short. button; declines the question above"
   },
   {
@@ -8766,279 +8766,279 @@
   },
   {
     "text": "Open History",
-    "where": "src/voxling/ui/panel.py:216",
+    "where": "src/voxling/ui/panel.py:218",
     "note": "a link under a message; opens the History window"
   },
   {
     "text": "Open Settings",
-    "where": "src/voxling/ui/panel.py:218",
+    "where": "src/voxling/ui/panel.py:220",
     "note": "a link under a message; opens the Settings window"
   },
   {
     "text": "Open Settings > {page}",
-    "where": "src/voxling/ui/panel.py:220",
+    "where": "src/voxling/ui/panel.py:222",
     "note": "a link under a message; {page} is the name of a Settings page, e.g. Voice Placeholders {page} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Ask Voxling",
-    "where": "src/voxling/ui/panel.py:252, src/voxling/ui/panel.py:792",
+    "where": "src/voxling/ui/panel.py:254, src/voxling/ui/panel.py:794",
     "note": "Accessible name, read aloud by screen readers. Window title."
   },
   {
     "text": "Private, this PC only",
-    "where": "src/voxling/ui/panel.py:431",
+    "where": "src/voxling/ui/panel.py:433",
     "note": "a short tag at the top of the panel: a private conversation that stays on this PC"
   },
   {
     "text": "Private",
-    "where": "src/voxling/ui/panel.py:432",
+    "where": "src/voxling/ui/panel.py:434",
     "note": "a one-word tag at the top of the panel: this conversation is private"
   },
   {
     "text": "Allow everything",
-    "where": "src/voxling/ui/panel.py:486",
+    "where": "src/voxling/ui/panel.py:488",
     "note": "a short tag at the top of the panel: the setting \"Allow everything\" is on; Voxling acts without asking"
   },
   {
     "text": "Voxling acts without asking first. Money, passwords, personal data and security still ask. Click to turn it off in Settings > Safety, or use the tray menu.",
-    "where": "src/voxling/ui/panel.py:489"
+    "where": "src/voxling/ui/panel.py:491"
   },
   {
     "text": "Clear this task",
-    "where": "src/voxling/ui/panel.py:560",
+    "where": "src/voxling/ui/panel.py:562",
     "note": "Tooltip and accessible name of an icon button."
   },
   {
     "text": "Stop",
-    "where": "src/voxling/ui/panel.py:601, src/voxling/ui/tray.py:254, src/voxling/ui/tray.py:290",
+    "where": "src/voxling/ui/panel.py:603, src/voxling/ui/tray.py:254, src/voxling/ui/tray.py:290",
     "note": "Button label: keep it short. a short button that stops the task Menu item. menu item; stops what Voxling is doing"
   },
   {
     "text": "Stop Voxling now",
-    "where": "src/voxling/ui/panel.py:602",
+    "where": "src/voxling/ui/panel.py:604",
     "note": "Tooltip. the tooltip of the Stop button"
   },
   {
     "text": "Esc twice also stops it",
-    "where": "src/voxling/ui/panel.py:604",
+    "where": "src/voxling/ui/panel.py:606",
     "note": "beside the Stop button"
   },
   {
     "text": "Esc twice stops Voxling at any time.",
-    "where": "src/voxling/ui/panel.py:611"
+    "where": "src/voxling/ui/panel.py:613"
   },
   {
     "text": "Working on your request",
-    "where": "src/voxling/ui/panel.py:641"
+    "where": "src/voxling/ui/panel.py:643"
   },
   {
     "text": "Working  ·  {time}  ·  {mode}",
-    "where": "src/voxling/ui/panel.py:703",
+    "where": "src/voxling/ui/panel.py:705",
     "note": "a task's status; {time} is a clock such as 0:12 Placeholders {mode}, {time} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Working  ·  {time}",
-    "where": "src/voxling/ui/panel.py:705",
+    "where": "src/voxling/ui/panel.py:707",
     "note": "a task's status; {time} is a clock such as 0:12 Placeholders {time} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Thinking  ·  {time}  ·  {mode}",
-    "where": "src/voxling/ui/panel.py:709",
+    "where": "src/voxling/ui/panel.py:711",
     "note": "a task's status; {time} is a clock such as 0:12 Placeholders {mode}, {time} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Thinking  ·  {time}",
-    "where": "src/voxling/ui/panel.py:711",
+    "where": "src/voxling/ui/panel.py:713",
     "note": "a task's status; {time} is a clock such as 0:12 Placeholders {time} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Waiting for you  ·  {time}  ·  {mode}",
-    "where": "src/voxling/ui/panel.py:716",
+    "where": "src/voxling/ui/panel.py:718",
     "note": "a task's status; {time} is a clock such as 0:12 Placeholders {mode}, {time} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Waiting for you  ·  {time}",
-    "where": "src/voxling/ui/panel.py:718",
+    "where": "src/voxling/ui/panel.py:720",
     "note": "a task's status; {time} is a clock such as 0:12 Placeholders {time} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Done in {duration}  ·  {mode}",
-    "where": "src/voxling/ui/panel.py:723",
+    "where": "src/voxling/ui/panel.py:725",
     "note": "a task's status; {duration} is e.g. \"12 seconds\" Placeholders {duration}, {mode} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Done in {duration}",
-    "where": "src/voxling/ui/panel.py:725",
+    "where": "src/voxling/ui/panel.py:727",
     "note": "a task's status; {duration} is e.g. \"12 seconds\" Placeholders {duration} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Did not finish  ·  {duration}  ·  {mode}",
-    "where": "src/voxling/ui/panel.py:730",
+    "where": "src/voxling/ui/panel.py:732",
     "note": "a task's status; {duration} is e.g. \"12 seconds\" Placeholders {duration}, {mode} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Did not finish  ·  {duration}",
-    "where": "src/voxling/ui/panel.py:732",
+    "where": "src/voxling/ui/panel.py:734",
     "note": "a task's status; {duration} is e.g. \"12 seconds\" Placeholders {duration} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Stopped after {duration}  ·  {mode}",
-    "where": "src/voxling/ui/panel.py:737",
+    "where": "src/voxling/ui/panel.py:739",
     "note": "a task's status; {duration} is e.g. \"12 seconds\" Placeholders {duration}, {mode} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Stopped after {duration}",
-    "where": "src/voxling/ui/panel.py:739",
+    "where": "src/voxling/ui/panel.py:741",
     "note": "a task's status; {duration} is e.g. \"12 seconds\" Placeholders {duration} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Private conversation: nothing is saved",
-    "where": "src/voxling/ui/panel.py:854",
+    "where": "src/voxling/ui/panel.py:856",
     "note": "Tooltip and accessible name of an icon button. tooltip of the shield button that turns private mode on or off"
   },
   {
     "text": "Keep open",
-    "where": "src/voxling/ui/panel.py:855",
+    "where": "src/voxling/ui/panel.py:857",
     "note": "Tooltip and accessible name of an icon button. keeps the panel open when you click elsewhere"
   },
   {
     "text": "Close (Esc)",
-    "where": "src/voxling/ui/panel.py:856, src/voxling/ui/widgets.py:4373",
+    "where": "src/voxling/ui/panel.py:858, src/voxling/ui/widgets.py:4375",
     "note": "Tooltip and accessible name of an icon button. Tooltip of a window caption button. closes the window; the Esc key also closes it (write Esc as on keyboards in your language)"
   },
   {
     "text": "An estimate from the service's public prices. Your bill from the service is what counts.",
-    "where": "src/voxling/ui/panel.py:884",
+    "where": "src/voxling/ui/panel.py:886",
     "note": "Tooltip. tooltip of the cost line under the live button"
   },
   {
     "text": "Send (Enter)",
-    "where": "src/voxling/ui/panel.py:926",
+    "where": "src/voxling/ui/panel.py:928",
     "note": "Tooltip and accessible name of an icon button."
   },
   {
     "text": "Set up voice",
-    "where": "src/voxling/ui/panel.py:937",
+    "where": "src/voxling/ui/panel.py:939",
     "note": "Link."
   },
   {
     "text": "Try one of these",
-    "where": "src/voxling/ui/panel.py:950",
+    "where": "src/voxling/ui/panel.py:952",
     "note": "above a few example requests"
   },
   {
     "text": "More things to say",
-    "where": "src/voxling/ui/panel.py:965",
+    "where": "src/voxling/ui/panel.py:967",
     "note": "Link. opens the list of example requests"
   },
   {
     "text": "How Voxling works",
-    "where": "src/voxling/ui/panel.py:972, src/voxling/ui/panel.py:979, src/voxling/ui/settings.py:474, src/voxling/ui/settings.py:1390, src/voxling/ui/tray.py:241",
+    "where": "src/voxling/ui/panel.py:974, src/voxling/ui/panel.py:981, src/voxling/ui/settings.py:474, src/voxling/ui/settings.py:1390, src/voxling/ui/tray.py:241",
     "note": "Accessible name, read aloud by screen readers. Settings row: a title or its one-line description. Menu item that opens a submenu."
   },
   {
     "text": "Let Voxling use your mouse and keyboard?",
-    "where": "src/voxling/ui/panel.py:988"
-  },
-  {
-    "text": "Voxling will move your pointer and type with your keyboard, like a person sitting at your PC. Move the mouse, or press Esc twice, and it stops at once.",
     "where": "src/voxling/ui/panel.py:990"
   },
   {
+    "text": "Voxling will move your pointer and type with your keyboard, like a person sitting at your PC. Move the mouse, or press Esc twice, and it stops at once.",
+    "where": "src/voxling/ui/panel.py:992"
+  },
+  {
     "text": "Let Voxling use my mouse",
-    "where": "src/voxling/ui/panel.py:996",
+    "where": "src/voxling/ui/panel.py:998",
     "note": "Button label: keep it short. button; agrees to the question above"
   },
   {
     "text": "Voxling sees only {app}. Click to share the whole screen.",
-    "where": "src/voxling/ui/panel.py:1099",
+    "where": "src/voxling/ui/panel.py:1101",
     "note": "tooltip of the eye button in the panel while one window is shared; {app} is an app such as Excel Placeholders {app} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Ask Voxling to do something",
-    "where": "src/voxling/ui/panel.py:1133",
+    "where": "src/voxling/ui/panel.py:1135",
     "note": "Placeholder text in an empty field."
   },
   {
     "text": "Or type a request",
-    "where": "src/voxling/ui/panel.py:1135",
+    "where": "src/voxling/ui/panel.py:1137",
     "note": "Placeholder text in an empty field. in the box below the large Start talking button"
   },
   {
     "text": "Enter sends. {keys} starts and ends a conversation from anywhere.",
-    "where": "src/voxling/ui/panel.py:1157",
+    "where": "src/voxling/ui/panel.py:1159",
     "note": "{keys} is a shortcut such as Ctrl+Win Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Enter sends, Shift+Enter adds a line.",
-    "where": "src/voxling/ui/panel.py:1159",
+    "where": "src/voxling/ui/panel.py:1161",
     "note": "Enter and Shift+Enter are keys on the keyboard"
   },
   {
     "text": "Voice is not set up yet. Type here; Enter sends.",
-    "where": "src/voxling/ui/panel.py:1161"
-  },
-  {
-    "text": "Hold the microphone button to talk. Enter sends.",
     "where": "src/voxling/ui/panel.py:1163"
   },
   {
+    "text": "Hold the microphone button to talk. Enter sends.",
+    "where": "src/voxling/ui/panel.py:1165"
+  },
+  {
     "text": "Hold {keys} to talk. Enter sends, Shift+Enter adds a line.",
-    "where": "src/voxling/ui/panel.py:1164",
+    "where": "src/voxling/ui/panel.py:1166",
     "note": "{keys} is a shortcut such as Ctrl+Win Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling is not set up yet.",
-    "where": "src/voxling/ui/panel.py:1193",
+    "where": "src/voxling/ui/panel.py:1195",
     "note": "Notice shown in a window."
   },
   {
     "text": "Setup takes about a minute.",
-    "where": "src/voxling/ui/panel.py:1194",
+    "where": "src/voxling/ui/panel.py:1196",
     "note": "Notice shown in a window."
   },
   {
     "text": "Open setup",
-    "where": "src/voxling/ui/panel.py:1195",
+    "where": "src/voxling/ui/panel.py:1197",
     "note": "Notice shown in a window. a link that opens the setup guide"
   },
   {
     "text": "Voxling needs a key for {service} before it can work.",
-    "where": "src/voxling/ui/panel.py:1199",
+    "where": "src/voxling/ui/panel.py:1201",
     "note": "Notice shown in a window. {service} is a provider such as Google or OpenAI Placeholders {service} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Add one, or switch to the demo, which needs no key.",
-    "where": "src/voxling/ui/panel.py:1201",
+    "where": "src/voxling/ui/panel.py:1203",
     "note": "Notice shown in a window."
   },
   {
     "text": "Listening. Let go when you are done.",
-    "where": "src/voxling/ui/panel.py:1398, src/voxling/ui/widgets.py:1750",
+    "where": "src/voxling/ui/panel.py:1400, src/voxling/ui/widgets.py:1750",
     "note": "while the talk shortcut is held on the microphone button while it is held"
   },
   {
     "text": "Heard: “{words}”",
-    "where": "src/voxling/ui/panel.py:1426",
+    "where": "src/voxling/ui/panel.py:1428",
     "note": "{words} is what the user said, word for word Placeholders {words} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Undo that",
-    "where": "src/voxling/ui/panel.py:1547",
+    "where": "src/voxling/ui/panel.py:1549",
     "note": "the title of the run that undoes the last job"
   },
   {
     "text": "Tip",
-    "where": "src/voxling/ui/panel.py:1638",
+    "where": "src/voxling/ui/panel.py:1640",
     "note": "a heading over a short tip"
   },
   {
     "text": "Your first job is done.",
-    "where": "src/voxling/ui/panel.py:1646"
+    "where": "src/voxling/ui/panel.py:1648"
   },
   {
     "text": "That is all there is to it. Voxling can do a lot more.",
-    "where": "src/voxling/ui/panel.py:1647"
+    "where": "src/voxling/ui/panel.py:1649"
   },
   {
     "text": "Left open: {n} program it started (it closes when Voxling quits)",
@@ -11939,7 +11939,7 @@
   },
   {
     "text": "Minimise",
-    "where": "src/voxling/ui/widgets.py:4371",
+    "where": "src/voxling/ui/widgets.py:4373",
     "note": "Tooltip of a window caption button. shrinks the window to the taskbar"
   },
   {
