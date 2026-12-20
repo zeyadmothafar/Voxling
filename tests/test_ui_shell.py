@@ -422,7 +422,7 @@ def test_mode_switch_emits_and_follows(app, ctx, keep):
     selected = Spy(ctx.bridge.modeSelected)
     assert panel.mode.values() == ["dry-run", "background", "drive", "guide"]
     assert panel.mode.value() == "background"
-    assert panel.mode_help.text() == "In the background: works inside the app. Your mouse stays free."
+    assert panel.mode_help.text() == "In the background: works inside the app and leaves your mouse alone. If a step needs the mouse, Voxling asks first."
     # nothing to choose before the first conversation: the choice waits, closed, under "How Voxling works"
     assert panel.mode_box.isHidden() and panel.mode_toggle.value_text == "In the background"
     panel.mode_toggle.click()
