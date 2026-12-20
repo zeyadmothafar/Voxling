@@ -6130,16 +6130,16 @@
   },
   {
     "text": "Voxling could not tell how risky this is, so it asks first.",
-    "where": "src/voxling/skills/runner.py:1690, src/voxling/skills/runner.py:1688"
+    "where": "src/voxling/skills/runner.py:1701, src/voxling/skills/runner.py:1699"
   },
   {
     "text": "Voxling could not check your app permissions, so it did not do this.",
-    "where": "src/voxling/skills/runner.py:1704",
+    "where": "src/voxling/skills/runner.py:1715",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Use {skill}",
-    "where": "src/voxling/skills/runner.py:1958",
+    "where": "src/voxling/skills/runner.py:1971",
     "note": "a step in the list of what Voxling did; {skill} is a skill name such as files.write Placeholders {skill} are filled in by Voxling: keep them, you may move them."
   },
   {
