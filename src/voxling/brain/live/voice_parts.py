@@ -381,12 +381,45 @@ def _windows_voice(settings: Any) -> Any:
                       getattr(settings, "language", ""))
 
 
+# Where faster-whisper downloads each size from (its own table, faster_whisper/utils.py), most accurate first.
+WHISPER_REPOS = (
+    ("large-v3-turbo", "mobiuslabsgmbh/faster-whisper-large-v3-turbo"),
+    ("large-v3", "Systran/faster-whisper-large-v3"),
+    ("medium", "Systran/faster-whisper-medium"),
+    ("small", "Systran/faster-whisper-small"),
+    ("base", "Systran/faster-whisper-base"),
+)
+
+
+def cached_whisper(hub: str = "") -> str:
+    """The most accurate Whisper size already downloaded on this PC ("" when none): using it downloads nothing."""
+    import os
+    from pathlib import Path
+
+    root = Path(hub or os.environ.get("HF_HUB_CACHE") or
+                Path(os.environ.get("HF_HOME") or Path.home() / ".cache" / "huggingface") / "hub")
+    for size, repo in WHISPER_REPOS:
+        snapshots = root / ("models--" + repo.replace("/", "--")) / "snapshots"
+        try:
+            if any((snap / "model.bin").is_file() for snap in snapshots.iterdir()):
+                return size
+        except OSError:
+            continue
+    return ""
+
+
+def local_size() -> str:
+    """Whisper on this PC: a size already downloaded, else the turbo model with a graphics card, else small."""
+    from ...voice import stt
+
+    return cached_whisper() or (LOCAL_GPU_SIZE if stt._cuda_usable() else LOCAL_CPU_SIZE)
+
+
 def make_hearing(part: Part, settings: Any, secrets: Any) -> Any:
     from ...voice import stt
 
     if part.engine == "local":
-        size = part.model or (LOCAL_GPU_SIZE if stt._cuda_usable() else LOCAL_CPU_SIZE)
-        return stt.LocalWhisper(size)
+        return stt.LocalWhisper(part.model or local_size())
     if part.engine == "gemini":
         base = (settings.base_urls.get("gemini") or stt.DEFAULT_BASE_URLS["gemini"]).strip().rstrip("/")
         return stt.GeminiTranscription(part.model, _key(secrets, "gemini"), base)
