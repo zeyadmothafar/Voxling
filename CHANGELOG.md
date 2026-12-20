@@ -6,10 +6,32 @@ are listed here. The format follows
 [semantic versioning](https://semver.org/). Older sections keep the name the app
 had then.
 
-No version has been released on GitHub yet. Versions 0.4.0 and 0.5.0 have draft
-releases.
+No version has been released on GitHub yet. Versions 0.4.0, 0.5.0 and 0.5.1 have
+draft releases.
 
 ## [Unreleased]
+
+## [0.5.1] - draft release
+
+### Added
+
+- **Talk with any AI service.** Live conversations now work with Claude, Groq,
+  OpenRouter, and models on your PC through Ollama or LM Studio, not only Gemini
+  and OpenAI. Voxling listens, your model thinks with the same tools, and
+  Voxling speaks the answer sentence by sentence; you can talk over it to stop
+  it. Hearing uses the service's own speech-to-text where it has one, else
+  Whisper on your PC; speaking uses the service's voices or Windows voices. With
+  a model on your PC nothing leaves the PC. Settings > Conversation has a new
+  "Who holds conversations" card and says these are slower: Gemini and OpenAI
+  answer quickest.
+
+### Changed
+
+- **The orb is orange liquid glass**, to match the logo: a glass ball with
+  molten orange inside. Each state is told by motion and a sign, not by colour
+  alone; the tray icon follows.
+- **In the background** now says it leaves your mouse alone and asks first when
+  a step needs the mouse.
 
 ## [0.5.0] - draft release
 
