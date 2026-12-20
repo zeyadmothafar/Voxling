@@ -28,6 +28,16 @@ draft releases.
 
 ### Fixed
 
+- **Installing a program is smooth and honest.** Once you say yes to an
+  install, Voxling says it has started ("Installing Grok Build, this can take
+  a minute") and gives a short update while it runs, instead of going quiet,
+  and never asks you twice. It checks the program is really there and starts
+  before calling it installed: "Grok Build is installed (version 2.0.25); it
+  now needs you to sign in", or exactly why the install failed, and it never
+  says "done" after a step that failed. Windows opened from the Start menu
+  find a newly installed command-line tool right away. Pasting an official
+  install command into a terminal asks first; other download-and-run commands
+  are refused with the same reason everywhere.
 - **Charts go side by side when you say so, and no extra charts.** "Put them
   side by side" now always lays the charts out in a row (and "on top of each
   other" in a column), and Voxling reads the layout back from Excel before it

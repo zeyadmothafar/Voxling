@@ -41,7 +41,8 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
-from voxling.core.installs import BASH, KIND_FOR_MODEL, InstallScript, classify, find_program, install_script, program_for
+from voxling.core.installs import (BASH, KIND_FOR_MODEL, InstallCheck, InstallScript, check_install, classify, find_program,
+                                   install_script, path_after_install, program_for)
 from voxling.core.safety import (
     _DELETE_COMMANDS,
     _DENY_REASONS,
@@ -53,6 +54,7 @@ from voxling.core.safety import (
     _flags,
     _shell_text,
     _text_verdict,
+    download_refusal,
     install_ask,
     install_refusal,
 )
@@ -554,6 +556,9 @@ def command_risk(command: str, shell: str = "powershell", policy: str = "ask") -
         if script.official:
             return Risk("confirm", install_ask(script), "command")
         return Risk("deny", install_refusal(script), "system")
+    refusal = download_refusal(text)
+    if refusal:  # download-and-run inside a longer command: the same reason as typing it into a terminal
+        return Risk("deny", refusal, "system")
     verdict = None
     for candidate in dict.fromkeys((text, _joined(text), _one_line(text))):
         found = _text_verdict(candidate, "run")
@@ -1041,41 +1046,98 @@ _NEEDS_ANSWER = re.compile(r"noninteractive|read and prompt functionality is not
 
 
 def _installed(script: InstallScript, timeout: float, data: dict[str, Any], res: dict[str, Any]) -> SkillResult:
-    """The result of an official install script: what it printed (in data), and whether the program is
-    on the PC now (on PATH, also the PATH the installer just set, or where its installer puts it)."""
+    """The result of an official install script, by evidence, not by its exit code: is the program on disk (where
+    its installer puts it, on the registry PATH, on this process's PATH), does ``<program> --version`` answer when
+    started by its full path, will a new window find it, and is it signed in. An installer whose last step needed a
+    sign-in ends with exit code 1 although the program is there (20 Dec 2026: Grok Build 2.0.25 was installed and
+    the run said "failed")."""
     names, places = program_for(script)
     found = find_program(names, places) if names else ""
+    check = check_install(names, places, found=found) if names else InstallCheck("the program", "")
     data["installed_from"] = script.host
+    added = path_after_install()  # its new PATH, for Voxling's own commands and every window opened from now on
+    if added:
+        data["path_added"] = added
     if found:
         data["program"] = found
+        data["version"] = check.version
+        data["on_path"] = check.saved_path
+        if check.signed_in is not None:
+            data["signed_in"] = check.signed_in
+        if check.connection:
+            data["connection"] = check.connection
     program = names[0] if names else "the program"
     there = "there" if found else "not there"
-    if res["timed_out"]:
+    code = res["exit_code"]
+    if res["timed_out"] and not check.runs:
         return SkillResult(False, f"The installer ran longer than {timeout:g} s, so Voxling stopped it; "
                            f"{program} is {there}.", data,
                            error=fmt("The installer took longer than {seconds} seconds, so Voxling stopped it.",
                                      seconds=f"{timeout:g}"))
-    if _NEEDS_ANSWER.search(str(res.get("stderr") or "")):
+    if _NEEDS_ANSWER.search(str(res.get("stderr") or "")) and not check.runs:
         return SkillResult(False, "The installer wanted to ask the user something, which a hidden run cannot "
                            "answer. Offer to open PowerShell and paste the same command there (the user approves "
                            "it), or the user can run it themselves.", data,
                            error=N_("The installer wanted to ask you something, which Voxling cannot answer for "
                                     "you in the background."))
-    code = res["exit_code"]
-    if code != 0:
-        return SkillResult(False, f"The installer ended with exit code {code}; its output is in data.stdout and "
-                           f"data.stderr. {program} is {there}.", data,
-                           error=fmt("The installer ended with exit code {code}.", code=code))
     if not names:
+        if code != 0:
+            return SkillResult(False, f"The install failed: the installer ended with exit code {code}; its output is "
+                               "in data.stdout and data.stderr.", data,
+                               error=fmt("The installer ended with exit code {code}.", code=code))
         return SkillResult(True, f"The installer from {script.host} finished (exit code 0). Voxling does not know "
                            "which program it installs, so it could not check.", data)
+    if check.runs:
+        return SkillResult(True, _installed_summary(check, code, res, bool(added)), data, verified=True,
+                           seen=f"{check.command} {check.version} at {check.path}")
+    if found and code == 0:
+        # On disk where its installer puts it, but it did not answer --version: there, not proven to start.
+        return SkillResult(True, f"The installer from {script.host} finished and {program} is installed at {found}, "
+                           f"but it did not answer {program} --version, so Voxling could not check that it starts. "
+                           + _path_words(check, bool(added)), data, verified=True, seen=f"{program} is at {found}")
     if found:
-        return SkillResult(True, f"The installer from {script.host} finished and {program} is installed at "
-                           f"{found}. A new PowerShell window may be needed before typing {program} works.",
-                           data, verified=True, seen=f"{program} is at {found}")
+        return SkillResult(False, f"The install failed: the installer ended with exit code {code}, and {program} is "
+                           f"on disk at {found} but does not start (it did not answer --version). Its output is in "
+                           "data.stdout and data.stderr. Tell the user exactly that; never say it is installed.", data,
+                           error=fmt("The installer ended with exit code {code}.", code=code))
+    if code != 0:
+        return SkillResult(False, f"The install failed: the installer ended with exit code {code}, and {program} is "
+                           "not on this PC (not where its installer puts it, not on PATH). Its output is in "
+                           "data.stdout and data.stderr. Tell the user exactly that; never say it is installed.", data,
+                           error=fmt("The installer ended with exit code {code}.", code=code))
     return SkillResult(True, f"The installer from {script.host} finished (exit code 0), but {program} is not on "
                        "PATH or where its installer puts it, so it is not installed as far as Voxling can see.",
                        data, verified=False, seen=f"no {program} on PATH")
+
+
+def _path_words(check: InstallCheck, refreshed: bool) -> str:
+    """What the model tells the user about starting it by name: which windows find it now."""
+    if not check.saved_path:
+        return (f"Its folder is not on PATH, so typing {check.command} in a terminal does not find it; it starts by "
+                f"its full path, {check.path}.")
+    told = " Voxling told Windows about the new PATH." if refreshed else ""
+    return (f"Its folder is on PATH.{told} Tell the user plainly: open a new PowerShell from the Start menu and type "
+            f"{check.command}; a terminal inside another app (VS Code, the Claude app) keeps its old settings until "
+            f"that app restarts. Or offer to run {check.command} for them (Voxling's own commands find it now).")
+
+
+def _installed_summary(check: InstallCheck, code: int, res: dict[str, Any], refreshed: bool) -> str:
+    """The true state, for the model to say: installed (and its version), needs a sign-in, where it starts."""
+    head = f"{check.name} is installed (version {check.version}) at {check.path}."
+    if code != 0 or res.get("timed_out"):
+        ended = (f"the installer ran longer than allowed and was stopped" if res.get("timed_out")
+                 else f"the installer ended with exit code {code}")
+        head += (f" Although {ended}, the program is there and answers {check.command} --version, so the install "
+                 "itself worked.")
+        if check.signed_in is False:
+            head += " Its last step most likely needed a sign-in, which a hidden run cannot do."
+    sign = ""
+    if check.signed_in is False:
+        offer = (f" Offer to set up the {check.name} connection with connections.setup (app {check.connection}), "
+                 "which signs them in." if check.connection else "")
+        sign = (f" It is not signed in yet. Tell the user: \"{check.name} is installed (version {check.version}); it "
+                f"now needs you to sign in.\"{offer}")
+    return f"{head}{sign} {_path_words(check, refreshed)}"
 
 
 def _programs(n: int) -> str:
