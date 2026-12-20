@@ -59,7 +59,7 @@ HIDDEN_DESKTOP_FLAGS = ("--disable-features=CalculateNativeWinOcclusion", "--dis
 
 # The compose window for changing a draft: Gmail's fields, and (with Gmail's right-to-left editing support on) its
 # right-to-left button, which makes the selected paragraphs right to left as Gmail's does.
-EDIT_MOCK = """<!DOCTYPE html>
+EDIT_MOCK = r"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>Compose Mail - Gmail</title></head><body>
 <div role="dialog" aria-label="New Message" style="width:640px">
   <input aria-label="To recipients" role="combobox" type="text">

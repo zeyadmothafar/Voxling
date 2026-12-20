@@ -648,8 +648,8 @@ class DraftTracker:
             r"\b(?:body|subject|recipient|cc|bcc|text|it|right[- ]to[- ]left|left[- ]to[- ]right|arabic|english)\b|"
             r"\bright[- ]to[- ]left\b|\brtl\b|"
             r"(?:الايميل|الإيميل|المسودة|الرسالة|نص الرسالة|الموضوع|من اليمين|عدل|عدّل|غير|غيّر|ترجم)", text)
-            and not re.search(r"\b(?:new|another|second|separate|different|other)\s+(?:\w+\s+){0,2}"
-                              r"(?:email|e-mail|mail|draft|message)\b|"
+            and not re.search(r"\b(?:new|another|second|separate|different|other)\s+(?:\w+\s+){0,3}"
+                              r"(?:email|e-mail|mail|draft|message|copy|version)\b|\b(?:copy|copies|duplicate)\b|"
                               r"(?:ايميل|إيميل|رسالة|مسودة)\s+(?:جديد|جديدة|ثاني|ثانية|آخر|اخرى|أخرى)", text))
         self.read_document = False
         self.opened_summary = False
