@@ -6,183 +6,183 @@
   },
   {
     "text": "Check the model's name in Settings > Advanced > Decision model, or leave it empty.",
-    "where": "src/voxling/brain/decide.py:199"
+    "where": "src/voxling/brain/decide.py:210"
   },
   {
     "text": "{service} did not answer in time.",
-    "where": "src/voxling/brain/decide.py:249",
+    "where": "src/voxling/brain/decide.py:262",
     "note": "Error message, shown to the user in a notice. {service} is a company or program name, such as Google or Ollama Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "Try again in a moment.",
-    "where": "src/voxling/brain/decide.py:250, src/voxling/brain/live/gemini.py:95, src/voxling/brain/live/openai_realtime.py:166, src/voxling/voice/stt.py:258, src/voxling/voice/stt.py:482",
+    "where": "src/voxling/brain/decide.py:263, src/voxling/brain/live/gemini.py:95, src/voxling/brain/live/openai_realtime.py:166, src/voxling/voice/stt.py:258, src/voxling/voice/stt.py:482",
     "note": "Hint under a notice or an error: what the user can do about it. hint under an error in a conversation"
   },
   {
     "text": "Voxling could not reach {service} on this PC.",
-    "where": "src/voxling/brain/decide.py:253",
+    "where": "src/voxling/brain/decide.py:266",
     "note": "Error message, shown to the user in a notice. {service} is a program on this PC, such as Ollama Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "Start Ollama, then try again.",
-    "where": "src/voxling/brain/decide.py:254",
+    "where": "src/voxling/brain/decide.py:267",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Voxling could not reach {service}.",
-    "where": "src/voxling/brain/decide.py:255, src/voxling/ui/first_run.py:96",
+    "where": "src/voxling/brain/decide.py:268, src/voxling/ui/first_run.py:96",
     "note": "Error message, shown to the user in a notice. {service} is a company name, such as Google Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama. {service} is a service such as Google"
   },
   {
     "text": "Check your internet connection.",
-    "where": "src/voxling/brain/decide.py:256, src/voxling/voice/stt.py:276",
+    "where": "src/voxling/brain/decide.py:269, src/voxling/voice/stt.py:276",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "{service} sent an answer Voxling could not read.",
-    "where": "src/voxling/brain/decide.py:267, src/voxling/brain/providers/base.py:735",
+    "where": "src/voxling/brain/decide.py:280, src/voxling/brain/providers/base.py:735",
     "note": "Error message, shown to the user in a notice. {service} is a company or program name Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "{service} did not accept the key.",
-    "where": "src/voxling/brain/decide.py:292",
+    "where": "src/voxling/brain/decide.py:305",
     "note": "Error message, shown to the user in a notice. {service} is a company name, such as Google Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "{service} says the account is out of credit.",
-    "where": "src/voxling/brain/decide.py:295, src/voxling/brain/providers/base.py:212",
+    "where": "src/voxling/brain/decide.py:308, src/voxling/brain/providers/base.py:212",
     "note": "Error message, shown to the user in a notice. Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "The account is out of credit. Check billing with the provider.",
-    "where": "src/voxling/brain/decide.py:296, src/voxling/brain/providers/base.py:109",
+    "where": "src/voxling/brain/decide.py:309, src/voxling/brain/providers/base.py:109",
     "note": "Hint under a notice or an error: what the user can do about it. hint under an error from a model provider"
   },
   {
     "text": "You have used up your {service} quota for now.",
-    "where": "src/voxling/brain/decide.py:298",
+    "where": "src/voxling/brain/decide.py:311",
     "note": "Error message, shown to the user in a notice. {service} is a company name, such as Google Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "Try again later.",
-    "where": "src/voxling/brain/decide.py:299",
+    "where": "src/voxling/brain/decide.py:312",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "{service} does not have the decision model \"{model}\".",
-    "where": "src/voxling/brain/decide.py:301",
+    "where": "src/voxling/brain/decide.py:314",
     "note": "Error message, shown to the user in a notice. {service} is a company or program name; {model} a model id Placeholders {model}, {service} are filled in by Voxling: keep them, you may move them. {model} is a model id, such as gpt-6.1-terra. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "The screenshot is too large for {service}.",
-    "where": "src/voxling/brain/decide.py:304, src/voxling/brain/decide.py:239",
+    "where": "src/voxling/brain/decide.py:317, src/voxling/brain/decide.py:252",
     "note": "Error message, shown to the user in a notice. {service} is a company name, such as Cloudflare Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "Lower the screenshot size in Settings > Advanced.",
-    "where": "src/voxling/brain/decide.py:305, src/voxling/brain/decide.py:240",
+    "where": "src/voxling/brain/decide.py:318, src/voxling/brain/decide.py:253",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "{service} could not answer (error {status}).",
-    "where": "src/voxling/brain/decide.py:306",
+    "where": "src/voxling/brain/decide.py:319",
     "note": "Error message, shown to the user in a notice. {service} is a company or program name; {status} a number Placeholders {service}, {status} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama. {status} is a number (an error code)."
   },
   {
     "text": "Check the Gemini key in Settings > Your key.",
-    "where": "src/voxling/brain/decide.py:317, src/voxling/brain/live/gemini.py:91, src/voxling/voice/stt.py:474",
+    "where": "src/voxling/brain/decide.py:333, src/voxling/brain/live/gemini.py:91, src/voxling/voice/stt.py:474",
     "note": "hint under an error in a conversation Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Check the OpenAI key in Settings > Your key.",
-    "where": "src/voxling/brain/decide.py:369, src/voxling/brain/live/openai_realtime.py:162",
+    "where": "src/voxling/brain/decide.py:385, src/voxling/brain/live/openai_realtime.py:162",
     "note": "hint under an error in a conversation"
   },
   {
     "text": "{service} could not answer the question.",
-    "where": "src/voxling/brain/decide.py:518",
+    "where": "src/voxling/brain/decide.py:534",
     "note": "Error message, shown to the user in a notice. {service} is a company name, such as Cloudflare Placeholders {service} are filled in by Voxling: keep them, you may move them. {service} is the name of a service or program, such as OpenAI or Ollama."
   },
   {
     "text": "Cloudflare needs your account ID.",
-    "where": "src/voxling/brain/decide.py:541",
+    "where": "src/voxling/brain/decide.py:557",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Enter it in Settings > Advanced > Decision model. It is on your Cloudflare dashboard.",
-    "where": "src/voxling/brain/decide.py:542",
+    "where": "src/voxling/brain/decide.py:558",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Check the Cloudflare key in Settings > Advanced > Decision model.",
-    "where": "src/voxling/brain/decide.py:550"
+    "where": "src/voxling/brain/decide.py:566"
   },
   {
     "text": "Check the OpenRouter key in Settings > Your key.",
-    "where": "src/voxling/brain/decide.py:561"
+    "where": "src/voxling/brain/decide.py:577"
   },
   {
     "text": "Run “ollama pull {model}” in a terminal, then try again.",
-    "where": "src/voxling/brain/decide.py:571",
+    "where": "src/voxling/brain/decide.py:587",
     "note": "{model} is a model id; keep the command as it is Placeholders {model} are filled in by Voxling: keep them, you may move them. {model} is a model id, such as gpt-6.1-terra."
   },
   {
     "text": "Your model runs on this PC, so Voxling does not send the screen to a cloud decision model.",
-    "where": "src/voxling/brain/decide.py:680",
+    "where": "src/voxling/brain/decide.py:696",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Pick “Clef on this PC (Ollama)” or “The chat model” in Settings > Advanced > Decision model.",
-    "where": "src/voxling/brain/decide.py:681",
+    "where": "src/voxling/brain/decide.py:697",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Google's decision model needs a Gemini key.",
-    "where": "src/voxling/brain/decide.py:688",
+    "where": "src/voxling/brain/decide.py:704",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Open Settings > Your key and paste your Gemini key.",
-    "where": "src/voxling/brain/decide.py:689, src/voxling/brain/live/gemini.py:1192, src/voxling/brain/live/gemini.py:697",
+    "where": "src/voxling/brain/decide.py:705, src/voxling/brain/live/gemini.py:1206, src/voxling/brain/live/gemini.py:711",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "OpenAI's decision model needs an OpenAI key.",
-    "where": "src/voxling/brain/decide.py:694",
+    "where": "src/voxling/brain/decide.py:710",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Pick OpenAI in Settings > Your key and paste your key.",
-    "where": "src/voxling/brain/decide.py:695",
+    "where": "src/voxling/brain/decide.py:711",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Cloudflare needs a key.",
-    "where": "src/voxling/brain/decide.py:701",
+    "where": "src/voxling/brain/decide.py:717",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Paste a Cloudflare key that can use Workers AI in Settings > Advanced > Decision model.",
-    "where": "src/voxling/brain/decide.py:702",
+    "where": "src/voxling/brain/decide.py:718",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "OpenRouter's decision models need an OpenRouter key.",
-    "where": "src/voxling/brain/decide.py:708",
+    "where": "src/voxling/brain/decide.py:724",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Pick OpenRouter in Settings > Your key and paste your key.",
-    "where": "src/voxling/brain/decide.py:709",
+    "where": "src/voxling/brain/decide.py:725",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The test failed because of a problem inside Voxling.",
-    "where": "src/voxling/brain/decide.py:785, src/voxling/ui/settings.py:283"
+    "where": "src/voxling/brain/decide.py:801, src/voxling/ui/settings.py:283"
   },
   {
     "text": "The decision model answered, but not correctly. Try another model.",
-    "where": "src/voxling/brain/decide.py:793"
+    "where": "src/voxling/brain/decide.py:809"
   },
   {
     "text": "Done ✓ (checked)",
@@ -531,37 +531,37 @@
   },
   {
     "text": "A part Voxling needs for conversations is missing.",
-    "where": "src/voxling/brain/live/gemini.py:700, src/voxling/brain/live/openai_realtime.py:884",
+    "where": "src/voxling/brain/live/gemini.py:714, src/voxling/brain/live/openai_realtime.py:884",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Reinstall Voxling, then try again.",
-    "where": "src/voxling/brain/live/gemini.py:701, src/voxling/brain/live/openai_realtime.py:885",
+    "where": "src/voxling/brain/live/gemini.py:715, src/voxling/brain/live/openai_realtime.py:885",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Google closed the conversation before it started.",
-    "where": "src/voxling/brain/live/gemini.py:780",
+    "where": "src/voxling/brain/live/gemini.py:794",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Google did not answer in time.",
-    "where": "src/voxling/brain/live/gemini.py:783",
+    "where": "src/voxling/brain/live/gemini.py:797",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Voxling could not reach Google.",
-    "where": "src/voxling/brain/live/gemini.py:785",
+    "where": "src/voxling/brain/live/gemini.py:799",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "The live conversation stopped unexpectedly.",
-    "where": "src/voxling/brain/live/gemini.py:875, src/voxling/brain/live/openai_realtime.py:1105",
+    "where": "src/voxling/brain/live/gemini.py:889, src/voxling/brain/live/openai_realtime.py:1105",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "No Google (Gemini) key is saved.",
-    "where": "src/voxling/brain/live/gemini.py:1191, src/voxling/brain/live/gemini.py:696",
+    "where": "src/voxling/brain/live/gemini.py:1205, src/voxling/brain/live/gemini.py:710",
     "note": "Error message, shown to the user in a notice."
   },
   {
@@ -1051,27 +1051,27 @@
   },
   {
     "text": "Saved to your preferences on this PC.",
-    "where": "src/voxling/brain/live/tools.py:1423",
+    "where": "src/voxling/brain/live/tools.py:1429",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Working in the background",
-    "where": "src/voxling/brain/live/tools.py:2135, src/voxling/brain/live/tools.py:2170, src/voxling/brain/live/tools.py:2108",
+    "where": "src/voxling/brain/live/tools.py:2141, src/voxling/brain/live/tools.py:2176, src/voxling/brain/live/tools.py:2114",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. what Voxling is doing now, beside the orb in a conversation"
   },
   {
     "text": "Reading the screen",
-    "where": "src/voxling/brain/live/tools.py:3009",
+    "where": "src/voxling/brain/live/tools.py:3015",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short."
   },
   {
     "text": "Looking for \"{what}\"",
-    "where": "src/voxling/brain/live/tools.py:3090",
+    "where": "src/voxling/brain/live/tools.py:3143",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. {what} is the user's or the model's words Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Checking the screen",
-    "where": "src/voxling/brain/live/tools.py:3154, src/voxling/brain/providers/open_models.py:80",
+    "where": "src/voxling/brain/live/tools.py:3208, src/voxling/brain/providers/open_models.py:80",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. heading in the open models guide: quick checks that a step worked"
   },
   {

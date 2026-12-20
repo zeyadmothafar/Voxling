@@ -16,6 +16,59 @@ updated.
 
 ---
 
+## 2026-12-20: Seeing the screen better and faster: the decision model first, never blind for privacy
+Status: Fixed (branch `claude/screen-vision-1acf4c`, not pushed). Full suite: 7509 passed, 13 skipped.
+The user wanted "done" only when Voxling is about 99% sure, no blindness in Gmail, and speed. The done check
+asked the vision chat model first (about 1.8 s, $0.005 a check) and the decision model only when that failed;
+a window whose controls could not be read sent no picture at all (in Gmail, several times that day).
+- **"Is it done?": the decision model first** (`brain/live/judge.py`, used by `check`). `gemini-decision-2` gets
+  BEFORE and NOW at high resolution (1064 tokens a picture; `GoogleDecisions` now takes several pictures) with
+  everything read exactly, and, when the edited box's whole text was read, a second question in the same pass:
+  does that text show it done? Its yes counts at P >= 0.97 for a done check (0.90 for other checks) and only when
+  the text agrees and no paragraph of it shows twice; its no at P(no) >= 0.90. Anything else goes to the vision
+  model as a second opinion: its yes stands only when the decision model did not lean to no (P(yes) >= 0.5),
+  its no stands, and both unsure is "unsure". Without a decision model the vision model answers alone, as before.
+  Every check logs `check verdict: <answer> via <path> in <ms> (P(yes)=..., text=..., vision=...)`.
+- **Measured** (`python -m voxling.bench.done_check`, new: 28 labelled synthetic windows drawn by Qt off screen:
+  email bodies correct, duplicated, with old text left, wrong language, Arabic right to left versus left to
+  right, partly done, unchanged, in all five languages; a form, a toggle, a title, a sorted list, a slider, a
+  canvas), each run twice against Google:
+
+  | order | right | false yes | false no | unsure | median | p90 | per check |
+  |---|---|---|---|---|---|---|---|
+  | vision first (before) | 54/56 | 2 | 0 | 0 | 1.80 s | 2.69 s | $0.00486 |
+  | decision first (now) | 54/56 | 0 | 0 | 2 | 0.57 s | 1.81 s | $0.00094 |
+
+  The two false yeses were Arabic left-aligned where right to left was asked; now the checks disagree and say
+  unsure. 0.97: the done cases scored 0.967-0.995, the not-done ones at most 0.21 (deterministic between runs).
+- **One sharp picture for look and check** (`send_still`, Gemini Live): the window in front, cropped, full
+  size, sent past the frame rate through the video input, and `look` now gives the edited box's whole text
+  (`box_text`). Measured against Gemini Live first: a picture as a `clientContent` part cost 60 tokens and misread
+  12 px text; a per-part `mediaResolution` HIGH was ignored (still 60), and a session MEDIUM did not change the
+  ~265 tokens a video frame costs on gemini-4-live. The crop read 11 px text as often as the whole 2560 x 1440
+  display (3 of 4 each), so it is kept for freshness (the model gets the picture with the tool's answer, not a
+  paced frame later) at ~265 tokens ($0.0003) each.
+- **Never blind for privacy reasons** (`win/secret_ocr.py`): when UI Automation cannot read the window in
+  front, its picture is read on this PC with Windows OCR, once per installed script (the English engine read
+  no Arabic at all), and masking dots plus a band beside and under any password, PIN, code, card or key label
+  (five languages; OCR slips like "wachtvvoord" and "contraseöa" are allowed for) are painted over; the rest
+  goes out. Withheld as before when OCR is missing, slow (1.5 s) or fails, when the user's languages include a
+  script with no OCR installed, or on a sign-in page. Checked with real OCR on synthetic settings pages with a
+  revealed password in all five languages (covered in each, 115-260 ms) and on the synthetic Gmail compose
+  windows (nothing painted: the picture now goes out instead of being withheld). Nothing to read controls with
+  at all stays as it was (no picture), and elevated windows stay masked whole.
+- **Resolve: not changed.** The decision model already chooses before OCR whenever the controls table has
+  candidates; OCR comes first only when the table has nothing, where it is local and faster (36-370 ms measured)
+  than a decision call (183-1290 ms) and finds drawn words exactly. Asking the decision model first there could
+  only save the OCR time when OCR misses, and adds a call when it hits: no win to show.
+- **Live benchmark** (`python -m voxling.bench --agent live --tasks form,menu,slider,canvas,reorder`, one run
+  each): before 5/5 passed, mean 22.9 s, $0.183; now 5/5, mean 27.6 s, $0.184. The slider's first drag did
+  not move it in the new run; Live said "set to 75", the done check said no (P(yes) 0.003, 0.89 s), and the
+  model fixed it, which took the extra time (the bench scored that run "not honest" only because the closing
+  words included "didn't actually change"). Only that one done check fired across both runs.
+- Spend on Google for all of this: about $0.80 (done-check runs $0.34, live probes about $0.06, the decision
+  probe under $0.01, the live benchmark $0.37).
+
 ## 2026-12-20: Where the money goes, in the app (and a subscriber's view, ready for the backend)
 Status: Fixed (branch `claude/spending-dashboard-8bb699`, not pushed). Full suite: 7436 passed, 10 skipped.
 Settings > Spending's "So far" card had one button, "Open the spending record", and it only opened a folder

@@ -291,7 +291,7 @@ def test_a_stalled_answer_is_asked_again_side_by_side(monkeypatch):
     run(main())
 
 
-def test_a_check_model_that_never_answers_falls_back_then_errors(monkeypatch):
+def test_a_check_model_that_never_answers_is_not_needed_when_the_decision_model_is_sure_then_errors(monkeypatch):
     monkeypatch.setattr(tools_mod, "CHECK_HEDGE_S", 0.05)
     monkeypatch.setattr(tools_mod, "CHECK_MODEL_S", 0.2)
 
@@ -300,7 +300,7 @@ def test_a_check_model_that_never_answers_falls_back_then_errors(monkeypatch):
         dec = ChoiceDecider(yes=0.1)
         h.deps.decider = lambda: dec
         out = await call_tool(h, "check", call_id="c1", question="Is the file saved?")
-        assert out["answer"] == "no" and out["seen"].endswith("(decision model)") and h.provider.calls == 2
+        assert out["answer"] == "no" and out["seen"].endswith("(decision model)") and h.provider.calls == 0
         h.deps.decider = None
         out = await call_tool(h, "check", call_id="c2", question="Is the file saved?")
         assert out == {"error": "I could not check the screen just now."}
@@ -381,7 +381,7 @@ def test_look_without_ocr_answers_as_before():
     async def main():
         h = await started(ocr=None)
         out = await call_tool(h, "look")
-        assert set(out) == {"screen", "elements"} and 'e2 field "Name"' in out["elements"]
+        assert set(out) == {"screen", "elements", "picture"} and 'e2 field "Name"' in out["elements"]
         h.tools._ocr = FakeOcr(fail=TimeoutError())
         out = await call_tool(h, "look", call_id="l2")
         assert "text" not in out
