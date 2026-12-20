@@ -41,6 +41,10 @@ The user asked for Tajawal for the Arabic view and the captions, and sent a scre
   Rendered every state at 12-56 px, the tray icon in every state and frame at 16-64 px, the glass panes'
   own orb, setup's scene and the app icon: no blue pixel. `tests/test_tajawal_and_orange_orb.py`.
 
+- **Released as 0.5.2** (tag `v0.5.2`): GitHub's full tests, the build and the clean install test passed, and
+  the installer bundles the Tajawal files; `Voxling-Setup-0.5.2.exe` is on a private draft release and in the
+  user's Downloads. A fallback test that removed the fonts under live windows crashed about every other run;
+  it now closes them first (8 of 8 runs pass).
 ## 2026-12-20: The user's email was in public commit messages
 Status: Pushed (history rewritten; main `9de732e`, then 0.5.1).
 Seen while merging the orb: a Grok Build cloud agent had set this repo's `core.hooksPath` (2026-12-19
