@@ -11,6 +11,16 @@ draft releases.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Several charts are moved and separated in one go.** "Move them to the right and
+  separate them" places every chart one under another (or side by side) beside the
+  data, reads each chart's place back from Excel and checks none overlaps another
+  or the data. A new chart no longer lands on top of the one already there, and a
+  later "move" or "recolour" changes the charts made in the conversation instead of
+  adding more. When a request is stuck, Voxling now tells you where it stands and
+  asks whether to try again instead of going quiet.
+
 ## [0.5.4] - draft release
 
 ### Added

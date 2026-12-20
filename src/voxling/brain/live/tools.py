@@ -851,7 +851,8 @@ def screen_summary(obs: Observation) -> str:
         head += (" Move, resize or recolor a chart here with the skill office.excel_chart_update (shift_columns and "
                  "shift_rows move it from where it is; for the parts inside it, title_position moves the title: "
                  "center, middle, left, right; title_size and title_bold style it; x_axis_title, y_axis_title and "
-                 "data_label_position); never drag it.")
+                 "data_label_position; several charts apart, side by side or below the data: "
+                 "office.excel_charts_arrange, never a new chart); never drag it.")
     text = head + " " + controls_text(obs)
     if obs.window is not None and obs.window.app.casefold() in OFFICE_WINDOWS:
         text += OFFICE_HINT

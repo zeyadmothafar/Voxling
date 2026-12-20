@@ -55,7 +55,7 @@ from xml.etree import ElementTree as ET
 from pathlib import Path, PureWindowsPath
 from typing import Any, Callable
 
-from ..core.text import N_, fmt, fmt_n, join
+from ..core.text import N_, fmt, fmt_n, join, marked
 from ..core.ziplimit import ZipLimitError, read_member
 from .base import (REGISTRY, SAFE, AmbiguousFileName, FunctionSkill, Risk, SkillContext, SkillResult, UnsafePath,
                    register)
@@ -1407,6 +1407,7 @@ _EDITS: dict[str, tuple[str, str]] = {
     "office.excel_table": (EXCEL, "workbook"), "office.excel_sort": (EXCEL, "workbook"),
     "office.excel_total_row": (EXCEL, "workbook"),
     "office.excel_chart": (EXCEL, "workbook"), "office.excel_chart_update": (EXCEL, "workbook"),
+    "office.excel_charts_arrange": (EXCEL, "workbook"),
     "office.word_append": (WORD, "document"), "office.word_replace": (WORD, "document"),
     "office.ppt_update": (POWERPOINT, "presentation"),
 }
@@ -2894,13 +2895,19 @@ async def _excel_chart(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             chart.HasTitle = True
             chart.ChartTitle.Text = title
         done, failed = _apply_chart(ws, chart.Parent, plan) if plan else ([], [])
+        under = ""
+        if "move_to" not in plan and "shift" not in plan:
+            try:
+                under = _clear_of_charts(ws, chart.Parent)
+            except Exception as exc:  # noqa: BLE001 - where it goes is a nicety; the chart is made
+                log.info("office.excel_chart: could not keep it clear of the other charts (%s)", type(exc).__name__)
         try:
             state = _chart_state(chart.Parent)
         except Exception:  # noqa: BLE001 - where it is is a nicety; the chart is made
             state = {}
         out = {"workbook": wb.Name, "sheet": ws.Name, "range": address, "type": kind, "chart": chart.Parent.Name,
                "changed": done, "not_changed": failed, "cells": state.get("cells", ""),
-               "title": state.get("title", "")}
+               "title": state.get("title", ""), "under": under}
         if state.get("title_at"):
             out["title_at"] = state["title_at"]
 
@@ -2927,6 +2934,8 @@ async def _excel_chart(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     summary = f"Added a {data['type']} chart of {data['range']} on {data['sheet']} ({data['chart']})."
     if data.get("cells"):
         summary += " " + fmt("It covers {cells}.", cells=data["cells"])
+    if data.get("under"):
+        summary += " " + fmt("It went under {chart}, so the charts don't overlap.", chart=data["under"])
     if data["changed"]:
         summary += " " + fmt("Styled: {changes}.", changes="; ".join(str(c) for c in data["changed"]))
     if _title_said(plan, data):
@@ -3713,6 +3722,260 @@ async def _excel_chart_update(args: dict[str, Any], ctx: SkillContext) -> SkillR
     return SkillResult(True, summary, data, **back)
 
 
+# ----------------------------------------------------------------- several charts: side by side, never overlapping
+
+ARRANGE_GAP = 15.0  # points between arranged charts (about one row)
+_ARRANGE_LAYOUTS = {"row": "row", "rows": "row", "sidebyside": "row", "nexttoeachother": "row", "beside": "row",
+                    "besideeachother": "row", "horizontal": "row", "across": "row", "inarow": "row",
+                    "column": "column", "columns": "column", "stack": "column", "stacked": "column",
+                    "vertical": "column", "undereachother": "column", "oneundertheother": "column",
+                    "oneunderanother": "column", "belowoneanother": "column", "inacolumn": "column"}
+_ARRANGE_FILLER = {"the", "a", "an", "to", "of", "it", "them", "chart", "charts", "move", "put", "place", "all",
+                   "both", "data", "table", "tables", "values", "numbers", "cells", "side", "my", "and", "please"}
+_ARRANGE_RIGHT = {"right", "beside", "next", "besides", "nextto"}
+_ARRANGE_BELOW = {"below", "under", "underneath", "beneath", "down", "bottom"}
+_ARRANGE_HOW = {("right", "column"): N_("one under another, right of the data"),
+                ("right", "row"): N_("side by side, right of the data"),
+                ("below", "row"): N_("side by side, below the data"),
+                ("below", "column"): N_("one under another, below the data")}
+
+
+def arrange_layout(raw: Any) -> str:
+    """row (side by side) or column (one under another), from words such as "next to each other"; "" if none."""
+    key = "".join(re.findall(r"[a-z]+", str(raw or "").lower()))
+    if not key:
+        return ""
+    if key not in _ARRANGE_LAYOUTS:
+        raise OfficeError(N_("Charts go in a row (side by side) or a column (one under another)."))
+    return _ARRANGE_LAYOUTS[key]
+
+
+def arrange_place(raw: Any) -> tuple[str, Any]:
+    """Where arranged charts start: ("right" | "below", None), ("cell", "H2") or ("shift", (rows, columns)).
+    "To the right" with no amount is right of the data, "below the table" below it; "right 3" or "up" move
+    the group from where it is now, as a single chart's move does."""
+    text = " ".join(str(raw or "").split())
+    if not text:
+        return "right", None
+    if _CELL_TEXT.fullmatch(text) and _is_range(text):
+        top, left, _rows, _cols = parse_range(text)
+        return "cell", cell_address(top, left)
+    words = [w for w in re.findall(r"\d+|[a-z]+", text.lower()) if w not in _ARRANGE_FILLER]
+    if not any(w[0].isdigit() for w in words):
+        if words and set(words) <= _ARRANGE_RIGHT:
+            return "right", None
+        if words and set(words) <= _ARRANGE_BELOW:
+            return "below", None
+    plan = _chart_plan({"move_to": text}, creating=False)
+    if plan.get("move_to") in ("right", "below"):
+        return plan["move_to"], None
+    if "move_to" in plan:
+        return "cell", plan["move_to"]
+    return "shift", plan["shift"]
+
+
+def _overlap(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> bool:
+    """Two boxes (left, top, width, height) share some area; touching edges are not an overlap."""
+    return (a[0] < b[0] + b[2] - 0.5 and b[0] < a[0] + a[2] - 0.5
+            and a[1] < b[1] + b[3] - 0.5 and b[1] < a[1] + a[3] - 0.5)
+
+
+def _used_cells(ws: Any) -> tuple[int, int, int, int] | None:
+    """The sheet's used range (top, left, rows, columns), or None on an empty sheet."""
+    top, left, nrows, ncols = _bounds(ws.UsedRange)
+    if nrows == 1 and ncols == 1 and ws.Range(cell_address(top, left)).Value2 is None:
+        return None
+    return top, left, nrows, ncols
+
+
+def _cells_box(ws: Any, top: int, left: int, nrows: int, ncols: int) -> tuple[float, float, float, float]:
+    """Where cells are, in a chart's points (left, top, width, height): on a right-to-left sheet a chart's Left
+    counts from the far end of the sheet (see _chart_left)."""
+    x0 = float(ws.Range(cell_address(top, left)).Left)
+    y0 = float(ws.Range(cell_address(top, left)).Top)
+    x1 = float(ws.Range(cell_address(top, min(left + ncols, MAX_COLS))).Left)
+    y1 = float(ws.Range(cell_address(min(top + nrows, MAX_ROWS), left)).Top)
+    if _right_to_left(ws):
+        last = ws.Cells(1, MAX_COLS)
+        end = float(last.Left) + float(last.Width)
+        x0, x1 = end - x1, end - x0
+    return x0, y0, max(0.0, x1 - x0), max(0.0, y1 - y0)
+
+
+def _chart_cells(obj: Any) -> str:
+    try:
+        corners = []
+        for corner in ("TopLeftCell", "BottomRightCell"):
+            address = getattr(obj, corner).Address
+            corners.append(str(address(False, False) if callable(address) else address).replace("$", ""))
+        return ":".join(corners)
+    except Exception:  # noqa: BLE001 - where it is in points is what counts
+        return ""
+
+
+def _clear_of_charts(ws: Any, obj: Any, gap: float = ARRANGE_GAP) -> str:
+    """A new chart put where another chart already is goes under it, so no chart hides another (two charts of
+    the same data were both put right of it, one on top of the other). The chart it went under, or ""."""
+    others = [o for o in _chart_objects(ws) if str(o.Name) != str(obj.Name)]
+    under = ""
+    for _ in range(len(others) + 1):
+        box = _chart_box(obj)
+        hit = [o for o in others if _overlap(box, _chart_box(o))]
+        if not hit:
+            return under
+        lowest = max(hit, key=lambda o: float(o.Top) + float(o.Height))
+        obj.Top = float(lowest.Top) + float(lowest.Height) + gap
+        under = str(lowest.Name)
+    return under
+
+
+def _arrange_plan(args: dict[str, Any]) -> dict[str, Any]:
+    """The arrangement asked for, checked before Excel is touched."""
+    place = arrange_place(args.get("place"))
+    layout = arrange_layout(args.get("layout")) or ("row" if place[0] == "below" else "column")
+    gap = ARRANGE_GAP
+    if args.get("gap") is not None:
+        try:
+            gap = float(args["gap"])
+        except (TypeError, ValueError):
+            gap = -1.0
+        if not 0 <= gap <= 300:
+            raise OfficeError(N_("The gap between charts is from 0 to 300 points (15 is about one row)."))
+    sizes = _chart_plan({k: args[k] for k in ("size", "width", "height") if args.get(k) is not None},
+                        creating=False)
+    names = args.get("charts")
+    if isinstance(names, str):
+        names = [n for n in re.split(r"[,;]", names) if n.strip()]
+    if names is not None and not isinstance(names, list):
+        raise OfficeError(N_("charts is a list of chart names or titles, such as [\"Chart 1\", \"Chart 2\"]."))
+    names = [str(n).strip() for n in names or [] if str(n).strip()][:50]
+    return {"place": place, "layout": layout, "gap": gap, "size": sizes, "charts": names}
+
+
+async def _excel_charts_arrange(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    plan = _arrange_plan(args)
+    wb_name, sheet_name = _str(args, "workbook"), _str(args, "sheet")
+    kind, where = plan["place"]
+    layout, gap = plan["layout"], plan["gap"]
+
+    def work(com: ComLayer) -> dict[str, Any]:
+        app, _ = _get_app(com, EXCEL, start=False)
+        wb, _ = _workbook(app, wb_name, create=False)
+        ws, _ = _sheet(com, wb, sheet_name, create=False)
+        every = _chart_objects(ws)
+        if not every:
+            raise OfficeError(fmt("There is no chart on {sheet}.", sheet=ws.Name))
+        objs: list[Any] = []
+        for name in plan["charts"]:
+            obj = _find_chart(app, ws, name)
+            if all(str(o.Name) != str(obj.Name) for o in objs):
+                objs.append(obj)
+        objs = objs or every
+        before = {str(o.Name): _chart_box(o) for o in objs}
+        size = plan["size"]
+        first = objs[0]
+        if "size" in size:
+            width, height = size["size"]
+        else:  # one size for all: the first chart's, or what was asked for one side (proportions kept)
+            ratio = float(first.Height) / max(float(first.Width), 1.0)
+            width = size.get("width") or (size["height"] / ratio if "height" in size else float(first.Width))
+            height = size.get("height") or (size["width"] * ratio if "width" in size else float(first.Height))
+        data = _used_cells(ws)
+        if kind in ("right", "below") and data is not None:
+            top, left, nrows, ncols = data
+            if kind == "right":
+                x = float(ws.Range(cell_address(top, min(left + ncols, MAX_COLS))).Left) + gap
+                y = float(ws.Range(cell_address(top, left)).Top)
+            else:
+                x = float(ws.Range(cell_address(top, left)).Left)
+                y = float(ws.Range(cell_address(min(top + nrows, MAX_ROWS), left)).Top) + gap
+            start = ""
+        elif kind == "shift":
+            d_rows, d_cols = where
+            flip = -1 if _right_to_left(ws) else 1
+            # the group's corner nearest A1 (on a right-to-left sheet too: column A is where its charts start)
+            row = min(int(o.TopLeftCell.Row) for o in objs)
+            col = min(int(o.TopLeftCell.Column) for o in objs)
+            row, col = max(1, min(row + d_rows, MAX_ROWS)), max(1, min(col + d_cols * flip, MAX_COLS))
+            start = cell_address(row, col)
+            x, y = float(ws.Range(start).Left), float(ws.Range(start).Top)
+        else:  # a cell, or right of / below an empty sheet's A1
+            start = where if kind == "cell" else "A1"
+            x, y = float(ws.Range(start).Left), float(ws.Range(start).Top)
+        targets: dict[str, tuple[float, float]] = {}
+        for i, obj in enumerate(objs):
+            try:  # the size first: on a right-to-left sheet the chart's Left depends on its width
+                obj.Width, obj.Height = width, height
+            except Exception as exc:  # noqa: BLE001 - the read-back below says so
+                log.info("chart arrange: resize refused (%s)", type(exc).__name__)
+            cx = x + i * (width + gap) if layout == "row" else x
+            cy = y if layout == "row" else y + i * (height + gap)
+            tx = _chart_left(ws, obj, cx)
+            targets[str(obj.Name)] = (tx, cy)
+            try:
+                obj.Left, obj.Top = tx, cy
+            except Exception as exc:  # noqa: BLE001
+                log.info("chart arrange: move refused (%s)", type(exc).__name__)
+
+        def read() -> tuple[bool | None, str]:
+            # Every chart's box read again from Excel, never the numbers just set.
+            boxes = {str(o.Name): _chart_box(o) for o in every}
+            mine = [str(o.Name) for o in objs]
+            problems: list[str] = []
+            for name in mine:
+                tx, ty = targets[name]
+                bx = boxes[name]
+                if not (_near(bx[0], tx) and _near(bx[1], ty) and _near(bx[2], width) and _near(bx[3], height)):
+                    problems.append(fmt("{chart} is not where it was put", chart=name))
+            names = list(boxes)
+            for i, a in enumerate(names):
+                for b in names[i + 1:]:
+                    if (a in mine or b in mine) and _overlap(boxes[a], boxes[b]):
+                        problems.append(fmt("{a} and {b} overlap", a=a, b=b))
+            if data is not None:
+                cells = _cells_box(ws, *data)
+                for name in mine:
+                    if _overlap(boxes[name], cells):
+                        problems.append(fmt("{chart} covers the data", chart=name))
+            seen = "; ".join(f"{n} left {boxes[n][0]:g}, top {boxes[n][1]:g}, {boxes[n][2]:g} x {boxes[n][3]:g}"
+                             for n in mine)
+            seen += "; " + (", ".join(problems) if problems else "no chart overlaps another or the data")
+            result["problems"] = problems
+            result["charts"] = [{"chart": n, "title": _chart_title(o.Chart), "left": boxes[n][0],
+                                 "top": boxes[n][1], "width": boxes[n][2], "height": boxes[n][3],
+                                 "cells": _chart_cells(o)} for n, o in zip(mine, objs)]
+            return not problems, seen
+
+        result: dict[str, Any] = {"workbook": wb.Name, "sheet": ws.Name, "layout": layout, "place": kind,
+                                  "start": start, "gap": gap, "before": before, "charts": [], "problems": []}
+        if data is not None:
+            result["data"] = range_address(*data)
+        result[_READ_BACK] = _look("office.excel_charts_arrange", read)
+        if result[_READ_BACK] == (None, ""):
+            result["problems"] = [N_("the charts' places could not be read back")]
+        return result
+
+    data = await _job("Excel", work)
+    back = _read_back(data)
+    if kind in ("right", "below") and data.get("data"):
+        how = marked(_ARRANGE_HOW[(kind, layout)])
+    elif layout == "row":
+        how = fmt("side by side from {cell}", cell=data["start"] or "A1")
+    else:
+        how = fmt("one under another from {cell}", cell=data["start"] or "A1")
+    where_now = ", ".join(f"{c['chart']} at {c['cells']}" if c.get("cells") else c["chart"] for c in data["charts"])
+    if data["problems"]:
+        return SkillResult(False, fmt("Tried to arrange the charts on {sheet} {how}, but the read-back from Excel "
+                                      "shows: {problems}. Tell the user it is not done; don't say it is.",
+                                      sheet=data["sheet"], how=how, problems=", ".join(data["problems"])),
+                           data, **back)
+    summary = fmt_n("Arranged {n} chart on {sheet} {how}: {where}.", "Arranged {n} charts on {sheet} {how}, {gap} "
+                    "points apart: {where}.", len(data["charts"]), sheet=data["sheet"], how=how,
+                    gap=f"{gap:g}", where=where_now)
+    summary += " " + N_("Read back from Excel: no chart overlaps another or the data.")
+    return SkillResult(True, summary, data, **back)
+
+
 _EXCEL_SAVE_TYPES = ("xlsx", "csv", "pdf")
 
 
@@ -4074,6 +4337,29 @@ _add("office.excel_chart_update",
      lambda a: "Change " + (a.get("chart") or "the chart") + f" on {_where(a)}: "
                + (", ".join(k.replace("_", " ") for k in _CHART_STYLE_KEYS if a.get(k) not in (None, "", []))
                   or "nothing") + ".")
+
+_add("office.excel_charts_arrange",
+     "Separate charts ALREADY on a sheet so none overlaps another or the data: side by side or one under "
+     "another, right of or below the data, a gap apart, one size; every chart's place is read back. Use it "
+     "for \"separate them\", \"next to each other\", \"move the charts below the table\". Default: every chart on "
+     "the sheet, one under another right of the data.",
+     {"type": "object", "properties": {
+         "charts": {"type": "array", "items": {"type": "string"},
+                    "description": "Chart names or titles, in order. Default: every chart on the sheet."},
+         "place": {"type": "string", "description": "\"right\" (right of the data, the default), \"below\" (below "
+                                                    "the data), a cell such as H2, or a move from where they are "
+                                                    "now (\"right 3\", \"up\")."},
+         "layout": {"type": "string", "enum": ["row", "column"],
+                    "description": "row: side by side (\"next to each other\"); column: one under another. "
+                                   "Default: column right of the data, row below it."},
+         "gap": {"type": "number", "description": "Points between charts (default 15, about one row)."},
+         "size": {"type": "string", "enum": list(_CHART_SIZES)},
+         "width": {"type": "number", "description": "Width of every chart in points. Default: the first chart's."},
+         "height": {"type": "number", "description": "Height of every chart in points."},
+         "workbook": _WB_PARAM, "sheet": _SHEET_PARAM}},
+     _excel_charts_arrange,
+     lambda a: f"Arrange {', '.join(map(str, a.get('charts') or [])) or 'the charts'} on {_where(a)} "
+               f"({a.get('layout') or 'one under another'}, {a.get('place') or 'right of the data'}).")
 
 _add("office.excel_save",
      "Save a workbook: no path saves it in place; a path saves as xlsx, csv (one sheet) or pdf.",
@@ -5524,6 +5810,56 @@ def _normalize_chart(args: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+_ARRANGE_ALIASES = {"move_to": "place", "position": "place", "location": "place", "where": "place",
+                    "anchor": "place", "start": "place", "direction": "place", "arrangement": "layout",
+                    "orientation": "layout", "arrange": "layout", "spacing": "gap", "space": "gap", "margin": "gap",
+                    "padding": "gap", "names": "charts", "chart": "charts", "chart_names": "charts",
+                    "items": "charts"}
+
+
+_ARRANGE_PHRASES = ("nexttoeachother", "sidebyside", "besideeachother", "undereachother", "oneundertheother",
+                    "oneunderanother", "belowoneanother", "inarow", "inacolumn", "stacked")
+
+
+def _normalize_arrange(args: dict[str, Any]) -> dict[str, Any]:
+    """Names models reach for; "next to each other" given as the place is the layout."""
+    if not isinstance(args, dict):
+        return args
+    out: dict[str, Any] = {}
+    for key, value in args.items():
+        out.setdefault(_ARRANGE_ALIASES.get(key, key), value)
+    if isinstance(out.get("charts"), (str, int, float)) and not isinstance(out["charts"], bool):
+        out["charts"] = [n.strip() for n in re.split(r"[,;]", str(out["charts"])) if n.strip()]
+    if isinstance(out.get("charts"), list):
+        out["charts"] = [str(int(n)) if isinstance(n, (int, float)) and not isinstance(n, bool) else n
+                         for n in out["charts"]]
+    for key in ("place", "layout"):
+        text = out.get(key)
+        if isinstance(text, str):
+            words = "".join(re.findall(r"[a-z]+", text.lower()))
+            for phrase in _ARRANGE_PHRASES:
+                if phrase in words:  # "next to each other below the table"
+                    out.setdefault("layout", _ARRANGE_LAYOUTS[phrase])
+                    if key == "place":
+                        rest = re.sub(r"(?i)\b(?:next to each other|side by side|beside each other|one under "
+                                      r"(?:the other|another)|under each other|stacked|in a (?:row|column))\b",
+                                      " ", text)
+                        out["place"] = " ".join(rest.split())
+                        if not out["place"]:
+                            del out["place"]
+                    break
+    if isinstance(out.get("layout"), str):
+        try:
+            out["layout"] = arrange_layout(out["layout"]) or out["layout"]
+        except OfficeError:  # left as it is: the skill says what it can be
+            pass
+    if isinstance(out.get("size"), str):
+        out["size"] = {"big": "large", "bigger": "large", "smaller": "small", "normal": "medium",
+                       "default": "medium"}.get(out["size"].strip().lower(), out["size"].strip().lower())
+    return out
+
+
+REGISTRY["office.excel_charts_arrange"].normalize = _normalize_arrange  # type: ignore[attr-defined]
 REGISTRY["office.excel_chart"].normalize = _normalize_chart  # type: ignore[attr-defined]
 REGISTRY["office.excel_chart_update"].normalize = _normalize_chart  # type: ignore[attr-defined]
 REGISTRY["office.add_image"].normalize = _normalize_add_image  # type: ignore[attr-defined]
