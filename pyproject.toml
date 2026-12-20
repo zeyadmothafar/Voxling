@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "voxling"
-version = "0.5.1"
+version = "0.5.2"
 description = "Voxling: an open-source voice and screen agent for Windows 10 and 11. Say it, and it is done."
 readme = "README.md"
 license = "MIT"
@@ -63,7 +63,7 @@ voxlingw = "voxling.__main__:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-voxling = ["ui/assets/*", "ui/locales/*.json"]
+voxling = ["ui/assets/*", "ui/assets/fonts/*", "ui/locales/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

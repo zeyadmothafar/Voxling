@@ -1376,13 +1376,15 @@ class ElidedLabel(QWidget):
         self.update()
 
     def sizeHint(self) -> QSize:  # noqa: N802
-        return QSize(int(QFontMetricsF(self._font).horizontalAdvance(self._text)) + 2, self.height())
+        return QSize(int(QFontMetricsF(theme.for_text(self._font, self._text)).horizontalAdvance(self._text)) + 2,
+                     self.height())
 
     def paintEvent(self, _event) -> None:  # noqa: N802
         painter = QPainter(self)
-        painter.setFont(self._font)
+        f = theme.for_text(self._font, self._text)
+        painter.setFont(f)
         painter.setPen(tone_color(self._tone))
-        fm = QFontMetricsF(self._font)
+        fm = QFontMetricsF(f)
         shown = fm.elidedText(self._text, Qt.TextElideMode.ElideRight, self.width())
         # Aligned to the interface's leading side; the words keep their own
         # direction (an English title in an Arabic window still reads left to right).
@@ -1534,7 +1536,7 @@ class GlassButton(QPushButton):
         self.update()
 
     def _font(self):
-        return theme.font(10.5, 600 if self.kind in ("primary", "stop") else 400)
+        return theme.font(10.5, 600 if self.kind in ("primary", "stop") else 400, text=self.text())
 
     def sizeHint(self) -> QSize:  # noqa: N802
         fm = QFontMetricsF(self._font())
@@ -2106,7 +2108,7 @@ class Segmented(QWidget):
                                  rest=1.55 + 0.3 * self.fx.hover)
         for i, (value, text) in enumerate(self._options):
             selected = value == self._value
-            f = self._font(selected)
+            f = theme.for_text(self._font(selected), text)
             p.setFont(f)
             if not enabled:
                 color = SG.text_color(False, "muted")
@@ -2422,7 +2424,7 @@ class Combo(QComboBox):
         with SG.press_scale(p, body, 0.0 if self.isEditable() else self.fx.press):
             SG.paint_control(p, body, theme.R_CONTROL, self.fx, kind=kind, enabled=enabled)
             if not self.isEditable():
-                f = theme.font(10.5)
+                f = theme.font(10.5, text=self.currentText())
                 p.setFont(f)
                 p.setPen(SG.text_color(enabled))
                 words = self._text_rect()
@@ -2857,7 +2859,7 @@ class CheckBox(QAbstractButton):
                 paint_glyph(p, "check", box.adjusted(3, 3, -3, -3), SG.ink("on-accent"), 2.2)
                 p.restore()
         SG.paint_focus_ring(p, box, 7, self.fx.focus)
-        p.setFont(self._font)
+        p.setFont(theme.for_text(self._font, self.text()))
         p.setPen(SG.text_color(self.isEnabled()))
         flags = int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextWordWrap)
         words = i18n.mirror_rect(QRectF(38, 0, self.width() - 40, self.height()), self.width(), rtl)
@@ -2922,7 +2924,7 @@ class RadioCard(QAbstractButton):
                 p.drawPath(glass.squircle(body.adjusted(0.8, 0.8, -0.8, -0.8), radius - 0.8))
             # radio: a glass dot that fills with orange (on the leading side)
             rtl = self.isRightToLeft()
-            tf = theme.font(11, 600)
+            tf = theme.font(11, 600, text=self.title)
             fm = QFontMetricsF(tf)
             c = QPointF(body.right() - 26 if rtl else body.left() + 26, body.top() + 15 + fm.height() / 2)
             glass.paint_inner(p, QRectF(c.x() - 10, c.y() - 10, 20, 20), 10, dark=SG.is_dark(), strength=1.3)
@@ -2961,7 +2963,7 @@ class RadioCard(QAbstractButton):
                 p.setFont(bf)
                 p.setPen(SG.ink("accent"))
                 p.drawText(pill, int(Qt.AlignmentFlag.AlignCenter), self.badge)
-            p.setFont(theme.font(10))
+            p.setFont(theme.font(10, text=self.description))
             p.setPen(SG.ink("muted"))
             flags = int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap)
             dx = body.left() + 18.0 if rtl else x
@@ -3146,7 +3148,7 @@ class Disclosure(QAbstractButton):
             paint_glyph(p, glyph, i18n.mirror_rect(QRectF(x, body.center().y() - g / 2, g, g), width, rtl),
                         SG.ink("muted"), 1.6)
             x += g + 8
-            f = theme.font(10, 600)
+            f = theme.font(10, 600, text=self.title)
             p.setFont(f)
             p.setPen(SG.ink("text"))
             fm = QFontMetricsF(f)
@@ -3156,7 +3158,7 @@ class Disclosure(QAbstractButton):
                        int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft), title)
             vx = x + tw + 10
             if self.value_text and body.right() - 10 - vx > 12:
-                vf = theme.font(10)
+                vf = theme.font(10, text=self.value_text)
                 p.setFont(vf)
                 p.setPen(SG.ink("muted"))
                 shown = QFontMetricsF(vf).elidedText(self.value_text, Qt.TextElideMode.ElideRight,
@@ -4075,6 +4077,8 @@ class StepRow(QWidget):
         state = state if (state in STEP_STATES or state == "note") else "pending"
         self.state = state
         self.text.setText(text)
+        theme.mark_script(self.text, text)  # Arabic words in Tajawal, in any interface language
+        theme.mark_script(self.detail, detail)
         self.mark.set_state(state)
         self.when.setText(when)
         self.when.setVisible(bool(when))

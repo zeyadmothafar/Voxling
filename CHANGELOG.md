@@ -6,10 +6,30 @@ are listed here. The format follows
 [semantic versioning](https://semver.org/). Older sections keep the name the app
 had then.
 
-No version has been released on GitHub yet. Versions 0.4.0, 0.5.0 and 0.5.1 have
-draft releases.
+No version has been released on GitHub yet. Versions 0.4.0, 0.5.0, 0.5.1 and
+0.5.2 have draft releases.
 
 ## [Unreleased]
+
+## [0.5.2] - draft release
+
+### Changed
+
+- **Arabic is written in Tajawal.** With the interface in Arabic, every window,
+  menu, caption and bubble on the orb uses Tajawal. Arabic words anywhere else
+  use it too, in any interface language: what the orb hears and says, the live
+  conversation, history, what you type in the panel and language names.
+  Words in Latin letters keep the usual font. Tajawal (SIL Open Font
+  License) comes with Voxling; if its files are missing, Arabic falls back to
+  Segoe UI as before.
+
+### Fixed
+
+- The last blue left over from the old orb is gone: an unused table of state
+  colours is orange now, and the old "aurora" name for the orb's colours is
+  removed. Every orb, at every size and in every state (the overlay, the small
+  orb at rest, the tray icon, the panel and setup), paints orange; a test
+  checks this.
 
 ## [0.5.1] - draft release
 

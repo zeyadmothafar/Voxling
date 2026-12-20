@@ -148,7 +148,7 @@ class TextBlock:
 
 
 def _run_layout(text: str, font: QFont, width: float, rtl: bool) -> tuple[QTextLayout, float, float]:
-    layout = QTextLayout(text, font)
+    layout = QTextLayout(text, theme.for_text(font, text))  # Arabic words in Tajawal in any language
     option = QTextOption()
     option.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
     option.setTextDirection(Qt.LayoutDirection.RightToLeft if rtl else Qt.LayoutDirection.LeftToRight)
