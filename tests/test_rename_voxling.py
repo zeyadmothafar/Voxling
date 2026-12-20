@@ -392,12 +392,20 @@ def test_the_installer_upgrades_vayke_in_place():
     assert "Voxling-Setup-" in workflow
 
 
-def test_the_version_is_0_5_0():
+def test_the_rename_came_with_0_5_0_and_the_version_has_a_changelog_entry():
     import voxling
 
-    assert voxling.__version__ == "0.5.0"
+    major, minor, _patch = (int(x) for x in voxling.__version__.split("."))
+    assert (major, minor) >= (0, 5)
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     assert "## [0.5.0]" in changelog and "Vayke is now Voxling" in changelog
+    assert f"## [{voxling.__version__}]" in changelog
+
+
+def _version() -> str:
+    import voxling
+
+    return voxling.__version__
 
 
 def test_python_m_vayke_still_starts_voxling():
@@ -405,7 +413,7 @@ def test_python_m_vayke_still_starts_voxling():
     env = dict(os.environ, PYTHONPATH=str(ROOT / "src"))
     out = subprocess.run([sys.executable, "-m", "vayke", "--version"], capture_output=True, text=True,
                          env=env, timeout=120, cwd=str(ROOT))
-    assert out.returncode == 0 and out.stdout.strip() == "Voxling 0.5.0", out.stderr[-500:]
+    assert out.returncode == 0 and out.stdout.strip() == f"Voxling {_version()}", out.stderr[-500:]
     from vayke.__main__ import main  # the old launchers' entry point
 
     assert callable(main)

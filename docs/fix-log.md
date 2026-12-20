@@ -16,6 +16,19 @@ updated.
 
 ---
 
+## 2026-12-20: The user's email was in public commit messages
+Status: Pushed (history rewritten; main `9de732e`, then 0.5.1).
+Seen while merging the orb: a Grok Build cloud agent had set this repo's `core.hooksPath` (2026-12-19
+09:11) to hooks that append "Co-authored-by: <the user's Gmail>" to every commit; 87 pushed commits carried
+it, and GitHub's own first commit had it as author. Scans only looked at file diffs, not messages.
+- With the user's yes: `core.hooksPath` unset (back to `.git/hooks`) and `cursor.agentHooks false`, so it
+  is not reinstalled.
+- With the user's yes: the whole history rewritten without that line and with the noreply address as author
+  (194 commits, every file identical), tags v0.4.0 and v0.5.0 moved, main and tags force-pushed.
+- Still reachable on GitHub by an old commit ID until GitHub Support purges them; the user can ask.
+- From now on the pre-push checks scan commit messages and authors too.
+- Also, from the main session: the version tests read `voxling.__version__` instead of a pinned 0.5.0.
+
 ## 2026-12-20: The orb is now orange liquid glass, to match the brand
 Status: Fixed (branch `claude/orange-orb-b0d779`, not pushed).
 The user asked for the orb to look like their reference (an orange liquid-glass sphere). The blue aurora
