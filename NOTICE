@@ -68,6 +68,18 @@ change-gated screen frames follow the design of Freefall's live agent
 (src/freefall/live/agent.py). Voxling's implementation in src/voxling/brain/live/
 was written separately.
 
+Tajawal (font)
+--------------
+
+Arabic text in Voxling's windows is set in Tajawal, by Boutros International
+(Copyright 2018 Boutros International, http://www.boutrosfonts.com), taken
+unchanged from Google Fonts (https://github.com/google/fonts/tree/main/ofl/tajawal).
+Voxling includes Tajawal-Regular.ttf, Tajawal-Medium.ttf and Tajawal-Bold.ttf
+in src/voxling/ui/assets/fonts/. Tajawal is licensed under the
+SIL Open Font License, Version 1.1; the licence is in
+src/voxling/ui/assets/fonts/OFL.txt and is installed with the fonts.
+
+
 Third-party libraries
 ---------------------
 

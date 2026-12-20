@@ -19,7 +19,8 @@ VERSION_FILE = os.environ.get("VOXLING_VERSION_FILE") or None  # written by buil
 # Every Voxling module, also the ones only imported by name (skills, providers): nothing may go
 # missing because no import statement mentions it.
 hiddenimports = collect_submodules("voxling")
-datas = collect_data_files("voxling", includes=["ui/assets/*", "ui/locales/*.json"])
+# The Arabic font (Tajawal, ui/assets/fonts) is named on its own: "ui/assets/*" does not reach into folders.
+datas = collect_data_files("voxling", includes=["ui/assets/*", "ui/assets/fonts/*", "ui/locales/*.json"])
 
 # App connections (Settings > Connections) run on the MCP SDK, which build.ps1 installs with the
 # "connections" extra. Voxling imports it inside functions and the SDK picks its transports at run

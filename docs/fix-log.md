@@ -16,6 +16,31 @@ updated.
 
 ---
 
+## 2026-12-20: Arabic in Tajawal, the orb checked everywhere (0.5.2)
+Status: Fixed (branch `claude/tajawal-orb-07f9d9`, not pushed).
+The user asked for Tajawal for the Arabic view and the captions, and sent a screenshot of a blue orb.
+- **Tajawal:** Regular, Medium and Bold from google/fonts (`ofl/tajawal`, OFL 1.1) in
+  `src/voxling/ui/assets/fonts/` with `OFL.txt`, credited in NOTICE. `theme.load_fonts()` registers them
+  at start-up (and on the first font asked for, for tools that make their own QApplication). In Arabic
+  Tajawal leads every font and style sheet; in other languages it comes right after the UI font.
+  Qt takes the first font in the list that has a letter, and Segoe UI (the UI font on Windows 10, where
+  Segoe UI Variable is missing) has Arabic letters itself, so words known to hold Arabic letters take
+  `theme.for_text()` / `theme.font(..., text=...)`: the orb's captions, bubbles and labels
+  (`overlay_paint._run_layout`), the live conversation, history rows, glass menus and tips, buttons,
+  segments, combo boxes, check boxes and cards. What the user types in the panel is marked by
+  `theme.mark_script()` for a `[script="arabic"]` style-sheet rule. Latin-only words in the Arabic UI
+  (an English caption, "English" on the language card) keep the Latin font. Files missing: Segoe UI and
+  Tahoma, as before, with a warning in the log.
+- Tajawal at the same point size is a little shorter than Segoe UI's Arabic (ascent 13 vs 14, descent
+  5 vs 3 at 10 pt); renders show no cut letters, and buttons, fields and segments stay centred. Sizes are
+  unchanged.
+- **Packaging:** the spec names `ui/assets/fonts/*` (`ui/assets/*` does not reach into folders), so does
+  pyproject's package data, and the smoke test checks the three TTFs and `OFL.txt` are installed.
+- **The orb:** 0.5.1 already paints orange everywhere (the screenshot was the installed 0.5.0). Left over:
+  an unused `STATE_COLORS` table still blue (now the orb's orange) and an `AURORA` alias (removed).
+  Rendered every state at 12-56 px, the tray icon in every state and frame at 16-64 px, the glass panes'
+  own orb, setup's scene and the app icon: no blue pixel. `tests/test_tajawal_and_orange_orb.py`.
+
 ## 2026-12-20: The user's email was in public commit messages
 Status: Pushed (history rewritten; main `9de732e`, then 0.5.1).
 Seen while merging the orb: a Grok Build cloud agent had set this repo's `core.hooksPath` (2026-12-19
