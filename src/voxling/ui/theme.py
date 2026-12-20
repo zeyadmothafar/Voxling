@@ -12,11 +12,11 @@ One accent: Voxling orange, the orange of the logo (``BRAND``, #FE5014). Pure
 brand orange is a light colour (white on it is only 3.3:1), so it is used as
 it is only where it is a mark or a stroke, or under dark text; the accent
 fills that carry white words are deepened to a burnt orange, and accent text
-on light glass is a dark orange (see ``shell_glass``). The aurora (blue, cyan,
-violet) lives only inside the orb, which is the one thing that moves on its
-own: its colours carry what the conversation is doing, so the orb keeps them
-and the warm colours inside it stay reserved for amber (reconnecting, paused),
-red (error) and green (done).
+on light glass is a dark orange (see ``shell_glass``). The orb is that orange
+as light: molten liquid in a clear glass ball (``LIQUID``, ``ORB_COLORS``),
+the one thing that moves on its own. Its waiting states are amber, error red
+and done green, and each also carries a painted shape, because the resting
+orange and amber are neighbours.
 """
 from __future__ import annotations
 
@@ -100,24 +100,28 @@ STATE_COLORS: dict[str, str] = {
 INK_STROKE = BRAND
 INK_CORE = "#FFE1D2"
 
-# The aurora: the living colour inside the orb. Nowhere else. It stays blue,
-# cyan and violet while the accent is orange: the orb's colour says what the
-# conversation is doing, and an orange resting orb would read as amber
-# (reconnecting, paused) at a glance.
-AURORA: tuple[str, str, str] = ("#3D7BFF", "#38D6FF", "#8B6BFF")  # lapis, cyan, violet
+# The liquid: the molten orange inside the orb, the logo's orange as light in
+# glass. Nowhere else. Each look is (deep, hot, bright): the liquid's body, its
+# surface and rim glow, and its crest, caustic and core. The resting orange is
+# the logo's red-orange; amber (reconnecting, paused) is a clearly yellower
+# hue, and those states also carry a painted sign or arc, a word beside the
+# orb, and (paused) a liquid lying flat and still, so they never depend on
+# colour alone.
+LIQUID: tuple[str, str, str] = ("#E4470F", "#FF7A2E", "#FFC27A")  # ember, brand-hot, gold
+AURORA = LIQUID  # old name, for anything that imported it
 # What the orb is doing, as colour. Live states first, then the task states.
 ORB_COLORS: dict[str, tuple[str, str, str]] = {
-    "off": ("#3D7BFF", "#38D6FF", "#8B6BFF"),  # the resting bead: the aurora, dimmed by the orb itself
-    "connecting": ("#3D7BFF", "#38D6FF", "#8B6BFF"),
-    "listening": ("#3D7BFF", "#38D6FF", "#8B6BFF"),
-    "hearing": ("#38D6FF", "#3D7BFF", "#5CF2C8"),
-    "thinking": ("#8B6BFF", "#3D7BFF", "#C06BFF"),
-    "speaking": ("#3D7BFF", "#8B6BFF", "#38D6FF"),
-    "acting": ("#3D7BFF", "#5CF2C8", "#38D6FF"),
-    "reconnecting": ("#F5A524", "#FFD27A", "#F5A524"),
-    "error": ("#F26464", "#FF9A8A", "#F26464"),
-    "paused": ("#F5A524", "#FFD27A", "#F5A524"),
-    "done": ("#34C77B", "#5CF2C8", "#34C77B"),
+    "off": LIQUID,  # the resting bead: the liquid, dimmed by the orb itself
+    "connecting": LIQUID,
+    "listening": LIQUID,
+    "hearing": ("#F04A10", "#FF8A3D", "#FFD08A"),  # a touch hotter while the user speaks
+    "thinking": ("#C2360A", "#FF6A22", "#FFB45C"),  # a deeper ember round a gold core
+    "speaking": ("#E4470F", "#FF8A3D", "#FFE0B0"),  # a pale, hot core
+    "acting": ("#E4470F", "#FF7A2E", "#FFE1D2"),  # the ink's pale core as its moving light
+    "reconnecting": ("#EFA514", "#F8C04A", "#FFE6A8"),  # amber, well clear of the orange
+    "error": ("#D63838", "#F26464", "#FFB4A6"),  # red
+    "paused": ("#EFA514", "#F8C04A", "#FFE6A8"),  # amber
+    "done": ("#1FA862", "#34C77B", "#A6F5CC"),  # green
 }
 
 # Secondary text that sits directly on glass. The palettes' text_muted drops to

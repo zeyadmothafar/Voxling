@@ -2600,13 +2600,16 @@ def test_tray_icon_is_the_orb_tinted_by_state(app):
     assert red.red() > red.green() + 40 and green.green() > green.red() + 40
     amber = body("attention")
     assert amber.red() > amber.blue() + 60 and amber.green() > amber.blue() + 30
-    violet = body("busy")
-    assert violet.blue() > violet.green() + 40
-    cyan = body("listening")
-    assert cyan.blue() > cyan.red() + 40 and cyan.green() > cyan.red() + 40
+    busy, listening = body("busy"), body("listening")
+    for orange in (busy, listening):  # the orb's orange
+        assert orange.red() > orange.green() + 60 and orange.green() > orange.blue(), orange.name()
+    # Both are orange, so they carry the orb's marks: a ring of light (listening), the S swirl (busy).
+    marks = {st: W.tray_icon(st, 0).pixmap(32, 32).toImage() for st in ("idle", "listening", "busy")}
+    assert marks["listening"] != marks["busy"] and marks["listening"] != marks["idle"] and marks["busy"] != marks["idle"]
     idle = body("idle")
     assert max(idle.red(), idle.green(), idle.blue()) - min(idle.red(), idle.green(), idle.blue()) < \
-        max(cyan.red(), cyan.green(), cyan.blue()) - min(cyan.red(), cyan.green(), cyan.blue()), "idle is dimmed"
+        max(listening.red(), listening.green(), listening.blue()) - min(listening.red(), listening.green(), listening.blue()), \
+        "idle is dimmed"
     assert W.tray_icon("busy", 0).pixmap(32, 32).toImage() != W.tray_icon("busy", 3).pixmap(32, 32).toImage()
 
 
@@ -2755,10 +2758,20 @@ def test_the_pill_and_the_ink_use_the_orange():
     # a stroke reads on a white page and on a dark app; its pale core and dark under-stroke hold it over orange
     assert _contrast(OP.INK, white) >= 3.0 and _contrast(OP.INK, QColor("#1F1F1F")) >= 3.0
     assert _contrast(OP.INK_CORE, OP.INK) >= 2.0
-    # the orb keeps its aurora: the resting and listening orb are not orange, so amber still means "wait"
-    for state in ("off", "listening", "hearing", "thinking", "speaking", "acting"):
-        c0 = QColor(theme.ORB_COLORS[state][0])
-        assert c0.blue() > c0.red(), state
+    # the orb is the logo's orange as liquid light; amber ("wait") and red stay clear of it, and never by colour alone
+    from voxling.ui.overlay_model import LABELLED_STATES, LOOKS, SIGNS
+
+    brand_hue = QColor(theme.BRAND).hueF() * 360.0
+    for state in ("off", "connecting", "listening", "hearing", "thinking", "speaking", "acting"):
+        c0, c1 = (QColor(h) for h in theme.ORB_COLORS[state][:2])
+        for c in (c0, c1):
+            assert c.red() > c.green() > c.blue() and abs(c.hueF() * 360.0 - brand_hue) < 12.0, (state, c.name())
+    rest_hue = QColor(theme.ORB_COLORS["listening"][0]).hueF() * 360.0
+    for state in ("paused", "reconnecting"):
+        assert QColor(theme.ORB_COLORS[state][0]).hueF() * 360.0 - rest_hue >= 20.0, state  # a clearly yellower amber
+    assert SIGNS["paused"] == "pause" and SIGNS["error"] == "error" and LOOKS["paused"].slosh == 0.0
+    assert LOOKS["reconnecting"].arc_gap > 0.0 and LOOKS["connecting"].arc_gap == 0.0
+    assert set(LABELLED_STATES) == {"error", "paused", "reconnecting"}
 
 
 def test_window_mark_is_the_orange_v(app, keep):

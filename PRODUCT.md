@@ -58,7 +58,7 @@ the real desktop while you keep talking. Open source, with the user's own key.
 
 ## Brand Commitments
 
-- Name: Voxling. Accent: the logo orange (#FE5014; deeper #C23F0C behind white text). The orb keeps its blue, cyan and violet aurora, which shows state.
+- Name: Voxling. Accent: the logo orange (#FE5014; deeper #C23F0C behind white text). The orb is that orange as light: a clear glass ball with molten orange liquid inside, whose motion and marks show state.
 - Visual direction set by the owner: liquid glass, with animation.
 - Plain words. No jargon in anything a user reads.
 

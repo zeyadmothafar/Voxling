@@ -136,9 +136,9 @@ class Look:
     c1: RGB
     c2: RGB
     diameter: float
-    energy: float  # brightness of the aurora, 0..1
-    spin: float  # aurora turns per second
-    gather: float  # 0 = colour spread through the drop, 1 = gathered and swirling
+    energy: float  # brightness of the liquid, 0..1
+    spin: float  # how fast the liquid moves: its waves travel (and thinking's swirl turns) this many turns per second
+    gather: float  # 0 = liquid lying in the bottom of the drop, 1 = drawn into a turning S swirl
     breath: float  # relative scale of the slow breath
     ripple: float  # rim deformation per unit of mic level (share of the radius)
     swell_mic: float  # growth per unit of mic level
@@ -150,11 +150,13 @@ class Look:
     # off, so a single frame (or a user with animations turned off) can tell
     # them apart without colour and without movement. 0 = absent, 1 = full.
     arc: float = 0.0  # a bright arc on a third of the rim (connecting, reconnecting); turns with ``spin``
-    band: float = 0.0  # a thin lapis ring just inside the rim (listening, hearing); grey with a struck microphone while muted
+    band: float = 0.0  # a thin bright ring just inside the rim (listening, hearing); grey with a struck microphone while muted
     band_wave: float = 0.0  # that ring drawn as a wave (hearing); its lobes travel with ``wave``
     motes: float = 0.0  # three points of light circling the gathered core (thinking)
     core: float = 0.0  # a hot core of light at the centre, even in silence (speaking)
-    hollow: float = 0.0  # a clear hole at the centre: the ring it becomes on a target (acting)
+    hollow: float = 0.0  # a clear hole at the centre: the ring it becomes on a target (acting); a light runs round it
+    slosh: float = 1.0  # how high the liquid's surface waves: 0 = lying flat and still (paused)
+    arc_gap: float = 0.0  # the arc broken in the middle (reconnecting: the line is down), so it differs from connecting by shape
 
     def blend(self, other: "Look", t: float) -> "Look":
         if t <= 0.0:
@@ -179,36 +181,39 @@ def _look(colors: tuple[str, str, str], diameter: float, energy: float, **kw: fl
 
 # The orb's states, by what the user should see. Each differs by a painted
 # shape that holds in a still frame, not only by colour or motion:
-#   idle          a small, dim, clear bead with no mark
+# Inside every drop is the same molten orange liquid (theme.ORB_COLORS); how it
+# moves, and the mark on top of it, say what Voxling is doing:
+#   idle          a small, dim bead, the liquid still, no mark
 #   connecting    a bright arc on a third of the rim (it turns while motion is on)
-#   listening     a thin lapis ring just inside the rim (it breathes); muted: a quiet grey ring
-#                 round a struck-through microphone, and the aurora dimmed
-#   hearing       that ring as a wave (and the rim ripples with the voice)
-#   thinking      a gathered violet core with three points of light around it (they circle)
+#   listening     a thin bright ring just inside the rim (it breathes), the liquid gently rocking;
+#                 muted: a quiet grey ring round a struck-through microphone, and the liquid dimmed
+#   hearing       that ring as a wave; the rim ripples, and the liquid surges, with the voice
+#   thinking      the liquid drawn into a turning S swirl round a gold core, three points of light circling
 #   speaking      a hot white core of light (it rises and falls with the voice)
-#   acting        a hole at the centre, the ring it becomes on a target (it stretches in flight)
-#   reconnecting  the connecting arc, in amber (with a slow pulse)
-#   error / paused / done   "!", bars, a check
+#   acting        a hole at the centre, the ring it becomes on a target, a light running round it
+#   reconnecting  the connecting arc broken in the middle, in amber (with a slow pulse)
+#   error / paused / done   "!", bars, a check; red, amber (the liquid lying flat), green
 
 VISUAL_STATES: tuple[str, ...] = (
     "idle", "connecting", "listening", "hearing", "thinking", "speaking", "acting", "reconnecting", "error", "paused", "done",
 )
 LOOKS: dict[str, Look] = {
-    "idle": _look(theme.AURORA, IDLE_D, 0.26),
+    "idle": _look(theme.ORB_COLORS["off"], IDLE_D, 0.26, slosh=0.7),
     "connecting": _look(theme.ORB_COLORS["connecting"], ORB_D, 0.80, spin=0.75, bloom=0.05, arc=1.0),
-    "listening": _look(theme.ORB_COLORS["listening"], ORB_D, 0.80, spin=0.05, breath=0.025, bloom=0.04, band=1.0),
+    "listening": _look(theme.ORB_COLORS["listening"], ORB_D, 0.80, spin=0.08, breath=0.025, bloom=0.05, band=1.0),
     "hearing": _look(
-        theme.ORB_COLORS["hearing"], ORB_D, 0.84, spin=0.10, ripple=0.08, swell_mic=0.12, bloom=0.08, band=1.0, band_wave=1.0,
+        theme.ORB_COLORS["hearing"], ORB_D, 0.84, spin=0.24, ripple=0.08, swell_mic=0.12, bloom=0.08, band=1.0, band_wave=1.0,
+        slosh=1.15,
     ),
-    "thinking": _look(theme.ORB_COLORS["thinking"], ORB_D, 0.86, spin=0.28, gather=1.0, bloom=0.05, motes=1.0),
+    "thinking": _look(theme.ORB_COLORS["thinking"], ORB_D, 0.86, spin=0.28, gather=1.0, bloom=0.06, motes=1.0),
     "speaking": _look(
-        theme.ORB_COLORS["speaking"], ORB_D, 0.74, spin=0.08, swell_spk=0.06, glow_spk=0.95, bloom=0.08, core=1.0,
+        theme.ORB_COLORS["speaking"], ORB_D, 0.74, spin=0.10, swell_spk=0.06, glow_spk=0.95, bloom=0.08, core=1.0,
     ),
     "acting": _look(theme.ORB_COLORS["acting"], 46.0, 0.86, spin=0.16, bloom=0.05, hollow=1.0),
-    "reconnecting": _look(theme.ORB_COLORS["reconnecting"], 50.0, 0.62, spin=0.12, pulse=0.24, arc=1.0),
-    "error": _look(theme.ORB_COLORS["error"], 50.0, 0.86),
-    "paused": _look(theme.ORB_COLORS["paused"], 52.0, 0.84),
-    "done": _look(theme.ORB_COLORS["done"], ORB_D, 0.92, spin=0.05, bloom=0.06),
+    "reconnecting": _look(theme.ORB_COLORS["reconnecting"], 50.0, 0.62, spin=0.12, pulse=0.24, arc=1.0, slosh=0.6, arc_gap=1.0),
+    "error": _look(theme.ORB_COLORS["error"], 50.0, 0.86, slosh=0.45),
+    "paused": _look(theme.ORB_COLORS["paused"], 52.0, 0.84, slosh=0.0),
+    "done": _look(theme.ORB_COLORS["done"], ORB_D, 0.92, spin=0.05, bloom=0.06, slosh=0.6),
 }
 
 # The states with a painted sign inside the drop.
@@ -291,6 +296,8 @@ class OrbFrame(NamedTuple):
     core: float = 0.0
     hollow: float = 0.0
     muted: float = 0.0  # the microphone is muted in the conversation, 0..1 (eases in and out)
+    slosh: float = 1.0  # the liquid's waves (see Look)
+    arc_gap: float = 0.0  # the arc's break (see Look)
 
 
 # --------------------------------------------------------------------------- the orb
@@ -583,7 +590,7 @@ class OrbModel:
             self.dirty = True
 
         look = self.look(now)
-        # The aurora turns and the ripple's lobes travel only while motion is on.
+        # The liquid moves and the ripple's lobes travel only while motion is on.
         if self.animate and dt > 0.0:
             self.spin = (self.spin + look.spin * dt / 1000.0 * 2.0 * math.pi) % (2.0 * math.pi * 1000.0)
             self.wave += dt / 1000.0
@@ -663,7 +670,7 @@ class OrbModel:
             x, y, r, stretch, self.angle, ripple, self.wave, self.ring.value(now),
             look.c0, look.c1, look.c2, clamp(energy, 0.0, 1.2), clamp(light, 0.0, 1.0), self.spin, look.gather, look.bloom,
             self.shake_dx(now), presence, sign, sign_t,
-            look.arc, look.band, look.band_wave, look.motes, look.core, look.hollow, muted,
+            look.arc, look.band, look.band_wave, look.motes, look.core, look.hollow, muted, look.slosh, look.arc_gap,
         )
 
     def shake_dx(self, now: float) -> float:
@@ -693,7 +700,7 @@ def still_frame(state: str, x: float = 0.0, y: float = 0.0, radius: float | None
     return OrbFrame(
         float(x), float(y), r, 1.0, 0.0, 0.0, 0.0, 0.0, look.c0, look.c1, look.c2, clamp(look.energy, 0.0, 1.2), 0.0, 0.0,
         look.gather, look.bloom, 0.0, 1.0, sign, 1.0,
-        look.arc, look.band, look.band_wave, look.motes, look.core, look.hollow,
+        look.arc, look.band, look.band_wave, look.motes, look.core, look.hollow, 0.0, look.slosh, look.arc_gap,
     )
 
 
