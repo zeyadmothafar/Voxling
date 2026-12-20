@@ -174,6 +174,32 @@ def test_confirm_answers_running_right_after_the_yes_and_the_result_comes_later_
     run(main())
 
 
+def test_an_ordinary_step_still_answers_confirm_with_its_own_result():
+    """Only a long step (an install, a command) answers "running" early; a save that takes a moment still comes
+    back as the confirm call's own result."""
+    async def save(args, ctx):
+        await asyncio.sleep(0.2)
+        return SkillResult(True, "Saved it.", verified=True)
+
+    async def main():
+        reg = {"files.save": FunctionSkill(
+            "files.save", "Save a file.", {"type": "object", "properties": {"path": {"type": "string"}}}, save,
+            describe_fn=lambda a: "Save the file", risk_fn=lambda a, ctx: Risk("confirm", "This saves.", "files"))}
+        h = make(skills=reg)
+        await h.session.start()
+        h.session.tools.confirm_result_s = 0.05
+        h.backend.push(LiveEvent("tool_call", call_id="s1", name="skill",
+                                 args={"name": "files.save", "args": {"path": "a.txt"}}))
+        await until(lambda: h.backend.result("s1") is not None)
+        cid = h.backend.result("s1")["needs_confirmation"]["id"]
+        await say_line(h, "yes")
+        out = await call_tool(h, "confirm", call_id="k1", id=cid, approved=True)
+        assert out["ok"] is True and out["summary"] == "Saved it." and "running" not in out
+        await h.session.stop()
+
+    run(main())
+
+
 def test_a_step_allowed_on_the_screen_is_never_asked_or_started_again():
     async def main():
         state = _state()
@@ -234,6 +260,21 @@ def test_a_long_step_says_so_as_it_starts_and_about_every_25_seconds(caplog):
     with caplog.at_level(logging.INFO, logger="voxling.live.tools"):
         run(main())
     assert any("a long step started after the user's yes" in r.getMessage() for r in caplog.records)
+
+
+def test_a_spoken_yes_with_a_silent_model_still_gets_the_start_note():
+    async def main():
+        state = _state()
+        h = await _started(state)
+        await _asked(h)
+        await say_line(h, "Yes, go ahead.")  # the model says nothing and calls nothing
+        await until(lambda: _texts(h, STARTED))
+        assert _texts(h, STARTED)[0].startswith("[Voxling] The user said yes aloud to:")
+        state["finish"].set()
+        await until(lambda: _texts(h, "It is done."))
+        await h.session.stop()
+
+    run(main())
 
 
 def test_a_quick_command_gets_no_long_step_words():
