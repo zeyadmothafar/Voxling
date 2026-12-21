@@ -13,6 +13,13 @@ draft releases.
 
 ### Added
 
+- **Rewrite Word documents you already have.** "The summaries are too short,
+  make them more detailed" now rewrites the body of one Word document or many
+  in one step (all of it, one section or one paragraph), keeping each title and
+  the text's look, then saves and checks them; "Undo that" puts them back.
+  Voxling also reads the text of Word, Excel and PowerPoint files when asked to
+  read a file. It only touches documents you named or it made in this
+  conversation; for any other it asks first.
 - **Calendar events in one step.** "Create an event tomorrow at 4 pm called
   X" now opens a filled new event in the calendar in front, or the one you
   name: a Teams meeting form, an Outlook event, or Outlook on the web and
@@ -126,6 +133,13 @@ draft releases.
 
 ### Fixed
 
+- **Teams events open in the right Teams and are saved.** On a PC where an old
+  Teams still answered Teams links, the event opened in the old app and was
+  never made. Voxling now opens the new Teams, checks the form, and saves an
+  event without guests, then confirms it on the calendar; it never says
+  "saved" without seeing it. "Team's calendar" means Teams. When the calendar
+  you named or have in front can't be used, Voxling asks before using another
+  one, and it opens Google Calendar only when you name it.
 - **Voxling never stays stuck.** Starting a conversation can no longer hang:
   every step of a start and an end has a time limit, and when one runs out
   the orb says "Couldn't connect — tap to try again" and comes back to rest,

@@ -140,9 +140,12 @@ def test_with_one_browser_there_is_nothing_to_ask(monkeypatch, launched):
 
 
 def test_the_calendar_asks_too(monkeypatch, launched):
+    from voxling.skills import events
+
     pc(monkeypatch)
+    monkeypatch.setattr(events, "FRONT", lambda: None)
     result = run("web.calendar", {"action": "create", "date": "2026-12-20", "start": "10:00", "timezone": "UTC"},
-                 SkillContext(settings=settings()))
+                 SkillContext(settings=settings(), request="add it to my google calendar"))
     assert not result.ok and result.data["ask_browser"] and not launched
 
 

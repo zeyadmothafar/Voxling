@@ -1872,6 +1872,8 @@ async def _prepare_sources(args: dict[str, Any], ctx: SkillContext) -> dict[str,
             out["path"] = _found(out["path"], ctx)
         if isinstance(out.get("attachments"), list):
             out["attachments"] = [_found(a, ctx) for a in out["attachments"]]
+        if isinstance(out.get("paths"), list):  # office.word_read's several documents
+            out["paths"] = [_found(a, ctx) for a in out["paths"]]
         if isinstance(out.get("slides"), list):
             out["slides"] = [{**s, "image": _found(s["image"], ctx)} if isinstance(s, dict) and "image" in s else s
                              for s in out["slides"]]
@@ -8030,7 +8032,65 @@ async def _ppt_read(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     return SkillResult(True, summary, data)
 
 
+READ_MAX_DOCS = 20  # office.word_read's paths
+
+
+async def _word_read_many(paths: list[str], ctx: SkillContext) -> SkillResult:
+    """Several documents in one call ("make all five longer" reads all five), each as office.word_read reads one;
+    the texts stop at twice one document's budget (the rest: another call)."""
+    docs: list[dict[str, Any]] = []
+    failed: list[str] = []
+    used, left = 0, []
+    for raw in paths:
+        if used >= READ_MAX_CHARS * 2:
+            left.append(raw)
+            continue
+        try:
+            one = await _word_read({"path": raw}, ctx)
+        except OfficeError as exc:
+            failed.append(f"{PureWindowsPath(raw).name}: {exc.message}")
+            continue
+        used += int(one.data.get("characters") or 0)
+        docs.append({"path": str(ctx.find_existing(raw)), **one.data})
+    data: dict[str, Any] = {"documents": docs, "characters": used}
+    summary = f"Read {len(docs)} Word document{'s' if len(docs) != 1 else ''} ({used:,} characters): " + ", ".join(
+        str(d.get("document") or "") for d in docs) + "."
+    if left:
+        data["not_read"] = left
+        summary += f" {len(left)} more were not read to keep the text short: read them in another call."
+    if failed:
+        data["failed"] = failed
+        summary += " Not read: " + "; ".join(failed) + "."
+    if not docs:
+        return SkillResult(False, summary, data, error=failed[0] if failed else N_("Give the documents to read."))
+    return SkillResult(True, summary, data)
+
+
+def _word_read_risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
+    """As for one file; several (``paths``) only when each is one this conversation made or the request names."""
+    many = [p for p in (args.get("paths") or []) if isinstance(p, str)] if isinstance(args.get("paths"), list) else []
+    denied = _source_risk([args.get("path"), *many], ctx)
+    if denied.level != "safe" or not many:
+        return denied
+    from .files import scope_risk
+
+    return scope_risk(many, ctx, "read") or SAFE
+
+
+def _describe_word_read(a: dict[str, Any]) -> str:
+    if isinstance(a.get("paths"), list) and a["paths"]:
+        names = [PureWindowsPath(str(x)).name for x in a["paths"]]
+        more = ", ..." if len(names) > 3 else ""
+        return f"Read the text of {len(names)} Word documents: {', '.join(names[:3])}{more}."
+    return f"Read the text of {a.get('path') or a.get('document') or 'the open document'}."
+
+
 async def _word_read(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    many = [p for p in (args.get("paths") or []) if isinstance(p, str) and p.strip()]
+    if many:
+        if _str(args, "path") or _str(args, "document"):
+            raise OfficeError(N_("Give paths, or one path or document name, not both."))
+        return await _word_read_many(many[:READ_MAX_DOCS], ctx)
     raw, name = _str(args, "path"), _str(args, "document")
     if raw and name:
         raise OfficeError(N_("Give a file path or the name of an open document, not both."))
@@ -8100,6 +8160,8 @@ _add("office.word_read",
          "path": {"type": "string", "description": "The file, e.g. Documents\\Report.docx."},
          "document": {"type": "string", "description": "Name of an open document (instead of a path)."},
          "from_block": {"type": "integer", "minimum": 1,
-                        "description": "First paragraph or table to read, counted as in the result's n."}}},
-     _word_read, lambda a: f"Read the text of {a.get('path') or a.get('document') or 'the open document'}.",
-     _sources_risk, _prepare_sources)
+                        "description": "First paragraph or table to read, counted as in the result's n."},
+         "paths": {"type": "array", "items": {"type": "string"}, "maxItems": READ_MAX_DOCS,
+                   "description": "Several documents in one call (instead of path), e.g. before "
+                                  "office.word_rewrite."}}},
+     _word_read, _describe_word_read, _word_read_risk, _prepare_sources)

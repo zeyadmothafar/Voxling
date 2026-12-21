@@ -679,8 +679,9 @@ def test_the_catalogue_lists_both_and_nothing_else_was_shortened():
     # raised by exactly the new lines (and later by the summary and language arguments of two whole-job skills,
     # + 3: web.search's line with open, tests/test_web_search_results.py;
     # + 4: office.excel_chart's series and separate, tests/test_separate_charts.py;
-    # + 69: office.calendar_event's line, tests/test_calendar_events.py)
-    later = 2 * len(", summary?, language?") + 3 + 4 + 69
+    # + 69: office.calendar_event's line, tests/test_calendar_events.py;
+    # + 60: office.word_rewrite's line, tests/test_word_rewrite.py)
+    later = 2 * len(", summary?, language?") + 3 + 4 + 69 + 60
     assert CATALOGUE_BUDGET == 7_408 + later + sum(len(l.encode()) + 1 for l in new)
     without = catalogue({k: v for k, v in registry.items() if k not in ("web.links", "web.articles_to_docs")},
                         budget=7_408 + later)

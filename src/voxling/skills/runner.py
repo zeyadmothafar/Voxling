@@ -54,7 +54,7 @@ GROUP_TIMEOUT_S: dict[str, float] = {"office": 120.0, "images": 180.0}
 # Kinds whose question the setting "Ask before risky actions" may skip. Everything else always asks.
 SKIPPABLE_KINDS = frozenset({"files", "system"})
 ALWAYS_ASK_KINDS = frozenset({"delete", "send", "command", "install", "network", "privacy", "power", "quit"})
-CATALOGUE_BUDGET = 7_662  # bytes of skill catalogue in a prompt (room for office.calendar_event, office.excel_chart's series and separate, office.do, office.excel_total_row, the three whole-job skills, files.find's count, web.mail_read, office.excel_charts_arrange and its layout, apps.install, voxling.settings, connections.setup, all of web.open's arguments, web.read, office.word_many, web.links and web.articles_to_docs, and the summary and language of office.excel_to_word and web.mail_with_files: the others stay as they were)
+CATALOGUE_BUDGET = 7_722  # bytes of skill catalogue in a prompt (room for office.word_rewrite, office.calendar_event, office.excel_chart's series and separate, office.do, office.excel_total_row, the three whole-job skills, files.find's count, web.mail_read, office.excel_charts_arrange and its layout, apps.install, voxling.settings, connections.setup, all of web.open's arguments, web.read, office.word_many, web.links and web.articles_to_docs, and the summary and language of office.excel_to_word and web.mail_with_files: the others stay as they were)
 CHART_WAIT_S = 60.0  # longest wait for a chart the same request is still making (a call sent twice in parallel)
 MAX_ARGS_TEXT = 20_000  # characters of arguments given as JSON text
 
@@ -1254,7 +1254,7 @@ class SkillRunner:
                 args = info["args"] = laid
         ctx = SkillContext(settings=self.settings, secrets=self.secrets, mode=mode, events=self.events,
                            home=self.home, made=tuple(m["path"] for m in self.made if m["path"]),
-                           opened_tabs=self.opened_tabs)
+                           opened_tabs=self.opened_tabs, request=getattr(self.drafts, "request", "") or "")
 
         if mode not in ("background", "drive", "dry-run", "guide"):
             return self._refuse(name, "-", REFUSED, f'Not done: Voxling does not know the mode "{str(mode)[:20]}".',
@@ -1935,6 +1935,9 @@ class SkillRunner:
         # A skill that settles its own save place (office.word_many) asks "where should I save it?" like the runner.
         asking = not res.ok and isinstance(res.data, dict) and res.data.get("needs_place") is True \
             and name in ("office.word_many", "web.articles_to_docs")
+        # A calendar that can't be used asks before another one is (office.calendar_event's question).
+        asking = asking or (not res.ok and isinstance(res.data, dict) and res.data.get("ask_user") is True
+                            and name == "office.calendar_event")
         out = self._result(name, level, DONE if res.ok else ASKING if asking else FAILED, res)
         if res.ok and res.undo:
             if len(self._undo_for) > 64:
