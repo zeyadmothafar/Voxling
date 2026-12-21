@@ -2025,9 +2025,10 @@ def test_real_excel_chart_title_is_placed_and_styled(private_com, ctx):
     r = run("office.excel_chart_update", ctx, title_position="center")  # placing a hidden title shows it
     assert r.ok and r.data["title_at"] == "top center"
 
-    # a part Excel cannot have is reported as not done: a pie has no axes, and no data labels above a bar
+    # data labels "above" a bar go to its nearest place (outside end), and say so; a part Excel cannot have is
+    # reported as not done: a pie has no axes
     r = run("office.excel_chart_update", ctx, data_label_position="above")
-    assert not r.ok and "data labels above" in r.summary and "not done" in r.summary
+    assert r.ok and "data labels outside end (this chart type has no above" in r.summary, r.summary
     r = run("office.excel_chart_update", ctx, type="pie", x_axis_title="Color")
     assert r.ok and r.data["not_changed"] == ["category axis title Color"], r.summary
     assert "those parts are not done" in r.summary

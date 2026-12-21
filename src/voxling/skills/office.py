@@ -2909,6 +2909,340 @@ def _chart_source(ws: Any, raw_range: str | None) -> tuple[int, int, int, int]:
     return top, left, nrows - _totals_under(ws, top, left, nrows, ncols, 1), ncols
 
 
+# --------------------------------------------------------------------------- a chart's data: ranges and series
+#
+# 21 Dec: "a chart for debts and a chart for assets" was made as one chart of both columns, then a Debts one;
+# the model's own retries sent cells as "A1:A61,C1:C61" (the runner's own hint), which no range parser here
+# took, so they failed before Excel was touched. Series are now named by their header, a range may have several
+# parts, whole columns or the sheet's name, and each chart's series are read back from Excel.
+
+_AREA_RE = re.compile(r"(?:(?:'((?:[^']|'')+)'|([^'!]+))!)?\$?([A-Za-z]{1,3})(?:\$?(\d+))?"
+                      r"(?::\$?([A-Za-z]{1,3})(?:\$?(\d+))?)?")
+_RANGE_JOINS = {"and", "y", "et", "en", "و"}
+_CATEGORY_HEADER = re.compile(r"(?i)\b(?:year|month|date|day|week|quarter|period|time|name|label|category|item|"
+                              r"product|region|country|city|año|mes|fecha|día|semana|trimestre|nombre|année|mois|"
+                              r"jour|semaine|nom|jaar|maand|datum|dag|week|kwartaal|naam)s?\b|سنة|شهر|تاريخ|يوم|اسم|"
+                              r"فترة|ربع")
+MAX_CHART_SERIES = 25  # charts one call makes with separate, and series in one chart
+
+
+def chart_range(text: Any) -> tuple[str | None, list[tuple[int, int, int, int]]]:
+    """A chart's cells as a model or the user wrote them: ``(sheet or None, areas)``. Each area is ``(top, left,
+    rows, columns)``; a whole column ("C:C", "C") has top and rows 0, to be filled from the sheet's data.
+    Takes "A1:C61", "A1:A61,C1:C61", "A1:A61 and C1:C61", "Sheet1!A1:C61", "'My data'!$A$1:$A$61", "A:A,C:C"."""
+    raw = " ".join(str(text or "").split())
+    parts: list[str] = []
+    buf, quoted = "", False
+    for ch in raw:
+        if ch == "'":
+            quoted = not quoted
+        if not quoted and (ch in ",;&+" or ch.isspace()):
+            if buf:
+                parts.append(buf)
+            buf = ""
+            continue
+        buf += ch
+    if buf:
+        parts.append(buf)
+    parts = [p for p in parts if p.casefold() not in _RANGE_JOINS]
+    if not parts:
+        raise OfficeError(N_("Give the chart's cells like A1:C61, or several like A1:A61,C1:C61, or name its "
+                             "columns in series, such as [\"Sales\"]."))
+    sheets: set[str] = set()
+    areas: list[tuple[int, int, int, int]] = []
+    for part in parts[:MAX_CHART_SERIES * 2]:
+        m = _AREA_RE.fullmatch(part)
+        if not m:
+            raise OfficeError(fmt("{cells} are not cells Voxling can chart. Give them like A1:C61, or several like "
+                                  "A1:A61,C1:C61, or name the columns in series, such as [\"Sales\"].",
+                                  cells=part[:40]))
+        sheet = m.group(1).replace("''", "'") if m.group(1) else m.group(2)
+        if sheet:
+            sheets.add(sheet.strip())
+        c1, r1, c2, r2 = m.group(3), m.group(4), m.group(5) or m.group(3), m.group(6) or m.group(4)
+        if bool(r1) != bool(r2):
+            raise OfficeError(fmt("{cells} are not cells Voxling can chart. Give them like A1:C61, or several like "
+                                  "A1:A61,C1:C61, or name the columns in series, such as [\"Sales\"].",
+                                  cells=part[:40]))
+        if not (r1 or m.group(5)) and len(parts) == 1 and len(c1) > 1 and not sheet:
+            # "AB" alone would be a column; a lone word ("Assets") is far likelier a header than column AB
+            raise OfficeError(fmt("{cells} are not cells Voxling can chart. Give them like A1:C61, or several like "
+                                  "A1:A61,C1:C61, or name the columns in series, such as [\"Sales\"].",
+                                  cells=part[:40]))
+        left, right = sorted((col_number(c1), col_number(c2)))
+        if right > MAX_COLS:
+            raise OfficeError(N_("That data does not fit on the sheet from that cell."))
+        if r1:
+            top, bottom = sorted((int(r1), int(r2)))
+            if not 1 <= top <= bottom <= MAX_ROWS:
+                raise OfficeError(fmt("Row {row} is outside the sheet.", row=bottom))
+            areas.append((top, left, bottom - top + 1, right - left + 1))
+        else:
+            areas.append((0, left, 0, right - left + 1))
+    if len(sheets) > 1:
+        raise OfficeError(N_("A chart's cells are all on one sheet."))
+    return (sheets.pop() if sheets else None), areas
+
+
+def _plain_name(text: Any) -> str:
+    """A header as words to match: "Debt ($M)" -> "debt", "Total Assets" -> "total assets"."""
+    text = re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", str(text or "")).casefold()
+    words = [w for w in re.findall(r"\w+", text) if not w.isdigit() or len(w) == 4]
+    out = []
+    for w in words:
+        if len(w) > 3 and w.endswith("ies"):
+            w = w[:-3] + "y"
+        elif len(w) > 3 and w.endswith(("ses", "xes", "ches", "shes")):
+            w = w[:-2]
+        elif len(w) > 2 and w.endswith("s") and not w.endswith("ss"):
+            w = w[:-1]
+        out.append(w)
+    return " ".join(out)
+
+
+def header_column(want: Any, headers: list[tuple[int, str]]) -> int:
+    """The column (number) whose header is ``want``: the same text, else the same words ("Debts" is "Debt ($M)"),
+    else the only header holding all of its words; a column letter ("C") when no header is called that."""
+    text = " ".join(str(want or "").split())
+    if not text:
+        raise OfficeError(N_("A series is a column's header, such as \"Sales\"."))
+    for col, head in headers:
+        if head.strip().casefold() == text.casefold():
+            return col
+    plain = _plain_name(text)
+    same = [col for col, head in headers if plain and _plain_name(head) == plain]
+    if len(same) == 1:
+        return same[0]
+    words = set(plain.split())
+    holding = [col for col, head in headers if words and words <= set(_plain_name(head).split())]
+    if len(holding) == 1:
+        return holding[0]
+    if re.fullmatch(r"\$?[A-Za-z]{1,3}", text):
+        col = col_number(text.strip("$"))
+        if any(c == col for c, _ in headers):
+            return col
+    names = ", ".join(head for _, head in headers if head)[:300]
+    if len(holding) > 1 or len(same) > 1:
+        raise OfficeError(fmt("More than one column could be {name}: {columns}. Give its header exactly.",
+                              name=text[:40], columns=names))
+    raise OfficeError(fmt("No column is called {name}. The columns are: {columns}.", name=text[:40], columns=names))
+
+
+def _series_names(raw: Any) -> list[str]:
+    """``series`` as given: a list, or one text with commas or "and"."""
+    if raw is None or raw == "" or raw == []:
+        return []
+    if isinstance(raw, dict):
+        raw = raw.get("names") or raw.get("name") or list(raw.values())
+    items = raw if isinstance(raw, (list, tuple)) else re.split(r"\s*(?:[,;&+]|\band\b|\bet\b|\by\b|\ben\b)\s*",
+                                                                 str(raw))
+    names: list[str] = []
+    for item in items:
+        if isinstance(item, dict):
+            item = item.get("name") or item.get("header") or item.get("column") or ""
+        name = " ".join(str(item).split())
+        if name and name.casefold() not in [n.casefold() for n in names]:
+            names.append(name)
+    if len(names) > MAX_CHART_SERIES:
+        raise OfficeError(fmt("At most {n} series go in one call.", n=MAX_CHART_SERIES))
+    return names
+
+
+def _is_category(ws: Any, col: int, header_row: int, first: int, last: int) -> bool:
+    """A column that labels the points (months, names, years) rather than one more series of numbers."""
+    head = ws.Range(cell_address(header_row, col)).Value2 if header_row else None
+    if isinstance(head, str) and _CATEGORY_HEADER.search(head):
+        return True
+    if last < first:
+        return False
+    values = ws.Range(range_address(first, col, last - first + 1, 1)).Value2
+    if not isinstance(values, (list, tuple)):
+        values = [values]
+    flat = [v[0] if isinstance(v, (list, tuple)) else v for v in values]
+    return any(isinstance(v, str) and v.strip() for v in flat)
+
+
+def _chart_spec(ws: Any, args: dict[str, Any], areas: list[tuple[int, int, int, int]],
+                names: list[str]) -> dict[str, Any]:
+    """What to draw: the header row, the rows of values, the category column (or 0) and each series' column."""
+    top, left, nrows, ncols = _chart_source(ws, None)
+    if areas and all(a[0] for a in areas):
+        a_top = min(a[0] for a in areas)
+        a_bottom = max(a[0] + a[2] - 1 for a in areas)
+        header_row, first, last = a_top, a_top + 1, a_bottom
+        if a_top > top and all(isinstance(ws.Range(cell_address(a_top, a[1] + a[3] - 1)).Value2, (int, float))
+                               for a in areas):
+            header_row, first = top, a_top  # values without their header ("B2:B61"): the data's header row names them
+        elif a_top == a_bottom:
+            raise OfficeError(N_("A chart needs a header row and at least one row of values."))
+    else:
+        header_row, first, last = top, top + 1, top + nrows - 1
+    given = {c for a in areas for c in range(a[1], a[1] + a[3])}
+    # the data's own columns are read too: a named series, or the labels column, may be outside the cells given
+    head_cols = sorted(given | set(range(left, left + ncols)))
+    header_vals = ws.Range(range_address(header_row, head_cols[0], 1, head_cols[-1] - head_cols[0] + 1)).Value2
+    row_vals = header_vals[0] if isinstance(header_vals, (list, tuple)) and header_vals and \
+        isinstance(header_vals[0], (list, tuple)) else (header_vals if isinstance(header_vals, (list, tuple))
+                                                         else [header_vals])
+    headers = [(c, "" if row_vals[c - head_cols[0]] is None else str(row_vals[c - head_cols[0]]).strip())
+               for c in head_cols if c - head_cols[0] < len(row_vals)]
+    category = 0
+    raw_cat = _str(args, "category")
+    if raw_cat:
+        category = header_column(raw_cat, headers)
+    if names:
+        series = [header_column(n, headers) for n in names]
+    else:
+        series = [c for c, _ in headers if not areas or c in given]
+    if not category:  # the data's first column labels the points when it holds text, dates or a "Month" header
+        first_col = min((c for c, _ in headers), default=0)
+        if areas and not names and first_col in given:
+            first_col = min(series)  # "A1:A61,C1:C61": A labels C when it holds labels
+        if first_col and (first_col not in series or len(series) > 1) and \
+                _is_category(ws, first_col, header_row, first, last):
+            category = first_col
+    series = [c for c in dict.fromkeys(series) if c != category]
+    if not series:
+        raise OfficeError(N_("Those cells hold no series to chart: only the labels column."))
+    if len(series) > MAX_CHART_SERIES:
+        raise OfficeError(fmt("At most {n} series go in one call.", n=MAX_CHART_SERIES))
+    titles = {c: h for c, h in headers}
+    return {"header_row": header_row, "first": first, "last": last, "category": category, "series": series,
+            "titles": titles}
+
+
+def _sheet_ref(ws: Any, address: str) -> str:
+    """Sheet1 and B2:B61 -> 'Sheet1'!$B$2:$B$61, for a =SERIES formula."""
+    name = str(ws.Name).replace("'", "''")
+    return f"'{name}'!" + ":".join(f"${a}${b}" for a, b in re.findall(r"([A-Z]+)(\d+)", address))
+
+
+def _add_series(ws: Any, chart: Any, spec: dict[str, Any], cols: list[int]) -> None:
+    """The chart's series: exactly the columns asked for, each named by its header, over the category column.
+    Excel fills a new chart from the selection; those series go only after the new ones are in: a chart left with
+    no series takes no new one in a hidden Excel (its =SERIES stayed empty, seen on Excel 365)."""
+    coll = chart.SeriesCollection()
+    old = int(coll.Count)
+    n = spec["last"] - spec["first"] + 1
+    cats = _sheet_ref(ws, range_address(spec["first"], spec["category"], n, 1)) if spec["category"] else ""
+    for i, col in enumerate(cols, start=old + 1):
+        name = _sheet_ref(ws, cell_address(spec["header_row"], col)) if spec["header_row"] else ""
+        values = _sheet_ref(ws, range_address(spec["first"], col, n, 1))
+        coll.NewSeries().Formula = f"=SERIES({name},{cats},{values},{i})"
+    for _ in range(old):
+        coll.Item(1).Delete()
+
+
+def _series_formula_parts(formula: str) -> list[str]:
+    """=SERIES(name,categories,values,order) -> its parts, commas inside quotes or brackets kept."""
+    body = formula.strip()
+    m = re.match(r"(?i)^=?SERIES\((.*)\)$", body)
+    if not m:
+        return []
+    parts, buf, depth, quoted = [], "", 0, False
+    for ch in m.group(1):
+        if ch == "'" or ch == '"':
+            quoted = not quoted
+        elif not quoted and ch == "(":
+            depth += 1
+        elif not quoted and ch == ")":
+            depth -= 1
+        if ch == "," and not quoted and depth == 0:
+            parts.append(buf)
+            buf = ""
+            continue
+        buf += ch
+    parts.append(buf)
+    return parts
+
+
+def _cells_of(ref: str) -> str:
+    """Sheet1!$B$2:$B$61 -> B2:B61 (the parts of a union joined with commas)."""
+    ref = ref.strip().strip("()")
+    out = []
+    for part in ref.split(","):
+        part = part.rsplit("!", 1)[-1]
+        out.append(part.replace("$", ""))
+    return ",".join(p for p in out if p)
+
+
+def chart_contents(chart: Any) -> list[dict[str, str]]:
+    """Each series of a chart, read from Excel: its name and the cells of its values and categories."""
+    out: list[dict[str, str]] = []
+    try:
+        parts = _series(chart)
+    except Exception:  # noqa: BLE001 - a chart Excel will not list the series of: nothing to tell
+        return out
+    for part in parts[:MAX_CHART_SERIES * 2]:
+        entry = {"name": "", "values": "", "categories": ""}
+        bits: list[str] = []
+        try:
+            bits = _series_formula_parts(str(part.Formula))
+            if len(bits) >= 3:
+                entry["categories"], entry["values"] = _cells_of(bits[1]), _cells_of(bits[2])
+        except Exception:  # noqa: BLE001 - a series of typed-in values has no formula cells
+            pass
+        try:
+            # The name Excel shows is its header cell's text: read from the cell, as Excel's own Name lags behind
+            # a series just made in a hidden Excel (it read "Series1" while the formula named Sheet1!$B$1).
+            entry["name"] = _name_cell(chart, bits[0]) if bits and "!" in bits[0] else ""
+        except Exception:  # noqa: BLE001
+            entry["name"] = ""
+        if not entry["name"]:
+            try:
+                entry["name"] = " ".join(str(part.Name).split())
+            except Exception:  # noqa: BLE001
+                pass
+        out.append(entry)
+    return out
+
+
+def _name_cell(chart: Any, ref: str) -> str:
+    """The text of a series' name cell ("Sheet1!$B$1", "'My data'!$B$1") on the chart's own workbook."""
+    sheet, _, cell = ref.strip().lstrip("=").rpartition("!")
+    sheet = sheet.strip()
+    if sheet.startswith("'") and sheet.endswith("'"):
+        sheet = sheet[1:-1].replace("''", "'")
+    ws = chart.Parent.Parent  # the chart object's sheet
+    if str(ws.Name) != sheet:
+        ws = ws.Parent.Worksheets(sheet)
+    value = ws.Range(cell.replace("$", "")).Value2
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return "" if value is None else " ".join(str(value).split())
+
+
+def chart_line(name: str, title: str, series: list[dict[str, str]]) -> str:
+    """"Chart 2 'Assets': series Assets ($M)" - what one chart holds, for the model and the request check."""
+    names = ", ".join(s["name"] or "?" for s in series) or "none"
+    head = f"{name} {_excerpt(title, 40)!r}" if title else f"{name} (no title)"
+    return f"{head}: series {names}"
+
+
+def _place_group(ws: Any, objs: list[Any], x: float, y: float, gap: float | None = None) -> str:
+    """New charts side by side from (x, y), the row moved down under any chart already there (never on it). The
+    chart they went under, or ""."""
+    gap = ARRANGE_GAP if gap is None else gap
+    under = ""
+    others = [o for o in _chart_objects(ws) if str(o.Name) not in {str(n.Name) for n in objs}]
+    for _ in range(len(others) + 1):
+        boxes, cx = [], x
+        for obj in objs:
+            boxes.append((cx, y, float(obj.Width), float(obj.Height)))
+            cx += float(obj.Width) + gap
+        hit = [o for o in others if any(_overlap(b, _chart_box(o)) for b in boxes)]
+        if not hit:
+            break
+        lowest = max(hit, key=lambda o: float(o.Top) + float(o.Height))
+        y = float(lowest.Top) + float(lowest.Height) + gap
+        under = str(lowest.Name)
+    cx = x
+    for obj in objs:
+        obj.Left, obj.Top = _chart_left(ws, obj, cx), y
+        cx += float(obj.Width) + gap
+    return under
+
+
 def _sort_rank(v: Any) -> int:
     """Excel's sort order across kinds: numbers, text, true/false, errors (blanks always last)."""
     if isinstance(v, bool):
@@ -2922,22 +3256,36 @@ def _sort_rank(v: Any) -> int:
     return 3
 
 
+def _flag(raw: Any) -> bool:
+    """A yes/no argument as models send it: true, "true", "yes", 1."""
+    if isinstance(raw, str):
+        return raw.strip().casefold() in ("true", "yes", "1", "on", "y", "separate", "separately", "each")
+    return bool(raw)
+
+
 async def _excel_chart(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     kind = (_str(args, "type") or "column").lower()
     if kind not in CHART_TYPES:
         raise OfficeError(fmt("A chart can be: {types}.", types=", ".join(CHART_TYPES)))
     raw = _str(args, "range")
-    if raw:
-        parse_range(raw)
+    range_sheet, areas = chart_range(raw) if raw else (None, [])
+    names = _series_names(args.get("series"))
+    separate = _flag(args.get("separate"))
+    # one column ("C1:C61"): that series over the data's labels column, not a chart with no labels
+    by_series = bool(names) or separate or len(areas) > 1 or any(not a[0] or a[3] == 1 for a in areas) or \
+        bool(_str(args, "category"))
     title = _str(args, "title")
     plan = _chart_plan(args, creating=True)
-    wb_name, sheet_name = _str(args, "workbook"), _str(args, "sheet")
+    wb_name, sheet_name = _str(args, "workbook"), _str(args, "sheet") or range_sheet
+    if by_series:
+        return await _excel_charts_by_series(args, kind, areas, names, separate, title, plan, wb_name, sheet_name)
+    single = range_address(*areas[0]) if areas else None
 
     def work(com: ComLayer) -> dict[str, Any]:
         app, _ = _get_app(com, EXCEL, start=False)
         wb, _ = _workbook(app, wb_name, create=False)
         ws, _ = _sheet(com, wb, sheet_name, create=False)
-        top, left, nrows, ncols = _chart_source(ws, raw)
+        top, left, nrows, ncols = _chart_source(ws, single)
         address = range_address(top, left, nrows, ncols)
         x = float(ws.Range(cell_address(top, min(left + ncols, MAX_COLS))).Left) + 15
         y = float(ws.Range(cell_address(top, left)).Top)
@@ -2961,9 +3309,12 @@ async def _excel_chart(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             state = _chart_state(chart.Parent)
         except Exception:  # noqa: BLE001 - where it is is a nicety; the chart is made
             state = {}
+        contents = chart_contents(chart)
         out = {"workbook": wb.Name, "sheet": ws.Name, "range": address, "type": kind, "chart": chart.Parent.Name,
                "changed": done, "not_changed": failed, "cells": state.get("cells", ""),
-               "title": state.get("title", ""), "under": under}
+               "title": state.get("title", ""), "under": under, "series": [s["name"] for s in contents]}
+        out["charts"] = [{"chart": str(chart.Parent.Name), "title": out["title"], "series": contents,
+                          "cells": out["cells"]}]
         if state.get("title_at"):
             out["title_at"] = state["title_at"]
 
@@ -2974,6 +3325,8 @@ async def _excel_chart(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             now_title = _chart_title(chart)
             seen = f"{obj_name} is on {ws.Name}" + (f" at {state['cells']}" if state.get("cells") else "")
             seen += f", title {_excerpt(now_title)!r}" if now_title else ", no title"
+            if contents:
+                seen += "; series " + ", ".join(s["name"] or "?" for s in contents)
             verified: bool | None = True
             if (title and now_title != title) or int(chart.ChartType) != CHART_TYPES[kind]:
                 verified = None  # the chart is there, but not all of it as asked: no duplicate from a retry
@@ -2987,7 +3340,12 @@ async def _excel_chart(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
 
     data = await _job("Excel", work)
     back = _read_back(data)
-    summary = f"Added a {data['type']} chart of {data['range']} on {data['sheet']} ({data['chart']})."
+    if data["series"]:
+        summary = fmt("Added a {type} chart of {range} on {sheet}: {contents}.", type=data["type"],
+                      range=data["range"], sheet=data["sheet"],
+                      contents=chart_line(str(data["chart"]), data["title"], data["charts"][0]["series"]))
+    else:
+        summary = f"Added a {data['type']} chart of {data['range']} on {data['sheet']} ({data['chart']})."
     if data.get("cells"):
         summary += " " + fmt("It covers {cells}.", cells=data["cells"])
     if data.get("under"):
@@ -3000,6 +3358,140 @@ async def _excel_chart(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         summary += " " + fmt("Excel did not take: {failed}. Tell the user those parts are not done.",
                              failed=", ".join(str(c) for c in data["not_changed"]))
     return SkillResult(True, summary, data, **back)
+
+
+async def _excel_charts_by_series(args: dict[str, Any], kind: str, areas: list[tuple[int, int, int, int]],
+                                  names: list[str], separate: bool, title: str | None, plan: dict[str, Any],
+                                  wb_name: str | None, sheet_name: str | None) -> SkillResult:
+    """office.excel_chart with series named by their headers, cells in several parts, or one chart per series
+    (separate). Each chart holds exactly its series, named by their headers, over the labels column; each is
+    titled with its series unless a title was given for one chart; several are put side by side right of the data
+    (or from move_to), under any chart already there. What each chart holds is read back from Excel."""
+    style = {k: v for k, v in plan.items() if k not in ("move_to", "shift")}
+
+    def work(com: ComLayer) -> dict[str, Any]:
+        app, _ = _get_app(com, EXCEL, start=False)
+        wb, _ = _workbook(app, wb_name, create=False)
+        ws, _ = _sheet(com, wb, sheet_name, create=False)
+        spec = _chart_spec(ws, args, [_whole(ws, a) for a in areas], names)
+        groups = [[c] for c in spec["series"]] if separate else [spec["series"]]
+        heads = spec["titles"]
+        top, left, nrows, ncols = _chart_source(ws, None)
+        row, col = top, min(left + ncols, MAX_COLS)
+        x = float(ws.Range(cell_address(row, col)).Left) + 15
+        y = float(ws.Range(cell_address(row, left)).Top)
+        where = plan.get("move_to")
+        if where == "below":
+            x = float(ws.Range(cell_address(top, left)).Left)
+            y = float(ws.Range(cell_address(min(top + nrows, MAX_ROWS), left)).Top) + 15
+        elif where and where != "right":
+            x, y = float(ws.Range(where).Left), float(ws.Range(where).Top)
+        elif "shift" in plan:
+            d_rows, d_cols = plan["shift"]
+            cell = ws.Range(cell_address(max(1, min(row + d_rows, MAX_ROWS)), max(1, min(col + d_cols, MAX_COLS))))
+            x, y = float(cell.Left), float(cell.Top)
+        objs: list[Any] = []
+        wanted: list[tuple[list[str], str]] = []
+        done: list[str] = []
+        failed: list[str] = []
+        for cols in groups:
+            try:
+                chart = ws.Shapes.AddChart2(-1, CHART_TYPES[kind], x, y, 480, 288).Chart
+            except AttributeError:  # Excel 2010
+                chart = ws.ChartObjects().Add(x, y, 480, 288).Chart
+                chart.ChartType = CHART_TYPES[kind]
+            objs.append(chart.Parent)
+            _add_series(ws, chart, spec, cols)
+            text = title if title and len(groups) == 1 else ", ".join(heads.get(c) or col_letters(c) for c in cols)
+            chart.HasTitle = True
+            chart.ChartTitle.Text = text
+            wanted.append(([heads.get(c, "") for c in cols], text))
+            if style:
+                ok, bad = _apply_chart(ws, chart.Parent, style)
+                done += [c for c in ok if c not in done]
+                failed += [c for c in bad if c not in failed]
+        under = ""
+        try:
+            under = _place_group(ws, objs, x, y)
+        except Exception as exc:  # noqa: BLE001 - where they go is a nicety; the charts are made
+            log.info("office.excel_chart: could not place the charts (%s)", type(exc).__name__)
+        charts: list[dict[str, Any]] = []
+        problems: list[str] = []
+
+        def read() -> tuple[bool | None, str]:
+            there = {str(o.Name) for o in _chart_objects(ws)}
+            for obj, (want, text) in zip(objs, wanted):
+                name = str(obj.Name)
+                if name not in there:
+                    problems.append(fmt("{chart} is not on the sheet", chart=name))
+                    continue
+                contents = chart_contents(obj.Chart)
+                now_title = _chart_title(obj.Chart)
+                charts.append({"chart": name, "title": now_title, "series": contents, "cells": _chart_cells(obj)})
+                got = [s["name"] for s in contents]
+                if [g.casefold() for g in got] != [w.casefold() for w in want] and all(want):
+                    problems.append(fmt("{chart} holds {got}, not {want}", chart=name, got=", ".join(got) or "nothing",
+                                        want=", ".join(want)))
+                if now_title != text:
+                    problems.append(fmt("{chart}'s title is {now}, not {title}", chart=name, now=now_title or "none",
+                                        title=text))
+                if int(obj.Chart.ChartType) != CHART_TYPES[kind]:
+                    problems.append(fmt("{chart} is not a {type} chart", chart=name, type=kind))
+            boxes = [_chart_box(o) for o in objs]
+            if any(_overlap(a, b) for i, a in enumerate(boxes) for b in boxes[i + 1:]):
+                problems.append(N_("the new charts overlap"))
+            seen = "; ".join(chart_line(c["chart"], c["title"], c["series"]) for c in charts)
+            if problems:
+                seen += "; not as asked: " + ", ".join(problems)
+            if failed:
+                seen += "; not taken: " + ", ".join(str(f) for f in failed)
+            return (None if problems or failed else True), seen
+
+        verdict = _look("office.excel_chart", read)
+        first = charts[0] if charts else {"chart": str(objs[0].Name), "title": "", "cells": ""}
+        n = spec["last"] - spec["first"] + 1
+        return {"workbook": wb.Name, "sheet": ws.Name, "type": kind, "separate": separate,
+                "range": ",".join(range_address(spec["header_row"], c, n + 1, 1) for c in
+                                  ([spec["category"]] if spec["category"] else []) + spec["series"]),
+                "category": heads.get(spec["category"], "") if spec["category"] else "",
+                "chart": first["chart"], "title": first["title"], "cells": first["cells"], "charts": charts,
+                "series": [s["name"] for c in charts for s in c["series"]], "changed": done, "not_changed": failed,
+                "problems": problems, "under": under, _READ_BACK: verdict}
+
+    data = await _job("Excel", work)
+    back = _read_back(data)
+    lines = "; ".join(chart_line(c["chart"], c["title"], c["series"]) for c in data["charts"])
+    if len(data["charts"]) > 1:
+        summary = fmt("Made {n} {type} charts on {sheet}, one per series: {contents}.", n=len(data["charts"]),
+                      type=data["type"], sheet=data["sheet"], contents=lines)
+    else:
+        summary = fmt("Added a {type} chart on {sheet}: {contents}.", type=data["type"], sheet=data["sheet"],
+                      contents=lines)
+    if data["category"]:
+        summary += " " + fmt("Labels: {column}.", column=data["category"])
+    cells = ", ".join(f"{c['chart']} {c['cells']}" for c in data["charts"] if c.get("cells"))
+    if cells:
+        summary += " " + fmt("Placed side by side: {cells}.", cells=cells) if len(data["charts"]) > 1 else \
+            " " + fmt("It covers {cells}.", cells=data["charts"][0]["cells"])
+    if data.get("under"):
+        summary += " " + fmt("They went under {chart}, so no chart overlaps another.", chart=data["under"])
+    if data["changed"]:
+        summary += " " + fmt("Styled: {changes}.", changes="; ".join(str(c) for c in data["changed"]))
+    if data["problems"]:
+        summary += " " + fmt("Read back, not as asked: {problems}. Tell the user; fix it with "
+                             "office.excel_chart_update or say it is not done.", problems="; ".join(data["problems"]))
+    if data["not_changed"]:
+        summary += " " + fmt("Excel did not take: {failed}. Tell the user those parts are not done.",
+                             failed=", ".join(str(c) for c in data["not_changed"]))
+    return SkillResult(True, summary, data, **back)
+
+
+def _whole(ws: Any, area: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+    """A whole column ("C:C") as the rows of the sheet's data."""
+    if area[0]:
+        return area
+    top, _left, nrows, _ncols = _chart_source(ws, None)
+    return top, area[1], nrows, area[3]
 
 
 def color_code(raw: Any, what: str) -> int:
@@ -3063,12 +3555,73 @@ def _direction_amounts(tokens: list[str]) -> dict[str, int]:
     return amounts
 
 
+_LABEL_WORDS = {  # what a model or the user says (fillers dropped, words joined by _) -> Excel's place
+    "inside": "inside_end", "in": "inside_end", "inner": "inside_end", "inner_end": "inside_end",
+    "inside_top": "inside_end", "just_inside": "inside_end", "inside_end": "inside_end", "end_inside": "inside_end",
+    "outside": "outside_end", "out": "outside_end", "outer": "outside_end", "outer_end": "outside_end",
+    "end": "outside_end", "top": "outside_end", "outside_top": "outside_end", "beyond": "outside_end",
+    "beyond_end": "outside_end", "past_end": "outside_end", "end_outside": "outside_end", "outward": "outside_end",
+    "outsideend": "outside_end", "insideend": "inside_end", "insidebase": "inside_base", "bestfit": "best_fit",
+    "middle": "center", "centre": "center", "centered": "center", "centred": "center", "mid": "center",
+    "inside_middle": "center", "inside_center": "center", "inside_centre": "center", "middle_center": "center",
+    "base": "inside_base", "bottom": "inside_base", "inside_bottom": "inside_base", "inside_start": "inside_base",
+    "start": "inside_base", "inner_base": "inside_base", "base_inside": "inside_base",
+    "over": "above", "up": "above", "higher": "above", "upper": "above", "atop": "above", "top_center": "above",
+    "under": "below", "beneath": "below", "underneath": "below", "down": "below", "lower": "below",
+    "bottom_center": "below", "left_side": "left", "right_side": "right",
+    "best": "best_fit", "fit": "best_fit", "auto": "best_fit", "automatic": "best_fit", "default": "best_fit",
+    "smart": "best_fit", "best_position": "best_fit",
+}
+_LABEL_FILLER = {"the", "a", "an", "at", "on", "of", "to", "data", "label", "labels", "value", "values", "position",
+                 "positioned", "place", "placed", "put", "show", "shown", "them", "it", "each", "bar", "bars",
+                 "point", "points", "line", "lines", "slice", "slices", "column", "columns", "chart", "side_of"}
+
+
 def label_place(raw: Any) -> str:
-    """Where data labels go, from words such as "outside end" or "inside"; unknown words come back as given."""
-    where = "_".join(str(raw or "").strip().lower().replace("-", " ").replace("_", " ").split())
-    return {"inside": "inside_end", "outside": "outside_end", "end": "outside_end", "top": "outside_end",
-            "middle": "center", "centre": "center", "centered": "center", "base": "inside_base",
-            "bottom": "inside_base", "best": "best_fit", "auto": "best_fit"}.get(where, where)
+    """Where data labels go, from what a model or the user says: "outside end", "OutsideEnd",
+    "xlLabelPositionOutsideEnd", "inside", "on top", "centre", "under the points", "best fit"; unknown words come
+    back as given (the skill then says what they can be)."""
+    text = re.sub(r"([a-z])([A-Z])", r"\1 \2", str(raw or "").strip())
+    text = re.sub(r"^xl\s*", "", text.lower().replace("-", " ").replace("_", " "))
+    words = [w for w in re.findall(r"[a-z]+", text) if w not in _LABEL_FILLER]
+    where = "_".join(words)
+    if where in _DATA_LABEL_POSITIONS:
+        return where
+    if where in _LABEL_WORDS:
+        return _LABEL_WORDS[where]
+    if words and words[-1] in ("of", "the"):
+        words = words[:-1]
+    return _LABEL_WORDS.get("_".join(words), "_".join(str(raw or "").strip().lower().split()))
+
+
+# The data-label places each kind of chart has in Excel; a place it has not is the nearest one it has ("outside
+# end" on a line is above it). Area and doughnut charts keep their values in Excel's one place.
+_LABEL_FITS = {
+    "bars": {"above": "outside_end", "below": "inside_base", "left": "outside_end", "right": "outside_end",
+             "best_fit": "outside_end"},
+    "stacked": {"outside_end": "inside_end", "above": "inside_end", "below": "inside_base", "left": "center",
+                "right": "center", "best_fit": "center"},
+    "lines": {"outside_end": "above", "inside_end": "below", "inside_base": "below", "best_fit": "above"},
+    "pie": {"above": "outside_end", "below": "inside_end", "left": "best_fit", "right": "best_fit",
+            "inside_base": "inside_end"},
+}
+
+
+def _label_family(kind: int) -> str:
+    if kind in (51, 57):  # clustered column, clustered bar
+        return "bars"
+    if kind in (52, 53, 58, 59):  # stacked and 100% stacked columns and bars
+        return "stacked"
+    if kind in (4, 65, 63, 64, 66, 67, -4169, 72, 73, 74, 75):  # lines and scatter
+        return "lines"
+    if kind in (5, 69, 70):  # pies
+        return "pie"
+    return ""
+
+
+def label_fit(where: str, kind: int) -> str:
+    """The data-label place for a chart of this type: ``where`` if it has it, else the nearest it has."""
+    return _LABEL_FITS.get(_label_family(kind), {}).get(where, where)
 
 
 def title_place(raw: Any) -> str:
@@ -3538,7 +4091,11 @@ def _apply_chart(ws: Any, obj: Any, plan: dict[str, Any],
         step(N_("data labels shown") if show else N_("data labels hidden"), labels,
              lambda: bool(series) and all(bool(p.HasDataLabels) == show for p in series))
     if "data_label_position" in plan:
-        where = plan["data_label_position"]
+        asked = plan["data_label_position"]
+        try:
+            where = label_fit(asked, int(chart.ChartType))
+        except Exception:  # noqa: BLE001 - the type unread: as asked
+            where = asked
         code = _DATA_LABEL_POSITIONS[where]
         series = _series(chart)
 
@@ -3546,7 +4103,11 @@ def _apply_chart(ws: Any, obj: Any, plan: dict[str, Any],
             for part in series:
                 part.HasDataLabels = True
                 part.DataLabels().Position = code
-        step(fmt("data labels {position}", position=where.replace("_", " ")), place_labels,
+        label = fmt("data labels {position}", position=where.replace("_", " "))
+        if where != asked:  # "outside end" on a line chart: above, its nearest place
+            label = fmt("data labels {position} (this chart type has no {asked}; {position} is nearest)",
+                        position=where.replace("_", " "), asked=asked.replace("_", " "))
+        step(label, place_labels,
              lambda: bool(series) and all(int(p.DataLabels().Position) == code for p in series))
     if "title_position" in plan:  # last: the title's size, the chart's size and the legend all move it
         where = plan["title_position"]
@@ -3755,13 +4316,19 @@ async def _excel_chart_update(args: dict[str, Any], ctx: SkillContext) -> SkillR
                 return None, seen + "; not taken: " + ", ".join(str(f) for f in failed)
             return True, seen
 
+        contents = chart_contents(obj.Chart)
         verdict = _look("office.excel_chart_update", read)
+        if contents and verdict[1]:
+            verdict = (verdict[0], verdict[1] + "; series " + ", ".join(c["name"] or "?" for c in contents))
         return {"workbook": wb.Name, "sheet": ws.Name, **state, "changed": done, "not_changed": failed,
-                _READ_BACK: verdict}
+                "series": [c["name"] for c in contents], "contents": contents, _READ_BACK: verdict}
 
     data = await _job("Excel", work)
     back = _read_back(data)
     label = data["chart"] + (f" ({data['title']})" if data["title"] else "")
+    if data["series"]:  # what the chart holds, read from Excel: "Chart 2 (Assets; series Debt, Assets)"
+        label = data["chart"] + f" ({data['title'] + '; ' if data['title'] else ''}series " + \
+            ", ".join(n or "?" for n in data["series"]) + ")"
     if not data["changed"]:
         return SkillResult(False, fmt("Nothing on {chart} changed: Excel did not take {failed}. Tell the user it "
                                       "is not done; don't say it is.", chart=label,
@@ -4061,7 +4628,8 @@ async def _excel_charts_arrange(args: dict[str, Any], ctx: SkillContext) -> Skil
             result["problems"] = problems
             result["charts"] = [{"chart": n, "title": _chart_title(o.Chart), "left": boxes[n][0],
                                  "top": boxes[n][1], "width": boxes[n][2], "height": boxes[n][3],
-                                 "cells": _chart_cells(o)} for n, o in zip(mine, objs)]
+                                 "cells": _chart_cells(o), "series": [c["name"] for c in chart_contents(o.Chart)]}
+                                for n, o in zip(mine, objs)]
             return not problems, seen
 
         result: dict[str, Any] = {"workbook": wb.Name, "sheet": ws.Name, "layout": layout, "place": kind,
@@ -4428,15 +4996,39 @@ _CHART_STYLE_PROPS: dict[str, Any] = {
                                                       "numbers); empty removes it."},
 }
 
+def _describe_chart(a: dict[str, Any]) -> str:
+    """The receipt's line for office.excel_chart."""
+    kind = a.get("type") or "column"
+    try:
+        names = _series_names(a.get("series"))
+    except OfficeError:
+        names = []
+    if names and _flag(a.get("separate")):
+        return f"Add a {kind} chart for each of {', '.join(names)} on {_where(a)}."
+    if names:
+        return f"Add a {kind} chart of {', '.join(names)} on {_where(a)}."
+    each = " (one chart per series)" if _flag(a.get("separate")) else ""
+    return f"Add a {kind} chart of {a.get('range') or 'the data'}{each} on {_where(a)}."
+
+
 _add("office.excel_chart",
-     "Add a chart of a range next to the data, styled in the same call if asked (colors, background, text color, "
-     "legend, data labels, place, size, the title's place and size, axis titles). Default range: the sheet's table or used range. To change a chart that "
-     "is already there, use office.excel_chart_update.",
+     "Add charts of named series or a range next to the data, styled in the same call if asked (colors, background, "
+     "text color, legend, data labels, place, size, the title's place and size, axis titles). series: the columns' "
+     "headers (\"Debts\"); separate true makes one chart per series, side by side, each titled with its series "
+     "(\"a chart for debts and one for assets\", \"separately\", \"each its own chart\"). The result reads back "
+     "each chart's series. Default range: the sheet's table or used range. To change a chart that is already there, "
+     "use office.excel_chart_update.",
      {"type": "object", "properties": {
-         "type": {"type": "string", "enum": list(CHART_TYPES)}, "range": {"type": "string"},
-         "title": {"type": "string"}, **_CHART_STYLE_PROPS, "workbook": _WB_PARAM, "sheet": _SHEET_PARAM}},
-     _excel_chart, lambda a: f"Add a {a.get('type') or 'column'} chart of {a.get('range') or 'the data'} "
-                             f"on {_where(a)}.")
+         "series": {"type": "array", "items": {"type": "string"},
+                    "description": "Headers of the columns to chart, e.g. [\"Debts\"]; no cells needed."},
+         "separate": {"type": "boolean", "description": "One chart per series instead of one chart of all."},
+         "type": {"type": "string", "enum": list(CHART_TYPES)},
+         "category": {"type": "string", "description": "Header of the labels column (months, names). Default: "
+                                                       "the data's first column when it holds labels."},
+         "range": {"type": "string", "description": "Cells such as A1:C61, or A1:A61,C1:C61."},
+         "title": {"type": "string", "description": "Default: the series' names."},
+         **_CHART_STYLE_PROPS, "workbook": _WB_PARAM, "sheet": _SHEET_PARAM}},
+     _excel_chart, lambda a: _describe_chart(a))
 
 _add("office.excel_chart_update",
      "Change a chart that is ALREADY in Excel, all in one call. To move it right, left, up or down, give "
@@ -5867,6 +6459,16 @@ _CHART_ALIASES = {  # names models reach for, mapped to the chart skills' own
     "y_axis_label": "y_axis_title", "y_title": "y_axis_title", "vertical_axis_title": "y_axis_title",
     "value_axis_title": "y_axis_title", "y_label": "y_axis_title", "label_position": "data_label_position",
     "data_labels_position": "data_label_position", "labels_position": "data_label_position",
+    "label_placement": "data_label_position", "data_label_placement": "data_label_position",
+    "data_label_location": "data_label_position", "labels_placement": "data_label_position",
+    "series_names": "series", "data_series": "series", "series_columns": "series", "value_columns": "series",
+    "y_columns": "series", "y": "series", "headers": "series", "fields": "series", "metrics": "series",
+    "measures": "series", "data_columns": "series", "columns_to_chart": "series", "series_name": "series",
+    "one_per_series": "separate", "each_series": "separate", "split": "separate", "separate_charts": "separate",
+    "one_chart_per_series": "separate", "per_series": "separate", "individual": "separate",
+    "category_column": "category", "categories": "category", "x": "category", "x_column": "category",
+    "label_column": "category", "labels_column": "category", "x_axis": "category",
+    "data_range": "range", "source": "range", "source_range": "range", "cells": "range", "data": "range",
 }
 _TITLE_PARTS = {  # a title given as an object: {"title": {"text": ..., "position": "center", "bold": true}}
     "text": "title", "title": "title", "position": "title_position", "align": "title_position",
@@ -5897,7 +6499,22 @@ def _normalize_chart(args: dict[str, Any]) -> dict[str, Any]:
                 elif inner in _TITLE_PARTS:
                     out.setdefault(_TITLE_PARTS[inner], v)
             continue
+        if key in ("columns", "column") and (isinstance(value, list) or (
+                isinstance(value, str) and not re.fullmatch(r"\s*[+-]?\d+\s*", value))):
+            out.setdefault("series", value)  # "columns": ["Debts"] names the columns to chart, not a move
+            continue
         out.setdefault(_CHART_ALIASES.get(key, key), value)
+    if "series" in out:
+        try:
+            out["series"] = _series_names(out["series"])
+        except OfficeError:  # left as it is: the skill says how many it takes
+            pass
+        if not out["series"]:
+            del out["series"]
+    if isinstance(out.get("separate"), (str, int, float)) and not isinstance(out.get("separate"), bool):
+        out["separate"] = _flag(out["separate"])
+    if isinstance(out.get("range"), list):  # ["A1:A61", "C1:C61"]
+        out["range"] = ",".join(str(part) for part in out["range"])
     if isinstance(out.get("title_position"), str):
         try:
             out["title_position"] = title_place(out["title_position"])
