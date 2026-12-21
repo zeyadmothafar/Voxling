@@ -3,7 +3,8 @@ the way games and video players draw. Covering a whole display it is "independen
 compositor hands the screen to it, and GDI (BitBlt) sees black or an old picture there.
 
 ``FlipWindow(rect, colour)`` opens it on its own thread, clears it to ``colour`` (RGB 0..255) and
-presents every frame (``animate``: the colour drifts, so the screen keeps changing). Nothing of the
+presents every frame (``animate``: the colour drifts, so the screen keeps changing; ``still``: a few frames,
+then none, so nothing is composed until something else changes). Nothing of the
 user's screen is read here. Windows only."""
 from __future__ import annotations
 
@@ -67,10 +68,11 @@ def _check(hr: int, what: str) -> None:
 
 class FlipWindow:
     def __init__(self, rect: tuple[int, int, int, int], colour: tuple[int, int, int], *, animate: bool = False,
-                 title: str = "voxling-flip-test") -> None:
+                 still: bool = False, title: str = "voxling-flip-test") -> None:
         self.rect = rect
         self.colour = colour
         self.animate = animate
+        self.still = still  # draw a few frames, then nothing: the compositor has no reason to compose again
         self.title = title
         self.hwnd = 0
         self.presents = 0
@@ -152,6 +154,9 @@ class FlipWindow:
                 while user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, PM_REMOVE):
                     user32.TranslateMessage(ctypes.byref(msg))
                     user32.DispatchMessageW(ctypes.byref(msg))
+                if self.still and self.presents >= 4:
+                    time.sleep(0.005)
+                    continue
                 r, g, b = self.colour
                 if self.animate:
                     g = int(g + 60 * (1 + __import__("math").sin((time.monotonic() - t0) * 6))) % 256
