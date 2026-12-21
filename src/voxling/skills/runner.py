@@ -54,7 +54,7 @@ GROUP_TIMEOUT_S: dict[str, float] = {"office": 120.0, "images": 180.0}
 # Kinds whose question the setting "Ask before risky actions" may skip. Everything else always asks.
 SKIPPABLE_KINDS = frozenset({"files", "system"})
 ALWAYS_ASK_KINDS = frozenset({"delete", "send", "command", "install", "network", "privacy", "power", "quit"})
-CATALOGUE_BUDGET = 7_589  # bytes of skill catalogue in a prompt (room for office.do, office.excel_total_row, the three whole-job skills, files.find's count, web.mail_read, office.excel_charts_arrange and its layout, apps.install, voxling.settings, connections.setup, all of web.open's arguments, web.read, office.word_many, web.links and web.articles_to_docs, and the summary and language of office.excel_to_word and web.mail_with_files: the others stay as they were)
+CATALOGUE_BUDGET = 7_593  # bytes of skill catalogue in a prompt (room for office.excel_chart's series and separate, office.do, office.excel_total_row, the three whole-job skills, files.find's count, web.mail_read, office.excel_charts_arrange and its layout, apps.install, voxling.settings, connections.setup, all of web.open's arguments, web.read, office.word_many, web.links and web.articles_to_docs, and the summary and language of office.excel_to_word and web.mail_with_files: the others stay as they were)
 CHART_WAIT_S = 60.0  # longest wait for a chart the same request is still making (a call sent twice in parallel)
 MAX_ARGS_TEXT = 20_000  # characters of arguments given as JSON text
 
@@ -685,6 +685,9 @@ class DraftTracker:
             r"smaller|larger|separate|apart|spread|arrange|line (?:them |it )?up|align|overlap\w*|side by side|"
             r"next to each other|beside each other|stack|title|legend|labels?|make (?:it|them|the|both|all)|"
             r"turn (?:it|them))\b|(?:حرك|حرّك|انقل|غير|غيّر|لون|افصل|رتب|رتّب|كبر|صغر)", text))
+        # "A chart for debts and a chart for assets, separately": one chart per series. A chart made for it that
+        # holds several series is not what was asked (21 Dec: one chart had both, and the request check passed it).
+        self.charts_separate = bool(re.search(_CHARTS_SEPARATE, text))
         self.charts_apart = bool(re.search(
             r"\b(?:separate|apart|spread|arrange|line (?:them |the charts |both )?up|align|overlap\w*|side by side|"
             r"next to each other|beside each other|one (?:under|below|above|beside|next to) (?:the )?(?:other|"
@@ -1451,6 +1454,8 @@ class SkillRunner:
                     "user wants a separate chart, say so and ask.")
         if name == "office.excel_chart" and out.get("status") == DONE:
             self._note_chart(args, out, info.get("chart_slot"))
+        if name in ("office.excel_chart", "office.excel_chart_update") and out.get("status") == DONE:
+            self._separate_check(out)
         if name == "office.ppt_new":
             drafts.deck_pending = out["status"] == TIMEOUT
         if out["ok"] and name in ("office.ppt_new", "office.ppt_update", "office.ppt_save", "office.ppt_read"):
@@ -1568,7 +1573,8 @@ class SkillRunner:
                 if args.get(key) is not None:
                     out[key] = args[key]
             return "office.excel_charts_arrange", out
-        changes = {k: v for k, v in args.items() if k not in ("range", "workbook", "sheet") and v not in (None, "", [])}
+        changes = {k: v for k, v in args.items() if k not in ("range", "workbook", "sheet", "series", "separate",
+                                                               "category") and v not in (None, "", [])}
         if not changes:
             return self._refuse("office.excel_chart", "-", REFUSED,
                                 f"Not added: {target['chart']} of this data was already made in this conversation (on "
@@ -1579,8 +1585,8 @@ class SkillRunner:
 
     def _same_call(self, chart: dict, asked: int) -> dict:
         """The answer to an office.excel_chart call exactly like one this request already made a chart with."""
-        more = (" If the user asked for another chart, call it again with that chart's own range (its column, e.g. "
-                "A1:A5,C1:C5) or type." if asked >= 2 else "")
+        more = (" If the user asked for another chart, call it again with that chart's own series (its column's "
+                "header, e.g. series [\"Costs\"]), or make them all at once with separate true." if asked >= 2 else "")
         return self._refuse("office.excel_chart", "-", REFUSED,
                             f"Not added: {chart['chart']} was just made in this request by exactly this call (on "
                             f"{chart['sheet'] or 'the sheet'}), so no copy of it was added.{more} To change it, use "
@@ -1641,6 +1647,7 @@ class SkillRunner:
         """A place in ``charts`` for a chart this call is about to make, so the request's count includes it."""
         slot = {"workbook": str(args.get("workbook") or ""), "sheet": str(args.get("sheet") or ""),
                 "range": _range_key(args.get("range")), "asked": _range_key(args.get("range")), "chart": "",
+                "series": _series_key(args),
                 "call": _chart_call(args), "when": time.monotonic(), "request": self.drafts,
                 "pending": asyncio.get_running_loop().create_future()}
         self.charts.append(slot)
@@ -1685,18 +1692,47 @@ class SkillRunner:
             f"(\"{layout_words('row')}\" is a row), or pass the user's own words as layout. Then call it again.")
 
     def _note_chart(self, args: dict, out: dict, slot: dict | None = None) -> None:
-        """Remember a chart this conversation made, for ``same_chart`` (in the place held for it, if any)."""
+        """Remember a chart this conversation made, for ``same_chart`` (in the place held for it, if any); a call
+        with separate made one chart per series, and each counts."""
         data = out.get("data") if isinstance(out.get("data"), dict) else {}
         if not data.get("chart"):
             return
-        entry = slot if slot is not None and any(c is slot for c in self.charts) else {}
-        entry.update({"workbook": str(data.get("workbook") or ""), "sheet": str(data.get("sheet") or ""),
-                      "range": _range_key(data.get("range")), "asked": _range_key(args.get("range")),
-                      "chart": str(data["chart"]), "call": _chart_call(args),
-                      "when": time.monotonic(), "request": self.drafts})
-        if not any(c is entry for c in self.charts):
-            self.charts.append(entry)
+        names = [str(c.get("chart")) for c in data.get("charts") or [] if isinstance(c, dict) and c.get("chart")]
+        for i, chart in enumerate(names or [str(data["chart"])]):
+            entry = slot if i == 0 and slot is not None and any(c is slot for c in self.charts) else {}
+            entry.update({"workbook": str(data.get("workbook") or ""), "sheet": str(data.get("sheet") or ""),
+                          "range": _range_key(data.get("range")), "asked": _range_key(args.get("range")),
+                          "series": _series_key(args), "chart": chart, "call": _chart_call(args),
+                          "when": time.monotonic(), "request": self.drafts})
+            if not any(c is entry for c in self.charts):
+                self.charts.append(entry)
         del self.charts[:-20]
+
+    def _separate_check(self, out: dict) -> None:
+        """The user asked for a chart per series ("a chart for debts and a chart for assets, separately"), and a
+        chart this call made or changed holds several: say so first in the result, where the request check reads
+        it, and the change is not proven (21 Dec: the chart of both columns passed as done)."""
+        if not getattr(self.drafts, "charts_separate", False):
+            return
+        data = out.get("data") if isinstance(out.get("data"), dict) else {}
+        charts = data.get("charts")
+        if not isinstance(charts, list):  # office.excel_chart_update: the one chart it changed
+            charts = [{"chart": data.get("chart"), "series": [{"name": n} for n in data.get("series") or []]}]
+        mixed = []
+        for chart in charts:
+            if not isinstance(chart, dict):
+                continue
+            names = [str(s.get("name") or "?") if isinstance(s, dict) else str(s) for s in chart.get("series") or []]
+            if len(names) > 1:
+                mixed.append(f"{chart.get('chart') or 'the chart'} holds {', '.join(names)}")
+        if not mixed:
+            return
+        log.info("chart check: a chart holds several series though the user asked for one chart per series")
+        out["summary"] = (f"Not as asked: the user wants a separate chart per series, and {'; '.join(mixed)}. Make "
+                          "one chart per series with office.excel_chart (series and separate true), remove the "
+                          "mixed one only if the user agrees, and never say it is done. " + str(out.get("summary") or ""))
+        out["verified"] = None
+        out.setdefault("data", {})["unconfirmed"] = UNCONFIRMED_HINT
 
     @staticmethod
     def _unappend(args: dict) -> dict:
@@ -1974,6 +2010,12 @@ def _charts_asked(text: str) -> int:
         best = max(best, int(word) if word.isdigit() else _COUNT_WORDS[word])
     if re.search(r"\b(?:another|second|new|extra|additional|one more|third)\s+(?:\w+\s+){0,2}?" + noun, text):
         best = max(best, 1)
+    if re.search(noun, text):  # "a chart for debts and a chart for assets", "one for debts and one for assets"
+        singles = len(re.findall(r"(?<!the )(?<!this )(?<!that )\b(?:one|a|an)\s+(?:\w+\s+){0,2}?" + noun + r"\b",
+                                 text))
+        ones = len(re.findall(r"\b(?:one|another)\s+(?:for|of|with|showing|about)\b", text))
+        if singles + ones >= 2:
+            best = max(best, singles + ones)
     if re.search(noun, text):
         kinds = {k.replace("donut", "doughnut") for k in _CHART_KINDS if re.search(rf"\b{k}\b", text)}
         if len(kinds) >= 2:
@@ -1985,6 +2027,15 @@ def _charts_asked(text: str) -> int:
     if best == 1 and re.search(r"\b(?:make|turn|change|switch|convert)\s+(?:it|them|that|this|these|those)\b", text):
         return 0  # "make it a pie chart": that chart, as a pie
     return best
+
+
+_CHARTS_SEPARATE = (  # one chart per series; "separate them" alone moves charts apart (charts_apart), not this
+    r"\bseparately\b|\bseparate (?:charts?|graphs?|plots?)\b|\b(?:charts?|graphs?) (?:each )?separate\b|"
+    r"\beach (?:in |with |on )?(?:its|their) own\b|\b(?:its|their) own (?:chart|graph)|"
+    r"\b(?:one|a) (?:chart|graph|plot) (?:per|for each|each)\b|\bindividual (?:charts?|graphs?)\b|"
+    r"\b(?:one|a) (?:chart |graph )?(?:for|of) \S+(?: \S+){0,3} and (?:one|a|another) (?:chart |graph )?(?:for|of)\b|"
+    r"\b(?:shows?|contains?|holds?|displays?|ha(?:ve|s)) only\b|\bpor separado\b|\bséparément\b|\bafzonderlijk\b|"
+    r"منفصل|لوحده|لوحدها|كل واحد|كل واحدة")
 
 
 def _range_key(raw: Any) -> str:
@@ -2008,8 +2059,18 @@ def _chart_call(args: dict) -> str:
     return json.dumps(fields, sort_keys=True, default=str)
 
 
+def _series_key(args: dict) -> str:
+    """The series an office.excel_chart call names ("Debts", "Assets"), tidied; "" for none."""
+    raw = args.get("series")
+    names = raw if isinstance(raw, list) else [raw] if raw else []
+    return "|".join(sorted(" ".join(str(n).casefold().split()) for n in names if str(n).strip()))
+
+
 def _same_chart_data(args: dict, chart: dict) -> bool:
-    """A chart call for the data of a chart made before: the same cells, or both the sheet's own data."""
+    """A chart call for the data of a chart made before: the same cells (and series), or both the sheet's own
+    data."""
+    if _series_key(args) != str(chart.get("series") or ""):
+        return False
     asked = _range_key(args.get("range"))
     if not asked:
         return not chart.get("asked")

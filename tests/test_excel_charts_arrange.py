@@ -6,12 +6,14 @@ twice more, which put two more charts on the same spot, and said done. Then it s
 reminders, and the user heard nothing.
 
 The fake Excel here has real geometry: a cell is 48 x 15 points (as ``FakeRange``), every chart object has a
-place and a size, and Excel's read-back is what the objects hold. A real hidden Excel test, on a private
+place and a size, every chart its series (tests/test_separate_charts.py), and Excel's read-back is what the
+objects hold. A real hidden Excel test, on a private
 instance (never the user's), is at the end.
 """
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from types import SimpleNamespace
 from typing import Any
@@ -24,14 +26,116 @@ from voxling.skills import office
 from voxling.skills.runner import DraftTracker, SkillRunner
 
 
+_LINE_PLACES = {office._DATA_LABEL_POSITIONS[k] for k in ("center", "above", "below", "left", "right")}
+_BAR_PLACES = {office._DATA_LABEL_POSITIONS[k] for k in ("center", "inside_end", "inside_base", "outside_end")}
+
+
+class FakeLabels:
+    def __init__(self, series: "FakeSeries") -> None:
+        self.__dict__["series"], self.__dict__["_pos"] = series, None
+
+    @property
+    def Position(self):  # noqa: N802 - Excel's name
+        return self._pos
+
+    @Position.setter
+    def Position(self, code: int) -> None:  # noqa: N802
+        kind = self.series.chart.ChartType
+        allowed = _LINE_PLACES if kind in (4, 65) else _BAR_PLACES if kind in (51, 57) else None
+        if allowed is not None and code not in allowed:
+            raise RuntimeError("Excel: that label position is not for this chart type")
+        self.__dict__["_pos"] = code
+
+
+class FakeSeries:
+    def __init__(self, chart: "GeoChart", name: str = "") -> None:
+        self.chart, self._name, self.values, self.xvalues = chart, name, "", ""
+        self.HasDataLabels = False
+        self._labels = FakeLabels(self)
+
+    @property
+    def Name(self) -> str:  # noqa: N802
+        m = re.fullmatch(r"='?((?:[^'!]|'')+)'?!\$([A-Z]+)\$(\d+)", self._name)
+        if m:  # a header cell: its text, as Excel shows it
+            return str(self.chart.sheet.grid.get((int(m.group(3)), office.col_number(m.group(2)))) or "")
+        return self._name or f"Series{self.chart.series.index(self) + 1}"
+
+    @Name.setter
+    def Name(self, value: str) -> None:  # noqa: N802
+        self._name = value
+
+    @property
+    def Values(self):  # noqa: N802
+        return self.values
+
+    @Values.setter
+    def Values(self, rng: FakeRange) -> None:  # noqa: N802
+        self.values = rng.address
+
+    @property
+    def XValues(self):  # noqa: N802
+        return self.xvalues
+
+    @XValues.setter
+    def XValues(self, rng: FakeRange) -> None:  # noqa: N802
+        self.xvalues = rng.address
+
+    @property
+    def Formula(self) -> str:  # noqa: N802
+        def ref(cells: str) -> str:
+            if not cells:
+                return ""
+            return "Sheet1!" + ":".join(f"${a}${b}" for a, b in re.findall(r"([A-Z]+)(\d+)", cells))
+        name = self._name.lstrip("=") if self._name.startswith("=") else f'"{self.Name}"'
+        return f"=SERIES({name},{ref(self.xvalues)},{ref(self.values)},{self.chart.series.index(self) + 1})"
+
+    @Formula.setter
+    def Formula(self, text: str) -> None:  # noqa: N802 - Excel parses it into the series' parts
+        if len(self.chart.series) == 1 and self.chart.emptied:
+            return  # like Excel: a chart once left with no series takes none (see office._add_series)
+        name, cats, values, _order = office._series_formula_parts(text)
+        self._name = "=" + name if name else ""
+        self.xvalues, self.values = office._cells_of(cats), office._cells_of(values)
+
+    def DataLabels(self) -> FakeLabels:  # noqa: N802
+        return self._labels
+
+    def Delete(self) -> None:  # noqa: N802
+        self.chart.series.remove(self)
+        self.chart.emptied = self.chart.emptied or not self.chart.series
+
+
 class GeoChart:
+    """An Excel chart with series: each has a name (a header cell's text), values and categories, and the =SERIES
+    formula Excel would show."""
+
     def __init__(self, parent: "GeoChartObject", title: str = "") -> None:
         self.Parent, self.source, self.ChartType = parent, None, 51
         self.HasTitle = bool(title)
         self.ChartTitle = SimpleNamespace(Text=title)
+        self.sheet = parent.sheet
+        self.series: list[FakeSeries] = [FakeSeries(self)]  # Excel fills a new chart from what is selected
+        self.emptied = False
 
-    def SetSourceData(self, rng: FakeRange) -> None:
+    def SeriesCollection(self) -> Collection:  # noqa: N802
+        chart = self
+
+        class Series(Collection):
+            def NewSeries(self) -> FakeSeries:  # noqa: N802
+                part = FakeSeries(chart)
+                chart.series.append(part)
+                return part
+
+        return Series(self.series)
+
+    def SetSourceData(self, rng: FakeRange) -> None:  # noqa: N802 - Excel's own guess: a series per column after A
         self.source = rng.address
+        self.series = []
+        for col in range(rng.c + 1, rng.c + rng.nc):
+            part = FakeSeries(self, f"='Sheet1'!${office.col_letters(col)}${rng.r}")
+            part.values = office.range_address(rng.r + 1, col, rng.nr - 1, 1)
+            part.xvalues = office.range_address(rng.r + 1, rng.c, rng.nr - 1, 1)
+            self.series.append(part)
 
 
 class GeoChartObject:
