@@ -171,6 +171,146 @@ again (before the result said never to; not seen after). Once Live said "I've sc
 for the read-back: the user's own Teams was not touched. Outlook on the web's compose link is not documented by
 Microsoft either.
 
+## 2026-12-21: Multi-step requests on a stronger job worker, and narration that follows the real steps
+Status: Fixed (branch `claude/job-brain-6c670c`, not pushed; waiting for the user's approval).
+**Seen (21 Dec):**
+- On multi-step requests, Live stalled between steps, ignored reminders, wrote calls into its speech or picked
+  wrong arguments.
+- On "open 5 news, summarise each into Word" it said "I've opened the articles, now generating the summaries"
+  while the 21 s `web.articles_to_docs` call was still opening tabs.
+- In apps with no skill it clicked through 14 `act`/`look` calls. The flash-lite job worker (off) had flailed for
+  35+ calls on 3 of 17 harder requests.
+
+**Why:** the live model both talks and plans every step. It narrates what it expects, not what happened, and
+nothing told it the real steps of a long call.
+
+**What changed** (each behind its own switch, Settings > Conversation, en/ar/es/fr/nl):
+- **"Hand multi-step jobs to a worker"** (`live_job_brain`, **on**):
+  - The live model keeps every tool for one step and answers, and hands any request of two or more steps to
+    `task`.
+  - Its instruction loses the two lines that kept several steps on it ("faster than handing them over", "only a
+    job that really spans several apps") and gets `prompt.BRAIN_ACT` / `BRAIN_TALK`. The `skill` tool says "one
+    step only".
+  - `task` runs `job_worker.JobWorker` on the typed-request model (`gemini-4-hydrogen`, thinking low; any Gemini
+    `settings.provider`).
+  - The worker plans first and prefers a whole-job skill (`BRAIN_RULES`). It gets `screen_job`, which inside the
+    worker runs to its end and answers the step.
+  - Every step goes through `run_step` as before: gate, questions, receipts, evidence, ledger.
+  - A step that asks the user ("where should I save it?") pauses the job. Their answer (`task` again within
+    10 min) resumes it with the steps done kept.
+  - While the worker runs, the live model's own steps are refused with "the job worker is doing this request; do
+    none of its steps and do not stop it unless the user asks". The old "or stop it first" made the model stop the
+    worker and make a deck twice.
+  - The worker's real steps show above the orb: each skill's own sentence, a whole-job skill's inner steps, and
+    "Working out the next step" between steps.
+  - No Gemini key, or "on this PC only": nothing changes.
+- **"Say the job's real steps"** (`live_job_progress`, **off**): the job answers the `task` call in parts.
+  - Checked live on `gemini-4-live`: a NON_BLOCKING call takes several FunctionResponses with `willContinue`, each
+    WHEN_IDLE part is spoken about 2 s later, and the last part's first audio comes after 0.52–0.58 s.
+  - Each step part says "started just now, not finished". Parts are spoken (WHEN_IDLE) only from 8 s into a job and
+    at most every 8 s; other parts are SILENT.
+  - Spoken 5 s into a short job, a step part made the model announce the whole job done early, then again at the
+    end. That is why spoken parts wait for 8 s.
+- **`skills/progress.py`**: a skill reports `progress.step("Write 5 summaries")`. The runner reports each step of a
+  whole-job skill by that step's own sentence.
+- **Gemini `scheduling` was in the wrong place:** it now goes on the FunctionResponse itself, as Google's
+  reference has it. It used to sit inside `response`, where the service read it as data and always used WHEN_IDLE.
+  - Because it is now really applied, a worker's "started" answer is silent only when the model already spoke its
+    hand-off. Without that rule the bench measured 17 s to the first word.
+
+**Bench** (`scripts/job_brain_bench.py`):
+- Setup: a real `LiveSession` on `gemini-4-live` with the real request checks, reminders, planner and worker
+  models. English requests are spoken by Windows' voice into a silent fake microphone. Arabic requests are typed:
+  no Arabic voice is installed.
+- Stand-ins: every skill keeps its real name and arguments and acts on a world in memory (files, workbook, Word,
+  decks, tabs, drafts). Whole-job skills take the real time and report their real steps. A simulated user answers
+  "where should I save it?".
+- Tasks: 20, one run each:
+  - Office ×4, browser ×3, files ×2;
+  - chains ×4;
+  - Arabic ×2;
+  - an interrupt ("Stop. Cancel that." 3 s into the job);
+  - a "continue" (Word stops after 3 of 6 documents);
+  - two quick system settings, one step, and one question.
+- Five runs lost to network drops were run again. "Right" is the oracle on the world, or on what was said for
+  questions.
+
+| | Live only (today) | Cheaper worker (flash-lite, lean) | Worker (A) | Worker + spoken steps (A+B) |
+|---|---|---|---|---|
+| Right | 16/20 | 18/20 | **20/20** | 20/20 |
+| Wrong "done" claims | 2 | 1 | **0** | 0 |
+| Result told, median / worst | 18.9 / 53.1 s | 13.8 / 50.9 s | 15.8 / 51.0 s | 15.4 / 51.1 s |
+| First word, median | 0.8 s | 0.4 s | 1.0 s | 1.0 s |
+| $ per task (per hour at 80 such requests) | 0.055 ($4.41) | 0.032 ($2.52) | 0.048 ($3.84) | 0.060 ($4.84) |
+| Live replies / reminders (20 tasks) | 58 / 11 | 47 / 2 | 54 / 3 | 72 / 2 |
+| Handed off (multi-step / single) | - | 18/18, 1/2 | 16/18, 0/2 | 16/18, 0/2 |
+| Narration ahead of the real step (checked by hand) | 2 | 1 | 3 | 2 |
+
+**Notes on the table:**
+- **Live only:**
+  - Stalled after reading the file on "Word to deck" and on "deck to Gmail".
+  - Said it zipped the PDFs but never said how many.
+  - After "stop", it cancelled, called `undo`, then started the same job again unprompted.
+  - Narrated "I'm drafting the email" 21 s before any mail step.
+- **Flash-lite:**
+  - Said it saved a workbook it never saved (Arabic).
+  - Misreported Word stopping as "a service issue" and did not continue.
+- **Worker:**
+  - Not handed off: two requests that were one call each (a whole-job skill, two instant settings). That was right.
+  - Its "ahead" narration is all in the hand-off sentence, phrased as "I am sorting…" 0.8–5.5 s before the
+    first step.
+- **Single steps** (both variants, Live's own): the model said "Notepad is open" before calling anything.
+- **Worker cost:**
+  - $0.018 a job with Google's implicit cache warm. Back-to-back runs kept 56–140k of 58–175k input tokens cached.
+  - A cold first job costs about $0.045–0.057 (the latency probe paid $0.057 for a 2-step job).
+  - So the worker's $/task is 0.048 warm and up to about 0.075 if every job were cold. Its live part fell from
+    $1.09 to $0.60 for the 20 tasks.
+- **Speed:** worker replies took 2–4 s each, with a first reply of about 3.6 s. A finish reply after a long result
+  sometimes took about 10 s.
+
+**Apps with no skill** (`python -m voxling.bench --agent live --variant live|brain_p`, hidden desktop, 1 run each):
+- Form (4 fields, tick, submit): right in both, 12.0 / 21.4 s Live only and 19.8 / 18.9 s with the worker. The
+  worker used act, not screen_job, and its job paused for the submit question.
+- Drawn View menu: wrong in both (the screen job's 5 clicks changed nothing).
+- Slider: right in both. Live called `screen_job` itself, as it did for every drag.
+- Reorder and splitter: right Live only. In the worker variant the screen worker hung 137 s on its first action.
+  Live had called `screen_job` directly there too, so this is not the worker's doing. The same hang happened on
+  Notepad.
+- Real Notepad (2 tasks): the harness did not work in either variant (the model thought Notepad was not open), so
+  it is not counted.
+- Calculator and Settings are UWP apps that cannot run on a hidden desktop. A WebView app was not tried.
+- No measured gain here.
+
+**Router** (`scripts/job_router_probe.py`, `gemini-decision-2`, 42 labelled requests ×2, English, Arabic and
+Spanish):
+- Hand-off vs not was right 82/84 ("Sort column B" was read as screen work). Median 180 ms, worst 457 ms.
+- Not shipped: Live's own choice was right on all 20 bench requests. Using it would also mean racing the live
+  model's first reply.
+
+**Worse:**
+- The first word comes 0.2 s later (the hand-off).
+- One more live reply per job.
+- A worker job adds 2–4 s of planning before the first step.
+- A cold job costs more than Live alone.
+- Spoken steps cost about 25% more per job for the same accuracy.
+
+**Not covered:**
+- Real Office, browser and apps (stand-ins only).
+- More than one run per task.
+- A real-voice hour.
+- The screen worker's 137 s hang (seen 4 times on the hidden desktop, both variants): a follow-up.
+
+**Tests:**
+- `tests/test_live_job_brain.py` (16): parts of an answer, blocking and extended thinking, parts after a fresh
+  session, progress from a thread, chain steps, screen_job in the worker, asking then resume, the instruction
+  lines, hand-off end to end, parts and the orb, switch off, no key or local only, defaults, the refusal that
+  does not invite a stop.
+- `test_live_gemini` and `test_live_job_worker`: one test each updated.
+
+**Spent:** about $5.5 of the $10 (bench $3.9, probes, hidden desktop and smoke runs the rest).
+
+---
+
 ## 2026-12-21: Live stalled where it had to write summaries into a tool call (news to Word, Excel to Gmail)
 Status: Fixed (branch `claude/summaries-in-skills-d0d74a`; merged into main and pushed in `25bbf1d`).
 **Seen** (main `da623ae`, log 16:33-16:37, runs `20261221-163325-*` and `20261221-163645-*`):

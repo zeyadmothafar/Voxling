@@ -179,7 +179,11 @@ class LiveBackend(Protocol):
         """Something the user typed, or a note from Voxling itself."""
 
     async def send_tool_result(self, call_id: str, name: str, result: dict[str, Any], *, quiet: bool = False) -> None:
-        """Answer a tool call. ``quiet``: do not make the model speak about it right now."""
+        """Answer a tool call. ``quiet``: do not make the model speak about it right now.
+
+        A backend may also answer a call in parts: ``interim_results(name)`` True, and ``send_tool_result`` then
+        takes ``will_continue`` (more parts follow) and ``scheduling`` (SILENT, WHEN_IDLE, INTERRUPT). Gemini Live
+        does, for NON_BLOCKING tools; the session uses it for a worker job's real steps and its end."""
 
     def events(self) -> AsyncIterator[LiveEvent]:
         """Everything the service sends, until ``closed``."""

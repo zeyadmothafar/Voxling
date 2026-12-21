@@ -573,6 +573,20 @@ class SettingsWindow(W.Window):
             tr("Voxling's voice only talks, and each job on the PC runs on a cheaper text model, with the same "
                "questions and checks. Costs less, but is not yet as accurate."),
             self.live_job_worker)
+        self.live_job_brain = W.Toggle(name=tr("Hand multi-step jobs to a worker"))  # tr: a setting
+        self.job_brain_row = W.setting_row(
+            tr("Hand multi-step jobs to a worker"),  # tr: a setting: requests of several steps go to a second model
+            tr("A request of two or more steps goes from Voxling's voice to a stronger text model, which plans and "
+               "does every step with the same questions and checks, then tells you the result. Each real step "
+               "shows beside the orb."),
+            self.live_job_brain)
+        self.live_job_progress = W.Toggle(name=tr("Say the job's real steps"))  # tr: a setting
+        self.job_progress_row = W.setting_row(
+            tr("Say the job's real steps"),  # tr: a setting: while a job runs, Voxling says what it is really doing
+            tr("While a job runs, Voxling may say each real step as it starts, not only show it beside the orb. It "
+               "never describes a step that has not happened. Costs a little more."), self.live_job_progress)
+        self.live_job_brain.toggled.connect(lambda on: self._set("live_job_brain", bool(on)))
+        self.live_job_progress.toggled.connect(lambda on: self._set("live_job_progress", bool(on)))
         self.live_next_step = W.Toggle(name=tr("Keep stalled jobs moving"))  # tr: a setting
         self.next_step_row = W.setting_row(
             tr("Keep stalled jobs moving"),  # tr: a setting: what Voxling does when it stops partway through a job
@@ -600,6 +614,8 @@ class SettingsWindow(W.Window):
                           self.live_captions),
             self.mute_button_row,
             self.next_step_row,
+            self.job_brain_row,
+            self.job_progress_row,
             self.scroll_list_row,
             self.job_worker_row,
         )
@@ -825,6 +841,8 @@ class SettingsWindow(W.Window):
         self.live_scroll_list.set_checked(bool(getattr(s, "live_scroll_list", True)))
         self.live_next_step.set_checked(bool(getattr(s, "live_next_step", True)))
         self.live_job_worker.set_checked(bool(getattr(s, "live_job_worker", False)))
+        self.live_job_brain.set_checked(bool(getattr(s, "live_job_brain", True)))
+        self.live_job_progress.set_checked(bool(getattr(s, "live_job_progress", False)))
         self.live_silence_end_s.set_value(s.live_silence_end_s)
         self.live_max_minutes.set_value(s.live_max_minutes)
         self._load_talk()

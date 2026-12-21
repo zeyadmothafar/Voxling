@@ -46,6 +46,26 @@ MAX_RESULT_CHARS = 12_000  # one step's result as the worker sees it (a long fil
 WORKER_TOOLS = ("rules", "act", "look", "find", "check")
 _DROP = frozenset({"minLength", "maxLength", "default", "minItems", "maxItems", "minimum", "maximum"})
 FINISH = "finish"
+SCREEN = "screen_job"
+# The strong worker (Settings > Conversation > "Hand multi-step jobs to a worker"): work in an app no skill covers
+# goes to the screen worker (brain/screen_worker.py: it sees the window and its controls and works it step by step),
+# which answers this call when that part is done.
+SCREEN_SPEC = ToolSpec(
+    SCREEN,
+    "Hand work inside one app window that no skill covers to Voxling's screen worker (Notepad, Paint, Settings, "
+    "Calculator, a program's own dialogs and forms, any page or app shown on the screen): op start, text: that part "
+    "of the job in plain words, with every name, number and text it needs. It sees the window, works it and checks "
+    "it, then answers with how it went. Dragging, sliders and drawn content always go here.",
+    {"type": "object", "properties": {"op": {"type": "string", "enum": ["start"]}, "text": {"type": "string"}},
+     "required": ["op", "text"]},
+)
+BRAIN_RULES = (
+    "Plan the whole request first, then do it in as few steps as the results allow: one whole-job skill when one "
+    "covers it (its summary says what it does in one call), else one skill per part. For work inside an app that no "
+    "skill covers, call screen_job with that part of the job; use act only for a line or two on controls the "
+    "screen notes list (open an app, press a key). Never repeat a step that already worked. Call finish as soon "
+    "as every part is done or something cannot be done.\n\n"
+)
 # True inside the worker's task: its own steps pass the "a job is running" guards, and look sends no picture to
 # the live model.
 IN_WORKER: contextvars.ContextVar[bool] = contextvars.ContextVar("voxling_in_job_worker", default=False)
@@ -75,7 +95,8 @@ PREAMBLE = (
 
 @dataclass
 class JobOutcome:
-    """How a job ended. ``state``: done | failed | waiting | stopped | unconfirmed."""
+    """How a job ended. ``state``: done | failed | waiting | asking | stopped | unconfirmed. ``asking``: a step
+    asked the user something (where to save); the job can go on from there (``JobWorker.resume``)."""
 
     state: str
     summary: str = ""
@@ -275,16 +296,33 @@ class JobWorker:
     def __init__(self, model: Any, *, system: str, tools: Sequence[ToolSpec], step: Step,
                  progress: Callable[[str], None] | None = None, should_stop: Callable[[], bool] | None = None,
                  book: Callable[[str, Usage, float], None] | None = None, max_steps: int = MAX_STEPS,
-                 skills: Any = None) -> None:
+                 skills: Any = None, describe: Callable[[str, Any], str] | None = None, brain: bool = False) -> None:
+        """``describe``: a skill call's own sentence ("Save the active workbook to Desktop."), for progress.
+        ``brain``: the strong worker: it plans first and hands work in an app no skill covers to ``screen_job``,
+        and only skill and screen steps are reported as progress (they are the steps a user would name)."""
         self.model = model
-        self.system = PREAMBLE + (system or "")
+        self.brain = brain
+        self.describe = describe
+        self.system = PREAMBLE + (BRAIN_RULES if brain else "") + (system or "")
         self.tools = worker_specs(tools, skills)
+        if brain:
+            self.tools.insert(len(self.tools) - 1, SCREEN_SPEC)
         self.skill_names = frozenset(skills or ())
         self.step = step
         self.progress = progress or (lambda _line: None)
         self.should_stop = should_stop or (lambda: False)
         self.book = book
         self.max_steps = max_steps
+        self.paused: list[dict] | None = None  # the job so far, when it stopped to ask the user (``resume``)
+        self.request = ""
+
+    def _said(self, name: str, args: dict) -> str:
+        if self.describe is None:
+            return ""
+        try:
+            return str(self.describe(name, args) or "")
+        except Exception:  # noqa: BLE001 - a sentence for the orb never stops a step
+            return ""
 
     def _cost(self, usage: Usage) -> float:
         from ..prices import text_cost
@@ -292,12 +330,27 @@ class JobWorker:
         return text_cost(getattr(self.model, "model", MODEL), usage)
 
     async def run(self, request: str, background: str = "") -> JobOutcome:
-        started = time.monotonic()
-        out = JobOutcome("failed")
+        self.request = request.strip()
         first = f"The request: {request.strip()}"
         if background.strip():
             first = f"{background.strip()}\n\n{first}"
-        contents: list[dict] = [{"role": "user", "parts": [{"text": first}]}]
+        return await self._go([{"role": "user", "parts": [{"text": first}]}])
+
+    async def resume(self, answer: str) -> JobOutcome:
+        """Go on with a job that stopped to ask the user (``paused``), with what they answered: the steps done stay
+        done and are not run again."""
+        contents, self.paused = self.paused or [], None
+        if not contents:
+            return await self.run(answer)
+        last = contents[-1]
+        last["parts"] = list(last.get("parts") or []) + [{"text": (
+            f"The user answered: {answer.strip()[:600]}. Go on with the job from where it stopped (call the step "
+            "that asked again now that it is answered); never redo a step that already worked.")}]
+        return await self._go(contents)
+
+    async def _go(self, contents: list[dict]) -> JobOutcome:
+        started = time.monotonic()
+        out = JobOutcome("failed")
         nudged = False
         seen: dict[tuple[str, str], int] = {}
         try:
@@ -347,10 +400,13 @@ class JobWorker:
                         result = {"ok": False, "error": "This exact step already ran; it will not run again. Do the "
                                   "next step differently, or call finish and say what did not work."}
                     elif name in self.skill_names:
-                        self.progress(_label("skill", {"name": name}))
+                        self.progress(self._said(name, args) or _label("skill", {"name": name}))
                         result = await self.step("skill", {"name": name, "args": args})
                     else:
-                        self.progress(_label(name, args))
+                        if name == SCREEN and self.brain:
+                            self.progress(" ".join(("Work on the screen: " + str(args.get("text") or "")).split())[:120])
+                        elif not self.brain:
+                            self.progress(_label(name, args))
                         result = await self.step(name, args)
                     out.steps += 1
                     if isinstance(result, dict) and isinstance(result.get("needs_confirmation"), dict):
@@ -360,12 +416,28 @@ class JobWorker:
                     if call.get("id"):
                         resp["id"] = call["id"]
                     responses.append({"functionResponse": resp})
+                    if isinstance(result, dict) and result.get("status") == "asking":
+                        # "Where should I save it?": the user answers, and the job goes on from here (``resume``)
+                        ended = JobOutcome("asking", _question(result), asking=result)
+                        for rest in calls[calls.index(call) + 1:]:
+                            skipped: dict[str, Any] = {"name": str(rest.get("name") or ""), "response": {
+                                "ok": False, "error": "Not run: the job stopped for the user's answer."}}
+                            if rest.get("id"):
+                                skipped["id"] = rest["id"]
+                            responses.append({"functionResponse": skipped})
+                        self.paused = contents + [{"role": "user", "parts": responses}]
+                        break
                 if ended is not None:
                     out.state, out.summary, out.asking = ended.state, ended.summary, ended.asking
                     return out
                 contents.append({"role": "user", "parts": responses})
         finally:
             out.seconds = time.monotonic() - started
+
+
+def _question(result: dict) -> str:
+    data = result.get("data") if isinstance(result.get("data"), dict) else {}
+    return " ".join(str(data.get("question") or result.get("error") or result.get("summary") or "").split())[:300]
 
 
 def _label(name: str, args: dict) -> str:
@@ -387,6 +459,10 @@ def job_note(out: JobOutcome) -> str:
                 f"{str(ask.get('what') or 'a step')[:200]}. Ask them now in a few words; after a yes call confirm "
                 f"with id {ask.get('id', '')!s} and approved true (no: approved false). The steps before it are done; "
                 "once it has run, do what is left of the request.")
+    if out.state == "asking":
+        return (f"[Voxling] The job stopped to ask the user: {out.summary or 'a question'} Ask them now in a few "
+                "words. When they answer, call task with op delegate and text: their answer; the job goes on from "
+                "where it stopped (its steps so far stay done).")
     if out.state == "stopped":
         return "[Voxling] The job was stopped."
     if out.state == "unconfirmed":

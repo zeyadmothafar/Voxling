@@ -200,6 +200,9 @@ async def summarize(items: Sequence[tuple[str, ...]], ctx: Any, *, language: str
     if not items:
         return []
     first = provider_for(ctx)  # raises Unavailable: nothing is sent then
+    from . import progress
+
+    progress.step(f"Write {len(items)} summaries" if len(items) > 1 else "Write the summary")
     lang = language_name(language, getattr(ctx, "settings", None))
     gate = asyncio.Semaphore(CONCURRENCY)
     started = time.perf_counter()

@@ -210,6 +210,15 @@ class Settings:
     # Lean conversations (brain/live/job_worker.py): the live model only talks and every job runs on a cheaper text
     # model (job_worker.MODEL). Off: it was not as accurate in scripts/live_cost_bench.py (docs/fix-log.md, 21 Dec).
     live_job_worker: bool = False
+    # A request of two or more steps goes from the live model to a job worker on the typed-request model
+    # (``provider``: gemini-4-hydrogen with a Gemini key), which plans and runs every step and returns one result
+    # (brain/live/job_worker.py). The live model keeps every tool for single steps and answers. On: 20 of 20 right on
+    # scripts/job_brain_bench.py against 16 of 20 without it (docs/fix-log.md, 21 Dec 2026). Its real steps show
+    # above the orb. No Gemini key or "on this PC only": nothing changes.
+    live_job_brain: bool = True
+    # The job's real steps also go to the live model as parts of the task call's answer, which it may say (Gemini
+    # Live, willContinue). Off: the same accuracy, ~25% more per job (more live replies).
+    live_job_progress: bool = False
     # After an act that scrolls, what is on screen comes back with the result, so no look reply is needed.
     live_scroll_list: bool = True
     # A request that stops halfway gets a reminder that names its next step (brain/live/next_step.py: the fast text

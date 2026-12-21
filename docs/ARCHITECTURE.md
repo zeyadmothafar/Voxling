@@ -153,6 +153,48 @@ Rules that keep it safe and cheap:
   conversation that does not finish starting or ending within 5 s behind.
   What is stuck stays on its thread; nothing on the brain loop waits for it.
 
+### Jobs of several steps (job worker)
+
+Settings > Conversation > "Hand multi-step jobs to a worker" (`live_job_brain`, on;
+measured in `scripts/job_brain_bench.py`, see the fix log of 21 Dec 2026).
+The live model keeps every tool for single steps and answers, and hands any
+request of two or more steps to `task` (`prompt.BRAIN_ACT`, `tools.BRAIN_TASK`).
+`task` then runs `brain/live/job_worker.py` on the typed-request model
+(`settings.provider` when it is a Gemini model, else `gemini-4-hydrogen`,
+thinking low) instead of the planner.
+
+```
+live model ── task delegate ──► JobWorker (generateContent, every skill as a function)
+                                  │ each step: LiveSession.run_step ──► LiveTools.call
+                                  │   (gate, questions, receipts, evidence, ledger)
+                                  │ app with no skill: screen_job ──► ScreenWorker (waits for it)
+                                  ▼
+               parts of task's answer (willContinue): {step}…, then {result}
+```
+
+- The worker plans first and uses a whole-job skill when one covers the
+  request (`job_worker.BRAIN_RULES`). Work inside an app no skill covers goes to
+  `screen_job`, which inside the worker runs to its end and answers the step.
+- A step that asks the user ("where should I save it?") pauses the job; the
+  live model asks, and the answer (`task` again within `RESUME_S`) resumes the
+  same job, so steps already done are not run again. A step that needs the
+  user's yes ends the job "waiting", as before.
+- The real steps show above the orb with either switch (they cost nothing):
+  each step's own sentence, a whole-job skill's inner steps
+  (`skills/progress.py`), and "Working out the next step" between steps.
+- Settings > Conversation > "Say the job's real steps" (`live_job_progress`,
+  off): the job also answers the `task` call in parts. Gemini Live takes several
+  FunctionResponses for one NON_BLOCKING call (`willContinue`, `scheduling` on
+  the response itself; checked on `gemini-4-live`, 21 Dec 2026). Each real step
+  goes to the model marked "started, not finished": `WHEN_IDLE` (it may say
+  it) at most every `SPOKEN_STEP_GAP_S`, after `FIRST_SPOKEN_STEP_S`, else
+  `SILENT` (context only). The last part carries the result. Without a
+  backend that answers in parts, progress goes as quiet context and the end
+  as a note, as before.
+- `skills/progress.py`: a skill reports `progress.step("Write 5 summaries")`;
+  the runner reports every step of a whole-job skill (`STEP`) with that step's
+  own sentence. Nobody listening: nothing happens.
+
 ## The screen worker
 
 The live model is made for fast conversation: it sees a small frame about once
