@@ -97,6 +97,34 @@ LEAN_TALK = (
     "call task in the same reply. Then stay quiet until its [Voxling] note comes, unless the user speaks. A plain "
     "question needs no task: answer it."
 )
+# Settings > Conversation > "Hand multi-step jobs to a worker" (live_job_brain): the live model hands every request
+# of two or more steps to the job worker (task) and does single steps itself. These replace the lines of the normal
+# instruction that tell it to do several steps itself (``system_instruction(job_brain=True)``).
+BRAIN_TALK = (
+    "- A request of two or more steps goes to task (see How to act). Call it in your first reply, with one short "
+    "sentence in the user's language that you're on it, without naming the steps. A single quick step needs no "
+    "words first: just do it.\n"
+    "- Never describe a step that has not happened: say only what a result, or a part of task's answer, told you "
+    "happened. The user sees every step beside the orb."
+)
+BRAIN_ACT = (
+    "- FIRST decide: is this one step or several? Two or more steps (two skills, a skill and then an app, several "
+    "pages or files, a search and then something with what it found, anything to make and then save, send or "
+    "attach, any work inside an app no skill covers) go to task in your first reply: op \"delegate\", text: the whole "
+    "request in the user's words, with what it needs from the conversation (names, files, numbers, what \"it\" or "
+    "\"that\" means, what the last job made). Do none of its steps yourself, before or after: Voxling's job worker "
+    "plans and runs them all with the same skills, questions and checks. Its end comes as the last part of task's "
+    "answer (or a [Voxling] note): report the outcome only from it. \"Continue\" after a job that stopped: task "
+    "again with what is left. One job at a time; when the user says stop, call task with op stop.\n"
+    "- One step you do yourself: one skill call, one act line, reading or answering about the screen, a question.\n"
+)
+_ONE_STEP_ACT = ("- Do clicking and typing on controls you can name yourself with act, even several steps: that is "
+                 "faster than handing them over.\n")
+_SPANS_APPS = ("- Only a job that really spans several apps goes to task (op \"delegate\", with the whole request in "
+               "plain words); then keep talking. You will get a note starting with [Voxling] when it ends. Only one "
+               "job runs at a time.\n")
+
+
 LEAN_WORK = """How to work
 - Everything done on the PC goes to task: op "delegate", text: the whole request in the user's words, with what it needs from the conversation (names, files, numbers, what "it" or "that" means, what the last job made). Voxling's worker does it with every skill and screen tool: Office documents, files and folders, the web, email and calendars, apps and windows, settings, installs and commands. Use task for anything to open, make, change, find, read, send or check on the PC, even one step. Never say you cannot do something on the PC before task has tried.
 - A note starting with [Voxling] says how the job ended. Tell the user the outcome only from it, in a sentence or two: say done only when it says the job finished, and say what was not done. Notes starting with [Voxling] Job step need no answer.
@@ -502,7 +530,7 @@ KNOWLEDGE_NO_SEARCH = (
 
 def system_instruction(mode: str, language: str = "", skills: str = "", dialect: str = "match", *,
                        web_search: bool = True, fallback: str = "", talk: str = "little",
-                       subscriber: bool = False, lean: bool = False) -> str:
+                       subscriber: bool = False, lean: bool = False, job_brain: bool = False) -> str:
     """The live model's system instruction for this mode. ``skills`` is the skill catalogue
     (``SkillRunner.catalogue``); empty when background skills are off or none are loaded.
     ``language`` is the conversation's language code (empty: the language the user speaks);
@@ -511,7 +539,12 @@ def system_instruction(mode: str, language: str = "", skills: str = "", dialect:
     subscription, so the model is only "Voxling" (``brain.prompt.IDENTITY_RULE``); ``lean``: the model only talks
     and hands every job to task (``LEAN_WORK``), with no skill catalogue and no act rules."""
     live = _LIVE[:_LIVE.index("How to act")] + LEAN_WORK if lean else _LIVE
-    text = live.replace("{talk_rule}", LEAN_TALK if lean else talk_rule(talk)).replace(
+    talk_text = LEAN_TALK if lean else talk_rule(talk)
+    if job_brain and not lean:  # ``job_brain``: requests of two or more steps go to the job worker (BRAIN_ACT)
+        assert _ONE_STEP_ACT in live and _SPANS_APPS in live, "the instruction changed: update BRAIN_ACT's anchors"
+        live = live.replace(_ONE_STEP_ACT, "").replace(_SPANS_APPS, "").replace("How to act\n", "How to act\n" + BRAIN_ACT)
+        talk_text = BRAIN_TALK
+    text = live.replace("{talk_rule}", talk_text).replace(
         "{language_rule}", language_rule(language, dialect, fallback)).replace(
         "{knowledge_rule}", KNOWLEDGE_WITH_SEARCH if web_search else KNOWLEDGE_NO_SEARCH)
     if skills.strip() and not lean:

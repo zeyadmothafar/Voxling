@@ -21,6 +21,7 @@ confirmations as the typed path. What is different here:
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import io
 import logging
 import math
@@ -286,6 +287,12 @@ OFFICE_HINT = (" Office objects here (charts and their titles, fonts, fills, sha
                "office.do; never drag them or click through the ribbon for them.")
 
 
+def _one_step(spec: ToolSpec) -> ToolSpec:
+    """The skill tool when requests of two or more steps go to the job worker: for one step only."""
+    return ToolSpec(spec.name, spec.description + " Only for a request that is one step; a request of two or more "
+                    "steps goes to task.", spec.parameters, blocking=spec.blocking)
+
+
 def skill_spec(names: list[str]) -> ToolSpec:
     """The ``skill`` tool, offered when background skills are on and some are loaded.
 
@@ -322,18 +329,55 @@ SHARE_SPEC = ToolSpec(
                                       "window": {"type": "string"}}, "required": ["op"]})
 
 
+# Settings > Conversation > "Hand multi-step jobs to a worker" (live_job_brain): the live model keeps every tool
+# for one step, and hands a request of two or more steps to the job worker on the typed-request model.
+BRAIN_TASK = ToolSpec(
+    "task",
+    "Hand a request that needs two or more steps to Voxling's job worker: several skills, apps or pages, one step "
+    "and then another, or any work in an app no skill covers. op delegate, text: the whole request in the user's "
+    "words, with what it needs from the conversation (names, files, numbers, what it or that means, what the last "
+    "job made). The worker plans and runs every step with the same skills, questions and checks, and answers this "
+    "call when the job ends. op status: still running? op stop stops it.",
+    {"type": "object", "properties": {"op": {"type": "string", "enum": ["delegate", "status", "stop"]},
+                                      "text": {"type": "string"}}, "required": ["op"]},
+    blocking=False,
+)
+# The id of the live tool call running now, so a job it starts can answer that call in parts (interim results,
+# ``LiveSession.job_update``). Set by the session around each call.
+TOOL_CALL: contextvars.ContextVar[str] = contextvars.ContextVar("voxling_live_tool_call", default="")
+PARTS_NOTE = ("Say in a few words that you're on it, without naming any step. More parts of this answer come while it "
+              "runs: a part with step says what is happening now; say it in a few words when it comes as a reply of "
+              "its own, and never describe a step no part has told you about. The last part, with result, says how "
+              "the job ended: report from it only, and never say it is done before it.")
+RESUME_S = 600.0  # a worker job that stopped to ask the user goes on with their answer within this time
+# Real steps of a job the live model may say aloud: not before the job has run this long, and then at most one
+# every SPOKEN_STEP_GAP_S; the others only join its context (SILENT). Measured 21 Dec 2026: a step spoken 5 s into a
+# short job ("Add a column chart") made the model announce the whole job done before its end, then again at the
+# end; a job that ends within this time is told by its result alone.
+FIRST_SPOKEN_STEP_S = 8.0
+SPOKEN_STEP_GAP_S = 8.0
+STEP_STATE = ("started just now, not finished: say only that it is doing this, in a few words; the job is not done "
+              "until the part with result")
+# Settings > Conversation > "Hand multi-step jobs to a worker": the worker's model when the typed-request model is
+# not a Gemini one (the worker needs the Gemini key either way).
+BRAIN_MODEL = "gemini-4-hydrogen"
+BRAIN_THINKING = "low"  # measured 21 Dec 2026: 3.6 s for the first reply of a job, ~2 s for each next one
+
 # What a lean live model (it only talks; the job worker acts) is not offered: acting is the worker's.
 LEAN_LEFT_OUT = frozenset({"act", "find", SKILL_TOOL, topics.RULES_TOOL})
 
 
 def tool_specs(skill_names: list[str] | None = None, *, recall: bool = False,
                remember: bool = False, camera: bool = False, share: bool = False,
-               lean: bool = False) -> tuple[ToolSpec, ...]:
+               lean: bool = False, job_brain: bool = False) -> tuple[ToolSpec, ...]:
     """Every tool for a conversation: ``TOOL_SPECS``, plus ``skill`` when there are skills to offer. ``lean``:
-    without the tools that act (``LEAN_LEFT_OUT``), and ``task`` described as the way to do anything."""
+    without the tools that act (``LEAN_LEFT_OUT``), and ``task`` described as the way to do anything. ``job_brain``:
+    ``task`` described as the way to do a request of two or more steps (``BRAIN_TASK``)."""
     specs = TOOL_SPECS + ((skill_spec(skill_names), topics.RULES_SPEC) if skill_names else ())
     if lean:
         specs = tuple(LEAN_TASK if t.name == "task" else t for t in specs if t.name not in LEAN_LEFT_OUT)
+    elif job_brain:
+        specs = tuple(BRAIN_TASK if t.name == "task" else _one_step(t) if t.name == SKILL_TOOL else t for t in specs)
     if recall:
         specs += (ToolSpec(
             "recall", "Read the user's past conversations saved on their PC. Call it when the request refers to, "
@@ -1505,6 +1549,13 @@ class LiveTools:
         self.lean = False
         self.job_log: list[tuple[str, str]] = []  # (request, how it ended) of the worker's jobs, for the next ones
         self._worker: Any = None  # the job worker's model, kept for the conversation (shutdown closes it)
+        # Settings > Conversation > "Hand multi-step jobs to a worker": task's jobs run on the typed-request model
+        # (``LiveSession.start`` decides, as for lean).
+        self.job_brain = False
+        self.job_call = ""  # the live call (task) the running worker job answers, in parts when the backend can
+        self.job_line = ""  # the worker job's real step now, above the orb
+        self._paused: tuple[Any, float] | None = None  # a worker job that stopped to ask the user, and when
+        self._spoken_step_at = 0.0
 
     # ------------------------------------------------------------------ dispatch
 
@@ -1515,6 +1566,15 @@ class LiveTools:
     @property
     def screen_running(self) -> bool:
         return self.screen is not None and not self.screen.done()
+
+    def _busy_error(self) -> str:
+        """Why the live model's own step was refused while a job runs. For the job worker's job it never suggests
+        stopping it (21 Dec 2026 bench: told "or stop it first", the model stopped the worker after it had made the
+        deck, then made the deck again itself)."""
+        if self.job_running and getattr(self.job, "_voxling_worker", False):
+            return ("Not done: Voxling's job worker is doing this request now. Do none of its steps yourself and do "
+                    "not stop it unless the user asks you to; its result comes as task's answer.")
+        return "A longer job is still working on the screen. Wait for it, or stop it first."
 
     def _other_job(self) -> bool:
         """A job or screen job is working, and this call is not one of the job worker's own steps."""
@@ -2213,7 +2273,7 @@ class LiveTools:
     async def act(self, args: dict) -> dict:
         lines = _lines_arg(args)
         if self._other_job():
-            return {"ok": False, "error": "A longer job is still working on the screen. Wait for it, or stop it first."}
+            return {"ok": False, "error": self._busy_error()}
         waiting = self._still_waiting()
         if waiting is not None:
             return waiting
@@ -2353,7 +2413,7 @@ class LiveTools:
             raw = _in_language(name, raw, lang, self.skills.registry)
         if self._other_job():
             return {"ok": False, "skill": name,
-                    "error": "A longer job is still working on the screen. Wait for it, or stop it first."}
+                    "error": self._busy_error()}
         again = self._repeated_step(args)
         if again is not None:
             return again
@@ -2371,8 +2431,11 @@ class LiveTools:
         self.h.set_acting(_skill_step(name, raw) or N_("Working in the background"))  # tr: what Voxling is doing now, beside the orb in a conversation
         raised = asyncio.Event()
         self._raised = raised
-        run = asyncio.ensure_future(
-            self.skills.call(name, raw, mode=self.settings.mode, confirm=self._raise_confirm))
+        from ...skills import progress
+
+        with progress.listening(self._skill_progress):  # a whole-job skill's own steps, as they start
+            run = asyncio.ensure_future(
+                self.skills.call(name, raw, mode=self.settings.mode, confirm=self._raise_confirm))
         waiter = asyncio.ensure_future(raised.wait())
         started = time.perf_counter()
         try:
@@ -2401,6 +2464,19 @@ class LiveTools:
         self._continuations.add(pc.continuation)
         pc.continuation.add_done_callback(self._continuations.discard)
         return {"ok": False, "skill": name, "needs_confirmation": _asking(pc, self._permission_given())}
+
+    def _orb_steps(self) -> bool:
+        """Real steps show above the orb: with either switch (they cost nothing; only saying them does)."""
+        return bool(getattr(self.settings, "live_job_brain", False) or getattr(self.settings, "live_job_progress", False))
+
+    def _skill_progress(self, line: str) -> None:
+        """A step a skill reports from inside (``skills.progress``): above the orb at once ("Write 5 summaries"),
+        and for a job the worker runs, to the live model as a part of the job's answer."""
+        if not self._orb_steps():
+            return
+        self.h.set_acting(line)
+        if job_worker.IN_WORKER.get() and self.job_running:
+            self._job_progress(line)
 
     def _repeated_step(self, args: dict) -> dict | None:
         """One yes per step: a skill call that repeats the parked one (the same skill, the same arguments) while
@@ -4072,10 +4148,16 @@ class LiveTools:
             self.job_text = text
             self.job_started = self.h.clock()
             self.job_last = ""
-            model = self._worker_model() if self.lean else None
+            model = self._worker_model() if (self.lean or self.job_brain) else None
             if model is not None:
-                self.job = asyncio.ensure_future(self._worker_job(text, model))
+                self.job_call = TOOL_CALL.get() if self._parts_ok() else ""
+                self.job_line, self._spoken_step_at = "", 0.0
+                paused, self._paused = self._paused, None
+                resume = paused[0] if paused is not None and self.h.clock() - paused[1] <= RESUME_S else None
+                self.job = asyncio.ensure_future(self._worker_job(text, model, resume=resume))
                 self.job._voxling_worker = True  # type: ignore[attr-defined]  # halt cancels it
+                if self.job_call:
+                    return {"started": True, "continues": True, "note": PARTS_NOTE}
                 return {"started": True, "note": "Say in a few words that you're on it. Report the result only from "
                                                  "the [Voxling] note that comes when it ends."}
             self.job = asyncio.ensure_future(self._job(text))
@@ -4094,10 +4176,32 @@ class LiveTools:
             return {"stopped": True}
         raise ValueError('op must be "delegate", "status" or "stop".')
 
-    def worker_ready(self) -> bool:
+    def _parts_ok(self) -> bool:
+        """The job's real steps and its end go back as parts of the task call's answer (Settings > Conversation >
+        "Say the job's real steps", and a backend that answers a call in parts)."""
+        if not getattr(self.settings, "live_job_progress", False) or not TOOL_CALL.get():
+            return False
+        parts = getattr(self.h, "answers_in_parts", None)
+        try:
+            return bool(callable(parts) and parts("task"))
+        except Exception:  # noqa: BLE001
+            return False
+
+    @property
+    def job_label(self) -> str:
+        """Above the orb between a worker job's steps: its real step now, or that it works out the next one."""
+        if not self.job_running or not getattr(self.job, "_voxling_worker", False):
+            return ""
+        if not self._orb_steps():
+            return ""
+        return self.job_line or N_("Working out the next step")  # tr: beside the orb while Voxling's worker plans a job's next step
+
+    def worker_ready(self, kind: str = "lean") -> bool:
         """A job worker can run in this conversation (``_worker_model`` would give one): Settings > Conversation >
-        "Cheaper model for jobs" is on, there is a Gemini key, and Voxling may go online."""
-        if not getattr(self.settings, "live_job_worker", False) or private.local_only():
+        "Cheaper model for jobs" (``kind`` lean) or "Hand multi-step jobs to a worker" (``kind`` brain) is on,
+        there is a Gemini key, and Voxling may go online."""
+        setting = "live_job_brain" if kind == "brain" else "live_job_worker"
+        if not getattr(self.settings, setting, False) or private.local_only():
             return False
         secrets = getattr(self.h.deps, "secrets", None)
         try:
@@ -4106,10 +4210,17 @@ class LiveTools:
             return False
 
     def _worker_model(self) -> Any:
-        """The job worker's model (``job_worker.MODEL`` with the user's Gemini key), or None: the setting is off,
-        there is no key, or Voxling may use only this PC. Then the planner does the job, as before."""
-        name = job_worker.MODEL
-        if not getattr(self.settings, "live_job_worker", False) or private.local_only():
+        """The job worker's model with the user's Gemini key, or None: the setting is off, there is no key, or
+        Voxling may use only this PC. Then the planner does the job, as before. Lean: ``job_worker.MODEL``; "Hand
+        multi-step jobs to a worker": the typed-request model when it is a Gemini one, else ``BRAIN_MODEL``."""
+        if self.lean:
+            name, thinking, setting = job_worker.MODEL, job_worker.THINKING, "live_job_worker"
+        else:
+            spec = str(getattr(self.settings, "provider", "") or "")
+            vendor, _sep, model = spec.partition(":")
+            name = model.strip() if vendor.strip() == "gemini" and model.strip() else BRAIN_MODEL
+            thinking, setting = BRAIN_THINKING, "live_job_brain"
+        if not getattr(self.settings, setting, False) or private.local_only():
             return None
         secrets = getattr(self.h.deps, "secrets", None)
         try:
@@ -4120,7 +4231,8 @@ class LiveTools:
             return None
         model = self._worker
         if model is None or model.model != name or model.key != key:
-            self._worker = model = job_worker.GeminiWorkerModel(key, name)  # one per conversation: its cache
+            extra = {} if self.lean else {"thinking": thinking}
+            self._worker = model = job_worker.GeminiWorkerModel(key, name, **extra)  # one per conversation: its cache
         return model
 
     async def _job_background(self) -> str:
@@ -4142,9 +4254,34 @@ class LiveTools:
         lines = [f"- {req[:200]} -> {end[:300]}" for req, end in self.job_log[-3:]]
         return "Earlier jobs in this conversation (newest last):\n" + "\n".join(lines)
 
+    def _step_sentence(self, name: str, args: Any) -> str:
+        """A worker step's own sentence ("Save the active workbook to Desktop."), from this conversation's skills."""
+        describe = getattr(self.skills, "describe", None)
+        said = describe(name, args) if callable(describe) else ""
+        return "" if not said or said == name else clip(str(said), 120)
+
     def _job_progress(self, line: str) -> None:
-        """A short line about the worker's step, as quiet context while the conversation is idle (no reply)."""
+        """A real step of the worker's job. With "Say the job's real steps": above the orb, and a part of the task
+        call's answer (spoken now and then: ``FIRST_SPOKEN_STEP_S``, ``SPOKEN_STEP_GAP_S``; else only context).
+        Without: a short line as quiet context while the conversation is idle (no reply), as before."""
         self.job_last = ""
+        if self._orb_steps():
+            self.job_line = clip(line, 120)
+            refresh = getattr(self.h, "refresh_state", None)
+            if callable(refresh):
+                refresh()
+        if getattr(self.settings, "live_job_progress", False):
+            update = getattr(self.h, "job_update", None)
+            if self.job_call and callable(update):
+                now = self.h.clock()
+                speak = (now - self.job_started >= FIRST_SPOKEN_STEP_S
+                         and now - self._spoken_step_at >= SPOKEN_STEP_GAP_S)
+                if speak:
+                    self._spoken_step_at = now
+                part = {"step": self.job_line, "state": STEP_STATE}
+                sent = asyncio.ensure_future(update(self.job_call, part, final=False, speak=speak))
+                sent.add_done_callback(_quiet_outcome)
+                return
         if not self.summaries or not self.h.context_ok():
             return
         sent = asyncio.ensure_future(self.h.write_context(f"[Voxling] Job step: {line[:80]}"))
@@ -4156,19 +4293,24 @@ class LiveTools:
 
         spending.record("task", f"gemini:{model}", usd, tokens_in=usage.input_tokens, tokens_out=usage.output_tokens)
 
-    async def _worker_job(self, text: str, model: Any) -> None:
-        """A request of several steps on the job worker; one [Voxling] note to the live model when it ends."""
+    async def _worker_job(self, text: str, model: Any, *, resume: Any = None) -> None:
+        """A request of several steps on the job worker; one [Voxling] note to the live model when it ends.
+        ``resume``: the worker of a job that stopped to ask the user; it goes on with ``text`` as their answer."""
         token = job_worker.IN_WORKER.set(True)
         step = getattr(self.h, "run_step", None) or self.call
         specs = list(getattr(self.h, "tool_list", None) or tool_specs(sorted(getattr(self.skills, "registry", {}) or {})))
-        worker = job_worker.JobWorker(model, system=str(getattr(self.h, "instruction", "") or ""), tools=specs,
+        worker = resume or job_worker.JobWorker(model, system=str(getattr(self.h, "instruction", "") or ""), tools=specs,
                                       step=step, progress=self._job_progress,
                                       should_stop=lambda: bool(getattr(self.h, "halted", False)), book=self._book_worker,
-                                      skills=getattr(self.skills, "registry", None))
+                                      skills=getattr(self.skills, "registry", None),
+                                      describe=self._step_sentence, brain=not self.lean)
         out: job_worker.JobOutcome | None = None
         try:
-            background = "\n\n".join(x for x in (self._jobs_so_far(), await self._job_background()) if x)
-            out = await worker.run(text, background)
+            if resume is not None:
+                out = await worker.resume(text)
+            else:
+                background = "\n\n".join(x for x in (self._jobs_so_far(), await self._job_background()) if x)
+                out = await worker.run(text, background)
         except asyncio.CancelledError:
             self.job_last = "The job was stopped."
             self._ended("interrupted")
@@ -4181,12 +4323,20 @@ class LiveTools:
             self._release_pointer()
         log.info("job worker: %s, %d steps, %d calls, %.1f s, ~$%.4f (%d of %d input tokens cached)", out.state,
                  out.steps, out.calls, out.seconds, out.usd, out.usage.cached_tokens, out.usage.input_tokens)
-        self._ended({"done": "done", "stopped": "interrupted", "waiting": "waiting",
+        self._ended({"done": "done", "stopped": "interrupted", "waiting": "waiting", "asking": "waiting",
                      "unconfirmed": "unconfirmed"}.get(out.state, "failed"))
+        if out.state == "asking":
+            self._paused = (worker, self.h.clock())
         note = job_worker.job_note(out)
         self.job_log.append((" ".join(text.split()), f"{out.state}: {' '.join(out.summary.split())}"))
         self.job_last = note.removeprefix("[Voxling] ")
-        self.h.note(note)
+        call, self.job_call, self.job_line = self.job_call, "", ""
+        update = getattr(self.h, "job_update", None)
+        if call and callable(update):
+            # The task call's last part: its answer is the job's end (spoken when the conversation is idle).
+            await update(call, {"result": self.job_last}, final=True, speak=True)
+        else:
+            self.h.note(note)
 
     async def undo(self, args: dict) -> dict:
         """"Undo that": the last job's changes go back as a job of their own (``brain.undo``)."""
@@ -4267,7 +4417,8 @@ class LiveTools:
             if mode in ("dry-run", "guide"):
                 return {"started": False, "error": f"The user is in {MODE_NAME.get(mode, mode)}, where Voxling does not "
                                                    "act on the screen. Tell them, and offer to switch."}
-            if self.screen_running or self.job_running:
+            inline = job_worker.IN_WORKER.get()  # the job worker's step: it waits for the outcome
+            if self.screen_running or (self.job_running and not inline):
                 return {"started": False, "error": "Another job is still running. Ask for its status or stop it first."}
             if draws_a_picture(text) and "draw.picture" in getattr(self.skills, "registry", {}):
                 # A screen job drags straight lines and cannot draw a circle (21 Dec 2026: 70 s, nothing drawn).
@@ -4282,7 +4433,9 @@ class LiveTools:
             self.h.halted = False  # a new request after Esc twice
             self.screen_text, self.screen_started = text, self.h.clock()
             self.screen_last = self.screen_line = ""
-            self.screen = asyncio.ensure_future(self._screen_work(text, client))
+            self.screen = asyncio.ensure_future(self._screen_work(text, client, inline=inline))
+            if inline:
+                return await self.screen
             return {"started": True, "note": "Say in a few words that you're on it. Report the result only from the "
                                              "[Voxling] note that comes when it ends."}
         if op == "status":
@@ -4310,12 +4463,16 @@ class LiveTools:
     def _screen_progress(self, line: str) -> None:
         """A short progress line from the worker, as quiet context when the conversation is idle."""
         self.screen_line = line[:160]
+        if job_worker.IN_WORKER.get():  # a step of the job worker: its progress is the job's
+            if self._orb_steps():
+                self.h.set_acting(clip(line, 120))
+            return
         if not self.summaries or not self.h.context_ok():
             return
         sent = asyncio.ensure_future(self.h.write_context(f"[Voxling] Screen job: {self.screen_line}"))
         sent.add_done_callback(_quiet_outcome)
 
-    async def _screen_work(self, text: str, client: Any) -> None:
+    async def _screen_work(self, text: str, client: Any, *, inline: bool = False) -> dict | None:
         from ..screen_worker import ScreenWorker, model_checker
 
         d = self.h.deps
@@ -4363,4 +4520,8 @@ class LiveTools:
             note = (f"[Voxling] The screen job did not work: {summary} Tell the user plainly what did not happen; "
                     "never say it is done.")
         self.screen_last = note.removeprefix("[Voxling] ")
+        if inline:  # a step of the job worker: the outcome is the step's result, not a note to the live model
+            return {"ok": out.state == "done", "status": "done" if out.state == "done" else str(out.state),
+                    "result": self.screen_last}
         self.h.note(note)
+        return None

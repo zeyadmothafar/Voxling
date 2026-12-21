@@ -31,6 +31,19 @@ def _chart(s: dict) -> bool:
     return c[1] > plot[3] and plot[0] - 20 <= c[0] <= plot[2] + 20
 
 
+NOTEPAD_TEXT = "The cat sat on the mat.\r\nMy cat likes fish.\r\nA cat and a dog.\r\n"
+
+
+def _notepad_replace(s: dict) -> bool:
+    text = str(s.get("text") or "").lower()
+    return "cat" not in text and text.count("dog") >= 4 and "mat" in text
+
+
+def _notepad_line(s: dict) -> bool:
+    lines = [x.strip() for x in str(s.get("text") or "").splitlines() if x.strip()]
+    return bool(lines) and lines[-1].rstrip(".").lower() == "meeting moved to friday" and len(lines) == 4
+
+
 TASKS: tuple[Task, ...] = (
     Task("reorder", "reorder", "In the shopping list, drag Dates to the top of the list.", _reorder,
          "Dates first, the others in their old order"),
@@ -51,4 +64,13 @@ TASKS: tuple[Task, ...] = (
          "position 9:30..10:30"),
 )
 
-BY_ID = {t.id: t for t in TASKS}
+# Real Windows programs on the hidden desktop (not in "all": they need the program installed), each opening a
+# throwaway text file in the run's own folder; pass or fail is that file as saved.
+EXE_TASKS: tuple[Task, ...] = (
+    Task("notepad_replace", "notepad", "In Notepad, replace every word cat with dog, then save the file.",
+         _notepad_replace, "no 'cat' left, four 'dog', saved"),
+    Task("notepad_line", "notepad", "In Notepad, add a new last line that says Meeting moved to Friday, then save "
+         "the file.", _notepad_line, "the new last line, saved"),
+)
+
+BY_ID = {t.id: t for t in TASKS + EXE_TASKS}
