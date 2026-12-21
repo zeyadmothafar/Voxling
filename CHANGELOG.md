@@ -13,6 +13,16 @@ draft releases.
 
 ### Added
 
+- **Voxling never says "done" before it is checked.** While a job runs, or when
+  a step couldn't be checked, Voxling holds its voice for about a second until
+  it knows what it is about to say, so a "done" that nothing verified is never
+  heard; it tells you what was done and what it couldn't check instead (Settings
+  > Conversation, on). Follow-ups such as "make those longer", "email that file"
+  or "move that event" work on what the last job made, never on a search of
+  your folders; a second request while a job runs joins it. Settings >
+  Conversation > Planning model: Gemini 4 Hydrogen, or Gemini 4 Neon, more
+  accurate and about twice the price a job.
+
 - **Rewrite Word documents you already have.** "The summaries are too short,
   make them more detailed" now rewrites the body of one Word document or many
   in one step (all of it, one section or one paragraph), keeping each title and
