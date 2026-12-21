@@ -603,8 +603,10 @@ class ScreenWorker:
                     r = await self.run_command("press enter", shot)
                 return r, ""
             if n in ("press_key", "key_down", "key_up", "hotkey"):
-                keys = args.get("keys") if n == "hotkey" else [args.get("key")]
-                names = [_key_name(k) for k in (keys or []) if k]
+                # The computer-use model sends "key" or "keys" (a list, or "shift+a") for any of the four: a
+                # key_down with "keys" was refused as bad_command (21 Dec 2026).
+                keys = _keys_arg(args)
+                names = [_key_name(k) for k in keys if k]
                 if not names:
                     return ActionResult(False, error="bad_command", detail="No key given."), ""
                 if n == "key_down":
@@ -763,7 +765,11 @@ class ScreenWorker:
                     self.progress(a.intent[:120])
                 acted_at = time.monotonic()
                 result, extra = await self.do(a, shot, ids)
-                log.info("screen job turn %d: %s %s", turn_no, a.name, "ok" if result.ok else result.error)
+                if result.ok or result.error != "bad_command":
+                    log.info("screen job turn %d: %s %s", turn_no, a.name, "ok" if result.ok else result.error)
+                else:  # which argument names came, never their values (nothing typed or seen is logged)
+                    log.info("screen job turn %d: %s bad_command (arguments: %s)", turn_no, a.name,
+                             ", ".join(sorted(str(k) for k in (a.args or {}))[:8]) or "none")
                 acted = acted or result.ok
                 line = f"{len(history) + 1}. {a.name}({_short_args(a)})"
                 if not result.ok:
@@ -856,6 +862,18 @@ def _quote(text: str) -> str:
 _KEY_ALIASES = {"control": "ctrl", "return": "enter", "esc": "escape", "arrowleft": "left", "arrowright": "right",
                 "arrowup": "up", "arrowdown": "down", "meta": "win", "super": "win", "cmd": "win", "del": "delete",
                 "pgup": "pageup", "pgdn": "pagedown", "page_up": "pageup", "page_down": "pagedown", " ": "space"}
+
+
+def _keys_arg(args: dict) -> list[Any]:
+    """The keys of a key action, whichever way the model wrote them: "key" or "keys", a list or "ctrl+c"."""
+    for name in ("keys", "key", "key_combination", "combination"):
+        value = args.get(name)
+        if isinstance(value, (list, tuple)):
+            return [k for k in value if k]
+        if isinstance(value, str) and value.strip():
+            text = value.strip()
+            return [p for p in text.split("+") if p.strip()] if "+" in text.strip("+") else [text]
+    return []
 
 
 def _key_name(key: Any) -> str:

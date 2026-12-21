@@ -81,6 +81,12 @@ draft releases.
 
 ### Fixed
 
+- **"Open Paint and draw three circles" just draws them.** Drawing on Paint's
+  canvas no longer asks where to save, and saves no file unless you ask ("draw
+  a cat and save it"). "Don't save it" or "just draw it" now answers the
+  question, in every language. Voxling asks at most once more if it doesn't
+  understand you, and never claims it chose a folder itself. Drawings go
+  through the drawing tool, never a slow screen job.
 - **Conversations cost less per reply, and the cost shown is the real one.**
   Every reply of the live model re-reads the whole conversation, so Voxling
   now sends a much shorter standing instruction (25 KB instead of 43 KB): the

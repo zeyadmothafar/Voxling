@@ -1333,6 +1333,31 @@ EDITOR_TEXT_MAX = 4000  # characters of it that check sends
 from .judge import DONE_YES_AT  # noqa: E402 - the decision model's P(yes) for "the screen shows the request done"
 
 # A line that carries on the one before it (the live service cuts a long request into lines).
+# "Draw three circles in Paint": a picture, which draw.picture draws; a screen job cannot (see screen_job).
+_DRAW_VERB = re.compile(r"(?<!\w)(?:draw|drawing|sketch|paint (?:a|an|some|the|\d+|two|three|four|five)|"
+                        r"ارسم|ارسمي|رسم|ترسم|dibuja\w*|pinta (?:un|una|dos|tres)|dessine\w*|teken\w*)(?!\w)",
+                        re.IGNORECASE)
+_DRAW_THING = re.compile(
+    r"(?<!\w)(?:paint|mspaint|canvas|circles?|squares?|rectangles?|triangles?|stars?|hearts?|ovals?|ellipses?|"
+    r"shapes?|pictures?|smiley|sun|house|tree|cat|dog|car|flower|"
+    r"الرسام|الرسم|دائر\w*|دوائر|مربع\w*|مثلث\w*|نجم\w*|قلب|شكل|اشكال|صور\w*|"
+    r"lienzo|c[ií]rculos?|cuadrados?|tri[aá]ngulos?|estrellas?|formas?|dibujo|"
+    r"toile|cercles?|carr[ée]s?|[ée]toiles?|formes?|dessin|"
+    r"canvas|cirkels?|vierkant\w*|driehoek\w*|sterren|ster|vormen|vorm|tekening)(?!\w)", re.IGNORECASE)
+
+
+# Drawing in another app (a shape on a slide, a whiteboard) is that app's own job, not a picture in Paint.
+_OTHER_DRAWING_APP = re.compile(r"(?<!\w)(?:powerpoint|power point|slides?|word|excel|onenote|whiteboard|photoshop|"
+                                r"gimp|figma|canva|krita|visio|browser|chrome|edge|firefox|بوربوينت|باوربوينت|وورد|"
+                                r"اكسل|diapositiva\w*|diapo\w*|dia's)(?!\w)", re.IGNORECASE)
+
+
+def draws_a_picture(job: str) -> bool:
+    """Is a screen job's text a picture to draw ("draw three circles in Paint")? Those go to draw.picture."""
+    text = str(job or "")
+    return bool(_DRAW_VERB.search(text) and _DRAW_THING.search(text) and not _OTHER_DRAWING_APP.search(text))
+
+
 _CONTINUES = re.compile(r"^\s*(?:and|then|also|after that|و|ثم|وبعدين|بعدين|وكمان)(?:\s|$|,)", re.I)
 
 
@@ -2366,7 +2391,7 @@ class LiveTools:
         if not out.get("ok"):
             _kind(status or "failed")
         data = out.get("data")
-        if status == "asking" and isinstance(data, dict) and data.get("question"):
+        if status == "asking" and isinstance(data, dict) and data.get("question") and not data.get("already_asked"):
             self._show_question(data["question"])
         return out
 
@@ -3090,7 +3115,11 @@ class LiveTools:
                 return  # "on the desktop": the answer to "where should I save it?", the same request goes on
             before = self.skills.drafts.save
             self.skills.drafts = DraftTracker(text)
-            if _CONTINUES.match(text) and (before.request or before.folder is not None or before.heard is not None):
+            if before.waiting:
+                # Voxling asked "where should I save it?" and this line was no answer ("what?"): the request still
+                # stands, and the next question is plainer (then it is settled, never asked in a loop).
+                self.skills.drafts.save = before.after_unanswered(text)
+            elif _CONTINUES.match(text) and (before.request or before.folder is not None or before.heard is not None):
                 # "And then attach this file": the rest of the line before ("save the file on my desktop"), which
                 # the service cut in two. Where that line said to save still holds.
                 from ...core.save_place import SaveJob
@@ -4059,6 +4088,12 @@ class LiveTools:
                                                    "act on the screen. Tell them, and offer to switch."}
             if self.screen_running or self.job_running:
                 return {"started": False, "error": "Another job is still running. Ask for its status or stop it first."}
+            if draws_a_picture(text) and "draw.picture" in getattr(self.skills, "registry", {}):
+                # A screen job drags straight lines and cannot draw a circle (21 Dec 2026: 70 s, nothing drawn).
+                return {"started": False, "error": "Not started: pictures and shapes are drawn with the skill "
+                        "draw.picture (circles, stars, lines, cars, houses...), drawn live in Paint, never with a "
+                        "screen job or the mouse. Call it now. If draw.picture cannot draw this, tell the user so "
+                        "plainly in one sentence."}
             client = self._screen_client()
             if client is None:
                 return {"started": False, "error": "No model that can work on the screen is set up; use act."}

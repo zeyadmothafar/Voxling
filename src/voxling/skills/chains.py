@@ -700,7 +700,7 @@ async def _word_many(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             folder = await asyncio.to_thread(save_place.resolve, ctx, raw, kind="document", folder_only=True,
                                              mode=ctx.mode)
         except save_place.NeedPlace as exc:
-            asking = save_place.asking_result(exc.question, WORD_MANY)
+            asking = save_place.asking_result(exc.question, WORD_MANY, again=exc.again)
             return SkillResult(False, asking["summary"], {**asking["data"], "done": []}, error=exc.question)
         except save_place.PlaceRefused as exc:
             return SkillResult(False, f"Refused, not done: {exc.message}", {"refused_place": True, "done": []},

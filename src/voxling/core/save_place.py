@@ -47,16 +47,25 @@ log = logging.getLogger("voxling.save_place")
 QUESTION = N_("Where should I save it: your Voxling folder, the desktop, or somewhere else?")  # tr: Voxling asks this before saving a file it made; "your Voxling folder" is the folder chosen in Settings
 WHICH_FOLDER = N_("Which folder should I save it in?")  # tr: after the user said "somewhere else" to where to save a file
 WHICH_FILE = N_("I could not tell which file you mean. Which folder should I save it in?")  # tr: the user said "the same folder as that file" and Voxling could not find it
+ASK_AGAIN = N_("Sorry, I didn't catch where. Should I save it on the desktop, or in your Voxling folder?")  # tr: Voxling asked where to save a file and did not understand the answer; it asks once more, plainly
+MUST_SAVE = N_("This one can only be made as a file, so it has to be saved somewhere. Should I save it on the desktop, or in your Voxling folder?")  # tr: the user said "don't save it", but the thing Voxling makes is a file (a document, a text file)
 SAVE_FOLDER_NAME = "Voxling"  # Documents\Voxling by default
 ASKING = "asking"  # the runner's status for a call that waits for the user's answer (nothing was done)
+NO_FILE = "none"  # Place.kind: "don't save it", "no need to save", "just draw it"
+# The user said twice not to save something that can only be made as a file: not done, and not asked again.
+NOT_WITHOUT_A_FILE = ("it can only be made as a saved file, and the user said not to save it. Tell them that in "
+                      "one short sentence; do not ask where to save it again")
+NOT_PLACED = "no place to save it was chosen, so nothing was saved. Tell the user, and ask them to say a folder"
 
 
 class NeedPlace(Exception):
-    """Voxling must ask the user where to save before it saves anything. ``question`` is for the user."""
+    """Voxling must ask the user where to save before it saves anything. ``question`` is for the user;
+    ``again``: it was already asked in this request and the user has not answered yet."""
 
-    def __init__(self, question: str = QUESTION) -> None:
+    def __init__(self, question: str = QUESTION, *, again: bool = False) -> None:
         super().__init__(question)
         self.question = question
+        self.again = again
 
 
 class PlaceRefused(ValueError):
@@ -87,7 +96,7 @@ class Place:
     Downloads, Pictures, Music or Videos), ``path`` (a folder written out), ``same_as`` (``value`` = excel,
     word, powerpoint, pdf or "" for "the same folder as that file"), ``here`` (the folder open in File
     Explorer), ``named`` (``value`` = a folder's name, ``drive`` = its drive letter or ""), ``elsewhere``
-    ("somewhere else": Voxling still needs the folder).
+    ("somewhere else": Voxling still needs the folder), ``none`` (``NO_FILE``: "don't save it").
     """
 
     kind: str
@@ -155,6 +164,62 @@ _HERE_PHRASES = tuple(fold(p) for p in (
     "la carpeta actual", "carpeta actual", "ici", "ce dossier", "le dossier actuel", "dossier actuel",
     "le dossier ouvert", "hier", "deze map", "de huidige map", "huidige map", "de open map",
 ))
+# "Don't save it": no file at all. In a request or as the answer to "where should I save it?".
+_NO_FILE_PHRASES = tuple(fold(p) for p in (
+    # English
+    "don't save", "dont save", "do not save", "don't save it", "no need to save", "no need to save it",
+    "don't need to save", "do not need to save", "you don't need to save", "there's no need to save",
+    "no need to keep it", "without saving", "not save it", "no saving", "don't keep it", "don't keep a copy",
+    "no file", "no need for a file", "don't want it saved", "do not want it saved", "don't make a file",
+    "don't store it", "never mind saving", "skip saving", "no need for saving",
+    # Arabic
+    "لا تحفظ", "لا تحفظه", "لا تحفظها", "لا تحفظو", "ما تحفظ", "ما تحفظه", "ما تحفظها", "ماتحفظ", "متحفظش",
+    "ماتحفظهاش", "متحفظهاش", "بدون حفظ", "من غير حفظ", "بلاش تحفظ", "بلاش حفظ", "بلاش تحفظه", "مش لازم تحفظ",
+    "مش لازم تحفظه", "مش لازم تحفظها", "مو لازم تحفظ", "مو لازم تحفظه", "ما يحتاج تحفظ", "ما يحتاج حفظ",
+    "لا داعي للحفظ", "لا داعي لحفظه", "لا داعي لحفظها", "لا داعي تحفظ", "لا حاجة للحفظ", "لا حاجة لحفظه",
+    "ما في داعي تحفظ", "مافي داعي للحفظ", "لا اريد حفظه", "لا اريد حفظها", "ما بدي احفظه", "مش عايز احفظه",
+    # Spanish
+    "no lo guardes", "no la guardes", "no los guardes", "no guardes", "no hace falta guardar",
+    "no hace falta guardarlo", "no hace falta guardarla", "no hace falta que lo guardes", "no es necesario guardar",
+    "no es necesario guardarlo", "no hay que guardarlo", "sin guardar", "sin guardarlo", "no quiero guardarlo",
+    "no lo quiero guardar", "no lo guardes en ningun sitio",
+    # French
+    "ne l'enregistre pas", "ne l'enregistrez pas", "ne le sauvegarde pas", "ne le sauvegardez pas",
+    "ne la sauvegarde pas", "n'enregistre pas", "n'enregistrez pas", "ne sauvegarde pas", "ne sauvegardez pas",
+    "pas besoin de l'enregistrer", "pas besoin d'enregistrer", "pas besoin de le sauvegarder",
+    "pas besoin de sauvegarder", "pas la peine de l'enregistrer", "pas la peine d'enregistrer", "sans enregistrer",
+    "sans sauvegarder", "sans l'enregistrer", "je ne veux pas l'enregistrer",
+    # Dutch
+    "niet opslaan", "sla het niet op", "sla niet op", "sla het nergens op", "hoeft niet opgeslagen",
+    "hoeft niet te worden opgeslagen", "je hoeft het niet op te slaan", "hoeft niet op te slaan", "niet bewaren",
+    "bewaar het niet", "zonder op te slaan", "zonder opslaan", "niet op te slaan",
+))
+# Arabic writes "and" on the word: "ولا تحفظها" ("and don't save it").
+_NO_FILE_PHRASES += tuple("\u0648" + p for p in _NO_FILE_PHRASES if "\u0600" <= p[:1] <= "\u06ff")
+# Only as the answer to the question ("just draw it" in a request is not about saving).
+_NO_FILE_ANSWERS = tuple(fold(p) for p in (
+    "just draw", "just draw it", "only draw", "just draw the", "just draw them", "nowhere", "no need",
+    "not at all", "no thanks", "no thank you",
+    "بس ارسم", "ارسم بس", "ارسمها بس", "ارسمه بس", "فقط ارسم", "ارسم فقط", "ولا مكان", "لا مكان", "مش لازم",
+    "مو لازم", "لا داعي", "لا شكرا",
+    "solo dibuja", "solo dibujalo", "solo dibujala", "solo dibujalos", "solamente dibuja", "en ningun sitio",
+    "en ninguna parte", "no hace falta", "no gracias",
+    "dessine juste", "dessine-le juste", "dessine-les juste", "dessine simplement", "juste dessiner", "nulle part",
+    "pas besoin", "pas la peine", "non merci",
+    "teken het gewoon", "teken gewoon", "teken ze gewoon", "alleen tekenen", "teken het alleen", "nergens",
+    "hoeft niet", "niet nodig", "nee dank je", "nee bedankt",
+))
+# A whole answer that is just "no": to "where should I save it?" that means no file.
+_NO_WORDS = {fold(w) for w in ("no", "nope", "none", "nah", "don't", "dont", "لا", "لأ", "non", "nee")}
+# Words that ask for a file ("draw a cat and save it", "export it as a PNG"), read after the "don't save" ones
+# are taken out.
+_SAVE_WORDS = re.compile(
+    r"(?<!\w)(?:save|saved|saving|export|exported|keep a copy|store it|as a (?:png|jpe?g|file|picture file|"
+    r"image file)|to a file|into a file|"
+    r"guarda\w*|exporta\w*|como (?:archivo|imagen|png)|en un archivo|"
+    r"enregistre\w*|sauvegarde\w*|exporte\w*|en fichier|dans un fichier|en (?:png|image)|"
+    r"opslaan|opgeslagen|bewaar\w*|exporteer\w*|als (?:bestand|png|afbeelding)|sla\s+(?:\w+\s+){0,3}op)(?!\w)|"
+    r"حفظ|خزن|تصدير|صدره|صدرها|كملف|كصوره")
 
 _APP_WORDS: dict[str, tuple[str, ...]] = {
     "excel": ("excel", "xlsx", "xls", "csv", "spreadsheet", "workbook", "sheet", "اكسل", "الاكسل", "اكسيل",
@@ -265,6 +330,10 @@ def understand(text: str, *, answer: bool = False) -> list[Place]:
     t = fold(text)
     if not t:
         return []
+    if _find(t, _NO_FILE_PHRASES):
+        return [Place(NO_FILE)]  # "don't save it (on the desktop)": no file, whatever place it names
+    if answer and t.strip(" .,!?;:") in _NO_WORDS:
+        return [Place(NO_FILE)]
     out: list[Place] = []
 
     def add(p: Place) -> None:
@@ -314,7 +383,17 @@ def understand(text: str, *, answer: bool = False) -> list[Place]:
             drive = _BARE_DRIVE.search(t)
             if drive and len(t.split()) <= 6:
                 add(Place("path", drive.group(1).upper() + ":\\"))
+        if not out and _find(t, _NO_FILE_ANSWERS):
+            add(Place(NO_FILE))  # "just draw it", "nowhere" ("no need, on the desktop" names a place)
     return out
+
+
+def asks_to_save(text: str) -> bool:
+    """Does ``text`` ask for a file ("draw a cat and save it", "export it as a PNG")? "Don't save it" does not."""
+    t = fold(text)
+    for phrase in _NO_FILE_PHRASES:
+        t = re.sub(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", " ", t)
+    return bool(_SAVE_WORDS.search(t))
 
 
 def answer_of(text: str) -> Place | None:
@@ -342,11 +421,37 @@ class SaveJob:
     sources: list[Path] = field(default_factory=list)  # files this job opened or read ("the same folder as ...")
     office_folders: dict[str, Path] = field(default_factory=dict)  # app -> the folder of its open document
     literal: bool = False  # steps written out in full (quick commands, undo): their paths are used as written
+    unanswered: int = 0  # times the question went unanswered (a line that was no answer) before this request
+    declined: int = 0  # times the user said "don't save it" to a file that can only be made as a file
+    question: str = ""  # the question Voxling asked last
     _places: list[Place] | None = None
 
     @property
     def waiting(self) -> bool:
         return self.asked and self.folder is None and self.heard is None
+
+    def _own_words(self) -> str:
+        """The request without a typed answer to the question (the question itself says "save")."""
+        typed = _TYPED_ANSWER.search(self.request or "")
+        return self.request[:typed.start()] if typed else (self.request or "")
+
+    def wants_file(self) -> bool:
+        """Did the user ask for a file (to save or export it, or a place for it)? For skills that work without
+        one (drawing in Paint): only then do they save, and only then is "where should I save it?" asked."""
+        if self.heard is not None:
+            return self.heard.kind != NO_FILE
+        if self.declined:
+            return False
+        places = self.places()
+        if any(p.kind == NO_FILE for p in places):
+            return False
+        return bool(places) or asks_to_save(self._own_words())
+
+    def after_unanswered(self, line: str) -> "SaveJob":
+        """The job for a new line said while this one still waited for "where should I save it?" and was no
+        answer: the earlier request still counts ("save it" in it), and the next question is plainer."""
+        return SaveJob(f"{self.request} {line}".strip(), sources=list(self.sources),
+                       unanswered=self.unanswered + 1, declined=self.declined)
 
     def places(self) -> list[Place]:
         """What the request said about where to save (a typed answer to the question counts)."""
@@ -411,16 +516,20 @@ def default_folder(settings: Any, ctx: Any) -> Path:
     return Path(ctx.known_folder("Documents")) / SAVE_FOLDER_NAME
 
 
-def asks(settings: Any) -> bool:
-    """Ask where to save each time: the setting, and always in a private conversation (nothing is left on
-    the PC that the user did not place)."""
+def _private() -> bool:
     try:
         from . import private
 
-        if private.active():
-            return True
+        return bool(private.active())
     except Exception:  # noqa: BLE001
-        pass
+        return False
+
+
+def asks(settings: Any) -> bool:
+    """Ask where to save each time: the setting, and always in a private conversation (nothing is left on
+    the PC that the user did not place)."""
+    if _private():
+        return True
     return bool(getattr(settings, "save_ask", True))
 
 
@@ -619,28 +728,45 @@ def unique(path: Path) -> Path:
     raise PlaceRefused(fmt('Could not find a free name next to "{path}".', path=str(path)))
 
 
+def _ask(job: SaveJob, question: str) -> NeedPlace:
+    job.asked, job.question = True, question
+    return NeedPlace(question)
+
+
 def _settle_folder(job: SaveJob, ctx: Any, settings: Any, model_folder: Path | None, *, ask: bool) -> Path:
     """The job's folder, deciding it now when it is not settled yet (see the module docstring)."""
     if job.folder is not None:
         return job.folder
-    if job.heard is not None:
+    if job.heard is not None and job.heard.kind == NO_FILE:
+        job.heard, job.asked = None, False
+        job.declined += 1  # "don't save it", to something that can only be made as a file
+    elif job.heard is not None:
         place, job.heard = job.heard, None
         try:
             job.folder = folder_for(place, job, ctx, settings)
-        except NeedPlace:
-            job.asked = True
-            raise
+        except NeedPlace as exc:
+            raise _ask(job, exc.question) from None
         job.asked = False
         return job.folder
+    elif job.waiting:
+        # Called again while the question is still unanswered: nothing new from the user, so no new question
+        # either. Only the user's own words choose the place.
+        raise NeedPlace(job.question or QUESTION, again=True)
     places = job.places()
+    if not job.declined and any(p.kind == NO_FILE for p in places):
+        job.declined = 1  # "make a note, don't save it": a note is a file
+    if job.declined:
+        if job.declined >= 2 or job.question == MUST_SAVE:
+            raise PlaceRefused(NOT_WITHOUT_A_FILE)
+        raise _ask(job, MUST_SAVE)
+    places = [p for p in places if p.kind != NO_FILE]
     resolved: list[Path] = []
     for place in places:
         try:
             folder = folder_for(place, job, ctx, settings)
-        except NeedPlace:
+        except NeedPlace as exc:
             if len(places) == 1 and model_folder is None:
-                job.asked = True
-                raise
+                raise _ask(job, exc.question) from None
             continue
         if all(_key(folder) != _key(f) for f in resolved):
             resolved.append(folder)
@@ -655,9 +781,13 @@ def _settle_folder(job: SaveJob, ctx: Any, settings: Any, model_folder: Path | N
     if resolved:
         job.folder = resolved[0]
         return job.folder
+    if ask and job.unanswered < 2:
+        # Asked once already and the answer was not understood: once more, plainly. After that it is settled.
+        raise _ask(job, ASK_AGAIN if job.unanswered else QUESTION)
+    if ask and _private():
+        raise PlaceRefused(NOT_PLACED)  # a private conversation leaves nothing the user did not place
     if ask:
-        job.asked = True
-        raise NeedPlace(QUESTION)
+        log.info("the question where to save went unanswered twice; using the folder from Settings")
     job.folder = default_folder(settings, ctx)
     return job.folder
 
@@ -731,6 +861,9 @@ class Saver:
     when: Callable[[dict], bool] | None = None  # only calls for which this is true save a new file
     replace_key: str = ""  # an argument that asks to replace an existing file (the skill asks first)
     replace_ok: bool = False  # saving over the model's own existing path asks (Office), so it is kept
+    # The call works without a file (drawing on Paint's canvas): it saves one only when the user asked for a file
+    # (``SaveJob.wants_file``). Otherwise the path is dropped and ``_no_file`` is set; nothing is asked.
+    optional: Callable[[dict], bool] | None = None
 
 
 SAVERS: dict[str, Saver] = {
@@ -742,22 +875,32 @@ SAVERS: dict[str, Saver] = {
     "office.ppt_save": Saver("path", "document", ("pptx", "pdf"), "format", when=lambda a: bool(a.get("path")),
                              replace_ok=True),
     "images.generate": Saver("path", "picture", ("png",), folder_only=True),
-    "draw.picture": Saver("path", "picture", ("png",), folder_only=True),
+    # Drawn on Paint's canvas, opened in Paint or put on the clipboard, a drawing needs no file; "none" (only
+    # save it) is a file.
+    "draw.picture": Saver("path", "picture", ("png",), folder_only=True,
+                          optional=lambda a: a.get("open_in", "paint_live") != "none"),
     "clipboard.screenshot": Saver("path", "picture", ("png",), folder_only=True, makes_folder=True,
                                   when=lambda a: a.get("save", True) is not False),
 }
 
-def asking_result(question: str, name: str = "") -> dict[str, Any]:
-    """The call's result while Voxling waits for "where should I save it?" (nothing was done)."""
-    again = f"call {name} again with the same arguments" if name else "do the same call again"
-    return {
-        "ok": False,
-        "summary": ("Not saved yet: Voxling needs to know where. Ask the user now, in their language, in one short "
-                    f'question: "{question}" Then wait for the answer and {again}; Voxling puts the file where '
-                    "they say. Ask only once for this request: every other file of it goes to the same place."),
-        "error": question,
-        "data": {"needs_place": True, "question": question},
-    }
+def asking_result(question: str, name: str = "", *, again: bool = False) -> dict[str, Any]:
+    """The call's result while Voxling waits for "where should I save it?" (nothing was done). ``again``: the
+    question was asked already and the user has not answered yet."""
+    call = f"call {name} again with the same arguments" if name else "do the same call again"
+    if again:
+        summary = (f'Not saved yet, still waiting: you already asked the user "{question}" and they have not '
+                   f"answered. Do not ask again and do not {call} until the user answers. Only the user's own "
+                   "words choose the place: never choose one yourself, never say you will save it somewhere, and "
+                   "never say the tool needs or insists on a place.")
+    else:
+        summary = ("Not saved yet: Voxling needs to know where. Ask the user now, in their language, in one short "
+                   f'question: "{question}" Then wait for the answer and {call}; Voxling puts the file where '
+                   "they say (\"don't save it\" is an answer too). Ask only once for this request: every other "
+                   "file of it goes to the same place. Never choose a place yourself or say you did.")
+    data: dict[str, Any] = {"needs_place": True, "question": question}
+    if again:
+        data["already_asked"] = True
+    return {"ok": False, "summary": summary, "error": question, "data": data}
 
 
 async def settle(name: str, args: dict, ctx: Any, *, settings: Any, mode: str) -> tuple[dict, dict | None]:
@@ -773,6 +916,11 @@ async def settle(name: str, args: dict, ctx: Any, *, settings: Any, mode: str) -
     job = current_job()
     if job is None:
         return args, None  # not part of a request (tests, undo): the skill's own rules
+    if saver.optional is not None and saver.optional(args) and not job.wants_file():
+        # Drawing on a canvas with no file asked for: no file, no question, and no path of the model's own.
+        out = {k: v for k, v in args.items() if k != saver.key}
+        out["_no_file"] = True
+        return out, None
     exts = saver.exts
     default_ext = ""
     if exts:
@@ -785,7 +933,7 @@ async def settle(name: str, args: dict, ctx: Any, *, settings: Any, mode: str) -
             resolve, ctx, args.get(saver.key), settings=settings, kind=saver.kind, exts=exts,
             default_ext=default_ext, folder_only=saver.folder_only, replace_ok=saver.replace_ok, mode=mode)
     except NeedPlace as exc:
-        return args, asking_result(exc.question, name)
+        return args, asking_result(exc.question, name, again=exc.again)
     except PlaceRefused as exc:
         return args, {"ok": False, "summary": f"Refused, not done: {exc.message}", "error": exc.message,
                       "data": {"refused_place": True}}
