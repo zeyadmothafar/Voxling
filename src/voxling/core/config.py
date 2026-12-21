@@ -216,6 +216,9 @@ class Settings:
     # scripts/job_brain_bench.py against 16 of 20 without it (docs/fix-log.md, 21 Dec 2026). Its real steps show
     # above the orb. No Gemini key or "on this PC only": nothing changes.
     live_job_brain: bool = True
+    # The worker's model (Settings > Conversation > "Planning model"): gemini-4-hydrogen, or gemini-4-neon, which was
+    # more accurate in scripts/job_brain_bench.py and costs about twice as much a token (docs/fix-log.md, 22 Dec 2026).
+    job_model: str = "gemini-4-hydrogen"
     # The job's real steps also go to the live model as parts of the task call's answer, which it may say (Gemini
     # Live, willContinue). Off: the same accuracy, ~25% more per job (more live replies).
     live_job_progress: bool = False
@@ -325,6 +328,7 @@ CHOICES: dict[str, tuple[str, ...]] = {
     "live_noise_filter": ("standard", "strong"),
     "live_voice_detection": ("standard", "smart"),
     "live_talk": ("little", "lot"),  # brain.live.prompt.TALK_CHOICES
+    "job_model": ("gemini-4-hydrogen", "gemini-4-neon"),  # ui.settings.PLANNING_MODELS
     "theme": ("system", "light", "dark"),
     "motion": ("system", "on", "off"),
     "capture_backend": ("auto", "wgc", "dxgi", "gdi"),  # win.capture.CAPTURE_BACKENDS

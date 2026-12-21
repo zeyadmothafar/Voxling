@@ -412,3 +412,53 @@ def test_a_check_that_says_yes_proves_the_act_lines_before_it():
                                              [call(job_worker.FINISH, ok=True, summary="Saved.")]]),
                                 system="S", tools=[], step=step, brain=True)
     assert asyncio.run(lone.run("save it")).outcome == "not_verified"  # clicks sent, nothing checked
+
+
+# --------------------------------------------------------------------------- 4. neon as an option
+
+
+def test_the_planning_model_is_hydrogen_unless_neon_is_chosen(monkeypatch):
+    from voxling.core.config import CHOICES, Settings
+
+    assert Settings().job_model == "gemini-4-hydrogen"
+    assert CHOICES["job_model"] == ("gemini-4-hydrogen", "gemini-4-neon")  # carbon is not offered
+
+    async def main(**settings):
+        h = _brain(monkeypatch, ScriptModel([[call(job_worker.FINISH, ok=True, summary="ok")]]),
+                   {"files.find": _skill("files.find", SkillResult(True, "x"))}, **settings)
+        await h.session.start()
+        await live.call_tool(h, "task", call_id="d1", op="delegate", text="count the PDFs and zip them")
+        await live.until(lambda: not h.session.tools.job_running and h.made)
+        await h.session.stop()
+        return h.made
+
+    assert live.run(main()) == [("gemini-4-hydrogen", {"thinking": "low"})]
+    assert live.run(main(job_model="gemini-4-neon")) == [("gemini-4-neon", {"thinking": "low"})]
+    assert live.run(main(job_model="gemini-4-carbon")) == [("gemini-4-hydrogen", {"thinking": "low"})]
+
+
+def test_a_saved_unknown_planning_model_falls_back(tmp_path):
+    from voxling.core.config import load_settings
+
+    p = tmp_path / "s.json"
+    p.write_text(json.dumps({"job_model": "gemini-4-carbon"}))
+    assert load_settings(p).job_model == "gemini-4-hydrogen"
+    p.write_text(json.dumps({"job_model": "gemini-4-neon"}))
+    assert load_settings(p).job_model == "gemini-4-neon"
+
+
+def test_neon_is_booked_at_googles_price():
+    from voxling.brain.prices import TEXT_PRICES, text_cost
+    from voxling.core.types import Usage
+
+    neon = TEXT_PRICES["gemini-4-neon"]
+    assert (neon.input, neon.output, neon.cached) == (3.00, 15.00, 0.15)
+    usd = text_cost("gemini-4-neon", Usage(input_tokens=1_000_000, output_tokens=100_000, cached_tokens=600_000))
+    assert usd == pytest.approx(0.4 * 3.00 + 0.6 * 0.15 + 0.1 * 15.00)
+
+
+def test_the_planning_model_is_in_settings():
+    from voxling.ui import settings as page
+
+    assert dict(page.PLANNING_MODELS) == {"gemini-4-hydrogen": "Gemini 4 Hydrogen (default)",
+                                          "gemini-4-neon": "Gemini 4 Neon (more accurate, costs more)"}
