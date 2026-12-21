@@ -622,6 +622,26 @@ async def _mail_with_files(args: dict[str, Any], ctx: SkillContext) -> SkillResu
     return steps.finish(summary, data)
 
 
+def _normalize_mail(args: dict[str, Any]) -> dict[str, Any]:
+    """The shapes Gemini Live sends (probe, 21 Dec 2026): find as a file name or a list of names, the service as
+    "Gmail", one address as a string, "summarise" for summary."""
+    find = args.get("find")
+    if isinstance(find, (str, dict)):
+        find = [find]
+    if isinstance(find, list):
+        args["find"] = [{"name": f.strip()} if isinstance(f, str) else f for f in find
+                        if (isinstance(f, str) and f.strip()) or isinstance(f, dict)]
+    if isinstance(args.get("service"), str):
+        args["service"] = args["service"].strip().lower().removesuffix(".com").replace("google mail", "gmail")
+    for key in ("to", "cc", "bcc"):
+        if isinstance(args.get(key), str):
+            args[key] = [a for a in re.split(r"[,;\s]+", args[key]) if a]
+    for key in ("summarise", "summarize"):
+        if key in args and "summary" not in args:
+            args["summary"] = args.pop(key)
+    return args
+
+
 FILE_TEXT_CHARS = 12_000  # of each file, for its summary
 
 
@@ -658,6 +678,25 @@ async def _file_text(steps: _Steps, file: str, ctx: SkillContext) -> tuple[str, 
 
     ext = _ext(file)
     on_disk = bool(ext) and PureWindowsPath(file).parent.name != ""
+    if not on_disk:  # a name: the document open in Office first (what the draft attaches), else that file on disk
+        why = ""
+        readers = [("office.excel_read", {"workbook": file}), ("office.ppt_read", {"presentation": file}),
+                   ("office.word_read", {"document": file})]
+        first = 0 if ext in _EXCEL else 1 if ext in _POWERPOINT else 2
+        for skill, call in [readers[first], *(r for i, r in enumerate(readers) if i != first)]:
+            if ext and ((skill == "office.excel_read") != (ext in _EXCEL) or (skill == "office.ppt_read") !=
+                        (ext in _POWERPOINT) or (skill == "office.word_read") != (ext in _WORD)):
+                continue  # "Sales.xlsx" is never a Word document
+            text, kind, why = await _read_with(steps, skill, call)
+            if text.strip():
+                return text, kind, ""
+        try:
+            path = await asyncio.to_thread(ctx.find_existing, file)
+            if not Path(path).is_file():
+                return "", "file", why or "it is not open and no file has that name"
+        except Exception:  # noqa: BLE001 - several files have that name, or a bad name
+            return "", "file", why or "it is not open and no single file has that name"
+        file, on_disk = str(path), True
     if ext in ("xlsx", "xlsm") and on_disk:
         try:
             path = await asyncio.to_thread(ctx.find_existing, file)
@@ -669,33 +708,34 @@ async def _file_text(steps: _Steps, file: str, ctx: SkillContext) -> tuple[str, 
             return "", "sheet", _sentence(getattr(exc, "message", "") or str(exc)) or type(exc).__name__
         steps.done.append(["read", f"read {PureWindowsPath(file).name}: {len(book['sheets'])} sheets"])
         return book["text"], "sheet", "" if book["text"].strip() else "the workbook is empty"
-    calls: list[tuple[str, dict[str, Any]]]
-    if not on_disk:  # the name of a document open in Office, never saved
-        calls = [("office.word_read", {"document": file}), ("office.ppt_read", {"presentation": file}),
-                 ("office.excel_read", {"workbook": file})]
-    elif ext in _WORD:
-        calls = [("office.word_read", {"path": file})]
+    if ext in _WORD:
+        reader = ("office.word_read", {"path": file})
     elif ext in _POWERPOINT:
-        calls = [("office.ppt_read", {"path": file})]
+        reader = ("office.ppt_read", {"path": file})
     elif ext in _TEXT:
-        calls = [("files.read", {"path": file})]
+        reader = ("files.read", {"path": file})
     else:
         return "", "file", f"Voxling has no reader for .{ext or '?'} files"
-    why = ""
-    for skill, call in calls:
-        out = await steps.do(skill, call)
-        if not _worked(out):
-            why = why or _sentence(out.get("summary"))
-            continue
-        data = _data(out)
-        if skill == "office.word_read":
-            return _block_text(data.get("blocks") or []), "file", ""
-        if skill == "office.ppt_read":
-            return _slide_text(data.get("slides") or []), "file", ""
-        if skill == "office.excel_read":
-            return xlsx_text.values_text(data.get("values") or [], sheet=str(data.get("sheet") or "")), "sheet", ""
-        return str(data.get("text") or ""), "file", ""
-    return "", "file", why or "it could not be read"
+    return await _read_with(steps, *reader)
+
+
+async def _read_with(steps: _Steps, skill: str, call: dict[str, Any]) -> tuple[str, str, str]:
+    """``(text, kind, why not)`` from one reading skill's result."""
+    from . import xlsx_text
+
+    out = await steps.do(skill, call)
+    if not _worked(out):
+        return "", "file", _sentence(out.get("summary")) or "it could not be read"
+    data = _data(out)
+    if skill == "office.word_read":
+        text, kind = _block_text(data.get("blocks") or []), "file"
+    elif skill == "office.ppt_read":
+        text, kind = _slide_text(data.get("slides") or []), "file"
+    elif skill == "office.excel_read":
+        text, kind = xlsx_text.values_text(data.get("values") or [], sheet=str(data.get("sheet") or "")), "sheet"
+    else:
+        text, kind = str(data.get("text") or ""), "file"
+    return text, kind, "" if text.strip() else "it has no text"
 
 
 async def _summary_body(steps: _Steps, files: list[str], ctx: SkillContext, language: str,
@@ -1249,7 +1289,12 @@ def _describe_articles(a: dict[str, Any]) -> str:
 
 
 def _normalize_articles(args: dict[str, Any]) -> dict[str, Any]:
-    """The documents in the shapes office.word_many takes; "n" or "number" for count."""
+    """The documents in the shapes office.word_many takes; "n" or "number" for count; "summarize": true is what it
+    does anyway (false: only open and read them)."""
+    for key in ("summarize", "summarise", "summary", "summaries"):
+        if isinstance(args.get(key), bool):
+            if not args.pop(key):
+                args.setdefault("only_read", True)
     for key in ("n", "number", "how_many", "top"):
         if "count" not in args and isinstance(args.get(key), (int, str)):
             args["count"] = args.pop(key)
@@ -1345,7 +1390,7 @@ _chain(
                                                       "of them into the body (after body, if given)."},
         "language": _LANGUAGE,
     }, "required": ["service"], "additionalProperties": False},
-    _mail_with_files, _describe_mail, 360.0)
+    _mail_with_files, _describe_mail, 360.0, _normalize_mail)
 
 _chain(
     WORD_MANY,

@@ -96,8 +96,9 @@ ARTICLES = (
     "how many made: when fewer were made, make the missing ones or tell the user, and never say all of them are done.")
 # Short and needed before the first web call (the full rule above comes with the web topic).
 NO_GUESSED_ADDRESSES = (
-    "- Articles or links on a page: web.articles_to_docs or web.links give their real addresses. Never make up or "
-    "guess a page's or an article's address.")
+    "- Articles or links on a page: web.articles_to_docs (stories into Word documents: all of it in one call, no "
+    "web.links first) or web.links give their real addresses. Never make up or guess a page's or an article's "
+    "address.")
 HOW_MANY = (
     "- \"How many\" files (\"how many PDFs in Downloads\"): one files.find with count true, folder and extensions or "
     "name; it counts subfolders too (scope current_folder: that folder only). Answer with data.total, never the number "
