@@ -219,6 +219,11 @@ class Settings:
     # The job's real steps also go to the live model as parts of the task call's answer, which it may say (Gemini
     # Live, willContinue). Off: the same accuracy, ~25% more per job (more live replies).
     live_job_progress: bool = False
+    # No "done" before the check (Settings > Conversation): while a worker job runs, or after a step or job nothing
+    # verified, the live model's audio waits until its words are read (about 1 s: Gemini's words come after its
+    # audio), and a "done" is dropped before the user hears it and corrected (brain/live/session.py, done_claim.py).
+    # Off: a "done" is corrected after it was said, as before.
+    live_done_gate: bool = True
     # After an act that scrolls, what is on screen comes back with the result, so no look reply is needed.
     live_scroll_list: bool = True
     # A request that stops halfway gets a reminder that names its next step (brain/live/next_step.py: the fast text
