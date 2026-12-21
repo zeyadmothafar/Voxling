@@ -88,7 +88,8 @@ def test_the_worker_runs_each_step_through_step_and_ends_on_finish():
     first = model.seen[0][0]["parts"][0]["text"]
     assert first.startswith("[Voxling] In front: explorer.") and first.endswith("How many PDFs in Downloads?")
     assert model.seen[1][-1]["parts"][0]["functionResponse"]["name"] == "files.find"
-    assert job_worker.job_note(out).startswith("[Voxling] The job finished: There are 3 PDFs.")
+    assert job_worker.job_note(out).startswith("[Voxling] Outcome verified. The job finished and Voxling checked it: "
+                                               "There are 3 PDFs. Tell the user")
 
 
 def test_a_step_that_needs_the_users_yes_ends_the_job_waiting():

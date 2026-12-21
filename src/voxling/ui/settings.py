@@ -585,6 +585,13 @@ class SettingsWindow(W.Window):
             tr("Say the job's real steps"),  # tr: a setting: while a job runs, Voxling says what it is really doing
             tr("While a job runs, Voxling may say each real step as it starts, not only show it beside the orb. It "
                "never describes a step that has not happened. Costs a little more."), self.live_job_progress)
+        self.live_done_gate = W.Toggle(name=tr("No \"done\" before the check"))  # tr: a setting
+        self.done_gate_row = W.setting_row(
+            tr("No \"done\" before the check"),  # tr: a setting: Voxling never says a job is done before it was checked
+            tr("While a job runs, or when a step could not be checked, Voxling holds its voice for about a second "
+               "until it knows what it is about to say, so it never tells you something is done before it was "
+               "checked. Turn it off if the short wait bothers you."), self.live_done_gate)
+        self.live_done_gate.toggled.connect(lambda on: self._set("live_done_gate", bool(on)))
         self.live_job_brain.toggled.connect(lambda on: self._set("live_job_brain", bool(on)))
         self.live_job_progress.toggled.connect(lambda on: self._set("live_job_progress", bool(on)))
         self.live_next_step = W.Toggle(name=tr("Keep stalled jobs moving"))  # tr: a setting
@@ -616,6 +623,7 @@ class SettingsWindow(W.Window):
             self.next_step_row,
             self.job_brain_row,
             self.job_progress_row,
+            self.done_gate_row,
             self.scroll_list_row,
             self.job_worker_row,
         )
@@ -842,6 +850,7 @@ class SettingsWindow(W.Window):
         self.live_next_step.set_checked(bool(getattr(s, "live_next_step", True)))
         self.live_job_worker.set_checked(bool(getattr(s, "live_job_worker", False)))
         self.live_job_brain.set_checked(bool(getattr(s, "live_job_brain", True)))
+        self.live_done_gate.set_checked(bool(getattr(s, "live_done_gate", True)))
         self.live_job_progress.set_checked(bool(getattr(s, "live_job_progress", False)))
         self.live_silence_end_s.set_value(s.live_silence_end_s)
         self.live_max_minutes.set_value(s.live_max_minutes)

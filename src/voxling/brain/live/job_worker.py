@@ -114,6 +114,16 @@ class JobOutcome:
     seconds: float = 0.0
     record: TaskRecord | None = None  # what the job made and touched, step by step (``task_record``)
 
+    @property
+    def outcome(self) -> str:
+        """What the live model may say, worked out from the steps' evidence, not from the worker's words: verified
+        (it ended done and every change it made was read back or checked), not_verified (done, but a change was not
+        confirmed; or the worker never said it was done), failed, asking, waiting, stopped."""
+        if self.state == "done":
+            unproven = self.record is not None and bool(self.record.unverified)
+            return "not_verified" if unproven else "verified"
+        return {"unconfirmed": "not_verified"}.get(self.state, self.state)
+
 
 Step = Callable[[str, dict], Awaitable[dict]]
 
@@ -495,7 +505,7 @@ class JobWorker:
         finally:
             out.seconds = time.monotonic() - started
             out.record = self.record
-            self.record.outcome = out.state
+            self.record.outcome = out.outcome
             if out.state in ("done", "failed", "unconfirmed") and (out.summary or "").strip():
                 self.record.summary = " ".join(out.summary.split())[:400]
 
@@ -532,6 +542,12 @@ class JobWorker:
             verdict = skill_verdict(res)
         elif name == SCREEN:
             verdict = True if res.get("ok") and res.get("status") == "done" else None
+        elif name == "act":  # keys and clicks were sent: a change nothing confirmed until a check says yes
+            verdict = False if res.get("ok", "error" not in res) is not False else None
+        elif name == "check" and str(res.get("answer") or "") == "yes":
+            self.record.verified.extend(x for x in self.record.unverified if x not in self.record.verified)
+            self.record.unverified.clear()  # the check saw the request done: it proves the changes before it
+            return
         try:
             self.record.add_step(name, args, res, self._said(name, args), verdict)
             if res.get("count_short"):  # six documents asked, one made: not done as asked
@@ -556,28 +572,34 @@ def _label(name: str, args: dict) -> str:
 
 
 def job_note(out: JobOutcome) -> str:
-    """The [Voxling] note the live model gets when a job ends (it speaks the outcome from it), with Voxling's record
-    of what it made, so a follow-up knows the files (``task_record``)."""
+    """The [Voxling] note the live model gets when a job ends (it speaks the outcome from it). It starts with the
+    outcome worked out from the steps' evidence (``JobOutcome.outcome``) and carries Voxling's record of what the
+    job made, so a follow-up knows the files (``task_record``)."""
     summary = " ".join((out.summary or "").split())
     rec = out.record.brief(600) if out.record is not None and not out.record.empty else ""
-    if rec and out.state in ("done", "unconfirmed", "failed"):
-        summary = f"{summary} Record: {rec}".strip()
+    made = f" Record: {rec}" if rec and out.state in ("done", "unconfirmed", "failed") else ""
+    if out.state == "done" and out.outcome == "verified":
+        return (f"[Voxling] Outcome verified. The job finished and Voxling checked it: {summary or 'done.'}{made} "
+                "Tell the user in a sentence or two.")
     if out.state == "done":
-        return f"[Voxling] The job finished: {summary or 'done.'} Tell the user in a sentence or two."
+        unproven = "; ".join(out.record.unverified) if out.record is not None else ""
+        return (f"[Voxling] Outcome not_verified. The worker says: {summary or 'done.'} But nothing confirmed: "
+                f"{unproven or 'its last change'}.{made} Tell the user what was done and that it could not be "
+                "checked; never say it is done.")
     if out.state == "waiting" and out.asking:
         ask = out.asking.get("needs_confirmation") or {}
-        return ("[Voxling] The job stopped before a step that needs the user's yes: "
+        return ("[Voxling] Outcome waiting. The job stopped before a step that needs the user's yes: "
                 f"{str(ask.get('what') or 'a step')[:200]}. Ask them now in a few words; after a yes call confirm "
                 f"with id {ask.get('id', '')!s} and approved true (no: approved false). The steps before it are done; "
                 "once it has run, do what is left of the request.")
     if out.state == "asking":
-        return (f"[Voxling] The job stopped to ask the user: {out.summary or 'a question'} Ask them now in a few "
-                "words. When they answer, call task with op delegate and text: their answer; the job goes on from "
-                "where it stopped (its steps so far stay done).")
+        return (f"[Voxling] Outcome asking. The job stopped to ask the user: {out.summary or 'a question'} Ask them "
+                "now in a few words. When they answer, call task with op delegate and text: their answer; the job "
+                "goes on from where it stopped (its steps so far stay done).")
     if out.state == "stopped":
-        return "[Voxling] The job was stopped."
+        return "[Voxling] Outcome stopped. The job was stopped."
     if out.state == "unconfirmed":
-        return (f"[Voxling] The job ended, but nothing confirms that it worked: {summary} Tell the user what was "
-                "done and that it is not confirmed; never say it is done.")
-    return (f"[Voxling] The job did not work: {summary or 'it did not finish.'} Tell the user plainly what did not "
-            "happen; never say it is done.")
+        return (f"[Voxling] Outcome not_verified. The job ended, but nothing confirms that it worked: {summary}{made} "
+                "Tell the user what was done and that it is not confirmed; never say it is done.")
+    return (f"[Voxling] Outcome failed. The job did not work: {summary or 'it did not finish.'}{made} Tell the user "
+            "plainly what did not happen; never say it is done.")

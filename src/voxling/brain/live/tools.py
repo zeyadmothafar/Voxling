@@ -4327,6 +4327,9 @@ class LiveTools:
         except asyncio.CancelledError:
             self.job_last = "The job was stopped."
             self._ended("interrupted")
+            outcome = getattr(self.h, "task_outcome", None)
+            if callable(outcome):
+                outcome("stopped", "[Voxling] Outcome stopped. The job was stopped.")
             raise
         except Exception as exc:
             log.warning("job worker failed: %s", type(exc).__name__)
@@ -4334,8 +4337,12 @@ class LiveTools:
         finally:
             job_worker.IN_WORKER.reset(token)
             self._release_pointer()
-        log.info("job worker: %s, %d steps, %d calls, %.1f s, ~$%.4f (%d of %d input tokens cached)", out.state,
-                 out.steps, out.calls, out.seconds, out.usd, out.usage.cached_tokens, out.usage.input_tokens)
+        log.info("job worker: %s (%s), %d steps, %d calls, %.1f s, ~$%.4f (%d of %d input tokens cached)", out.state,
+                 out.outcome, out.steps, out.calls, out.seconds, out.usd, out.usage.cached_tokens,
+                 out.usage.input_tokens)
+        outcome = getattr(self.h, "task_outcome", None)
+        if callable(outcome):  # before the model hears the end: the done gate follows the outcome
+            outcome(out.outcome, job_worker.job_note(out))
         self._ended({"done": "done", "stopped": "interrupted", "waiting": "waiting", "asking": "waiting",
                      "unconfirmed": "unconfirmed"}.get(out.state, "failed"))
         if out.state == "asking":
@@ -4347,7 +4354,7 @@ class LiveTools:
         update = getattr(self.h, "job_update", None)
         if call and callable(update):
             # The task call's last part: its answer is the job's end (spoken when the conversation is idle).
-            await update(call, {"result": self.job_last}, final=True, speak=True)
+            await update(call, {"result": self.job_last, "outcome": out.outcome}, final=True, speak=True)
         else:
             self.h.note(note)
 

@@ -141,7 +141,7 @@ def test_a_follow_up_works_from_the_record_not_from_a_search(monkeypatch):
         await live.call_tool(h, "task", call_id="d1", op="delegate", text="top five news into Word, one each")
         await live.until(lambda: any("Made 5 documents" in t for t in h.backend.texts))
         record = h.session.tools.records[-1]
-        assert record.files == PATHS and record.outcome == "done"
+        assert record.files == PATHS and record.outcome == "verified"
         note = next(t for t in h.backend.texts if "Made 5 documents" in t)
         assert "story 1.docx" in note  # the live model hears what was made, and where
         await live.call_tool(h, "task", call_id="d2", op="delegate", text="make those five documents longer")
@@ -233,3 +233,182 @@ def test_every_whole_job_skill_result_lists_its_paths():
     assert out.data["paths"] == ["C:\\a.docx", "C:\\b.docx"]
     out = steps.finish("Kept.", {"paths": ["C:\\c.docx"], "path": "C:\\d.docx"})
     assert out.data["paths"] == ["C:\\c.docx"]  # a skill's own list stays as it is
+
+
+# --------------------------------------------------------------------------- 3. no "done" before the check
+
+
+def _said(h, text: str, audio: bytes = b"A" * 32) -> None:
+    from voxling.brain.live.base import LiveEvent
+
+    h.backend.push(LiveEvent("audio", audio=audio))
+    h.backend.push(LiveEvent("transcript_out", text=text))
+
+
+def _turn_over(h) -> None:
+    from voxling.brain.live.base import LiveEvent
+
+    h.backend.push(LiveEvent("turn_complete"))
+
+
+def test_a_done_said_while_the_job_runs_is_never_played_and_is_corrected(monkeypatch):
+    from voxling.brain.live import done_claim
+    from voxling.brain.live.base import LiveEvent
+
+    gate = asyncio.Event()
+    model = Gated([[call("office.calendar_event")], [call(job_worker.FINISH, ok=True, summary="Made the event.")]],
+                  gate)
+
+    async def main():
+        h = _brain(monkeypatch, model, {"office.calendar_event": _skill("office.calendar_event",
+                                                                        SkillResult(True, "x", verified=True))})
+        await h.session.start()
+        out = await live.call_tool(h, "task", call_id="d1", op="delegate", text="an event tomorrow at 4 pm")
+        assert out["started"] is True and h.session._claim_state == done_claim.RUNNING
+        _turn_over(h)  # Gemini ends the turn at the call and speaks the hand-off in the next one: not held
+        _said(h, "Sure, I'm on it.", b"HANDOFF")
+        await live.until(lambda: b"HANDOFF" in h.speaker.played)
+        _turn_over(h)
+        await live.until(lambda: h.session._handoff_turn is False)
+        _said(h, "I have scheduled it", b"CLAIM")  # its audio comes before the words that say it
+        h.backend.push(LiveEvent("transcript_out", text=" for 4 pm tomorrow."))
+        await live.until(lambda: h.session.claims_stopped == 1)
+        _turn_over(h)
+        await live.until(lambda: any("still running" in t for t in h.backend.texts))
+        assert b"CLAIM" not in h.speaker.played
+        assert not any("scheduled it" in c[1] for c in h.ev.captions if c[0] == "voxling")
+        _said(h, "It's still working on it.", b"PLAIN")  # a sentence with no claim is played at its end
+        await live.until(lambda: b"PLAIN" in h.speaker.played)
+        _turn_over(h)
+        gate.set()
+        await live.until(lambda: h.session.task_outcomes == ["verified"])
+        note = next(t for t in h.backend.texts if "Made the event" in t)
+        assert note.startswith("[Voxling] Outcome verified.")
+        assert h.session._claim_state == ""  # verified: the report plays at once
+        _said(h, "Done, the event is in your calendar.", b"REPORT")
+        await live.until(lambda: b"REPORT" in h.speaker.played)
+        assert h.session.claims_stopped == 1 and h.session.claims_heard == 0
+        await h.session.stop()
+
+    live.run(main())
+
+
+def test_a_second_sentence_that_claims_done_is_held_after_a_first_that_did_not(monkeypatch):
+    from voxling.brain.live.base import LiveEvent
+
+    gate = asyncio.Event()
+
+    async def main():
+        h = _brain(monkeypatch, Gated([[call("files.find", path="x")], [call(job_worker.FINISH, ok=True, summary="x")]], gate),
+                   {"files.find": _skill("files.find", SkillResult(True, "x"))})
+        await h.session.start()
+        await live.call_tool(h, "task", call_id="d1", op="delegate", text="make the event")
+        await live.until(lambda: h.made and h.session.tools.job_running)
+        h.session._handoff_turn = False  # past the hand-off: every turn is held until it is read
+        _said(h, "Still on it.", b"FIRST")
+        await live.until(lambda: b"FIRST" in h.speaker.played)
+        h.backend.push(LiveEvent("audio", audio=b"SECOND"))
+        h.backend.push(LiveEvent("transcript_out", text=" Actually, I"))  # no sentence end yet: still held
+        await asyncio.sleep(0.05)
+        assert b"SECOND" not in h.speaker.played
+        h.backend.push(LiveEvent("transcript_out", text=" have scheduled it."))
+        await live.until(lambda: h.session.claims_stopped == 1)
+        assert b"SECOND" not in h.speaker.played
+        gate.set()
+        await h.session.stop()
+
+    live.run(main())
+
+
+def test_an_unrelated_question_mid_job_keeps_the_gate_and_its_answer_is_heard(monkeypatch):
+    from voxling.brain.live import done_claim
+
+    gate = asyncio.Event()
+
+    async def main():
+        h = _brain(monkeypatch, Gated([[call("files.find", path="x")], [call(job_worker.FINISH, ok=True, summary="x")]], gate),
+                   {"files.find": _skill("files.find", SkillResult(True, "x"))})
+        await h.session.start()
+        await live.call_tool(h, "task", call_id="d1", op="delegate", text="make five documents")
+        await live.say_line(h, "By the way, what's the capital of Australia?")
+        assert h.session._claim_state == done_claim.RUNNING  # a new line, but the job still runs
+        h.session._handoff_turn = False
+        _said(h, "Canberra is the capital of Australia.", b"ANSWER")
+        await live.until(lambda: b"ANSWER" in h.speaker.played)
+        gate.set()
+        await h.session.stop()
+
+    live.run(main())
+
+
+def test_a_change_nothing_verified_makes_the_outcome_not_verified_and_its_done_is_dropped(monkeypatch):
+    unproven = SkillResult(True, "Made the document.", data={"path": "C:\\Users\\T\\Desktop\\a.docx",
+                                                              "unconfirmed": True})
+    model = ScriptModel([[call("office.word_new", path="Desktop\\a.docx")],
+                         [call(job_worker.FINISH, ok=True, summary="Made a.docx.")]])
+
+    async def main():
+        h = _brain(monkeypatch, model, {"office.word_new": _skill("office.word_new", unproven)})
+        await h.session.start()
+        await live.call_tool(h, "task", call_id="d1", op="delegate", text="make a document a")
+        await live.until(lambda: h.session.task_outcomes == ["not_verified"])
+        await live.until(lambda: any("Outcome not_verified" in t for t in h.backend.texts))
+        note = next(t for t in h.backend.texts if "Outcome not_verified" in t)
+        assert "never say it is done" in note and "a.docx" in note
+        _said(h, "All done, it's saved on your desktop.", b"CLAIM")
+        await live.until(lambda: h.session.claims_stopped == 1)
+        assert b"CLAIM" not in h.speaker.played
+        await h.session.stop()
+
+    live.run(main())
+
+
+def test_with_the_switch_off_nothing_waits_and_a_done_is_corrected_as_before(monkeypatch):
+    gate = asyncio.Event()
+
+    async def main():
+        h = _brain(monkeypatch, Gated([[call("files.find", path="x")], [call(job_worker.FINISH, ok=True, summary="x")]], gate),
+                   {"files.find": _skill("files.find", SkillResult(True, "x"))}, live_done_gate=False)
+        await h.session.start()
+        await live.call_tool(h, "task", call_id="d1", op="delegate", text="make the event")
+        h.session._handoff_turn = False
+        _said(h, "I have scheduled it.", b"CLAIM")
+        await live.until(lambda: b"CLAIM" in h.speaker.played)  # played at once: no wait
+        await live.until(lambda: any("still running" in t for t in h.backend.texts))  # corrected, as before
+        assert h.session.claims_stopped == 0 and h.session.hold_waits == []
+        gate.set()
+        await h.session.stop()
+
+    live.run(main())
+
+
+def test_a_stopped_job_keeps_the_gate_up():
+    from voxling.core.config import Settings
+
+    assert Settings().live_done_gate is True
+
+
+def test_the_claim_words_catch_a_scheduled_said_too_early():
+    from voxling.brain.live import done_claim
+
+    assert done_claim.claims_done("I have scheduled it for 4 pm tomorrow.")
+    assert done_claim.claims_done("Your five documents are created.")
+    assert done_claim.claims_done("حفظت الملف على سطح المكتب.")
+    for plan in ("I'll let you know once it is saved.", "I'm on it.", "I have not scheduled it yet.",
+                 "Canberra is the capital.", "Should I save it?"):
+        assert not done_claim.claims_done(plan), plan
+
+
+def test_a_check_that_says_yes_proves_the_act_lines_before_it():
+    async def step(name, args):
+        return {"ok": True, "answer": "yes"} if name == "check" else {"ok": True}
+
+    model = ScriptModel([[call("act", lines=['click @"Save"'])], [call("check", question="saved?")],
+                         [call(job_worker.FINISH, ok=True, summary="Saved.")]])
+    w = job_worker.JobWorker(model, system="S", tools=[], step=step, brain=True)
+    out = asyncio.run(w.run("save it"))
+    assert out.outcome == "verified" and out.record.unverified == [] and out.record.verified
+    lone = job_worker.JobWorker(ScriptModel([[call("act", lines=['click @"Save"'])],
+                                             [call(job_worker.FINISH, ok=True, summary="Saved.")]]),
+                                system="S", tools=[], step=step, brain=True)
+    assert asyncio.run(lone.run("save it")).outcome == "not_verified"  # clicks sent, nothing checked
