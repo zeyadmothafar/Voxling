@@ -57,7 +57,9 @@ def test_default_catalogue_keeps_the_fields_for_a_one_call_draft():
     assert "show?" in signatures["office.ppt_read"]
     assert "theme?" in signatures["office.ppt_update"] and "rtl?" in signatures["office.ppt_new"]
     assert "alt_text?" in signatures["office.add_image"] and "aspect_ratio?" in signatures["images.generate"]
-    assert '"scope":"current_folder"' in system_instruction("background", skills=listing)
+    from voxling.brain.live import topics
+
+    assert '"scope":"current_folder"' in topics.RULES["files"]  # the live model reads it with the rules tool
 
 
 def test_live_language_and_theme_revisions_stay_in_one_deck(tmp_path, monkeypatch):

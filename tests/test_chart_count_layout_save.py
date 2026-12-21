@@ -260,7 +260,9 @@ def test_the_prompt_and_the_catalogue_name_the_layout():
 
     line = next(l for l in catalogue(base.load_all()).splitlines() if l.startswith("office.excel_charts_arrange"))
     assert line.startswith("office.excel_charts_arrange(layout?") and "row or column" in line
-    text = live_prompt.__dict__.get("SYSTEM", "") or open(live_prompt.__file__, encoding="utf-8").read()
+    from voxling.brain.live import topics
+
+    text = topics.RULES["office"]  # the live model reads it with the rules tool
     assert 'row for "side by side", "next to each other" or "in a row"' in text
     assert "make only as many charts as the user asked for" in text
 

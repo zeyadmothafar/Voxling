@@ -41,6 +41,7 @@ from ...win.capture import SecretsUnknown
 from ..executor import Executor, TurnContext
 from ..stall import UNWIND_S, log_stacks, run_blocking, within
 from .base import ToolSpec, close_stream
+from . import topics
 from .workflow_tool import WORKFLOW_TOOL, LiveWorkflows
 from .resolve import (
     CALL_STATS, STALE_DIFF, CallStats, NotFound, Observation, Resolver, Target, find_targets, parse_query,
@@ -174,11 +175,10 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         "check",
-        "Ask a yes or no question about what the screen shows now, to verify a step instead of assuming. It "
-        "reads the window's controls, values and text exactly and sees it sharply; for a question about a change "
-        "(\"did the video move to 10:00\", \"was the row added\") it also compares with the screen before your last "
-        "act (compare true forces that, false skips it). Answers yes, no or unsure; unsure means the screen does "
-        "not show it, so never report the step as done on unsure.",
+        "A yes or no question about what the screen shows now, to verify a step. It reads the window's controls, "
+        "values and text exactly and sees it sharply; a question about a change (\"was the row added\") also "
+        "compares with the screen before your last act (compare true forces that, false skips it). Answers yes, "
+        "no or unsure; never report a step done on unsure.",
         {"type": "object", "properties": {"question": {"type": "string"}, "compare": {"type": "boolean"}},
          "required": ["question"]},
     ),
@@ -242,23 +242,18 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         "undo",
-        "Undo the last job: puts back what Voxling's last job changed (files moved, copied, renamed or deleted, "
-        "settings, windows, Office documents), newest change first, asking the user where needed. Call it when "
-        "the user says undo that, take it back, put it back (in any language), with no arguments. It runs while "
-        "you keep talking; a note says what was put back and what cannot be undone (sent messages, typed text, "
-        "web actions, commands).",
+        "Put back what Voxling's last job changed (files, settings, windows, Office documents), newest first, "
+        "asking the user where needed. Call it when the user says undo that, take it back, put it back (in any "
+        "language). It runs while you keep talking; a note says what was put back and what cannot be undone.",
         {"type": "object", "properties": {"what": {"type": "string", "description": "Optional: the user's words."}}},
         blocking=False,
     ),
     ToolSpec(
         "screen_job",
-        "Hand a precise or multi-step job inside one app window to Voxling's screen worker: it sees the window in "
-        "full detail, uses exact accessibility controls or the mouse like a hand, and checks the result itself. "
-        "Use it, not act, to drag or move anything (list items, shapes, sliders, dividers, a chart's parts when "
-        "no skill covers them, a video's position on its timeline), to use menus or controls the [Voxling] note "
-        "does not list, and for any several-step job in an app no skill covers. op start with text: the whole "
-        "job in plain words. It runs while you keep talking; short [Voxling] notes tell you how it goes, and a "
-        "final note says whether it worked. op status or stop.",
+        "Hand precise screen work in one app window to Voxling's screen worker (when: see the instructions; "
+        "always for dragging or moving anything). op start with text: the whole job in plain words. It runs "
+        "while you keep talking; [Voxling] notes tell how it goes and a final note says whether it worked. "
+        "op status or stop.",
         {
             "type": "object",
             "properties": {
@@ -297,6 +292,10 @@ def skill_spec(names: list[str]) -> ToolSpec:
         {
             "type": "object",
             "properties": {
+                # The enum is billed again on every reply (about 1,700 tokens on gemini-4-live, measured 21 Dec
+                # 2026), but it keeps the model on this tool: without it the model called skills and even groups
+                # as tools of their own ("office:ppt_update", "apps", and once the draw tool instead of
+                # draw.picture) in scripts/live_cost_bench.py. Keep it.
                 "name": {"type": "string", "enum": list(names)},
                 "args": {"type": "string", "description": 'JSON object text, e.g. {"path": "Desktop"}'},
             },
@@ -317,7 +316,7 @@ SHARE_SPEC = ToolSpec(
 def tool_specs(skill_names: list[str] | None = None, *, recall: bool = False,
                remember: bool = False, camera: bool = False, share: bool = False) -> tuple[ToolSpec, ...]:
     """Every tool for a conversation: ``TOOL_SPECS``, plus ``skill`` when there are skills to offer."""
-    specs = TOOL_SPECS + ((skill_spec(skill_names),) if skill_names else ())
+    specs = TOOL_SPECS + ((skill_spec(skill_names), topics.RULES_SPEC) if skill_names else ())
     if recall:
         specs += (ToolSpec(
             "recall", "Read the user's past conversations saved on their PC. Call it when the request refers to, "
@@ -341,7 +340,8 @@ def tool_specs(skill_names: list[str] | None = None, *, recall: bool = False,
     return specs
 
 
-_TOOL_NAMES = frozenset(t.name for t in TOOL_SPECS) | {SKILL_TOOL, "recall", "remember", "camera", "share", WORKFLOW_TOOL}
+_TOOL_NAMES = frozenset(t.name for t in TOOL_SPECS) | {SKILL_TOOL, "recall", "remember", "camera", "share", WORKFLOW_TOOL,
+                                                       topics.RULES_TOOL}
 
 
 def _quiet_outcome(task: asyncio.Future) -> None:
@@ -1345,6 +1345,7 @@ class LiveTools:
         self.h = host
         d = host.deps
         self.settings = d.settings
+        self.rules_sent: set[str] = set()  # topics whose rules (topics.py) the model has in this conversation
         # Background skills: the same runner for the skill tool and for do lines in act.
         self.skills = SkillRunner(d.settings, getattr(d, "secrets", None), d.events, d.gate,
                                   registry=getattr(d, "skills", None))
@@ -1461,6 +1462,8 @@ class LiveTools:
             again = self._repeated_step(args) if name == SKILL_TOOL and isinstance(args, dict) else None
             # Answered at once, before the tools' lock: the step it repeats may hold it for minutes.
             out = again if again is not None else await self._call(name, args)
+            if out is not None and "skill" in out:
+                out = topics.with_rules(out, self.rules_sent)  # the first result of a kind brings its rules
             return out
         except asyncio.CancelledError:
             stats.kind = stats.kind or "cancelled"
@@ -1496,6 +1499,8 @@ class LiveTools:
                         stats.breakdown())
 
     async def _call(self, name: str, args: dict) -> dict:
+        if name == topics.RULES_TOOL:
+            return topics.rules_result(args, self.rules_sent)
         if name == "camera":
             return await self.camera(args if isinstance(args, dict) else {})
         if name == "share":
@@ -2051,7 +2056,9 @@ class LiveTools:
         if not self._idle() or obs.window is None or obs.window.own:
             return None
         self._tell(obs)
-        return screen_summary(obs)
+        topic, rules = topics.app_rules(obs.window.app, self.rules_sent)
+        self.rules_sent.update({topic} - {""})  # the session sends this summary at the start
+        return screen_summary(obs) + rules
 
     @staticmethod
     def _summary_unchecked(exc: SecretsUnknown) -> None:
@@ -2107,7 +2114,9 @@ class LiveTools:
             self._queued = queued = (obs, screen_summary(obs), keys, gen)
         if queued is not None and self.h.context_ok():
             obs, text = queued[0], queued[1]
-            if await self.h.write_context(text) and self._queued is queued and self._gen == queued[3]:
+            topic, rules = topics.app_rules(obs.window.app if obs.window is not None else "", self.rules_sent)
+            if await self.h.write_context(text + rules) and self._queued is queued and self._gen == queued[3]:
+                self.rules_sent.update({topic} - {""})
                 self._tell(obs)
                 n = len(summary_controls(obs.table, obs.frame)[0])
                 log.info("screen summary sent (%d controls)", n)

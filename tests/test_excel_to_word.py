@@ -22,7 +22,7 @@ import pytest
 
 from tests.test_skills_office import (FakeDoc, FakeExcel, _gone, _installed, com, ctx, run)  # noqa: F401
 from voxling.brain import prompt
-from voxling.brain.live import prompt as live_prompt
+from voxling.brain.live import prompt as live_prompt, topics
 from voxling.skills import office
 from voxling.skills.base import REGISTRY, load_all
 from voxling.skills.runner import CATALOGUE_BUDGET, SkillRunner, catalogue
@@ -241,7 +241,7 @@ def test_the_prompts_send_new_text_to_word_new_in_the_users_language():
     assert "Write it in the language the user is speaking" in workflow and "right to left" in workflow
     assert "Never use office.word_replace (it only swaps words a document already has)" in workflow
     assert ("new text you wrote (a summary, notes, a letter) in a new Word document: office.word_new with title and "
-            "paragraphs, never office.word_replace or office.do") in live_prompt._SKILLS
+            "paragraphs, never office.word_replace or office.do") in topics.RULES["office"]
     load_all()
     listing = catalogue(REGISTRY)
     assert len(listing.encode()) <= CATALOGUE_BUDGET

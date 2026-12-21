@@ -712,10 +712,10 @@ def test_ask_grok_cursor_or_grok_build_reaches_grok_build(monkeypatch):
 
 def test_the_prompts_name_grok_build_once_with_its_other_names():
     from voxling.brain import prompt as text_prompt
-    from voxling.brain.live import prompt as live_prompt
+    from voxling.brain.live import topics
 
-    for module in (text_prompt, live_prompt):
-        source = Path(module.__file__).read_text(encoding="utf-8")
+    # The live model reads its copy with the rules tool (topics.ASK_APPS).
+    for source in (Path(text_prompt.__file__).read_text(encoding="utf-8"), topics.ASK_APPS):
         line = next(ln for ln in source.splitlines() if '"Ask ChatGPT …"' in ln)
         assert line.count("Grok Build") == 1 and '"ask Grok …"' in line and '"ask Cursor …"' in line
 

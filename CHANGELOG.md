@@ -34,6 +34,16 @@ draft releases.
 
 ### Fixed
 
+- **Conversations cost less per reply, and the cost shown is the real one.**
+  Every reply of the live model re-reads the whole conversation, so Voxling
+  now sends a much shorter standing instruction (25 KB instead of 43 KB): the
+  rules for decks, drawing, email, calendar, YouTube, installs and the like
+  come only when that kind of work starts. Long conversations are trimmed
+  earlier, and screen pictures go out less often while a step is still
+  running. The cost in a conversation and in Settings > Spending now counts
+  everything Google bills, which on Gemini Live is about twice what it showed
+  before.
+
 - **Installing a program is smooth and honest.** Once you say yes to an
   install, Voxling says it has started ("Installing Grok Build, this can take
   a minute") and gives a short update while it runs, instead of going quiet,

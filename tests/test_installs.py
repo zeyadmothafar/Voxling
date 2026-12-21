@@ -515,6 +515,10 @@ def test_the_prompts_offer_installs_and_never_say_they_cannot_run_commands():
 
     for text in (prompt.system_prompt("background", "pixels", "", skills="x"),
                  live_prompt.system_instruction("background", skills="x")):
+        if "Rules for some kinds of work" in text:  # live: the rules tool brings them
+            from voxling.brain.live import topics
+
+            text += "\n" + topics.RULES["installs"]
         low = text.lower()
         assert "apps.install" in text and "never say you can't" in low
         assert "never the linux or mac one" in low and "never call a bash command a windows one" in low
