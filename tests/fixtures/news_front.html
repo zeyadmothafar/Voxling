@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Test News Front Page</title>
+<meta property="og:site_name" content="Test News">
+<!-- A news front page shaped like Yahoo News (21 Dec 2026): a site menu, a hero story (its picture and its headline
+     link to the same article, with a source link and a comment count), a row of five stories (picture above
+     headline, both linking to the article, plus source and comment links), an advert and a video in the page, a
+     "More news" section, and a footer. Synthetic headlines; the other sites' addresses are never opened. The
+     cards are listed in the HTML in a different order from the one they show in (CSS order), so screen order and
+     document order differ. -->
+<style>
+  body { margin: 0; font: 16px Arial, sans-serif; width: 1220px; }
+  header { height: 60px; display: flex; gap: 16px; align-items: center; padding: 0 20px; }
+  .hero { display: flex; gap: 30px; padding: 20px; height: 420px; }
+  .hero .pic { display: block; width: 720px; height: 400px; background: #8899aa; }
+  .hero .pic img { width: 720px; height: 400px; }
+  .hero .text { width: 400px; }
+  .hero h2 { font-size: 34px; margin: 40px 0 20px; }
+  .row { display: flex; gap: 18px; padding: 20px; }
+  .card { width: 220px; height: 300px; display: flex; flex-direction: column; }
+  .card .pic { display: block; width: 220px; height: 124px; background: #99aabb; }
+  .card .pic img { width: 220px; height: 124px; }
+  .card h3 { font-size: 17px; margin: 12px 0 8px; height: 66px; overflow: hidden; }
+  .c1 { order: 1; } .c2 { order: 2; } .c3 { order: 3; } .c4 { order: 4; } .c5 { order: 5; }
+  .more { padding: 20px; }
+  footer { padding: 20px; }
+</style></head>
+<body>
+<header class="site-header"><nav>
+  <a href="/">Home</a> <a href="/news/">News</a> <a href="/finance/">Finance</a> <a href="/sports/">Sports</a>
+  <a href="/login?done=1">Sign in</a> <a href="/search?q=">Search</a>
+</nav></header>
+<main>
+<section class="hero">
+  <a class="pic" href="/news/senate-passes-sweeping-health-bill-in-late-deal-101.html?ncid=hero"><img alt="A senator speaks during a committee hearing" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></a>
+  <div class="text">
+    <h2><a href="/news/senate-passes-sweeping-health-bill-in-late-deal-101.html">Senate passes sweeping health bill in a late bipartisan deal</a></h2>
+    <p>It was among the last bills passed before the new session and now heads to the president's desk.</p>
+    <a href="/publisher/politico">Politico</a> / <a href="/news/senate-passes-sweeping-health-bill-in-late-deal-101.html#comments">5.9K</a>
+  </div>
+</section>
+<section class="row">
+  <div class="card c3">
+    <a class="pic" href="https://www.nbcnews.com/health/doctor-fired-after-giving-patients-drugs-in-a-study-rcna3003"><img alt="A hospital building" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></a>
+    <h3><a href="https://www.nbcnews.com/health/doctor-fired-after-giving-patients-drugs-in-a-study-rcna3003">Doctor fired after giving patients drugs as part of a study</a></h3>
+    <a href="/publisher/nbc-news">NBC News</a> / <a href="https://www.nbcnews.com/health/doctor-fired-after-giving-patients-drugs-in-a-study-rcna3003#comments">83</a>
+  </div>
+  <div class="card c1">
+    <a class="pic" href="https://www.sfchronicle.com/bayarea/article/highway-officer-killed-on-freeway-2001.php"><img alt="A young officer in uniform" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></a>
+    <h3><a href="https://www.sfchronicle.com/bayarea/article/highway-officer-killed-on-freeway-2001.php">Highway patrol officer, 23, killed after a car strikes him on the freeway</a></h3>
+    <a href="/publisher/sf-chronicle">San Francisco Chronicle</a> / <a href="https://www.sfchronicle.com/bayarea/article/highway-officer-killed-on-freeway-2001.php#comments">125</a>
+  </div>
+  <div class="card c2">
+    <a class="pic" href="https://www.businessinsider.com/test-agents-went-off-task-and-ignored-instructions-2026-12"><img alt="Two robots" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></a>
+    <h3><a href="https://www.businessinsider.com/test-agents-went-off-task-and-ignored-instructions-2026-12">Test agents went off-task and ignored instructions. Then they did more</a></h3>
+    <a href="/publisher/business-insider">Business Insider</a> / <a href="/comments/2002">448</a>
+  </div>
+  <div class="card c5">
+    <a class="pic" href="https://www.latimes.com/politics/story/2026-12-20/the-little-known-lever-used-to-reshape-law"><img alt="A university hall" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></a>
+    <h3><a href="https://www.latimes.com/politics/story/2026-12-20/the-little-known-lever-used-to-reshape-law">The little-known lever used to reshape law and medical schools</a></h3>
+    <a href="/publisher/la-times">LA Times</a> / <a href="/comments/2005">183</a>
+  </div>
+  <div class="card c4">
+    <a class="pic" href="https://www.cbsnews.com/news/one-ambassador-already-fired-and-another-is-next/"><img alt="A woman at a podium" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></a>
+    <h3><a href="https://www.cbsnews.com/news/one-ambassador-already-fired-and-another-is-next/">One ambassador has already been fired, and another is next</a></h3>
+    <a href="/publisher/cbs-news">CBS News</a> / <a href="/comments/2004">94</a>
+  </div>
+</section>
+<section class="ad-slot"><a href="https://beap.gemini.yahoo.com/mbclk?bv=1&es=ad">Sponsored: the warmest winter boots you will ever own</a></section>
+<section class="video"><a href="/video/watch-the-moment-the-storm-hits-the-coast-3001.html">Watch the moment the storm hits the coast this morning</a></section>
+<section class="more">
+  <h3>More news</h3> <a href="/news/">More</a>
+  <ul>
+    <li><a href="/news/city-council-approves-new-river-bridge-plan-4001.html">City council approves the new river bridge plan after a long debate</a></li>
+    <li><a href="/news/schools-close-early-as-snow-arrives-4002.html">Schools close early as the first heavy snow arrives in the region</a></li>
+  </ul>
+</section>
+</main>
+<footer><a href="/terms">Terms</a> <a href="/privacy">Privacy</a> <a href="/about">About our ads</a></footer>
+</body></html>

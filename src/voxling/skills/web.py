@@ -410,8 +410,18 @@ def _open_now(links: list[str], blank: int, choice: browsers.Choice) -> None:
         tabs([new_tab_page(browser)])
 
 
+def _shown(url: str) -> str:
+    """Host and path, never the query (for the log and the receipt)."""
+    parts = urlsplit(url)
+    path = parts.path.rstrip("/")
+    return _host(url) + (path[:69] + "…" if len(path) > 70 else path)
+
+
 def _open(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     links, blank = _wanted(args)
+    if links:
+        log.info("web.open: %d page(s): %s%s", len(links), ", ".join(_shown(u) for u in links[:MAX_TABS]),
+                 f" and {blank} new tab(s)" if blank else "")
     signed = next((u for u in links if browsers.signed_in_site(urlsplit(u).hostname or "")), "")
     choice = pick_browser(args, ctx, signed or (links[0] if links else ""), "web.open")
     browser = choice.browser
@@ -554,7 +564,9 @@ def _describe_open(a: dict[str, Any]) -> str:
         return f"Open {a.get('url')} in the browser."
     pages = len(urls) + (1 if a.get("url") else 0)
     if pages:
-        return f"Open {pages} page{'s' if pages != 1 else ''} in new browser tabs."
+        every = ([str(a["url"])] if isinstance(a.get("url"), str) and a.get("url") else []) + urls
+        shown = ", ".join(_shown(u if "://" in u else f"https://{u}") for u in every[:6])
+        return f"Open {pages} page{'s' if pages != 1 else ''} in new browser tabs: {shown}{', ...' if pages > 6 else ''}."
     return f"Open {a.get('count')} new browser tabs."
 
 # =========================================================================== web.calendar
