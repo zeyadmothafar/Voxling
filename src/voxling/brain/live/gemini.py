@@ -437,6 +437,7 @@ class GeminiLiveBackend:
         self._resumable = False  # the last handle update said "resumable now"
         self._go_away_at: float | None = None
         self._calls_here: set[str] = set()  # tool calls of this session
+        self._answered_here: set[str] = set()  # ... whose result went out
         self._old_calls: set[str] = set()  # tool calls of a session before a fresh one: results go out as notes
         self._history: collections.deque[tuple[str, str]] = collections.deque(maxlen=HISTORY_LINES)
         self._in_text = ""
@@ -559,6 +560,23 @@ class GeminiLiveBackend:
         self._out.append(_Out("text", _dumps({"realtimeInput": {"text": text}})))
         self._kick()
 
+    def diagnostics(self) -> str:
+        """For the log when the model answers nothing to a note: what this end still holds."""
+        waiting = sum(1 for m in self._out if m.kind in ("text", "tool", "context"))
+        return (f"unanswered_calls={len(self._calls_here - self._answered_here)} queued={waiting} "
+                f"service_voice={self._voice_active} turn_in_progress={self._context_blocked}")
+
+    async def send_turn(self, text: str) -> None:
+        """A note as a whole user turn of its own (``clientContent`` with ``turnComplete``), which asks for an
+        answer at once, rather than typed input in the live stream (``send_text``). Voxling's stronger nudge after
+        a reminder that got no answer at all (``LiveSession._strong_nudge``). It goes out in order with the rest,
+        as typed text does (never held back like a screen note)."""
+        if not text or self._state == "closed" or self._closing:
+            return
+        message = {"clientContent": {"turns": [{"role": "user", "parts": [{"text": text}]}], "turnComplete": True}}
+        self._out.append(_Out("text", _dumps(message)))
+        self._kick()
+
     async def send_context(self, text: str) -> None:
         """Add text to the conversation without starting a turn.
 
@@ -602,6 +620,7 @@ class GeminiLiveBackend:
             self._kick()
             return
         message = {"toolResponse": {"functionResponses": [{"id": call_id, "name": name, "response": response}]}}
+        self._answered_here.add(str(call_id))
         self._out.append(_Out("tool", _dumps(message)))
         self._kick()
 
@@ -1143,6 +1162,7 @@ class GeminiLiveBackend:
         self._context_blocked = False
         self._old_calls |= self._calls_here
         self._calls_here.clear()
+        self._answered_here.clear()
         keep: list[_Out] = []
         for item in self._out:
             if item.kind == "tool":
