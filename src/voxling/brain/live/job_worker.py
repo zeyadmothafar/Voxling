@@ -28,6 +28,7 @@ import httpx
 
 from ...core.types import Usage
 from .base import ToolSpec
+from .task_record import TaskRecord, is_follow_up, keep
 
 log = logging.getLogger("voxling.live.worker")
 
@@ -61,10 +62,15 @@ SCREEN_SPEC = ToolSpec(
 )
 BRAIN_RULES = (
     "Plan the whole request first, then do it in as few steps as the results allow: one whole-job skill when one "
-    "covers it (its summary says what it does in one call), else one skill per part. For work inside an app that no "
-    "skill covers, call screen_job with that part of the job; use act only for a line or two on controls the "
-    "screen notes list (open an app, press a key). Never repeat a step that already worked. Call finish as soon "
-    "as every part is done or something cannot be done.\n\n"
+    "covers it (its summary says what it does in one call), else one skill per part. Work inside an app or a web "
+    "page that no skill covers (a form, a dialog, a list, an app you do not know, Teams' or a web app's own screen) "
+    "goes to screen_job with that part of the job, even when the screen note lists its controls: it sees the "
+    "window, works it and checks the result. Use act only to open an app or press one key. Never repeat a step "
+    "that already worked. Call finish as soon as every part is done or something cannot be done.\n"
+    "A follow-up to an earlier task (\"make them longer\", \"email that file\", \"move that event\") works on what "
+    "that task made, as Voxling's record of it lists (paths, events, drafts): never search the Desktop or the "
+    "user's folders for them. To change documents it made, read them with office.word_read (paths: the record's "
+    "paths), write the new texts yourself, then call office.word_rewrite once with every document.\n\n"
 )
 # True inside the worker's task: its own steps pass the "a job is running" guards, and look sends no picture to
 # the live model.
@@ -106,6 +112,17 @@ class JobOutcome:
     usd: float = 0.0
     asking: dict | None = None  # the step result that needs the user's yes ("waiting")
     seconds: float = 0.0
+    record: TaskRecord | None = None  # what the job made and touched, step by step (``task_record``)
+
+    @property
+    def outcome(self) -> str:
+        """What the live model may say, worked out from the steps' evidence, not from the worker's words: verified
+        (it ended done and every change it made was read back or checked), not_verified (done, but a change was not
+        confirmed; or the worker never said it was done), failed, asking, waiting, stopped."""
+        if self.state == "done":
+            unproven = self.record is not None and bool(self.record.unverified)
+            return "not_verified" if unproven else "verified"
+        return {"unconfirmed": "not_verified"}.get(self.state, self.state)
 
 
 Step = Callable[[str, dict], Awaitable[dict]]
@@ -296,7 +313,8 @@ class JobWorker:
     def __init__(self, model: Any, *, system: str, tools: Sequence[ToolSpec], step: Step,
                  progress: Callable[[str], None] | None = None, should_stop: Callable[[], bool] | None = None,
                  book: Callable[[str, Usage, float], None] | None = None, max_steps: int = MAX_STEPS,
-                 skills: Any = None, describe: Callable[[str, Any], str] | None = None, brain: bool = False) -> None:
+                 skills: Any = None, describe: Callable[[str, Any], str] | None = None, brain: bool = False,
+                 records: list[TaskRecord] | None = None) -> None:
         """``describe``: a skill call's own sentence ("Save the active workbook to Desktop."), for progress.
         ``brain``: the strong worker: it plans first and hands work in an app no skill covers to ``screen_job``,
         and only skill and screen steps are reported as progress (they are the steps a user would name)."""
@@ -315,6 +333,12 @@ class JobWorker:
         self.max_steps = max_steps
         self.paused: list[dict] | None = None  # the job so far, when it stopped to ask the user (``resume``)
         self.request = ""
+        self._more: list[str] = []  # requests added while the job runs (``add``)
+        self.records = records  # the conversation's task records: this job's goes in when it starts
+        self.record = TaskRecord("")
+        self._follow_up = False  # the request refers to what an earlier task made
+        self._searches_held: set[str] = set()  # searches refused once in a follow-up (``_held_search``)
+        self.ended = False  # the job has ended (or is ending): nothing more can join it
 
     def _said(self, name: str, args: dict) -> str:
         if self.describe is None:
@@ -331,6 +355,11 @@ class JobWorker:
 
     async def run(self, request: str, background: str = "") -> JobOutcome:
         self.request = request.strip()
+        earlier = [r for r in (self.records or []) if r.files or r.events or r.drafts]
+        self._follow_up = bool(earlier) and is_follow_up(self.request)
+        self.record = TaskRecord(" ".join(self.request.split())[:300])
+        if self.records is not None:
+            keep(self.records, self.record)
         first = f"The request: {request.strip()}"
         if background.strip():
             first = f"{background.strip()}\n\n{first}"
@@ -342,13 +371,31 @@ class JobWorker:
         contents, self.paused = self.paused or [], None
         if not contents:
             return await self.run(answer)
+        self.record.question = ""
         last = contents[-1]
         last["parts"] = list(last.get("parts") or []) + [{"text": (
             f"The user answered: {answer.strip()[:600]}. Go on with the job from where it stopped (call the step "
             "that asked again now that it is answered); never redo a step that already worked.")}]
         return await self._go(contents)
 
+    def add(self, text: str) -> bool:
+        """The user asked for more while this job runs ("and zip them", or the live model split one request in two):
+        it joins this job, read before the worker's next reply, and the one outcome covers both. False when the job
+        has ended (its end is on its way)."""
+        text = " ".join(str(text or "").split())[:1200]
+        if self.ended or not text:
+            return False
+        self._more.append(text)
+        return True
+
     async def _go(self, contents: list[dict]) -> JobOutcome:
+        self.ended = False
+        try:
+            return await self._steps(contents)
+        finally:
+            self.ended = True
+
+    async def _steps(self, contents: list[dict]) -> JobOutcome:
         started = time.monotonic()
         out = JobOutcome("failed")
         nudged = False
@@ -361,6 +408,17 @@ class JobWorker:
                 if out.calls >= self.max_steps:
                     out.state, out.summary = "failed", "The job took too many steps and was stopped before the end."
                     return out
+                if self._more:
+                    more, self._more = self._more, []
+                    self.request = (self.request + " + " + " / ".join(more))[:2000]
+                    self.record.goal = (self.record.goal + " + " + " / ".join(more))[:400]
+                    last = contents[-1] if contents and contents[-1].get("role") == "user" else None
+                    part = {"text": "While you work, the user also asked (do it as part of this job; finish only when "
+                                    "this is done too): " + " / ".join(more)}
+                    if last is None:
+                        contents.append({"role": "user", "parts": [part]})
+                    else:
+                        last["parts"] = list(last.get("parts") or []) + [part]
                 content, usage = await self.model.next(self.system, self.tools, contents)
                 out.calls += 1
                 out.usage.input_tokens += usage.input_tokens
@@ -387,6 +445,13 @@ class JobWorker:
                 for call in calls:
                     name = str(call.get("name") or "")
                     args = call.get("args") if isinstance(call.get("args"), dict) else {}
+                    if name == FINISH and self._more:  # the user asked for more while it finished: go on
+                        resp = {"name": FINISH, "response": {"ok": False, "error": "Not finished: while you worked "
+                                                             "the user asked for more (below). Do it, then finish."}}
+                        if call.get("id"):
+                            resp["id"] = call["id"]
+                        responses.append({"functionResponse": resp})
+                        continue
                     if name == FINISH:
                         ok = args.get("ok") is True
                         ended = JobOutcome("done" if ok else "failed", str(args.get("summary") or "")[:800])
@@ -399,6 +464,18 @@ class JobWorker:
                     if seen[key] > REPEATS and name != "look":
                         result = {"ok": False, "error": "This exact step already ran; it will not run again. Do the "
                                   "next step differently, or call finish and say what did not work."}
+                    elif self.brain and name == "act" and _clicks_in_an_app(args):
+                        # 22 Dec 2026 bench: told to use screen_job for an app no skill covers, the worker clicked
+                        # with act anyway, each click stopped for the user's yes, and nothing checked the form.
+                        result = {"ok": False, "error": (
+                            "Not run: clicking, typing and scrolling inside an app goes to screen_job (it sees the "
+                            "window, works it and checks the result). Call screen_job with this part of the job in "
+                            "plain words. act is only for opening an app or pressing one key.")}
+                    elif self._held_search(name, args):
+                        result = {"ok": False, "error": (
+                            "Not run: this request follows up an earlier task, and Voxling's record says what it made: "
+                            f"{self._record_paths()}. Work on those; never search the user's folders for them. Only "
+                            "if the user named another file in this request, call this again with the same arguments.")}
                     elif name in self.skill_names:
                         self.progress(self._said(name, args) or _label("skill", {"name": name}))
                         result = await self.step("skill", {"name": name, "args": args})
@@ -409,6 +486,7 @@ class JobWorker:
                             self.progress(_label(name, args))
                         result = await self.step(name, args)
                     out.steps += 1
+                    self._record(name, args, result)
                     if isinstance(result, dict) and isinstance(result.get("needs_confirmation"), dict):
                         ended = JobOutcome("waiting", "", asking=result)
                         break
@@ -433,6 +511,72 @@ class JobWorker:
                 contents.append({"role": "user", "parts": responses})
         finally:
             out.seconds = time.monotonic() - started
+            out.record = self.record
+            self.record.outcome = out.outcome
+            if out.state in ("done", "failed", "unconfirmed") and (out.summary or "").strip():
+                self.record.summary = " ".join(out.summary.split())[:400]
+
+
+    _SEARCHES = frozenset({"files.find", "files.list", "files.find_and_read"})
+
+    def _held_search(self, name: str, args: dict) -> bool:
+        """In a follow-up ("make them longer"), the first search of the user's folders is not run: the record says
+        what the earlier task made (21 Dec 2026: "make the summaries more detailed" opened files in an unrelated
+        private folder). The same call again runs: the user may have named another file."""
+        if not self._follow_up or name not in self._SEARCHES:
+            return False
+        key = name + json.dumps(args, sort_keys=True, ensure_ascii=False, default=str)
+        if key in self._searches_held:
+            return False
+        self._searches_held.add(key)
+        log.info("job worker: a search in a follow-up was held (%s)", name)
+        return True
+
+    def _record_paths(self) -> str:
+        items: list[str] = []
+        for r in (self.records or [])[:-1][-4:]:
+            items += r.files + r.events + r.drafts
+        return "; ".join(dict.fromkeys(items))[:900] or "nothing recorded"
+
+    def _record(self, name: str, args: dict, result: Any) -> None:
+        """A step into the task record, with what it proves (``evidence.skill_verdict`` for a skill, the screen
+        worker's own check for a screen job)."""
+        from ..evidence import skill_verdict
+
+        res = result if isinstance(result, dict) else {}
+        verdict: bool | None = None
+        if name in self.skill_names:
+            verdict = skill_verdict(res)
+        elif name == SCREEN:
+            verdict = True if res.get("ok") and res.get("status") == "done" else None
+        elif name == "act":  # keys and clicks were sent: a change nothing confirmed until a check says yes
+            verdict = False if res.get("ok", "error" not in res) is not False else None
+        elif name == "check" and str(res.get("answer") or "") == "yes":
+            self.record.verified.extend(x for x in self.record.unverified if x not in self.record.verified)
+            self.record.unverified.clear()  # the check saw the request done: it proves the changes before it
+            return
+        try:
+            self.record.add_step(name, args, res, self._said(name, args), verdict)
+            if res.get("count_short"):  # six documents asked, one made: not done as asked
+                short = " ".join(str(res.get("count_check") or "fewer were made than asked").split())[:160]
+                if short not in self.record.unverified:
+                    self.record.unverified.append(short)
+        except Exception:  # noqa: BLE001 - the record never stops a job
+            log.debug("job worker: recording a step failed", exc_info=True)
+
+
+_SCREEN_VERBS = frozenset({"click", "double", "type", "paste", "scroll", "drag", "move", "focus"})
+
+
+def _clicks_in_an_app(args: dict) -> bool:
+    """An act call whose lines work an app's controls (click, type, scroll...), not just open an app or press keys."""
+    lines = args.get("lines") if isinstance(args, dict) else None
+    if isinstance(lines, str):
+        lines = lines.splitlines()
+    if not isinstance(lines, list):
+        return False
+    verbs = {str(line).strip().split(" ", 1)[0].lower() for line in lines if str(line).strip()}
+    return bool(verbs & _SCREEN_VERBS)
 
 
 def _question(result: dict) -> str:
@@ -449,24 +593,34 @@ def _label(name: str, args: dict) -> str:
 
 
 def job_note(out: JobOutcome) -> str:
-    """The [Voxling] note the live model gets when a job ends (it speaks the outcome from it)."""
+    """The [Voxling] note the live model gets when a job ends (it speaks the outcome from it). It starts with the
+    outcome worked out from the steps' evidence (``JobOutcome.outcome``) and carries Voxling's record of what the
+    job made, so a follow-up knows the files (``task_record``)."""
     summary = " ".join((out.summary or "").split())
+    rec = out.record.brief(600) if out.record is not None and not out.record.empty else ""
+    made = f" Record: {rec}" if rec and out.state in ("done", "unconfirmed", "failed") else ""
+    if out.state == "done" and out.outcome == "verified":
+        return (f"[Voxling] Outcome verified. The job finished and Voxling checked it: {summary or 'done.'}{made} "
+                "Tell the user in a sentence or two.")
     if out.state == "done":
-        return f"[Voxling] The job finished: {summary or 'done.'} Tell the user in a sentence or two."
+        unproven = "; ".join(out.record.unverified) if out.record is not None else ""
+        return (f"[Voxling] Outcome not_verified. The worker says: {summary or 'done.'} But nothing confirmed: "
+                f"{unproven or 'its last change'}.{made} Tell the user what was done and that it could not be "
+                "checked; never say it is done.")
     if out.state == "waiting" and out.asking:
         ask = out.asking.get("needs_confirmation") or {}
-        return ("[Voxling] The job stopped before a step that needs the user's yes: "
+        return ("[Voxling] Outcome waiting. The job stopped before a step that needs the user's yes: "
                 f"{str(ask.get('what') or 'a step')[:200]}. Ask them now in a few words; after a yes call confirm "
                 f"with id {ask.get('id', '')!s} and approved true (no: approved false). The steps before it are done; "
                 "once it has run, do what is left of the request.")
     if out.state == "asking":
-        return (f"[Voxling] The job stopped to ask the user: {out.summary or 'a question'} Ask them now in a few "
-                "words. When they answer, call task with op delegate and text: their answer; the job goes on from "
-                "where it stopped (its steps so far stay done).")
+        return (f"[Voxling] Outcome asking. The job stopped to ask the user: {out.summary or 'a question'} Ask them "
+                "now in a few words. When they answer, call task with op delegate and text: their answer; the job "
+                "goes on from where it stopped (its steps so far stay done).")
     if out.state == "stopped":
-        return "[Voxling] The job was stopped."
+        return "[Voxling] Outcome stopped. The job was stopped."
     if out.state == "unconfirmed":
-        return (f"[Voxling] The job ended, but nothing confirms that it worked: {summary} Tell the user what was "
-                "done and that it is not confirmed; never say it is done.")
-    return (f"[Voxling] The job did not work: {summary or 'it did not finish.'} Tell the user plainly what did not "
-            "happen; never say it is done.")
+        return (f"[Voxling] Outcome not_verified. The job ended, but nothing confirms that it worked: {summary}{made} "
+                "Tell the user what was done and that it is not confirmed; never say it is done.")
+    return (f"[Voxling] Outcome failed. The job did not work: {summary or 'it did not finish.'}{made} Tell the user "
+            "plainly what did not happen; never say it is done.")

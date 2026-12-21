@@ -62,6 +62,7 @@ from ...win.capture import CaptureError
 from ..stall import run_blocking, within
 from .base import LiveBackend, LiveEvent, LiveUsage, Microphone, Speaker
 from . import done_claim
+from . import job_worker
 from . import next_step
 from . import keep_language as keep
 from .prompt import (DialectTrack, asked_language, done_question, language_code, language_name, named_languages,
@@ -308,6 +309,15 @@ def _tidy_caption(text: str) -> str:
     return " ".join(out)
 
 
+# The done gate (``done_claim``; Settings > Conversation > "No 'done' before the check", ``live_done_gate``): while a
+# worker job runs, or after a step or job nothing verified, the live model's audio waits until its words show no claim
+# that it is done. Audio is let go at each sentence end the transcript shows without a claim, at the end of the turn,
+# or after HOLD_MAX_S (a transcript that lags); a claim drops what is held and the rest of the turn, so the user never
+# hears it, and the model is corrected. Measured 22 Dec 2026 on gemini-4-live: the words come ~1 s after the audio.
+HOLD_MAX_S = 2.0
+_SENTENCE_STOP = re.compile(r"[.!?\u061f;:]\s*$|[.!?\u061f]\s")
+
+
 def job_worker_started(tools: Any) -> bool:
     """The job just started runs on the job worker (not the planner, whose start result is answered as before)."""
     return bool(getattr(getattr(tools, "job", None), "_voxling_worker", False))
@@ -435,6 +445,23 @@ class LiveSession:
         self._claim_what = ""
         self._claim_said = ""
         self._claim_fixed = False
+        self._hold: list[bytes] = []  # the model's audio held by the done gate, not played yet
+        self._hold_at: float | None = None  # when the oldest held piece came
+        self._hold_text = ""  # the words that came since the held audio was last let go
+        self._claim_muted = False  # a claim was caught in this turn: its audio and captions are dropped
+        # The hand-off ("I'm on it") is not held: its words come ~1 s after its audio, and holding it put the first
+        # word at ~2 s. Gemini ends the turn at the tool call and speaks in the next one, so the exemption lasts
+        # until the end of the first turn after task that spoke. It is still read: a claim in it is cut off at once.
+        self._handoff_turn = False
+        self._handoff_spoke = False
+        # What the done gate did in this conversation (the bench reads these): claims dropped before a word of them
+        # was played, claims caught after some audio had been played, holds let go by HOLD_MAX_S, the waits (s).
+        self.claims_stopped = 0
+        self.claims_heard = 0
+        self.holds_blind = 0
+        self.hold_waits: list[float] = []
+        self.task_outcomes: list[str] = []  # how each worker job ended (JobOutcome.outcome)
+        self._confirmed_unproven = False  # the next confirmed act finishes a worker job's step: not proof
         self._screen_black = False  # the last frame was all black (protected or exclusive full-screen)
         self._cancel_why = "stop"  # why running tools were cancelled: "stop" (Esc twice) or "takeover"
         self._camera = None  # a CameraSource while the user has the camera on; frames come from it
@@ -1307,7 +1334,9 @@ class LiveSession:
             self._progress += 1
             self._last_out_at = now
         if k == "audio":
-            if ev.audio and not self._drop_audio:
+            if self._handoff_turn and ev.audio:
+                self._handoff_spoke = True
+            if ev.audio and not self._drop_audio and not self._hold_audio(ev.audio, now):
                 d.speaker.play(ev.audio)
             self._finish_in()
             self._awaiting = False
@@ -1348,10 +1377,16 @@ class LiveSession:
             if self._claim_state:
                 self._claim_said += piece
                 self._watch_claim()
+            if self._hold and not self._claim_muted:
+                self._hold_text += piece
+                if _SENTENCE_STOP.search(self._hold_text):
+                    self._release_hold(now)  # a whole new sentence and no claim in it: let it be heard
             self._awaiting = False
             self._last_activity = now
             if ev.final:
                 self._finish_out()
+            elif self._claim_muted:
+                pass  # a caught claim is not shown either
             else:
                 # Whole sentences only: a caption growing word by word ("The", "The draft",
                 # "The draft email...") reads like stuttering next to the voice.
@@ -1378,8 +1413,12 @@ class LiveSession:
             self._stall_checked = self._progress
             log.info("live: the service interrupted the model's answer")
             self._drift_turn_over()
+            self._hold, self._hold_at, self._hold_text = [], None, ""
             d.speaker.flush()
             self._finish_out()
+            self._claim_muted = False
+            if self._handoff_spoke:
+                self._handoff_turn = self._handoff_spoke = False
         elif k == "tool_call":
             self._turn_tools += 1
             self._finish_in()
@@ -1402,7 +1441,15 @@ class LiveSession:
             self._drop_audio = False
             if self._limit_end_at is not None and self._limit_heard:
                 self._limit_said = True  # the goodbye was said: end once it has been heard
+            if self._hold and not self._claim_muted:
+                self._release_hold(now)  # the whole turn was read: no claim in it
+            self._hold, self._hold_at, self._hold_text = [], None, ""
             self._finish_out()
+            self._claim_muted = False
+            if self._handoff_spoke:  # the hand-off was said: from the next turn on, hold
+                self._handoff_turn = self._handoff_spoke = False
+            if self._claim_state == done_claim.RUNNING:
+                self._claim_said, self._claim_fixed = "", False  # while a job runs every turn is checked again
             self._awaiting = self._reply_since is not None
             self._turn_ended()
         elif k == "usage":
@@ -1670,8 +1717,33 @@ class LiveSession:
         else:
             self._spawn(self._send_text_safe(text))
 
+    def _worker_running(self) -> bool:
+        """A job runs on the job worker now."""
+        return bool(self.tools.job_running and job_worker_started(self.tools))
+
+    def task_outcome(self, outcome: str, note: str) -> None:
+        """A worker job ended (``JobOutcome.outcome``), before its end goes to the model: verified lifts the done
+        gate; not_verified, failed and stopped keep it up, so a "done" in the report is stopped and corrected."""
+        state = {"not_verified": done_claim.UNVERIFIED, "failed": done_claim.FAILED,
+                 "stopped": done_claim.FAILED}.get(outcome, "")
+        self._claim_state, self._claim_said, self._claim_fixed = state, "", False
+        self._claim_what = " ".join(str(note or "").removeprefix("[Voxling] ").split())[:300] if state else ""
+        self._handoff_turn = self._handoff_spoke = False  # the report is a turn of its own
+        # A job that stopped for the user's yes: the step they approve runs on confirm, and clicks and keys sent that
+        # way are not proof (22 Dec bench: "I have successfully recorded the expense" after a confirmed act).
+        self._confirmed_unproven = outcome == "waiting"
+        self.task_outcomes.append(outcome)
+
     def _note_step_state(self, name: str, result: dict[str, Any]) -> None:
         """After an acting step: is it one the model must not call done (failed, unconfirmed, still running)?"""
+        if job_worker.IN_WORKER.get():
+            return  # a step of the worker's job: the job's outcome decides (``task_outcome``)
+        if name == "task":
+            if isinstance(result, dict) and result.get("started") is True and self._worker_running():
+                self._claim_state, self._claim_said, self._claim_fixed = done_claim.RUNNING, "", False
+                self._claim_what = "Voxling's worker is still doing the job; its result comes when it ends."
+                self._handoff_turn, self._handoff_spoke = True, False
+            return
         if name == "check" and isinstance(result, dict):
             # The model's own look at whether it worked: "no" or unsure is the request's latest evidence.
             answer = str(result.get("answer") or "")
@@ -1694,8 +1766,13 @@ class LiveSession:
             state = done_claim.UNVERIFIED  # an install or a command: no look at the screen can confirm it later
         elif result.get("count_short"):
             state = done_claim.SHORT  # fewer documents, tabs or summaries than the user asked for
+        elif (name == "confirm" and self._confirmed_unproven and not result.get("skill")
+              and result.get("verified") is not True):
+            state = done_claim.UNVERIFIED  # the approved step of a worker job: keys and clicks sent, nothing checked
         else:
             state = ""
+        if name == "confirm":
+            self._confirmed_unproven = False
         self._claim_state, self._claim_said, self._claim_fixed = state, "", False
         self._claim_what = str(result.get("count_check") if state == done_claim.SHORT else
                                result.get("error") or result.get("summary") or result.get("note") or "")[:300]
@@ -1706,6 +1783,33 @@ class LiveSession:
         self._claim_state, self._claim_said, self._claim_fixed = done_claim.UNCONFIRMED, "", False
         self._claim_what = f"The check of the screen said: {why}" if why else ""
 
+    def _gate_on(self) -> bool:
+        return bool(getattr(self.d.settings, "live_done_gate", True))
+
+    def _hold_audio(self, pcm: bytes, now: float) -> bool:
+        """The done gate: hold this piece of the model's audio (True) while its words may still claim done."""
+        guarded = (bool(self._claim_state) and not self._claim_fixed and not self._handoff_turn
+                   and self._gate_on())
+        if not guarded:
+            if self._hold:
+                self._release_hold(now)
+            return False
+        self._hold.append(pcm)
+        if self._hold_at is None:
+            self._hold_at = now
+        elif now - self._hold_at >= HOLD_MAX_S:
+            self.holds_blind += 1
+            self._release_hold(now)
+        return True
+
+    def _release_hold(self, now: float) -> None:
+        held, self._hold, self._hold_text = self._hold, [], ""
+        if self._hold_at is not None:
+            self.hold_waits.append(max(0.0, now - self._hold_at))
+        self._hold_at = None
+        for pcm in held:
+            self.d.speaker.play(pcm)
+
     def _watch_claim(self) -> None:
         """The model tells the user it worked right after a step that failed, is unconfirmed or still runs:
         correct it once, at once (like the language-drift catch)."""
@@ -1714,7 +1818,20 @@ class LiveSession:
         self._claim_fixed = True
         if self._timing is not None:
             self._timing.done_fixes += 1
-        log.info("live: the model said it was done, but the latest step was %s; corrected it", self._claim_state)
+        heard = not self._hold
+        if self._gate_on():
+            # What is held is dropped with the rest of this turn (audio and captions); a claim let go already (a
+            # lagging transcript, or the hand-off turn) is cut off now.
+            if heard:
+                self.claims_heard += 1
+                self.d.speaker.flush()
+            else:
+                self.claims_stopped += 1
+            self._hold, self._hold_at, self._hold_text = [], None, ""
+            self._drop_audio = True
+            self._claim_muted = True
+        log.info("live: the model said it was done, but the latest step was %s; corrected it (%s)", self._claim_state,
+                 "cut off" if heard else "not heard")
         text = done_claim.correction(self._claim_state, self._claim_what) + self._language_reminder()
         if self._tool_tasks:
             # A tool call of the model's is open: the correction goes with its result.
@@ -1785,6 +1902,9 @@ class LiveSession:
                              + "\n".join(f"- {line}" for line in self._job_steps[-12:]))
             else:
                 parts.append("No step was done for it yet.")
+        record = self.tools.record_brief()
+        if record:
+            parts.append("Voxling's record of the latest jobs (what they made and where), newest last:\n" + record)
         name = self.reply_language()
         if name and not self._english_by_settings(name):
             parts.append(f"Keep speaking {self._speak_as()}, as before.")
@@ -1910,6 +2030,10 @@ class LiveSession:
         line = _tidy_caption(" ".join(self._out_line.split()))
         self._out_line = ""
         self._out_shown = ""
+        if line and self._claim_muted:
+            log.info("live: a turn that claimed done before anything verified it was not played (%d chars)", len(line))
+            self._history.record("say", "(not played: it claimed done before Voxling verified it)")
+            return
         if line:
             self._note_said(line)
             self._history.record("say", line)
@@ -2103,6 +2227,9 @@ class LiveSession:
         self._back_at = None  # a new request: that the connection came back is old news
         self._drift_fixes = 0
         self._claim_state, self._claim_said, self._claim_fixed = "", "", False
+        if self._worker_running():  # the user asked something else while a job runs: it is still not done
+            self._claim_state = done_claim.RUNNING
+            self._claim_what = "Voxling's worker is still doing the job; its result comes when it ends."
         self._job_gave_up_checked = False
         self._next_plan, self._strong_mark = None, None
         self.record_outcome("done")  # a new request: how the last one ended is no longer the end
@@ -2243,6 +2370,12 @@ class LiveSession:
     # ------------------------------------------------------------------ the next step (next_step)
 
     def _next_step_on(self) -> bool:
+        """The fast model names the next step of a stalled request (``next_step``). Not while a job worker plans
+        (a worker job runs, or a lean conversation where the worker does every job): it plans every step itself,
+        and on 21 Dec 2026 the nudge named a skill that does not exist. The live model's own steps keep it: with
+        it off for the whole conversation, a "Continue" stalled after "I'm working on opening..." (22 Dec bench)."""
+        if self._worker_running() or getattr(self.tools, "lean", False):
+            return False
         return bool(getattr(self.d.settings, "live_next_step", True))
 
     async def _plan_next(self, request: str, steps: list[str], said: str) -> next_step.NextStep | None:

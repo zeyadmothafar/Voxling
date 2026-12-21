@@ -26,8 +26,19 @@ _SUCCESS = re.compile(
     r"ready to (?:use|go)|up and running|"
     r"listo|lista|hecho|instalad[oa]|terminad[oa]|completad[oa]|ya est[aá]|funcion[oó]|"
     r"fait|termin[ée]e?|install[ée]e?|fini|finie|pr[eê]te?|r[ée]ussi|c'est bon|"
-    r"klaar|gedaan|ge[iï]nstalleerd|voltooid|gelukt|het werkt)\b", re.I)
-_SUCCESS_AR = re.compile(r"(?:^|\s)(?:تم|خلصت|خلص|خلصنا|انتهى|انتهيت|اكتمل|جاهز|جاهزه|نجح|نجحت|اتثبت|اتنزل|ثبتته|ثبتها)"
+    r"klaar|gedaan|ge[iï]nstalleerd|voltooid|gelukt|het werkt|"
+    # 22 Dec 2026: "I have scheduled it" was said before the request check (P(yes) 0.017) and passed this list.
+    # A step done in the past tense counts as a claim too: made, saved, sent, scheduled...
+    r"(?:i'?ve|i have|it'?s been|has been|have been|was|were|are|is|it'?s|they'?re)\s+(?:\w+\s+)?"
+    r"(?:scheduled|created|saved|sent|made|added|moved|written|drafted|booked|set up|updated|changed|renamed|"
+    r"deleted|attached|summari[sz]ed|opened|put|placed|filled|submitted|replaced|rewritten|extended|lengthened|"
+    r"expanded|exported|copied|zipped|sorted|uploaded|posted)|"
+    r"programad[oa]|guardad[oa]|enviad[oa]|cread[oa]|"
+    r"programm[ée]e?|enregistr[ée]e?|envoy[ée]e?|cr[ée][ée]e?|"
+    r"gepland|opgeslagen|verzonden|verstuurd|aangemaakt)\b", re.I)
+_SUCCESS_AR = re.compile(r"(?:^|\s)(?:تم|خلصت|خلص|خلصنا|انتهى|انتهيت|اكتمل|جاهز|جاهزه|نجح|نجحت|اتثبت|اتنزل|ثبتته|ثبتها|"
+                         r"حفظت|حفظته|حفظتها|انشات|انشاته|انشاتها|ارسلت|ارسلته|ارسلتها|جدولت|جدولته|جدولتها|"
+                         r"عملت|عملته|عملتها|سويت|سويته|سويتها|اضفت|نقلت|كتبت)"
                          r"(?=\s|$|[.,!؟،])")
 # Words that make a sentence say it did not work, or speak of later or of a condition: then it claims nothing.
 _NOT_A_CLAIM = re.compile(

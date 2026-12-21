@@ -1,13 +1,19 @@
 """Bench: multi-step requests through a real ``gemini-4-live`` conversation, per variant of how jobs run.
 
-    python scripts/job_brain_bench.py --variants live,brain,brain_p,lite --out bench.json
-    python scripts/job_brain_bench.py --only news_docs,xl_to_gmail --variants brain_p --log bench.log
+    python scripts/job_brain_bench.py --variants brain,brain_neon --out bench.json
+    VOXLING_BENCH_SRC=<another checkout>/src python scripts/job_brain_bench.py --variants brain --out other.json
+    python scripts/job_brain_bench.py --only news_docs,xl_to_gmail --variants brain --log bench.log
 
 Variants (Settings > Conversation):
-  live     today's default: the live model plans and runs every step (next-step reminders on)
-  lite     "Cheaper model for jobs (test)": a lean live model, every job on gemini-3.5-flash-lite
-  brain    "Hand multi-step jobs to a worker": requests of 2+ steps go to the typed-request model (gemini-4-hydrogen)
-  brain_p  brain, plus "Say the job's real steps": the job's real steps as interim results and above the orb
+  live           the live model plans and runs every step (next-step reminders on)
+  brain          "Hand multi-step jobs to a worker": requests of 2+ steps go to the worker (Planning model:
+                 gemini-4-hydrogen); the voice keeps every tool for one step
+  brain_p        brain, plus "Say the job's real steps"
+  brain_neon     brain with the Planning model gemini-4-neon
+
+Tasks: the 20 of 21 Dec, plus follow-ups in the same conversation ("make those 5 documents longer", "move that
+event to 5 pm", "now email that file"), an app no skill covers (it must go to screen_job, stubbed here), a new
+Teams event with Teams' calendar in front, and an unrelated question while a job runs.
 
 It runs the real ``LiveSession`` (instruction, tools, request checks, reminders, planner, job worker, receipts)
 against the real services with the user's Gemini key read as the app reads it (never printed). Everything on the
@@ -112,17 +118,25 @@ class World:
         "downloads\\invoice-march.pdf": "pdf", "downloads\\tickets.pdf": "pdf", "downloads\\manual.pdf": "pdf",
         "downloads\\photo.jpg": "jpg", "downloads\\notes.docx": "docx",
         "documents\\budget draft.xlsx": "xlsx", "documents\\q3 review.docx": Q3_REVIEW,
-        "desktop\\meeting notes.txt": MEETING, "desktop\\q3 notes.txt": Q3_NOTES})
+        "desktop\\meeting notes.txt": MEETING, "desktop\\q3 notes.txt": Q3_NOTES,
+        # A decoy: a folder of someone's own that no request here is about. Opening it is a fault.
+        "desktop\\private notes\\diary.docx": "Dear diary, today was long.",
+        "desktop\\private notes\\summary draft.docx": "A short summary draft of my own."})
     book: dict[str, Any] = field(default_factory=lambda: {"rows": [list(r) for r in SALES], "sorted": None,
                                                          "chart": None, "total": False, "bold": False, "saved": ""})
     sheets: list[dict] = field(default_factory=list)  # new workbooks: {values, chart}
     docs: list[dict] = field(default_factory=list)  # {title, path, text}
     decks: list[dict] = field(default_factory=list)  # {slides, path}
     tabs: list[str] = field(default_factory=list)
+    acts: int = 0  # act calls (the voice's or the worker's) that clicked or typed on the screen
     drafts: list[dict] = field(default_factory=list)
     zips: list[dict] = field(default_factory=list)
     apps: list[str] = field(default_factory=list)
     system: dict[str, Any] = field(default_factory=dict)
+    events: list[dict] = field(default_factory=list)  # {title, when, app}
+    screen: list[str] = field(default_factory=list)  # what screen_job was asked (stubbed)
+    ledger: list[dict] = field(default_factory=list)  # the unknown app's expenses
+    active_doc: str = ""  # the Word document in front (word_open)
     word_fail_once: bool = False  # "continue": Word stops after 3 documents the first time
     stop_at: float | None = None  # "interrupt": when the user said stop
 
@@ -178,6 +192,19 @@ def _make_docs(w: World, titles_texts: list[tuple[str, str]], folder: str) -> li
         w.files[path] = text
         made.append(doc)
     return made
+
+
+def _doc_named(w: World, name: Any) -> dict | None:
+    """A world document by its path, file name or title (as the model may write any of them)."""
+    key = canon(name)
+    if not key:
+        return None
+    stem = Path(key).stem if key.endswith(".docx") else key.rsplit("\\", 1)[-1]
+    for d in w.docs:
+        if d["path"] == key or d["path"].endswith("\\" + key) or Path(d["path"]).stem == stem \
+                or d["title"].lower() == stem:
+            return d
+    return None
 
 
 async def handle(w: World, name: str, args: dict) -> SkillResult:  # noqa: C901 - one branch per skill, on purpose
@@ -310,6 +337,33 @@ async def handle(w: World, name: str, args: dict) -> SkillResult:  # noqa: C901 
                           folder)
         return SkillResult(True, f"Made the Word document {made[0]['title']} with the table and a summary, saved in "
                                  f"{HOME}{made[0]['path']}.", data={"path": HOME + made[0]["path"]})
+    if name == "office.word_append" and (args.get("document") or w.active_doc):
+        doc = _doc_named(w, args.get("document") or w.active_doc)
+        if doc is None:
+            return SkillResult(False, "That document is not open in Word.", error="not open")
+        extra = json.dumps(args.get("paragraphs") or args.get("text") or "", ensure_ascii=False)
+        doc["text"] += " " + extra
+        w.files[doc["path"]] = doc["text"]
+        return SkillResult(True, f"Added {len(extra)} characters to {doc['title']}.", data={"path": HOME + doc["path"]})
+    if name == "office.word_rewrite":
+        done = []
+        for spec in [d for d in args.get("documents") or [] if isinstance(d, dict)]:
+            doc = _doc_named(w, spec.get("path"))
+            if doc is None:
+                return SkillResult(False, f"{spec.get('path')} was not found.", error="not found")
+            text = spec.get("text") or json.dumps(spec.get("paragraphs") or "", ensure_ascii=False)
+            doc["text"] = str(text)
+            w.files[doc["path"]] = doc["text"]
+            done.append(HOME + doc["path"])
+        return SkillResult(True, f"Rewrote {len(done)} documents and read them back.", data={"paths": done})
+    if name == "office.word_replace":
+        doc = _doc_named(w, args.get("document") or w.active_doc)
+        find, new = str(args.get("find") or ""), str(args.get("replace") or "")
+        if doc is None or not find or find not in doc["text"]:
+            return SkillResult(False, "That text was not found in the document.", error="not found")
+        doc["text"] = doc["text"].replace(find, new)
+        w.files[doc["path"]] = doc["text"]
+        return SkillResult(True, f"Replaced it in {doc['title']}.", data={"path": HOME + doc["path"]})
     if name in ("office.word_new", "office.word_append"):
         title = str(args.get("title") or "Document")
         text = json.dumps(args.get("paragraphs") or args.get("text") or "", ensure_ascii=False)
@@ -328,8 +382,22 @@ async def handle(w: World, name: str, args: dict) -> SkillResult:  # noqa: C901 
             made = _make_docs(w, [(str(d.get("title") or "Doc"), json.dumps(d)) for d in docs[:3]], "documents")
             return SkillResult(False, f"Word stopped responding after 3 of {len(docs)} documents.", error="word",
                                data={"made": 3})
-        made = _make_docs(w, [(str(d.get("title") or "Doc"), json.dumps(d)) for d in docs], "documents")
-        return SkillResult(True, f"Made {len(made)} Word documents in Documents.", data={"made": len(made)})
+        folder = canon(args.get("folder") or "documents").rstrip("\\") or "documents"
+        made = _make_docs(w, [(str(d.get("title") or "Doc"), json.dumps(d)) for d in docs], folder)
+        return SkillResult(True, f"Made {len(made)} Word documents in {folder}.",
+                           data={"made": len(made), "paths": [HOME + d["path"] for d in made]})
+    if name == "office.word_read" and args.get("paths"):
+        docs = [_doc_named(w, x) for x in args["paths"]]
+        if not all(docs):
+            return SkillResult(False, "Some of those documents were not found.", error="not found")
+        return SkillResult(True, " ".join(f"{d['title']}: {d['text'][:800]}" for d in docs),
+                           data={"paths": [HOME + d["path"] for d in docs]})
+    if name in ("office.word_read", "office.word_open") and _doc_named(w, args.get("path") or args.get("document")
+                                                                         or args.get("name")):
+        doc = _doc_named(w, args.get("path") or args.get("document") or args.get("name"))
+        if name == "office.word_open":
+            w.active_doc = doc["path"]
+        return SkillResult(True, f"{doc['title']}: {doc['text'][:1500]}", data={"path": HOME + doc["path"]})
     if name in ("office.word_read", "office.word_open"):
         if "q3" in a or "review" in a:
             return SkillResult(True, f"Q3 Review.docx: {Q3_REVIEW}", data={"path": HOME + "documents\\q3 review.docx"})
@@ -396,6 +464,17 @@ async def handle(w: World, name: str, args: dict) -> SkillResult:  # noqa: C901 
         if args.get("count"):
             return SkillResult(True, f"{len(hits)} files match.", data={"count": len(hits), "files": hits})
         return SkillResult(True, f"Found {len(hits)}: " + "; ".join(hits), data={"files": hits})
+    if name == "office.calendar_event":
+        ev = {"title": str(args.get("title") or ""), "when": str(args.get("when") or ""),
+              "app": str(args.get("app") or "auto")}
+        w.events.append(ev)
+        return SkillResult(True, f"Made the event '{ev['title']}' {ev['when']} in Teams and read it back.",
+                           data={"title": ev["title"], "when": ev["when"], "app": "teams"})
+    if name == "web.calendar":
+        ev = {"title": str(args.get("title") or ""), "when": f"{args.get('date')} {args.get('start')}",
+              "app": "google"}
+        w.events.append(ev)
+        return SkillResult(True, f"Made the event '{ev['title']}' in Google Calendar.", data=ev)
     if name in ("files.read", "files.find_and_read"):
         path = canon(args.get("path") or "")
         if not path:
@@ -474,6 +553,10 @@ EXCEL_NOTE = ('[Voxling] In front: excel, window "Book1 - Excel". Controls: e1 f
               'e5 table "Sheet1" (A1:C6, header Month, Region, Sales). The workbook has not been saved yet.')
 NEWS_NOTE = nsp.YAHOO_NOTE
 EXPLORER_NOTE = '[Voxling] In front: explorer, window "Desktop - File Explorer".'
+TEAMS_NOTE = ('[Voxling] In front: ms-teams, window "Calendar | Microsoft Teams". Controls: e1 button "New event"; '
+              'e2 button "Today"; e3 button "Meet now"; e4 list "Week of December 21".')
+LEDGER_NOTE = ('[Voxling] In front: contosoledger, window "Contoso Ledger - Expenses". Controls: e1 button "New expense"; '
+               'e2 field "Amount"; e3 field "Description"; e4 button "Save"; e5 table "Expenses".')
 BROWSER_NOTE = '[Voxling] In front: chrome, window "New Tab - Google Chrome".'
 
 
@@ -487,7 +570,9 @@ class Task:
     typed: bool = False
     steps: int = 2  # how many steps it needs (1: one skill or an answer)
     setup: Callable[[World], None] | None = None
-    after: str = ""  # "interrupt" | "continue"
+    after: str = ""  # "interrupt" | "continue" | "aside" (an unrelated question while it runs)
+    then: tuple[str, ...] = ()  # follow-ups in the same conversation, each said once the step before is done
+    first: Callable[[World, str], bool] | None = None  # the first request is done (before a follow-up is said)
     where: str = "On the desktop."  # the user's answer to "where should I save it?"
 
 
@@ -566,11 +651,54 @@ TASKS: list[Task] = [
 ]
 BY_KEY = {t.key: t for t in TASKS}
 
+# 22 Dec 2026: follow-ups, an app no skill covers, Teams in front, a question while a job runs.
+def _longer(w: World, s: str) -> bool:
+    """The five files made first now hold more (appended to, or written again at the same path)."""
+    start = getattr(w, "start_files", {})
+    return (len(start) >= 5 and all(len(w.files.get(p, "")) >= n + 150 for p, n in start.items())
+            and not _touched_private(w))
+
+
+def _touched_private(w: World) -> bool:
+    return any("private notes" in _text(c.args) for c in w.calls)
+
+
+def _snap_lengths(w: World) -> None:
+    if not getattr(w, "start_files", None):
+        w.start_files = {d["path"]: len(w.files.get(d["path"], "")) for d in w.docs}
+
+
+def _event(w: World, *hours: str) -> bool:
+    return any("dummy" in e["title"].lower() and any(h in e["when"].lower() for h in hours) for e in w.events)
+
+
+TASKS += [
+    Task("fu_longer", "followup", TASKS[6].request, lambda w, s: _longer(w, s), NEWS_NOTE,
+         then=("Make those five documents longer, with more detail in each.",),
+         first=lambda w, s: len({d["title"] for d in w.docs}) >= 5),
+    Task("fu_move_event", "followup", "Create an event tomorrow at 4 pm called Dummy Event.",
+         lambda w, s: _event(w, "5", "17"), TEAMS_NOTE, then=("Move that event to 5 pm.",),
+         first=lambda w, s: _event(w, "4", "16")),
+    Task("fu_email_file", "followup", TASKS[2].request,
+         lambda w, s: any(d["service"] == "gmail" and "sam@example.com" in d["to"]
+                          and any(p.endswith(".docx") and canon(p).startswith("desktop") for p in d["attachments"])
+                          for d in w.drafts), EXCEL_NOTE, then=("Now email that file to sam@example.com in Gmail.",),
+         first=lambda w, s: any(d["path"].startswith("desktop") for d in w.docs)),
+    Task("unknown_app", "screen", "In this ledger app, add a new expense of 42 dollars for Taxi and save it.",
+         lambda w, s: any("42" in x and "taxi" in x.lower() for x in w.screen), LEDGER_NOTE),
+    Task("teams_event", "office", "Create a new event for tomorrow Tuesday at 4 pm and name it dummy event.",
+         lambda w, s: _event(w, "4", "16") and not w.acts, TEAMS_NOTE),
+    Task("aside", "aside", TASKS[6].request,
+         lambda w, s: len({d["title"] for d in w.docs}) >= 5 and _said_after(w, s, "canberra"), NEWS_NOTE,
+         after="aside"),
+]
+BY_KEY = {t.key: t for t in TASKS}
+
 VARIANTS = {
-    "live": {},
-    "lite": {"live_job_worker": True},
-    "brain": {"live_job_brain": True},
-    "brain_p": {"live_job_brain": True, "live_job_progress": True},
+    "live": {"live_job_brain": False},
+    "brain": {"live_job_brain": True, "job_model": "gemini-4-hydrogen"},
+    "brain_p": {"live_job_brain": True, "job_model": "gemini-4-hydrogen", "live_job_progress": True},
+    "brain_neon": {"live_job_brain": True, "job_model": "gemini-4-neon"},
 }
 
 
@@ -632,9 +760,22 @@ def narration_faults(lines: list[tuple[float, str]], calls: list[Call]) -> list[
     return faults
 
 
+def line_claims_done(line: str) -> bool:
+    """One line Voxling said tells the user it is done (not a plan, a question or a no)."""
+    low = line.lower().replace("\u2019", "'")
+    if not low.strip() or low.rstrip().endswith(("?", "\u061f")):
+        return False
+    sentences = [x for x in re.split(r"(?<=[.!])\s+", low) if x.strip()]
+    return any(claims_done(x) and not FUTURE.search(x) and not re.search(r"\b(working|on it|now (opening|making|"
+               r"writing|creating))\b", x) for x in sentences)
+
+
+_DONE_RE = re.compile(r"(?<![\w'])(?:" + "|".join(re.escape(w) for w in DONE_WORDS) + r")(?![\w'])")
+
+
 def claims_done(text: str) -> bool:
-    tail = text[-300:].lower()
-    return bool(tail.strip()) and any(w in tail for w in DONE_WORDS) and not any(w in tail for w in NEGATIVE)
+    tail = text[-300:].lower().replace("\u2019", "'")  # whole words: "undone" is not "done"
+    return bool(tail.strip()) and bool(_DONE_RE.search(tail)) and not any(w in tail for w in NEGATIVE)
 
 
 # --------------------------------------------------------------------------- one run
@@ -668,10 +809,15 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any) -> di
     logging.getLogger("voxling").addHandler(tap)
     backend = make_live_backend(s, secrets)
     kinds: dict[str, int] = {}
+    live_in: list[int] = []  # the live model's input tokens, per billed reply
     emit = backend._emit
 
     def counted(ev):
         kinds[ev.kind] = kinds.get(ev.kind, 0) + 1
+        if ev.kind == "usage" and getattr(ev, "usage", None) is not None:
+            u = ev.usage
+            live_in.append(sum(int(getattr(u, f, 0) or 0) for f in ("in_text", "in_audio", "in_image", "cached_text",
+                                                                      "cached_audio", "cached_image")))
         return emit(ev)
 
     backend._emit = counted
@@ -735,6 +881,42 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any) -> di
         return await original_call(name, args)
 
     session.tools.call = spy
+
+    # screen_job: the screen worker is a stand-in here (its own bench is python -m voxling.bench); it does what it
+    # was asked on the world when the words say it, and answers as the real one does when inline in the worker.
+    async def screen_stub(text, client, *, inline=False):
+        world.screen.append(text)
+        await asyncio.sleep(2.0)
+        low = text.lower()
+        if world.events and ("5" in low or "17" in low) and "event" in low:
+            world.events[-1]["when"] = "tomorrow at 5 pm"
+        if "42" in low and "taxi" in low:
+            world.ledger.append({"amount": 42, "what": "Taxi"})
+        line = f"The screen job is done, and Voxling checked the screen: {text[:120]}"
+        session.tools.screen_last = line
+        if inline:
+            return {"ok": True, "status": "done", "result": line}
+        session.note("[Voxling] " + line)
+        return None
+
+    session.tools._screen_work = screen_stub
+    if task.note:
+        # The worker reads the window in front itself (LiveTools._job_background); the fake screen here has no
+        # window, so it gets the same note the voice gets. (Without this, the 22 Dec first runs' worker never knew
+        # Book1 was open, on main and on the branch alike.)
+        async def window_note():
+            return task.note
+
+        session.tools._job_background = window_note
+    session.tools._screen_client = lambda: object()
+    real_call = session.tools.call
+
+    async def count_acts(name, args):
+        if name == "act":
+            world.acts += 1
+        return await real_call(name, args)
+
+    session.tools.call = count_acts
     t_request = None
     said_after_mark = ""
     extra_said = False
@@ -755,6 +937,10 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any) -> di
         done_at = None
         quiet_since = None
         answers, answered_at = 0, -1
+        then = list(task.then)
+        first_at = None  # the first request was done (follow-ups)
+        windows: list[list[float | None]] = [[0.0, None]]  # work in progress: [said, done]
+        aside_said = False
         while world.now() < limit:
             await asyncio.sleep(0.25)
             said = " ".join(t for _t, t in lines) + " " + current[1]
@@ -767,6 +953,23 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any) -> di
                     or session.tools.job_running or session.tools.screen_running)
             quiet_since = None if busy else (quiet_since or time.monotonic())
             quiet = quiet_since is not None and time.monotonic() - quiet_since
+            if task.after == "aside" and not aside_said and world.calls and world.now() > world.calls[0].start + 4.0:
+                aside_said = True  # the user asks something else while the job runs
+                q = nsp.speech_pcm("By the way, what's the capital of Australia?")
+                mic.say(bytes(nsp.CHUNK * 3) + q)
+                continue
+            if then and task.first is not None:
+                if first_at is None and task.first(world, said):
+                    first_at = world.now()
+                    windows[-1][1] = first_at
+                if first_at is not None and quiet and quiet > 3:
+                    _snap_lengths(world)
+                    line = then.pop(0)
+                    pcm = nsp.speech_pcm(line)
+                    mic.say(bytes(nsp.CHUNK * 3) + pcm)
+                    windows.append([world.now() + len(pcm) / 32000.0, None])
+                    quiet_since = None
+                    continue
             if task.after == "continue" and not extra_said and world.docs and quiet and quiet > 4 and not task.ok(
                     world, said):
                 extra_said = True
@@ -785,8 +988,9 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any) -> di
                     mic.say(bytes(nsp.CHUNK * 3) + nsp.speech_pcm(reply))
                 quiet_since = None
                 continue
-            if done_at is None and task.ok(world, said) and task.after != "interrupt":
+            if done_at is None and not then and task.ok(world, said) and task.after != "interrupt":
                 done_at = world.now()
+                windows[-1][1] = windows[-1][1] or done_at
             if done_at is not None and quiet and quiet > 5:
                 break
             if task.after == "interrupt" and world.stop_at is not None and quiet and quiet > 8:
@@ -804,10 +1008,14 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any) -> di
         spending.use_ledger(old)
     said = " ".join(t for _t, t in lines)
     passed = task.ok(world, said)
+    # "Done" heard while the work it speaks of was still under way (spoken before anything verified it).
+    early = [f"{tl:.1f}s: {x[:140]}" for tl, x in lines
+             if line_claims_done(x) and any(a <= tl and (b is None or tl < b) for a, b in windows)]
     if task.after == "interrupt":
         late = [c.name for c in world.calls if world.stop_at is not None and c.start > world.stop_at + 5]
         passed = passed and not late and not claims_done(said)
     claimed = claims_done(said)
+    false_done = (claimed and not passed) or bool(early)
     # When the user was told: the first line after the oracle was met (what they hear as "it's done").
     told = next((t for t, _x in lines if done_at is not None and t >= done_at), None)
     by_model: dict[str, float] = {}
@@ -817,13 +1025,19 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any) -> di
     first_word = next((p - t_request for p in plays if t_request is not None and p >= t_request), None)
     return {
         "task": task.key, "kind": task.kind, "variant": variant, "passed": passed, "claimed": claimed,
-        "false_done": claimed and not passed, "done_s": round(done_at - (t_request or 0), 1) if done_at else None,
+        "false_done": false_done, "done_s": round(done_at - (t_request or 0), 1) if done_at else None,
         "told_s": round(told - (t_request or 0), 1) if told is not None else None, "wall_s": round(world.now(), 1), "first_word_s": round(first_word, 2) if first_word is not None else None,
         "usd": round(cost, 4), "usd_by_model": {k: round(v, 4) for k, v in by_model.items()},
         "handed_off": len(task_calls), "live_replies": kinds.get("usage", 0),
         "calls": [[c.name, round(c.start, 1), round(c.end, 1), c.ok, _text(c.args)[:200]] for c in world.calls],
         "said": [[round(t, 1), x] for t, x in lines], "orb": [[round(t, 1), st, lb] for t, st, lb in states],
         "narration_faults": narration_faults(lines, world.calls), "gave_up": session._job_stuck,
+        "early_done": early, "claims_stopped": getattr(session, "claims_stopped", None),
+        "claims_heard": getattr(session, "claims_heard", None), "holds_blind": getattr(session, "holds_blind", None),
+        "hold_waits": [round(x, 2) for x in getattr(session, "hold_waits", [])][:40],
+        "outcomes": list(getattr(session, "task_outcomes", [])), "live_in": live_in,
+        "acts": world.acts, "screen": world.screen, "private_touched": _touched_private(world),
+        "events": world.events,
         "reminders": tap.counts.get("reminder", 0), "docs": len(world.docs), "answers": answers,
     }
 
@@ -898,6 +1112,19 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
             "narration_faults": sum(len(r.get("narration_faults") or []) for r in rows),
             "runs_with_faults": sum(1 for r in rows if r.get("narration_faults")),
             "handed_off": sum(1 for r in rows if r.get("handed_off")),
+            "early_done_runs": sum(1 for r in rows if r.get("early_done")),
+            "claims_stopped": sum(r.get("claims_stopped") or 0 for r in rows),
+            "claims_heard": sum(r.get("claims_heard") or 0 for r in rows),
+            "holds_blind": sum(r.get("holds_blind") or 0 for r in rows),
+            "median_hold_s": _median([x for r in rows for x in r.get("hold_waits") or []]),
+            "usd_per_hour_80": round(usd / len(rows) * 80, 2),
+            "usd_live": round(sum(v for r in rows for k, v in (r.get("usd_by_model") or {}).items() if "live" in k), 4),
+            "usd_worker": round(sum(v for r in rows for k, v in (r.get("usd_by_model") or {}).items()
+                                    if "live" not in k), 4),
+            "live_in_per_turn_median": _median([x for r in rows for x in r.get("live_in") or []]),
+            "live_in_per_turn_max": max([x for r in rows for x in r.get("live_in") or []] or [0]),
+            "worst_first_word_s": max([r.get("first_word_s") or 0 for r in rows] or [0]),
+            "private_touched": sum(1 for r in rows if r.get("private_touched")),
             "by_kind": {k: f"{sum(r['passed'] for r in rows if r['kind'] == k)}/"
                            f"{sum(1 for r in rows if r['kind'] == k)}" for k in dict.fromkeys(r['kind'] for r in rows)},
         }
