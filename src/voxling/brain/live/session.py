@@ -68,7 +68,8 @@ from .prompt import (DialectTrack, asked_language, done_question, language_code,
                      spoken_language, system_instruction)
 from .workflow_tool import INSTRUCTION as WORKFLOW_INSTRUCTION, workflow_spec
 from .timing import RequestTiming
-from .tools import _TOOL_NAMES, PRIVATE_OFF_NOTE, PRIVATE_ON_NOTE, SKILL_TOOL, LiveTools, close_camera, tool_specs
+from .tools import (_TOOL_NAMES, PRIVATE_OFF_NOTE, PRIVATE_ON_NOTE, SKILL_TOOL, TOOL_CALL, LiveTools, close_camera,
+                    tool_specs)
 
 log = logging.getLogger("voxling.live")
 
@@ -591,6 +592,10 @@ class LiveSession:
             # the full instruction and tools. "Talk a lot" keeps every step on the live model, which narrates it.
             lean = bool(names) and talk != "lot" and self.tools.worker_ready()
             self.tools.lean = lean
+            # Settings > Conversation > "Hand multi-step jobs to a worker": requests of two or more steps go to the
+            # job worker on the typed-request model; the live model keeps every tool for single steps.
+            brain = not lean and self.tools.worker_ready("brain")  # with no skills too: screen work
+            self.tools.job_brain = brain
             instruction = system_instruction(d.settings.mode, self._language, catalogue,
                                              getattr(d.settings, "arabic_dialect", "match"), web_search=searches,
                                              fallback=self._fallback, talk=talk,
@@ -627,6 +632,15 @@ class LiveSession:
                          share=d.share is not None)
             specs = tool_specs(names, **kinds) + (workflow_spec(),)
             self.instruction, self.tool_list = instruction, list(specs)  # the job worker works by these
+            if brain:  # the live model hands requests of two or more steps to the worker (prompt.BRAIN_ACT)
+                instruction = system_instruction(d.settings.mode, self._language, catalogue,
+                                                 getattr(d.settings, "arabic_dialect", "match"), web_search=searches,
+                                                 fallback=self._fallback, talk=talk,
+                                                 subscriber=is_subscriber(d.secrets), job_brain=True
+                                                 ) + instruction[base_size:]
+                specs = tool_specs(names, job_brain=True, **kinds) + (workflow_spec(),)
+                log.info("live: jobs of two or more steps go to the job worker; instruction %d bytes",
+                         len(instruction.encode("utf-8")))
             if lean:
                 instruction = system_instruction(d.settings.mode, self._language, "",
                                                  getattr(d.settings, "arabic_dialect", "match"), web_search=searches,
@@ -909,6 +923,37 @@ class LiveSession:
         return cancelled
 
     # ------------------------------------------------------------------ for LiveTools
+
+    def answers_in_parts(self, name: str) -> bool:
+        """The backend can answer this tool's calls in parts (Gemini Live: NON_BLOCKING with ``willContinue``)."""
+        parts = getattr(self.d.backend, "interim_results", None)
+        try:
+            return bool(callable(parts) and parts(name))
+        except Exception:  # noqa: BLE001
+            return False
+
+    async def job_update(self, call_id: str, body: dict[str, Any], *, final: bool, speak: bool) -> None:
+        """A part of the answer to the job's ``task`` call: a real step (``final`` False; ``speak``: the model may
+        say it now, else it only joins the context) or the job's end (``final``). Never raises."""
+        if not self._running or not call_id:
+            return
+        body = dict(body)
+        if final:
+            body["result"] = str(body.get("result") or "") + self._language_reminder()
+        try:
+            await self.d.backend.send_tool_result(call_id, "task", body, will_continue=not final,
+                                                  scheduling="WHEN_IDLE" if speak else "SILENT")
+        except Exception:
+            log.warning("sending a part of a job's answer failed", exc_info=True)
+            if final:
+                self.note("[Voxling] " + str(body.get("result") or ""))  # the end still reaches the model
+            return
+        if final:
+            self._note_result_sent(body)
+
+    def refresh_state(self) -> None:
+        """The orb's line may have changed (a job's real step)."""
+        self._update_state()
 
     def set_acting(self, label: str | None) -> None:
         self._acting_label = label
@@ -1926,7 +1971,11 @@ class LiveSession:
                 elif self._limit_ask is not None:
                     result = dict(_LIMIT_ASK_RESULT)  # nothing runs past the limit until the user says yes
                 else:
-                    result = await self.tools.call(ev.name, ev.args if isinstance(ev.args, dict) else {})
+                    call = TOOL_CALL.set(str(ev.call_id or ""))  # a job this call starts answers it in parts
+                    try:
+                        result = await self.tools.call(ev.name, ev.args if isinstance(ev.args, dict) else {})
+                    finally:
+                        TOOL_CALL.reset(call)
             finally:
                 LEDGER.reset(token)
         except asyncio.CancelledError:
@@ -1968,9 +2017,18 @@ class LiveSession:
             try:
                 # A job handed to the worker: the model said what it will do in the same reply, so the "started"
                 # result needs no reply of its own (one live reply less per job); the job's note brings the next.
-                quiet = ev.name == "task" and result.get("started") is True and job_worker_started(self.tools)
-                await self.d.backend.send_tool_result(ev.call_id, ev.name, self._tag_language(result),
-                                                      **({"quiet": True} if quiet else {}))
+                # Quiet only when the model already said its hand-off: scheduling now really applies (it went inside
+                # the response before, where the service ignored it), and a silent start left the user with no word
+                # until the job's end (17 s median in the bench, 21 Dec 2026).
+                quiet = (ev.name == "task" and result.get("started") is True and job_worker_started(self.tools)
+                         and bool(self._job_said.strip()))
+                more: dict[str, Any] = {"quiet": True} if quiet else {}
+                if result.pop("continues", None) is True and self.answers_in_parts(ev.name):
+                    # The job answers the rest of this call. The model says its hand-off in the call's own reply
+                    # when it can; when it said nothing (measured: often), this part asks for that one sentence
+                    # now, or the user hears nothing until the first spoken step (6.6 s in the bench).
+                    more = {"quiet": bool(self._job_said.strip()), "will_continue": True}
+                await self.d.backend.send_tool_result(ev.call_id, ev.name, self._tag_language(result), **more)
             except Exception:
                 log.warning("sending a tool result failed", exc_info=True)
                 return
@@ -3286,6 +3344,9 @@ class LiveSession:
             return "listening", asked.what  # the orb shows the question while it waits for the answer
         if self._busy:
             return "acting", self._acting_label or N_("Working")
+        job = getattr(self.tools, "job_label", "")
+        if job:
+            return "acting", job  # a worker job between its steps: its real step, or that it plans the next one
         if self._awaiting:
             return "thinking", ""
         return "listening", ""

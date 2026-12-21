@@ -19,6 +19,16 @@ draft releases.
   Google Calendar in your browser. Voxling works out the day and time from your
   own words (in any of its languages) and says them back exactly. It never
   clicks through the calendar and never sends an invitation.
+- **Requests of several steps go to a stronger model.** The voice now hands any
+  request of two or more steps to your typed-request model, which plans and
+  runs every step with the same questions and checks and then gives one
+  result; each real step shows beside the orb as it starts, and a job that
+  stops to ask where to save goes on from there after your answer. On a
+  20-task bench it got 20 right with no wrong "done", against 16 with 2 wrong
+  "done" before. Settings > Conversation > "Hand multi-step jobs to a worker"
+  turns it off; "Say the job's real steps" (off) also has the voice say each
+  step, and it never describes a step that has not happened.
+
 - **Summaries without the stall.** "Summarise each of these six news stories
   into its own Word document" and "put a summary of this file in the email
   body" now finish in one step: Voxling reads the pages or the files and writes

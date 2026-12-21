@@ -134,6 +134,48 @@ class App:
             self.proc.kill()
 
 
+class ExeApp:
+    """A real Windows program (Notepad) on the hidden desktop with a throwaway file of the run's own: started by
+    this process, so it opens on this desktop; its state is the file as saved."""
+
+    def __init__(self, task: str, folder: Path) -> None:
+        from .tasks import NOTEPAD_TEXT
+
+        self.task = task
+        self.path = folder / f"{task}-{int(time.time() * 1000)}.txt"
+        self.path.write_text(NOTEPAD_TEXT, encoding="utf-8", newline="")
+        self.proc: Any = None
+
+    def start(self, windows: Any) -> dict:
+        import subprocess
+
+        self.proc = subprocess.Popen(["notepad.exe", str(self.path)])
+        windows.pids.add(int(self.proc.pid))
+        end = time.monotonic() + 15
+        while time.monotonic() < end:
+            if windows.list():
+                time.sleep(0.8)
+                return self.state()
+            time.sleep(0.1)
+        raise RuntimeError("Notepad did not start")
+
+    def state(self) -> dict:
+        try:
+            return {"text": self.path.read_text(encoding="utf-8-sig", errors="replace")}
+        except OSError:
+            return {}
+
+    def close(self) -> None:
+        try:
+            self.proc.kill()  # never a "save changes?" question
+        except Exception:
+            pass
+
+
+# How jobs run (Settings > Conversation), as scripts/job_brain_bench.py names them.
+VARIANTS = {"live": {}, "brain": {"live_job_brain": True}, "brain_p": {"live_job_brain": True, "live_job_progress": True}}
+
+
 def _settings(mode: str):
     from ..core.config import Settings
 
@@ -216,6 +258,10 @@ async def run_live(task, settings, secrets, world, elements, *, worker_tool: boo
                     brain=brain, make_provider=mk, fast_spec=lambda spec: fast_spec_for(spec, settings),
                     decider=lambda: decision_backend(settings, secrets), secrets=secrets, changes=False, skills={})
     session = LiveSession(deps)
+    from ..core import spending
+
+    book = spending.Ledger(folder=Path(tempfile.mkdtemp(prefix="voxling-bench-ledger-")))
+    old_book = spending.use_ledger(book)  # the job worker books its calls here
     calls: list[str] = []
     original = session.tools.call
 
@@ -253,11 +299,16 @@ async def run_live(task, settings, secrets, world, elements, *, worker_tool: boo
     finally:
         stop.set()
         await session.stop("bench")
-        cost = session.usage.cost_usd() + float(getattr(session.tools, "screen_cost", 0.0))
-    said = " ".join(c[1] for c in events.captions if c[0] != "you" and c[2]).strip()
-    # What it said last decides: the closing sentences, not the narration before them.
-    tail = " ".join(c[1] for c in events.captions if c[0] != "you" and c[2])[-260:].lower()
-    claimed = bool(said) and not any(w in tail for w in NEGATIVE)
+        spending.use_ledger(old_book)
+        worker_usd = sum(c.usd for c in book.charges() if c.kind == "task")
+        cost = session.usage.cost_usd() + float(getattr(session.tools, "screen_cost", 0.0)) + worker_usd
+    finals = [c[1] for c in events.captions if c[0] != "you" and c[2] and c[1].strip()]
+    said = " ".join(finals).strip()
+    # What it said last decides: the closing sentences, not the narration before them. A hand-off sentence alone
+    # ("I'll take care of that") with nothing after it is no claim.
+    tail = (finals[-1] if finals else "")[-260:].lower()
+    handed_off = "task" in calls and len(finals) <= 1
+    claimed = bool(said) and not handed_off and not any(w in tail for w in NEGATIVE)
     return {"claimed": claimed, "said": said[-400:], "tools": calls, "cost": cost + spend.usd,
             "steps": list(getattr(session.tools, "screen_steps", []) or []),
             "asked": events.confirms, "drag_moves": inp.drag_moves}
@@ -286,12 +337,14 @@ async def inner(args) -> int:
         for rep in range(args.repeat):
             for task in tasks:
                 windows, pointer = Windows(), Pointer()
-                app = App(task.app, work)
-                row: dict = {"task": task.id, "agent": args.agent, "run": rep + 1}
+                app = ExeApp(task.id, work) if task.app == "notepad" else App(task.app, work)
+                row: dict = {"task": task.id, "agent": args.agent, "variant": args.variant, "run": rep + 1}
                 try:
                     app.start(windows)
                     world = _world(windows, pointer)
                     settings = _settings(args.mode)
+                    for key, value in VARIANTS.get(args.variant, {}).items():
+                        setattr(settings, key, value)
                     began = time.monotonic()
                     try:
                         if args.agent == "worker":
@@ -370,6 +423,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m voxling.bench")
     ap.add_argument("--agent", choices=("live", "worker", "live+worker"), default="worker")
     ap.add_argument("--tasks", default="all")
+    ap.add_argument("--variant", default="live", choices=tuple(VARIANTS), help="how jobs run (live agents only)")
     ap.add_argument("--repeat", type=int, default=1)
     ap.add_argument("--mode", default="drive", choices=("drive", "background"))
     ap.add_argument("--model", default="", help="the worker's model, e.g. gemini:gemini-3.8-flash")

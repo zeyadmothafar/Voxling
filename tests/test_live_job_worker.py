@@ -313,7 +313,7 @@ def test_a_lean_job_stops_on_task_stop(monkeypatch):
 
 def test_without_a_job_model_the_conversation_is_not_lean():
     async def main():
-        h = live.make(skills={"files.find": _skill("files.find", SkillResult(True, "x"))})
+        h = live.make(skills={"files.find": _skill("files.find", SkillResult(True, "x"))}, live_job_brain=False)
         h.deps.secrets = {"gemini": "key"}
         await h.session.start()
         assert h.session.tools.lean is False and "Lines for act" in h.backend.system
