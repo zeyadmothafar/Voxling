@@ -11,7 +11,7 @@ import logging
 import platform
 import sys
 import time
-from typing import Callable
+from typing import Any, Callable
 
 log = logging.getLogger("voxling.doctor")
 
@@ -303,12 +303,20 @@ def run_doctor() -> int:
     print("\nLive conversation")
 
     def live_audio() -> str:
+        from .voice.echo import EchoCanceller
         from .voice.stream import EchoGuard, stream_status
 
         ok, message = stream_status()
         if not ok:
             raise RuntimeError(message)
-        return f"{message} {EchoGuard(settings.live_speaker).describe()}"
+        guard = EchoGuard(settings.live_speaker)
+        if getattr(settings, "live_echo_cancel", True) and guard.effective_mode == "speakers":
+            canceller = EchoCanceller()
+            if canceller.start():
+                guard.canceller = canceller
+            else:
+                message += " Echo cancellation could not load, so the echo guard works alone."
+        return f"{message} {guard.describe()}"
 
     _check(r, "Microphone and speaker", live_audio, "Check the sound devices in Windows Settings > System > Sound.")
 
@@ -342,6 +350,7 @@ def run_doctor() -> int:
                                                    f"{GOOGLE_KEY_URL} and paste it in Settings > Your key.")
 
     _camera(r)
+    _echo(r, settings)
 
     print("\nApps and updates")
     _ocr(r)
@@ -456,6 +465,24 @@ def _portaudio(r: _Report) -> None:
                "In the Voxling folder run:  .venv\\Scripts\\python -m pip install --force-reinstall sounddevice")
     except Exception as exc:
         r.fail("Sound library", f"sounddevice could not start ({type(exc).__name__})", _how_to_reinstall())
+
+
+def _echo(r: _Report, settings: Any) -> None:
+    """Echo cancellation and the smart voice detector load (no device is opened)."""
+    from .voice.echo import MODEL_PATH, SmartDetector, echo_cancel_available
+
+    if not getattr(settings, "live_echo_cancel", True):
+        r.off("Echo cancellation", "turned off in Settings > Conversation")
+    elif echo_cancel_available():
+        r.ok("Echo cancellation", "WebRTC audio processing loads (used with speakers, not with headphones)")
+    else:
+        r.fail("Echo cancellation", "WebRTC audio processing could not load, so Voxling guards against its own "
+                                    "voice by loudness alone", _how_to_reinstall())
+    try:
+        SmartDetector()
+        r.ok("Smart voice detection", f"speech model present ({MODEL_PATH.name})")
+    except Exception as exc:
+        r.fail("Smart voice detection", f"the speech model could not load ({type(exc).__name__})", _how_to_reinstall())
 
 
 def _camera(r: _Report) -> None:

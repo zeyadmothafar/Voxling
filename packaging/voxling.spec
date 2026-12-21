@@ -10,7 +10,7 @@
 import os
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules, copy_metadata
 
 ROOT = Path(SPECPATH).parent
 ICON = str(ROOT / "src" / "voxling" / "ui" / "assets" / "voxling-app.ico")
@@ -20,7 +20,17 @@ VERSION_FILE = os.environ.get("VOXLING_VERSION_FILE") or None  # written by buil
 # missing because no import statement mentions it.
 hiddenimports = collect_submodules("voxling")
 # The Arabic font (Tajawal, ui/assets/fonts) is named on its own: "ui/assets/*" does not reach into folders.
-datas = collect_data_files("voxling", includes=["ui/assets/*", "ui/assets/fonts/*", "ui/locales/*.json"])
+# voice/models: the smart voice detector's weights (Silero VAD, voice/echo.py).
+datas = collect_data_files("voxling", includes=["ui/assets/*", "ui/assets/fonts/*", "ui/locales/*.json", "voice/models/*"])
+
+# Echo cancellation (voice/echo.py): aec-audio-processing loads WebRTC's DLL from its own files\ folder by
+# path, so the DLL is placed there (the package also carries a macOS .dylib, left out). Imported inside a
+# function, so its modules are named.
+binaries = collect_dynamic_libs("aec_audio_processing", search_patterns=["*.dll"])
+if not any(os.path.basename(src).lower().startswith("webrtc-audio-processing") for src, _ in binaries):
+    raise SystemExit("aec-audio-processing is not installed in the build environment: build with packaging\\build.ps1.")
+hiddenimports += ["aec_audio_processing", "aec_audio_processing.audio_processing", "aec_audio_processing.loader",
+                  "aec_audio_processing._version", "aec_audio_processing._webrtc_audio_processing"]
 
 # App connections (Settings > Connections) run on the MCP SDK, which build.ps1 installs with the
 # "connections" extra. Voxling imports it inside functions and the SDK picks its transports at run
@@ -47,6 +57,7 @@ excludes = [
 a = Analysis(
     [str(ROOT / "packaging" / "launcher.py")],
     hiddenimports=hiddenimports,
+    binaries=binaries,
     datas=datas,
     excludes=excludes,
     noarchive=False,

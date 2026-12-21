@@ -16,6 +16,62 @@ updated.
 
 ---
 
+## 2026-12-21: Echo cancellation: talk over Voxling at a normal voice, nothing cut off
+Status: Fixed (branch `claude/echo-cancel-e9d66b`, not pushed). Measured offline only; not yet tried by ear.
+What was seen: to interrupt Voxling through speakers the user had to be clearly louder than it, the first
+80-120 ms of what they said was lost, some interruptions never stopped Voxling, and the logs show "the echo guard
+heard the user over Voxling" (some of which, the measurements suggest, were Voxling's own voice).
+Why: `EchoGuard` was a loudness gate, not echo cancellation: while Voxling spoke, a chunk passed only when it was
+9.5 dB above the predicted echo for three chunks in a row, and the chunks before that were replaced with silence.
+The echo's loudness against the speaker's swings ~10 dB with what is said and the room's reverb, so the gate also
+opened on Voxling's own louder words.
+What changed:
+- `voice/echo.py` (new): `EchoCanceller` runs WebRTC's AEC3 (package `aec-audio-processing` 1.0.1: freedesktop's
+  webrtc-audio-processing 2.x built for Windows; 0.9 MB wheel) on the microphone's audio thread. `SpeakerStream`
+  hands it every block it plays (`echo_sink`), `MicStream` runs each 40 ms chunk through it (`processor`); WebRTC
+  estimates the delay itself. With nothing played for 1 s the microphone goes out byte for byte as it came. If the
+  library cannot load or fails, it logs once and passes audio through; the guard's old rules apply again.
+- `EchoGuard` with a canceller works on what is left of the echo: its own coupling estimate (old rules until the
+  canceller has heard 4 s of Voxling, then down to -40 dB, rise cap 10 dB a stretch), margin 8 dB, and the chunks
+  held back while it decides go out with the one that opens it, so the user's first words are not lost. Without a
+  canceller (headphones, turned off, failed) it is unchanged.
+- Settings > Conversation: "Echo cancellation" (on; hidden with Headphones chosen; off by itself when Automatic
+  finds a headset by name) and "Voice detection: Standard / Smart". Smart is Silero VAD v6 run in numpy (weights in
+  `voice/models/`, 1.2 MB, MIT; matches the ONNX model to 4e-6), so no onnxruntime (which would add 54 MB). Used by
+  the own-model engine too. The doctor reports both; build.ps1 and smoke_test.ps1 check both load.
+- Not changed: the session's noise workarounds (`LINE_GAP_S`, `TURN_END_HOLD_S`, `LINE_NOISE_S`, `NOISE_S`) are about
+  room noise holding the service's own voice activity on, which echo cancellation does not touch.
+How it was measured (scripts and results in the shared notes folder, `echo-cancel-bench/`): 24 requests (12 English,
+12 Arabic: Egyptian, Gulf, MSA) and 6 long Voxling replies made with Gemini TTS; a closed-loop simulation that drives
+the real `SpeakerStream`, `MicStream`, `EchoGuard` and detectors on a fake clock (48 kHz output, 40 ms output and
+20 ms input latency, a room response, speaker roll-off, noise; barge-in flushes the speaker so the echo stops). Six
+rooms: laptop on a desk, loud speakers, reverberant, distorting speaker, 120 ms output latency, and a harsh far-mic
+room. No real microphone or speaker was used.
+- Library: WebRTC APM (aec-audio-processing) removed 33-34 dB of echo (median), LiveKit's WebRTC the same at 25 MB
+  and more CPU, SpeexDSP (pyaec) only ~10 dB. The chosen DLL imports only the C runtime (no file, network,
+  registry or process calls); it is pinned by hash.
+- What Gemini hears of the user (WER by gemini-3.5-flash, 3 passes per clip; same scenes for both paths, Voxling
+  still talking when the user starts): at Voxling's loudness English 18.5% -> 2.8%, Arabic 49.1% -> 16.8%; 6 dB
+  under it English 54.4% -> 21.6%, Arabic 73.8% -> 27.6%. With nothing playing (quiet room, fan or TV at 10 dB)
+  both paths send identical bytes (72/72 clips), so recognition there is unchanged.
+- Barge-in (decision after the user starts; Voxling falls silent ~50 ms later): old median 460 ms at Voxling's
+  loudness, 900 ms at -6 dB, 1,000 ms at -12 dB; new 180, 320 and 560 ms (2 of 24 missed at -12 dB). +6 dB: 240 ->
+  150 ms.
+- False triggers, Voxling's voice alone: old gate stopped Voxling 77 times in 642 s of its speech (all rooms); new
+  4 times in 1,122 s, all in the harsh room. In the barge-in scenes the old gate had already stopped Voxling before
+  the user spoke in 48 of 96.
+- Room noise alone (no playback), detector starts in 2 minutes: fan 0 / 0, typing 1 / 0 (Standard / Smart),
+  muffled TV babble 9 / 56. Turn end after the user stops: loud fan (3 dB) Standard never ended in 6 of 12, Smart
+  always (~0.7 s); typing 4.3 s vs 0.65 s; TV 12.6 s vs 2.0 s; quiet room 580 vs 620 ms. Mixed, so Standard stays
+  the default and Smart is offered.
+- Cost: echo cancellation 10 ms CPU per second of audio (max 0.7 ms per 40 ms chunk); Smart detection 14 ms/s vs
+  3.5 ms/s. Added delay 8 ms while Voxling plays, none otherwise. Installer: +2.0 MB (+1.3 MB compressed); a
+  PyInstaller probe confirmed the DLL and the model load frozen.
+- Spent: about $0.9 at most on the Gemini key (TTS for the corpus, 1,248 transcriptions).
+Known limits: WebRTC's suppressor also mutes much of a voice that is quieter than Voxling's echo at the microphone,
+so at -6 dB some starts are still lost until Voxling stops. The first ~3 s of Voxling's first reply in a
+conversation use the old, stricter rules while the canceller learns the room.
+
 ## 2026-12-20: "Install Grok Build": a refused paste, a confirm error, silence, a false "done", and a PATH that wasn't seen
 Status: Fixed (branch `claude/install-flow-c469c4`, not pushed).
 The user's test (log and run receipts, 23:07-23:12): "copy the Chocolatey install command into the PowerShell", then
