@@ -85,6 +85,17 @@ class Grabbed:
         self.fresh = fresh  # False: a picture taken after the asked moment did not come in time
 
 
+EMPTY_SAMPLE = 389  # bytes between samples (not a multiple of 4, so every channel is looked at)
+
+
+def is_empty(raw: bytes) -> bool:
+    """True for a picture with nothing in it: every sampled byte zero, transparent black. The
+    composed desktop is opaque (alpha 255) even where it is black, so this is a texture no frame
+    was ever copied into, never a dark screen."""
+    sample = raw if len(raw) <= 64 * 1024 else raw[::EMPTY_SAMPLE]
+    return not sample.strip(b"\0")
+
+
 # --------------------------------------------------------------------------- D3D11 / DXGI (comtypes)
 
 
@@ -242,15 +253,8 @@ def _addr(pointer: Any) -> ctypes.c_void_p:
     return ctypes.c_void_p(ctypes.cast(pointer, ctypes.c_void_p).value)
 
 
-@functools.cache
-def _qpc_frequency() -> int:
-    freq = ctypes.c_longlong(0)
-    ctypes.windll.kernel32.QueryPerformanceFrequency(ctypes.byref(freq))
-    return int(freq.value) or 1
-
-
 def qpc() -> int:
-    """The performance counter now (the clock DXGI and WGC stamp frames with)."""
+    """The performance counter now (the clock DXGI stamps frames with)."""
     now = ctypes.c_longlong(0)
     ctypes.windll.kernel32.QueryPerformanceCounter(ctypes.byref(now))
     return int(now.value)
@@ -421,8 +425,10 @@ class _DxgiOutput:
                 return False
             raise GpuCaptureError(f"AcquireNextFrame failed ({hr:#x})") from exc
         try:
-            if not info.LastPresentTime and self.have:
-                return False  # only the pointer moved
+            if not info.LastPresentTime:
+                # Only the pointer moved, or this is the frame a new duplication starts with: its
+                # desktop image is empty (all zeros) until something is drawn. Never take it as a picture.
+                return False
             self.changed.extend(self._rects(info) if self.have else [self.rect])
             if len(self.changed) > MAX_RECTS * 4:
                 self.changed = fold_rects(self.changed)
@@ -449,7 +455,10 @@ class _DxgiOutput:
         # nothing do not (each would cost that wait before falling back).
         first_wait = FIRST_FRAME_MS if not self.have and not self.waited else 0
         self.waited = True
+        first_until = time.monotonic() + first_wait / 1000
         self.pump(first_wait)
+        while not self.have and time.monotonic() < first_until:  # past the empty frame it starts with
+            self.pump(max(1, int((first_until - time.monotonic()) * 1000)))
         while self.pump(0):  # everything that is already there
             pass
         deadline = time.monotonic() + wait_ms / 1000
@@ -666,10 +675,10 @@ class _WgcSource:
             return
         if frame is None:
             return
-        try:
-            stamp = int(frame.system_relative_time.total_seconds() * _qpc_frequency())
-        except Exception:  # noqa: BLE001
-            stamp = qpc()
+        # When it arrived, not the frame's own system_relative_time: that is the time it is meant to
+        # be shown, about two refreshes ahead, so a frame composed before Voxling's windows were left
+        # out carries a later time than that and would pass for a fresh one.
+        stamp = qpc()
         # Never wait here for a grab's GPU work: this runs on Windows' capture thread, which a grab's
         # copy may be waiting for. The lock is only held to swap references.
         with self._cond:

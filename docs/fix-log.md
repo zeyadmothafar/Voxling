@@ -16,8 +16,53 @@ updated.
 
 ---
 
+## 2026-12-21: A first GPU picture could be black; WGC pictures could still show Voxling
+Status: Fixed (branch `claude/gpu-capture-fixes`, not pushed).
+Seen: with the PC unlocked, three real-screen tests of the GPU capture failed on main (74d1e49): a Desktop
+Duplication grab of a test window was all zeros, the masked `grab_image` of it was black (`seq=1`), and a Windows
+Graphics Capture (WGC) picture still showed a window of Voxling's own process. `--doctor` looked fine.
+Why:
+- **Black:** a new duplication's first `AcquireNextFrame` hands over a frame with `LastPresentTime` 0 and
+  `AccumulatedFrames` 0 whose desktop image is empty (every byte zero, alpha too). `pump()` skipped such frames only
+  once it already had a picture, so the first grab after a duplication was made copied it and returned black whenever
+  the next real frame (9-17 ms later) had not come yet. That is the first grab of every process: a look, the screen
+  worker's first step, the first live frame. `--doctor` was lucky: a real frame was already queued.
+- **Voxling in WGC:** WGC's `system_relative_time` is the time a frame is meant to be shown, about 31 ms (two
+  refreshes) after it arrives. Frames composed before Voxling's windows were left out carried later times than the
+  moment they were left out, passed the freshness check, and still showed them. DXGI's `LastPresentTime` is a real
+  past time (0.1 ms before the acquire) and was right.
+What changed:
+- **`win/gpu_capture.py`:** a frame with `LastPresentTime` 0 is never taken as a picture. The first grab waits (within
+  its 250 ms) past that empty frame for a real one; on a display that draws nothing it is one GDI grab, as before.
+  WGC frames are dated when they arrive. New `is_empty()`: every sampled byte zero. The composed desktop is opaque
+  (alpha 255) even where it is black, so a black screen is never taken for empty.
+- **`win/capture.py`:** an empty GPU picture is never used. That grab goes through GDI, it counts as a backend failure
+  (logged once; dropped after 3 in a row, made again after 30 s).
+- **`doctor.py`:** warns when the screen picture comes out all black (`picture_is_black`, the thumbnail's brightest
+  pixel ≤ 6).
+- **`tests/flip_window.py`:** `GetModuleHandleW` returned a 64-bit handle through the default 32-bit `int`, so window
+  creation raised (and Windows swallowed) access violations that faulthandler printed in the test output.
+- Tests: an empty picture told from a black screen; an empty GPU picture goes out through GDI on `grab` and
+  `grab_image`, logged once, dropped; the frame a new duplication starts with is not a picture; WGC frames dated on
+  arrival; `--doctor` notices black; on the real screen, five new duplications in a row never give an empty
+  picture. The own-window test now takes 12 grabs instead of 5.
+Measured on this PC (Windows 10 19045, 2560x1440, unlocked; another process's test window drawing all the time;
+median / 90th percentile wall time, CPU per grab):
+- Whole display, raw pixels: GDI 36.3 / 38.8 ms, 11.7 ms CPU; DXGI 5.5 / 6.3 ms, 4.7 ms CPU; WGC 6.0 / 6.7 ms,
+  5.1 ms CPU.
+- 800x600 crop: GDI 19.8 / 21.3 ms, 2.0 ms CPU; DXGI 2.0 / 3.5 ms, 2.0 ms CPU; WGC 2.1 / 2.6 ms, 2.7 ms CPU.
+- A live frame (mask, resize to 1280, JPEG): GDI 37.4 / 51.8 ms, 26.9 ms CPU; DXGI 18.1 / 19.1 ms, 16.2 ms CPU; WGC
+  19.2 / 20.2 ms, 18.8 ms CPU.
+- A process's first grab: DXGI ~250 ms (167 ms of it is making the duplication, once), GDI ~100 ms; then DXGI 17-19 ms
+  and GDI 50-55 ms. Never black.
+- A flip-model window of another process covering the whole display: GDI, DXGI and WGC all saw its colour. On Windows
+  10 such a window is still composed, so GDI sees it too. True exclusive full screen and hardware-overlay video, where GDI
+  goes black, were not tried: they change the display mode or need a real game or player.
+
+---
+
 ## 2026-12-21: Full-screen games and video players came out black; every change looked the same
-Status: Fixed (branch `claude/screen-capture-721829`, not pushed).
+Status: Fixed (merged into main as 5b972bb, not pushed); the black first picture and WGC freshness are fixed in the entry above.
 Seen: the user asked whether Voxling works with full-screen apps and games. The live picture of those was black, and
 the log showed "could not capture display 1 (ScreenShotError… BitBlt)" moments.
 Why: every grab was GDI (`mss`, BitBlt), which copies what GDI sees: DirectX flip-model and full-screen surfaces

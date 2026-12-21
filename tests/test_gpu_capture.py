@@ -230,6 +230,108 @@ def test_an_idle_display_with_no_picture_yet_is_one_gdi_grab_not_a_failure(cap, 
     assert capture._gpu.gpu is gpu and not caplog.records
 
 
+class EmptyGpu(FakeGpu):
+    """A backend whose texture no frame was copied into: every byte zero."""
+
+    def grab(self, display_rect, box, after=None, wait_ms=0):
+        self.calls.append((display_rect, box, after, wait_ms))
+        return gpu_capture.Grabbed(bytes(box[2] * box[3] * 4), box[2], box[3], None, self.name, True)
+
+
+def test_an_empty_picture_is_told_from_a_black_screen():
+    assert gpu_capture.is_empty(b"")
+    assert gpu_capture.is_empty(bytes(320 * 200 * 4))
+    assert not gpu_capture.is_empty(b"\0\0\0\xff" * (320 * 200)), "a black screen is opaque"
+    assert not gpu_capture.is_empty(b"\0\0\0\xff"), "a single pixel"
+
+
+@windows_only
+@pytest.mark.parametrize("how", ["grab", "grab_image"])
+def test_an_empty_gpu_picture_never_goes_out_gdi_does_logged_once(cap, monkeypatch, caplog, how):
+    gpu = EmptyGpu("dxgi")
+    use_gpu(monkeypatch, gpu)
+    caplog.set_level(logging.WARNING, "voxling.capture")
+    for _ in range(capture.GPU_FAILS):
+        frame = getattr(cap, how)(DISPLAY, max_edge=320) if how == "grab" else cap.grab_image(DISPLAY)
+        assert frame.backend == "gdi"
+        assert _near(_picture(frame).getpixel((10, 10)), (10, 120, 30)), "GDI's picture, not black"
+    assert gpu.calls, "the GPU was asked"
+    assert len([r for r in caplog.records if "empty picture" in r.getMessage()]) == 1
+    assert capture._gpu.gpu is None, "a backend that keeps giving nothing is dropped for a while"
+
+
+class _Dupl:
+    """IDXGIOutputDuplication handing over the frame a new duplication starts with (LastPresentTime 0)."""
+
+    def __init__(self):
+        self.released = 0
+
+    def AcquireNextFrame(self, _timeout, info, _resource):
+        info._obj.LastPresentTime = 0
+        info._obj.AccumulatedFrames = 0
+
+    def ReleaseFrame(self):
+        self.released += 1
+
+
+class _NoCopy:
+    def __init__(self):
+        self.c = gpu_capture._com()
+
+    def copy(self, *_a):
+        raise AssertionError("an empty desktop image was copied")
+
+    read = copy
+
+
+@windows_only
+def test_the_frame_a_new_duplication_starts_with_is_not_a_picture():
+    out = gpu_capture._DxgiOutput.__new__(gpu_capture._DxgiOutput)
+    out.gpu, out.dupl, out.rect = _NoCopy(), _Dupl(), (0, 0, 320, 200)
+    out.have = out.waited = False
+    out.present = out.changed_at = 0
+    out.changed = []
+    out.protected = False
+    assert out.pump(0) is False
+    with pytest.raises(gpu_capture.NoPictureYet):
+        out.grab((0, 0, 320, 200), None, 0)
+    assert not out.have and out.dupl.released >= 2
+
+
+class _Stamp:
+    def total_seconds(self):
+        return 10 ** 7  # far ahead of now, as a frame's "time it is meant to be shown" can be
+
+
+@windows_only
+def test_a_wgc_frame_is_dated_when_it_arrives_not_when_it_is_meant_to_be_shown():
+    import threading
+
+    src = gpu_capture._WgcSource.__new__(gpu_capture._WgcSource)
+    src._cond = threading.Condition()
+    src._latest = src._in_use = None
+    src.present = src.changed_at = src.frames = 0
+    frame = type("F", (), {"system_relative_time": _Stamp(), "close": lambda self: None})()
+    pool = type("P", (), {"try_get_next_frame": lambda self: frame})()
+    before = gpu_capture.qpc()
+    src._arrived(pool, None)
+    assert before <= src.present <= gpu_capture.qpc()
+    assert src._latest is frame and src.frames == 1
+
+
+def test_doctor_notices_a_black_picture():
+    from voxling import doctor
+
+    black = Frame(jpeg=b"", width=8, height=8, region=(0, 0, 8, 8), display_id=1, seq=1, t=0.0,
+                  thumb=bytes(Frame.THUMB_W * Frame.THUMB_H))
+    assert doctor.picture_is_black(black)
+    lit = Frame(jpeg=b"", width=8, height=8, region=(0, 0, 8, 8), display_id=1, seq=1, t=0.0,
+                thumb=bytes(Frame.THUMB_W * Frame.THUMB_H - 1) + b"\x80")
+    assert not doctor.picture_is_black(lit)
+    assert not doctor.picture_is_black(Frame(jpeg=b"", width=8, height=8, region=(0, 0, 8, 8), display_id=1,
+                                             seq=1, t=0.0))
+
+
 @windows_only
 def test_a_backend_that_cannot_be_made_is_skipped_and_said_once(cap, monkeypatch, caplog):
     monkeypatch.setattr(capture, "_backend_choice", "wgc")
@@ -538,8 +640,10 @@ WANT = (200, 30, 160)
 
 
 def _mean(raw: bytes, w: int, h: int) -> tuple[int, int, int]:
+    from PIL import ImageStat
+
     img = Image.frombuffer("RGB", (w, h), raw, "raw", "BGRX", 0, 1)
-    r, g, b = (sum(img.getchannel(c).getdata()) // (w * h) for c in "RGB")
+    r, g, b = (int(v) for v in ImageStat.Stat(img).mean)
     return r, g, b
 
 
@@ -589,6 +693,27 @@ def test_gpu_backends_see_a_flip_model_window(other_process_flip_window, backend
 
 @pytest.mark.desktop
 @windows_only
+def test_a_new_duplication_never_hands_over_an_empty_picture(other_process_flip_window):
+    """Every look, screen-worker step or first live frame may be a new duplication's first grab."""
+    d, (x, y, w, h) = other_process_flip_window
+    box = (x + 40, y + 40, 100, 80)
+    seen = 0
+    for _ in range(5):
+        gpu = gpu_capture.DxgiCapture()
+        try:
+            got = gpu.grab(d.rect, box, wait_ms=0)
+        except gpu_capture.NoPictureYet:
+            continue  # GDI takes that one
+        finally:
+            gpu.close()
+        assert not gpu_capture.is_empty(got.raw), "an empty first picture"
+        assert _near(_mean(got.raw, 100, 80), WANT, 12)
+        seen += 1
+    assert seen, "Desktop Duplication never gave a picture of a window that draws all the time"
+
+
+@pytest.mark.desktop
+@windows_only
 def test_the_password_mask_paints_over_gpu_pixels_on_a_real_window(other_process_flip_window):
     d, (x, y, w, h) = other_process_flip_window
     capture.set_capture_backend("dxgi")
@@ -617,7 +742,7 @@ def test_voxlings_own_window_is_never_in_a_gpu_picture(backend):
     d = real.displays()[0]
     rect = (d.x + 160, d.y + 160, 300, 200)
     with FlipWindow(rect, WANT, animate=True) as win:
-        for _ in range(5):
+        for _ in range(12):
             frame = real.grab_image(d)
             px = frame.image.getpixel((rect[0] - d.x + 150, rect[1] - d.y + 100))
             assert not (abs(px[0] - WANT[0]) < 40 and abs(px[2] - WANT[2]) < 40), f"Voxling's window is in its own picture ({frame.backend})"

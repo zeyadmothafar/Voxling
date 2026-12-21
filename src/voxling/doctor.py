@@ -91,6 +91,15 @@ def _check(r: _Report, what: str, fn: Callable[[], str], fix: str = "") -> bool:
         return False
 
 
+BLACK_LEVEL = 6  # the brightest thumbnail pixel of a picture that counts as all black (0..255)
+
+
+def picture_is_black(frame: Any) -> bool:
+    """A grabbed frame that shows nothing at all: its thumbnail is black everywhere."""
+    thumb = getattr(frame, "thumb", None)
+    return bool(thumb) and max(thumb) <= BLACK_LEVEL
+
+
 def run_doctor() -> int:
     from . import __version__
     from .core.config import config_dir, data_dir, load_settings
@@ -138,7 +147,10 @@ def run_doctor() -> int:
 
     _check(r, "Displays", displays)
 
+    black = False
+
     def grab() -> str:
+        nonlocal black
         times = []
         frame = None
         from .win import capture as _capture
@@ -150,10 +162,13 @@ def run_doctor() -> int:
             times.append((time.perf_counter() - t0) * 1000)
         how = {"wgc": "Windows Graphics Capture", "dxgi": "DXGI Desktop Duplication",
                "gdi": "GDI (full-screen games may be black)"}.get(frame.backend, frame.backend)
+        black = picture_is_black(frame)
         return f"{frame.width}x{frame.height}, {len(frame.jpeg) // 1024} KB, {sorted(times)[1]:.0f} ms, {how}"
 
-    if capture is not None:
-        _check(r, "Screen capture", grab)
+    if capture is not None and _check(r, "Screen capture", grab) and black:
+        r.warn("Screen capture", "the picture came out all black",
+               "If a protected video is full screen, that is Windows hiding it. Otherwise try another "
+               "choice in Settings > General > Screen capture.")
 
     print("\nWindows and controls")
     shell = None
