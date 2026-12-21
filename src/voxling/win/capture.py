@@ -1,8 +1,15 @@
 """Screen capture: displays, the pointer position and JPEG frames.
 
 Everything is in physical virtual-screen pixels ("screen px" in
-``voxling.core.types``). Capture goes through GDI (``mss``), which honours
-``SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)``.
+``voxling.core.types``). The pixels come from the GPU where Windows allows it
+(``voxling.win.gpu_capture``: Windows Graphics Capture, or DXGI Desktop
+Duplication), which sees full-screen games and video players that GDI gives as
+black; GDI (``mss``) is the fallback, for a grab the GPU path cannot serve or for
+good when it fails (logged once). ``set_capture_backend`` picks the order
+(Settings ``capture_backend``). Every path honours
+``SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)``, and every path's pixels
+go through the same masking (``encode_bgrx``: the shared window, hidden apps,
+password fields) before anything is encoded.
 
 Voxling's own windows are never in the pictures Voxling takes, but they are in the
 user's own screenshots (Snipping Tool, Win+Shift+S, PrintScreen, recordings):
@@ -21,6 +28,18 @@ user's own screenshots (Snipping Tool, Win+Shift+S, PrintScreen, recordings):
 
 Before Windows 10 2004 there is no ``WDA_EXCLUDEFROMCAPTURE``: the fallback is
 ``WDA_MONITOR``, which shows the window as a black box in captures.
+
+The GPU paths deliver pictures the compositor made, so after Voxling's windows are
+left out the picture must be one composed after that (``own_windows_hidden``
+records when, and where the windows were): the grab waits for it, up to
+``FRESH_WAIT_MS``, and takes that grab through GDI when it does not come. With the
+setting off nothing is toggled and nothing waits.
+
+Each frame also carries a small grayscale change grid (``Frame.grid``) and the
+rectangles that changed since the previous grab of that display (``Frame.dirty``:
+Desktop Duplication's own dirty and moved rects, or the grids compared), so the
+live frame gate can tell a blinking caret from a real change
+(``voxling.core.types.frame_changed``).
 """
 from __future__ import annotations
 
@@ -33,6 +52,7 @@ import sys
 import threading
 import time
 from ctypes import wintypes
+from typing import Any
 
 from voxling.core.types import Display, Frame
 from voxling.win.dpi import ensure_dpi_aware, monitor_scale
@@ -113,6 +133,8 @@ _own_shown = True  # "Let screenshots show Voxling" (core.config.Settings.screen
 _own_lock = threading.Lock()
 _own_depth = 0  # grabs in progress inside own_windows_hidden()
 _own_changed: dict[int, int] = {}  # hwnd -> the affinity to put back when the last grab ends
+_own_hidden_at = 0  # QPC time the windows in _own_changed were left out
+_own_hidden_rects: list[tuple[int, int, int, int]] = []  # and where they were (screen px)
 _affinity = None
 
 
@@ -133,10 +155,24 @@ def _affinity_api():
         u.GetWindowDisplayAffinity.restype = wintypes.BOOL
         u.SetWindowDisplayAffinity.argtypes = [wintypes.HWND, wintypes.DWORD]
         u.SetWindowDisplayAffinity.restype = wintypes.BOOL
+        u.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        u.GetWindowRect.restype = wintypes.BOOL
         k.GetCurrentProcessId.restype = wintypes.DWORD
         u.voxling_pid = int(k.GetCurrentProcessId())
         _affinity = u
     return _affinity
+
+
+def _window_rect(u, hwnd: int) -> tuple[int, int, int, int]:
+    """Where a window is (screen px); the whole virtual screen when that cannot be read, so a GPU grab
+    anywhere waits for a picture without it."""
+    try:
+        rc = wintypes.RECT()
+        if u.GetWindowRect(hwnd, ctypes.byref(rc)):
+            return (int(rc.left), int(rc.top), int(rc.right - rc.left), int(rc.bottom - rc.top))
+    except Exception:  # noqa: BLE001
+        pass
+    return (-(1 << 20), -(1 << 20), 1 << 21, 1 << 21)
 
 
 def own_windows_shown() -> bool:
@@ -227,7 +263,7 @@ class _OwnWindowsHidden:
     """
 
     def __enter__(self) -> "_OwnWindowsHidden":
-        global _own_depth
+        global _own_depth, _own_hidden_at
         if sys.platform != "win32":
             return self
         try:
@@ -238,9 +274,26 @@ class _OwnWindowsHidden:
                     for hwnd in _process_windows(u, visible_only=True):
                         if _get_affinity(u, hwnd) == WDA_NONE and _exclude(u, hwnd) is not None:
                             _own_changed[hwnd] = WDA_NONE
+                            _own_hidden_rects.append(_window_rect(u, hwnd))
+                    if _own_changed:
+                        from voxling.win.gpu_capture import qpc
+
+                        _own_hidden_at = qpc()
         except Exception:  # noqa: BLE001 - a grab must still happen; the worst is Voxling in its own picture
             log.debug("could not hide Voxling's windows for a grab", exc_info=True)
         return self
+
+    def fresh_after(self, rect) -> int | None:
+        """The QPC time from which a composed picture of ``rect`` (screen px) is without Voxling's
+        windows, when some were just left out there; None when any picture will do."""
+        with _own_lock:
+            if not _own_changed or not _own_hidden_at:
+                return None
+            x, y, w, h = rect
+            for ox, oy, ow, oh in _own_hidden_rects:
+                if ox < x + w and x < ox + ow and oy < y + h and y < oy + oh:
+                    return _own_hidden_at
+            return None
 
     def __exit__(self, *_exc) -> None:
         global _own_depth
@@ -254,6 +307,7 @@ class _OwnWindowsHidden:
                     for hwnd, value in _own_changed.items():
                         u.SetWindowDisplayAffinity(hwnd, value)
                     _own_changed.clear()
+                    _own_hidden_rects.clear()
         except Exception:  # noqa: BLE001
             log.debug("could not show Voxling's windows again after a grab", exc_info=True)
 
@@ -371,9 +425,43 @@ def mask_frame(frame: Frame, keep, *, quality: int = 70, blank=None) -> Frame:
                  display_id=frame.display_id, seq=frame.seq, t=frame.t, thumb=_thumb(img))
 
 
+def change_grid(rgb) -> tuple[bytes, tuple[int, int]]:
+    """The change grid of a (masked) frame picture: mean grey per ``Frame`` grid cell."""
+    from voxling.core.types import GRID_CELL
+
+    grey = rgb.convert("L").reduce(GRID_CELL)
+    return grey.tobytes(), grey.size
+
+
+def image_bgrx(raw, width: int, height: int, *, keep=None, region=None, blank=None):
+    """BGRX pixels -> a full-resolution PIL RGB picture with ``keep`` and ``blank`` applied, as
+    ``encode_bgrx`` would before encoding (for a caller that wants pixels, not a JPEG)."""
+    from PIL import Image
+
+    if len(raw) < width * height * 4:
+        raise CaptureError("The captured image is smaller than its reported size.")
+    rgb = Image.frombuffer("RGB", (width, height), raw, "raw", "BGRX", 0, 1)
+    if keep is not None:
+        rgb = mask_image(rgb, keep, region or (0, 0, width, height))
+    if blank:
+        if rgb.readonly:  # still the captured buffer itself: paint a copy
+            rgb = rgb.copy()
+        blank_image(rgb, blank, region or (0, 0, width, height))
+    if rgb.readonly:
+        rgb = rgb.copy()  # its own pixels: the capture buffer is reused by the next grab
+    return rgb
+
+
 def encode_bgrx(raw, width: int, height: int, *, max_edge: int = 1280, quality: int = 70, keep=None,
                 region=None, blank=None):
-    """BGRX pixels -> (jpeg bytes, frame width, frame height, grayscale thumbnail bytes).
+    """BGRX pixels -> (jpeg bytes, frame width, frame height, grayscale thumbnail bytes)."""
+    return encode_frame(raw, width, height, max_edge=max_edge, quality=quality, keep=keep, region=region,
+                        blank=blank)[:4]
+
+
+def encode_frame(raw, width: int, height: int, *, max_edge: int = 1280, quality: int = 70, keep=None,
+                 region=None, blank=None):
+    """BGRX pixels -> (jpeg bytes, frame width, frame height, grayscale thumbnail bytes, (grid, grid size)).
 
     Shrinks with an integer box reduce where the size allows it (cheap, and
     done before the colour conversion), then a bilinear resize for whatever
@@ -414,7 +502,7 @@ def encode_bgrx(raw, width: int, height: int, *, max_edge: int = 1280, quality: 
     if factor >= 2:
         small = small.reduce(factor)
     thumb = small.convert("L").resize((tw, th), Image.BILINEAR).tobytes()
-    return out.getvalue(), fw, fh, thumb
+    return out.getvalue(), fw, fh, thumb, change_grid(rgb)
 
 
 def _display_number(device: str, fallback: int) -> int:
@@ -424,6 +512,149 @@ def _display_number(device: str, fallback: int) -> int:
 
 
 # --------------------------------------------------------------------------- backend
+
+CAPTURE_BACKENDS = ("auto", "wgc", "dxgi", "gdi")  # core.config.CHOICES["capture_backend"]
+FRESH_WAIT_MS = 100  # how long a GPU grab waits for a picture composed after Voxling's windows left it
+GPU_FAILS = 3  # failed GPU grabs in a row before GDI takes over...
+GPU_RETRY_S = 30.0  # ...for this long, before the GPU path is made again
+WIN11_BUILD = 22000  # the first Windows that lets an app hide the capture border
+
+_backend_choice = "auto"
+
+
+def set_capture_backend(name: str) -> None:
+    """How the screen is copied (Settings ``capture_backend``): "auto", "wgc", "dxgi" or "gdi"."""
+    global _backend_choice
+    choice = name if name in CAPTURE_BACKENDS else "auto"
+    if choice == _backend_choice:
+        return
+    _backend_choice = choice
+    _gpu.reset()
+
+
+def capture_backend() -> str:
+    return _backend_choice
+
+
+def _windows_build() -> int:
+    try:
+        return int(sys.getwindowsversion().build)  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def _gpu_order(choice: str) -> list[str]:
+    """The GPU backends to try, in order, for a setting ("gdi": none)."""
+    if choice == "gdi":
+        return []
+    if choice == "dxgi":
+        return ["dxgi"]
+    if choice == "wgc":
+        return ["wgc", "dxgi"]
+    # auto: WGC only where its yellow border can be turned off; the border would sit around the
+    # display the whole time a conversation runs.
+    return (["wgc"] if _windows_build() >= WIN11_BUILD else []) + ["dxgi"]
+
+
+def _contains(outer, inner) -> bool:
+    return (outer[0] <= inner[0] and outer[1] <= inner[1] and inner[0] + inner[2] <= outer[0] + outer[2]
+            and inner[1] + inner[3] <= outer[1] + outer[3])
+
+
+class _GpuChain:
+    """The GPU backend of the whole process, shared by every ``ScreenCapture``: Windows lets a process
+    duplicate a display only once, and one capture session per display is all it needs."""
+
+    def __init__(self) -> None:
+        self.gpu: Any = None  # gpu_capture.WgcCapture / DxgiCapture, made on first use
+        self.lock = threading.Lock()
+        self.tried: set[str] = set()  # backends that could not be made (each logged once)
+        self.fails = 0
+        self.retry_at = 0.0
+        self.warned = False  # a failing stretch is logged once
+        self.stale_fallbacks = 0  # grabs that went to GDI because no picture without Voxling came in time
+        self.announced: set[str] = set()  # backends whose start was logged (once, not after every retry)
+
+    def reset(self) -> None:
+        with self.lock:
+            gpu, self.gpu = self.gpu, None
+            self.tried.clear()
+            self.fails = 0
+            self.retry_at = 0.0
+            self.warned = False
+        if gpu is not None:
+            try:
+                gpu.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def backend(self) -> Any:
+        if self.gpu is not None:
+            return self.gpu
+        if sys.platform != "win32" or time.monotonic() < self.retry_at:
+            return None
+        with self.lock:
+            if self.gpu is not None:
+                return self.gpu
+            choice = _backend_choice
+            for name in _gpu_order(choice):
+                if name in self.tried:
+                    continue
+                try:
+                    from voxling.win import gpu_capture
+
+                    gpu = gpu_capture.WgcCapture() if name == "wgc" else gpu_capture.DxgiCapture()
+                except Exception as exc:  # noqa: BLE001 - not on this PC: the next one, GDI last
+                    self.tried.add(name)
+                    log.warning("screen capture: %s is not available here (%s); trying the next way",
+                                name, str(exc)[:160] or type(exc).__name__)
+                    continue
+                gpu.needs_borderless = choice == "auto" and name == "wgc"
+                self.gpu = gpu
+                if name not in self.announced:
+                    self.announced.add(name)
+                    log.info("screen capture: %s (setting %s)", name, choice)
+                return gpu
+            self.retry_at = float("inf")  # none can be made: GDI from now on
+            if _gpu_order(choice):
+                log.warning("screen capture: no GPU capture here; GDI, where full-screen games may be black")
+            return None
+
+    def failed(self, gpu: Any, exc: BaseException) -> None:
+        with self.lock:
+            self.fails += 1
+            if not self.warned:
+                self.warned = True
+                log.warning("screen capture: %s failed (%s); GDI for now", getattr(gpu, "name", "?"),
+                            str(exc)[:160] or type(exc).__name__)
+            if self.fails < GPU_FAILS or self.gpu is not gpu:
+                return
+            self.gpu = None
+            self.fails = 0
+            self.retry_at = time.monotonic() + GPU_RETRY_S
+        try:
+            gpu.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def ok(self, gpu: Any) -> None:
+        if self.fails or self.warned:
+            with self.lock:
+                if self.warned:
+                    log.info("screen capture: %s works again", getattr(gpu, "name", "?"))
+                self.fails = 0
+                self.warned = False
+        if getattr(gpu, "needs_borderless", False) and getattr(gpu, "borderless", None) is False:
+            # "auto" tried WGC, but this Windows keeps its yellow border: Desktop Duplication instead.
+            log.info("screen capture: Windows Graphics Capture shows a border here; using DXGI instead")
+            with self.lock:
+                self.tried.add("wgc")
+                if self.gpu is gpu:
+                    self.gpu = None
+            gpu.close()
+
+
+_gpu = _GpuChain()
 
 
 class ScreenCapture:
@@ -436,6 +667,7 @@ class ScreenCapture:
         self._sessions: dict[int, tuple[threading.Thread, object]] = {}  # to free those of threads that ended
         self._sessions_lock = threading.Lock()
         self._failing = False  # the last grab could not copy the screen (warned once until it works again)
+        self._grids: dict[tuple, tuple[bytes, tuple[int, int]]] = {}  # region -> the last grab's change grid
 
     # ---- displays and pointer
 
@@ -503,6 +735,83 @@ class ScreenCapture:
         these screen px rectangles are painted over (password fields, ``voxling.win.secret_mask``)."""
         _api()
         ensure_dpi_aware()
+        display = self._pick(display)
+        raw = self._grab_raw(display)
+        t = time.monotonic()
+        backend, dirty = getattr(self._local, "backend", "gdi"), getattr(self._local, "dirty", None)
+        jpeg, fw, fh, thumb, (grid, grid_size) = encode_frame(
+            raw, display.width, display.height, max_edge=max_edge, quality=quality, keep=keep, region=display.rect,
+            blank=blank)
+        with self._seq_lock:
+            self._seq += 1
+            seq = self._seq
+        frame = Frame(jpeg=jpeg, width=fw, height=fh, region=display.rect, display_id=display.id, seq=seq, t=t,
+                      thumb=thumb, grid=grid, grid_size=grid_size, backend=backend)
+        frame.dirty = self._dirty(frame, dirty)
+        return frame
+
+    def grab_image(self, display: Display | None = None, *, keep=None, blank=None) -> Frame:
+        """A display at full resolution as a masked PIL picture (``Frame.image``; ``jpeg`` is empty), for a
+        caller that would otherwise decode the JPEG again (the screen worker). Masked like ``grab``."""
+        _api()
+        ensure_dpi_aware()
+        display = self._pick(display)
+        raw = self._grab_raw(display)
+        t = time.monotonic()
+        backend = getattr(self._local, "backend", "gdi")
+        img = image_bgrx(raw, display.width, display.height, keep=keep, region=display.rect, blank=blank)
+        with self._seq_lock:
+            self._seq += 1
+            seq = self._seq
+        return Frame(jpeg=b"", width=img.width, height=img.height, region=display.rect, display_id=display.id,
+                     seq=seq, t=t, thumb=_thumb(img), backend=backend, image=img)
+
+    def wait_change(self, area, since: float, timeout_s: float) -> bool | None:
+        """Wait until something in ``area`` (screen px) changes on screen after ``since``
+        (``time.monotonic()``), up to ``timeout_s``: True when it did, False when not, None when this
+        capture cannot tell (GDI; WGC, which does not say where). Voxling's own windows (the orb moving
+        while it works) do not count."""
+        gpu = _gpu.gpu
+        if gpu is None or timeout_s <= 0 or not callable(getattr(gpu, "wait_change", None)):
+            return None
+        parent = self._parent(tuple(area))
+        if parent is None:
+            return None
+        from voxling.win import gpu_capture
+
+        since_qpc = gpu_capture.qpc() - int(max(0.0, time.monotonic() - since) * gpu_capture._qpc_frequency())
+        ignore: list = []
+        if sys.platform == "win32":
+            try:
+                u = _affinity_api()
+                ignore = [_window_rect(u, h) for h in _process_windows(u, visible_only=True)]
+            except Exception:  # noqa: BLE001
+                ignore = []
+        try:
+            return gpu.wait_change(tuple(parent.rect), since_qpc, timeout_s, area=tuple(area), ignore=ignore)
+        except Exception:  # noqa: BLE001 - not known; the caller waits as it did before
+            return None
+
+    def _dirty(self, frame: Frame, dirty) -> tuple | None:
+        """What changed since the last grab of this region: the backend's own rects, or the grids compared."""
+        key = tuple(frame.region)
+        with self._seq_lock:  # grabs on several threads
+            prev = self._grids.get(key)
+            self._grids[key] = (frame.grid or b"", frame.grid_size)
+            if len(self._grids) > 16:  # crops come and go
+                self._grids.pop(next(iter(self._grids)))
+        if dirty is not None:
+            return tuple(dirty)
+        if prev is None:
+            return None
+        from dataclasses import replace
+
+        from voxling.core.types import grid_rects
+
+        rects = grid_rects(replace(frame, grid=prev[0], grid_size=prev[1]), frame)
+        return tuple(rects) if rects is not None else None
+
+    def _pick(self, display: Display | None) -> Display:
         if display is None:
             try:
                 display = self.display_at(*self.cursor_pos())
@@ -510,21 +819,55 @@ class ScreenCapture:
                 display = self.displays()[0]
         if display.width <= 0 or display.height <= 0:
             raise CaptureError(f"Display {display.id} has no area.")
-        raw = self._grab_raw(display)
-        t = time.monotonic()
-        jpeg, fw, fh, thumb = encode_bgrx(raw, display.width, display.height, max_edge=max_edge, quality=quality,
-                                          keep=keep, region=display.rect, blank=blank)
-        with self._seq_lock:
-            self._seq += 1
-            seq = self._seq
-        return Frame(
-            jpeg=jpeg, width=fw, height=fh, region=display.rect, display_id=display.id, seq=seq, t=t, thumb=thumb
-        )
+        return display
 
     def close(self) -> None:
         """Release the calling thread's capture resources (optional)."""
         self._drop_session()
         self._sweep()
+
+    @property
+    def backend(self) -> str:
+        """The GPU backend in use ("wgc", "dxgi"), or "gdi"."""
+        gpu = _gpu.gpu
+        return getattr(gpu, "name", "gdi") if gpu is not None else "gdi"
+
+    def _parent(self, rect) -> Display | None:
+        """The display that holds all of ``rect`` (screen px), or None (it spans two, or none)."""
+        try:
+            for d in self.displays():
+                if _contains(d.rect, rect):
+                    return d
+        except CaptureError:
+            pass
+        return None
+
+    def _grab_gpu(self, display: Display):
+        gpu = _gpu.backend()
+        if gpu is None:
+            return None
+        parent = self._parent(display.rect)
+        if parent is None:
+            return None
+        from voxling.win import gpu_capture
+
+        try:
+            with own_windows_hidden() as hidden:
+                after = hidden.fresh_after(display.rect)
+                got = gpu.grab(tuple(parent.rect), tuple(display.rect), after=after,
+                               wait_ms=FRESH_WAIT_MS if after is not None else 0)
+        except gpu_capture.NoPictureYet:
+            return None  # an idle display has not drawn anything since the capture started: GDI this once
+        except Exception as exc:  # noqa: BLE001
+            _gpu.failed(gpu, exc)
+            return None
+        _gpu.ok(gpu)
+        if not got.fresh:
+            _gpu.stale_fallbacks += 1  # Voxling's windows may still be in it: GDI this once
+            return None
+        if len(got.raw) < display.width * display.height * 4:
+            return None
+        return got
 
     # ---- internals
 
@@ -591,6 +934,16 @@ class ScreenCapture:
             pass
 
     def _grab_raw(self, display: Display):
+        """BGRX pixels of ``display`` (any screen px rectangle): from the GPU where it can, else GDI.
+        ``self._local.backend`` / ``.dirty`` say which and what changed, for this thread's grab."""
+        got = self._grab_gpu(display)
+        if got is not None:
+            self._local.backend, self._local.dirty = got.backend, got.dirty
+            return got.raw
+        self._local.backend, self._local.dirty = "gdi", None
+        return self._grab_gdi(display)
+
+    def _grab_gdi(self, display: Display):
         region = {"left": display.x, "top": display.y, "width": display.width, "height": display.height}
         last: Exception | None = None
         for attempt in (0, 1):

@@ -31,6 +31,12 @@ hiddenimports += collect_submodules("mcp.client") + collect_submodules("mcp.shar
 if not any(name.startswith("mcp.client.") for name in hiddenimports):
     raise SystemExit("The MCP SDK is not installed in the build environment: build with packaging\\build.ps1.")
 datas += copy_metadata("mcp")
+# Screen capture through the GPU (voxling/win/gpu_capture.py) imports these inside functions; named
+# here so a build never quietly falls back to GDI, where full-screen games are black.
+hiddenimports += ["winrt.windows.graphics.capture", "winrt.windows.graphics.capture.interop",
+                  "winrt.windows.graphics.directx", "winrt.windows.graphics.directx.direct3d11",
+                  "winrt.windows.graphics.directx.direct3d11.interop", "winrt.windows.graphics",
+                  "comtypes", "numpy"]
 
 excludes = [
     # optional extras Voxling only uses when the user installs them from source

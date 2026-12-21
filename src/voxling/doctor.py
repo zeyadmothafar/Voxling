@@ -141,11 +141,16 @@ def run_doctor() -> int:
     def grab() -> str:
         times = []
         frame = None
+        from .win import capture as _capture
+
+        _capture.set_capture_backend(getattr(settings, "capture_backend", "auto"))
         for _ in range(3):
             t0 = time.perf_counter()
             frame = capture.grab(None, max_edge=settings.max_edge, quality=settings.jpeg_quality)
             times.append((time.perf_counter() - t0) * 1000)
-        return f"{frame.width}x{frame.height}, {len(frame.jpeg) // 1024} KB, {sorted(times)[1]:.0f} ms"
+        how = {"wgc": "Windows Graphics Capture", "dxgi": "DXGI Desktop Duplication",
+               "gdi": "GDI (full-screen games may be black)"}.get(frame.backend, frame.backend)
+        return f"{frame.width}x{frame.height}, {len(frame.jpeg) // 1024} KB, {sorted(times)[1]:.0f} ms, {how}"
 
     if capture is not None:
         _check(r, "Screen capture", grab)

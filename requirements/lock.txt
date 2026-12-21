@@ -1071,18 +1071,82 @@ winrt-runtime==4.2.1 \
     --hash=sha256:c538be372db10a2864775acc5becb8e00c296d27a7e164ae6c3f2c11cd546697 \
     --hash=sha256:da9b2e9629fda87d85fe6182329e9198237f40c6f355bc830072db853c27ee15 \
     --hash=sha256:ea34b6b9a19409225b0f798e16201a08c1eb48b132a18fb80b0b952ac4c0548e
-    # via voxling, winrt-windows-foundation, winrt-windows-foundation-collections, winrt-windows-globalization, winrt-windows-graphics-imaging, winrt-windows-media-ocr, winrt-windows-media-speechsynthesis, winrt-windows-storage-streams
+    # via voxling, winrt-windows-foundation, winrt-windows-foundation-collections, winrt-windows-globalization, winrt-windows-graphics, winrt-windows-graphics-capture, winrt-windows-graphics-capture-interop, winrt-windows-graphics-directx, winrt-windows-graphics-directx-direct3d11, winrt-windows-graphics-directx-direct3d11-interop, winrt-windows-graphics-imaging, winrt-windows-media-ocr, winrt-windows-media-speechsynthesis, winrt-windows-storage-streams
 winrt-windows-foundation==4!10.0.28000.3231 \
     --hash=sha256:6ea26d3eba0a2ca7652f7aabb86d4d6887506a5ea2daad9c5784ee0359d4097d \
     --hash=sha256:c981f6d12d4cdaf0883a79973acc8cb3e7ad5be81b2d35efb4d0551a87f8f861
-    # via voxling, winrt-windows-foundation-collections, winrt-windows-globalization, winrt-windows-graphics-imaging, winrt-windows-media-ocr, winrt-windows-media-speechsynthesis, winrt-windows-storage-streams
+    # via voxling, winrt-windows-foundation-collections, winrt-windows-globalization, winrt-windows-graphics-capture, winrt-windows-graphics-directx-direct3d11, winrt-windows-graphics-imaging, winrt-windows-media-ocr, winrt-windows-media-speechsynthesis, winrt-windows-storage-streams
 winrt-windows-foundation-collections==4!10.0.28000.3231 \
     --hash=sha256:17a3e919d23d6ad35fd2ecb81b2a0ef54e52a1095b4e80b364ef9b98a2f48510 \
     --hash=sha256:a4bf6ec4f714c7feb00edb2bb3bd04231828eb81ae7a21ae50c19e3ad703f5a7
-    # via voxling, winrt-windows-foundation, winrt-windows-globalization, winrt-windows-graphics-imaging, winrt-windows-media-ocr, winrt-windows-media-speechsynthesis, winrt-windows-storage-streams
+    # via voxling, winrt-windows-foundation, winrt-windows-globalization, winrt-windows-graphics-capture, winrt-windows-graphics-imaging, winrt-windows-media-ocr, winrt-windows-media-speechsynthesis, winrt-windows-storage-streams
 winrt-windows-globalization==4!10.0.28000.3231 \
     --hash=sha256:3662af18faa474e9d773ce151cdfd4f05725b36c73380fd748a066cc1cdce4b3 \
     --hash=sha256:7d88ababfc80f19bb12010b4713bbe828f23962601d45f7b7d5fea88894b10bc
+    # via voxling
+winrt-windows-graphics==4!10.0.28000.3231 \
+    --hash=sha256:3159f06736eb4c84bc0817be4b7f20b93d494ec88d53415283de31e88809792e \
+    --hash=sha256:bf2a5f772f849494dbc14f7124b582c85d4968fbad1c406c2dddddb9443fbb2d
+    # via voxling
+winrt-windows-graphics-capture==4!10.0.28000.3231 \
+    --hash=sha256:6734ae89cefd4a865b3f371938c0d1fd98efbba350264a38fa397daec527fdd7 \
+    --hash=sha256:bd6dda4cf040e1ec185aadc5a2356c7e26c7c6569cbdf8989e8d3762a26f7a13
+    # via voxling, winrt-windows-graphics-capture-interop
+winrt-windows-graphics-capture-interop==4.0.0 \
+    --hash=sha256:183588fefe2064781cd4b69d84e4e09133b9a0eafb8a98ec95e32b6d06bedd1e \
+    --hash=sha256:23d4fb1a3f1209e88ecc63176bc7002a87140a79b71b8525403e8e6059c2bb1a \
+    --hash=sha256:2ae0571f53a0c3b9adcd27e2932849a13785f7162de1ad7ba8ef3720b7719ac9 \
+    --hash=sha256:360ed6a9d6495478e676b77259c46b9ddc4ebe2c976f85b422a9be59321f7cbd \
+    --hash=sha256:374b4f2ecd68ef77244365380d640ac5c24ac088bbb10d7f54d4bf0b6f4c8943 \
+    --hash=sha256:555c147e8253af758ae7a7068181248751ed4d089bcb8b292a75ba0b1f4ba748 \
+    --hash=sha256:5f77f9256037eb4a2c21c8c77b303501d77c1bb248630b11d9f55a5cbf0c0746 \
+    --hash=sha256:5fc1d9b9a79ad7eeed47a51a338a3b9315d84084b924a9a36f1e2d04b49ddf8e \
+    --hash=sha256:62be523656e38ca8296db67644ac0867f1c9d7fcbf2aa3cccf44ded7cd319ba2 \
+    --hash=sha256:6bdffec2e3b71a21cfb16907f4795249e775372d35e42423f72aaf0d06300423 \
+    --hash=sha256:6f7fc05bd2eb8f24c2c9971a31294cce739e0bbba91f36fee961de1d4fe1cca8 \
+    --hash=sha256:755cb030b373a2cbe88bf02feae8d038f0df5181408352ebe82a62ccecf31b5b \
+    --hash=sha256:76c937b0841d85c184397dcdb8d450fd2936e9d158849583394d1abf2a348bc6 \
+    --hash=sha256:818c6269b2a6d7bf7200176a75b7cbbf945f60ffd7bb42d53fa0ef7fd9d8e20a \
+    --hash=sha256:989a8e4dff52001fc34dd806342055a053e7e15a4b900d2d32a9539e64bff8f5 \
+    --hash=sha256:a365c1fdfabbf95876d9c34772ec870754ebb4549bcfdf5a534131898f87a1ce \
+    --hash=sha256:af0a45e03bf8be0626e7e1a504a329f73b4e0dd4be98841dd0a639a81dc1802b \
+    --hash=sha256:bdf3c50e1c3df9ca9a52179fb3e0a375066337d920c6ed72626e3a112eeb6b24 \
+    --hash=sha256:dc4aea502aace23fc98c6d4676da0065f42024d154b6a067852ce3d8a80cd81f \
+    --hash=sha256:deadae5f105d0f43d1fd593dbe4ca552fc148cf2fe1330488881f8d414d1e8a9 \
+    --hash=sha256:ee3baf2c1b02e51e0eccce492cf2468748fa3fc95691cff072619c2c4f911af0 \
+    --hash=sha256:f4d625889639c018e9e39015a83b9c3ba9504c805e6efa399193ce3b264bd626
+    # via voxling
+winrt-windows-graphics-directx==4!10.0.28000.3231 \
+    --hash=sha256:31e0132284734db9fc18da4a8cd345c975c20b446b9c7af293c7ad7f97996d78 \
+    --hash=sha256:7c5624c7e7c47666be4973e9df4d052126f806a17bfe00833677022a6ce31b25
+    # via voxling
+winrt-windows-graphics-directx-direct3d11==4!10.0.28000.3231 \
+    --hash=sha256:092ed85bdf02c318cc1e6a9446aefbffd23cbcb67ac05ccda878abf550f60a4a \
+    --hash=sha256:d4ee1aa778ecc15a6a3c2fdc9c09ce56276ad51a6190604388ecea927882ae63
+    # via voxling, winrt-windows-graphics-directx-direct3d11-interop
+winrt-windows-graphics-directx-direct3d11-interop==4.1.0 \
+    --hash=sha256:160fed572114acd98a5b4d5c461b46ed449853a26bd31b01a37b9805632bb5de \
+    --hash=sha256:26ca379f59bcd9f5a8305f40407728926f4acd3f9bc4b33fdfd89e98b912bbd5 \
+    --hash=sha256:3259a7451806e4b09da9a1671add099d09db4e6b43913e72ce976a9560c18853 \
+    --hash=sha256:43622b79732e94976e462e40826443c3c660b6c50bdd3f236da37a64670c367c \
+    --hash=sha256:451091ac7aa471c84845758ee8de810ed6902ef0c8641e7c801763e7cd3208be \
+    --hash=sha256:4d2ac7b883c9ef8842dd6734a290081220b91b4cc4d7a77d0367d956659bf5ab \
+    --hash=sha256:565d20518e358d28e958fa18ba6efb43ad0747168097784f64c72338d2a614df \
+    --hash=sha256:5f5771801dc938caf42479e22e9d5155114b2762eb83692da079f01d99c5814a \
+    --hash=sha256:62e6918b4b3dbee0ff81ceb20457e8d73bda09b02b25451209afc70fdd2189bd \
+    --hash=sha256:763c7eaa9a42f15158a30fdaadbb2ca2dc2afe78f66c16c68686b1b2465fe4d8 \
+    --hash=sha256:7b3bb05395210bd5b90232e6be540476d37252f0705a21044c098bd8426e6cb2 \
+    --hash=sha256:801f41a8ac6b52d853756eafc721e26f99aa2f0b054e76f4727776b2c818be47 \
+    --hash=sha256:85b1c5f45093a1200854c76d04796eeddf9db50fe07348599bd0ed3777beaa02 \
+    --hash=sha256:925fdd44f7d01e18eccc44e99a932a40d454753428387aab1ad934fb500055a2 \
+    --hash=sha256:aa0bc28826bdfbca27c2c24cf92a2cbf2f687354f121b984ea253b7b510b89b9 \
+    --hash=sha256:af66bd06b79d6cbdd727cfbc4bdf7878f381d9681a896329461575ea51bfc76a \
+    --hash=sha256:b0daa82a47d3633117d666792b6bfee89981fa6cac5ff923df219f50ebbe5821 \
+    --hash=sha256:b412483ff145b4fd3fa550d97737497483fdf7af4d7f16149840364a943fdce1 \
+    --hash=sha256:b43c6771dad4732f2c3c31fb38b142ee6985780e48aff71201ede101396811b7 \
+    --hash=sha256:beee62e1e694c05125f343c2cfd80fccaf7b045c660f7c65b6f26a9faffae612 \
+    --hash=sha256:c50a398b6de3f133c2da46d3f4a0120ff21d33835b4b5b92d949dde5ab22bcf6 \
+    --hash=sha256:f61168255bd4c7bf8008fd6058d2afd9850238543a8e9bc99ae2747820ff9eed
     # via voxling
 winrt-windows-graphics-imaging==4!10.0.28000.3231 \
     --hash=sha256:302b8568c3b0a390754a5bc2c9d98f41173014833330d858da354181cf6ec0dd \

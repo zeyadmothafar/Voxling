@@ -52,7 +52,8 @@ MAX_SECONDS = 240.0
 MAX_EDGE = 1600  # longest side of the window picture the model gets
 MAX_REJECTED = 2  # "done" claims the check turned down before the job ends as not done
 SNAPSHOT_S = 2.5
-SETTLE_S = 0.35
+SETTLE_S = 0.35  # after an action: at most this long for the window to react and settle...
+SETTLE_QUIET_S = 0.08  # ...and done sooner, once it changed and then stayed still this long
 PROGRESS_EVERY_S = 6.0
 ZOOM_SIZE = 0.3  # a zoom shows this share of the window's width and height, enlarged
 DRAG_STEP_PX = 14
@@ -354,6 +355,11 @@ class ScreenWorker:
         if display is None:
             displays = self.capture.displays()
             display = displays[0] if displays else None
+        grab_image = getattr(self.capture, "grab_image", None)
+        if display is not None and callable(grab_image):
+            shot = await self._shoot_pixels(grab_image, display, win, table)
+            if shot is not None:
+                return shot
         edge = max(display.width, display.height) if display is not None else 4096
         full = await asyncio.to_thread(self.capture.grab, display, max_edge=edge, quality=92)
         img = Image.open(io.BytesIO(full.jpeg)).convert("RGB")
@@ -376,6 +382,48 @@ class ScreenWorker:
         shot = Shot(frame=frame, png=_png(crop), window=win, image=crop)
         if table and self.elements is not None:
             shot.table = await self._snapshot(frame, win)
+        return shot
+
+    async def _shoot_pixels(self, grab_image: Callable, display: Any, win: WindowInfo | None,
+                            table: bool) -> Shot | None:
+        """``shoot`` from the captured pixels themselves (no JPEG made and read back), with the window's
+        controls read while the screen is captured. None when the capture cannot give pixels."""
+        from dataclasses import replace
+
+        from PIL import Image
+
+        rx, ry, rw, rh = display.rect
+        x0, y0, x1, y1 = rx, ry, rx + rw, ry + rh
+        if win is not None and win.rect[2] > 0 and win.rect[3] > 0:
+            wx, wy, ww, wh = win.rect
+            cx0, cy0, cx1, cy1 = max(rx, wx), max(ry, wy), min(rx + rw, wx + ww), min(ry + rh, wy + wh)
+            if cx1 - cx0 >= 8 and cy1 - cy0 >= 8:
+                x0, y0, x1, y1 = cx0, cy0, cx1, cy1
+        cw, ch = x1 - x0, y1 - y0
+        scale = min(1.0, MAX_EDGE / max(cw, ch))
+        size = (max(1, round(cw * scale)), max(1, round(ch * scale))) if scale < 1.0 else (cw, ch)
+        frame = Frame(jpeg=b"", width=size[0], height=size[1], region=(x0, y0, cw, ch), display_id=display.id)
+        reading = None
+        if table and self.elements is not None:  # the controls are read while the screen is captured
+            reading = asyncio.ensure_future(self._snapshot(frame, win))
+        try:
+            full = await asyncio.to_thread(grab_image, display)
+        except BaseException:
+            if reading is not None:
+                reading.cancel()
+            raise
+        if full is None or getattr(full, "image", None) is None or tuple(full.region) != tuple(display.rect):
+            if reading is not None:
+                reading.cancel()
+            return None
+        crop = full.image.crop((x0 - rx, y0 - ry, x1 - rx, y1 - ry))
+        if crop.size != size:
+            crop = crop.resize(size, Image.LANCZOS)
+        frame = replace(frame, seq=full.seq, t=full.t)
+        shot = Shot(frame=frame, png=_png(crop), window=win, image=crop)
+        if reading is not None:
+            got = await reading
+            shot.table = replace(got, frame_seq=frame.seq) if got is not None else None
         return shot
 
     async def _snapshot(self, frame: Frame, win: WindowInfo | None) -> ElementTable | None:
@@ -671,6 +719,7 @@ class ScreenWorker:
                 # Words and no action: the model thinks it is finished (or is stuck).
                 turn.actions = [Action(FINISH, {"success": True, "summary": turn.text or "Finished."})]
             acted = False
+            acted_at = time.monotonic()
             changed_now = False
             before = shot
             for a in turn.actions[:6]:
@@ -681,7 +730,7 @@ class ScreenWorker:
                         return WorkerOutcome(state="failed", turns=turn_no,
                                              summary=summary or "Voxling could not do this on the screen.")
                     if acted:
-                        await self._settle()
+                        await self._settle(shot, acted_at)
                         shot = await self.shoot()
                     answer, why = await self._check(job, first, shot)
                     if answer == "yes":
@@ -709,6 +758,7 @@ class ScreenWorker:
                                              summary="You did not allow that step, so the job stopped.")
                 if a.intent:
                     self.progress(a.intent[:120])
+                acted_at = time.monotonic()
                 result, extra = await self.do(a, shot, ids)
                 log.info("screen job turn %d: %s %s", turn_no, a.name, "ok" if result.ok else result.error)
                 acted = acted or result.ok
@@ -723,7 +773,7 @@ class ScreenWorker:
                             state = "failed"
                         return WorkerOutcome(state=state, turns=turn_no, summary=result.detail or result.error)
                     break
-                await self._settle()
+                await self._settle(shot, acted_at)
                 new = await self.shoot()
                 box = changed_box(shot.image, new.image) if new.image.size == shot.image.size else (0, 0, 1, 1)
                 if box is None:
@@ -747,8 +797,29 @@ class ScreenWorker:
         return WorkerOutcome(state="failed", turns=self.max_turns, ended="gave_up",
                              summary="Voxling ran out of steps before the screen job was done.")
 
-    async def _settle(self) -> None:
-        await asyncio.sleep(SETTLE_S)
+    async def _settle(self, shot: Shot | None = None, since: float | None = None) -> None:
+        """Let the window react to an action: until it changed and then held still for
+        ``SETTLE_QUIET_S``, at most ``SETTLE_S``. Where the capture cannot tell when the screen
+        changes (GDI, WGC), the whole ``SETTLE_S``."""
+        wait = getattr(self.capture, "wait_change", None)
+        area = tuple(shot.frame.region) if shot is not None else None
+        if not callable(wait) or area is None or since is None or area[2] <= 0 or area[3] <= 0:
+            await asyncio.sleep(SETTLE_S)
+            return
+        end = time.monotonic() + SETTLE_S
+        try:
+            changed = await asyncio.to_thread(wait, area, since, SETTLE_S)
+        except Exception:  # noqa: BLE001
+            changed = None
+        if changed is None:
+            await asyncio.sleep(max(0.0, end - time.monotonic()))
+            return
+        while changed and time.monotonic() < end:
+            left = end - time.monotonic()
+            try:
+                changed = await asyncio.to_thread(wait, area, time.monotonic(), min(SETTLE_QUIET_S, left))
+            except Exception:  # noqa: BLE001
+                return
 
     async def _check(self, job: str, before: Shot, now: Shot) -> tuple[str, str]:
         if self.checker is None:

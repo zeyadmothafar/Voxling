@@ -2016,6 +2016,20 @@ def test_let_screenshots_show_voxling_applies_and_saves(app, ctx, keep, monkeypa
     assert ctx.settings.screenshots_show_voxling is True and applied == [False, True]
 
 
+def test_screen_capture_choice_applies_and_saves(app, ctx, keep, monkeypatch):
+    """Settings > General: how the screen is copied; the next grab uses it, and it is saved."""
+    from voxling.win import capture
+
+    applied: list[str] = []
+    monkeypatch.setattr(capture, "set_capture_backend", applied.append)
+    win = SettingsWindow(ctx)
+    keep(win)
+    saved = Spy(ctx.bridge.settingsSaved)
+    assert win.capture_backend.data() == "auto"
+    win.capture_backend.setCurrentIndex(win.capture_backend.findData("gdi"))
+    assert ctx.settings.capture_backend == "gdi" and applied == ["gdi"] and len(saved) == 1
+
+
 def test_conversation_and_look_settings_apply_at_once(app, ctx, keep):
     win = SettingsWindow(ctx)
     keep(win)

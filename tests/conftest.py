@@ -85,6 +85,18 @@ def _never_the_real_environment(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _screen_capture_through_gdi():
+    """Tests capture through GDI (mss), which most of them replace with a made-up screen; the GPU paths
+    (win.gpu_capture) read the real compositor and are tested on windows the tests make, by tests that
+    pick a backend themselves (capture.set_capture_backend)."""
+    from voxling.win import capture
+
+    capture.set_capture_backend("gdi")
+    yield
+    capture.set_capture_backend("gdi")
+
+
+@pytest.fixture(autouse=True)
 def _fresh_session_approvals():
     """A mouse approval "for the session" lives as long as the process; each test starts without one."""
     from voxling.brain.executor import forget_session_approvals
