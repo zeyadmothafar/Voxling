@@ -910,8 +910,9 @@ class OpenAIRealtimeBackend:
                     created = True
                     self._on_session(msg.get("session"))
                     update_id = f"vk_setup_{next(self._seq)}"
-                    await ws.send(_dumps({"type": "session.update", "event_id": update_id,
-                                          "session": self.session_config()}))
+                    await asyncio.wait_for(ws.send(_dumps({"type": "session.update", "event_id": update_id,
+                                                           "session": self.session_config()})),
+                                           max(0.1, deadline - self._clock()))  # a stalled send times out too
                 elif kind == "session.updated" and created:
                     self._last_sent = self._clock()
                     log.info("openai realtime connected (%s, voice %s)", self.model, self.voice)
@@ -924,8 +925,9 @@ class OpenAIRealtimeBackend:
                         log.info("openai realtime: transcription model %s refused; trying %s",
                                  dropped, self.transcribe_model)
                         update_id = f"vk_setup_{next(self._seq)}"
-                        await ws.send(_dumps({"type": "session.update", "event_id": update_id,
-                                              "session": self.session_config()}))
+                        await asyncio.wait_for(ws.send(_dumps({"type": "session.update", "event_id": update_id,
+                                                               "session": self.session_config()})),
+                                               max(0.1, deadline - self._clock()))
                         continue
                     err = error_for_event(error)
                     log.warning("openai realtime setup refused (%s, %s)", getattr(err, "kind", ""),

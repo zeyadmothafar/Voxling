@@ -408,6 +408,18 @@ class PointerKeeper:
         log.info("the user moved on while paused; the paused work ends")
         return True
 
+    def forget_pause(self) -> bool:
+        """The conversation or task the pause belonged to is over (or a new one starts): a step still waiting for
+        "continue" ends instead, and nothing stays paused. Posts no input, so it is safe on the brain loop. True when
+        something was paused."""
+        with self._lock:
+            if not self._paused:
+                return False
+            self._abandoned = self._pause_seq
+            self._paused = False
+        log.info("a pause by the user's touch ended with its conversation")
+        return True
+
     async def wait_ready(self, should_stop: Callable[[], bool] = lambda: False) -> str:
         """Wait while paused. "go" (not paused, or the user said continue), "abandoned" (they asked for
         something else) or "stopped" (``should_stop``)."""

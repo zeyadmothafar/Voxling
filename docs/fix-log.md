@@ -16,6 +16,63 @@ updated.
 
 ---
 
+## 2026-12-21: A start hung for five minutes behind "Paused"; Voxling must never stay stuck
+Status: Fixed (branch `claude/never-stuck-faac01`, not pushed).
+**Seen** (main `25bbf1d`, `voxling.log` 18:44-18:49): the user's mouse paused Voxling during a burst in Teams
+("the user used the mouse during a burst; paused", 18:44:18), Live withdrew a tool call and the conversation ended
+(18:44:20). Two starts at 18:44:42 and 18:44:45 logged "echo cancellation on" and "live instruction", then nothing
+for five minutes: no "connected", no error, no timeout. A third start at 18:49:40 connected and ended at once. The
+orb showed an amber "Paused" all along.
+**Why:**
+- *The hang.* The brain loop was answering: its watchdog (`brain/stall.py`, 8 s) logged no stall, and a blocked
+  loop would also have fired the connect's own 10 s timeout. So the start was waiting on an `await` with no limit.
+  After "live instruction" the start does no I/O but `backend.connect`, and in `GeminiLiveBackend._open` every wait
+  was bounded except one: `await ws.send(setup)`. The setup (instruction + tools) is ~40 KB (measured: 39,795
+  bytes for 122 skills), over websockets' 32 KiB write limit, so `send` waits in `drain()` until the network takes
+  the data. When the upload stalls, that wait has no end; websockets' keepalive cannot help because its ping waits
+  in the same `drain()`. The 18:44:42 start was cancelled by the next press (a cancel logs nothing), the 18:44:45
+  one sat in the send until the next press five minutes later. OpenAI's `session.update` send had the same gap.
+  The OCR worker, the handback's wait for "continue", locks and executor threads were checked and ruled out: none
+  is on the start path after "live instruction", and the loop was not blocked.
+- *"Paused" hid everything.* `_paused_by_touch` showed "Paused" on the orb and nothing cleared it: not the end of
+  the conversation, not a new start, not "continue" said in the conversation (the session resumed the keeper, the
+  orb never heard). The keeper itself stayed paused too (only Esc twice reset it). On the orb a task's "paused"
+  wins over every conversation state (`overlay_model.resolve_state`), so "Connecting" and any error were invisible.
+- *Silent failures.* A start refused with a `ProviderError` logged nothing in the controller; a conversation pump
+  that died left the conversation open but deaf; nothing logged errors in Qt slots, threads or stray loop tasks.
+**What changed:**
+- `gemini.py`, `openai_realtime.py`: the setup sends are inside the connect deadline (`asyncio.wait_for` with the
+  time left), so a stalled send fails the connect in 10 s like any other part of it ("gemini live setup timed out").
+- `session.py` (connect and teardown only): `backend.connect` runs inside `within(..., CONNECT_LIMIT_S=15)`, which
+  logs where it was waiting (code locations) when it runs out; a failed connect closes the half-open backend and
+  raises a retryable "The conversation service did not answer in time." The pumps (events, audio, ticker) get a
+  done-callback: one that fails logs its traceback, tells the user and ends the conversation (`stop("failed")`).
+- `stall.within(..., what=, logger=)`: on time-out, first log what was stuck and where it waited.
+- `controller.py`: the whole start is bounded (`LIVE_START_S = 30`); past it the stack of the stuck start is logged,
+  the start is dropped (if it finishes later it is ended at once), and the orb says "Couldn't connect — tap to try
+  again" for `LIVE_ERROR_SHOWN_S` before it rests; a retryable `ProviderError` shows the same label and is logged.
+  The pause by touch ends (`PointerKeeper.forget_pause`: a step still waiting for "continue" ends instead) when the
+  conversation ends (by a press, by itself or left behind), when a typed task ends, and when a new conversation
+  starts; every conversation state now reaches `_watch_live`, which takes "Paused" off the orb once the keeper is
+  no longer paused ("continue" said in the conversation). `_toggle_live` catches anything unexpected, logs it, drops
+  the conversation and rests the orb. The brain loop gets an exception handler that logs stray errors with their
+  tracebacks.
+- `app.py`: `sys.excepthook` (errors in Qt slots) and `threading.excepthook` log with the traceback; the app goes on.
+- One start at a time was already in place (a press while connecting cancels; one stuck past 5 s is left behind);
+  it is now tested with five presses at once.
+- Five new strings, translated in ar, es, fr, nl.
+**Tests:** `tests/test_never_stuck.py` (20): the stalled setup send for Gemini and OpenAI (both hang on `25bbf1d`),
+a connect that never returns, the 21 Dec story end to end (pause, end, a start whose setup never goes out: the orb
+shows the error, not "Paused", rests, and the next press starts), a start stuck past every inner limit (dropped,
+ended when it finishes late), "Paused" ending with its conversation (pressed, by itself, a new start, "continue"),
+five presses while connecting, a second press cancelling cleanly, an error in a tool, a pump that dies, an error
+while starting, stray errors on the loop, in a slot and on a thread.
+**Not covered:** no test on the user's PC yet. If a start hangs again, the log now says where: "live connect did
+not finish within 15.0 s; it was waiting at: ..." or "the conversation did not finish starting within 30 s" with
+every thread's stack.
+
+---
+
 ## 2026-12-21: Live stalled where it had to write summaries into a tool call (news to Word, Excel to Gmail)
 Status: Fixed (branch `claude/summaries-in-skills-d0d74a`, not pushed).
 **Seen** (main `da623ae`, log 16:33-16:37, runs `20261221-163325-*` and `20261221-163645-*`):

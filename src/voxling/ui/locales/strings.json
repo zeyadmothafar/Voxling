@@ -1,7 +1,7 @@
 [
   {
     "text": "Vayke, Voxling's old name, is still running. Quit it first (right-click its icon in the system tray > Quit Vayke), then start Voxling again.",
-    "where": "src/voxling/app.py:55",
+    "where": "src/voxling/app.py:75",
     "note": "keep both names as they are"
   },
   {
@@ -143,7 +143,7 @@
   },
   {
     "text": "Open Settings > Your key and paste your Gemini key.",
-    "where": "src/voxling/brain/decide.py:705, src/voxling/brain/live/gemini.py:1242, src/voxling/brain/live/gemini.py:746",
+    "where": "src/voxling/brain/decide.py:705, src/voxling/brain/live/gemini.py:1245, src/voxling/brain/live/gemini.py:746",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
@@ -385,7 +385,7 @@
   },
   {
     "text": "The conversation hit a problem.",
-    "where": "src/voxling/brain/live/cascade.py:655, src/voxling/brain/live/session.py:1361, src/voxling/brain/live/session.py:1363",
+    "where": "src/voxling/brain/live/cascade.py:655, src/voxling/brain/live/session.py:1386, src/voxling/brain/live/session.py:1388",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
@@ -441,7 +441,7 @@
   },
   {
     "text": "Check your internet connection and try again.",
-    "where": "src/voxling/brain/live/gemini.py:96, src/voxling/brain/live/openai_realtime.py:167, src/voxling/brain/live/session.py:655, src/voxling/core/branding.py:96, src/voxling/voice/stt.py:273",
+    "where": "src/voxling/brain/live/gemini.py:96, src/voxling/brain/live/openai_realtime.py:167, src/voxling/brain/live/session.py:667, src/voxling/brain/live/session.py:663, src/voxling/controller.py:1365, src/voxling/core/branding.py:96, src/voxling/voice/stt.py:273",
     "note": "hint under an error in a conversation Hint under a notice or an error: what the user can do about it."
   },
   {
@@ -551,27 +551,27 @@
   },
   {
     "text": "Google closed the conversation before it started.",
-    "where": "src/voxling/brain/live/gemini.py:829",
-    "note": "Error message, shown to the user in a notice."
-  },
-  {
-    "text": "Google did not answer in time.",
     "where": "src/voxling/brain/live/gemini.py:832",
     "note": "Error message, shown to the user in a notice."
   },
   {
+    "text": "Google did not answer in time.",
+    "where": "src/voxling/brain/live/gemini.py:835",
+    "note": "Error message, shown to the user in a notice."
+  },
+  {
     "text": "Voxling could not reach Google.",
-    "where": "src/voxling/brain/live/gemini.py:834",
+    "where": "src/voxling/brain/live/gemini.py:837",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "The live conversation stopped unexpectedly.",
-    "where": "src/voxling/brain/live/gemini.py:924, src/voxling/brain/live/openai_realtime.py:1105",
+    "where": "src/voxling/brain/live/gemini.py:927, src/voxling/brain/live/openai_realtime.py:1107",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "No Google (Gemini) key is saved.",
-    "where": "src/voxling/brain/live/gemini.py:1241, src/voxling/brain/live/gemini.py:745",
+    "where": "src/voxling/brain/live/gemini.py:1244, src/voxling/brain/live/gemini.py:745",
     "note": "Error message, shown to the user in a notice."
   },
   {
@@ -706,152 +706,167 @@
   },
   {
     "text": "OpenAI closed the conversation before it started.",
-    "where": "src/voxling/brain/live/openai_realtime.py:955",
+    "where": "src/voxling/brain/live/openai_realtime.py:957",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "OpenAI did not answer in time.",
-    "where": "src/voxling/brain/live/openai_realtime.py:958",
-    "note": "Error message, shown to the user in a notice."
-  },
-  {
-    "text": "Voxling could not reach OpenAI.",
     "where": "src/voxling/brain/live/openai_realtime.py:960",
     "note": "Error message, shown to the user in a notice."
   },
   {
+    "text": "Voxling could not reach OpenAI.",
+    "where": "src/voxling/brain/live/openai_realtime.py:962",
+    "note": "Error message, shown to the user in a notice."
+  },
+  {
     "text": "No OpenAI key is saved.",
-    "where": "src/voxling/brain/live/openai_realtime.py:1613, src/voxling/brain/live/openai_realtime.py:880",
+    "where": "src/voxling/brain/live/openai_realtime.py:1615, src/voxling/brain/live/openai_realtime.py:880",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Open Settings > Your key and paste your OpenAI key.",
-    "where": "src/voxling/brain/live/openai_realtime.py:1614, src/voxling/brain/live/openai_realtime.py:881",
+    "where": "src/voxling/brain/live/openai_realtime.py:1616, src/voxling/brain/live/openai_realtime.py:881",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "a minute",
-    "where": "src/voxling/brain/live/session.py:268",
+    "where": "src/voxling/brain/live/session.py:271",
     "note": "a length of time inside a sentence A count: one of two forms (one / many); {n} is the number. Singular: 'a minute'; plural: '{n} minutes'."
   },
   {
     "text": "{n} minutes",
-    "where": "src/voxling/brain/live/session.py:268",
+    "where": "src/voxling/brain/live/session.py:271",
     "note": "a length of time inside a sentence A count: one of two forms (one / many); {n} is the number. Singular: 'a minute'; plural: '{n} minutes'. Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "{n} second",
-    "where": "src/voxling/brain/live/session.py:271",
+    "where": "src/voxling/brain/live/session.py:274",
     "note": "a length of time inside a sentence A count: one of two forms (one / many); {n} is the number. Singular: '{n} second'; plural: '{n} seconds'. Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "{n} seconds",
-    "where": "src/voxling/brain/live/session.py:271, src/voxling/brain/live/session.py:270",
+    "where": "src/voxling/brain/live/session.py:274, src/voxling/brain/live/session.py:273",
     "note": "a length of time inside a sentence A count: one of two forms (one / many); {n} is the number. Singular: '{n} second'; plural: '{n} seconds'. Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
+    "text": "The conversation service did not answer in time.",
+    "where": "src/voxling/brain/live/session.py:662",
+    "note": "Error message, shown to the user in a notice."
+  },
+  {
     "text": "Voxling could not start the conversation.",
-    "where": "src/voxling/brain/live/session.py:655",
+    "where": "src/voxling/brain/live/session.py:667",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Voxling could not open the microphone or the speakers.",
-    "where": "src/voxling/brain/live/session.py:673",
+    "where": "src/voxling/brain/live/session.py:685",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Check that a microphone is connected and that Windows lets apps use it.",
-    "where": "src/voxling/brain/live/session.py:674",
+    "where": "src/voxling/brain/live/session.py:686",
+    "note": "Hint under a notice or an error: what the user can do about it."
+  },
+  {
+    "text": "Something went wrong inside Voxling, so the conversation ended.",
+    "where": "src/voxling/brain/live/session.py:719, src/voxling/controller.py:1220",
+    "note": "Notice in the panel (and a Windows notification): what happened."
+  },
+  {
+    "text": "Start a new one. The details are in the log file.",
+    "where": "src/voxling/brain/live/session.py:720, src/voxling/controller.py:1221",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation was cut off.",
-    "where": "src/voxling/brain/live/session.py:1225",
+    "where": "src/voxling/brain/live/session.py:1250",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Start it again in a moment.",
-    "where": "src/voxling/brain/live/session.py:1225",
+    "where": "src/voxling/brain/live/session.py:1250",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The camera is on. Voxling sees it instead of your screen.",
-    "where": "src/voxling/brain/live/session.py:1424",
+    "where": "src/voxling/brain/live/session.py:1449",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Say \"stop the camera\" when you're done.",
-    "where": "src/voxling/brain/live/session.py:1425",
+    "where": "src/voxling/brain/live/session.py:1450",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The camera stopped sending pictures. Voxling sees your screen again.",
-    "where": "src/voxling/brain/live/session.py:1428",
+    "where": "src/voxling/brain/live/session.py:1453",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "It may have been unplugged or taken by another app.",
-    "where": "src/voxling/brain/live/session.py:1429",
+    "where": "src/voxling/brain/live/session.py:1454",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The camera is off. Voxling sees your screen again.",
-    "where": "src/voxling/brain/live/session.py:1435",
+    "where": "src/voxling/brain/live/session.py:1460",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "The connection dropped for a moment. Voxling is back.",
-    "where": "src/voxling/brain/live/session.py:1679",
+    "where": "src/voxling/brain/live/session.py:1704",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Could not hear that",
-    "where": "src/voxling/brain/live/session.py:2057, src/voxling/controller.py:1546, src/voxling/controller.py:1553",
+    "where": "src/voxling/brain/live/session.py:2082, src/voxling/controller.py:1670, src/voxling/controller.py:1677",
     "note": "Notice in the panel (and a Windows notification): what happened. Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
     "text": "No answer yet. Check your internet connection and try again.",
-    "where": "src/voxling/brain/live/session.py:2077, src/voxling/ui/widgets.py:3618",
+    "where": "src/voxling/brain/live/session.py:2102, src/voxling/ui/widgets.py:3618",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Voxling couldn't finish this request.",
-    "where": "src/voxling/brain/live/session.py:2265",
+    "where": "src/voxling/brain/live/session.py:2290",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Still to do: {left}. Say \"try again\", or say what to change.",
-    "where": "src/voxling/brain/live/session.py:2266",
+    "where": "src/voxling/brain/live/session.py:2291",
     "note": "Hint under a notice or an error: what the user can do about it. Placeholders {left} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Say \"try again\", or say what to change.",
-    "where": "src/voxling/brain/live/session.py:2267",
+    "where": "src/voxling/brain/live/session.py:2292",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation ended after {span} of quiet.",
-    "where": "src/voxling/brain/live/session.py:2997",
+    "where": "src/voxling/brain/live/session.py:3022",
     "note": "Notice in the panel (and a Windows notification): what happened. {span} is a length of time, such as \"a minute\" Placeholders {span} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Start it again whenever you want to talk.",
-    "where": "src/voxling/brain/live/session.py:2998",
+    "where": "src/voxling/brain/live/session.py:3023",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation ended because it reached {span}.",
-    "where": "src/voxling/brain/live/session.py:3004",
+    "where": "src/voxling/brain/live/session.py:3029",
     "note": "Notice in the panel (and a Windows notification): what happened. {span} is the time limit, such as \"20 minutes\" Placeholders {span} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Start a new one whenever you want to keep going.",
-    "where": "src/voxling/brain/live/session.py:3005",
+    "where": "src/voxling/brain/live/session.py:3030",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Working",
-    "where": "src/voxling/brain/live/session.py:3262, src/voxling/ui/panel.py:73, src/voxling/ui/shell_live.py:49",
+    "where": "src/voxling/brain/live/session.py:3287, src/voxling/ui/panel.py:73, src/voxling/ui/shell_live.py:49",
     "note": "a one-word state beside the name Voxling at the top of the panel the live button while Voxling acts on the PC; best under ~22 characters"
   },
   {
@@ -1216,7 +1231,7 @@
   },
   {
     "text": "The details are in the log file.",
-    "where": "src/voxling/brain/loop.py:408, src/voxling/controller.py:1334",
+    "where": "src/voxling/brain/loop.py:408, src/voxling/controller.py:1405",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
@@ -1226,7 +1241,7 @@
   },
   {
     "text": "Stopped",
-    "where": "src/voxling/brain/loop.py:456, src/voxling/brain/workflows.py:1240, src/voxling/controller.py:1038",
+    "where": "src/voxling/brain/loop.py:456, src/voxling/brain/workflows.py:1240, src/voxling/controller.py:1063",
     "note": "Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
@@ -1786,7 +1801,7 @@
   },
   {
     "text": "Spoken replies",
-    "where": "src/voxling/brain/providers/open_models.py:83, src/voxling/controller.py:411, src/voxling/controller.py:1855, src/voxling/ui/onboarding.py:493, src/voxling/ui/onboarding.py:497, src/voxling/ui/settings.py:1235, src/voxling/ui/settings.py:1204",
+    "where": "src/voxling/brain/providers/open_models.py:83, src/voxling/controller.py:434, src/voxling/controller.py:1981, src/voxling/ui/onboarding.py:493, src/voxling/ui/onboarding.py:497, src/voxling/ui/settings.py:1235, src/voxling/ui/settings.py:1204",
     "note": "heading in the open models guide A part of Voxling, in the notice \"{part} is not available (...)\". Switch label. Settings row: a title or its one-line description."
   },
   {
@@ -2805,308 +2820,318 @@
     "note": "a one-time note on the Connections page; {name} is the user's name for it; keep {question} as is Placeholders {name}, {question} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
+    "text": "Couldn't connect — tap to try again",
+    "where": "src/voxling/controller.py:42",
+    "note": "short label beside the round button when a conversation could not connect; tapping or clicking the button tries again"
+  },
+  {
     "text": "Practice",
-    "where": "src/voxling/controller.py:175, src/voxling/ui/widgets.py:79, src/voxling/ui/workflows_page.py:182",
+    "where": "src/voxling/controller.py:196, src/voxling/ui/widgets.py:79, src/voxling/ui/workflows_page.py:182",
     "note": "Button label: keep it short. button that rehearses a workflow: shows each step, changes nothing"
   },
   {
     "text": "Show me how",
-    "where": "src/voxling/controller.py:175, src/voxling/ui/widgets.py:82"
+    "where": "src/voxling/controller.py:196, src/voxling/ui/widgets.py:82"
   },
   {
     "text": "In the background",
-    "where": "src/voxling/controller.py:175, src/voxling/ui/widgets.py:80"
+    "where": "src/voxling/controller.py:196, src/voxling/ui/widgets.py:80"
   },
   {
     "text": "Use my mouse",
-    "where": "src/voxling/controller.py:176, src/voxling/ui/overlay_pill.py:68, src/voxling/ui/widgets.py:81",
+    "where": "src/voxling/controller.py:197, src/voxling/ui/overlay_pill.py:68, src/voxling/ui/widgets.py:81",
     "note": "Button on the confirmation pill: lets Voxling use the real mouse and keyboard for one step. Short: about 18 characters."
   },
   {
     "text": "Voxling now works this way: {mode}.",
-    "where": "src/voxling/controller.py:178",
+    "where": "src/voxling/controller.py:199",
     "note": "Notice in the panel (and a Windows notification): what happened. Placeholders {mode} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{part} is not available ({error}).",
-    "where": "src/voxling/controller.py:342",
+    "where": "src/voxling/controller.py:365",
     "note": "{part} is a part of Voxling, such as \"Screen capture\"; {error} is a technical reason Placeholders {error}, {part} are filled in by Voxling: keep them, you may move them. {error} is a technical name or reason, usually in English."
   },
   {
     "text": "High-DPI support",
-    "where": "src/voxling/controller.py:352",
+    "where": "src/voxling/controller.py:375",
     "note": "A part of Voxling, in the notice \"{part} is not available (...)\"."
   },
   {
     "text": "Screen capture",
-    "where": "src/voxling/controller.py:395, src/voxling/ui/settings.py:2175, src/voxling/ui/settings.py:2193",
+    "where": "src/voxling/controller.py:418, src/voxling/ui/settings.py:2175, src/voxling/ui/settings.py:2193",
     "note": "A part of Voxling, in the notice \"{part} is not available (...)\". Accessible name, read aloud by screen readers. Settings row: a title or its one-line description."
   },
   {
     "text": "Window control",
-    "where": "src/voxling/controller.py:396",
+    "where": "src/voxling/controller.py:419",
     "note": "A part of Voxling, in the notice \"{part} is not available (...)\"."
   },
   {
     "text": "Accessibility (UI Automation)",
-    "where": "src/voxling/controller.py:404",
+    "where": "src/voxling/controller.py:427",
     "note": "A part of Voxling, in the notice \"{part} is not available (...)\"."
   },
   {
     "text": "Mouse and keyboard control",
-    "where": "src/voxling/controller.py:406",
+    "where": "src/voxling/controller.py:429",
     "note": "A part of Voxling, in the notice \"{part} is not available (...)\"."
   },
   {
     "text": "The stop shortcut and hold-to-talk",
-    "where": "src/voxling/controller.py:407",
+    "where": "src/voxling/controller.py:430",
     "note": "A part of Voxling, in the notice \"{part} is not available (...)\"."
   },
   {
     "text": "The microphone",
-    "where": "src/voxling/controller.py:410",
+    "where": "src/voxling/controller.py:433",
     "note": "A part of Voxling, in the notice \"{part} is not available (...)\"."
   },
   {
     "text": "Voxling can see the whole screen again.",
-    "where": "src/voxling/controller.py:458"
+    "where": "src/voxling/controller.py:481"
   },
   {
     "text": "Voxling already sees the whole screen.",
-    "where": "src/voxling/controller.py:459"
+    "where": "src/voxling/controller.py:482"
   },
   {
     "text": "Voxling could not start its screen and window access.",
-    "where": "src/voxling/controller.py:462, src/voxling/controller.py:857, src/voxling/controller.py:1223, src/voxling/workflow_control.py:147",
+    "where": "src/voxling/controller.py:485, src/voxling/controller.py:880, src/voxling/controller.py:1273, src/voxling/workflow_control.py:147",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Voxling could not find a window for \"{name}\". Open it first.",
-    "where": "src/voxling/controller.py:469",
+    "where": "src/voxling/controller.py:492",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Voxling could not find that window.",
-    "where": "src/voxling/controller.py:474"
+    "where": "src/voxling/controller.py:497"
   },
   {
     "text": "Voxling now sees only {app}, and acts only there. Say \"share the whole screen\" to widen it.",
-    "where": "src/voxling/controller.py:482",
+    "where": "src/voxling/controller.py:505",
     "note": "Placeholders {app} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{app} is closed or minimised, so Voxling is not sending any picture of the screen.",
-    "where": "src/voxling/controller.py:490",
+    "where": "src/voxling/controller.py:513",
     "note": "Notice in the panel (and a Windows notification): what happened. Placeholders {app} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Open it again, or say \"share the whole screen\".",
-    "where": "src/voxling/controller.py:492",
+    "where": "src/voxling/controller.py:515",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Restart Voxling. The log file has details.",
-    "where": "src/voxling/controller.py:858, src/voxling/controller.py:1224, src/voxling/workflow_control.py:148",
+    "where": "src/voxling/controller.py:881, src/voxling/controller.py:1274, src/voxling/workflow_control.py:148",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Before Voxling can look at your screen, it needs you to accept what it sends to the AI service.",
-    "where": "src/voxling/controller.py:903, src/voxling/workflow_control.py:153",
+    "where": "src/voxling/controller.py:926, src/voxling/workflow_control.py:153",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Waiting for you",
-    "where": "src/voxling/controller.py:1059",
+    "where": "src/voxling/controller.py:1084",
     "note": "Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
+    "text": "Could not start",
+    "where": "src/voxling/controller.py:1222, src/voxling/controller.py:1407, src/voxling/controller.py:1391",
+    "note": "Status of a live conversation, beside the orb and on the live button: keep it short."
+  },
+  {
     "text": "The conversation stopped responding, so Voxling closed it.",
-    "where": "src/voxling/controller.py:1201",
+    "where": "src/voxling/controller.py:1251",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Start a new one. If this keeps happening, restart Voxling.",
-    "where": "src/voxling/controller.py:1202",
+    "where": "src/voxling/controller.py:1252",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "This conversation is private and stays on this PC, so Voxling does not start a conversation online.",
-    "where": "src/voxling/controller.py:1230",
+    "where": "src/voxling/controller.py:1280",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Hold the shortcut to talk, or type your request.",
-    "where": "src/voxling/controller.py:1232",
+    "where": "src/voxling/controller.py:1282",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Before Voxling can listen and look at your screen, it needs you to accept what it sends to the AI service.",
-    "where": "src/voxling/controller.py:1239",
+    "where": "src/voxling/controller.py:1289",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Finish setup to continue.",
-    "where": "src/voxling/controller.py:1240, src/voxling/controller.py:904, src/voxling/workflow_control.py:154",
+    "where": "src/voxling/controller.py:1290, src/voxling/controller.py:927, src/voxling/workflow_control.py:154",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
-    "text": "Could not start",
-    "where": "src/voxling/controller.py:1320, src/voxling/controller.py:1336",
-    "note": "Status of a live conversation, beside the orb and on the live button: keep it short."
+    "text": "The conversation could not connect in time.",
+    "where": "src/voxling/controller.py:1364",
+    "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Check your microphone in Settings > Voice.",
-    "where": "src/voxling/controller.py:1330",
+    "where": "src/voxling/controller.py:1401",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation could not start ({error}).",
-    "where": "src/voxling/controller.py:1333",
+    "where": "src/voxling/controller.py:1404",
     "note": "Notice in the panel (and a Windows notification): what happened. Placeholders {error} are filled in by Voxling: keep them, you may move them. {error} is a technical name or reason, usually in English."
   },
   {
     "text": "No microphone was found.",
-    "where": "src/voxling/controller.py:1432",
+    "where": "src/voxling/controller.py:1556",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Plug one in, or type your request instead.",
-    "where": "src/voxling/controller.py:1432",
+    "where": "src/voxling/controller.py:1556",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The microphone could not be opened.",
-    "where": "src/voxling/controller.py:1439",
+    "where": "src/voxling/controller.py:1563",
     "note": "A sentence shown on its own beside another one (a message and its hint)."
   },
   {
     "text": "Speech-to-text could not start.",
-    "where": "src/voxling/controller.py:1510",
+    "where": "src/voxling/controller.py:1634",
     "note": "A sentence shown on its own beside another one (a message and its hint)."
   },
   {
     "text": "Check Settings > Voice.",
-    "where": "src/voxling/controller.py:1511, src/voxling/controller.py:1440",
+    "where": "src/voxling/controller.py:1635, src/voxling/controller.py:1564",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "This conversation stays on this PC, and speech is turned into text online.",
-    "where": "src/voxling/controller.py:1517",
+    "where": "src/voxling/controller.py:1641",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Type your request, or choose speech to text on this PC in Settings > Voice.",
-    "where": "src/voxling/controller.py:1518",
+    "where": "src/voxling/controller.py:1642",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Voice is not set up yet.",
-    "where": "src/voxling/controller.py:1522",
+    "where": "src/voxling/controller.py:1646",
     "note": "a notice"
   },
   {
     "text": "Open Settings > Voice, or type your request.",
-    "where": "src/voxling/controller.py:1529",
+    "where": "src/voxling/controller.py:1653",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Turning speech into text",
-    "where": "src/voxling/controller.py:1534",
+    "where": "src/voxling/controller.py:1658",
     "note": "Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
     "text": "Speech-to-text failed ({error}).",
-    "where": "src/voxling/controller.py:1551",
+    "where": "src/voxling/controller.py:1675",
     "note": "Notice in the panel (and a Windows notification): what happened. Placeholders {error} are filled in by Voxling: keep them, you may move them. {error} is a technical name or reason, usually in English."
   },
   {
     "text": "Try again, or type your request.",
-    "where": "src/voxling/controller.py:1552",
+    "where": "src/voxling/controller.py:1676",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "You took over",
-    "where": "src/voxling/controller.py:1622, src/voxling/controller.py:1607, src/voxling/controller.py:1613",
+    "where": "src/voxling/controller.py:1746, src/voxling/controller.py:1731, src/voxling/controller.py:1737",
     "note": "Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
     "text": "Paused",
-    "where": "src/voxling/controller.py:1630, src/voxling/ui/panel.py:74",
+    "where": "src/voxling/controller.py:1755, src/voxling/ui/panel.py:74",
     "note": "Short status beside the orb while a request runs: keep it short (about 30 characters). a one-word state beside the name Voxling at the top of the panel"
   },
   {
     "text": "Voxling cannot use your mouse until you allow it.",
-    "where": "src/voxling/controller.py:1668",
+    "where": "src/voxling/controller.py:1794",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Turn it on in Settings > Safety.",
-    "where": "src/voxling/controller.py:1668",
+    "where": "src/voxling/controller.py:1794",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Private mode is off.",
-    "where": "src/voxling/controller.py:1711"
+    "where": "src/voxling/controller.py:1837"
   },
   {
     "text": "\"On this PC only\" is already off.",
-    "where": "src/voxling/controller.py:1717"
+    "where": "src/voxling/controller.py:1843"
   },
   {
     "text": "To keep a conversation on this PC, Voxling needs an AI on this PC. None is set up yet.",
-    "where": "src/voxling/controller.py:1721",
+    "where": "src/voxling/controller.py:1847",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "The open models guide shows how to set one up for free.",
-    "where": "src/voxling/controller.py:1722",
+    "where": "src/voxling/controller.py:1848",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Voxling asks before risky actions again.",
-    "where": "src/voxling/controller.py:1734"
+    "where": "src/voxling/controller.py:1860"
   },
   {
     "text": "Allow everything is already on. Turn it off from the tray menu.",
-    "where": "src/voxling/controller.py:1737"
+    "where": "src/voxling/controller.py:1863"
   },
   {
     "text": "To keep it off the internet too, choose Private and on this PC only.",
-    "where": "src/voxling/controller.py:1779"
+    "where": "src/voxling/controller.py:1905"
   },
   {
     "text": "Settings could not be saved ({error}).",
-    "where": "src/voxling/controller.py:1833",
+    "where": "src/voxling/controller.py:1959",
     "note": "Notice in the panel (and a Windows notification): what happened. Placeholders {error} are filled in by Voxling: keep them, you may move them. {error} is a technical name or reason, usually in English."
   },
   {
     "text": "That shortcut could not be used ({error}).",
-    "where": "src/voxling/controller.py:1838",
+    "where": "src/voxling/controller.py:1964",
     "note": "Notice in the panel (and a Windows notification): what happened. Placeholders {error} are filled in by Voxling: keep them, you may move them. {error} is a technical name or reason, usually in English."
   },
   {
     "text": "Pick another in Settings > Shortcuts.",
-    "where": "src/voxling/controller.py:1839",
+    "where": "src/voxling/controller.py:1965",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation ended because you picked an AI on this PC.",
-    "where": "src/voxling/controller.py:1874",
+    "where": "src/voxling/controller.py:2000",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Start a new conversation to talk with it.",
-    "where": "src/voxling/controller.py:1875",
+    "where": "src/voxling/controller.py:2001",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The provider did not answer in time.",
-    "where": "src/voxling/controller.py:1906",
+    "where": "src/voxling/controller.py:2032",
     "note": "the result of checking a key"
   },
   {
     "text": "The check could not run ({error}).",
-    "where": "src/voxling/controller.py:1909",
+    "where": "src/voxling/controller.py:2035",
     "note": "the result of checking a key Placeholders {error} are filled in by Voxling: keep them, you may move them. {error} is a technical name or reason, usually in English."
   },
   {

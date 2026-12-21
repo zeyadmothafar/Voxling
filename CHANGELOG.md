@@ -110,6 +110,13 @@ draft releases.
 
 ### Fixed
 
+- **Voxling never stays stuck.** Starting a conversation can no longer hang:
+  every step of a start and an end has a time limit, and when one runs out
+  the orb says "Couldn't connect — tap to try again" and comes back to rest,
+  so the next tap starts a new conversation. "Paused" (after you moved the
+  mouse while Voxling was using it) now ends with its conversation and goes
+  when you say "continue". An unexpected error ends the conversation and
+  tells you, and Voxling keeps running.
 - **Conversations cost less per reply.**
 - **"Open Paint and draw three circles" just draws them.** Drawing on Paint's
   canvas no longer asks where to save, and saves no file unless you ask ("draw
