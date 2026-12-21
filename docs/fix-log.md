@@ -16,6 +16,47 @@ updated.
 
 ---
 
+## 2026-12-21: "Open the Wikipedia page for X, scroll to the section about Y" stalled after the search
+Status: Fixed (branch `claude/search-links-07a70d`, not pushed).
+**Seen** (21 Dec 16:31, main `da623ae`): "Open the Wikipedia page for the Roman Empire, scroll down to the section
+about its fall and tell me what it says". Live called `web.search` ("Roman Empire Wikipedia"), Google's results opened
+in Chrome, then it repeated itself after two reminders and gave up: "I've searched for it in Chrome, but haven't
+opened the article yet".
+**Why:** `web.search` returned only `{url, site}`, no results, and Live may never guess an address
+(`NO_GUESSED_ADDRESSES`), so it had no way to the article.
+**What changed:**
+- `web.search` lists the top results (up to 8: title, real address, host), read from the results page the browser
+  shows (UI Automation, `web_links.from_browser`, waiting for the tab to show that search). Search engines do not
+  give a program results (checked: Google needs JavaScript, DuckDuckGo shows a CAPTCHA, Bing answers with unrelated
+  pages), so the page the user sees is the source. The engine's own links, adverts and click trackers are left out;
+  Bing's (`/ck/a?u=a1<base64>`) and DuckDuckGo's (`uddg=`) redirects are unwrapped. None readable: it says so plainly
+  and never makes one up (new `skills/web_results.py`).
+- `open: "first"` opens the best result in the same call (a result on the site the query names, else the first) and
+  returns its address. For Wikipedia (`site: "wikipedia"`, or "X Wikipedia" with open) it fetches
+  `https://<lang>.wikipedia.org/wiki/<Title>` and opens the canonical address only when it exists; when Wikipedia
+  refuses (it answered 429 after a few quick fetches here) its search page is opened instead, which goes straight
+  to an exact title, read back from the browser.
+- `web.read` takes `section` (a heading's words: "fall" -> "Fall in the West and survival in the East") and returns
+  the text under it, down to the next heading of its level; from the browser when the site refuses (the page's
+  headings by UI Automation's HeadingLevel). No such heading: the page's headings come back. `scroll: true` (only
+  when the user asked) scrolls the tab in front to that heading through its ScrollItem pattern: no click, key or
+  wheel. `web.search` takes the same `section`/`scroll` with open, so the whole request is one call: in the probe
+  Live tended to end its turn right after the page opened.
+- Live rules: the always-present address rule names `web.search` with open (and section); the web topic names
+  `web.read` section. The typed prompt has the same. `CATALOGUE_BUDGET` 7,544 -> 7,547 (the web.search line shows
+  `open?`, nothing else moved; tested).
+**Tests:** `tests/test_web_search_results.py` (40: Google- and Bing-shaped result pages, the engine's own links, open
+first (never a program download), Wikipedia found / missing / refusing, a missing page, sections from HTML and
+from the browser, scroll);
+`tests/test_web_search_real.py` (opt-in, hidden desktop, Chrome, Edge and Brave: real results names and addresses,
+headings with levels, the section from the browser's text, and the scroll moving the heading on screen: all pass).
+**Probe** (real `gemini-4-live`, the browser faked, the real article saved): in a fresh conversation the request is
+one `web.search` call (`site: wikipedia, open: first, section: "Fall", scroll: true`), about 1 s, no reminders,
+answered from the section (476, Romulus Augustulus, Constantinople 1453); $0.024-0.027 a request. Before the one-call
+form, Live stopped after the page opened and needed two reminders.
+
+---
+
 ## 2026-12-21: An hour of conversation toward $2.50: what Live bills, a job worker, lean conversations
 Status: Fixed in part (branch `claude/interesting-rosalind-7b2034`, not pushed). The $2.50 target is not reached with
 accuracy kept; what shipped is listed under "Shipped", the rest is off or rejected, with the numbers.
