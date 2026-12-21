@@ -461,6 +461,7 @@ class LiveSession:
         self.holds_blind = 0
         self.hold_waits: list[float] = []
         self.task_outcomes: list[str] = []  # how each worker job ended (JobOutcome.outcome)
+        self._confirmed_unproven = False  # the next confirmed act finishes a worker job's step: not proof
         self._screen_black = False  # the last frame was all black (protected or exclusive full-screen)
         self._cancel_why = "stop"  # why running tools were cancelled: "stop" (Esc twice) or "takeover"
         self._camera = None  # a CameraSource while the user has the camera on; frames come from it
@@ -1728,6 +1729,9 @@ class LiveSession:
         self._claim_state, self._claim_said, self._claim_fixed = state, "", False
         self._claim_what = " ".join(str(note or "").removeprefix("[Voxling] ").split())[:300] if state else ""
         self._handoff_turn = self._handoff_spoke = False  # the report is a turn of its own
+        # A job that stopped for the user's yes: the step they approve runs on confirm, and clicks and keys sent that
+        # way are not proof (22 Dec bench: "I have successfully recorded the expense" after a confirmed act).
+        self._confirmed_unproven = outcome == "waiting"
         self.task_outcomes.append(outcome)
 
     def _note_step_state(self, name: str, result: dict[str, Any]) -> None:
@@ -1762,8 +1766,13 @@ class LiveSession:
             state = done_claim.UNVERIFIED  # an install or a command: no look at the screen can confirm it later
         elif result.get("count_short"):
             state = done_claim.SHORT  # fewer documents, tabs or summaries than the user asked for
+        elif (name == "confirm" and self._confirmed_unproven and not result.get("skill")
+              and result.get("verified") is not True):
+            state = done_claim.UNVERIFIED  # the approved step of a worker job: keys and clicks sent, nothing checked
         else:
             state = ""
+        if name == "confirm":
+            self._confirmed_unproven = False
         self._claim_state, self._claim_said, self._claim_fixed = state, "", False
         self._claim_what = str(result.get("count_check") if state == done_claim.SHORT else
                                result.get("error") or result.get("summary") or result.get("note") or "")[:300]
@@ -2362,9 +2371,10 @@ class LiveSession:
 
     def _next_step_on(self) -> bool:
         """The fast model names the next step of a stalled request (``next_step``). Not while a job worker plans
-        the jobs (lean or "Hand multi-step jobs to a worker"): it plans every step itself, and on 21 Dec 2026 the
-        nudge named a skill that does not exist."""
-        if getattr(self.tools, "job_brain", False) or getattr(self.tools, "lean", False):
+        (a worker job runs, or a lean conversation where the worker does every job): it plans every step itself,
+        and on 21 Dec 2026 the nudge named a skill that does not exist. The live model's own steps keep it: with
+        it off for the whole conversation, a "Continue" stalled after "I'm working on opening..." (22 Dec bench)."""
+        if self._worker_running() or getattr(self.tools, "lean", False):
             return False
         return bool(getattr(self.d.settings, "live_next_step", True))
 

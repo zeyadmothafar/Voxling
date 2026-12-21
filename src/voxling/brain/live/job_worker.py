@@ -464,6 +464,13 @@ class JobWorker:
                     if seen[key] > REPEATS and name != "look":
                         result = {"ok": False, "error": "This exact step already ran; it will not run again. Do the "
                                   "next step differently, or call finish and say what did not work."}
+                    elif self.brain and name == "act" and _clicks_in_an_app(args):
+                        # 22 Dec 2026 bench: told to use screen_job for an app no skill covers, the worker clicked
+                        # with act anyway, each click stopped for the user's yes, and nothing checked the form.
+                        result = {"ok": False, "error": (
+                            "Not run: clicking, typing and scrolling inside an app goes to screen_job (it sees the "
+                            "window, works it and checks the result). Call screen_job with this part of the job in "
+                            "plain words. act is only for opening an app or pressing one key.")}
                     elif self._held_search(name, args):
                         result = {"ok": False, "error": (
                             "Not run: this request follows up an earlier task, and Voxling's record says what it made: "
@@ -556,6 +563,20 @@ class JobWorker:
                     self.record.unverified.append(short)
         except Exception:  # noqa: BLE001 - the record never stops a job
             log.debug("job worker: recording a step failed", exc_info=True)
+
+
+_SCREEN_VERBS = frozenset({"click", "double", "type", "paste", "scroll", "drag", "move", "focus"})
+
+
+def _clicks_in_an_app(args: dict) -> bool:
+    """An act call whose lines work an app's controls (click, type, scroll...), not just open an app or press keys."""
+    lines = args.get("lines") if isinstance(args, dict) else None
+    if isinstance(lines, str):
+        lines = lines.splitlines()
+    if not isinstance(lines, list):
+        return False
+    verbs = {str(line).strip().split(" ", 1)[0].lower() for line in lines if str(line).strip()}
+    return bool(verbs & _SCREEN_VERBS)
 
 
 def _question(result: dict) -> str:

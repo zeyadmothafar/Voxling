@@ -53,16 +53,22 @@ class Gated(ScriptModel):
 # --------------------------------------------------------------------------- 1. small fixes
 
 
-def test_the_flash_lite_nudge_is_off_while_the_worker_plans(monkeypatch):
+def test_the_flash_lite_nudge_is_off_only_while_the_worker_plans(monkeypatch):
+    gate = asyncio.Event()
+    model = Gated([[call("files.find", path="x")], [call(job_worker.FINISH, ok=True, summary="ok")]], gate)
+
     async def main():
-        h = _brain(monkeypatch, ScriptModel([]), {"files.find": _skill("files.find", SkillResult(True, "x"))})
+        h = _brain(monkeypatch, model, {"files.find": _skill("files.find", SkillResult(True, "x"))})
         await h.session.start()
-        assert h.session.tools.job_brain is True and h.session._next_step_on() is False
+        assert h.session.tools.job_brain is True
+        assert h.session._next_step_on() is True  # the live model's own steps keep it (a stalled "Continue")
+        await live.call_tool(h, "task", call_id="d1", op="delegate", text="count the PDFs and zip them")
+        await live.until(lambda: model.waiting)
+        assert h.session._next_step_on() is False  # the worker plans every step itself
+        gate.set()
+        await live.until(lambda: not h.session.tools.job_running)
+        assert h.session._next_step_on() is True
         await h.session.stop()
-        plain = live.make(skills={})  # no worker: the nudge as before
-        await plain.session.start()
-        assert plain.session._next_step_on() is True
-        await plain.session.stop()
 
     live.run(main())
 
@@ -405,12 +411,12 @@ def test_a_check_that_says_yes_proves_the_act_lines_before_it():
 
     model = ScriptModel([[call("act", lines=['click @"Save"'])], [call("check", question="saved?")],
                          [call(job_worker.FINISH, ok=True, summary="Saved.")]])
-    w = job_worker.JobWorker(model, system="S", tools=[], step=step, brain=True)
+    w = job_worker.JobWorker(model, system="S", tools=[], step=step, brain=False)
     out = asyncio.run(w.run("save it"))
     assert out.outcome == "verified" and out.record.unverified == [] and out.record.verified
     lone = job_worker.JobWorker(ScriptModel([[call("act", lines=['click @"Save"'])],
                                              [call(job_worker.FINISH, ok=True, summary="Saved.")]]),
-                                system="S", tools=[], step=step, brain=True)
+                                system="S", tools=[], step=step, brain=False)
     assert asyncio.run(lone.run("save it")).outcome == "not_verified"  # clicks sent, nothing checked
 
 
@@ -462,3 +468,43 @@ def test_the_planning_model_is_in_settings():
 
     assert dict(page.PLANNING_MODELS) == {"gemini-4-hydrogen": "Gemini 4 Hydrogen (default)",
                                           "gemini-4-neon": "Gemini 4 Neon (more accurate, costs more)"}
+
+
+
+# --------------------------------------------------------------------------- what the bench found
+
+
+def test_the_worker_clicks_in_an_app_only_through_the_screen_worker():
+    ran: list = []
+
+    async def step(name, args):
+        ran.append(name)
+        return {"ok": True}
+
+    model = ScriptModel([[call("act", lines=['click @"New expense"', 'type @"Amount" "42"'])],
+                         [call("act", lines=["open \"Notepad\"", "press ctrl+s"])],
+                         [call(job_worker.FINISH, ok=True, summary="ok")]])
+    w = job_worker.JobWorker(model, system="S", tools=[], step=step, brain=True)
+    asyncio.run(w.run("add an expense of 42 in the ledger"))
+    assert ran == ["act"]  # the clicks were not run; opening an app and a key were
+    assert "goes to screen_job" in json.dumps(model.seen[1][-1])
+    plain = job_worker.JobWorker(ScriptModel([[call("act", lines=['click @"x"'])],
+                                              [call(job_worker.FINISH, ok=True, summary="ok")]]),
+                                 system="S", tools=[], step=step, brain=False)
+    ran.clear()
+    asyncio.run(plain.run("x"))
+    assert ran == ["act"]  # the lean worker has no screen worker: as before
+
+
+def test_an_act_the_user_approved_for_a_waiting_job_is_not_proof(monkeypatch):
+    from voxling.brain.live import done_claim
+
+    h = _brain(monkeypatch, ScriptModel([]), {})
+    s = h.session
+    s.task_outcome("waiting", "[Voxling] Outcome waiting. The job stopped before a step that needs the user's yes")
+    s._note_step_state("confirm", {"ok": True})
+    assert s._claim_state == done_claim.UNVERIFIED
+    s._note_step_state("confirm", {"ok": True})  # only that one step
+    assert s._claim_state == ""
+    s._note_step_state("confirm", {"ok": True, "skill": "office.word_new", "verified": True})
+    assert s._claim_state == ""
