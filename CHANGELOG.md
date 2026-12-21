@@ -13,6 +13,12 @@ draft releases.
 
 ### Added
 
+- **Calendar events in one step.** "Create an event tomorrow at 4 pm called
+  X" now opens a filled new event in the calendar in front, or the one you
+  name: a Teams meeting form, an Outlook event, or Outlook on the web and
+  Google Calendar in your browser. Voxling works out the day and time from your
+  own words (in any of its languages) and says them back exactly. It never
+  clicks through the calendar and never sends an invitation.
 - **Summaries without the stall.** "Summarise each of these six news stories
   into its own Word document" and "put a summary of this file in the email
   body" now finish in one step: Voxling reads the pages or the files and writes

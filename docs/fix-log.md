@@ -16,6 +16,62 @@ updated.
 
 ---
 
+## 2026-12-21: "Create an event tomorrow at 4 pm called X" was clicked through the Teams calendar, on the wrong day
+Status: Fixed (branch `claude/calendar-events-4f1635`, not pushed).
+**Seen** (main `25bbf1d`, log 18:41-18:44, runs `20261221-184110-*` and `20261221-184325-*`): with the Teams calendar
+in front, "create a new event for tomorrow Tuesday at 4 pm and name it dummy event". Live clicked "Create a new event"
+and typed through the new Teams screen with `act`, `look` and `find` (reading the window's text failed: Teams is a
+WebView2). The name went in twice ("dummy eventdummy event"), the event landed on Monday, the time was never set to
+4 pm, and Live said it was saved. In the next conversation `web.calendar` was called without its date (refused:
+`date missing`), then again with it, which opened Google Calendar; the time was right there.
+**Why:** no skill made an event in Teams or Outlook, so the screen was the only way; and the model worked out the
+day itself.
+**What changed:**
+- `skills/events.py`, new skill `office.calendar_event(title, when, duration?, app?, attendees?, location?,
+  details?)`: one call makes the event through the calendar's own route, never its screen. `when` is the user's own
+  words. The calendar is the one the user named (`app`, or named in the request: "my Gmail calendar"), else the one
+  in front (Teams, classic Outlook, the new Outlook, a Google or Outlook calendar page, Gmail in a browser), else
+  classic Outlook when set up, else Teams when installed, else Google Calendar.
+  - Teams: Microsoft's documented "new meeting" deep link (`/l/meeting/new?subject&startTime&endTime&content&attendees`,
+    ISO 8601 times with the UTC offset, spaces as `%20`, `+` as `%2B`), through `msteams:` so the installed Teams app
+    opens it (the https form in the browser when Teams is not installed). Then the form's title and start time are
+    read back with UI Automation for up to 12 s: verified, wrong (said so), or unreadable (said so). Teams (free)
+    (window title "(free)") keeps its calendar in Outlook.com, so it gets the Outlook.com compose link.
+  - Classic Outlook: an `AppointmentItem` through COM with subject, start, end, location, body; saved in the calendar
+    when it has no attendees, else an unsent meeting shown for the user to send. Subject, Start and End are read
+    back. The new Outlook (`olk`) has no COM: its web calendar's compose link.
+  - Outlook on the web (`outlook.office.com`/`outlook.live.com` `/calendar/deeplink/compose`) and Google Calendar
+    (`eventedit?action=TEMPLATE&dates=…Z/…Z&ctz=`): their compose links in the user's browser, reported unchecked.
+  - Never sends, never saves a web form: the result says to the model never to type into the form or open it again.
+- `skills/when.py`: the day and time from the user's words in code, on the PC's clock and zone ("tomorrow at 4pm",
+  "next Monday 10 to 11", "in 2 hours", "غدا الساعة 4 العصر", "mañana a las 4 de la tarde", "demain à 16h",
+  "morgen om 16 uur", Arabic-Indic digits, spelled hours, ranges, lengths). One hour by default. An hour without
+  am/pm is read as office hours and the result says so; two different days, "3/4", a missing time, or a time a clock
+  change skips are refused with what to ask. Every result gives the exact day and times
+  ("Tuesday 22 December 2026, 16:00 to 17:00 (Asia/Riyadh, UTC+03:00)") for the model to repeat.
+- `skills/runner.py`: when the user said one clear day and time and the model's `when` is missing or gives another
+  start, the user's words win; `web.calendar` without its date or start takes them from the user's words (the
+  18:43 refusal).
+- Rules: the calendar topic's first bullet now sends every new event or meeting to `office.calendar_event` (it
+  replaces the Google-only one; the correction bullet for `web.calendar` stays); the topic list says "Teams,
+  Outlook, Google Calendar"; Teams in front brings the calendar rules with its screen note. `CATALOGUE_BUDGET`
+  7,589 -> 7,658 (exactly the new line); the shared rules shrank by 7 bytes.
+**Tests:** `tests/test_calendar_events.py` (65): the words in five languages, refusals, link building (escaping,
+offsets, a New York clock change), Teams/Outlook web/Google routes with fakes, the Outlook COM path with a fake
+(saved, unsent meeting, wrong read-back), the runner's fills, catalogue and rules.
+**Probe** (`scripts/calendar_event_probe.py`, real `gemini-4-live`, fake screen and calendars, nothing created):
+9 runs, $0.42 in all. Teams in front, "create a new event for
+tomorrow Tuesday at 4 p.m. and name it dummy event" (spoken): 3/3 one `office.calendar_event` call, one form, "dummy
+event" on Tuesday 22 December 16:00, no screen action, 6-12 s. The same in Arabic (typed, Teams in front): 3/3, 1-3
+s, said back in Arabic. "Open my Gmail calendar and add an event at 4 p.m. tomorrow": 3/3 the right Google Calendar
+form (twice `office.calendar_event`, once `web.calendar`); in one run Live then clicked twice on the fake screen to
+save it (the user asked to add it, and the fake screen never shows the form), in another it opened Google Calendar
+again (before the result said never to; not seen after). Once Live said "I've scheduled" for an unsaved Teams form.
+**Not checked:** the real Teams app opening `msteams:/l/meeting/new` (Microsoft documents the https form; the
+`msteams:` form and how Teams (free) treats the link are not documented) and the real Teams form's control names
+for the read-back: the user's own Teams was not touched. Outlook on the web's compose link is not documented by
+Microsoft either.
+
 ## 2026-12-21: Live stalled where it had to write summaries into a tool call (news to Word, Excel to Gmail)
 Status: Fixed (branch `claude/summaries-in-skills-d0d74a`, not pushed).
 **Seen** (main `da623ae`, log 16:33-16:37, runs `20261221-163325-*` and `20261221-163645-*`):
