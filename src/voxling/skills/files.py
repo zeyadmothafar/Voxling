@@ -1471,6 +1471,94 @@ def find(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                                        "stopped": stopped, "source": source})
 
 
+# =========================================================================== document scope
+
+# Office files a document skill reads without Office (files.read hands them to these readers).
+DOCUMENT_READERS = ("docx", "docm", "xlsx", "xlsm", "pptx", "pptm")
+# Folder names too general to count as the user naming a file's folder ("the documents on my desktop").
+_GENERAL_FOLDERS = frozenset({*(k.casefold() for k in KNOWN_FOLDERS), "onedrive", "users", "public", "home",
+                              "my documents", "desktop", "documents", "downloads"})
+
+
+def _words(text: str) -> str:
+    return " ".join(str(text or "").casefold().replace("’", "'").replace("_", " ").replace("-", " ").split())
+
+
+def in_scope(path: Path, ctx: SkillContext) -> bool:
+    """A file a document skill may read or change without asking: one Voxling made in this conversation, or one the
+    user's request names: its name (with or without the extension) or the folder it is in (not a general one like
+    Desktop). On 21 Dec Live opened files in a private folder on the Desktop that the user never named."""
+    norm = os.path.normcase
+    try:
+        target = norm(str(path.resolve()))
+    except (OSError, ValueError):
+        target = norm(str(path))
+    for made in getattr(ctx, "made", ()) or ():
+        try:
+            if made and norm(str(Path(made).resolve())) == target:
+                return True
+        except (OSError, ValueError):
+            continue
+    request = _words(getattr(ctx, "request", "") or "")
+    if not request:
+        return False
+    names = [_words(path.stem), _words(path.name)]
+    names += [_words(parent.name) for parent in list(path.parents)[:3]
+              if parent.name and parent.name.casefold() not in _GENERAL_FOLDERS
+              and _words(parent.name) not in _GENERAL_FOLDERS]
+    for name in names:
+        if len(name) >= 3 and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", request):
+            return True
+    return False
+
+
+def scope_risk(paths: Iterable[Any], ctx: SkillContext, doing: str) -> Risk | None:
+    """``confirm`` ("privacy": never skipped) for the first file outside ``in_scope``; None when all are in it.
+    ``doing``: "read" or "change"."""
+    for raw in paths:
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        try:
+            p = ctx.find_existing(raw)
+        except (ValueError, OSError):
+            continue  # the run says what is wrong with it
+        if not in_scope(p, ctx):
+            reason = (fmt('"{name}" is not a file you named or Voxling made, so Voxling asks before reading it.',
+                          name=p.name) if doing == "read" else
+                      fmt('"{name}" is not a file you named or Voxling made, so Voxling asks before changing it.',
+                          name=p.name))
+            return Risk("confirm", reason, "privacy")
+    return None
+
+
+def document_text(path: Path) -> tuple[str, str]:
+    """(text, kind) of a .docx, .xlsx or .pptx file, read without Office by the document readers."""
+    from . import office, xlsx_text
+
+    ext = _ext(path)
+    if ext in ("docx", "docm"):
+        lines = []
+        for block in office.docx_blocks(path):
+            if "table" in block:
+                lines.extend(" | ".join(row) for row in block["table"])
+            else:
+                lines.append(str(block.get("text") or ""))
+        return "\n".join(lines), "Word document"
+    if ext in ("xlsx", "xlsm"):
+        return xlsx_text.read(path)["text"], "Excel workbook"
+    slides, total = office.pptx_slides(path)
+    parts = []
+    for slide in slides:
+        part = [f"Slide {slide.get('number')}: {slide.get('title') or ''}".rstrip(), str(slide.get("text") or "")]
+        if slide.get("notes"):
+            part.append(f"Notes: {slide['notes']}")
+        parts.append("\n".join(x for x in part if x))
+    text = "\n\n".join(parts)
+    if total > len(slides):
+        text += f"\n[{total - len(slides)} more slides: read them with office.ppt_read]"
+    return text, "PowerPoint presentation"
+
+
 # =========================================================================== files.read
 
 
@@ -1483,18 +1571,20 @@ def _read_risk(args, ctx):
     if kind:
         return Risk("confirm", fmt('"{path}" is in {area}, so Voxling asks before reading it.', path=str(path),
                                    area=_area_label(kind)), "privacy")
+    if _ext(path) in DOCUMENT_READERS:
+        return scope_risk([str(args.get("path") or "")], ctx, "read") or Risk.safe()
     return Risk.safe()
 
 
 @_skill(
     "files.read",
-    "Read a text file (txt, md, csv, json, code, logs...): returns its first 20 KB of text. Not for Word, Excel, PDF "
-    "or images, and never for key or password files.",
+    "Read a text file (txt, md, csv, json, code, logs...) or the text of a .docx, .xlsx or .pptx: returns its first "
+    "20 KB of text. Not for PDF or images, and never for key or password files.",
     _obj({"path": _PATH,
           "max_chars": {"type": "integer", "minimum": 100, "maximum": READ_MAX_BYTES, "default": READ_MAX_BYTES}},
          ["path"]),
     risk=_read_risk, prepare=_prepare_existing,
-    describe=lambda a: f"Read the text file {_describe_path(a)}.",
+    describe=lambda a: f"Read the text of {_describe_path(a)}.",
 )
 def read_file(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     path = _existing(ctx, args.get("path"))
@@ -1506,6 +1596,24 @@ def read_file(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     if path.is_dir():
         raise Refused(fmt('"{path}" is a folder; list it instead of reading it.', path=str(path)))
     ext = _ext(path)
+    max_chars = max(100, min(int(args.get("max_chars") or READ_MAX_BYTES), READ_MAX_BYTES))
+    if ext in DOCUMENT_READERS:  # 21 Dec: "not a text file" for the Word documents Voxling had just made
+        from .office import OfficeError
+
+        try:
+            text, kind = document_text(path)
+        except OfficeError as exc:
+            raise Refused(exc.message) from None
+        except (OSError, ValueError, zipfile.BadZipFile):
+            raise Refused(fmt('"{name}" could not be read; it may be damaged or protected with a password.',
+                              name=path.name)) from None
+        size = path.stat().st_size
+        truncated = len(text) > max_chars
+        text = text[:max_chars]
+        summary = f'Read {len(text)} characters of text from the {kind} "{path.name}"'
+        summary += ", only the start (truncated)." if truncated else "."
+        return SkillResult(True, summary, {"path": str(path), "text": text, "truncated": truncated, "size": size,
+                                           "kind": kind})
     if ext in BINARY_EXTENSIONS:
         raise Refused(fmt('"{name}" is not a text file ({ext}), so Voxling cannot read it as text.', name=path.name,
                           ext=ext.upper()))
@@ -1517,7 +1625,6 @@ def read_file(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         raise Refused(fmt('"{name}" is not a text file, so Voxling cannot read it as text.', name=path.name))
     text, encoding = decoded
     text = text.replace("\r\n", "\n")
-    max_chars = max(100, min(int(args.get("max_chars") or READ_MAX_BYTES), READ_MAX_BYTES))
     truncated = size > READ_MAX_BYTES or len(text) > max_chars
     text = text[:max_chars]
     lines = text.count("\n") + (1 if text and not text.endswith("\n") else 0)

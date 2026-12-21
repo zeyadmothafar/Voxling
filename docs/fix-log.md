@@ -13,6 +13,81 @@ updated.
 
 ---
 
+## 2026-12-21: A Teams event failed four times; no way to make five Word summaries longer
+Status: Fixed (branch `claude/teams-word-fixes-9154e0`; not merged or pushed).
+**Seen** (`voxling.log` 21:42-21:48, runs `20261221-2142*`, `-2143*`, `-2146*`): "create an event for tomorrow at
+4 pm, name it dummy event" with the Teams calendar in front. `office.calendar_event` took 12.4 s and said the form
+was open ("please press Save"), but the old Teams started and no form showed; the second try the same. "On my
+team's calendar" then went to classic Outlook (saved there); "on this calendar you see in front of you" opened
+Google Calendar (`web.calendar`) while Teams was in front; the screen worker then clicked through Teams and saved
+the event on Monday at 22:00. Then, after five Word summaries were made, "the summaries are too short, make them
+more detailed" failed: `files.read` refused .docx ("not a text file"), `office.word_replace` is for short words, and
+Live read files in a private folder on the Desktop that the user never named.
+**Why:**
+- *The wrong Teams.* This PC runs the new Teams (MSIX package `MSTeams`, `ms-teams.exe`, running). The user's
+  choice for `msteams:` links (`UrlAssociations\msteams\UserChoice`) is still ProgId `TeamsURL`, whose command is
+  the classic `...\Microsoft\Teams\current\Teams.exe "%1"` (still on disk in an old profile folder); `msteams` and
+  `ms-teams` in HKCU\Software\Classes point there too. The new Teams registers `msteams` (not `ms-teams`) under its
+  own ProgId `AppXsz2w8kr3vqa5h0xgxy7bdt9816yyqntm` (its package's `Capabilities\URLAssociations`). The skill opened
+  the link through the default handler, so Windows started the classic app. It then waited 12 s, read no form, and
+  still said the form was open.
+- *"team's".* The words pattern was `\bteams\b`; speech-to-text wrote "team's".
+- *Silent switching.* With Outlook failing the skill fell back to Teams unasked; with nothing named it fell back to
+  Google Calendar; `web.calendar` opened Google Calendar for any request.
+- *Not saved.* The skill only filled the form; for an event without attendees the user expects it saved.
+- *Word.* No skill rewrote an existing document's body; `files.read` refused Office files.
+**What changed:**
+- `skills/events.py`: `TeamsApps`/`teams_route` read (never change) the registry and the running Teams: the new
+  Teams' ProgId, the user's `msteams:` choice and its program, and the running `ms-teams.exe`/`Teams.exe`. A handler
+  whose program is missing, any handler but the new Teams' own when the new Teams is installed, or one that is not
+  the running Teams is stale. With the new Teams the link opens through its own ProgId (`ShellExecuteExW` with
+  `SEE_MASK_CLASSNAME`/`lpClass`, COM joined on the worker thread); the classic handler is used only when the
+  classic Teams is the only one and is the one running. The form's title, start time and day are read back (also
+  Teams' quick form, "Mon 12/21/2026 10:00 PM - 10:30 PM"); with no attendees the form's own Save button (exactly
+  one, named Save in en/ar/es/fr/nl, never Send) is pressed through UI Automation and the event is looked for in
+  the calendar (an entry with the title, the start time and, when named, the day). Only that read-back says
+  "saved"; otherwise the result says the form is open and NOT saved, or saved but not confirmed, and not to call
+  again. With attendees the form stays open for the user to send.
+- Ask before switching: a calendar that cannot be used returns a question (status `asking`, `data.question`,
+  `data.instead`): "Open your Teams calendar on the web instead?", "Put the event in Outlook instead?", "...in
+  Google Calendar instead?". New `app` value `teams_web` (Teams' own form in the browser). Google Calendar is never
+  a silent last resort.
+- `named_in`: "team's", "teams'", "my team calendar", "MS Teams", تيمز/تيمس/التيمز; "Teams on the web" is
+  `teams_web`; "a team meeting" names no calendar.
+- `skills/web.py` `web.calendar`: Google Calendar only when the request names Google or Gmail, Google Calendar is
+  in front, or (an edit) this conversation opened a Google Calendar event; else it fails pointing to
+  `office.calendar_event`.
+- New `skills/word_rewrite.py`, `office.word_rewrite(documents)`: per document `path` and `text` (or styled
+  `paragraphs`), optionally `section` (a heading) or `paragraph` (n). The title is kept; new paragraphs take the
+  replaced body's style, font, size, colour and alignment; a document open in Word is changed there, a closed one is
+  opened hidden and closed; one with unsaved changes is left alone; a table in the range is refused. Each is saved,
+  read back, and copied first for "Undo that" (`undo.office_restore`). Many documents in one call.
+- `office.word_read` takes `paths` (several documents in one call). `files.read` hands .docx/.xlsx/.pptx to the
+  existing readers (`docx_blocks`, `xlsx_text.read`, `pptx_slides`).
+- Scope guard (`files.in_scope`/`scope_risk`): a document read through `files.read`, `office.word_read(paths)` or
+  changed by `office.word_rewrite` needs the user's yes ("privacy", never skipped) unless this conversation made it
+  or the request names it (its name, or its folder when not a general one like Desktop). `SkillContext.request`
+  carries the request; the runner fills it.
+- `skills/runner.py` (two calendar lines and the context line): `office.calendar_event`'s question has status
+  `asking`; `request=` on the skill context. `CATALOGUE_BUDGET` 7,662 -> 7,722 (+60: exactly
+  `office.word_rewrite`'s line; every other line unchanged, checked against HEAD's catalogue).
+- 23 new strings, translated in ar, es, fr, nl.
+**Tested:** `tests/test_calendar_events.py` (94: handler detection in 8 cases, the Teams opener, ask-before-switch,
+save and read-back states, the quick form, Save button and calendar entry, "team's" in 5 languages, web.calendar's
+Google rule) and `tests/test_word_rewrite.py` (13 with a fake Word; and real Word: a hidden private instance
+rewrote 1 then 5 documents in a temp folder, read back from disk with the title kept as Title and the body's font).
+Read-only on this PC: the detection found the new Teams' ProgId, flagged `TeamsURL` stale and chose the new Teams.
+The opener was checked with Calculator's AppX ProgId (`ms-calculator:`), which started Calculator (then closed).
+Nothing was opened in the user's Teams, Outlook, Google Calendar or browser.
+**Still to check by the user (real Teams):** with the Teams calendar in front, say "create an event tomorrow at
+4 pm called dummy event": the new Teams should show a filled form and then save it; Voxling should say it saw the
+event on the calendar. If it says "the form is open and not saved" or "not confirmed", the Teams form's names for
+its title, time or Save differ from the ones read here: send `voxling.log` lines with `office.calendar_event`.
+Not changed (outside this branch): the prompts in `brain/` still route corrections to `web.calendar` and do not name
+`office.word_rewrite`; `files.find_and_read` and a single-path `office.word_read` keep their old rules.
+
+---
+
 ## 2026-12-21: A start hung for five minutes behind "Paused"; Voxling must never stay stuck
 Status: Fixed (branch `claude/never-stuck-faac01`; merged into main and pushed in `cdb1fc8`, full suite 8,562 passed).
 **Seen** (main `25bbf1d`, `voxling.log` 18:44-18:49): the user's mouse paused Voxling during a burst in Teams
