@@ -26,6 +26,8 @@ dependencies = [
   "comtypes>=1.4",
   "sounddevice>=0.4.6",
   "numpy>=1.26",
+  # Echo cancellation in conversations (voice/echo.py): WebRTC's audio processing, built for Windows
+  "aec-audio-processing>=1.0.1; sys_platform == 'win32'",
   "opencv-python-headless>=4.8",  # the camera, only when the user turns it on
   # Windows voices for spoken replies
   "winrt-runtime>=3.0",
@@ -63,7 +65,7 @@ voxlingw = "voxling.__main__:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-voxling = ["ui/assets/*", "ui/assets/fonts/*", "ui/locales/*.json"]
+voxling = ["ui/assets/*", "ui/assets/fonts/*", "ui/locales/*.json", "voice/models/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

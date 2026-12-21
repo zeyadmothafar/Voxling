@@ -64,7 +64,7 @@ You need:
   free tier available) or **OpenAI**
   ([get one](https://platform.openai.com/api-keys)). Other services work for
   typed requests; see [Models and keys](#models-and-keys).
-- A microphone. Headphones make it easier to interrupt Voxling.
+- A microphone. With speakers, Voxling removes its own voice from what the microphone hears, so you can interrupt it at a normal voice; headphones work too.
 
 ### Download for Windows
 

@@ -480,6 +480,12 @@ def make_cascade_backend(settings: Any, secrets: Any, *, chat: Any = None, heari
                                     "voice in Settings > Conversation."))
     from ...voice.stt import split_spec
 
+    end_ms = 1000 if getattr(settings, "live_noise_filter", "standard") == "strong" else 750
+    if detector is None and getattr(settings, "live_voice_detection", "standard") == "smart":
+        from ...voice.echo import make_detector
+        from .cascade import START_MS
+
+        detector = make_detector(settings, start_ms=START_MS, end_ms=end_ms)  # the standard one if it cannot load
     return CascadeBackend(
         chat, hearing, voice,
         chat_spec=f"{chat_vendor(settings)}:{split_spec(spec)[1]}",
@@ -490,5 +496,5 @@ def make_cascade_backend(settings: Any, secrets: Any, *, chat: Any = None, heari
         chat_cost=chat_cost(settings),
         stays_on_pc=stays_on_pc(settings, secrets),
         detector=detector,
-        end_ms=1000 if getattr(settings, "live_noise_filter", "standard") == "strong" else 750,
+        end_ms=end_ms,
     )
