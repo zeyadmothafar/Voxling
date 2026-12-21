@@ -16,6 +16,42 @@ updated.
 
 ---
 
+## 2026-12-21: "Open the six news at the top, each in a tab, a Word document each": one document and five made-up addresses
+Status: Fixed (branch `claude/page-links-89106a`, not pushed).
+The user's test on Yahoo News in Chrome (log 07:55:57-07:58:01, run record `20261221-075323-63b6954e`): "open those
+six news at the top, each in a separate tab, summarise each, a Word document each".
+- **No skill listed a page's links**, so the model read three pages (`web.read`), made one document
+  (`office.word_many`), and when the user repeated "six Word documents" it opened five addresses it had made up; none
+  could be read. Now `web.links` (read-only) lists the page's links through UI Automation (the Document's Hyperlink
+  elements: text, address from the Value pattern, box on the screen), in screen order (`uia.reading_order`), from the
+  page in front or a named tab; it falls back to the page's HTML when the browser gives no addresses. `kind:
+  "articles"` keeps news stories only (a headline of a few words; an article-shaped address on the page's own site, a
+  known news site, or any site on an aggregator such as Yahoo, MSN, Google News, Ground News or a browser's news feed;
+  no menus, sign-in, comments, sources, sections, videos or adverts; picture and headline links of one story are one
+  link). Redirect links (`google.com/url?q=`, Yahoo's `RU=`) are listed with their real address.
+- **The whole job is now `web.articles_to_docs`**: call 1 lists the top N with `web.links`, opens exactly those with
+  `web.open`, reads them with `web.read` (a story whose tab shows another address after a redirect is read from that
+  tab by its headline); the model writes the summaries; call 2 makes the documents with `office.word_many` and checks
+  that N exist, each read back. A "continue" reuses the stories already found rather than reading the links of the
+  story now in front.
+- **Never guess an address**: both prompts say to get articles' addresses with `web.links`, read a failed page from
+  its open tab, and say which failed by headline.
+- **Nothing told the model "6 asked, 1 made".** The runner now counts what a request asks for (documents, tabs,
+  summaries or stories, in the five languages: "six news ... each in a separate tab ... a Word document each" is 6 of
+  each) and what its calls made; a result that leaves some missing carries `count_check` ("6 Word documents asked, 1
+  made so far ...") and `count_short`, which the live session's done-claim guard corrects ("Not all of it is done")
+  and the request check reads in its step line.
+- **The addresses are in the log now** (host and path, never the query): `web.read` per page, `web.open` per call, and
+  both skills' receipt lines.
+- Found on the way: on a fresh desktop Chromium lists two untitled helper windows before the page's window, and builds
+  its page tree only once its renderer window is asked; `web.links` skips untitled windows, and `document_text` (the
+  tab fallback of `web.read`) and `document_links` now ask the renderer first.
+- Tests: `tests/test_web_links.py` (76: order, filter, redirects, refreshes, HTML fallback, named tab, headline fallback, counts,
+  the done-claim correction, and 6 links -> 6 tabs -> 6 reads -> 6 documents with fake Word); opt-in
+  `tests/test_web_links_real.py` (Chrome, Edge, Brave on a hidden desktop, throwaway profiles, pages on 127.0.0.1). One
+  manual check read Yahoo News's links in a hidden throwaway Chrome (no story opened): the top six were the hero and
+  the row of five, left to right.
+
 ## 2026-12-20: "Install Grok Build": a refused paste, a confirm error, silence, a false "done", and a PATH that wasn't seen
 Status: Fixed (branch `claude/install-flow-c469c4`, not pushed).
 The user's test (log and run receipts, 23:07-23:12): "copy the Chocolatey install command into the PowerShell", then

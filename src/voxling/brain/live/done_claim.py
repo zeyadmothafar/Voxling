@@ -8,6 +8,9 @@ at once: "[Voxling] That step failed: tell the user exactly what happened." A se
 work ("it is not installed", "the install failed"), or speaks of later ("I'll tell you when it's done"), claims
 nothing.
 
+A step that made fewer things than the request asked for (21 Dec 2026: six Word documents asked, one made; the
+runner's count check, ``count_short``) is not done either: "done" then gets "6 asked, 1 made: say so".
+
 Only text helpers live here; the session keeps the state.
 """
 from __future__ import annotations
@@ -15,7 +18,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
-FAILED, UNVERIFIED, RUNNING, UNCONFIRMED = "failed", "unverified", "running", "unconfirmed"
+FAILED, UNVERIFIED, RUNNING, UNCONFIRMED, SHORT = "failed", "unverified", "running", "unconfirmed", "short"
 
 # Success words, as whole words (a few are short phrases), in the five interface languages.
 _SUCCESS = re.compile(
@@ -68,6 +71,9 @@ _NOTES = {
     # the model said it had finished successfully.
     UNCONFIRMED: ("[Voxling] That wasn't confirmed: tell the user exactly what you did and what you couldn't "
                   "confirm. {what} Never say it finished or worked."),
+    SHORT: ("[Voxling] Not all of it is done: {what} You just told the user it was all done. Correct it now in a "
+            "few words: say how many were made and how many are missing, then make the missing ones or say why "
+            "they could not be made."),
     RUNNING: ("[Voxling] That step is still running, so it is not done yet: {what} Correct it now in a few words: "
               "it is still working, and its result comes as a note when it finishes."),
 }

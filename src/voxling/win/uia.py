@@ -1451,24 +1451,83 @@ class UIAElements:
             return ""
 
     @staticmethod
-    def _document_text(ctx: _Ctx, hwnd: int, max_chars: int) -> str:
+    def _find_document(ctx: _Ctx, hwnd: int) -> Any:
+        """The first Document element of window ``hwnd``, or None. Chromium builds its page tree only once an
+        accessibility client has asked its renderer window: that is asked first, then the tree is searched a few
+        times while it is built."""
         U = ctx.U
         root = ctx.auto.ElementFromHandle(hwnd)
         if not root:
-            return ""
+            return None
         cond = ctx.auto.CreatePropertyCondition(U.UIA_ControlTypePropertyId, U.UIA_DocumentControlTypeId)
-        doc = None
-        for _ in range(4):  # Chromium builds its page tree only once an accessibility client has asked
+        doc = root.FindFirst(U.TreeScope_Descendants, cond)
+        if doc:
+            return doc
+        try:
+            renderer = _w32().child_with_class(hwnd, "Chrome_RenderWidgetHostHWND")
+            if renderer:
+                ctx.auto.ElementFromHandle(renderer)  # the request that switches it on
+        except (ctx.COMError, OSError):
+            pass
+        for pause in (0.15, 0.25, 0.35, 0.5):
+            time.sleep(pause)
             doc = root.FindFirst(U.TreeScope_Descendants, cond)
             if doc:
-                break
-            time.sleep(0.25)
+                return doc
+        return None
+
+    @staticmethod
+    def _document_text(ctx: _Ctx, hwnd: int, max_chars: int) -> str:
+        doc = UIAElements._find_document(ctx, hwnd)
         if not doc:
             return ""
         pattern = ctx.pattern(doc, "Text")
         if pattern is None:
             return ""
         return str(pattern.DocumentRange.GetText(max_chars) or "")
+
+    def document_links(self, hwnd: int, limit: int = 800) -> dict[str, Any]:
+        """The links of the page window ``hwnd`` shows (its first Document element): ``{"url": the page's
+        address, "links": [(text, address, (left, top, right, bottom), offscreen), ...]}``, in the order the
+        browser lists them. A link's address is its Value pattern's value (Chrome, Edge, Brave and Firefox give
+        the full address there; "" when it has none). Nothing is clicked, focused or scrolled."""
+        try:
+            return dict(self._submit(lambda ctx: self._document_links(ctx, int(hwnd), int(limit)),
+                                     HARD_BUDGET_S * 3 + 3.0) or {})
+        except UIAError as exc:
+            self.last_error = str(exc)
+            log.info("document links: %s", exc)
+            return {}
+
+    @staticmethod
+    def _document_links(ctx: _Ctx, hwnd: int, limit: int) -> dict[str, Any]:
+        U = ctx.U
+        doc = UIAElements._find_document(ctx, hwnd)
+        if not doc:
+            return {}
+        page = ""
+        try:
+            page = str(doc.GetCurrentPropertyValue(ctx.pid["ValueValue"]) or "")
+        except (ctx.COMError, OSError, ValueError):
+            pass
+        req = getattr(ctx, "_req_links", None)
+        if req is None:
+            req = ctx._request(("Name", "BoundingRectangle", "ValueValue", "IsOffscreen"), U.TreeScope_Element)
+            ctx._req_links = req  # type: ignore[attr-defined]
+        link = ctx.auto.CreatePropertyCondition(U.UIA_ControlTypePropertyId, U.UIA_HyperlinkControlTypeId)
+        found = doc.FindAllBuildCache(U.TreeScope_Descendants, link, req)
+        links: list[tuple[str, str, tuple[int, int, int, int], bool]] = []
+        for i in range(min(int(found.Length if found else 0), limit)):
+            try:
+                el = found.GetElement(i)
+                r = el.CachedBoundingRectangle
+                value = el.GetCachedPropertyValue(ctx.pid["ValueValue"])
+                links.append((_WS.sub(" ", str(el.CachedName or "")).strip()[:300],
+                              str(value or "").strip()[:2048],
+                              (int(r.left), int(r.top), int(r.right), int(r.bottom)), bool(el.CachedIsOffscreen)))
+            except (ctx.COMError, OSError, ValueError):
+                continue
+        return {"url": page, "links": links}
 
     def close(self) -> None:
         """Stop the COM thread. Elements from earlier snapshots become unusable."""
