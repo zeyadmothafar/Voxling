@@ -43,6 +43,7 @@ from ..executor import Executor, TurnContext
 from ..stall import UNWIND_S, log_stacks, run_blocking, within
 from .base import ToolSpec, close_stream
 from . import job_worker, topics
+from .task_record import TaskRecord, background as records_background
 from .workflow_tool import WORKFLOW_TOOL, LiveWorkflows
 from .resolve import (
     CALL_STATS, STALE_DIFF, CallStats, NotFound, Observation, Resolver, Target, find_targets, parse_query,
@@ -1553,6 +1554,7 @@ class LiveTools:
         # (``LiveSession.start`` decides, as for lean).
         self.job_brain = False
         self._job_worker: Any = None  # the JobWorker of the job running now (more can join it: ``JobWorker.add``)
+        self.records: list[TaskRecord] = []  # what each worker job made, newest last (``task_record``)
         self.job_call = ""  # the live call (task) the running worker job answers, in parts when the backend can
         self.job_line = ""  # the worker job's real step now, above the orb
         self._paused: tuple[Any, float] | None = None  # a worker job that stopped to ask the user, and when
@@ -4256,11 +4258,13 @@ class LiveTools:
         return f"[Voxling] {screen_sentence(obs.window)} {controls_text(obs)}"
 
     def _jobs_so_far(self) -> str:
-        """The last jobs of this conversation and how they ended, so "make that deck orange" knows the deck."""
-        if not self.job_log:
-            return ""
-        lines = [f"- {req[:200]} -> {end[:300]}" for req, end in self.job_log[-3:]]
-        return "Earlier jobs in this conversation (newest last):\n" + "\n".join(lines)
+        """The earlier jobs of this conversation from Voxling's own record of what they made (``task_record``), so
+        "make those longer" knows the five documents and "make that deck orange" the deck."""
+        return records_background(self.records)
+
+    def record_brief(self) -> str:
+        """The latest jobs' records in a few lines (newest last), for the note a fresh live session starts with."""
+        return "\n".join(r.brief(400) for r in self.records[-3:] if not r.empty)
 
     def _step_sentence(self, name: str, args: Any) -> str:
         """A worker step's own sentence ("Save the active workbook to Desktop."), from this conversation's skills."""
@@ -4311,7 +4315,7 @@ class LiveTools:
                                       step=step, progress=self._job_progress,
                                       should_stop=lambda: bool(getattr(self.h, "halted", False)), book=self._book_worker,
                                       skills=getattr(self.skills, "registry", None),
-                                      describe=self._step_sentence, brain=not self.lean)
+                                      describe=self._step_sentence, brain=not self.lean, records=self.records)
         self._job_worker = worker
         out: job_worker.JobOutcome | None = None
         try:

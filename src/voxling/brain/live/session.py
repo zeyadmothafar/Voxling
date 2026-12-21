@@ -1785,6 +1785,9 @@ class LiveSession:
                              + "\n".join(f"- {line}" for line in self._job_steps[-12:]))
             else:
                 parts.append("No step was done for it yet.")
+        record = self.tools.record_brief()
+        if record:
+            parts.append("Voxling's record of the latest jobs (what they made and where), newest last:\n" + record)
         name = self.reply_language()
         if name and not self._english_by_settings(name):
             parts.append(f"Keep speaking {self._speak_as()}, as before.")

@@ -166,8 +166,13 @@ class _Steps:
         return SkillResult(False, summary, data, error=error or out.get("error") or STOPPED)
 
     def finish(self, summary: str, data: dict[str, Any]) -> SkillResult:
-        """Every step worked: verified only when every change was read back."""
+        """Every step worked: verified only when every change was read back. ``data.paths`` always lists the files
+        the job made or read (from ``path`` and ``documents``), so the live side's task record finds them."""
         data = {**data, "done": self.names}
+        if "paths" not in data:
+            found = [str(data["path"])] if data.get("path") else []
+            found += [str(d["path"]) for d in data.get("documents") or [] if isinstance(d, dict) and d.get("path")]
+            data["paths"] = list(dict.fromkeys(found))
         verified: bool | None = None
         if self.changes:
             unread = [name for name, ok in self.changes if not ok]
