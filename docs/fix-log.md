@@ -16,6 +16,67 @@ updated.
 
 ---
 
+## 2026-12-21: A request that stopped after one step got a reminder Live ignored
+Status: Fixed (branch `claude/next-step-nudge-7ceef2`, not pushed).
+**Seen** (user's PC, main `da623ae`, log 16:31-16:37): three of four multi-step requests did one step (`web.search`;
+`web.articles_to_docs` read six stories and made no document; `office.excel_save`), the request check said
+"unfinished", and the plain reminder ("the request is not finished yet, continue only the missing steps") moved
+nothing: Live answered with words only, or nothing ("no answer to the reminder"). After 2 reminders the user was told
+it could not be finished.
+**Why:** the reminder names no step, so Live has nothing concrete to call; and a reminder Live does not answer at all
+was only ever repeated the same way, as typed input in the live stream.
+**What changed** (`brain/live/next_step.py`, `session.py`, `gemini.py`, Settings > Conversation):
+- **The next step is named.** Only when a reminder is due, the fast text model of the user's own service
+  (`gemini-3.5-flash-lite` with Gemini) reads the request, the steps done with their results, the words said and the
+  skill catalogue, and answers `skill / next / left`. The reminder leads with the call: "Next step: Call skill
+  web.mail_with_files: draft the email with Desktop\Book1.xlsx attached and a summary in the body." It is planned
+  while the last words play out; measured 0.6-2.2 s (median ~0.8 s), ~$0.0008 a call. A failing or slow planner
+  (6 s cap) leaves the plain reminder. A plan is reused while the same steps have worked (no second call).
+- **Never a done step again:** a named skill that already worked in this request is dropped (plain reminder) unless
+  its count check says items are still missing ("6 documents asked, 1 made").
+- **No answer at all** (no words, no call): one stronger nudge, the step named again, sent as a turn of its own
+  (`GeminiLiveBackend.send_turn`: `clientContent` with `turnComplete`), after ending the user's turn if a detector
+  still says "speaking". No answer to that either, with nothing moved since: the user is told where it stands and
+  what is left (the note says "never say it is done"; the notice says "Still to do: ..."). A step that works after
+  the nudge earns the next stall a nudge of its own. Checked live: Gemini answers such a turn mid-session, with
+  silence streaming, in ~0.5 s, as fast as typed text.
+- **A call spoken instead of made** (",name:web.read}" in the speech, seen in the probe and on 20 Dec): the reminder
+  says so ("You spoke the call ... instead of making it").
+- Reminders still wait for a question to be answered (`confirm`), the user speaking, and the model's speech; Practice
+  mode is named to the planner ("such a step counts as done"). A request that finishes never waits for a plan.
+- **Measured, no transport cause:** every unanswered reminder logs `live: no answer to the reminder (muted=...
+  speaking=... service_activity=... tools_running=... question_open=... turn_open=... last_result=N B s ago
+  unanswered_calls=... queued=... service_voice=... turn_in_progress=...)`. In all 4 no-answers of the probe every
+  field was clear (nothing pending, nothing queued, turn closed, results 0.4-4 KB, 16-20 s old). One followed a call
+  spoken instead of made. Muting after the first step (silence goes out) did not stop the next reminder from being
+  answered (1 run).
+- Settings > Conversation > "Keep stalled jobs moving" (`live_next_step`, on), en/ar/es/fr/nl.
+**Probe** (`scripts/next_step_probe.py`: a real `LiveSession` on `gemini-4-live`, the real decision model and planner;
+requests spoken by Windows' voice into a silent fake microphone; stand-in skills with their real names and arguments
+returning the 21 Dec results; spending in a throwaway ledger; $1.90 in all). Runs lost to the network left out.
+
+| | runs | completed | median time | $ / run | $ / completed |
+|---|---|---|---|---|---|
+| switch off (all rounds) | 10 | 7 | 19.1 s | 0.079 | 0.112 |
+| switch on, final code | 8 | 7 | 18.9 s | 0.052 | 0.060 |
+| switch off, final round only | 3 | 1 | 20.8 s | 0.063 | 0.190 |
+
+- Yahoo (one run each, first version): off made 9 documents (3 twice) in 74.5 s, $0.28; on made the six in one
+  `office.word_many` after one named reminder, 29.1 s, $0.11.
+- Excel to Gmail, final round: off stopped after saving and went back to listening unanswered (the 21 Dec pattern);
+  on got two stronger nudges after two silences and finished in 54.9 s.
+- Wiki, final round: on, a reminder got no answer, the stronger nudge did, and the page was read (54.2 s).
+- **Worse before it was fixed** (earlier versions, not in the "final" row): a named step in words only ("Read the text
+  of the page") was answered from memory and the page reopened (2 runs), and a spoken call used up the stuck count
+  before any stronger nudge (1 run); both fixed above. Failures left with the final code: 1 of 8, Live asked to use
+  the mouse to scroll and nobody answered (the probe cannot), which Voxling rightly waits for. The samples are small;
+  the off arm stalled less in the probe than on the user's PC.
+**Tests:** `tests/test_live_next_step.py` (named step, planner failing, no repeat, no answer, stronger nudge, noisy
+turn, the nudge after a tool result, interrupt, a pending question, Practice, switch off, no plan for a finished
+request, Gemini `send_turn`, spoken call then silence, a new nudge after progress); two existing tests updated.
+
+---
+
 ## 2026-12-21: An hour of conversation toward $2.50: what Live bills, a job worker, lean conversations
 Status: Fixed in part (branch `claude/interesting-rosalind-7b2034`, not pushed). The $2.50 target is not reached with
 accuracy kept; what shipped is listed under "Shipped", the rest is off or rejected, with the numbers.
