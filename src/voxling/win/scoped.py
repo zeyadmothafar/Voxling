@@ -100,26 +100,38 @@ class ScopedCapture(_Wrapper):
             return self._inner.displays()[0]
 
     def grab(self, display: Any = None, *, max_edge: int = 1280, quality: int = 70) -> Any:
+        return self._grab(display, max_edge, quality, False)
+
+    def grab_image(self, display: Any = None) -> Any:
+        """``grab`` at full resolution as a masked picture (``Frame.image``, no JPEG) for the screen worker,
+        with the same limits and secret painting; None when the wrapped capture cannot give one."""
+        if not callable(getattr(self._inner, "grab_image", None)):
+            return None
+        return self._grab(display, 0, 0, True)
+
+    def _grab(self, display: Any, max_edge: int, quality: int, image: bool) -> Any:
         keep = None
         if self._limited():
             display = self._display(display)
             keep = self._keep(tuple(display.rect))
         if self.secrets is None:
-            return self._encode(display, keep, None, max_edge, quality)
+            return self._encode(display, keep, None, max_edge, quality, image)
         region = tuple(display.rect) if display is not None else None
         # Asked before anything is captured: a window that cannot be read gives no picture at all.
         blank, reused = self.secrets.lookup(region)
-        frame = self._encode(display, keep, blank, max_edge, quality)
+        frame = self._encode(display, keep, blank, max_edge, quality, image)
         if self.secrets.moved(frame, reused):
             # The screen moved under an earlier read (a scroll, a new page): read again, paint again.
             self.secrets.forget()
             blank, _ = self.secrets.lookup(region)
-            frame = self._encode(display, keep, blank, max_edge, quality)
+            frame = self._encode(display, keep, blank, max_edge, quality, image)
             self.secrets.moved(frame, False)
         return frame
 
     def _encode(self, display: Any, keep: list[Rect] | None, blank: list[Rect] | None, max_edge: int,
-                quality: int) -> Any:
+                quality: int, image: bool = False) -> Any:
+        if image:  # the pixels themselves, masked and painted exactly as a JPEG frame would be
+            return self._inner.grab_image(display, keep=keep, blank=blank or None)
         if keep is None and not blank:
             return self._inner.grab(display, max_edge=max_edge, quality=quality)
         if isinstance(self._inner, ScreenCapture):
