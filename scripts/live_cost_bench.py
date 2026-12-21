@@ -18,11 +18,13 @@ The Gemini key is read the way the app reads it (Windows Credential Manager) and
 For each request it reports the generations (one per model reply: the first, and one after each tool
 result), Google's own token counts, and the cost two ways:
 - ``meter``: what Voxling's meter books (``usage_from``),
-- ``full``: ``promptTokenCount`` priced in full (what Google reports as the prompt; on gemini-4-live it is
-  about twice the per-modality details, because the instruction and the tools are counted again).
+- ``billed``: the per-modality details at their prices, the same formula whatever version runs. This is what
+  Google bills: checked against AI Studio's bill for 18-20 Dec 2026 (within 8% a day),
+- ``counted``: ``promptTokenCount`` priced in full, for reference only. On gemini-4-live it is about twice the
+  details (the instruction and the tools are counted again) and about twice the bill.
 It also checks accuracy: the skill (or tool) each request should use, and that the request finished.
 "gens" counts tool results plus one, so calls the model makes side by side in one reply count once each.
-A typed request costs about $0.05-0.10 with gemini-4-live; ``--max-usd`` stops starting new ones past a limit.
+A typed request is billed about $0.01-0.05 with gemini-4-live; ``--max-usd`` stops starting new ones past a limit.
 """
 from __future__ import annotations
 
@@ -223,7 +225,8 @@ class Gen:
     listed: int = 0
     out: int = 0
     meter_usd: float = 0.0
-    full_usd: float = 0.0
+    billed_usd: float = 0.0
+    counted_usd: float = 0.0
     image: int = 0
 
 
@@ -238,7 +241,8 @@ class Result:
     image: int = 0
     frames: int = 0
     meter_usd: float = 0.0
-    full_usd: float = 0.0
+    billed_usd: float = 0.0
+    counted_usd: float = 0.0
     tools: list[str] = field(default_factory=list)
     skills: list[tuple[str, dict]] = field(default_factory=list)
     picked: bool = False
@@ -250,12 +254,13 @@ class Result:
     raw: list[dict] = field(default_factory=list)
 
 
-def full_cost(meta: dict[str, Any]) -> tuple[float, float, int, int]:
-    """(meter usd, full usd, promptTokenCount, listed prompt tokens) for one usageMetadata.
+def costs(meta: dict[str, Any]) -> tuple[float, float, float, int, int]:
+    """(meter, billed, counted usd, promptTokenCount, listed prompt tokens) for one usageMetadata.
 
-    ``full`` is the same formula whatever version of Voxling runs: the listed parts at their prices, the rest
-    of ``promptTokenCount`` at the text price, the response's audio at the audio price, the rest of the
-    response and the thoughts at the text price. ``meter`` is what this version's ``usage_from`` books."""
+    ``billed`` and ``counted`` are the same formulas whatever version of Voxling runs. ``billed``: the listed
+    parts at their prices, the response's listed parts and the thoughts too. ``counted`` adds the rest of
+    ``promptTokenCount`` and of ``responseTokenCount`` at the text prices. ``meter`` is what this version's
+    ``usage_from`` books."""
     p = live_base
     rows = meta.get("promptTokensDetails") or []
     by = {"AUDIO": 0, "IMAGE": 0, "TEXT": 0}
@@ -264,13 +269,15 @@ def full_cost(meta: dict[str, Any]) -> tuple[float, float, int, int]:
         by["AUDIO" if m == "AUDIO" else "IMAGE" if m in ("IMAGE", "VIDEO") else "TEXT"] += int(row.get("tokenCount") or 0)
     listed = sum(by.values())
     prompt = int(meta.get("promptTokenCount") or 0)
-    out_audio = sum(int(r.get("tokenCount") or 0) for r in meta.get("responseTokensDetails") or []
-                    if str(r.get("modality", "")).upper() == "AUDIO")
-    out_rest = max(0, int(meta.get("responseTokenCount") or 0) - out_audio) + int(meta.get("thoughtsTokenCount") or 0)
-    full = (by["TEXT"] * p.PRICE_IN_TEXT + by["AUDIO"] * p.PRICE_IN_AUDIO + by["IMAGE"] * p.PRICE_IN_IMAGE
-            + max(0, prompt - listed) * p.PRICE_IN_TEXT + out_audio * p.PRICE_OUT_AUDIO
-            + out_rest * p.PRICE_OUT_TEXT) / 1_000_000
-    return usage_from(meta).cost_usd(), full, prompt, listed
+    out_rows = meta.get("responseTokensDetails") or []
+    out_audio = sum(int(r.get("tokenCount") or 0) for r in out_rows if str(r.get("modality", "")).upper() == "AUDIO")
+    out_text = sum(int(r.get("tokenCount") or 0) for r in out_rows) - out_audio
+    thoughts = int(meta.get("thoughtsTokenCount") or 0)
+    billed = (by["TEXT"] * p.PRICE_IN_TEXT + by["AUDIO"] * p.PRICE_IN_AUDIO + by["IMAGE"] * p.PRICE_IN_IMAGE
+              + out_audio * p.PRICE_OUT_AUDIO + (out_text + thoughts) * p.PRICE_OUT_TEXT) / 1_000_000
+    out_rest = max(0, int(meta.get("responseTokenCount") or 0) - out_audio - out_text)
+    counted = billed + (max(0, prompt - listed) * p.PRICE_IN_TEXT + out_rest * p.PRICE_OUT_TEXT) / 1_000_000
+    return usage_from(meta).cost_usd(), billed, counted, prompt, listed
 
 
 class BenchBackend(GeminiLiveBackend):
@@ -368,10 +375,11 @@ async def run_case(b: BenchBackend, events: Any, case: Case, screen: FakeScreen,
     res.seconds = time.monotonic() - t0
     res.raw = b.raw_usage[used_before:]
     for meta in b.raw_usage[used_before:]:
-        meter, full, prompt, listed = full_cost(meta)
+        meter, billed, counted, prompt, listed = costs(meta)
         res.turns += 1
         res.meter_usd += meter
-        res.full_usd += full
+        res.billed_usd += billed
+        res.counted_usd += counted
         res.prompt += prompt
         res.listed += listed
         res.out += int(meta.get("responseTokenCount") or 0) + int(meta.get("thoughtsTokenCount") or 0)
@@ -414,11 +422,11 @@ async def bench(cases: list[Case], *, frames: bool, max_usd: float) -> dict[str,
                 print(f"stopping: {spent:.3f} USD spent, the limit is {max_usd:.2f}")
                 break
             r = await run_case(b, events, case, screen, frames=frames)
-            spent += r.full_usd
+            spent += r.billed_usd
             results.append(r)
             skills = ", ".join(n for n, _ in r.skills) or "-"
             print(f"{i:2} gens={r.gens:2} turns={r.turns} prompt={r.prompt:7} listed={r.listed:7} img={r.image:5} "
-                  f"frames={r.frames:2} meter=${r.meter_usd:.4f} full=${r.full_usd:.4f} "
+                  f"frames={r.frames:2} meter=${r.meter_usd:.4f} billed=${r.billed_usd:.4f} "
                   f"pick={'ok' if r.picked else 'MISS'} args={'ok' if r.args_ok else 'MISS'} "
                   f"done={'yes' if r.finished else 'NO'} {r.seconds:4.1f}s tools={','.join(r.tools) or '-'} "
                   f"skills={skills} said={' '.join(r.said.split())[:160]!r}", flush=True)
@@ -439,10 +447,10 @@ async def bench(cases: list[Case], *, frames: bool, max_usd: float) -> dict[str,
         "avg_listed_per_gen": round(sum(r.listed for r in results) / max(1, gens)),
         "image_tokens": sum(r.image for r in results),
         "meter_usd": round(sum(r.meter_usd for r in results), 4),
-        "full_usd": round(sum(r.full_usd for r in results), 4),
-        "full_usd_per_request": round(sum(r.full_usd for r in results) / n, 5),
-        "full_usd_per_hour": round(sum(r.full_usd for r in results) / n * REQUESTS_PER_HOUR, 2),
-        "meter_usd_per_hour": round(sum(r.meter_usd for r in results) / n * REQUESTS_PER_HOUR, 2),
+        "billed_usd": round(sum(r.billed_usd for r in results), 4),
+        "counted_usd": round(sum(r.counted_usd for r in results), 4),
+        "billed_usd_per_request": round(sum(r.billed_usd for r in results) / n, 5),
+        "billed_usd_per_hour": round(sum(r.billed_usd for r in results) / n * REQUESTS_PER_HOUR, 2),
         "picked": sum(r.picked for r in results),
         "args_ok": sum(r.args_ok for r in results),
         "finished": sum(r.finished for r in results),

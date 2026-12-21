@@ -16,6 +16,32 @@ updated.
 
 ---
 
+## 2026-12-21: The conversation meter showed about 1.7 times Google's bill
+Status: Fixed (branch `claude/live-cost-calibrate`, not pushed). No model use: replayed from saved usage.
+What was seen: AI Studio's spend (Voxling's key, Pacific-time days) was $2.21, $5.95 and $9.38 on 18, 19 and 20 Dec,
+1.16-1.31 times the ledger's old figures. The meter merged that day (it booked `promptTokenCount`) shows about
+2.2 times the old figures, so about 1.7 times the bill.
+Why: Google bills the per-modality details (`promptTokensDetails`, `responseTokensDetails`, thoughts), not
+`promptTokenCount`, which on gemini-4-live is about twice them plus ~2,000 tokens. The cost-bench session took the
+larger count for the bill without a bill to check it against.
+The fit: the cost bench ran 21:08-22:13 on 20 Dec Pacific time and saved Google's raw usage for every reply. Priced on
+the details it comes to $2.16 (+ ~$0.06 of probes); on `promptTokenCount` to $4.77.
+| Day (Pacific) | Google | Ledger (details) | + known probes | Predicted | Google / predicted |
+|---|---|---|---|---|---|
+| 18 Dec | $2.21 | $1.85 | $0.21 (Excel sort probes) | $2.06 | 1.07 |
+| 19 Dec | $5.95 | $5.12 | $0.40 (Excel-to-Word probes) | $5.52 | 1.08 |
+| 20 Dec | $9.38 | $7.18 | $2.22 (cost bench) + $0.06 (chart probe) | $9.46 | 0.99 |
+Booking `promptTokenCount` instead (about 2.2 times the details) predicts about $4.5, $12.1 and $20.8. The 7-8% left
+on 18-19 Dec fits other probes that noted no cost (the noise-stall probe of 19 Dec, for one). The echo-cancellation bench (up to $0.9
+of TTS and Flash) ran around 20-21 Dec; if all of it fell on 20 Dec, that day is 0.91. `cachedContentTokenCount`
+(about the listed text) earns no discount: with one, the bill would be well under the ledger.
+What changed: `usage_from` books the details again (as before the cost-bench change); `scripts/live_cost_bench.py`
+reports `billed` (details) and `counted` (`promptTokenCount`, reference only). An hour of conversation was about
+$9-10 at Google before the cost-bench cuts, not $18-21. 21 Dec had not posted yet. Ledger rows booked between the
+merge and this fix (from 21 Dec 08:51 UTC; $0.92 by 08:56) show about 2.2 times what Google bills for them.
+
+---
+
 ## 2026-12-21: A first GPU picture could be black; WGC pictures could still show Voxling
 Status: Fixed (branch `claude/gpu-capture-fixes`, not pushed).
 Seen: with the PC unlocked, three real-screen tests of the GPU capture failed on main (74d1e49): a Desktop
@@ -248,13 +274,13 @@ six news at the top, each in a separate tab, summarise each, a Word document eac
 
 ## 2026-12-21: An hour of conversation costs more than planned ($9.16 shown against $3.79 assumed)
 Status: Fixed (branch `claude/live-cost-bedf92`, not pushed). Measured with `scripts/live_cost_bench.py` against the
-real `gemini-4-live` (typed requests, fake skills and screen; nothing on the PC touched). Real spend: about $4.92.
-- **Google bills about twice what the meter showed.** Probes: `promptTokenCount` is ~2,055 tokens of the service's
-  own plus the listed context counted twice (a 6,900-token note added 13,900), and tool declarations count ~2.7
-  times. `usage_from` booked only the per-modality details. It now books the totals (the unlisted part in the same
-  modality mix), so the meter and the ledger show what Google counts. On the bench the old meter said $0.27 where
-  Google's counts price at $0.62. So the user's $9.16 an hour is probably about $18-21 at Google: check AI Studio's
-  billing for 21 Dec against this session's ~$4.92 to confirm.
+real `gemini-4-live` (typed requests, fake skills and screen; nothing on the PC touched). Real spend: about $2.2 as
+billed (it ran on 20 Dec, Pacific time).
+- **The meter was right (corrected the same day, see the entry above).** `promptTokenCount` is ~2,055 tokens of the
+  service's own plus the listed context counted twice (a 6,900-token note added 13,900), and tool declarations
+  count ~2.7 times, but Google bills the per-modality details, which the meter books. This entry first said the
+  bill was the totals and an hour cost $18-21; AI Studio's bill for 18-20 Dec says the details. The user's $9.16 an
+  hour is about what Google bills (about $9-10).
 - **What starts a billed reply** (log of 18-21 Dec, 99 min, per hour): ~80 user requests, ~214 tool results (98
   skill, 63 act, 38 look, 13 find), ~63 reminders, ~4 nudges, ~5 screen-check corrections, ~2 language notes: about
   370 replies. 43 interrupted answers. Screen summaries (100) and screen-job progress already go as silent context.
@@ -266,9 +292,9 @@ real `gemini-4-live` (typed requests, fake skills and screen; nothing on the PC 
   the screen note of its app (PowerPoint, Excel, Word, Outlook, Paint), or (c) from a new `rules` tool, which the
   model must call first only for drawing and decks (their first call needs the format). The typed chat prompt still
   sends them whole. The `web.open` and "how many files" rules stay in the instruction: without the first, the model
-  typed addresses with act. First reply of a conversation: 29,215 -> 20,155 billed prompt tokens (-31%); average
-  per reply 35,621 -> 28,092 (-21%).
-- **The skill enum stays.** It costs ~1,700 billed tokens a reply, but without it the model called skills and even
+  typed addresses with act. First reply of a conversation: 12,775 -> 8,217 billed prompt tokens (-36%); average
+  per reply 14,354 -> 10,649 (-26%).
+- **The skill enum stays.** It costs ~1,700 tokens of `promptTokenCount` a reply, but without it the model called skills and even
   groups as tools of their own ("office:ppt_update", "apps", once the draw overlay instead of draw.picture). A skill
   called by its own name is now counted as a skill step by the session (done claims, evidence, timing), which it
   was not before.
@@ -279,8 +305,8 @@ real `gemini-4-live` (typed requests, fake skills and screen; nothing on the PC 
   the idle pace (one per 3 s, on change) while a tool, a delegated job or a screen job runs, and at 1 fps only while
   the user speaks or right after a step. `live stopped` now logs `frames=` and `turns=` for the next measurement.
 - **Tool descriptions.** `check`, `undo` and `screen_job` no longer repeat the instruction (-600 bytes).
-- **Bench, cost per request** (11 typed requests; "full" prices Google's own counts): before $0.0561 (9 of 11 right);
-  after $0.0546 with the rules required for every kind (6 of 11: the model wrote three calls into its speech, as the
+- **Bench, billed cost per request** (11 typed requests): before $0.0249 (9 of 11 right); after $0.0240 (-4%)
+  with the rules required for every kind (6 of 11: the model wrote three calls into its speech, as the
   base did once); with the rules required only for drawing and decks, the four affected cases were all right. On the
   requests both versions finished, the saving per request was small (-2% to -19%): every bench request was a new
   kind of work and paid one `rules` reply. Real conversations reuse a kind and average ~5 replies a request.
@@ -288,8 +314,8 @@ real `gemini-4-live` (typed requests, fake skills and screen; nothing on the PC 
   BidiGenerateContent), no text turns during a session (Voxling's reminders and notes are text), only asynchronous
   tools, no manual turn control, idle timeout 60 s. $0.09 a minute connected (silence included) is $5.40 an hour
   before thinking tokens: already above the plan's $3.79, and Voxling would need a second live backend.
-- **Cache writes from 12 Jan 2027: nothing to change for Live.** `gemini-4-live` reports no cached tokens, is not in
-  Google's caching table, and its setup refuses `cacheControl`/`cache_control` (1007, both in setup and
+- **Cache writes from 12 Jan 2027: nothing to change for Live.** `gemini-4-live` reports `cachedContentTokenCount` (about the
+  listed text), but the bill shows no discount for it; it is not in Google's caching table, and its setup refuses `cacheControl`/`cache_control` (1007, both in setup and
   generationConfig). The decision model uses `/decisions`, not Interactions. Only the screen worker (Interactions,
   several turns) could be affected; caching helps it, so it stays on.
 - **Not done (follow-ups):** fewer replies per request (act already lists controls, yet `look` follows a scroll
