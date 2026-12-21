@@ -117,7 +117,8 @@ Set-Content -Path (Join-Path $Work "doctor.txt") -Value $r.Out -Encoding UTF8
 Write-Host ($r.Out -split "`n" | ForEach-Object { "      $_" } | Out-String)
 $needed = @("Required parts: all present", "App files: translations and icons present",
             "Accessibility (UI Automation):", "Sound library:", "Safety gate:", "Service and key: trying Voxling without a key",
-            "Windows app code: generated in", "App connections: available (MCP ", "Camera:")
+            "Windows app code: generated in", "App connections: available (MCP ", "Camera:",
+            "Echo cancellation: WebRTC audio processing loads", "Smart voice detection: speech model present")
 # Windows voices and OCR languages are part of a desktop Windows, not of a CI server image.
 $desktopOnly = @("Spoken replies:", "Reading text on screen:")
 if (-not $env:CI) { $needed += $desktopOnly }

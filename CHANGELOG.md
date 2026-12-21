@@ -21,6 +21,15 @@ draft releases.
   document each. It never makes up an article's address, says by headline which
   stories it could not read, and if you asked for six and fewer were made, it
   says how many are missing instead of "done".
+- **Talk over Voxling at a normal voice.** With speakers, Voxling now removes
+  its own voice from what the microphone hears (echo cancellation, WebRTC's,
+  on this PC) instead of only waiting for you to be louder than it. It stops
+  talking about 0.2 s after you start, and the start of your sentence is no
+  longer cut off; it also no longer stops itself on its own voice. With
+  headphones it is not needed and stays off. Settings > Conversation > Echo
+  cancellation turns it off. New there too: Voice detection, Standard or
+  Smart (a small speech model on this PC that tells voices from fans and
+  typing, so a noisy room does not keep Voxling waiting).
 - **"Summarise these 5 articles, each in its own document."** Voxling reads
   several web pages in one go (by address, or the tabs you have open), keeps
   only the article text, and makes one Word document per article, each saved

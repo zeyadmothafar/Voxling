@@ -1188,11 +1188,11 @@ class Controller(QObject):
 
             return fake.demo_backend(), fake.FakeMic(), fake.FakeSpeaker(), None, None
         from .brain.live.engines import make_conversation_backend
-        from .voice.stream import EchoGuard, MicStream, SpeakerStream, SpeechDetector
+        from .voice.echo import make_detector, make_echo_parts
 
         # The engine follows the provider: Gemini Live, OpenAI Realtime, or a saved key of either.
-        return (make_conversation_backend(s, self.secrets), MicStream(), SpeakerStream(), EchoGuard(s.live_speaker),
-                SpeechDetector())
+        mic, speaker, echo = make_echo_parts(s)
+        return make_conversation_backend(s, self.secrets), mic, speaker, echo, make_detector(s)
 
     async def _start_live(self) -> None:
         s = self.settings

@@ -205,6 +205,11 @@ class Settings:
     live_captions: bool = True  # show what was said on screen
     live_mute_button: bool = True  # a mute button beside the orb while a conversation is on
     live_noise_filter: str = "standard"  # standard | strong: how much background noise to ignore
+    # Remove Voxling's own voice from the microphone (voice/echo.py) when it plays through speakers; with
+    # headphones (live_speaker) it is not used. If it cannot load, the echo guard works alone, as before.
+    live_echo_cancel: bool = True
+    # How a conversation notices that the user speaks: "standard" (loudness) or "smart" (Silero, voice/echo.py)
+    live_voice_detection: str = "standard"
     # Talk while working (Settings > Conversation): "little" says the plan, real milestones and the result;
     # "lot" says every step aloud (brain/live/prompt.talk_rule). Applied when a conversation starts.
     live_talk: str = "little"
@@ -286,6 +291,7 @@ CHOICES: dict[str, tuple[str, ...]] = {
     "live_engine": ("auto", "own", "gemini", "openai"),  # brain.live.voice_parts.ENGINE_CHOICES
     "live_speaker": ("auto", "headphones", "speakers"),
     "live_noise_filter": ("standard", "strong"),
+    "live_voice_detection": ("standard", "smart"),
     "live_talk": ("little", "lot"),  # brain.live.prompt.TALK_CHOICES
     "theme": ("system", "light", "dark"),
     "motion": ("system", "on", "off"),

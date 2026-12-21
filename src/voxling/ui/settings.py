@@ -120,6 +120,14 @@ SPEAKER_HELP = {
     "headphones": N_("Voxling cannot hear itself, so you can talk over it at any moment."),
     "speakers": N_("Voxling takes care not to hear its own voice, so talking over it may take a moment to work."),
 }
+# "Speakers" (or speakers found) while echo cancellation is on.
+SPEAKER_HELP_CANCEL = N_("Voxling removes its own voice from what your microphone hears, so you can talk over it.")
+
+VOICE_DETECTION_HELP = {  # settings.live_voice_detection
+    "standard": N_("Voxling notices speech by how loud it is. Quick, and right in most rooms."),  # tr: the "Standard" choice for voice detection
+    "smart": N_("A small speech model on this PC tells voices from fans, typing and other noise, so a noisy room "
+                "does not keep Voxling waiting. It may notice that you stopped a moment later."),  # tr: the "Smart" choice for voice detection
+}
 
 TALK_HELP = {  # settings.live_talk; brain/live/prompt.talk_rule says what the model is told
     "little": N_("Voxling says its plan, anything that needs you, and the result. Every step still shows beside "
@@ -519,6 +527,16 @@ class SettingsWindow(W.Window):
                                               ("strong", tr("Strong filter"))])  # tr: background noise: filters out more sound
         self.noise_row = self._fitted_row(tr("Background noise"), tr(NOISE_HELP["standard"]),  # tr: a setting: how much background sound Voxling ignores
                                           self.live_noise_filter, 280)
+        self.live_echo_cancel = W.Toggle(name=tr("Echo cancellation"))  # tr: a setting: remove Voxling's own voice from the microphone
+        self.echo_cancel_row = W.setting_row(
+            tr("Echo cancellation"),
+            tr("Removes Voxling's own voice from what the microphone hears, so you can interrupt it at a normal "
+               "voice. Not needed with headphones."),
+            self.live_echo_cancel)
+        self.live_voice_detection = W.Segmented([("standard", tr("Standard")),  # tr: voice detection: by loudness
+                                                 ("smart", tr("Smart"))])  # tr: voice detection: a speech model tells voices from noise
+        self.voice_detection_row = self._fitted_row(tr("Voice detection"),  # tr: a setting: how Voxling notices that you are speaking
+                                                    tr(VOICE_DETECTION_HELP["standard"]), self.live_voice_detection, 280)
         self.live_voice_row = W.setting_row(tr("Voice"), tr("The Google voice Voxling talks with in a conversation."),
                                             self.live_voice)
         self.live_talk = W.Segmented([("little", tr("A little")),  # tr: how much Voxling talks while it works: a little
@@ -551,7 +569,9 @@ class SettingsWindow(W.Window):
             self.arabic_dialect_row,
             self.web_search_row,
             self.speaker_row,
+            self.echo_cancel_row,
             self.noise_row,
+            self.voice_detection_row,
             W.setting_row(tr("Captions on screen"), tr("Shows what you and Voxling say, next to the orb."),
                           self.live_captions),
             self.mute_button_row,
@@ -609,6 +629,8 @@ class SettingsWindow(W.Window):
         self.live_talk.changed.connect(self._on_talk)
         self.live_captions.toggled.connect(lambda on: self._set("live_captions", bool(on)))
         self.live_noise_filter.changed.connect(self._on_noise_filter)
+        self.live_echo_cancel.toggled.connect(self._on_echo_cancel)
+        self.live_voice_detection.changed.connect(self._on_voice_detection)
         self.live_mute_button.toggled.connect(lambda on: self._set("live_mute_button", bool(on)))
         self.live_silence_end_s.valueChanged.connect(lambda v: self._set("live_silence_end_s", int(v)))
         self.live_max_minutes.valueChanged.connect(lambda v: self._set("live_max_minutes", int(v)))
@@ -761,7 +783,12 @@ class SettingsWindow(W.Window):
         self.arabic_dialect_row.setVisible(speaks_arabic)
         speaker = s.live_speaker if s.live_speaker in SPEAKER_HELP else "auto"
         self.live_speaker.set_value(speaker)
-        self.speaker_row.description_label.setText(tr(SPEAKER_HELP[speaker]))
+        self.live_echo_cancel.set_checked(bool(getattr(s, "live_echo_cancel", True)))
+        self._speaker_help(speaker)
+        detection = getattr(s, "live_voice_detection", "standard")
+        detection = detection if detection in VOICE_DETECTION_HELP else "standard"
+        self.live_voice_detection.set_value(detection)
+        self.voice_detection_row.description_label.setText(tr(VOICE_DETECTION_HELP[detection]))
         self.live_captions.set_checked(s.live_captions)
         noise = getattr(s, "live_noise_filter", "standard")
         noise = noise if noise in NOISE_HELP else "standard"
@@ -788,8 +815,25 @@ class SettingsWindow(W.Window):
         self._set("live_talk", value)
 
     def _on_speaker(self, value: str) -> None:
-        self.speaker_row.description_label.setText(tr(SPEAKER_HELP.get(value, "")))
+        self._speaker_help(value)
         self._set("live_speaker", value)
+
+    def _speaker_help(self, value: str) -> None:
+        """The headphones-or-speakers line, which depends on echo cancellation too; that row hides with
+        headphones chosen (there is no echo to cancel)."""
+        cancel = self.live_echo_cancel.isChecked()
+        text = SPEAKER_HELP_CANCEL if value == "speakers" and cancel else SPEAKER_HELP.get(value, "")
+        self.speaker_row.description_label.setText(tr(text))
+        self.echo_cancel_row.setVisible(value != "headphones")
+
+    def _on_echo_cancel(self, on: bool) -> None:
+        self._set("live_echo_cancel", bool(on))
+        self._speaker_help(self.live_speaker.value())
+
+    def _on_voice_detection(self, value: str) -> None:
+        value = value if value in VOICE_DETECTION_HELP else "standard"
+        self.voice_detection_row.description_label.setText(tr(VOICE_DETECTION_HELP[value]))
+        self._set("live_voice_detection", value)
 
     # ------------------------------------------------------------------ Models
     def _build_models(self) -> None:

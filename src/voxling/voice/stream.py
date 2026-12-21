@@ -9,8 +9,12 @@
   within one callback.
 * ``SpeechDetector`` is a small energy-based voice detector for the interface
   (the service runs its own).
-* ``EchoGuard`` keeps Voxling from hearing itself through the speakers. It is a
-  gate, not echo cancellation.
+* ``EchoGuard`` keeps Voxling from hearing itself through the speakers: a gate
+  on the microphone while Voxling speaks. With echo cancellation
+  (``voxling.voice.echo.EchoCanceller``: the microphone runs each chunk
+  through it, the speaker hands it what it plays) the gate works on what is
+  left of the echo, which is far quieter, so the user can talk over Voxling at
+  a normal voice.
 
 Threads: every callback given to these classes runs on the PortAudio thread
 (or, for ``MicStream``'s ``on_error``, on its watchdog thread), never on the
@@ -192,8 +196,11 @@ class MicStream:
         sd: Any = None,
         watch_s: float = 0.5,
         stall_s: float = 1.0,
+        processor: Any = None,
     ) -> None:
         self._rate = int(rate)
+        # Each chunk goes through ``processor.process(pcm) -> pcm`` (the echo canceller) before on_chunk.
+        self.processor = processor
         self._chunk = max(1, self._rate * int(chunk_ms) // 1000)  # samples per chunk
         self._device = device
         self._on_error = on_error
@@ -379,6 +386,12 @@ class MicStream:
                 if not self._running:
                     break
                 chunk = carry[i * self._chunk : (i + 1) * self._chunk].tobytes()
+                processor = self.processor
+                if processor is not None:
+                    try:
+                        chunk = processor.process(chunk)
+                    except Exception:
+                        log.debug("microphone processor failed", exc_info=True)
                 if on_chunk is not None:
                     try:
                         on_chunk(chunk)
@@ -497,9 +510,12 @@ class SpeakerStream:
         device: int | str | None = None,
         max_seconds: float = 60.0,
         sd: Any = None,
+        echo_sink: Any = None,
     ) -> None:
         self._rate = int(rate)
         self._device = device
+        # Every block played goes to ``echo_sink.render(samples, rate)`` too: the echo canceller's reference.
+        self.echo_sink = echo_sink
         self._max_seconds = max_seconds
         self._sd_injected = sd
         self._api = threading.RLock()
@@ -747,6 +763,12 @@ class SpeakerStream:
             if self._out_ch > 1:
                 pcm = np.repeat(pcm, self._out_ch)
             outdata[:] = pcm.tobytes()
+            sink = self.echo_sink
+            if sink is not None:
+                try:
+                    sink.render(out, self._out_rate)
+                except Exception:
+                    log.debug("echo reference failed", exc_info=True)
             peak = float(np.max(np.abs(out))) if frames else 0.0
             ms = float(np.dot(out, out)) / max(1, frames)
             db = -120.0 if ms <= 0 else max(-120.0, 10.0 * float(np.log10(ms / (32768.0 * 32768.0))))
@@ -891,6 +913,14 @@ class EchoGuard:
     * "auto": "headphones" when the default output's name looks like a
       headset, "speakers" otherwise.
 
+    With an echo canceller (``canceller``, while its ``active`` is True) the
+    microphone has already lost most of Voxling's voice, so the same gate works
+    on the echo that is left: its coupling is learned separately (it starts at
+    ``AEC_START_COUPLING_DB`` and may fall to ``AEC_LEARN_MIN_COUPLING_DB``), the
+    margin is ``AEC_MARGIN_DB``, and the chunks held back while it decided to
+    open go out with the one that opened it: nothing of the user's first words
+    is lost. If the canceller fails, the old rules apply again at once.
+
     Call ``process`` from one thread (normally the microphone's audio thread).
     """
 
@@ -903,6 +933,16 @@ class EchoGuard:
     LEARN_MIN_COUPLING_DB = -32.0  # silence or a delayed echo must not make the gate too permissive
     RISE_NEAR_DB = 4.0  # echo up to this much above the estimate is learned quickly (the volume went up)
     RISE_PER_STRETCH_DB = 3.0  # the most the estimate rises while one stretch of Voxling's speech plays
+    # With echo cancellation (tuned on the measurements in docs/fix-log.md, "Echo cancellation"). Until the
+    # canceller is warm (it has heard a few seconds of Voxling) the coupling learns as without it.
+    AEC_LEARN_MIN_COUPLING_DB = -40.0  # once warm, what is left of the echo can sink into the room's noise
+    AEC_LEARN_IN_NOISE = True  # once warm, a chunk at the noise floor is learned from too
+    # What is left of the echo comes in short bursts (a word WebRTC had not learned yet): the estimate may
+    # rise further within one stretch than without cancellation. The user's voice is far above it.
+    AEC_RISE_PER_STRETCH_DB = 10.0
+    AEC_MARGIN_DB = 8.0
+    AEC_OPEN_CHUNKS = 3
+    AEC_LEAD_CHUNKS = 2  # chunks before the first loud one that go out too (the start of the first word)
 
     def __init__(
         self,
@@ -913,6 +953,7 @@ class EchoGuard:
         open_chunks: int = 3,
         output_name: str | None = None,
         sd: Any = None,
+        canceller: Any = None,
     ) -> None:
         if mode not in ("auto", "headphones", "speakers"):
             raise ValueError(f"unknown echo guard mode: {mode!r}")
@@ -924,7 +965,10 @@ class EchoGuard:
         self._output_name = output_name
         self._effective = ""
         self.refresh(output_name)
+        self.canceller = canceller
         self.coupling_db = 0.0  # echo at the mic minus speaker level; starts high (safe) and learns down
+        self.aec_coupling_db = 0.0  # the same, for what echo cancellation leaves
+        self._aec_stretch_low = self.aec_coupling_db
         self.noise_db = -60.0  # room noise at the mic while the speaker is quiet
         self._stretch_low = self.coupling_db  # the lowest estimate in this stretch of Voxling's speech
         self.heard_user = False  # the last chunk opened the gate for the user's voice over Voxling's
@@ -939,6 +983,18 @@ class EchoGuard:
         self._loud = 0
         self._quiet_ms = 0.0
         self._open = True
+        self._held_back: deque[bytes] = deque()  # with echo cancellation: chunks not sent while deciding
+
+    @property
+    def cancelling(self) -> bool:
+        """Echo cancellation is working under this guard (speakers, and the canceller is active)."""
+        c = self.canceller
+        if c is None or self._effective == "headphones":
+            return False
+        try:
+            return bool(c.active)
+        except Exception:
+            return False
 
     def refresh(self, output_name: str | None = None) -> None:
         """Re-read the default output device (call when Windows' default changes)."""
@@ -969,17 +1025,28 @@ class EchoGuard:
         if self._effective == "headphones":
             lead = "Headphones found" if self.mode == "auto" else "Using headphones"
             return f"{lead}{name}: Voxling hears only you, so you can talk over it at any time."
+        if self.cancelling:
+            return (
+                f"Using speakers{name} with echo cancellation: Voxling removes its own voice from the "
+                "microphone, so you can talk over it at a normal voice."
+            )
         return (
             f"Using speakers{name}: Voxling ignores its own voice and stops talking "
             "when you speak up clearly over it."
         )
 
     def process(self, pcm: bytes, speaker_playing: bool, speaker_level: float) -> bytes:
-        """The chunk unchanged, or silence of the same length."""
+        """The chunk unchanged, or silence of the same length. With echo cancellation, the chunk that
+        opens the gate comes with the ones held back before it (so it can be longer)."""
         self.heard_user = False
         if self._effective == "headphones":
             self._open = True
+            self._held_back.clear()
             return pcm
+        aec = self.cancelling
+        margin = self.AEC_MARGIN_DB if aec else self.margin_db
+        open_chunks = self.AEC_OPEN_CHUNKS if aec else self.open_chunks
+        coupling = self.aec_coupling_db if aec else self.coupling_db
         dur = len(pcm) / 2 * 1000.0 / self._rate
         spk_db = _db_to_level_inverse(speaker_level) if speaker_playing else LEVEL_FLOOR_DB
         self._ref.append((dur, spk_db))
@@ -991,6 +1058,7 @@ class EchoGuard:
         if speaker_playing:
             if self._tail <= 0.0:  # a new stretch of Voxling's speech
                 self._stretch_low = self.coupling_db
+                self._aec_stretch_low = self.aec_coupling_db
             self._tail = self.TAIL_MS
         else:
             self._tail = max(0.0, self._tail - dur)
@@ -1000,9 +1068,13 @@ class EchoGuard:
             rate = 0.3 if mic_db < self.noise_db else 0.02
             self.noise_db += (mic_db - self.noise_db) * rate
             self._held, self._loud, self._quiet_ms, self._open = False, 0, 0.0, True
+            if self._held_back:  # held back, then Voxling stopped: they are the user's (or the room's)
+                pcm = b"".join(self._held_back) + pcm
+                self._held_back.clear()
             return pcm
 
-        threshold = max(self.MIN_OPEN_DB, self.noise_db + self.margin_db, ref_db + self.coupling_db + self.margin_db)
+        threshold = max(self.MIN_OPEN_DB, self.noise_db + margin, ref_db + coupling + margin)
+        opened = False
         if self._held:
             if mic_db >= threshold - self.CLOSE_HYSTERESIS_DB:
                 self._quiet_ms = 0.0
@@ -1012,26 +1084,64 @@ class EchoGuard:
                     self._held, self._loud = False, 0
         elif mic_db > threshold:
             self._loud += 1
-            if self._loud >= self.open_chunks:
+            if self._loud >= open_chunks:
                 self._held, self._quiet_ms = True, 0.0
                 self.heard_user = True
+                opened = True
         else:
             self._loud = 0
-            if ref_db >= self.LEARN_MIN_SPEAKER_DB and mic_db > self.noise_db + self.CLOSE_HYSTERESIS_DB:
-                obs = max(self.LEARN_MIN_COUPLING_DB, mic_db - ref_db)
-                if obs <= self.coupling_db:
-                    rate = 0.1  # slower to fall
-                elif obs <= self.coupling_db + self.RISE_NEAR_DB:
-                    rate = 0.5  # a little louder echo (the volume went up): quick to rise
-                else:
-                    rate = 0.15  # far above the echo: as likely the user speaking softly, so slower
-                learned = self.coupling_db + (obs - self.coupling_db) * rate
-                if learned > self.coupling_db:
-                    learned = min(learned, max(self.coupling_db, self._stretch_low + self.RISE_PER_STRETCH_DB))
-                self.coupling_db = learned
-                self._stretch_low = min(self._stretch_low, learned)
+            # Only an echo clearly above the room's noise says how loud the echo is. Once the canceller is
+            # warm, the echo it leaves often sinks into the noise, and that is worth learning too.
+            warm = aec and self.AEC_LEARN_IN_NOISE and self._warm()
+            if ref_db >= self.LEARN_MIN_SPEAKER_DB and (warm or mic_db > self.noise_db + self.CLOSE_HYSTERESIS_DB):
+                self._learn(aec, mic_db - ref_db)
         self._open = self._held
-        return pcm if self._held else bytes(len(pcm))
+        if not aec:
+            self._held_back.clear()
+            return pcm if self._held else bytes(len(pcm))
+        if opened:
+            out = b"".join(self._held_back) + pcm
+            self._held_back.clear()
+            return out
+        if self._held:
+            return pcm
+        # Closed: keep the chunks that could be the start of the user's words, send silence for now.
+        self._held_back.append(pcm)
+        while len(self._held_back) > self.AEC_LEAD_CHUNKS + max(0, self._loud):
+            self._held_back.popleft()
+        return bytes(len(pcm))
+
+    def _warm(self) -> bool:
+        try:
+            return bool(getattr(self.canceller, "warm", True))
+        except Exception:
+            return False
+
+    def _learn(self, aec: bool, observed: float) -> None:
+        """Move the coupling estimate toward an observed (microphone - speaker) level, closed gate."""
+        rise = self.RISE_PER_STRETCH_DB
+        if aec:
+            current, low = self.aec_coupling_db, self._aec_stretch_low
+            floor = self.AEC_LEARN_MIN_COUPLING_DB if self._warm() else self.LEARN_MIN_COUPLING_DB
+            rise = self.AEC_RISE_PER_STRETCH_DB
+        else:
+            current, floor, low = self.coupling_db, self.LEARN_MIN_COUPLING_DB, self._stretch_low
+        obs = max(floor, observed)
+        if obs <= current:
+            rate = 0.1  # slower to fall
+        elif obs <= current + self.RISE_NEAR_DB:
+            rate = 0.5  # a little louder echo (the volume went up): quick to rise
+        else:
+            rate = 0.15  # far above the echo: as likely the user speaking softly, so slower
+        learned = current + (obs - current) * rate
+        if learned > current:
+            learned = min(learned, max(current, low + rise))
+        if aec:
+            self.aec_coupling_db = learned
+            self._aec_stretch_low = min(low, learned)
+        else:
+            self.coupling_db = learned
+            self._stretch_low = min(low, learned)
 
 
 def looks_like_headset(name: str) -> bool:

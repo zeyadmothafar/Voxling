@@ -3,6 +3,12 @@
 # CPython 3.11.1 (64bit) on Windows. Refresh: requirements/README.md.
 # Install: python -m pip install --require-hashes -r requirements/lock.txt
 
+aec-audio-processing==1.0.1 \
+    --hash=sha256:158946224289773ed9101aaf4acedddb8eaed442f94809ffd7fb4778e4c65f47 \
+    --hash=sha256:25502a35a08a55650d926b0280199118af42e6405cda177039fa5ad04d24671e \
+    --hash=sha256:89440a4edb6a2dab0e6f89cd6b8097082f028d194b0619474ef51473411840e2 \
+    --hash=sha256:f03a3ce3f45bf15a04a8504d0f692a651180ca2d3171bd9f3de0516e5f2b8360
+    # via voxling
 annotated-types==0.8.0 \
     --hash=sha256:13b2beaad985e05e2d6407ee4c4f35590b11f8d693a258a561055cac8f64cab7 \
     --hash=sha256:f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0

@@ -92,6 +92,8 @@ Invoke-Checked $VenvPython @("-m", "pip", "install", "--disable-pip-version-chec
 Invoke-Checked $VenvPython @("-m", "pip", "install", "--disable-pip-version-check", "--quiet", "--force-reinstall", "--no-deps", $Root)
 Invoke-Checked $VenvPython @("-m", "pip", "check")
 Invoke-Checked $VenvPython @("-c", "import mcp, mcp.client.streamable_http, mcp.client.stdio, mcp.client.auth")
+# Echo cancellation's WebRTC DLL loads, and the smart voice detector's model is in the package.
+Invoke-Checked $VenvPython @("-c", "from voxling.voice.echo import echo_cancel_available, SmartDetector; assert echo_cancel_available(); SmartDetector()")
 
 # ---------------------------------------------------------------- PyInstaller
 Step "Freezing with PyInstaller"
