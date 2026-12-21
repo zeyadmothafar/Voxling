@@ -816,6 +816,14 @@ class SkillRunner:
 
     # ------------------------------------------------------------------ one call
 
+    async def _nested(self, name: str, args: Any, *, mode: str, confirm: Confirm | None) -> dict:
+        """One step of a whole-job skill (``STEP``): its own sentence goes out as real progress first
+        (``skills.progress``: above the orb, and to the live model for a job), then it runs as any call."""
+        from . import progress
+
+        progress.step(self.describe(name, args))
+        return await self.call(name, args, mode=mode, confirm=confirm)
+
     async def call(self, name: str, args: Any, *, mode: str, confirm: Confirm | None = None) -> dict:
         """Run one call and return ``SkillResult.for_model()`` plus ``skill``, ``risk`` and ``status``.
 
@@ -829,7 +837,7 @@ class SkillRunner:
         info: dict = {"fixes": [], "problems": [], "args": None}
         info_token = _ARGS_INFO.set(info)
         job = save_place.JOB.set(getattr(self.drafts, "save", None))
-        step = STEP.set(lambda n, a: self.call(n, a, mode=mode, confirm=confirm))
+        step = STEP.set(lambda n, a: self._nested(n, a, mode=mode, confirm=confirm))
         try:
             out = await self._call(name, args, mode, confirm)
             level = out.get("risk") or "-"

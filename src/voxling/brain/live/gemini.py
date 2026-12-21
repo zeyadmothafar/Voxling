@@ -604,25 +604,46 @@ class GeminiLiveBackend:
         self._kick()
         return True
 
-    async def send_tool_result(self, call_id: str, name: str, result: dict[str, Any], *, quiet: bool = False) -> None:
+    async def send_tool_result(self, call_id: str, name: str, result: dict[str, Any], *, quiet: bool = False,
+                               will_continue: bool | None = None, scheduling: str = "") -> None:
+        """Answer a tool call. For a NON_BLOCKING tool (default or minimal thinking) ``scheduling`` goes on the
+        FunctionResponse itself, as Google's reference has it (it used to go inside ``response``, where the service
+        reads it as data and schedules WHEN_IDLE). ``will_continue`` True: more responses for this call follow
+        (interim results, ``send_tool_update``); checked live on gemini-4-live 21 Dec 2026: each interim answer
+        with WHEN_IDLE is spoken in turn, SILENT ones only join the context."""
         if self._state == "closed" or self._closing:
             return
         response = dict(result) if isinstance(result, Mapping) else {"result": result}
-        if self._behaviour.get(name) == "NON_BLOCKING" and self.thinking_level in ("", "MINIMAL"):
+        asked = str(response.pop("scheduling", "") or "")
+        sched = ""
+        if self.interim_results(name):
             # Background results should not cut off a sentence in progress.
-            response["scheduling"] = "SILENT" if quiet else "WHEN_IDLE"
+            sched = scheduling or asked or ("SILENT" if quiet else "WHEN_IDLE")
         else:
-            response.pop("scheduling", None)  # unsupported with blocking tools or extended thinking
+            will_continue = None  # unsupported with blocking tools or extended thinking
         if call_id and call_id in self._old_calls:
             # Called before the connection had to start a fresh session: the new one has no such call.
+            if will_continue:
+                return  # an interim step of a call the new session does not know: nothing to say yet
             self._old_calls.discard(call_id)
             self._out.append(_Out("text", _dumps({"realtimeInput": {"text": self._old_result_note(name, response)}})))
             self._kick()
             return
-        message = {"toolResponse": {"functionResponses": [{"id": call_id, "name": name, "response": response}]}}
-        self._answered_here.add(str(call_id))
+        reply: dict[str, Any] = {"id": call_id, "name": name, "response": response}
+        if sched:
+            reply["scheduling"] = sched
+        if will_continue is not None:
+            reply["willContinue"] = bool(will_continue)
+        message = {"toolResponse": {"functionResponses": [reply]}}
+        if not will_continue:
+            self._answered_here.add(str(call_id))
         self._out.append(_Out("tool", _dumps(message)))
         self._kick()
+
+    def interim_results(self, name: str) -> bool:
+        """This tool's calls may be answered in parts (``will_continue``) and scheduled: NON_BLOCKING, and the
+        default or minimal thinking (Google: no scheduling with LOW/MEDIUM/HIGH)."""
+        return self._behaviour.get(name) == "NON_BLOCKING" and self.thinking_level in ("", "MINIMAL")
 
     @staticmethod
     def _old_result_note(name: str, response: Any) -> str:

@@ -372,9 +372,9 @@ def test_client_messages_exact_json():
         {"realtimeInput": {"audioStreamEnd": True}},
         {"toolResponse": {"functionResponses": [{"id": "c1", "name": "act", "response": {"ok": True}}]}},
         {"toolResponse": {"functionResponses": [
-            {"id": "c2", "name": "look", "response": {"ok": True, "scheduling": "SILENT"}}]}},
+            {"id": "c2", "name": "look", "response": {"ok": True}, "scheduling": "SILENT"}]}},
         {"toolResponse": {"functionResponses": [
-            {"id": "c3", "name": "look", "response": {"seen": "a window", "scheduling": "WHEN_IDLE"}}]}},
+            {"id": "c3", "name": "look", "response": {"seen": "a window"}, "scheduling": "WHEN_IDLE"}]}},
     ]
     assert not any("mediaChunks" in json.dumps(m) for m in got)
 
