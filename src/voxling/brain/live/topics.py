@@ -1,9 +1,7 @@
 """Rules the live model reads when it needs them, instead of on every turn.
 
-Gemini Live re-reads (and bills) the whole system instruction on every model reply, and on gemini-4-live
-it is counted twice (measured 21 Dec 2026: ``promptTokenCount`` is the per-modality details plus about
-as much again, plus ~2,000 tokens of the service's own). Most of the instruction was the rules for one
-kind of work: decks, drawing, email, calendar, YouTube, installs... A request uses one or two of them.
+Gemini Live re-reads (and bills) the whole system instruction on every model reply. Most of the
+instruction was the rules for one kind of work: decks, drawing, email, calendar, YouTube, installs... A request uses one or two of them.
 
 So the live instruction keeps the rules every request needs, plus a list of these topics. The model
 calls ``rules`` with a topic before its first skill call of that kind, and gets them once per

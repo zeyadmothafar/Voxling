@@ -112,8 +112,8 @@ _LANGUAGES = {
 }
 
 # Trim the conversation's context here, down to the target (the instruction and tools always stay). Every
-# reply reads (and bills, twice on gemini-4-live) the whole context. Measured on 21 Dec 2026: the service counts
-# the context itself (not the doubled bill) and trims on the next reply once it is over the trigger. The
+# reply reads (and bills) the whole context. Measured on 21 Dec 2026: the service counts the context itself (not
+# the larger promptTokenCount) and trims on the next reply once it is over the trigger. The
 # instruction and tools are about 8,000 tokens, so the target keeps the current request and its latest steps;
 # the session's reminders repeat the request, and the language rule is in the instruction.
 CONTEXT_TRIGGER_TOKENS = 24_000
@@ -257,11 +257,10 @@ def usage_from(meta: Any) -> LiveUsage:
     Without details the totals are booked as audio, which is what a voice
     conversation mostly is and the dearer guess.
 
-    The totals are what Google bills, and on gemini-4-live they are larger than the details: measured
-    on 21 Dec 2026, ``promptTokenCount`` is about twice the listed prompt plus ~2,000 tokens of the
-    service's own, every reply (the context is read twice), and ``responseTokenCount`` holds more than the
-    listed audio. The part the details leave out is booked in the same mix of modalities as the listed
-    part (the service's own part as text), so the meter shows what the reply really cost.
+    Google bills the details, not the totals. On gemini-4-live ``promptTokenCount`` is about twice the
+    listed prompt plus ~2,000 tokens of the service's own, and ``responseTokenCount`` holds more than the
+    listed audio; ``cachedContentTokenCount`` is reported too. Checked against AI Studio's bill for 18-20 Dec
+    2026: the details (with no cache discount) came within 8% of it every day, the totals at about twice it.
     """
     usage = LiveUsage()
     if not isinstance(meta, Mapping):
@@ -284,16 +283,6 @@ def usage_from(meta: Any) -> LiveUsage:
                 usage.in_image += n
             else:
                 usage.in_text += n
-        listed = usage.in_text + usage.in_audio + usage.in_image
-        extra = count(_get(meta, "promptTokenCount")) - listed
-        if extra > 0:
-            # The context read a second time is the listed context again; the rest is the service's own text.
-            again = min(extra, listed)
-            audio = again * usage.in_audio // listed if listed else 0
-            image = again * usage.in_image // listed if listed else 0
-            usage.in_audio += audio
-            usage.in_image += image
-            usage.in_text += extra - audio - image
     else:
         usage.in_audio += count(_get(meta, "promptTokenCount"))
     response = _get(meta, "responseTokensDetails")
@@ -304,7 +293,6 @@ def usage_from(meta: Any) -> LiveUsage:
                 usage.out_audio += n
             else:
                 usage.out_text += n
-        usage.out_text += max(0, count(_get(meta, "responseTokenCount")) - usage.out_audio - usage.out_text)
     else:
         usage.out_audio += count(_get(meta, "responseTokenCount"))
     usage.out_text += count(_get(meta, "thoughtsTokenCount"))
