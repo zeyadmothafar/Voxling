@@ -435,13 +435,13 @@ and startup entries are replaced, and "Vayke" still works as a name to call it b
 
 #### Added
 
-- **Verified completion.** Vayke says a job is done only with evidence: a
+- **Verified completion.** Voxling says a job is done only with evidence: a
   skill that read its change back, or a quick check of the screen. The orb
   and History show **Done ✓ (checked)** or **Finished, not confirmed**.
 - **Cost line and spending limits.** A live estimate of what a conversation
   has cost so far. A new **Settings > Spending** page shows today's and this
   month's costs and sets limits per conversation ($1.00 by default), per day
-  and per month. Vayke warns at 80% and stops at the limit. Spending is
+  and per month. Voxling warns at 80% and stops at the limit. Spending is
   recorded on your PC only, with no content.
 - **Quick commands in more languages.** Arabic (Modern Standard, with
   Egyptian, Gulf and Levantine forms), Spanish, French and Dutch, alongside
@@ -450,7 +450,7 @@ and startup entries are replaced, and "Vayke" still works as a name to call it b
   ("only look at Excel"). Everything else is greyed out before it is sent,
   and actions outside the window are refused.
 - **Settings > Apps.** Set each app to Allowed, Ask first or Blocked, and
-  hide a blocked app from Vayke. Password managers and banking apps start at
+  hide a blocked app from Voxling. Password managers and banking apps start at
   Ask first.
 
 ### v0.1.1
@@ -493,6 +493,6 @@ The first preview.
 - A screen worker for precise multi-step jobs in apps without a skill.
 - Many model choices: Gemini, OpenAI, Claude, OpenRouter, Groq, Ollama,
   LM Studio and OpenAI-compatible servers.
-- `vayke --doctor` to check a PC, and `vayke --shortcut` for a desktop
+- `voxling --doctor` to check a PC, and `voxling --shortcut` for a desktop
   shortcut.
 - A Windows installer built from `packaging/`, for the current user only.

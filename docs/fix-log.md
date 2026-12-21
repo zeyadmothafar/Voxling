@@ -1,9 +1,6 @@
 # Fix log
 
-> **Vayke is now Voxling (0.5.0).** Entries below keep the name the app had when they were written:
-> "Vayke" (and "Amrak" before it) means Voxling, and paths such as `src/vayke/...` are now `src/voxling/...`.
-
-Every problem found while using Vayke: what was seen, why it happened, what changed, and where it
+Every problem found while using Voxling: what was seen, why it happened, what changed, and where it
 stands. Newest first.
 
 **Status** is one of:
@@ -1614,7 +1611,7 @@ The user renamed the product to Voxling. Session rename-voxling (`1790ff9`): pac
 - **Existing users keep everything:** on first start `%APPDATA%\Vayke` and `%LOCALAPPDATA%\Vayke` become
   `Voxling` (files only copied when both exist, nothing overwritten, runs once); `Vayke:` keys in Credential
   Manager move to `Voxling:` on first use; `VAYKE_HOME` is still read; a Vayke startup entry becomes Voxling's;
-  an old Vayke still running gets a message to quit it. A small `vayke` shim keeps old launchers working.
+  an old Vayke still running gets a message to quit it. A small `vayke` shim kept old launchers working (removed on 21 December: nothing used it).
 - **Installer:** same AppId as Vayke, so Voxling upgrades an installed Vayke in place; it installs to
   `Programs\Voxling` and replaces the old shortcuts and startup entry.
 - **Brand:** logo PNG now reads VOXLING under the unchanged symbol, banner "Just say it. Your PC does it."
@@ -1629,7 +1626,7 @@ The user renamed the product to Voxling. Session rename-voxling (`1790ff9`): pac
 Status: Pushed (see the commit after `f8b5d17`).
 Seen: Settings > Voice showed "Speak with: Windows voices" to a Gemini user, with nothing saying what the card
 is for. On Connections, ChatGPT (Codex) ended with "exit code 1", Grok said "Not installed" although Grok
-Build is on the PC, the wording was too technical, and the online apps showed "needs an extra part of Vayke".
+Build is on the PC, the wording was too technical, and the online apps showed "needs an extra part of Voxling".
 - **Reading answers aloud** (session speaking-voice, `d1cc5da`). The card only reads answers for typed
   requests and hold-to-talk; the conversation voice is on the Conversation page. It is now headed "Reading
   answers aloud", says so, and links there. New default "Same voice as conversations": Gemini text-to-speech
@@ -1638,10 +1635,10 @@ Build is on the PC, the wording was too technical, and the online apps showed "n
   OpenAI, off, or a named Windows voice are kept. Live check with the user's key: English and Arabic worked.
 - **Connections** (session connections-simple, `c3d02db`).
   - Codex: the user's own Codex config chose `gpt-6.2-sol`, which a ChatGPT sign-in may not use, and loaded
-    plugins (a Canva one failed sign-in). Vayke now runs Codex without the user's config, rules and plugins
+    plugins (a Canva one failed sign-in). Voxling now runs Codex without the user's config, rules and plugins
     (the sign-in still works) and retries once with an allowed model; the user's config is never edited.
   - Grok and Cursor: on this PC "Grok Build" and "Cursor" both open `Cursor.exe`, a desktop app that can't
-    answer without its window. The card says Vayke needs its command-line tool and links to the official
+    answer without its window. The card says Voxling needs its command-line tool and links to the official
     install page. The Cursor entry is untested (no PC here has its command-line tool).
   - New Claude entry (Claude Code, read-only tools); here its own sign-in has expired, so it says "Needs
     sign-in". Antigravity works; "Set up" meant it was never approved, and an invalid `--mode` was dropped.
@@ -1649,23 +1646,23 @@ Build is on the PC, the wording was too technical, and the online apps showed "n
     safe-mode wording under Details; errors in plain words.
   - `mcp` is now a normal dependency; the old banner became plain words and an "Add connections" button. The
     package was installed in this PC's `.venv` with the user's yes (mcp 2.4.0).
-  - Real checks: Codex and Antigravity answered through Vayke on this PC.
+  - Real checks: Codex and Antigravity answered through Voxling on this PC.
 
 ## 2026-12-19: Arabic replies to English, a 43-second silence, and a count stuck at 50
 Status: Pushed (`5edb1c6`).
-Seen (vayke.log 17:44-17:47): asked in English, Vayke answered the end of an Excel-to-Word job in Arabic.
+Seen (voxling.log 17:44-17:47): asked in English, Voxling answered the end of an Excel-to-Word job in Arabic.
 "Find number of my PDF files in downloads folder" was heard at once, but nothing happened for 43 s until the
 user asked what was happening; the answer then came in Arabic, and the number could only be 50.
 - **English is kept** (session keep-english, `12a24c1`). A heard English line used to count for nothing,
   because Gemini once wrote Arabic speech down as English, so nothing held the model to English and it drifted,
-  most likely from the accent. Now, with the speech language on Auto, English heard while Vayke's display
-  language is English, and with no Arabic line in the conversation, is kept like any other language: Vayke's
+  most likely from the accent. Now, with the speech language on Auto, English heard while Voxling's display
+  language is English, and with no Arabic line in the conversation, is kept like any other language: Voxling's
   notes, tool results and the no-reply reminder say to keep English, and short unclear lines ("what's
   happening") don't clear it. The instruction says an accent is not a language. An Arabic or other display,
   or an Arabic line heard earlier, keeps the old behaviour. 9 new tests; 876 live and language tests pass.
 - **Noise no longer holds a request** (session noise-stall, `6488827`). Room noise kept Gemini's speech
-  detection and Vayke's local detector saying "speaking", so the turn never ended. Now, 2 s after a finished
-  line with no reply begun (3 s for a slow speaker's next piece), Vayke ends the turn itself, once: Gemini gets
+  detection and Voxling's local detector saying "speaking", so the turn never ended. Now, 2 s after a finished
+  line with no reply begun (3 s for a slow speaker's next piece), Voxling ends the turn itself, once: Gemini gets
   `audioStreamEnd`, OpenAI a commit of its input. Noise goes out as silence until the reply starts (6 s at
   most); 3 s later the usual reminder follows if needed. Noise with no new words counts as the room after 5 s
   (was 15-30 s). Also fixed: in a quiet room the missing-reply reminder could never fire. 19 new tests; a live
@@ -1682,7 +1679,7 @@ user asked what was happening; the answer then came in Arabic, and the number co
 
 ## 2026-12-19: Attaching a deck that is still open, and the slow way there
 Status: Pushed (`5edb1c6`).
-Seen (vayke.log 17:49-17:50): "make a presentation and attach it to a new Gmail email" did not finish.
+Seen (voxling.log 17:49-17:50): "make a presentation and attach it to a new Gmail email" did not finish.
 `office.ppt_new` made the deck in 1.7 s but does not save it (it returns only "Presentation1"); the model
 then searched the disk with `files.find` (10 s, nothing found), tried keys, and on the next request
 `web.mail_draft` pressed the attach button four ways (Invoke ~6 s, again ~5 s, posted click ~4 s, then the
@@ -1690,24 +1687,24 @@ real click that worked); the file window then said the file was in use (PowerPoi
 result was `file_not_taken`.
 - **Open files go in as a copy.** Before attaching (Gmail, Outlook on the web, Outlook on this PC, and
   `web.mail_with_files` through them), each Office file is looked for among the documents the running Office
-  apps have open. An open one is attached as a copy with the same name from `%LOCALAPPDATA%\Vayke\attach`
+  apps have open. An open one is attached as a copy with the same name from `%LOCALAPPDATA%\Voxling\attach`
   (Excel and PowerPoint: SaveCopyAs, which holds unsaved edits; Word: a plain copy, and the reply says when
   edits are not saved yet). Only when no copy can be made is the document saved and closed, once, and said.
-- **The "in use" message.** When the file window shows a message instead of taking the file, Vayke closes the
+- **The "in use" message.** When the file window shows a message instead of taking the file, Voxling closes the
   message and the window and attaches a copy; when even a copy cannot be read, the reply says the file is in
   use and to close it there (`file_in_use`). Outlook on this PC does the same when it cannot read a file.
 - **The press that worked comes first.** When Invoke did not open the file window but a posted click or the
-  real click did, that press is tried first next time in the same browser and site, until Vayke closes.
+  real click did, that press is tried first next time in the same browser and site, until Voxling closes.
   The waits before the mouse went from 15 s to 12 s; not lower, because the real-browser mock whose scripts
   come 9 s late then failed in Chrome.
-- **No search for a file Vayke made.** `files.find` first looks at the files Vayke made in this conversation
+- **No search for a file Voxling made.** `files.find` first looks at the files Voxling made in this conversation
   (by name, a deck's first slide title, or type), and for a deck that was never saved says to attach it by
-  its name (Vayke saves it first, now named after its first slide's title); the same call again searches the
+  its name (Voxling saves it first, now named after its first slide's title); the same call again searches the
   disk. The prompt says to attach a made deck, document or workbook by its name, that an open file is fine,
-  and to use `web.mail_with_files` for any email with a file Vayke made.
+  and to use `web.mail_with_files` for any email with a file Voxling made.
 - Tested: 29 new tests (fake Office and browser; one with a real hidden private Excel: the copy holds the edit
   not saved yet and the user-side file is untouched). Real Chrome, Edge and Brave on a hidden desktop (opt-in
-  `VAYKE_REAL_BROWSER_TESTS=1`): a file locked with no sharing gives an honest `file_in_use` with nothing left
+  `VOXLING_REAL_BROWSER_TESTS=1`): a file locked with no sharing gives an honest `file_in_use` with nothing left
   open; a file shared for reading, as Office holds one, is attached; Gmail's late scripts still work in Edge
   and Brave with the new waits. Chrome's plain and late cases did not get past the page loading on this PC
   (the same on unchanged main). Not tried with the live voice model or real Gmail; PowerPoint and Word were
@@ -1715,7 +1712,7 @@ result was `file_not_taken`.
 
 ## 2026-12-19: Speed (from the speed audit)
 The user found jobs slow, often about 10 s. A speed audit (`docs/speed-audit.md`) measured four days
-of the real log: Vayke's own tools are quick, and most of the time goes to the voice model stopping
+of the real log: Voxling's own tools are quick, and most of the time goes to the voice model stopping
 early (41% of turns, about 5.7 s each), wrong tool calls (72, about 3 s each) and slow file searches.
 Each fix was made in its own session and branch with tests written first; each branch passed the
 full suite on its own (one animation-timing test failed under load and passed alone), and the
@@ -1727,7 +1724,7 @@ merged main passed again. None has been tried with the live voice model on the r
   speaks only before long steps, on problems, or to ask, then says the result; "A lot" keeps the old
   wording. The step text above the orb comes from the tool calls, so it still shows every step.
 - **Timing line per request.** Status: Pushed, merged in `f81ad5d`. `request timing:` in the
-  `vayke.live` log, times and counts only (first audio, first tool, tools, invalid calls and
+  `voxling.live` log, times and counts only (first audio, first tool, tools, invalid calls and
   retries, early stops, reminders, and how the time splits between tools, the user, audio and the
   model). `scripts/request_times.py` prints medians and 90th percentiles.
 - **Faster file search.** Status: Pushed, merged in `4de1c01`. `files.find` asks the Windows Search
@@ -1747,11 +1744,11 @@ merged main passed again. None has been tried with the live voice model on the r
   "verified" only when every step was read back, and a failure names the step and what was done.
   Nothing sends. The skill list limit is now 6,900 bytes so every other skill's line stays as it was.
 
-## 2026-12-19: Files Vayke made still didn't attach to emails
+## 2026-12-19: Files Voxling made still didn't attach to emails
 Found by the user after round three: a new Word, Excel or PowerPoint file never reached a Gmail or
 Outlook draft. Fixed in its own session and branch with tests written first; the branch passed the
 full suite on its own, and the merged main passed again.
-- **Attaching a file Vayke just made.** Status: Pushed, merged in `573e3cd`. Two causes in the log.
+- **Attaching a file Voxling just made.** Status: Pushed, merged in `573e3cd`. Two causes in the log.
   First (`reason=refused`): the new Word document was never saved, so the model named
   "Document2.docx", which isn't a file; it then spent 10 s in `files.find` and opened a second
   draft. Second (`no_dialog`): the paperclip was pressed while Gmail was still loading, and the
@@ -1762,13 +1759,13 @@ full suite on its own, and the merged main passed again.
     save-place flow, and that file is attached;
   - with classic Outlook set up on the PC, Outlook drafts go through Outlook itself
     (`office.outlook_draft`, attachment count read back), and the web only when asked;
-  - in the browser, Vayke waits for the compose page to settle, presses the paperclip, retries,
+  - in the browser, Voxling waits for the compose page to settle, presses the paperclip, retries,
     tries a click sent to the window, and as a last try asks once to use the real mouse;
   - the log names the reason and what each press opened (window class and program only).
   Still no path ever goes into To, Cc, Bcc or Subject. Not yet tried on a real Gmail account;
   the new log lines will show which step works there.
 
-## 2026-12-19: Third round of trying Vayke on a real PC
+## 2026-12-19: Third round of trying Voxling on a real PC
 Found by the user after the Grok audit fixes. Each kind of fix was made in its own session and
 branch with tests written first; each branch passed the full suite on its own, and the merged main
 passed again. None has been re-tried on the user's real screen yet.
@@ -1786,17 +1783,17 @@ passed again. None has been re-tried on the user's real screen yet.
   attachment chip in the email. Typing a file path into To, Cc, Bcc or Subject is refused by the
   safety check, even with Allow everything. A failed attach says so and offers the file's folder.
   Tried with real Chrome, Edge and Brave on a Gmail-like page, not a real Gmail account.
-- **Vayke couldn't see VS Code, and code wasn't saved the first time.** Status: Pushed, merged in
+- **Voxling couldn't see VS Code, and code wasn't saved the first time.** Status: Pushed, merged in
   `9f22cbc`. The password masking skipped every picture of a window whose controls took over 0.6 s
   to read (VS Code takes 0.4–0.9 s), and VS Code's page isn't built until something asks. Known
   windows now wait in proportion to their last read (0.6–2.5 s), a slow read keeps going and serves
   the next picture, Chromium windows are asked to build their page, and tools retry for up to 3 s.
   Masking is still fail-closed. A new `files.write_code` writes code to a file exactly and opens it
   in the editor, instead of typing it.
-- **Vayke saved files without asking where.** Status: Pushed, merged in `6691151`. Every skill that
-  makes a file goes through `core/save_place.py`: a place named in the request wins, otherwise Vayke
+- **Voxling saved files without asking where.** Status: Pushed, merged in `6691151`. Every skill that
+  makes a file goes through `core/save_place.py`: a place named in the request wins, otherwise Voxling
   asks once per request (all five languages), otherwise the folder in Settings → General → Saving
-  files (Documents\Vayke by default; "Ask me where to save each time" is on by default). System
+  files (Documents\Voxling by default; "Ask me where to save each time" is on by default). System
   folders are refused, existing files get " (2)", and the receipt has an Open folder button.
 - **Grok didn't work as a connection.** Status: Pushed, merged in `895cff7`. The Grok command-line
   tool was added as an app connection (MCP server), so it could never connect; the `grok` program
@@ -1808,12 +1805,12 @@ passed again. None has been re-tried on the user's real screen yet.
 - **The orange lightning badge on the orb wasn't explained.** Status: Pushed, merged in `e1d3027`.
   It means Allow everything is on. Every badge now has a hover label, a screen-reader name and a
   click (Settings → Safety, or turn off private mode or the camera), and Help explains them.
-- **Vayke drifted into Egyptian Arabic after retries.** Status: Pushed, merged in `e1d3027`. Every
+- **Voxling drifted into Egyptian Arabic after retries.** Status: Pushed, merged in `e1d3027`. Every
   reminder and tool result said only "Arabic", which the voice takes as Egyptian. The user's dialect
   is now detected from words only one dialect uses, named in every reminder and after reconnects,
-  and kept for the conversation; when unsure Vayke uses Modern Standard Arabic.
+  and kept for the conversation; when unsure Voxling uses Modern Standard Arabic.
 - **Tests read the user's real connections file.** Status: Pushed, in `bf70d66`. Every test now gets
-  a throwaway Vayke folder.
+  a throwaway Voxling folder.
 
 ---
 
@@ -1833,22 +1830,22 @@ user's real screen yet.
 - **M4: spending limits let work through when the ledger couldn't be read.** Status: Pushed, merged
   in `98c98c2`. Paid work now stops with a plain notice; local models are never blocked.
 - **H5: a custom app connection could start a local program after a warning.** Status: Pushed,
-  merged in `98c98c2`. Vayke shows the program's full path, arguments and signature and asks once
+  merged in `98c98c2`. Voxling shows the program's full path, arguments and signature and asks once
   for that exact program; one it can't find is refused. Programs that ran before ask once again.
 - **H2 (part): spotting money and sign-in pages.** Status: Pushed, merged in `98c98c2`. Wider
   checkout, payment, wallet and password-reset words in five languages (Arabic dialects included)
   and page addresses such as `/checkout`, `/login` and `/2fa`.
 - **M1-M3: command results overclaimed.** Status: Pushed, merged in `c38c87d`. Exit code 0 is no
   longer proof: a command that may change something ends "not confirmed" unless its own read-only
-  check shows the change. After a timeout or stop, Vayke confirms every program it started has
+  check shows the change. After a timeout or stop, Voxling confirms every program it started has
   ended and says if any are still running. Hidden leftovers close when the command finishes;
   windows the command meant to open stay open. Also fixed: `Start-Process` failing when
   `NoDefaultCurrentDirectoryInExePath` was set.
 - **M5/M6/M9: setup, Settings and the README disagreed.** Status: Pushed, merged in `b94ac6f`.
-  Vayke still starts in the background; setup asks how it should start (In the background,
+  Voxling still starts in the background; setup asks how it should start (In the background,
   Practice, Show me how) and asks once whether it may use saved preferences and recent
   conversations, Yes suggested. Setup and Settings say history is kept as plain files in
-  `%LOCALAPPDATA%\Vayke` and how to stop or clear it. The README matches. History is not
+  `%LOCALAPPDATA%\Voxling` and how to stop or clear it. The README matches. History is not
   encrypted yet.
 - **M8: each glass pane copied the screen up to 12 times a second.** Status: Pushed, merged in
   `bd72768`. Panes that are close share one capture; a still background is read once a second;
@@ -1864,7 +1861,7 @@ its own; they were merged one at a time (both sides kept where two changed the s
 merged main passed the full suite again. None of these has been re-tried on the user's real screen
 yet.
 - **A job asked twice, a job that went silent, and a crash that closed the conversation.**
-  Status: Pushed, merged in `eedb884`. Room noise could hold Vayke waiting for the user to finish
+  Status: Pushed, merged in `eedb884`. Room noise could hold Voxling waiting for the user to finish
   speaking, so it never checked the unfinished job; it now gives up waiting after 15 seconds with
   no words. A step that needs the user's OK is now asked aloud at once and shown on the orb
   ("Waiting for your OK"). An error in a job is said aloud instead of ending the conversation. The
@@ -1877,22 +1874,22 @@ yet.
 - **Private mode could not be left by voice.** Status: Pushed, merged in `a2079ce`. A `private`
   Live tool and many more ways of saying it in five languages, dialects included; a sentence that
   arrives in two pieces is judged as one.
-- **Vayke kept switching to English, could not be interrupted, and ended at the spending limit
+- **Voxling kept switching to English, could not be interrupted, and ended at the spending limit
   without asking.** Status: Pushed, merged in `5a28a60`. A prompt told it to speak the app's
   language even while the user spoke Arabic; it now follows the user's language and dialect,
-  summaries included. Talking over Vayke stops it even when the whole answer has already arrived,
-  and the echo guard no longer shuts out a soft voice. At a conversation limit, Vayke asks whether
+  summaries included. Talking over Voxling stops it even when the whole answer has already arrived,
+  and the echo guard no longer shuts out a soft voice. At a conversation limit, Voxling asks whether
   to raise it for this conversation.
 - **Brave was used without asking, and the Gmail attachment was missing; YouTube opened a new tab.**
   Status: Pushed, merged in `c864aea`. The email link had made Windows ask which app to use, and the
-  model picked Brave. Vayke now uses the browser the user names, else the default browser, and asks
+  model picked Brave. Voxling now uses the browser the user names, else the default browser, and asks
   when unclear (Settings > General). Gmail and Outlook on the web get attachments without the
-  mouse, and Vayke checks they attached; sending still asks. YouTube seeks in the tab already
+  mouse, and Voxling checks they attached; sending still asks. YouTube seeks in the tab already
   playing.
-- **Screenshots could not show Vayke's windows.** Status: Pushed, merged in `4138a9e`. Vayke hid
+- **Screenshots could not show Voxling's windows.** Status: Pushed, merged in `4138a9e`. Voxling hid
   its windows from every screen capture so its glass effect worked. Now they are hidden only from
-  the pictures Vayke takes for the model; the user's screenshots show them. Settings > General >
-  "Let screenshots show Vayke" turns this back off.
+  the pictures Voxling takes for the model; the user's screenshots show them. Settings > General >
+  "Let screenshots show Voxling" turns this back off.
 - **Allow everything (expert).** Status: Pushed, merged in `b317bc6`. A Settings > Safety option,
   turned on only by a deliberate confirmation (voice can only offer it), for this session or
   always, with a badge while it is on. Money and payments, passwords and codes, sending sensitive
@@ -1930,7 +1927,7 @@ the full suite again. Where two branches changed the same lines, both changes we
 - **Share only one window, and per-app permissions.** Status: Pushed, merged in `0de35ce`. Other
   windows, the taskbar and notifications are greyed out before any picture leaves the PC; actions
   outside the shared window are refused. Settings > Apps: Allowed, Ask first, Blocked, and Hide
-  from Vayke. Not yet tried on a real screen.
+  from Voxling. Not yet tried on a real screen.
 - **Cost display and spending limits.** Status: Pushed, merged in `edafc1b`. A local spending record
   (amounts and token counts only), "≈ $0.04 so far" in the panel and on the orb, Settings >
   Spending with limits per conversation ($1 by default), per day and per month; a notice at 80%,
@@ -1939,7 +1936,7 @@ the full suite again. Where two branches changed the same lines, both changes we
 ## 2026-12-18: v0.1.1, trust fixes from the outside audit (ChatGPT)
 Each finding was reproduced with a test that failed on the old code first.
 - **Commands end everything they started.** Status: Pushed, merged in `a482ad2`. Every command runs
-  in a Windows Job Object, so a timeout, a stop or Vayke quitting ends detached and orphaned
+  in a Windows Job Object, so a timeout, a stop or Voxling quitting ends detached and orphaned
   programs too (`taskkill /T` missed them). Not covered: programs opened through Explorer, Office,
   WMI or scheduled tasks.
 - **Memory stays off the cloud, Practice saves nothing, honest run endings.** Status: Pushed, merged
@@ -1958,7 +1955,7 @@ Each finding was reproduced with a test that failed on the old code first.
 Each branch was merged on its own, with the full test suite after each merge; every run passed.
 Where branches touched the same lines, both changes were kept.
 - **Windows installer and the GitHub path.** Status: Pushed, merged in `74736ee`.
-  `Vayke-Setup-0.1.0.exe` (92.7 MB) installs and uninstalls silently with nothing left behind.
+  `Voxling-Setup-0.1.0.exe` (92.7 MB) installs and uninstalls silently with nothing left behind.
   Still needs: a code-signing certificate, and a first GitHub release (a `v0.1.0` tag makes a
   draft).
 - **First-run onboarding.** Status: Pushed, merged in `6b838fb`. Seven plain setup steps, "What
@@ -1968,19 +1965,19 @@ Where branches touched the same lines, both changes were kept.
   Chart titles, legends, axis titles and data labels stay with the chart skill; office.do does the
   rest. Added to the installer's list of skill modules.
 - **Screen worker.** Status: Pushed, merged in `ba93c15`. A computer-use model takes on screen
-  jobs. On eight everyday tasks it passed 8 of 8, against 5 of 8 before (`python -m vayke.bench`).
+  jobs. On eight everyday tasks it passed 8 of 8, against 5 of 8 before (`python -m voxling.bench`).
 - **App connections (MCP).** Status: Pushed, merged in `6399924`. Todoist, Notion,
   Jira/Confluence, Linear and GitHub. Tested against a stand-in server only. The MCP package is an
   optional extra (`pip install -e .[connections]`). The installer includes it since `8611056`.
 - **Installer follow-ups.** Status: Pushed, merged in `8611056` (branch commit `8300c40`).
   - App connections ship in the installed app; the doctor shows "App connections: available".
-  - Starting Vayke while it runs opens the running copy's panel and quits. Setup still finds a
-    running Vayke by the same mutex name.
+  - Starting Voxling while it runs opens the running copy's panel and quits. Setup still finds a
+    running Voxling by the same mutex name.
   - The doctor shows voice input turned off in Settings as "off", not as a failure, and reports
     cameras (counted, never opened) and app connections.
   - OpenCV's FFmpeg plugin (41 MB, video files only) is left out; the camera uses DirectShow,
     built into `cv2.pyd`. Download 92.7 MB to 87.6 MB, installed 291 MB to 267.5 MB.
-  - Setup refuses to install while any Vayke runs, including one started from source; the smoke
+  - Setup refuses to install while any Voxling runs, including one started from source; the smoke
     test now says so up front.
 
 ## 2026-12-17: Second outside audit (Gemini, round 2)
@@ -1997,7 +1994,7 @@ The audit's claims are checked one by one: each is reproduced with a failing tes
   tests, each failing on the old code. The camera is now off until the user allows it, and a badge
   shows when it is on. Covers:
   - camera consent and the camera light staying on;
-  - OCR reading password fields, admin windows and Vayke's own windows;
+  - OCR reading password fields, admin windows and Voxling's own windows;
   - YouTube summaries spending money without asking and going to Google whatever the provider;
   - screenshots and secrets reaching the wrong provider.
 - **Reliability.** Status: Pushed, merged in `33c1ee7`. Two
@@ -2028,7 +2025,7 @@ The audit's claims are checked one by one: each is reproduced with a failing tes
 ## 2026-12-17: The chart title can't be moved to the centre of the chart
 - **Seen:** "move the chart title to the center of the chart" did nothing.
 - **Why:** the chart skill could set a title's text but not where it sits, and dragging inside a
-  chart does nothing from Vayke.
+  chart does nothing from Voxling.
 - **Fix:**
   - The chart skill now places the title: centred at the top, the middle of the plot, top left or
     right, or overlaid.
@@ -2059,7 +2056,7 @@ The audit's claims are checked one by one: each is reproduced with a failing tes
 - **Fix:**
   - `office.excel_chart_update` changes a chart's place, size, colours, type, title, legend and
     labels, then reads the result back from Excel.
-  - After a "done" that nothing confirmed, Vayke checks the screen once.
+  - After a "done" that nothing confirmed, Voxling checks the screen once.
 - **Status:** Pushed, `9ad09f3`.
 
 ## 2026-12-17: Provider switch, Settings and Paint problems
@@ -2082,7 +2079,7 @@ The audit's claims are checked one by one: each is reproduced with a failing tes
 
 ## 2026-12-17: Language, dialect and a deck with five pictures
 - **Seen:**
-  - In Arabic, Vayke sometimes switched to English.
+  - In Arabic, Voxling sometimes switched to English.
   - It didn't follow the user's dialect.
   - A deck with 5 pictures got 1 picture, and the first try ended the conversation.
   - Plus the Gemini audit items.
@@ -2113,7 +2110,7 @@ The audit's claims are checked one by one: each is reproduced with a failing tes
 ## 2026-12-16: Asked for mouse permission too often
 - **Status:** Pushed, `39d827f`.
 
-## 2026-12-16: The bubble stayed after closing Vayke; "session not found" ended conversations
+## 2026-12-16: The bubble stayed after closing Voxling; "session not found" ended conversations
 - **Status:** Pushed, `dc7a8bb`.
 
 ## 2026-12-16: "I'm in guide mode, I can't do that"
