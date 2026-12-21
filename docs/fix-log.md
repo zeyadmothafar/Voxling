@@ -172,7 +172,7 @@ for the read-back: the user's own Teams was not touched. Outlook on the web's co
 Microsoft either.
 
 ## 2026-12-21: Multi-step requests on a stronger job worker, and narration that follows the real steps
-Status: Fixed (branch `claude/job-brain-6c670c`, not pushed; waiting for the user's approval).
+Status: Fixed (branch `claude/job-brain-6c670c`; approved by the user, merged into main and pushed in `d88a95a`, full suite 8,566 passed).
 **Seen (21 Dec):**
 - On multi-step requests, Live stalled between steps, ignored reminders, wrote calls into its speech or picked
   wrong arguments.
