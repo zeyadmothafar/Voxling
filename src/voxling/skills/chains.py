@@ -9,10 +9,15 @@
   document"), each saved under a file name made from its title in the place the user chose (asked once for
   the whole batch) and read back. A document this conversation already made under that title is not made
   again, so a retry or "continue" makes only the missing ones;
-* ``web.articles_to_docs``: "the top six stories on this page, each in its own tab and its own Word document": the
-  first call lists the stories with ``web.links`` (never a guessed address), opens them with ``web.open`` and reads
-  them with ``web.read``; the model writes one summary per story (its own words, no other model call) and the
-  second call makes the documents with ``office.word_many`` and checks that as many exist as were asked for.
+* ``web.articles_to_docs``: "the top six stories on this page, each in its own tab and its own Word document", in
+  one call: it lists the stories with ``web.links`` (never a guessed address), opens them with ``web.open``, reads
+  them with ``web.read``, has the user's text model summarise each (``skills.summarize``), makes the documents with
+  ``office.word_many`` and checks that as many exist as were asked for. Without a text model (or with ``only_read``)
+  it stops after reading and the live model writes the summaries into a second call (``documents``).
+
+``office.excel_to_word`` and ``web.mail_with_files`` take ``summary: true`` the same way: the skill reads the data or
+the attached files and the text model writes the summary into the document or the email body. Live used to write
+these summaries into a second tool call, and stalled right there (21 Dec 2026).
 
 Each model round trip costs about a second of thinking and a fair chance the model stops before the job is
 done; a chain saves two to four of them.
@@ -45,6 +50,7 @@ from typing import Any
 
 from ..core import save_place
 from ..core.text import N_
+from . import summarize
 from .base import SAFE, AmbiguousFileName, FunctionSkill, SkillContext, SkillResult, register
 
 log = logging.getLogger("voxling.skills.chains")
@@ -495,6 +501,22 @@ async def _excel_to_word(args: dict[str, Any], ctx: SkillContext) -> SkillResult
         said.append(_sentence(out.get("summary")))
 
     summary = {k: args[k] for k in ("title", "paragraphs", "text") if args.get(k)}
+    if not summary and args.get("summary") is True:  # the user's text model writes it, from the data just read
+        from . import xlsx_text
+
+        charts = [str(data["chart"])] if data.get("chart") else []
+        text = xlsx_text.values_text(table.get("values") or [], sheet=str(data.get("sheet") or ""), charts=charts)
+        if table.get("truncated"):
+            text += "\n[the sheet has more cells than shown]"
+        try:
+            made = await summarize.summarize([(str(data.get("workbook") or ""), text, "sheet")], ctx,
+                                             language=str(args.get("language") or ""))
+        except summarize.Unavailable as exc:
+            log.info("%s: no summary (%s); the live model writes it", EXCEL_WORD, exc)
+            made = []
+        if made and made[0] is not None:
+            summary = {"title": made[0].title, "paragraphs": made[0].paragraphs}
+            steps.done.append(["summaries", "wrote the summary of the data"])
     if not summary:
         data.update(values=table.get("values"), truncated=table.get("truncated", False))
         if table.get("total_range"):
@@ -576,6 +598,12 @@ async def _mail_with_files(args: dict[str, Any], ctx: SkillContext) -> SkillResu
                 return steps.stopped(skill, out)
             files[i] = str(_data(out).get("path") or full)
     mail: dict[str, Any] = {k: args[k] for k in ("to", "cc", "bcc", "subject", "body") if args.get(k)}
+    if args.get("summary") is True:
+        body, held = await _summary_body(steps, files, ctx, str(args.get("language") or ""),
+                                         str(args.get("body") or ""))
+        if held is not None:
+            return held
+        mail["body"] = body
     mail["attachments"] = files
     service = str(args.get("service") or "gmail")
     if service == "outlook" and not args.get("on_the_web"):
@@ -592,6 +620,125 @@ async def _mail_with_files(args: dict[str, Any], ctx: SkillContext) -> SkillResu
     if "not sent" not in summary.casefold():
         summary += " Not sent: the draft stays for the user."
     return steps.finish(summary, data)
+
+
+FILE_TEXT_CHARS = 12_000  # of each file, for its summary
+
+
+def _block_text(blocks: list[Any]) -> str:
+    lines = []
+    for b in blocks or []:
+        if not isinstance(b, dict):
+            continue
+        if isinstance(b.get("table"), list):
+            lines += [" | ".join(str(c) for c in row) for row in b["table"] if isinstance(row, list)]
+        elif b.get("text"):
+            lines.append(str(b["text"]))
+    return "\n".join(lines)
+
+
+def _slide_text(slides: list[Any]) -> str:
+    parts = []
+    for s in slides or []:
+        if isinstance(s, dict):
+            part = [f"Slide {s.get('number')}: {s.get('title') or ''}".rstrip(": "), str(s.get("text") or "")]
+            if s.get("notes"):
+                part.append(f"Notes: {s['notes']}")
+            parts.append("\n".join(p for p in part if p))
+    return "\n\n".join(parts)
+
+
+async def _file_text(steps: _Steps, file: str, ctx: SkillContext) -> tuple[str, str, str]:
+    """``(text, kind for the summary, why not)`` of a file about to be attached, read the way the reading skills
+    read it: Excel from the saved file (its cells and its charts' titles), Word and PowerPoint with their read
+    skills, text files with files.read. A document open in Office and never saved is read from the app."""
+    from pathlib import Path
+
+    from . import xlsx_text
+
+    ext = _ext(file)
+    on_disk = bool(ext) and PureWindowsPath(file).parent.name != ""
+    if ext in ("xlsx", "xlsm") and on_disk:
+        try:
+            path = await asyncio.to_thread(ctx.find_existing, file)
+            from .base import check_path
+
+            check_path(Path(path), allow_share=ctx.home is None)
+            book = await asyncio.to_thread(xlsx_text.read, Path(path))
+        except Exception as exc:  # noqa: BLE001 - damaged, protected with a password, not there
+            return "", "sheet", _sentence(getattr(exc, "message", "") or str(exc)) or type(exc).__name__
+        steps.done.append(["read", f"read {PureWindowsPath(file).name}: {len(book['sheets'])} sheets"])
+        return book["text"], "sheet", "" if book["text"].strip() else "the workbook is empty"
+    calls: list[tuple[str, dict[str, Any]]]
+    if not on_disk:  # the name of a document open in Office, never saved
+        calls = [("office.word_read", {"document": file}), ("office.ppt_read", {"presentation": file}),
+                 ("office.excel_read", {"workbook": file})]
+    elif ext in _WORD:
+        calls = [("office.word_read", {"path": file})]
+    elif ext in _POWERPOINT:
+        calls = [("office.ppt_read", {"path": file})]
+    elif ext in _TEXT:
+        calls = [("files.read", {"path": file})]
+    else:
+        return "", "file", f"Voxling has no reader for .{ext or '?'} files"
+    why = ""
+    for skill, call in calls:
+        out = await steps.do(skill, call)
+        if not _worked(out):
+            why = why or _sentence(out.get("summary"))
+            continue
+        data = _data(out)
+        if skill == "office.word_read":
+            return _block_text(data.get("blocks") or []), "file", ""
+        if skill == "office.ppt_read":
+            return _slide_text(data.get("slides") or []), "file", ""
+        if skill == "office.excel_read":
+            return xlsx_text.values_text(data.get("values") or [], sheet=str(data.get("sheet") or "")), "sheet", ""
+        return str(data.get("text") or ""), "file", ""
+    return "", "file", why or "it could not be read"
+
+
+async def _summary_body(steps: _Steps, files: list[str], ctx: SkillContext, language: str,
+                        body: str) -> tuple[str, SkillResult | None]:
+    """The email body with a summary of each attached file written by the user's text model (after the user's
+    own words, if any), or ``("", result)``: the result to return instead (no text model: the files' text goes
+    back to the live model, which writes the body and calls again)."""
+    read: list[tuple[str, str, str]] = []
+    failed: list[str] = []
+    for file in files:
+        text, kind, why = await _file_text(steps, file, ctx)
+        name = PureWindowsPath(file).name or file
+        if text.strip():
+            read.append((name, text[:FILE_TEXT_CHARS], kind))
+        else:
+            failed.append(f"{name} ({why})")
+    if not read:
+        return "", steps.stopped(MAIL_FILES, {"status": "failed"}, error=CANNOT_READ,
+                                 why="Voxling could not read the files to summarise them: " + "; ".join(failed)
+                                     + ". Nothing was drafted. Tell the user, or draft it without a summary.")
+    try:
+        made = await summarize.summarize(read, ctx, language=language)
+    except summarize.Unavailable as exc:
+        log.info("%s: no summary (%s); the live model writes it", MAIL_FILES, exc)
+        made = []
+    if not made or not any(made):
+        return "", SkillResult(True, "Nothing drafted yet: Voxling read the files (data.files) but could not write "
+                               f"the summary itself. Write a short summary from data.files, then call {MAIL_FILES} "
+                               "again with the same service, to and subject, attachments data.attachments (no find, "
+                               "no save), your summary in body and summary false.",
+                               {"files": [{"name": n, "text": t[:6000]} for n, t, _k in read], "attachments": files,
+                                "not_read": failed, "done": steps.names, "next": "write the body, then call again"})
+    steps.done.append(["summaries", f"wrote a summary of {sum(1 for s in made if s)} files"])
+    parts = [body.strip()] if body.strip() else []
+    several = len(read) > 1
+    for (name, _t, _k), s in zip(read, made):
+        if s is None:
+            failed.append(f"{name} (the text model did not answer)")
+            continue
+        parts.append(f"{s.title}\n{s.text()}" if several or not body.strip() else s.text())
+    if failed:
+        log.info("%s: no summary of %d files", MAIL_FILES, len(failed))
+    return "\n\n".join(parts), None
 
 
 def _describe_mail(a: dict[str, Any]) -> str:
@@ -861,8 +1008,15 @@ async def _articles_to_docs(args: dict[str, Any], ctx: SkillContext) -> SkillRes
     if documents:
         return await _articles_write(steps, args, ctx, count, documents, memory)
     count = count or 5
-
+    # The whole job in this call: the user's text model writes the summaries (skills.summarize). Without one, or
+    # when the user asked only to open or read them, the live model writes them into a second call (documents).
+    why_not = "only opening and reading was asked" if args.get("only_read") is True else summarize.check(ctx)
     held = _earlier_stories(memory, args, count, start)
+    if not why_not:
+        asking = await _place_first(args, ctx, (held or {}).get("made_paths") or [])
+        if asking is not None:
+            return asking
+
     if held is not None:
         links = [dict(l) for l in held.get("links") or []]
         page = {"page_url": held.get("page_url", ""), "page_title": held.get("page_title", "")}
@@ -926,16 +1080,116 @@ async def _articles_to_docs(args: dict[str, Any], ctx: SkillContext) -> SkillRes
                     + ". Tell the user which, by headline.")
     else:
         said.append(f"Read all {len(good)}.")
-    said.append(f"Nothing is in Word yet. Write one summary per page in data.pages (in the user's language), then "
-                f"call {ARTICLES_DOCS} again with documents: one {{title, paragraphs}} per page, in this order, and "
-                f"count {count}. Do not call web.links, web.open or web.read again for them.")
+    kept: dict[str, Any] = {}
     if memory is not None:
-        memory[ARTICLES_KEY] = {"when": _time.monotonic(), "count": count, "start": start,
-                                "tab": str(args.get("tab") or ""), "url": str(args.get("url") or ""),
-                                "links": links, "titles": [str(p.get("title") or "") for p in good],
-                                "read": len(good), "not_read": data.get("not_read", []), **page}
+        earlier = memory.get(ARTICLES_KEY) if held is not None else None
+        kept = {"when": _time.monotonic(), "count": count, "start": start,
+                "tab": str(args.get("tab") or ""), "url": str(args.get("url") or ""),
+                "links": links, "titles": [str(p.get("title") or "") for p in good],
+                "read": len(good), "not_read": data.get("not_read", []), **page}
+        if isinstance(earlier, dict):  # "continue": the summaries and documents already made stay counted
+            for key in ("summaries", "made_paths"):
+                if earlier.get(key):
+                    kept[key] = earlier[key]
+        memory[ARTICLES_KEY] = kept
+    if not why_not:
+        return await _articles_summarised(steps, args, ctx, count, good, data, said, kept)
+    log.info("%s: the live model writes the summaries (%s)", ARTICLES_DOCS, why_not)
+    return _articles_for_the_model(steps, count, data, said)
+
+
+def _articles_for_the_model(steps: _Steps, count: int, data: dict[str, Any], said: list[str]) -> SkillResult:
+    """The two-call way: the pages go back to the live model, which writes the summaries into the next call."""
+    said.append("Nothing is in Word yet. Write one summary per page in data.pages (in the user's language), then call "
+                f"{ARTICLES_DOCS} again with documents: one {{title, paragraphs}} per page, in this order, and "
+                f"count {count}. Do not call web.links, web.open or web.read again for them.")
     data["next"] = "write the summaries, then call again with documents"
     return steps.finish(" ".join(s for s in said if s), data)
+
+
+async def _place_first(args: dict[str, Any], ctx: SkillContext, made: list[str]) -> SkillResult | None:
+    """Ask "where should I save them?" before anything is opened or read (the answer comes back as the same
+    call again); None when the place is settled or nothing needs asking. ``made``: the documents this job made
+    before ("continue"): the rest go where they are, without asking again."""
+    from pathlib import Path
+
+    raw = str(args.get("folder") or "").strip()
+    job = save_place.current_job()
+    if made and not raw:
+        if job is not None and job.folder is None and job.heard is None:
+            job.folder = Path(str(PureWindowsPath(made[0]).parent))
+        elif job is None:
+            raw = str(PureWindowsPath(made[0]).parent)
+    try:
+        await asyncio.to_thread(save_place.resolve, ctx, raw, kind="document", folder_only=True, mode=ctx.mode)
+    except save_place.NeedPlace as exc:
+        asking = save_place.asking_result(exc.question, ARTICLES_DOCS, again=exc.again)
+        return SkillResult(False, asking["summary"], {**asking["data"], "done": []}, error=exc.question)
+    except save_place.PlaceRefused as exc:
+        return SkillResult(False, f"Refused, not done: {exc.message}", {"refused_place": True, "done": []},
+                           error=exc.message)
+    return None
+
+
+def _gist(summary: dict[str, Any]) -> str:
+    for p in summary.get("paragraphs") or []:
+        text = " ".join(str(p.get("text") or "").split())
+        if text and not text.startswith(("http://", "https://")):
+            first = re.split(r"(?<=[.!?。؟])\s", text, maxsplit=1)[0]
+            return first if len(first) <= 160 else first[:157].rsplit(" ", 1)[0] + "..."
+    return ""
+
+
+async def _articles_summarised(steps: _Steps, args: dict[str, Any], ctx: SkillContext, count: int,
+                               good: list[dict[str, Any]], data: dict[str, Any], said: list[str],
+                               kept: dict[str, Any]) -> SkillResult:
+    """Each page summarised by the user's text model, then one Word document each, checked."""
+    done: dict[str, Any] = dict(kept.get("summaries") or {})  # url -> {title, paragraphs}: made earlier
+    todo = [p for p in good if str(p.get("url") or "") not in done]
+    try:
+        made = await summarize.summarize(
+            [(str(p.get("headline") or p.get("title") or ""), str(p.get("text") or "")) for p in todo], ctx,
+            language=str(args.get("language") or ""), kind="article")
+    except summarize.Unavailable as exc:
+        log.info("%s: no summaries (%s); the live model writes them", ARTICLES_DOCS, exc)
+        return _articles_for_the_model(steps, count, data, said)
+    for p, s in zip(todo, made):
+        if s is not None:
+            url = str(p.get("url") or "")
+            done[url] = {"title": s.title, "paragraphs": [*s.paragraphs, {"style": "Normal", "text": url}]}
+    if done:
+        kept["summaries"] = done
+    docs = [done[str(p.get("url") or "")] for p in good if str(p.get("url") or "") in done]
+    missed = [p for p in good if str(p.get("url") or "") not in done]
+    if not docs:
+        return _articles_for_the_model(steps, count, data, said + [
+            "The text model wrote no summary (it did not answer in time)."])
+    steps.done.append(["summaries", f"wrote {len(docs)} summaries of {len(good)} pages"])
+    out = await _articles_write(steps, {k: v for k, v in args.items() if k in ("folder", "again")}, ctx, count,
+                                docs, {ARTICLES_KEY: kept} if kept else None)
+    if not out.ok:
+        out.data.setdefault("links", data.get("links"))
+        return out
+    if kept:
+        kept["made_paths"] = list(dict.fromkeys([*kept.get("made_paths", []), *out.data.get("paths", [])]))
+    result = out.data
+    for key in ("links", "page_url", "page_title", "found", "tabs_verified", "tabs_not_seen", "not_read", "read"):
+        if key in data:
+            result[key] = data[key]
+    result["gists"] = [g for g in (_gist(d) for d in docs) if g]
+    head = " ".join(s for s in said if s)
+    out.summary = f"{head} {out.summary}"
+    if missed:
+        result["pages"] = [{k: p.get(k) for k in ("n", "url", "headline", "title", "text")} for p in missed]
+        out.summary += (f" The text model wrote no summary for {len(missed)} of them: write one for each page in "
+                        f"data.pages, then call {ARTICLES_DOCS} again with documents (only those) and count "
+                        f"{count}.")
+    else:
+        folder = result.get("folder") or "their folder"
+        out.summary += (f" Tell the user in one or two short sentences that the {len(docs)} documents, one summary "
+                        f"each, are in {folder}; data.gists has one line per story if they ask what the stories "
+                        "say.")
+    return out
 
 
 async def _articles_write(steps: _Steps, args: dict[str, Any], ctx: SkillContext, count: int,
@@ -957,6 +1211,12 @@ async def _articles_write(steps: _Steps, args: dict[str, Any], ctx: SkillContext
     made = _data(out)
     docs = [d for d in made.get("documents") or [] if isinstance(d, dict)]
     on_disk = [d for d in docs if Path(str(d.get("path") or "")).is_file()]
+    # Documents this job made in an earlier call (its text model wrote the others) count too.
+    mine = {str(d.get("path") or "").casefold() for d in on_disk}
+    for path in held.get("made_paths") or []:
+        if str(path).casefold() not in mine and Path(str(path)).is_file():
+            on_disk.append({"title": PureWindowsPath(str(path)).stem, "path": str(path), "made": "earlier"})
+            mine.add(str(path).casefold())
     data: dict[str, Any] = {"asked": asked, "made": len(on_disk), "documents": docs,
                             "paths": [d["path"] for d in on_disk]}
     if made.get("folder"):
@@ -1012,6 +1272,8 @@ _PARAS = {"type": "array", "description": "Paragraphs in order. style: Title, Su
           "items": {"type": "object", "properties": {"style": {"type": "string"}, "text": {"type": "string"}},
                     "required": ["text"], "additionalProperties": False}}
 _ADDRESSES = {"type": "array", "items": {"type": "string", "minLength": 3, "maxLength": 254}, "maxItems": 20}
+_LANGUAGE = {"type": "string", "maxLength": 40,
+             "description": "The language to write the summary in: the user's, or the one they asked for (e.g. ar)."}
 
 
 def _chain(name: str, summary: str, params: dict[str, Any], do: Any, describe: Any, timeout_s: float,
@@ -1037,7 +1299,8 @@ _chain(
 _chain(
     EXCEL_WORD,
     "Excel to Word in one call: open the workbook if needed, add (chart) or change (chart_update) a chart, read "
-    "the data, and with title and paragraphs (your summary) make a new Word document; path saves it.",
+    "the data, and make a new Word document with a summary of it (summary true: Voxling writes it; or your own "
+    "title and paragraphs); path saves it.",
     {"type": "object", "properties": {
         "workbook": {"type": "string", "maxLength": 1024,
                      "description": "An open workbook's name, or the file (name or path). Default: the active one."},
@@ -1052,13 +1315,17 @@ _chain(
                  "description": "Only when the user asks to save it: a file name; Voxling puts it where they want."},
         "sheet": {"type": "string", "maxLength": 100},
         "range": {"type": "string", "maxLength": 100, "description": "e.g. A1:D20. Default: the used range."},
+        "summary": {"type": "boolean", "description": "true: Voxling summarises the data itself into the "
+                                                      "document (no title or paragraphs needed)."},
+        "language": _LANGUAGE,
     }, "additionalProperties": False},
     _excel_to_word, _describe_excel_word, 360.0, _normalize_excel_word)
 
 _chain(
     MAIL_FILES,
     "Draft one email with files attached, in one call: finds each file in find, adds attachments (full paths, or "
-    "the name of a document Voxling just made), then opens the Gmail or Outlook draft. Never sends.",
+    "the name of a document Voxling just made), with summary true puts a summary of the files in the body, then "
+    "opens the Gmail or Outlook draft. Never sends.",
     {"type": "object", "properties": {
         "service": {"type": "string", "enum": ["gmail", "outlook"]},
         "find": {"type": "array", "maxItems": 10, "description": "Files to find, each as the user said it.",
@@ -1074,6 +1341,9 @@ _chain(
         "save": {"type": "boolean", "description": "The user asked to save the file too (\"save it and attach "
                                                    "it\"): each attached document open in Word, Excel or PowerPoint "
                                                    "is saved first."},
+        "summary": {"type": "boolean", "description": "true: Voxling reads the attached files and writes a summary "
+                                                      "of them into the body (after body, if given)."},
+        "language": _LANGUAGE,
     }, "required": ["service"], "additionalProperties": False},
     _mail_with_files, _describe_mail, 360.0)
 
@@ -1095,8 +1365,9 @@ _chain(
 
 _chain(
     ARTICLES_DOCS,
-    "Top news stories to Word, one document each: call with count (lists them with web.links, opens them in "
-    "tabs, reads them), write the summaries, then call again with documents.",
+    "Top news stories to Word, one document each, in one call with count: lists them with web.links, opens them "
+    "in tabs, reads them, summarises each and makes the documents. Only when the result asks: call again with "
+    "documents.",
     {"type": "object", "properties": {
         "count": {"type": "integer", "minimum": 1, "maximum": ARTICLES_MAX, "description": "How many stories."},
         "documents": {"type": "array", "minItems": 1, "maxItems": MANY_MAX,
@@ -1104,7 +1375,7 @@ _chain(
                           "title": {"type": "string", "maxLength": 300}, "paragraphs": _PARAS,
                           "text": {"type": "string", "description": "Plain text; each line becomes a paragraph."}},
                           "required": ["title"], "additionalProperties": False},
-                      "description": "Second call: one summary per story read, in order."},
+                      "description": "Only when a result asks for them: one summary per story read, in order."},
         "start": {"type": "integer", "minimum": 1, "description": "From this story on (1 = the first)."},
         "tab": {"type": "string", "maxLength": 200, "description": "An open tab's title or address. Default: the "
                                                                     "page in front."},
@@ -1112,6 +1383,9 @@ _chain(
         "open_tabs": {"type": "boolean", "description": "false: read them without opening tabs."},
         "folder": {"type": "string", "maxLength": 1024, "description": "Only a folder the user named."},
         "again": {"type": "boolean", "description": "true only when the user asks to make them again."},
+        "language": _LANGUAGE,
+        "only_read": {"type": "boolean", "description": "true when the user asked only to open or read them, "
+                                                        "with no documents."},
     }, "additionalProperties": False},
     _articles_to_docs, _describe_articles, 600.0, _normalize_articles)
 
