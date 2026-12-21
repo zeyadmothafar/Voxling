@@ -1129,9 +1129,6 @@ def test_every_setting_is_reachable_from_the_window():
               + inspect.getsource(spending_page))
     reached_elsewhere = {"onboarded", "disclosure_accepted"}  # the welcome guide, reopened from About
     reached_elsewhere |= {"settings_version"}  # bookkeeping, not a choice
-    # Lean conversations are off and not offered yet (the cheap job model was less accurate, docs/fix-log.md
-    # 21 Dec 2026): set in the settings file to test them.
-    reached_elsewhere |= {"live_job_model"}
     for f in fields(Settings):
         if f.name in reached_elsewhere:
             continue

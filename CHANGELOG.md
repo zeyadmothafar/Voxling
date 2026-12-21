@@ -16,12 +16,12 @@ draft releases.
 - **Scrolling and reading costs fewer replies.** When Voxling scrolls a window
   in a conversation, what is now on screen comes back with the step, so it no
   longer has to look again before reading it. On the cost bench a "scroll this
-  list and find the cheapest" request went from 7 live replies to 3.
-- **Lean conversations (off by default, for testing).** With a job model set
-  (`live_job_model`, for example `gemini-3.5-flash-lite`), the live voice only
-  talks, and every job on the PC runs on that cheaper text model, with the same
-  safety questions, receipts and checks. It is off because the cheap model was
-  not yet as accurate as the live voice on the cost bench.
+  list and find the cheapest" request went from 7 live replies to 3. Settings >
+  Conversation > "Show the screen after scrolling" turns it off.
+- **Cheaper model for jobs (test, off).** Settings > Conversation: the live
+  voice only talks, and every job on the PC runs on a cheaper text model, with
+  the same safety questions, receipts and checks. It is off because the cheap
+  model was not yet as accurate as the live voice on the cost bench.
 - **"Open the six news at the top of this page, each in its own tab, and put
   each summary in its own Word document."** Voxling now reads the links a page
   really has, in the order you see them (top to bottom, left to right), keeps

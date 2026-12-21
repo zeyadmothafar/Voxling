@@ -403,6 +403,10 @@ class Result:
     worker_steps: int = 0
     delegated: str = ""  # how a job handed to task ended
     reminders: int = 0  # "not finished yet" reminders sent (the session's UNFINISHED_TEXT)
+    first_audio_at: float = 0.0
+    last_audio_at: float = 0.0
+    first_word_s: float | None = None  # request sent (typed) or speech ended (spoken) -> Voxling's first audio
+    total_s: float | None = None  # ... -> its last audio: the whole request, answer included
 
 
 def costs(meta: dict[str, Any]) -> tuple[float, float, float, int, int]:
@@ -455,6 +459,12 @@ def read_key() -> str:
 REMIND = 2  # --remind N: "not finished yet" reminders per request, as the session sends (0: none)
 
 
+def _median(values: list[float | None]) -> float | None:
+    got = sorted(v for v in values if v is not None)
+    return round(got[len(got) // 2] if len(got) % 2 else (got[len(got) // 2 - 1] + got[len(got) // 2]) / 2, 2) \
+        if got else None
+
+
 def satisfied(case: Case, res: "Result") -> bool:
     """The oracle for reminders: every part of a chain was done, and the answer has what was asked."""
     used = {n for n, _ in res.skills}
@@ -490,11 +500,17 @@ def speech_pcm(text: str) -> bytes:
         return w.readframes(w.getnframes())
 
 
-async def speak(b: Any, text: str) -> None:
-    """Send the spoken request at the microphone's pace (40 ms chunks), with silence around it."""
+async def speak(b: Any, text: str, marks: dict[str, float] | None = None, lead: int = 12, tail: int = 40) -> None:
+    """Send the spoken request at the microphone's pace (40 ms chunks), with silence around it. ``marks`` gets
+    "start" and "end": when the speech itself began and ended (the user stops talking)."""
     chunk = 1280
-    pcm = bytes(chunk * 12) + speech_pcm(text) + bytes(chunk * 40)
+    speech = speech_pcm(text)
+    pcm = bytes(chunk * lead) + speech + bytes(chunk * tail)
     for i in range(0, len(pcm), chunk):
+        if marks is not None and i == chunk * lead:
+            marks["start"] = time.monotonic()
+        if marks is not None and i >= chunk * lead + len(speech) and "end" not in marks:
+            marks["end"] = time.monotonic()
         await b.send_audio(pcm[i:i + chunk])
         await asyncio.sleep(0.04)
 
@@ -568,8 +584,10 @@ async def run_case(b: BenchBackend, events: Any, case: Case, screen: FakeScreen,
         await asyncio.sleep(0.3)
     used_before = len(b.raw_usage)
     t0 = time.monotonic()
+    marks: dict[str, float] = {}
+    speaking: asyncio.Task | None = None
     if VOICE:
-        await speak(b, case.text)
+        speaking = asyncio.create_task(speak(b, case.text, marks))  # timings count from the end of the speech
     else:
         await b.send_text(case.text)
     res.gens = 1
@@ -626,10 +644,19 @@ async def run_case(b: BenchBackend, events: Any, case: Case, screen: FakeScreen,
             if done_at is not None:
                 done_at = time.monotonic()
         elif ev.kind in ("transcript_in", "audio", "usage", "activity"):
+            if ev.kind == "audio":
+                at = getattr(ev, "at", time.monotonic())
+                res.first_audio_at = res.first_audio_at or at
+                res.last_audio_at = at
             if ev.kind in ("audio", "transcript_out") and done_at is not None:
                 done_at = time.monotonic()  # still talking
         elif ev.kind in ("error", "closed"):
             break
+    if speaking is not None:
+        await speaking
+    start = marks.get("end", t0)  # typed: when it was sent; spoken: when the user stopped talking
+    res.first_word_s = round(res.first_audio_at - start, 2) if res.first_audio_at else None
+    res.total_s = round(res.last_audio_at - start, 2) if res.last_audio_at else None
     res.seconds = time.monotonic() - t0
     res.raw = b.raw_usage[used_before:]
     for meta in b.raw_usage[used_before:]:
@@ -678,6 +705,7 @@ async def bench(cases: list[Case], *, frames: bool, max_usd: float) -> dict[str,
 
     async def pump() -> None:  # a cancelled wait must not end the backend's event stream
         async for ev in b.events():
+            ev.at = time.monotonic()  # when it arrived, not when the bench got to it
             await events.put(ev)
 
     pumping = asyncio.create_task(pump())
@@ -699,7 +727,7 @@ async def bench(cases: list[Case], *, frames: bool, max_usd: float) -> dict[str,
                   f"pick={'ok' if r.picked else 'MISS'} args={'ok' if r.args_ok else 'MISS'} "
                   f"done={'yes' if r.finished else 'NO'} {r.seconds:4.1f}s tools={','.join(r.tools) or '-'} "
                   f"skills={skills} worker=${r.worker_usd:.4f}/{r.worker_calls} calls/{r.worker_cached}c of {r.worker_in} "
-                  f"job={r.delegated or '-'} rem={r.reminders} said={' '.join(r.said.split())[:160]!r}", flush=True)
+                  f"job={r.delegated or '-'} rem={r.reminders} first={r.first_word_s} total={r.total_s} said={' '.join(r.said.split())[:160]!r}", flush=True)
     finally:
         await b.close()
         pumping.cancel()
@@ -729,12 +757,66 @@ async def bench(cases: list[Case], *, frames: bool, max_usd: float) -> dict[str,
         "billed_usd_per_hour": round(sum(r.billed_usd for r in results) / n * REQUESTS_PER_HOUR, 2),
         "total_usd_per_hour": round(sum(r.billed_usd + r.worker_usd for r in results) / n * REQUESTS_PER_HOUR, 2),
         "reminders": sum(r.reminders for r in results),
+        "first_word_s_median": _median([r.first_word_s for r in results]),
+        "total_s_median": _median([r.total_s for r in results]),
+        "first_word_s": [r.first_word_s for r in results],
+        "total_s": [r.total_s for r in results],
         "picked": sum(r.picked for r in results),
         "args_ok": sum(r.args_ok for r in results),
         "finished": sum(r.finished for r in results),
         "cases": [r.__dict__ for r in results],
     }
     return summary
+
+
+LONG_ASK = "Tell me about the history of Cairo, from its founding to today, in detail."
+CUT_IN = "Stop. What time is it in Tokyo right now?"
+
+
+async def interrupts(trials: int) -> dict[str, Any]:
+    """How fast Google stops Voxling when the user talks over it: a long answer starts, 2 s later the user speaks
+    (Windows' voice); from the first sound of their speech to the service's "interrupted", and to the last audio
+    it sent. (Voxling also stops its speaker on its own, locally, when it hears the user: not measured here.)"""
+    key = read_key()
+    live_instruction, live_specs = build(lean=True) if LEAN else build()
+    out: list[dict[str, float | None]] = []
+    for _ in range(trials):
+        b = BenchBackend(api_key=key, language="en", **({"thinking_level": THINKING} if THINKING else {}))
+        await b.connect(live_instruction, live_specs)
+        q: asyncio.Queue = asyncio.Queue()
+
+        async def pump(b: Any = b, q: asyncio.Queue = q) -> None:
+            async for ev in b.events():
+                ev.at = time.monotonic()
+                await q.put(ev)
+
+        task = asyncio.create_task(pump())
+        await b.send_text(LONG_ASK)
+        first = cut = stopped = last_audio = None
+        marks: dict[str, float] = {}
+        talking: asyncio.Task | None = None
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < 40:
+            try:
+                ev = await asyncio.wait_for(q.get(), 0.2)
+            except (TimeoutError, asyncio.TimeoutError):
+                ev = None
+            if ev is not None and ev.kind == "audio":
+                first = first or ev.at
+                last_audio = ev.at
+            if ev is not None and ev.kind == "interrupted" and talking is not None and stopped is None:
+                stopped = ev.at
+            if first and talking is None and time.monotonic() - first > 2.0:
+                talking = asyncio.create_task(speak(b, CUT_IN, marks, lead=2, tail=30))
+            if talking is not None and talking.done() and (stopped or time.monotonic() - marks.get("start", t0) > 8):
+                break
+        cut = marks.get("start")
+        out.append({"interrupted_s": round(stopped - cut, 2) if stopped and cut else None,
+                    "last_audio_s": round(last_audio - cut, 2) if last_audio and cut else None})
+        print("interrupt", out[-1], flush=True)
+        await b.close()
+        task.cancel()
+    return {"interrupt": out, "interrupted_s_median": _median([o["interrupted_s"] for o in out])}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -754,6 +836,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--remind", type=int, default=2, help="reminders when a request stops unfinished (0: none)")
     p.add_argument("--lean", action="store_true", help="the lean live model: it only talks, the worker does every job")
     p.add_argument("--thinking", default="", help="the live model's thinking level, e.g. minimal")
+    p.add_argument("--interrupt", type=int, default=0, help="only the interruption test, this many times")
     p.add_argument("--act-lists", action="store_true", help="act lists the controls after a scroll (lever 2)")
     p.add_argument("--trim", default="", help="trigger,target tokens of the context trim, e.g. 40000,20000")
     args = p.parse_args(argv)
@@ -773,6 +856,12 @@ def main(argv: list[str] | None = None) -> int:
     pool = CASES + CHAINS if args.all else CHAINS if args.chains else CASES
     if args.worker:
         WORKER.update(key=read_key(), model=args.worker, quiet_start=True)  # as the session sends it
+    if args.interrupt:
+        result = asyncio.run(interrupts(args.interrupt))
+        print(json.dumps(result, indent=1))
+        if args.out:
+            Path(args.out).write_text(json.dumps(result, indent=1), encoding="utf-8")
+        return 0
     picked = [int(x) for x in args.only.split(",") if x.strip()] if args.only else list(range(1, len(pool) + 1))
     cases = [pool[i - 1] for i in picked]
     summary = asyncio.run(bench(cases, frames=not args.no_frames, max_usd=args.max_usd))
