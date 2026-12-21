@@ -54,7 +54,7 @@ GROUP_TIMEOUT_S: dict[str, float] = {"office": 120.0, "images": 180.0}
 # Kinds whose question the setting "Ask before risky actions" may skip. Everything else always asks.
 SKIPPABLE_KINDS = frozenset({"files", "system"})
 ALWAYS_ASK_KINDS = frozenset({"delete", "send", "command", "install", "network", "privacy", "power", "quit"})
-CATALOGUE_BUDGET = 7_593  # bytes of skill catalogue in a prompt (room for office.excel_chart's series and separate, office.do, office.excel_total_row, the three whole-job skills, files.find's count, web.mail_read, office.excel_charts_arrange and its layout, apps.install, voxling.settings, connections.setup, all of web.open's arguments, web.read, office.word_many, web.links and web.articles_to_docs, and the summary and language of office.excel_to_word and web.mail_with_files: the others stay as they were)
+CATALOGUE_BUDGET = 7_662  # bytes of skill catalogue in a prompt (room for office.calendar_event, office.excel_chart's series and separate, office.do, office.excel_total_row, the three whole-job skills, files.find's count, web.mail_read, office.excel_charts_arrange and its layout, apps.install, voxling.settings, connections.setup, all of web.open's arguments, web.read, office.word_many, web.links and web.articles_to_docs, and the summary and language of office.excel_to_word and web.mail_with_files: the others stay as they were)
 CHART_WAIT_S = 60.0  # longest wait for a chart the same request is still making (a call sent twice in parallel)
 MAX_ARGS_TEXT = 20_000  # characters of arguments given as JSON text
 
@@ -875,6 +875,50 @@ class SkillRunner:
             log.info("skill %s: risk %s, %.2f s, %s", (out or {}).get("skill", name) if known else "unknown", level, took,
                      said)
 
+    def _event_words(self, name: str, args: dict) -> dict:
+        """A calendar call's day and time from the user's own words: when the model left them out (on 21 Dec
+        web.calendar came without its date), or gave another start than the one time the user said outright."""
+        from . import events
+        from .calendar_event import requested_time
+        from .when import parse_when
+
+        heard = getattr(self.drafts, "request", "") or ""
+        if not heard:
+            return args
+        if name == "office.calendar_event" and args.get("app") in (None, "", "auto"):
+            named = events.named_in(heard)  # "my Gmail calendar" with Teams in front: Google Calendar
+            if named:
+                args["app"] = named
+        try:
+            said = parse_when(heard, events.NOW())
+        except Exception:  # noqa: BLE001 - WhenError, or words the parser trips on: the model's reading stands
+            return args
+        if not said.sure or requested_time(heard) != f"{said.start:%H:%M}":
+            return args  # not one clear day and time: the model's reading stands
+        at = f"{said.start:%Y-%m-%d %H:%M}"
+        minutes = int((said.end - said.start).total_seconds() // 60) if said.said_length else None
+        if name == "web.calendar":
+            if args.get("action", "create") == "create" and not (args.get("date") and args.get("start")):
+                args.setdefault("action", "create")
+                args.setdefault("date", at[:10])
+                args.setdefault("start", at[11:])
+                if minutes and "duration" not in args:
+                    args["duration"] = minutes
+                log.info("skill web.calendar: the day or time missing from the call came from the user's words")
+            return args
+        given = str(args.get("when") or "").strip()
+        try:
+            mine = parse_when(given, events.NOW(), args.get("duration")) if given else None
+        except Exception:  # noqa: BLE001 - the skill says what is wrong with it
+            mine = None
+        if mine is None or mine.start != said.start:
+            log.info("skill office.calendar_event: the day and time %s from the user's words",
+                     "were missing; taken" if not given else "differ from the call's; taken")
+            args["when"] = at
+            if minutes:
+                args["duration"] = minutes
+        return args
+
     def _count_note(self, name: Any, out: dict) -> None:
         """The request asked for N of something (documents, tabs, summaries) and this call makes them: say how
         many of the N this request has made so far, so the model goes on, or says so, instead of "done"."""
@@ -1154,6 +1198,8 @@ class SkillRunner:
                 titles = " ".join(str(s.get("title", "")) for s in args["slides"] if isinstance(s, dict))
                 if re.search(r"[\u0621-\u064a]", titles) and not re.search("[a-zA-Z]", titles):
                     args["rtl"] = True
+        if name in ("office.calendar_event", "web.calendar") and isinstance(args, dict):
+            args = self._event_words(name, dict(args))
         settled = settle_args(skill, args, aliases=False)
         info["fixes"] = info["fixes"] + settled.fixes
         info["problems"].extend(settled.problems)

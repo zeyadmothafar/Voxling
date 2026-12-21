@@ -241,7 +241,7 @@
   },
   {
     "text": "Voxling does not do that.",
-    "where": "src/voxling/brain/executor.py:360, src/voxling/brain/executor.py:461, src/voxling/brain/executor.py:993, src/voxling/brain/executor.py:489, src/voxling/skills/runner.py:1272, src/voxling/skills/runner.py:1287",
+    "where": "src/voxling/brain/executor.py:360, src/voxling/brain/executor.py:461, src/voxling/brain/executor.py:993, src/voxling/brain/executor.py:489, src/voxling/skills/runner.py:1318, src/voxling/skills/runner.py:1333",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did."
   },
   {
@@ -3674,7 +3674,7 @@
   },
   {
     "text": "Voxling does not know the mode \"{mode}\", so it will not act.",
-    "where": "src/voxling/core/safety.py:1073, src/voxling/skills/runner.py:1207",
+    "where": "src/voxling/core/safety.py:1073, src/voxling/skills/runner.py:1253",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step. Placeholders {mode} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -4590,6 +4590,27 @@
   {
     "text": "This clears the picture in the open Paint window. Anything not saved there is lost.",
     "where": "src/voxling/skills/draw.py:73"
+  },
+  {
+    "text": "Voxling could not tell the day and time of the event from those words. Nothing was opened.",
+    "where": "src/voxling/skills/events.py:48"
+  },
+  {
+    "text": "The calendar's new event form could not be opened.",
+    "where": "src/voxling/skills/events.py:49"
+  },
+  {
+    "text": "That web address is too long.",
+    "where": "src/voxling/skills/events.py:313, src/voxling/skills/web.py:165, src/voxling/skills/web.py:583"
+  },
+  {
+    "text": "the calendar",
+    "where": "src/voxling/skills/events.py:315"
+  },
+  {
+    "text": "Could not open {what}: {detail}",
+    "where": "src/voxling/skills/events.py:325, src/voxling/skills/web.py:153, src/voxling/skills/web.py:397, src/voxling/skills/webmail.py:1628",
+    "note": "Placeholders {detail}, {what} are filled in by Voxling: keep them, you may move them. {detail} is the service's own explanation, usually in English."
   },
   {
     "text": "Could not find \"{path}\": there is no user folder \"{profile}\" on this PC. Use the user's own folder instead, such as \"{example}\".",
@@ -6422,16 +6443,16 @@
   },
   {
     "text": "Voxling could not tell how risky this is, so it asks first.",
-    "where": "src/voxling/skills/runner.py:1790, src/voxling/skills/runner.py:1788"
+    "where": "src/voxling/skills/runner.py:1836, src/voxling/skills/runner.py:1834"
   },
   {
     "text": "Voxling could not check your app permissions, so it did not do this.",
-    "where": "src/voxling/skills/runner.py:1804",
+    "where": "src/voxling/skills/runner.py:1850",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Use {skill}",
-    "where": "src/voxling/skills/runner.py:2176",
+    "where": "src/voxling/skills/runner.py:2222",
     "note": "a step in the list of what Voxling did; {skill} is a skill name such as files.write Placeholders {skill} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -6780,17 +6801,8 @@
     "where": "src/voxling/skills/web.py:140"
   },
   {
-    "text": "Could not open {what}: {detail}",
-    "where": "src/voxling/skills/web.py:153, src/voxling/skills/web.py:397, src/voxling/skills/webmail.py:1628",
-    "note": "Placeholders {detail}, {what} are filled in by Voxling: keep them, you may move them. {detail} is the service's own explanation, usually in English."
-  },
-  {
     "text": "A web address is needed.",
     "where": "src/voxling/skills/web.py:163"
-  },
-  {
-    "text": "That web address is too long.",
-    "where": "src/voxling/skills/web.py:165, src/voxling/skills/web.py:583"
   },
   {
     "text": "A web address cannot contain spaces; search for it instead.",
