@@ -19,6 +19,11 @@ draft releases.
   the summaries with your text model, in your language, then makes the
   documents or the draft. Before, the voice conversation sometimes stopped right
   at that step. Each summary shows on the spending meter.
+- **Web searches give their results.** A search now lists its top results
+  (title and address) from the results page, and "open the Wikipedia page for
+  X" or "open the official site of Y" opens the right page in one step. Voxling
+  can also read one section of a page ("the section about its fall") and
+  scroll the browser there when you ask.
 - **Scrolling and reading costs fewer replies.** When Voxling scrolls a window
   in a conversation, what is now on screen comes back with the step, so it no
   longer has to look again before reading it. On the cost bench a "scroll this

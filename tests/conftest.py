@@ -186,6 +186,13 @@ def _never_touch_the_real_browsers(monkeypatch):
     monkeypatch.setattr(web, "TABS", lambda key: None)  # the tab strips cannot be read
     monkeypatch.setattr(web, "LAUNCH_TABS", lambda b, links: pytest.fail("a test started a real browser"))
     monkeypatch.setattr(web, "SLEEP", lambda s: None)
+    from voxling.skills import web_read, web_results
+
+    # A search's results are never read from a real browser, and Wikipedia is never asked.
+    monkeypatch.setattr(web_results, "READ", lambda url, site, domain, app: web_results.Found(why="not read in tests"))
+    monkeypatch.setattr(web_results, "ARTICLE", lambda query, lang: web_results.Article(why="not asked in tests"))
+    monkeypatch.setattr(web_results, "SLEEP", lambda s: None)
+    web_read._RECENT.clear()
     browsers.forget_session_choice()
     webmail.forget_presses()
     yield

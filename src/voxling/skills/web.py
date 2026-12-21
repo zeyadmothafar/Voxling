@@ -636,25 +636,125 @@ def _engine(ctx: SkillContext) -> str:
     return str(getattr(ctx.settings, "search_engine", "") or DEFAULT_ENGINE)
 
 
+NO_RESULTS_TO_OPEN = N_("Voxling searched, but could not read the results to open the best one.")  # tr: why a step did not work
+
+
+def _results_line(results: list[dict[str, Any]]) -> str:
+    return " ".join(f'{r["n"]}. "{r["title"][:90]}" ({r["host"]})' for r in results)
+
+
+SCROLL_WAIT_S = 6.0  # a page just opened: how long it may take to show before it is scrolled
+
+
+def _opened_page(choice: browsers.Choice | None, page: dict[str, Any], *, how: str, data: dict[str, Any],
+                 args: dict[str, Any], extra: str = "", seen: bool = False) -> SkillResult:
+    """The result of a search that opened its best match (``page``); ``seen``: the browser showed it. With
+    ``section`` in ``args`` that part of the page is read too (and scrolled to with ``scroll``)."""
+    from . import web_read
+
+    data.update(opened={"title": page["title"], "url": page["url"]}, url=page["url"])
+    head = f'{how} "{page["title"]}" ({page["url"]}){opened_in(choice)}.{extra}'
+    verified, saw = (True, "the browser shows the page") if seen else (None, "")
+    wanted = " ".join(str(args.get("section") or "").split())[:120]
+    if not wanted:
+        return SkillResult(True, head + " If the user also asked what it says, call web.read now, in this same turn: "
+                           "urls [this address], and section (the heading's words) with scroll true when they asked "
+                           "to scroll there. Answer only from what it returns.", data, verified=verified, seen=saw)
+    read = web_read.read_section(page["url"], wanted, scroll=args.get("scroll") is True, wait_s=SCROLL_WAIT_S)
+    data["page"] = {k: v for k, v in read.items() if k in ("title", "url", "section", "text", "via", "why",
+                                                          "sections", "scrolled", "not_scrolled")}
+    if read.get("text"):
+        tail = f' Its section "{read["section"]}" is in data.page.text: answer from it, never from memory.'
+        if "scrolled" in read:
+            tail += (f' The browser tab now shows that heading.' if read["scrolled"] else
+                     f" The browser was not scrolled there ({read.get('not_scrolled')}): say so.")
+        return SkillResult(True, head + tail, data, verified=verified, seen=saw)
+    if read.get("sections"):
+        tail = (f' It has no section about "{wanted}"; its sections: ' + "; ".join(read["sections"][:25])
+                + ". Call web.read with urls [this address] and section set to the one the user means, or tell the "
+                "user it is not there; never answer from memory.")
+    else:
+        tail = (f" Its text could not be read ({read.get('why') or 'unknown'}): call web.read with urls [this address]"
+                " and tabs true, or tell the user; never answer from memory.")
+    return SkillResult(True, head + tail, data, verified=verified, seen=saw)
+
+
 def _search(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     from voxling.core import private
 
+    from . import web_results
+
     if private.local_only():  # a search sends the words to a search engine
         return _fail(private.BLOCKED)
-    url, where = search_url(str(args.get("query") or ""), str(args.get("site") or "web"),
-                            str(args.get("domain") or ""), _engine(ctx))
+    query = " ".join(str(args.get("query") or "").split())
+    site, domain = str(args.get("site") or "web"), str(args.get("domain") or "")
+    url, where = search_url(query, site, domain, _engine(ctx))
     choice = pick_browser(args, ctx, url, "web.search")
+    want_open = args.get("open") == "first"
+    data: dict[str, Any] = {"url": url, "site": site}
+    if want_open and site == "wikipedia" and not domain:
+        lang = web_results.wikipedia_lang(query)
+        article = web_results.ARTICLE(query, lang)
+        if article.url:
+            _launch(article.url, marked(N_("the page")), choice)
+            page = {"n": 1, "title": article.title, "url": article.url, "host": urlsplit(article.url).hostname}
+            data.update(results=[page], source="wikipedia")
+            note = (" It is a list of pages with that name: ask the user which one they mean, or read it."
+                    if article.disambiguation else "")
+            if article.disambiguation:
+                data["disambiguation"] = True
+            return _opened_page(choice, page, how="Wikipedia has the page; opened", data=data, extra=note,
+                                args=args)
+        url = url.replace("://en.wikipedia.org/", f"://{lang}.wikipedia.org/")  # its search opens an exact title
+        data["url"] = url
+        if article.missing:
+            data["no_page_named"] = query
     _launch(url, marked(N_("the search")), choice)
-    return SkillResult(True, f'Searched {where} for "{args.get("query")}"{opened_in(choice)}.',
-                       {"url": url, "site": args.get("site") or "web"})
+    app = choice.browser.key if choice is not None and choice.browser is not None else ""
+    only = domain.strip().lower().removeprefix("https://").removeprefix("http://").strip("/").removeprefix("www.")
+    found = web_results.READ(url, site, only, app)
+    data.update(results=found.results, source=found.source or "none")
+    searched = f'Searched {where} for "{query}"{opened_in(choice)}.'
+    if found.went_to_page:
+        return _opened_page(choice, found.results[0], data=data, seen=True, args=args,
+                            how=f'Searched {where} for "{query}"; Wikipedia went straight to the page')
+    if not found.results:
+        data["results_read"] = False
+        tell = (f" Voxling could not read its results: {found.why}. Never make up an address: look at the "
+                "screen for them, or tell the user.")
+        if want_open:
+            return SkillResult(False, searched + tell + " Nothing else was opened.", data, NO_RESULTS_TO_OPEN)
+        return SkillResult(True, searched + tell, data)
+    if want_open:
+        # Never a program or script download: web.open asks first for those, so this never opens one by itself.
+        pages = [r for r in found.results if not _RUNNABLE_URL.search(urlsplit(r["url"]).path)]
+        pick = web_results.best(pages, query)
+        if pick is None:
+            return SkillResult(False, f"{searched} Its top results are program downloads, so none was opened: tell "
+                               f"the user what they are ({_results_line(found.results)}) and ask.", data,
+                               NO_RESULTS_TO_OPEN)
+        _launch(pick["url"], marked(N_("the page")), choice)
+        return _opened_page(choice, pick, data=data, args=args,
+                            how=f'Searched {where} for "{query}" and opened result {pick["n"]} in a new tab:')
+    return SkillResult(True, f"{searched} Top results, in order (data.results has their addresses): "
+                       f"{_results_line(found.results)}. To open one, call web.open with its url from data.results; "
+                       "to read it, web.read. Never another address.", data, verified=True,
+                       seen="the results were read from the results page")
 
 
 _skill(
     "web.search",
-    "Search in the user's browser: the web, images, news, YouTube, Google Maps, Wikipedia, Amazon, GitHub, Stack "
-    "Overflow or Reddit, or the web limited to one website (domain).",
+    "Search and list the top results (title, address) in the user's browser; open \"first\" also opens the best "
+    "match (\"open the Wikipedia page for X\", \"the official site of Y\"). The web, images, news, YouTube, Google "
+    "Maps, Wikipedia, Amazon, GitHub, Stack Overflow or Reddit, or the web limited to one website (domain).",
     {"type": "object", "properties": {
         "query": {"type": "string", "minLength": 1, "maxLength": QUERY_MAX},
+        "open": {"type": "string", "enum": ["first"],
+                 "description": "first: also open the best result and return its address."},
+        "section": {"type": "string", "maxLength": 120,
+                    "description": 'With open: also read this part of the page, by its heading\'s words ("fall").'},
+        "scroll": {"type": "boolean", "description": "With section: true only when the user asked to scroll there or "
+                                                     "see it."},
         "site": {"type": "string", "enum": list(SEARCH_SITES), "default": "web"},
         "domain": {"type": "string", "maxLength": 253,
                    "description": 'Only results from this website, e.g. "bbc.co.uk" (uses the web search).'},
@@ -662,8 +762,10 @@ _skill(
     }, "required": ["query"], "additionalProperties": False},
     _search,
     describe=lambda a: f'Search {a.get("domain") or SEARCH_SITES.get(a.get("site") or "web", ("the web",))[0]} '
-                       f'for "{a.get("query")}".',
+                       f'for "{a.get("query")}"' + (" and open the best result" if a.get("open") else "")
+                       + (f' (its section "{str(a.get("section"))[:60]}")' if a.get("section") else "") + ".",
 )
+REGISTRY["web.search"].timeout_s = 45.0  # type: ignore[attr-defined] - the results show, the page opens and is read
 
 
 # =========================================================================== web.email
@@ -751,8 +853,21 @@ _skill(
 )
 
 
+_OPEN_WORDS = ("first", "best", "top", "1", "true", "yes", "open")
+_WIKI_WORDS = re.compile(r"\b(?:on |in |from )?(?:the )?(?:wikipedia|wiki)(?: (?:page|article|entry))?\b", re.I)
+
+
 def _normalize_search(args: dict[str, Any]) -> dict[str, Any]:
-    """Models often name the site as a domain ("youtube.com", "www.youtube.com/"): map it to the site key."""
+    """Models often name the site as a domain ("youtube.com", "www.youtube.com/"): map it to the site key. ``open``
+    given as true, 1 or "best" is "first"; "X Wikipedia" with open is a Wikipedia search for X."""
+    if args.get("section") and args.get("open") is None:
+        args["open"] = "first"  # a part of the page to read: the page must be opened
+    want = args.get("open")
+    if want is not None:
+        if want is True or str(want).strip().lower() in _OPEN_WORDS:
+            args["open"] = "first"
+        elif want is False or str(want).strip().lower() in ("", "false", "no", "none", "0"):
+            args.pop("open")
     site = args.get("site")
     if isinstance(site, str):
         key = site.strip().lower().removeprefix("https://").removeprefix("http://").removeprefix("www.")
@@ -766,6 +881,12 @@ def _normalize_search(args: dict[str, Any]) -> dict[str, Any]:
         elif "." in site:
             args.pop("site", None)
             args.setdefault("domain", site.strip())  # any other website: search within it
+    query = args.get("query")
+    if args.get("open") == "first" and args.get("site", "web") == "web" and not args.get("domain") \
+            and isinstance(query, str) and _WIKI_WORDS.search(query):
+        rest = " ".join(_WIKI_WORDS.sub(" ", query).split()).strip(" ,.-")
+        if rest:
+            args["site"], args["query"] = "wikipedia", rest
     return args
 
 
