@@ -21,12 +21,20 @@ address bar (a tab that is not in front is selected for a moment, then the tab t
 again). The browser's own pages (new tab, settings) are left out, and so are mail, calendar and other signed-in
 sites (``browsers.SIGNED_IN_SITES``) and pages on this PC or the local network: those are read only when named.
 
-Privacy: the pages stay on this PC except the text the model gets in the result; nothing here logs an address,
-a title or any text (counts and timings only).
+A page that sends the browser on with a ``<meta http-equiv="refresh">`` or a one-line script
+(``location.replace(...)``, as news aggregators' "read" links do) is followed there, like an HTTP redirect.
+
+When a page is read for a link of ``web.links`` (``HINTS``: its headline), the headline is in the result, a page that
+could not be fetched is read from the open tab that shows that headline even when the tab's address is not the
+link's (the link went through a redirect), and a page that was not read is named by its headline.
+
+Privacy: the pages stay on this PC except the text the model gets in the result. The log has each page's host and
+path (never the query, a title or any text), so a failed read can be traced.
 """
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
 import re
@@ -78,6 +86,19 @@ LOCAL_REDIRECT = "it sent Voxling to an address on this PC or the local network"
 NOTHING_TO_READ = N_("Say which pages to read: their addresses, or the tabs that are open.")  # tr: why a step did not work
 NO_TABS = N_("No browser tabs with web pages are open.")  # tr: why a step did not work
 NONE_READ = N_("Voxling could not read any of those pages.")  # tr: why a step did not work
+
+# While a whole job reads the links web.links found: each address's headline (``read_pages``).
+HINTS: contextvars.ContextVar[dict[str, str] | None] = contextvars.ContextVar("voxling_web_read_hints", default=None)
+
+
+def short_address(url: str) -> str:
+    """Host and path, never the query or fragment (for logs and receipts): ``news.yahoo.com/senate-passes...``."""
+    parts = urlsplit(url or "")
+    host = (parts.hostname or "").removeprefix("www.")
+    path = parts.path.rstrip("/")
+    if len(path) > 70:
+        path = path[:69] + "…"
+    return f"{host}{path}" if host else str(url or "")[:40]
 
 
 # =========================================================================== reading HTML
@@ -682,10 +703,47 @@ class _Item:
     fallback: bool = False  # the fetch failed in a way the browser's own copy can make up for
 
 
+_REFRESH = re.compile(r"<meta[^>]+http-equiv=[\"']?refresh[\"']?[^>]*content=[\"']?\s*(\d{0,2})\s*;?\s*url\s*=\s*"
+                      r"[\"']?([^\"'>\s]+)", re.I)
+_SCRIPT_GO = re.compile(r"<script[^>]*>\s*(?:window\.|document\.|top\.)?location(?:\.href)?\s*"
+                        r"(?:=|\.replace\(|\.assign\()\s*[\"'](https?://[^\"'\s]+)[\"']\s*\)?\s*;?\s*</script>", re.I)
+INTERSTITIAL_MAX = 60_000  # bytes of HTML: a page that only sends the browser on is small
+
+
+def onward(html_text: str, url: str) -> str:
+    """Where a page that only sends the browser on goes (a meta refresh, or a script setting ``location``), when
+    it has almost no text of its own; "" for every other page."""
+    head = html_text[:20000]
+    m = _REFRESH.search(head)
+    if m and int(m.group(1) or 0) <= 10:
+        found = m.group(2)
+    else:
+        # A script whose whole job is to send the browser on, in a small page (never a line inside a big app's code)
+        m = _SCRIPT_GO.search(head) if len(html_text) < INTERSTITIAL_MAX else None
+        if not m:
+            return ""
+        found = m.group(1)
+    target = urljoin(url, found.replace("&amp;", "&"))
+    if urlsplit(target).scheme not in ("http", "https") or target == url:
+        return ""
+    return target
+
+
+def _fetch_page(client: Any, url: str, local_ok: bool) -> tuple[str, str, str]:
+    """``fetch``, then once more where a refresh or a script sends the browser: never from a public page to this PC
+    or the local network."""
+    final, ctype, body = fetch(client, url, local_ok=local_ok)
+    if "html" in ctype or not ctype:
+        target = onward(body, final)
+        if target and len(readable(body).text) < MIN_TEXT:
+            return fetch(client, target, local_ok=local_ok and is_local_address(urlsplit(final).hostname or ""))
+    return final, ctype, body
+
+
 def _read_one(client: Any, item: _Item, limit: int, local_ok: bool) -> None:
     host = (urlsplit(item.url).hostname or "").lower()
     try:
-        final, ctype, body = fetch(client, item.url, local_ok=local_ok)
+        final, ctype, body = _fetch_page(client, item.url, local_ok=local_ok)
     except FetchFailed as exc:
         item.page = {"n": item.n, "url": item.url, "host": host, "ok": False, "why": exc.why}
         if exc.status:
@@ -719,6 +777,22 @@ def _from_browser(uia: Any, item: _Item, limit: int) -> bool:
     return True
 
 
+def _tab_by_headline(tabs: list[OpenTab], headline: str, claimed: set[int]) -> OpenTab | None:
+    """The open tab whose title is mostly the headline's words (a page title adds its site's name)."""
+    want = set(re.findall(r"[^\W_]{3,}", headline.casefold()))
+    best, score = None, 0.0
+    for t in tabs:
+        if id(t) in claimed:
+            continue
+        have = set(re.findall(r"[^\W_]{3,}", t.title.casefold()))
+        if not want or not have:
+            continue
+        s = len(want & have) / len(want)
+        if s > score:
+            best, score = t, s
+    return best if score >= 0.6 else None
+
+
 def read_pages(urls: list[str], tabs: list[OpenTab] | None = None, *, page_chars: int = PAGE_CHARS,
                local_ok: bool = False, uia: Any = None) -> list[dict[str, Any]]:
     """Read every page (blocking): ``urls`` (each may be "" when ``tabs`` gives the address), ``tabs`` the open
@@ -731,6 +805,8 @@ def read_pages(urls: list[str], tabs: list[OpenTab] | None = None, *, page_chars
             list(pool.map(lambda it: _read_one(client, it, page_chars, local_ok), items))
     finally:
         client.close()
+    hints = HINTS.get() or {}
+    claimed: set[int] = {id(t) for t in tabs or [] if t is not None}
     pending = [it for it in items if not it.page.get("text") and it.fallback]
     if pending:
         own = uia is None
@@ -743,8 +819,12 @@ def read_pages(urls: list[str], tabs: list[OpenTab] | None = None, *, page_chars
                         uia = lister
                         open_tabs = list_tabs(lister)
                     it.tab = next((t for t in open_tabs if _same_page(t.url, it.url)), None)
+                    if it.tab is None and hints.get(it.url):
+                        # A link that went through a redirect shows another address in its tab: its headline.
+                        it.tab = _tab_by_headline(open_tabs, hints[it.url], claimed)
                     if it.tab is None:
                         continue
+                    claimed.add(id(it.tab))
                 if uia is None:
                     uia = UIA()
                 if _from_browser(uia, it, page_chars):
@@ -755,6 +835,14 @@ def read_pages(urls: list[str], tabs: list[OpenTab] | None = None, *, page_chars
                     uia.close()
                 except Exception:  # noqa: BLE001
                     pass
+    for it in items:
+        if hints.get(it.url):
+            it.page["headline"] = hints[it.url]
+        if it.page.get("text"):
+            log.info("web.read: page %d %s read (%s)", it.n, short_address(it.page.get("url") or it.url),
+                     it.page.get("via"))
+        else:
+            log.info("web.read: page %d %s not read: %s", it.n, short_address(it.url), it.page.get("why"))
     # Every page gets its share of the total, up to its own cap.
     done = [it for it in items if it.page.get("text")]
     share = max(PAGE_CHARS_MIN, min(page_chars, TOTAL_CHARS // max(1, len(done))))
@@ -802,7 +890,10 @@ def _summary(pages: list[dict[str, Any]], skipped: list[dict[str, Any]], listed_
                 "Nothing was read: call web.read with the addresses (urls) of the ones the user means.")
     parts = [f"Read {len(good)} of {len(pages)} page{'s' if len(pages) != 1 else ''}."]
     for p in bad:
-        parts.append(f"Page {p['n']} ({p.get('host') or 'no address'}) was not read: {p.get('why')}.")
+        named = f"\"{p['headline']}\", " if p.get("headline") else ""
+        parts.append(f"Page {p['n']} ({named}{p.get('host') or 'no address'}) was not read: {p.get('why')}.")
+    if bad and good:
+        parts.append("Tell the user which pages were not read (by headline or site), never pretend they were.")
     if any(p.get("via") == "browser" for p in good):
         parts.append("Pages with via browser were read from the open tab, since the site did not let Voxling fetch "
                      "them.")
@@ -901,11 +992,13 @@ async def _do(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
 
 
 def _describe(a: dict[str, Any]) -> str:
-    n = len(_urls(a))
+    urls = _urls(a)
+    n = len(urls)
     if a.get("list_tabs"):
         return "List the open browser tabs."
     if n:
-        return f"Read {n} web page{'s' if n != 1 else ''}."
+        shown = ", ".join(short_address(u if "://" in u else f"https://{u}") for u in urls[:6])
+        return f"Read {n} web page{'s' if n != 1 else ''}: {shown}{', ...' if n > 6 else ''}."
     return "Read the pages open in the browser's tabs."
 
 
