@@ -499,7 +499,9 @@ def test_both_prompts_send_code_for_an_editor_to_the_skill():
     from voxling.brain import prompt
     from voxling.brain.live import prompt as live_prompt
 
-    for text in (live_prompt.system_instruction("background", skills="x"),
+    from voxling.brain.live import topics
+
+    for text in (live_prompt.system_instruction("background", skills="x") + "\n" + topics.RULES["code"],
                  prompt.system_prompt("background", "pixels", "g", skills="x")):
         assert "files.write_code" in text
         assert "never type code into an editor" in text

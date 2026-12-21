@@ -1207,6 +1207,7 @@ def test_a_safe_skill_runs_at_once_with_args_as_text_or_object():
         calls, h = skilled()
         h = await h
         out = await call_skill(h, name="files.echo", args='{"text": "hi"}')
+        assert out.pop("rules").startswith("Rules for files")  # the first files result brings them (topics.py)
         assert out == {"ok": True, "summary": "Echoed 2 characters.", "data": {"n": 0}, "skill": "files.echo",
                        "risk": "safe", "status": "done"}
         out = await call_skill(h, call_id="t2", name="files.echo", args={"text": "abc", "n": 2})

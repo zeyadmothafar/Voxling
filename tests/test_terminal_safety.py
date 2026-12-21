@@ -242,7 +242,10 @@ def test_the_prompts_say_copy_means_copy_and_apps_install_is_the_winget_route():
     assert '"Copy" means only copy' in rule and "clipboard.set" in rule
     assert "never guess a package id" in rule and "command.run refuses it" in rule
     assert "connections.setup" in rule and "voxling.settings" in rule and "Claude app" in rule
-    assert "INSTALLS_RULE" in Path(live_prompt.__file__).read_text(encoding="utf-8")
+    from voxling.brain.live import topics
+
+    assert "INSTALLS_RULE" in Path(topics.__file__).read_text(encoding="utf-8")  # live: the rules tool
+    assert prompt.INSTALLS_RULE in topics.RULES["installs"]
 
 
 # --------------------------------------------------------------------------- winget only through apps.install

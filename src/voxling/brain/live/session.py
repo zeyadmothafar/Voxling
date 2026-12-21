@@ -422,6 +422,8 @@ class LiveSession:
         self.tools = LiveTools(self)
         self._history = LiveHistory(deps.settings, engine=str(getattr(deps.backend, "name", "") or "live"))
         self._usage = LiveUsage()
+        self._frames_sent = 0  # screen frames sent in this conversation (the stop log line)
+        self._turns_billed = 0  # usage reports: Google sends one per finished turn
         self._loop: asyncio.AbstractEventLoop | None = None
         self._loop_thread: int | None = None
         self._running = False
@@ -728,9 +730,9 @@ class LiveSession:
         self._timing_close({"abandoned": "failed", "closed": "failed" if self._error else "interrupted",
                             "max_minutes": "limit", "spending_limit": "limit"}.get(reason, "interrupted"))
         log.info("live stopped: reason=%s duration=%.1fs idle=%.1fs speech=%s transcript=%s output=%s "
-                 "waiting=%s reconnecting=%s", reason or "stop", self.clock() - self._started_at,
+                 "waiting=%s reconnecting=%s frames=%d turns=%d", reason or "stop", self.clock() - self._started_at,
                  self.clock() - self._last_activity, self._heard_speech, bool(self._job_request or self._in_line),
-                 self._got_output, self._awaiting, self._reconnecting)
+                 self._got_output, self._awaiting, self._reconnecting, self._frames_sent, self._turns_billed)
         self._running = False
         try:
             self.halted = True
@@ -1281,6 +1283,7 @@ class LiveSession:
             self._turn_ended()
         elif k == "usage":
             if ev.usage is not None:
+                self._turns_billed += 1
                 self._usage.add(ev.usage)
                 self._book(ev.usage)
         elif k == "reconnecting":
@@ -1850,14 +1853,18 @@ class LiveSession:
             self.tool_ended()
         if result is not None and timing is not None:
             self._timing_result(timing, ev, result, self.clock() - began)
+        # A skill the model called as a function of its own name ("office:ppt_update"): LiveTools ran it through the
+        # skill tool, so it counts as a skill step for the job's bookkeeping (done claims, evidence, the receipt).
+        kind = (SKILL_TOOL if isinstance(result, dict) and result.get("skill") and ev.name not in _TOOL_NAMES
+                else str(ev.name or ""))
         if result is not None:
             try:
-                self._note_screen_steps(ledger, str(ev.name or ""), result, before)
+                self._note_screen_steps(ledger, kind, result, before)
             except Exception:  # noqa: BLE001
                 log.debug("live: noting screen steps failed", exc_info=True)
         if self._running and result is not None:
             if steps is self._job_steps:
-                self._note_step_state(str(ev.name or ""), result)
+                self._note_step_state(kind, result)
             steps.append(_step_line(ev, result))
             if steps is self._job_steps:
                 self._note_evidence()
@@ -2576,7 +2583,7 @@ class LiveSession:
     def _timing_result(self, timing: RequestTiming, ev: LiveEvent, result: dict[str, Any], took: float) -> None:
         try:
             name = str(ev.name or "")
-            skill = result.get("skill") if name == SKILL_TOOL else None
+            skill = result.get("skill") if name == SKILL_TOOL or name not in _TOOL_NAMES else None
             if isinstance(skill, str) and re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", skill):
                 name = skill  # the skill's name only, as the tool log line has it
             elif name not in _TOOL_NAMES:
@@ -2655,11 +2662,14 @@ class LiveSession:
             return False
 
     def _active(self, now: float) -> bool:
-        """Something is happening that the model should watch closely."""
-        return (
-            self._user_speaking() or self._busy > 0 or now - self._last_tool_end < RECENT_TOOL_S
-            or self.tools.job_running or self.tools.screen_running
-        )
+        """Something is happening that the model should watch closely: the user is speaking, or the model is
+        about to take its next step after a tool call. Not while a tool, a delegated job or a screen job is still
+        running: the model is not replying then, every frame stays in the context (about 265 image tokens, read
+        again on every later reply), and only the newest one matters when the result comes. Frames then go at the
+        idle pace, still only when the picture changed."""
+        return self._user_speaking() or (
+            now - self._last_tool_end < RECENT_TOOL_S
+            and not (self._busy > 0 or self.tools.job_running or self.tools.screen_running))
 
     async def tick(self) -> None:
         """One beat: levels, state, frames, usage and the cost guard. The ticker calls it 20 times a second."""
@@ -2962,6 +2972,7 @@ class LiveSession:
             return
         try:
             await d.backend.send_frame(frame.jpeg)
+            self._frames_sent += 1
             self._last_frame = frame
             self._screen_dirty = True
         except asyncio.CancelledError:

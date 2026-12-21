@@ -217,7 +217,7 @@ def test_setup_default_configuration():
         "realtimeInputConfig": REALTIME,
         "inputAudioTranscription": {},
         "outputAudioTranscription": {},
-        "contextWindowCompression": {"triggerTokens": "40000", "slidingWindow": {"targetTokens": "20000"}},
+        "contextWindowCompression": {"triggerTokens": "24000", "slidingWindow": {"targetTokens": "14000"}},
         "sessionResumption": {},
     }}
 
