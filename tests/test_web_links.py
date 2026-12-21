@@ -698,9 +698,18 @@ def test_both_prompts_say_never_guess_an_address(which):
     text = (prompt.system_prompt("background", "pixels", "", skills="x") if which == "planner"
             else live_prompt.system_instruction("background", skills="x"))
     flat = " ".join(text.split())
+    if which == "live":
+        # The live instruction keeps a short rule; the full one comes with the web topic (brain.live.topics).
+        from voxling.brain.live import topics
+
+        assert "Never make up or guess a page's or an article's address" in flat
+        assert "web.articles_to_docs" in flat and "web.links" in flat
+        flat = " ".join(topics.RULES["web"].split())
+        assert "get their addresses with web.links first (kind articles, count)" in flat
+    else:
+        assert ("get their addresses with web.links first (kind articles, count): never make up or guess an "
+                "article's address") in flat
     assert "web.articles_to_docs with count" in flat
-    assert ("get their addresses with web.links first (kind articles, count): never make up or guess an article's "
-            "address") in flat
     assert "read it from its open tab (web.read tabs true), then tell the user which ones failed, by headline" in flat
     assert "count_check" in flat and "never say all of them are done" in flat
 
