@@ -16,6 +16,38 @@ updated.
 
 ---
 
+## 2026-12-21: WGC pictures still showed Voxling's own window now and then
+Status: Fixed (branch `claude/wgc-own-windows`, not pushed).
+Seen: after the arrival-time fix above, `test_voxlings_own_window_is_never_in_a_gpu_picture[wgc]` still failed 1 run in
+3 on main (5c48a58), and once in a full suite. DXGI passed.
+Why: the compositor applies `WDA_EXCLUDEFROMCAPTURE` a frame or two late, so no timestamp rule can make it reliable.
+Hiding a window takes effect from the next composition pass, and a frame the compositor was already making still shows
+it. That frame arrives 0-5 ms after the hide, while frames made without the window arrive from 1.4 ms on. WGC
+stamps each frame with the vblank it is meant for: in 200 hides, the 36 frames that showed the window were stamped
+for the vblank pending at the hide and 164 clean ones for the vblank after it. That rule failed too, though: with a
+still window, one frame stamped a whole refresh after the hide still had the window, and a frame for the pending vblank
+was clean once. DXGI has the same race, only rarer: 1 in 200 hides, a frame presented 0.03 ms after the hide. In 200
+hides measured here: WGC 61 with the window, DXGI 1. GDI (BitBlt) leaves the window out at once: 0 in 600, read
+immediately after the hide.
+What changed:
+- **`win/capture.py`:** a GPU grab still waits for a picture taken after the hide. Then, still inside
+  `own_windows_hidden()`, the places where Voxling's windows were left out (`_OwnWindowsHidden.rects_in`, padded by
+  `OWN_PAD` = 16 px for shadows, clipped to the display) are copied again through GDI over the GPU pixels
+  (`ScreenCapture._cover_with_gdi`). The rest of the picture stays the GPU's, so games and video players are still
+  seen. If GDI cannot copy them, the whole grab is GDI. `_gpu.covered` counts such grabs. Displays without Voxling's
+  windows are not touched.
+- **`tests/flip_window.py`:** `still=True` draws a few frames, then nothing, so the hide is the only change on screen.
+- **Tests:** on both backends, Voxling's places are GDI's pixels and the rest is the GPU's; with no window on the
+  display, GDI is never asked; when GDI fails, the whole grab is GDI; padding and clipping. The real-screen test now
+  runs moving and still windows on DXGI and WGC, checks 3 points of the window in each of 12 grabs at varied moments,
+  and requires a GPU picture (not a GDI fallback). With the cover switched off, both WGC cases fail on every run.
+Measured: the real-screen test 30 runs in a row, 4 cases each (120 cases, 1,440 grabs), none failed. 800 grabs
+through `ScreenCapture.grab_image` (WGC and DXGI, moving and still): the window never appeared, every grab stayed on
+the GPU, none stale. Without the cover, WGC showed the window in 11 of 100. The cover costs 11-13 ms per grab when
+one of Voxling's windows is on that display (full-resolution `grab_image`: WGC 30 → 41 ms, DXGI 34 → 47 ms).
+
+---
+
 ## 2026-12-21: The conversation meter showed about 1.7 times Google's bill
 Status: Fixed (branch `claude/live-cost-calibrate`, not pushed). No model use: replayed from saved usage.
 What was seen: AI Studio's spend (Voxling's key, Pacific-time days) was $2.21, $5.95 and $9.38 on 18, 19 and 20 Dec,
@@ -43,7 +75,7 @@ merge and this fix (from 21 Dec 08:51 UTC; $0.92 by 08:56) show about 2.2 times 
 ---
 
 ## 2026-12-21: A first GPU picture could be black; WGC pictures could still show Voxling
-Status: Fixed (branch `claude/gpu-capture-fixes`, not pushed).
+Status: Fixed (56371a9, merged into main, not pushed). Dating WGC frames on arrival was not enough: see the entry above.
 Seen: with the PC unlocked, three real-screen tests of the GPU capture failed on main (74d1e49): a Desktop
 Duplication grab of a test window was all zeros, the masked `grab_image` of it was black (`seq=1`), and a Windows
 Graphics Capture (WGC) picture still showed a window of Voxling's own process. `--doctor` looked fine.

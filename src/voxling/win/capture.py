@@ -135,6 +135,7 @@ _own_depth = 0  # grabs in progress inside own_windows_hidden()
 _own_changed: dict[int, int] = {}  # hwnd -> the affinity to put back when the last grab ends
 _own_hidden_at = 0  # QPC time the windows in _own_changed were left out
 _own_hidden_rects: list[tuple[int, int, int, int]] = []  # and where they were (screen px)
+OWN_PAD = 16  # px around a window copied again with it (its shadow)
 _affinity = None
 
 
@@ -294,6 +295,19 @@ class _OwnWindowsHidden:
                 if ox < x + w and x < ox + ow and oy < y + h and y < oy + oh:
                     return _own_hidden_at
             return None
+
+    def rects_in(self, rect) -> list[tuple[int, int, int, int]]:
+        """Where in ``rect`` (screen px) Voxling's windows were just left out, a little wider for
+        their shadows; clipped to ``rect``."""
+        x, y, w, h = rect
+        out = []
+        with _own_lock:
+            for ox, oy, ow, oh in _own_hidden_rects:
+                x0, y0 = max(x, ox - OWN_PAD), max(y, oy - OWN_PAD)
+                x1, y1 = min(x + w, ox + ow + OWN_PAD), min(y + h, oy + oh + OWN_PAD)
+                if x1 > x0 and y1 > y0:
+                    out.append((x0, y0, x1 - x0, y1 - y0))
+        return out
 
     def __exit__(self, *_exc) -> None:
         global _own_depth
@@ -573,6 +587,7 @@ class _GpuChain:
         self.retry_at = 0.0
         self.warned = False  # a failing stretch is logged once
         self.stale_fallbacks = 0  # grabs that went to GDI because no picture without Voxling came in time
+        self.covered = 0  # GPU grabs whose places of Voxling's windows were copied again through GDI
         self.announced: set[str] = set()  # backends whose start was logged (once, not after every retry)
 
     def reset(self) -> None:
@@ -851,27 +866,57 @@ class ScreenCapture:
             return None
         from voxling.win import gpu_capture
 
-        try:
-            with own_windows_hidden() as hidden:
-                after = hidden.fresh_after(display.rect)
+        with own_windows_hidden() as hidden:
+            after = hidden.fresh_after(display.rect)
+            try:
                 got = gpu.grab(tuple(parent.rect), tuple(display.rect), after=after,
                                wait_ms=FRESH_WAIT_MS if after is not None else 0)
-        except gpu_capture.NoPictureYet:
-            return None  # an idle display has not drawn anything since the capture started: GDI this once
-        except Exception as exc:  # noqa: BLE001
-            _gpu.failed(gpu, exc)
-            return None
-        if gpu_capture.is_empty(got.raw):
-            # A picture no frame was copied into: never sent anywhere as "the screen is black".
-            _gpu.failed(gpu, gpu_capture.GpuCaptureError("an empty picture"))
-            return None
-        _gpu.ok(gpu)
-        if not got.fresh:
-            _gpu.stale_fallbacks += 1  # Voxling's windows may still be in it: GDI this once
-            return None
-        if len(got.raw) < display.width * display.height * 4:
-            return None
+            except gpu_capture.NoPictureYet:
+                return None  # an idle display has not drawn anything since the capture started: GDI this once
+            except Exception as exc:  # noqa: BLE001
+                _gpu.failed(gpu, exc)
+                return None
+            if gpu_capture.is_empty(got.raw):
+                # A picture no frame was copied into: never sent anywhere as "the screen is black".
+                _gpu.failed(gpu, gpu_capture.GpuCaptureError("an empty picture"))
+                return None
+            _gpu.ok(gpu)
+            if not got.fresh:
+                _gpu.stale_fallbacks += 1  # Voxling's windows may still be in it: GDI this once
+                return None
+            if len(got.raw) < display.width * display.height * 4:
+                return None
+            cover = hidden.rects_in(display.rect) if after is not None else []
+            if cover:
+                # The compositor leaves a window out a frame or two after it is told to, and a frame
+                # it was already making when the windows were hidden still shows them; GDI leaves them
+                # out at once. Where Voxling's windows are, GDI's pixels, taken while still hidden.
+                raw = self._cover_with_gdi(got.raw, display, cover)
+                if raw is None:
+                    return None
+                got.raw = raw
+                _gpu.covered += 1
         return got
+
+    def _cover_with_gdi(self, raw, display: Display, rects) -> bytearray | None:
+        """``raw`` (BGRX pixels of ``display``) with ``rects`` (screen px, inside it) copied again
+        through GDI. None when GDI cannot (the whole grab then goes through GDI)."""
+        import numpy as np
+
+        w, h = display.width, display.height
+        buf = bytearray(raw[: w * h * 4])
+        out = np.frombuffer(buf, dtype=np.uint8).reshape(h, w, 4)
+        try:
+            session = self._session()
+            for x, y, rw, rh in rects:
+                shot = session.grab({"left": x, "top": y, "width": rw, "height": rh})
+                part = np.frombuffer(shot.raw, dtype=np.uint8)[: rw * rh * 4].reshape(rh, rw, 4)
+                out[y - display.y:y - display.y + rh, x - display.x:x - display.x + rw] = part
+        except Exception:  # noqa: BLE001
+            log.debug("could not copy Voxling's windows' places through GDI", exc_info=True)
+            self._drop_session()
+            return None
+        return buf
 
     # ---- internals
 

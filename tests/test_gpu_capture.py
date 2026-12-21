@@ -429,6 +429,75 @@ def test_a_picture_that_may_still_show_voxling_is_taken_again_through_gdi(cap, m
     assert capture._gpu.stale_fallbacks == before + 1
 
 
+class _Hidden:
+    """own_windows_hidden() with Voxling's windows just left out at ``rects``."""
+
+    def __init__(self, rects):
+        self.rects = rects
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        pass
+
+    def fresh_after(self, _rect):
+        return 1
+
+    def rects_in(self, _rect):
+        return self.rects
+
+
+@windows_only
+@pytest.mark.parametrize("backend", ["wgc", "dxgi"])
+def test_voxlings_places_in_a_gpu_picture_are_copied_again_through_gdi(cap, monkeypatch, backend):
+    """The compositor leaves a window out a frame or two late, so a "fresh" GPU picture can still
+    show it; GDI leaves it out at once. Where Voxling's windows are, the picture is GDI's."""
+    monkeypatch.setattr(capture, "own_windows_hidden", lambda: _Hidden([(20, 20, 40, 30)]))
+    use_gpu(monkeypatch, FakeGpu(backend), backend)
+    before = capture._gpu.covered
+    frame = cap.grab_image(DISPLAY)
+    assert frame.backend == backend
+    assert _near(frame.image.getpixel((30, 30)), (10, 120, 30)), "GDI's pixels where Voxling's window is"
+    assert _near(frame.image.getpixel((5, 5)), BLUE) and _near(frame.image.getpixel((70, 30)), BLUE), "GPU elsewhere"
+    assert capture._gpu.covered == before + 1
+
+
+@windows_only
+def test_no_cover_and_no_gdi_where_voxling_is_not(cap, monkeypatch):
+    monkeypatch.setattr(capture, "own_windows_hidden", lambda: _Hidden([]))
+    use_gpu(monkeypatch, FakeGpu("wgc"), "wgc")
+    frame = cap.grab_image(DISPLAY)
+    assert frame.backend == "wgc" and cap.gdi.grabs == 0
+    assert _near(frame.image.getpixel((30, 30)), BLUE)
+
+
+class _FailsSmall(FakeSession):
+    def grab(self, region):
+        if region["width"] < DISPLAY.width:
+            raise OSError("BitBlt failed")
+        return super().grab(region)
+
+
+@windows_only
+def test_when_gdi_cannot_cover_voxlings_place_the_whole_grab_is_gdi(cap, monkeypatch):
+    session = _FailsSmall(_screen((10, 120, 30)))
+    monkeypatch.setattr(cap, "_session", lambda: session)
+    monkeypatch.setattr(capture, "own_windows_hidden", lambda: _Hidden([(20, 20, 40, 30)]))
+    use_gpu(monkeypatch, FakeGpu("wgc"), "wgc")
+    frame = cap.grab_image(DISPLAY)
+    assert frame.backend == "gdi"
+    assert _near(frame.image.getpixel((5, 5)), (10, 120, 30))
+
+
+def test_voxlings_places_are_padded_for_shadows_and_clipped_to_the_display(monkeypatch):
+    monkeypatch.setattr(capture, "_own_hidden_rects", [(300, 190, 50, 50), (100, 100, 10, 10), (900, 900, 5, 5)])
+    assert capture._OwnWindowsHidden().rects_in((0, 0, 320, 200)) == [
+        (300 - capture.OWN_PAD, 190 - capture.OWN_PAD, 20 + capture.OWN_PAD, 10 + capture.OWN_PAD),
+        (100 - capture.OWN_PAD, 100 - capture.OWN_PAD, 10 + 2 * capture.OWN_PAD, 10 + 2 * capture.OWN_PAD),
+    ]
+
+
 @windows_only
 def test_a_window_whose_place_cannot_be_read_counts_as_everywhere(cap, monkeypatch):
     fake = FakeAffinity({501: (250, 150, 40, 30)})
@@ -727,9 +796,11 @@ def test_the_password_mask_paints_over_gpu_pixels_on_a_real_window(other_process
 @pytest.mark.desktop
 @windows_only
 @pytest.mark.parametrize("backend", ["dxgi", "wgc"])
-def test_voxlings_own_window_is_never_in_a_gpu_picture(backend):
+@pytest.mark.parametrize("still", [False, True], ids=["moving", "still"])
+def test_voxlings_own_window_is_never_in_a_gpu_picture(backend, still):
     """A window of this process stands for Voxling's: with "screenshots show Voxling" on, it is left out
-    of every picture Voxling takes, on the GPU paths too, and is capturable again afterwards."""
+    of every picture Voxling takes, on the GPU paths too, and is capturable again afterwards. Moving: the
+    compositor is mid-frame when it is hidden. Still: hiding it is the only change on screen."""
     from tests.flip_window import FlipWindow
 
     if _locked():
@@ -741,11 +812,14 @@ def test_voxlings_own_window_is_never_in_a_gpu_picture(backend):
     real = capture.ScreenCapture()
     d = real.displays()[0]
     rect = (d.x + 160, d.y + 160, 300, 200)
-    with FlipWindow(rect, WANT, animate=True) as win:
-        for _ in range(12):
+    with FlipWindow(rect, WANT, animate=not still, still=still) as win:
+        for i in range(12):
+            time.sleep(0.01 * (i % 4))  # hides at different points of the compositor's frame
             frame = real.grab_image(d)
-            px = frame.image.getpixel((rect[0] - d.x + 150, rect[1] - d.y + 100))
-            assert not (abs(px[0] - WANT[0]) < 40 and abs(px[2] - WANT[2]) < 40), f"Voxling's window is in its own picture ({frame.backend})"
+            assert frame.backend == backend, "a GPU picture, not GDI's"
+            for dx, dy in ((150, 100), (2, 2), (297, 197)):
+                px = frame.image.getpixel((rect[0] - d.x + dx, rect[1] - d.y + dy))
+                assert not (abs(px[0] - WANT[0]) < 40 and abs(px[2] - WANT[2]) < 40), f"Voxling's window is in its own picture ({frame.backend})"
         user32 = ctypes.windll.user32
         value = ctypes.c_uint(99)
         user32.GetWindowDisplayAffinity(ctypes.c_void_p(win.hwnd), ctypes.byref(value))
