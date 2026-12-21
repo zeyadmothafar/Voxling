@@ -449,11 +449,15 @@ def test_read_refuses_binary_and_documents(ctx, home):
     docs = home / "Documents"
     (docs / "blob.txt").write_bytes(b"\x00\x01\x02binary" * 10)
     (docs / "report.docx").write_bytes(b"PK\x03\x04")
+    (docs / "old.doc").write_bytes(b"\xd0\xcf\x11\xe0")
     (docs / "folder").mkdir()
     blob = run("files.read", {"path": "Documents\\blob.txt"}, ctx)
     assert not blob.ok and "not a text file" in blob.error
+    # a .docx goes to the Word reader (tests/test_word_rewrite.py); a damaged one says so
     docx = run("files.read", {"path": "Documents\\report.docx"}, ctx)
-    assert not docx.ok and "DOCX" in docx.error
+    assert not docx.ok and "could not be read" in docx.error
+    doc = run("files.read", {"path": "Documents\\old.doc"}, ctx)
+    assert not doc.ok and "DOC" in doc.error
     assert "is a folder" in run("files.read", {"path": "Documents\\folder"}, ctx).error
     assert run("files.read", {"path": "Documents\\missing.txt"}, ctx).error.startswith("Could not find")
 
