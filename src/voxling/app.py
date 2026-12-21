@@ -36,6 +36,26 @@ def _setup_logging(verbose: bool) -> None:
         sh = logging.StreamHandler()
         sh.setFormatter(fmt)
         root.addHandler(sh)
+    _install_excepthooks()
+
+
+def _install_excepthooks() -> None:
+    """An error nobody caught (in a Qt slot or callback, or on a worker thread) is logged with its traceback, and
+    Voxling keeps running: PySide reports a slot's error through ``sys.excepthook`` and carries on."""
+    def on_error(kind, exc, tb) -> None:
+        if issubclass(kind, KeyboardInterrupt):
+            sys.__excepthook__(kind, exc, tb)
+            return
+        log.error("unhandled error (the app goes on)", exc_info=(kind, exc, tb))
+
+    def on_thread_error(args) -> None:
+        if args.exc_type is SystemExit:
+            return
+        name = getattr(args.thread, "name", "?")
+        log.error("unhandled error on thread %s", name, exc_info=(args.exc_type, args.exc_value, args.exc_traceback))
+
+    sys.excepthook = on_error
+    threading.excepthook = on_thread_error
 
 
 def _already_running() -> bool:

@@ -34,6 +34,16 @@ OFFLINE_VENDORS = ("demo", "fake")
 # ending; after it, that conversation is left behind (its reference dropped, its events muted).
 LIVE_LOCK_WAIT_S = 5.0
 LIVE_STOP_S = 6.0  # LiveSession.stop's own time limits add up to about this
+# The most a conversation may take to start (reading the screen, connecting, opening the audio); each step has
+# its own limit inside it, this one catches whatever does not. Past it the start is dropped and the orb says so.
+LIVE_START_S = 30.0
+LIVE_ERROR_SHOWN_S = 4.0  # how long the orb shows that a conversation could not start, before it rests
+# Beside the orb when a conversation could not connect (a press on the orb tries again).
+CONNECT_LABEL = N_("Couldn't connect — tap to try again")  # tr: short label beside the round button when a conversation could not connect; tapping or clicking the button tries again
+
+
+class _StartTimedOut(Exception):
+    """A conversation did not finish starting within ``LIVE_START_S``."""
 # A private conversation held by typing or holding the shortcut ends this long after its last request
 # (the same window in which earlier requests are kept as context).
 PRIVATE_IDLE_S = 600.0
@@ -49,6 +59,17 @@ def _log_failure(fut) -> None:
     exc = fut.exception()
     if exc is not None:
         log.error("a job on the brain loop failed", exc_info=exc)
+
+
+def _loop_exception(loop: asyncio.AbstractEventLoop, context: dict) -> None:
+    """An error nobody caught on the brain loop (a task nobody awaited, a callback): log it with its traceback;
+    the loop goes on."""
+    exc = context.get("exception")
+    what = str(context.get("message") or "an error on the brain loop")[:200]
+    if isinstance(exc, BaseException):
+        log.error("unhandled on the brain loop: %s", what, exc_info=exc)
+    else:
+        log.error("unhandled on the brain loop: %s", what)
 
 
 PRIVATE_REQUEST = "(a request with private details, not repeated)"
@@ -144,8 +165,8 @@ class _Events:
 
     def live_state(self, state: str, label: str = "") -> None:
         self.c.bridge.liveState.emit(state, label or "")
-        if state == "off":
-            self.c.loop.call_soon_threadsafe(self.c._watch_live, state)
+        # Every state: the controller keeps the orb's "Paused" in step with the real pause, and notices an end.
+        self.c.loop.call_soon_threadsafe(self.c._watch_live, state)
 
     def voice_level(self, mic: float, speaker: float) -> None:
         self.c.bridge.voiceLevel.emit(float(mic), float(speaker))
@@ -251,6 +272,7 @@ class Controller(QObject):
         self._ending: _SessionEvents | None = None  # the events of a conversation _stop_live is ending
         self._live_gen = 0  # bumped when a stuck conversation is left behind
         self._live_lock: asyncio.Lock | None = None
+        self._touch_paused = False  # the orb shows "Paused" because the user's touch paused Voxling (win.handback)
         self._watchdog: LoopWatchdog | None = None
         self._own_windows: list[int] = []
         self._activity = 0
@@ -294,6 +316,7 @@ class Controller(QObject):
 
     def _run_loop(self) -> None:
         asyncio.set_event_loop(self.loop)
+        self.loop.set_exception_handler(_loop_exception)
         self._voice_lock = asyncio.Lock()
         self._live_lock = asyncio.Lock()
         self.loop.run_forever()
@@ -968,6 +991,7 @@ class Controller(QObject):
             if watch is not None:
                 watch.close()
             self.bridge.busyChanged.emit(False)
+            self._clear_pause()  # a pause by the user's touch never outlives the task it paused
         self.workflows.note_finished(request, outcome)
         if outcome.state == "waiting":
             self._pending_question = (request, outcome.question)
@@ -1034,6 +1058,7 @@ class Controller(QObject):
         if self._task is not None and not self._task.done():
             self._task.cancel()
         self._pending_question = None
+        self._touch_paused = False  # the keeper's pause is forgotten above; the orb shows what follows
         if announce and was_busy:
             self.bridge.companionState.emit("paused", N_("Stopped"))
             self._idle_later(2.5)
@@ -1169,8 +1194,32 @@ class Controller(QObject):
                 await self._stop_live()
             else:
                 await self._start_live()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            # Never leave the orb in a state nobody can get out of: log it, let go of the conversation, rest the orb.
+            log.exception("starting or ending the conversation failed")
+            self._reset_live_after_error()
         finally:
             lock.release()
+
+    def _reset_live_after_error(self) -> None:
+        """Something unexpected broke a start or an end: drop the conversation (still asked to stop, within its
+        limits), tell the user and put the orb back to rest, so the next press starts afresh."""
+        self._live_gen += 1  # whatever it still does no longer owns the orb
+        live, self.live = self.live, None
+        events, self._live_events = self._live_events, None
+        if events is not None:
+            events.active = False
+        if live is not None:
+            stopping = asyncio.ensure_future(within(live.stop("failed"), LIVE_STOP_S))
+            stopping.add_done_callback(lambda t: t.cancelled() or t.exception())
+        self._clear_pause()
+        self.bridge.liveMuted.emit(False)
+        self.bridge.pointerRelease.emit()
+        self.bridge.notice.emit("error", N_("Something went wrong inside Voxling, so the conversation ended."),
+                                N_("Start a new one. The details are in the log file."))
+        self._live_failed(N_("Could not start"))
 
     def _abandon_live(self, what: str) -> None:
         """A conversation did not finish starting or ending in time: drop it and show the orb at rest.
@@ -1194,6 +1243,7 @@ class Controller(QObject):
         if live is not None:
             stopping = asyncio.ensure_future(within(live.stop("abandoned"), LIVE_STOP_S))
             stopping.add_done_callback(lambda t: t.cancelled() or t.exception())
+        self._clear_pause()
         self.bridge.liveMuted.emit(False)
         self.bridge.liveState.emit("off", "")
         self.bridge.pointerRelease.emit()
@@ -1246,6 +1296,7 @@ class Controller(QObject):
             return
         if self.busy():
             self._emergency_stop(False)
+        self._clear_pause()  # a new conversation never starts under an old "Paused"
         self._quiet()
         if self._listening:
             self._listening = False
@@ -1292,10 +1343,28 @@ class Controller(QObject):
             start = asyncio.ensure_future(session.start())
             self._live_start = start  # Esc twice or a second press cancels it while it connects
             try:
-                await start
+                await self._await_start(start)
             finally:
                 if self._live_start is start:
                     self._live_start = None
+        except _StartTimedOut:
+            if mine != self._live_gen:
+                return  # left behind meanwhile: a newer press owns the orb
+            # Every step inside has its own limit; this catches whatever was not bounded (21 Dec: a setup send).
+            self._live_gen += 1  # left behind: whatever it still does no longer owns the orb
+            self.live = None
+            self._live_events = None
+            events.active = False
+            if backend is not None:
+                closing = asyncio.ensure_future(within(backend.close(), 2.0))
+                closing.add_done_callback(lambda t: t.cancelled() or t.exception())
+            if session is not None and start is not None:
+                start.add_done_callback(lambda t, s=session: self._end_late_start(t, s))
+            self._clear_pause()
+            self.bridge.notice.emit("error", N_("The conversation could not connect in time."),
+                                    N_("Check your internet connection and try again."))
+            self._live_failed(CONNECT_LABEL)
+            return
         except asyncio.CancelledError:
             me = asyncio.current_task()
             if start is None or not start.cancelled() or (me is not None and me.cancelling()):
@@ -1316,8 +1385,10 @@ class Controller(QObject):
                 return  # left behind: a newer press owns the orb
             self.live = None
             self._live_events = None
+            log.warning("the conversation could not start: %s%s", getattr(exc, "kind", "") or type(exc).__name__,
+                        " (retryable)" if exc.retryable else "")
             self.bridge.notice.emit("error", str(exc), exc.hint)
-            self._live_failed(N_("Could not start"))
+            self._live_failed(CONNECT_LABEL if exc.retryable else N_("Could not start"))
         except Exception as exc:
             if mine != self._live_gen:
                 log.warning("a conversation left behind failed to start: %s", type(exc).__name__)
@@ -1349,17 +1420,68 @@ class Controller(QObject):
                 await self._stop_live()  # Esc twice came while it was connecting: it must not stay open
 
     def _watch_live(self, state: str) -> None:
-        """The conversation can end by itself (silence, the time limit, the service closing)."""
+        """The conversation can end by itself (silence, the time limit, the service closing). Each of its states
+        also lets the orb's "Paused" follow the real pause ("continue" said in the conversation resumes it)."""
+        if self._touch_paused:
+            keeper = keeper_of(self.input)
+            if keeper is None or not keeper.paused:
+                self._show_unpaused()
         if state == "off" and self.live is not None and not self.live_running():
             self.live = None
             self._live_events = None
             self.bridge.liveMuted.emit(False)
             self.bridge.historyChanged.emit()
             private.conversation_ended()  # it ended by itself: a private one ends with it
+            self._clear_pause()
+
+    async def _await_start(self, start: asyncio.Future) -> None:
+        """``await start`` for at most ``LIVE_START_S``; past it, log where it waited and raise ``_StartTimedOut``.
+        Cancelling the caller cancels the start, as ``await`` does."""
+        try:
+            done, _ = await asyncio.wait({start}, timeout=LIVE_START_S)
+        except asyncio.CancelledError:
+            start.cancel()
+            raise
+        if start in done:
+            start.result()  # its error, or CancelledError when a press or Esc twice cancelled it
+            return
+        log_stacks(log, f"the conversation did not finish starting within {LIVE_START_S:.0f} s", start)
+        start.cancel()
+        await asyncio.wait({start}, timeout=0.5)  # it unwinds at once, or is left behind
+        start.add_done_callback(lambda t: t.cancelled() or t.exception())
+        raise _StartTimedOut()
+
+    def _end_late_start(self, start: asyncio.Future, session: Any) -> None:
+        """A start that was dropped for taking too long finished after all: nobody holds it, so it must not stay
+        open (it would keep sending the microphone and the screen)."""
+        if start.cancelled() or start.exception() is not None:
+            return
+        log.info("a conversation dropped while starting finished late; ending it")
+        stopping = asyncio.ensure_future(within(session.stop("abandoned"), LIVE_STOP_S))
+        stopping.add_done_callback(lambda t: t.cancelled() or t.exception())
+
+    def _clear_pause(self) -> None:
+        """A pause by the user's touch (``win.handback``) belongs to the conversation or task it paused: when that
+        ends, or a new one starts, the pause is forgotten and the orb stops showing "Paused". On the brain loop."""
+        keeper = keeper_of(self.input)
+        if keeper is not None:
+            try:
+                keeper.forget_pause()
+            except Exception:
+                log.warning("forgetting a pause failed", exc_info=True)
+        self._show_unpaused()
+
+    def _show_unpaused(self) -> None:
+        if not self._touch_paused:
+            return
+        self._touch_paused = False
+        working = self.busy() and self._task is not asyncio.current_task()
+        self.bridge.companionState.emit("working" if working else "idle", "")
 
     def _live_failed(self, label: str) -> None:
         self.bridge.liveState.emit("error", label)
-        self.loop.call_later(4.0, lambda: None if self.live_running() else self.bridge.liveState.emit("off", ""))
+        self.loop.call_later(LIVE_ERROR_SHOWN_S,
+                             lambda: None if self.live_running() else self.bridge.liveState.emit("off", ""))
 
     async def _stop_live(self) -> None:
         await self._end_live(*self._detach_live())
@@ -1397,6 +1519,8 @@ class Controller(QObject):
             if self.live is None and not self._private_keep:
                 private.conversation_ended()  # a private conversation ends with it (unless always private)
             self._private_keep = False
+            if self.live is None:
+                self._clear_pause()  # "Paused" never outlives the conversation (a newer one has cleared it already)
         self.bridge.historyChanged.emit()
         if mine != self._live_gen or self.live is not None:
             # This end was left behind as stuck meanwhile, or the user started a new conversation
@@ -1627,6 +1751,7 @@ class Controller(QObject):
         from .win.handback import PAUSED_KEYS, PAUSED_MOUSE
 
         message = PAUSED_KEYS if keeper.pause_kind == "keys" else PAUSED_MOUSE
+        self._touch_paused = True  # cleared when they say continue, or when the conversation or task ends
         self.bridge.companionState.emit("paused", N_("Paused"))
         if self.live_running():
             self.bridge.bubble.emit(message, 8000)
@@ -1648,6 +1773,7 @@ class Controller(QObject):
         if is_resume(text):
             keeper.resume()
             self.bridge.bubble.emit(RESUMED, 2500)
+            self._touch_paused = False
             self.bridge.companionState.emit("working" if self.busy() else "idle", "")
             return True
         if not is_filler(text):
