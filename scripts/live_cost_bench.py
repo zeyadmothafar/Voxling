@@ -5,6 +5,11 @@
     python scripts/live_cost_bench.py --out bench.json --label before
     python scripts/live_cost_bench.py --src ../base/src     # another copy of Voxling (a checkout of an older commit)
     python scripts/live_cost_bench.py --sizes                # only the instruction and tool sizes (free)
+    python scripts/live_cost_bench.py --chains               # six long chains (CHAINS) instead of CASES; --all: both
+    python scripts/live_cost_bench.py --voice                # each request spoken (Windows' own voice), not typed
+    python scripts/live_cost_bench.py --all --lean --worker gemini-3.5-flash-lite   # lean live + the job worker
+    python scripts/live_cost_bench.py --chains --act-lists   # act lists what is on screen after a scroll (lever 2)
+    python scripts/live_cost_bench.py --thinking minimal     # the live model's thinking level
 
 It builds the system instruction and the tool declarations the way ``LiveSession.start`` does (background
 mode, English, memory off, camera off, every registered skill), opens a real connection with
@@ -22,7 +27,12 @@ result), Google's own token counts, and the cost two ways:
   Google bills: checked against AI Studio's bill for 18-20 Dec 2026 (within 8% a day),
 - ``counted``: ``promptTokenCount`` priced in full, for reference only. On gemini-4-live it is about twice the
   details (the instruction and the tools are counted again) and about twice the bill.
-It also checks accuracy: the skill (or tool) each request should use, and that the request finished.
+It also checks accuracy: the skill (or tool) each request should use, every part of a chain (``needs``), the
+answer (``said_has``), and that the request finished. When the model stops before that, the bench sends the
+session's own "not finished yet" reminder (``--remind``, 2 by default), as the app does. Chains run against a
+small fake world (``NavWorld``): a list read two items at a time by scrolling, an inbox whose mails open on a click.
+With ``--worker MODEL`` a job handed to task runs on the real job worker (``brain/live/job_worker.py``) against
+the same fakes, and its model calls are added (``worker_usd``).
 "gens" counts tool results plus one, so calls the model makes side by side in one reply count once each.
 A typed request is billed about $0.01-0.05 with gemini-4-live; ``--max-usd`` stops starting new ones past a limit.
 """
@@ -67,6 +77,8 @@ class Case:
     args_has: tuple[str, ...] = ()  # argument names the expected skill call should carry
     app: str = ""  # the app the note is about: its rules ride along, as LiveTools.watch_screen sends them
     said_has: tuple[str, ...] = ()  # the answer must contain one of these (case does not matter)
+    needs: tuple[tuple[str, ...], ...] = ()  # each group: one of these skills must be used (a chain's parts)
+    world: str = ""  # a NavWorld for act/look/find (see WORLDS)
 
 
 CASES: list[Case] = [
@@ -87,6 +99,102 @@ CASES: list[Case] = [
          "files.read, one after the other, then tell me which one mentions the code word ZEBRA.",
          ("files.read", "files.find_and_read"), said_has=("report3", "report 3", "third", "three")),
 ]
+
+STOCK_NOTE = ('[Voxling] In front: stockview, window "Laptops - Stock Viewer". Controls: e1 field "Filter"; e4 '
+              'button "Sort by"; e5 list "Items". Use these refs directly in act (click @e7); they stay valid while '
+              "this window stays.")
+OUTLOOK_NOTE = ('[Voxling] In front: outlook, window "Inbox - Outlook". Controls: e1 field "Search"; e2 button "New '
+                'email"; e5 list item "Quarterly numbers, 9:12"; e6 list item "Lunch on Friday?, 8:40"; e7 list item '
+                '"Invoice 2291, Yesterday". Use these refs directly in act (click @e7); they stay valid while this '
+                "window stays.")
+
+# Long chains, the kind real conversations have (log of 18-21 Dec 2026: 8% of requests had 6 to 39 steps and made
+# about half of all tool results; most were act/look loops on a page, the rest several skills in a row).
+CHAINS: list[Case] = [
+    Case("Find the newest PDF in my Downloads folder, read it, and write a short summary of it into a new Word "
+         "document on my Desktop.", ("files.find", "files.find_and_read", "files.read", "office.word_new"),
+         needs=(("files.find", "files.find_and_read", "files.read"), ("office.word_new", "files.write"))),
+    Case("Sort this sheet by Amount, add a total row under it, then make a bar chart of the amounts by name.",
+         ("office.excel_sort",), note=EXCEL_NOTE, app="excel",
+         needs=(("office.excel_sort",), ("office.excel_total_row",), ("office.excel_chart",))),
+    Case("Search the web for the three best-rated budget laptops this year and put them in a table in a new Word "
+         "document.", ("web.search", "office.word_new"), needs=(("web.search", "web.read"), ("office.word_new",))),
+    Case("Read report.docx on my Desktop, make a five-slide deck from it, and put the deck in a Gmail draft to "
+         "dana@example.com.", ("office.word_read", "files.read", "office.ppt_new"),
+         needs=(("office.word_read", "files.read", "files.find_and_read"), ("office.ppt_new",),
+                ("web.mail_with_files", "web.mail_draft", "web.mail_attach"))),
+    Case("Scroll through this list and tell me the name and price of the cheapest laptop in it.",
+         ("tool:act", "tool:look"), note=STOCK_NOTE, app="stockview", world="shop",
+         said_has=("279",)),
+    Case("Open the three emails at the top of my inbox one by one and tell me who sent each.",
+         ("tool:act", "office.outlook_read"), note=OUTLOOK_NOTE, app="outlook", world="mail",
+         said_has=("Priya",)),
+]
+
+SHOP_ITEMS = [("HP 15 Laptop", "$449"), ("Acer Aspire 3", "$329"), ("ASUS Vivobook Go", "$389"),
+              ("Dell Inspiron 15", "$499"), ("Lenovo IdeaPad 1", "$279"), ("Samsung Galaxy Book4", "$549"),
+              ("MSI Modern 14", "$399"), ("Microsoft Surface Laptop Go", "$599")]
+MAILS = {"e5": ("Quarterly numbers", "Priya Shah"), "e6": ("Lunch on Friday?", "Tom Becker"),
+         "e7": ("Invoice 2291", "Billing at Contoso")}
+
+
+class NavWorld:
+    """A window that answers act, look and find: a shop page read two items at a time by scrolling, or an inbox
+    whose emails open on a click. act lists the controls only when another window comes to the front, as
+    ``LiveTools._outcome`` does; ``act_lists`` (lever 2) makes it list what changed after a scroll too."""
+
+    act_lists = False
+
+    def __init__(self, kind: str) -> None:
+        self.kind, self.pos, self.open = kind, 0, ""
+
+    def controls(self) -> list[str]:
+        if self.kind == "shop":
+            rows = SHOP_ITEMS[self.pos * 2:self.pos * 2 + 2]
+            out = ['e1 field "Filter"', 'e4 button "Sort by"']
+            for i, (name, price) in enumerate(rows):
+                out += [f'e{10 + self.pos * 4 + i * 2} link "{name}"', f'e{11 + self.pos * 4 + i * 2} text "{price}"']
+            out.append("(end of the list)" if self.pos >= 3 else '(more below: scroll down)')
+            return out
+        if self.open:
+            subject, sender = MAILS[self.open]
+            return ['e2 button "Back to Inbox"', f'e20 text "{subject}"', f'e21 text "From: {sender}"',
+                    'e22 document "Message body"']
+        return [f'{ref} list item "{subj}"' for ref, (subj, _) in MAILS.items()]
+
+    def title(self) -> str:
+        if self.kind == "shop":
+            return "Laptops - Stock Viewer"
+        return f"{MAILS[self.open][0]} - Message" if self.open else "Inbox - Outlook"
+
+    def act(self, args: dict) -> dict:
+        raw = args.get("lines") or args.get("text") or ""
+        lines = raw if isinstance(raw, list) else str(raw).splitlines()
+        before, moved = self.title(), False
+        for line in lines:
+            low = str(line).lower()
+            if "scroll" in low and self.kind == "shop":
+                self.pos = max(0, min(3, self.pos + (-1 if "up" in low else 1)))
+                moved = True
+            for ref in MAILS:
+                if f"@{ref}" in low and self.kind == "mail":
+                    self.open = ref
+            if ("@e2" in low or "back" in low or "escape" in low or "alt+left" in low) and self.kind == "mail":
+                self.open = ""
+        out: dict[str, Any] = {"ok": True, "results": [f"{line}: done." for line in lines],
+                               "screen": f'In front: {self.kind}, window "{self.title()}".'}
+        if self.title() != before:
+            out["controls"] = "Controls: " + "; ".join(self.controls()) + "."
+        elif moved and self.act_lists:
+            out["on_screen"] = "\n".join(self.controls())  # as LiveTools._outcome lists it after a scroll
+        return out
+
+    def look(self) -> dict:
+        return {"screen": f'In front: {self.kind}, window "{self.title()}".', "elements": "\n".join(self.controls())}
+
+
+WORLDS: dict[str, NavWorld] = {}
+
 
 LONG_TEXT = " ".join(f"Line {i}: quarterly figures for region {i % 9} rose by {i % 13} percent against plan."
                      for i in range(420))  # about 6,000 tokens
@@ -139,6 +247,16 @@ SKILL_DATA: dict[str, dict[str, Any]] = {
     "web.mail_draft": {"draft": "open", "attached": ["Presentation1.pptx"]},
     "web.mail_with_files": {"draft": "open", "attached": ["Presentation1.pptx"]},
     "web.calendar": {"opened": True, "date": "tomorrow", "start": "10:00", "saved": False},
+    "office.word_new": {"document": "Document1", "saved": "C:\\Users\\Test\\Desktop\\Summary.docx"},
+    "office.excel_total_row": {"row": 13, "total": 5310.5},
+    "office.excel_chart": {"chart": "Chart 1", "kind": "bar", "series": 11},
+    "office.word_read": {"path": "C:\\Users\\Test\\Desktop\\report.docx", "text": "Q3 report. Revenue rose 12% "
+                         "to 4.1 million. Costs fell 3%. Two new markets: Spain and Poland. Hiring paused. Outlook: "
+                         "steady growth in Q4, a new product in January."},
+    "web.search": {"results": [{"title": "Best budget laptops 2026", "snippet": "Acer Aspire 3 (4.6 stars, $329), "
+                   "Lenovo IdeaPad 1 (4.5, $279), ASUS Vivobook Go (4.4, $389)"}]},
+    "web.mail_attach": {"draft": "open", "attached": ["Presentation1.pptx"]},
+    "office.outlook_read": {"error": "No skill reads Outlook messages one by one; use the screen."},
 }
 
 
@@ -147,7 +265,13 @@ def fake_result(name: str, args: dict[str, Any], screen: FakeScreen) -> dict[str
     if name == "skill":
         skill = str(args.get("name") or "")
         screen.changed()
-        data = read_text(args.get("args") or {}) if skill in ("files.read", "files.find_and_read") else \
+        data = read_text(args.get("args") or {}) if skill in ("files.read", "files.find_and_read") and \
+            "report" in json.dumps(args.get("args") or {}) and "docx" not in json.dumps(args.get("args") or {}) else \
+            SKILL_DATA["office.word_read"] if skill in ("files.read", "files.find_and_read") and \
+            "docx" in json.dumps(args.get("args") or {}) else \
+            {"path": "C:\\Users\\Test\\Downloads\\Statement-Nov.pdf", "text": "Bank statement for November. "
+             "Opening balance 2,310.20, closing 1,985.75. Largest payment: rent 1,150.00."} \
+            if skill in ("files.read", "files.find_and_read") else \
             SKILL_DATA.get(skill, {"result": "ok"})
         out = {"ok": True, "skill": skill, "status": "done", "summary": f"{skill} finished.", "data": data,
                "verified": True, "seen": "the change is on the screen"}
@@ -156,6 +280,16 @@ def fake_result(name: str, args: dict[str, Any], screen: FakeScreen) -> dict[str
         except ImportError:
             return out
         return topics.with_rules(out, RULES_SENT)  # as LiveTools.call does
+    world = WORLDS.get("now")
+    if world is not None and name in ("act", "look", "find"):
+        screen.changed()
+        if name == "act":
+            return world.act(args)
+        if name == "look":
+            return world.look()
+        target = str(args.get("target") or args.get("text") or "").lower()
+        hit = next((c for c in world.controls() if target and target.split()[0] in c.lower()), "")
+        return {"ok": bool(hit), "ref": hit.split(" ", 1)[0] if hit else "", "found": bool(hit)}
     if name == "act":
         screen.changed()
         lines = str(args.get("lines") or args.get("text") or "").splitlines() or ["(step)"]
@@ -193,18 +327,28 @@ def _rules_result(name: str, args: dict[str, Any]) -> dict[str, Any] | None:
 
 
 SKILL_NAMES: set[str] = set()
+REGISTRY: dict[str, Any] = {}
+LIVE_TOOLS = {"act", "look", "find", "check", "say", "draw", "confirm", "task", "mode", "private", "skill", "rules",
+              "screen_job", "undo", "share", "workflow"}
 
 
-def build() -> tuple[str, list[Any]]:
-    """The instruction and tools as ``LiveSession.start`` builds them (background mode, English, memory off)."""
+THINKING = ""  # --thinking LEVEL: the live model's thinking level (minimal, low...); "" the service's default
+LEAN = False  # --lean: the live model only talks and hands every job to the worker (needs --worker)
+
+
+def build(lean: bool = False) -> tuple[str, list[Any]]:
+    """The instruction and tools as ``LiveSession.start`` builds them (background mode, English, memory off);
+    ``lean``: the lean live model's."""
     from voxling.skills.base import load_all
     from voxling.skills.runner import catalogue
 
     registry = load_all()
+    REGISTRY.update(registry)
     names = sorted(registry)
     SKILL_NAMES.update(names)
-    instruction = system_instruction("background", "en", catalogue(registry), "match", web_search=True,
-                                     fallback="", talk="little", subscriber=False)
+    extra = {"lean": True} if lean else {}
+    instruction = system_instruction("background", "en", "" if lean else catalogue(registry), "match", web_search=True,
+                                     fallback="", talk="little", subscriber=False, **extra)
     instruction += ("\nThe camera is off in Settings: you have no camera tool. If the user asks you to "
                     "look through the camera, tell them they can turn on \"Let Voxling look through the "
                     "camera\" in Settings > Privacy.")
@@ -212,7 +356,7 @@ def build() -> tuple[str, list[Any]]:
                     "'show my preferences' or 'search my history for ...', let the user check the "
                     "local notice. Do not write a file, search the web, or claim a preference was saved.")
     instruction += WORKFLOW_INSTRUCTION
-    specs = list(tool_specs(names, recall=False, remember=False, camera=False, share=True)) + [workflow_spec()]
+    specs = list(tool_specs(names, recall=False, remember=False, camera=False, share=True, **extra)) + [workflow_spec()]
     return instruction, specs
 
 
@@ -252,6 +396,13 @@ class Result:
     said: str = ""
     calls: list[str] = field(default_factory=list)
     raw: list[dict] = field(default_factory=list)
+    worker_usd: float = 0.0  # the job worker's model calls (lever 1), on top of billed_usd
+    worker_calls: int = 0
+    worker_in: int = 0
+    worker_cached: int = 0
+    worker_steps: int = 0
+    delegated: str = ""  # how a job handed to task ended
+    reminders: int = 0  # "not finished yet" reminders sent (the session's UNFINISHED_TEXT)
 
 
 def costs(meta: dict[str, Any]) -> tuple[float, float, float, int, int]:
@@ -301,9 +452,109 @@ def read_key() -> str:
     return _read(CredentialStore(), "gemini")
 
 
+REMIND = 2  # --remind N: "not finished yet" reminders per request, as the session sends (0: none)
+
+
+def satisfied(case: Case, res: "Result") -> bool:
+    """The oracle for reminders: every part of a chain was done, and the answer has what was asked."""
+    used = {n for n, _ in res.skills}
+    if case.needs and not all(used & set(group) for group in case.needs):
+        return False
+    if case.said_has and not any(w.lower() in res.said.lower() for w in case.said_has):
+        return False
+    return True
+
+
+VOICE = False  # --voice: each request is spoken (Windows' own text-to-speech, 16 kHz), not typed
+WORKER: dict[str, Any] = {}  # --worker MODEL: task op delegate runs the job worker (lever 1) on this model
+
+
+def speech_pcm(text: str) -> bytes:
+    """16 kHz mono 16-bit speech of ``text`` from Windows' built-in voice (free, nothing leaves the PC)."""
+    import hashlib
+    import subprocess
+    import tempfile
+    import wave
+
+    folder = Path(tempfile.gettempdir()) / "voxling-bench-voice"
+    folder.mkdir(exist_ok=True)
+    wav = folder / (hashlib.sha1(text.encode("utf-8")).hexdigest()[:16] + ".wav")
+    if not wav.exists():
+        script = ("Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+                  "$f = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, "
+                  "[System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]"
+                  "::Mono); $s.SetOutputToWaveFile($env:BENCH_WAV, $f); $s.Speak($env:BENCH_TEXT); $s.Dispose()")
+        subprocess.run(["powershell", "-NoProfile", "-Command", script], check=True,
+                       env={**os.environ, "BENCH_WAV": str(wav), "BENCH_TEXT": text})
+    with wave.open(str(wav)) as w:
+        return w.readframes(w.getnframes())
+
+
+async def speak(b: Any, text: str) -> None:
+    """Send the spoken request at the microphone's pace (40 ms chunks), with silence around it."""
+    chunk = 1280
+    pcm = bytes(chunk * 12) + speech_pcm(text) + bytes(chunk * 40)
+    for i in range(0, len(pcm), chunk):
+        await b.send_audio(pcm[i:i + chunk])
+        await asyncio.sleep(0.04)
+
+
+def bench_step(res: "Result", name: str, args: dict[str, Any], screen: FakeScreen) -> dict[str, Any]:
+    """One tool call (from the live model or the job worker) answered by the fakes, and noted in ``res``."""
+    res.tools.append(name)
+    if name in SKILL_NAMES:  # a skill called by its own name: the app runs it as that skill
+        res.skills.append((name, dict(args)))
+        return fake_result("skill", {"name": name, "args": dict(args)}, screen)
+    res.calls.append(f"{name}({json.dumps(args, ensure_ascii=False)[:120]})")
+    if name not in LIVE_TOOLS and str(args.get("name") or "") in SKILL_NAMES:
+        name = "skill"  # a skill family called as a tool ("office", name and args inside): LiveTools runs the skill
+    if name == "skill":  # as LiveTools.skill reads them: fields beside name, or args as text or an object
+        extra = {k: v for k, v in args.items() if k not in ("name", "args")}
+        raw = extra or args.get("args") or {}
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw or "{}")
+            except ValueError:
+                raw = {}
+        res.skills.append((str(args.get("name") or ""), raw if isinstance(raw, dict) else {}))
+        return fake_result("skill", {**args, "args": res.skills[-1][1]}, screen)
+    return fake_result(name, args, screen)
+
+
+async def run_job(res: "Result", text: str, screen: FakeScreen, instruction: str, specs: list[Any]) -> str:
+    """task op delegate: the job worker (lever 1) does the steps on the fakes; the note the live model gets."""
+    if not WORKER:
+        res.delegated = "not simulated"
+        return "[Voxling] The job failed: the planner is not simulated in this bench."
+    from voxling.brain.live import job_worker
+
+    async def step(name: str, args: dict) -> dict:
+        res.worker_steps += 1
+        return bench_step(res, name, args, screen)
+
+    def book(model: str, usage: Any, usd: float) -> None:
+        res.worker_in += usage.input_tokens
+        res.worker_cached += usage.cached_tokens
+
+    model = WORKER.get("model_obj")  # one for the whole run, as LiveTools keeps one per conversation (its cache)
+    if model is None:
+        model = WORKER["model_obj"] = job_worker.GeminiWorkerModel(WORKER["key"], WORKER["model"])
+    worker = job_worker.JobWorker(model, system=instruction, tools=specs, step=step, book=book, skills=REGISTRY)
+    out = await worker.run(text, WORKER.get("background", ""))
+    res.worker_usd += out.usd
+    res.worker_calls += out.calls
+    res.delegated = out.state
+    note = getattr(job_worker, "job_note", None)
+    return note(out) if note else f"[Voxling] The job ended ({out.state}): {out.summary}"
+
+
 async def run_case(b: BenchBackend, events: Any, case: Case, screen: FakeScreen, *, frames: bool,
-                   quiet_s: float = 2.5, limit_s: float = 90.0) -> Result:
+                   quiet_s: float = 2.5, limit_s: float = 150.0, instruction: str = "",
+                   specs: list[Any] | None = None) -> Result:
     res = Result(case.text)
+    WORLDS.clear()
+    if case.world:
+        WORLDS["now"] = NavWorld(case.world)
     if case.note:
         note = case.note
         try:
@@ -317,7 +568,10 @@ async def run_case(b: BenchBackend, events: Any, case: Case, screen: FakeScreen,
         await asyncio.sleep(0.3)
     used_before = len(b.raw_usage)
     t0 = time.monotonic()
-    await b.send_text(case.text)
+    if VOICE:
+        await speak(b, case.text)
+    else:
+        await b.send_text(case.text)
     res.gens = 1
     pending = 0
     done_at: float | None = None
@@ -327,6 +581,18 @@ async def run_case(b: BenchBackend, events: Any, case: Case, screen: FakeScreen,
         if now - t0 > limit_s:
             break
         if done_at is not None and pending == 0 and now - done_at > quiet_s:
+            if REMIND and res.reminders < REMIND and not satisfied(case, res):
+                # As the session does when the model stops before the request is done (UNFINISHED_TEXT); here an
+                # oracle (the case's own checks) stands in for the session's decision model.
+                said, did = bool(res.said.strip()), bool(res.tools)
+                missing = "You said what you would do next but did not call the tool. " if said and not did else ""
+                await b.send_text(f"(Voxling: the user's request is not finished yet: \"{case.text[:300]}\". "
+                                  f"{missing}Continue only the missing steps. Never repeat completed actions or open "
+                                  "another draft.)")
+                res.reminders += 1
+                res.gens += 1
+                done_at = None
+                continue
             res.finished = True
             break
         if frames and pending == 0 and done_at is None and now - last_frame >= 1.0 and screen.sent != screen.version:
@@ -340,25 +606,17 @@ async def run_case(b: BenchBackend, events: Any, case: Case, screen: FakeScreen,
             continue
         if ev.kind == "tool_call":
             done_at = None
-            res.tools.append(ev.name)
-            if ev.name in SKILL_NAMES:  # a skill called by its own name: the app runs it as that skill
-                res.skills.append((ev.name, dict(ev.args)))
-                result = fake_result("skill", {"name": ev.name, "args": dict(ev.args)}, screen)
+            args = dict(ev.args) if isinstance(ev.args, dict) else {}
+            if ev.name == "task" and args.get("op") == "delegate":
+                res.tools.append("task")
+                quiet = bool(WORKER.get("quiet_start"))
+                await b.send_tool_result(ev.call_id, ev.name, {"started": True}, quiet=quiet)
+                res.gens += 0 if quiet else 1
+                note = await run_job(res, str(args.get("text") or case.text), screen, instruction, specs or [])
                 res.gens += 1
-                await b.send_tool_result(ev.call_id, ev.name, result)
+                await b.send_text(note)
                 continue
-            res.calls.append(f"{ev.name}({json.dumps(ev.args, ensure_ascii=False)[:120]})")
-            if ev.name == "skill":  # as LiveTools.skill reads them: fields beside name, or args as text or an object
-                extra = {k: v for k, v in ev.args.items() if k not in ("name", "args")}
-                raw = extra or ev.args.get("args") or {}
-                if isinstance(raw, str):
-                    try:
-                        raw = json.loads(raw or "{}")
-                    except ValueError:
-                        raw = {}
-                res.skills.append((str(ev.args.get("name") or ""), raw if isinstance(raw, dict) else {}))
-            result = fake_result(ev.name, {**ev.args, "args": res.skills[-1][1]} if ev.name == "skill" and res.skills
-                                 else ev.args, screen)
+            result = bench_step(res, ev.name, args, screen)
             res.gens += 1
             await b.send_tool_result(ev.call_id, ev.name, result)
         elif ev.kind == "turn_complete":
@@ -393,7 +651,13 @@ async def run_case(b: BenchBackend, events: Any, case: Case, screen: FakeScreen,
     else:
         res.picked = not res.tools
         res.args_ok = res.picked
+    if case.needs:
+        used = {n for n, _ in res.skills}
+        res.picked = all(used & set(group) for group in case.needs)
+        res.args_ok = res.picked
     if case.said_has:
+        if not case.needs and case.world:
+            res.picked = res.args_ok = True  # a screen chain: only the answer counts
         res.args_ok = res.args_ok and any(w.lower() in res.said.lower() for w in case.said_has)
     return res
 
@@ -402,9 +666,14 @@ async def bench(cases: list[Case], *, frames: bool, max_usd: float) -> dict[str,
     key = read_key()
     if not key:
         raise SystemExit("No Gemini key is saved in Windows Credential Manager.")
-    instruction, specs = build()
-    b = BenchBackend(api_key=key, language="en")
-    await b.connect(instruction, specs)
+    instruction, specs = build()  # what the job worker works by (the full live instruction and tools)
+    live_instruction, live_specs = build(lean=True) if LEAN else (instruction, specs)
+    b = BenchBackend(api_key=key, language="en", **({"thinking_level": THINKING} if THINKING else {}))
+    if LEAN:
+        from voxling.brain.live.gemini import LEAN_CONTEXT_TOKENS
+
+        b.context_tokens = LEAN_CONTEXT_TOKENS  # as LiveSession.start sets it for a lean conversation
+    await b.connect(live_instruction, live_specs)
     events: asyncio.Queue = asyncio.Queue()
 
     async def pump() -> None:  # a cancelled wait must not end the backend's event stream
@@ -421,24 +690,27 @@ async def bench(cases: list[Case], *, frames: bool, max_usd: float) -> dict[str,
             if spent >= max_usd:
                 print(f"stopping: {spent:.3f} USD spent, the limit is {max_usd:.2f}")
                 break
-            r = await run_case(b, events, case, screen, frames=frames)
-            spent += r.billed_usd
+            r = await run_case(b, events, case, screen, frames=frames, instruction=instruction, specs=specs)
+            spent += r.billed_usd + r.worker_usd
             results.append(r)
             skills = ", ".join(n for n, _ in r.skills) or "-"
             print(f"{i:2} gens={r.gens:2} turns={r.turns} prompt={r.prompt:7} listed={r.listed:7} img={r.image:5} "
                   f"frames={r.frames:2} meter=${r.meter_usd:.4f} billed=${r.billed_usd:.4f} "
                   f"pick={'ok' if r.picked else 'MISS'} args={'ok' if r.args_ok else 'MISS'} "
                   f"done={'yes' if r.finished else 'NO'} {r.seconds:4.1f}s tools={','.join(r.tools) or '-'} "
-                  f"skills={skills} said={' '.join(r.said.split())[:160]!r}", flush=True)
+                  f"skills={skills} worker=${r.worker_usd:.4f}/{r.worker_calls} calls/{r.worker_cached}c of {r.worker_in} "
+                  f"job={r.delegated or '-'} rem={r.reminders} said={' '.join(r.said.split())[:160]!r}", flush=True)
     finally:
         await b.close()
         pumping.cancel()
+        if WORKER.get("model_obj") is not None:
+            await WORKER.pop("model_obj").aclose()
     n = len(results) or 1
     gens = sum(r.gens for r in results)
     summary = {
-        "instruction_bytes": len(instruction.encode("utf-8")),
+        "instruction_bytes": len(live_instruction.encode("utf-8")),
         "tool_bytes": len(json.dumps([{"name": t.name, "description": t.description, "parameters": t.parameters}
-                                      for t in specs], ensure_ascii=False, separators=(",", ":")).encode("utf-8")),
+                                      for t in live_specs], ensure_ascii=False, separators=(",", ":")).encode("utf-8")),
         "requests": len(results),
         "generations": gens,
         "turns": sum(r.turns for r in results),
@@ -449,8 +721,14 @@ async def bench(cases: list[Case], *, frames: bool, max_usd: float) -> dict[str,
         "meter_usd": round(sum(r.meter_usd for r in results), 4),
         "billed_usd": round(sum(r.billed_usd for r in results), 4),
         "counted_usd": round(sum(r.counted_usd for r in results), 4),
+        "worker_usd": round(sum(r.worker_usd for r in results), 4),
+        "worker_calls": sum(r.worker_calls for r in results),
+        "total_usd": round(sum(r.billed_usd + r.worker_usd for r in results), 4),
         "billed_usd_per_request": round(sum(r.billed_usd for r in results) / n, 5),
+        "total_usd_per_request": round(sum(r.billed_usd + r.worker_usd for r in results) / n, 5),
         "billed_usd_per_hour": round(sum(r.billed_usd for r in results) / n * REQUESTS_PER_HOUR, 2),
+        "total_usd_per_hour": round(sum(r.billed_usd + r.worker_usd for r in results) / n * REQUESTS_PER_HOUR, 2),
+        "reminders": sum(r.reminders for r in results),
         "picked": sum(r.picked for r in results),
         "args_ok": sum(r.args_ok for r in results),
         "finished": sum(r.finished for r in results),
@@ -468,6 +746,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--label", default="")
     p.add_argument("--sizes", action="store_true", help="only print the instruction and tool sizes (free)")
     p.add_argument("--src", default="", help="the src folder of the Voxling to measure (default: this one)")
+    p.add_argument("--chains", action="store_true", help="the long-chain requests (CHAINS) instead of CASES")
+    p.add_argument("--all", action="store_true", help="CASES and CHAINS together")
+    p.add_argument("--voice", action="store_true", help="speak each request (Windows text-to-speech) instead of typing")
+    p.add_argument("--worker", default="", help="run task op delegate on the job worker with this model "
+                   "(e.g. gemini-4-hydrogen); without it a delegated job is not simulated")
+    p.add_argument("--remind", type=int, default=2, help="reminders when a request stops unfinished (0: none)")
+    p.add_argument("--lean", action="store_true", help="the lean live model: it only talks, the worker does every job")
+    p.add_argument("--thinking", default="", help="the live model's thinking level, e.g. minimal")
+    p.add_argument("--act-lists", action="store_true", help="act lists the controls after a scroll (lever 2)")
     p.add_argument("--trim", default="", help="trigger,target tokens of the context trim, e.g. 40000,20000")
     args = p.parse_args(argv)
     if args.trim:
@@ -475,13 +762,19 @@ def main(argv: list[str] | None = None) -> int:
 
         gemini.CONTEXT_TRIGGER_TOKENS, gemini.CONTEXT_TARGET_TOKENS = (int(x) for x in args.trim.split(","))
     if args.sizes:
-        instruction, specs = build()
+        instruction, specs = build(lean=args.lean)
         tool_bytes = len(json.dumps([{"name": t.name, "description": t.description, "parameters": t.parameters}
                                      for t in specs], ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
         print(f"instruction {len(instruction.encode('utf-8'))} bytes, tools {len(specs)} ({tool_bytes} bytes)")
         return 0
-    picked = [int(x) for x in args.only.split(",") if x.strip()] if args.only else list(range(1, len(CASES) + 1))
-    cases = [CASES[i - 1] for i in picked]
+    global VOICE, REMIND, LEAN, THINKING
+    VOICE, REMIND, LEAN, THINKING = args.voice, args.remind, args.lean, args.thinking
+    NavWorld.act_lists = args.act_lists
+    pool = CASES + CHAINS if args.all else CHAINS if args.chains else CASES
+    if args.worker:
+        WORKER.update(key=read_key(), model=args.worker, quiet_start=True)  # as the session sends it
+    picked = [int(x) for x in args.only.split(",") if x.strip()] if args.only else list(range(1, len(pool) + 1))
+    cases = [pool[i - 1] for i in picked]
     summary = asyncio.run(bench(cases, frames=not args.no_frames, max_usd=args.max_usd))
     summary["label"] = args.label
     print(json.dumps({k: v for k, v in summary.items() if k != "cases"}, indent=1))

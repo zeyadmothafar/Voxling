@@ -118,6 +118,9 @@ _LANGUAGES = {
 # the session's reminders repeat the request, and the language rule is in the instruction.
 CONTEXT_TRIGGER_TOKENS = 24_000
 CONTEXT_TARGET_TOKENS = 14_000
+# A lean conversation (the live model only talks; jobs run on the job worker) needs no tool history: its own past
+# speech is most of what it re-reads, as audio at four times the text price (measured 21 Dec 2026).
+LEAN_CONTEXT_TOKENS = (12_000, 7_000)
 CONTEXT_STALE_S = 10.0  # the service silent this long during a 'turn': the turn is over
 _THINKING_LEVELS = ("MINIMAL", "LOW", "MEDIUM", "HIGH")
 _SCHEMA_TYPES = {"object", "string", "array", "boolean", "integer", "number", "null"}
@@ -442,6 +445,8 @@ class GeminiLiveBackend:
         self.fresh_sessions = 0  # ... of them, fresh sessions that had to start over
         # Set by the session: what else a fresh session must know (the open request, its steps, the language).
         self.restore_note: Callable[[], str] | None = None
+        # Set by the session before connecting: (trigger, target) of the context trim; None: the module's own.
+        self.context_tokens: tuple[int, int] | None = None
 
         self._state = "new"  # new | connecting | open | reconnecting | closed
         self._ws: Any = None
@@ -709,8 +714,9 @@ class GeminiLiveBackend:
         setup["outputAudioTranscription"] = {}
         # Every turn re-reads (and bills) the whole context, so trim it early: the default trims only
         # at 80% of a very large window, which makes long conversations cost more each minute.
-        setup["contextWindowCompression"] = {"triggerTokens": str(CONTEXT_TRIGGER_TOKENS),
-                                             "slidingWindow": {"targetTokens": str(CONTEXT_TARGET_TOKENS)}}
+        trigger, target = self.context_tokens or (CONTEXT_TRIGGER_TOKENS, CONTEXT_TARGET_TOKENS)
+        setup["contextWindowCompression"] = {"triggerTokens": str(trigger),
+                                             "slidingWindow": {"targetTokens": str(target)}}
         setup["sessionResumption"] = {"handle": self._handle} if resume and self._handle else {}
         return {"setup": setup}
 
