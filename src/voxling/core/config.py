@@ -221,6 +221,10 @@ class Settings:
     # Voxling's windows and the orb show in the user's screenshots and screen sharing (Voxling's own
     # pictures never show them). Off: hidden from all capture, as before 0.4.1.
     screenshots_show_voxling: bool = True
+    # How Voxling copies the screen: "auto" (Windows Graphics Capture where its yellow border can be
+    # hidden, Windows 11; else DXGI Desktop Duplication), "wgc", "dxgi" or "gdi" (the old BitBlt copy,
+    # black for full-screen games). Each falls back to the next, GDI last.
+    capture_backend: str = "auto"
     motion: str = "system"  # system | on | off: animation, following Windows by default
     tips: bool = True  # a short tip the first time something new happens (each once)
     companion_enabled: bool = True
@@ -289,6 +293,7 @@ CHOICES: dict[str, tuple[str, ...]] = {
     "live_talk": ("little", "lot"),  # brain.live.prompt.TALK_CHOICES
     "theme": ("system", "light", "dark"),
     "motion": ("system", "on", "off"),
+    "capture_backend": ("auto", "wgc", "dxgi", "gdi"),  # win.capture.CAPTURE_BACKENDS
     "arabic_dialect": ("match", "egyptian", "gulf", "levantine", "iraqi", "maghrebi", "sudanese", "msa"),
 }
 # A language code ("en", "ar", "pt-BR") or "system"; the UI falls back to English for one it lacks.

@@ -54,7 +54,7 @@ from ...core import spending
 from ...core.branding import is_subscriber
 from ...core.config import Settings
 from ...core.text import N_, fmt, fmt_n
-from ...core.types import Frame, Provider, ProviderError, frame_diff
+from ...core.types import Frame, Provider, ProviderError, frame_changed
 from ..evidence import CHECKED_LABEL, UNCONFIRMED_LABEL, skill_verdict
 from ..memory import LIVE_SPEC, LiveHistory, allowed, local_command, model_context
 from ..receipt import JobLedger
@@ -2951,7 +2951,9 @@ class LiveSession:
                     else "[Voxling] The screen is visible again.")
             log.info("live: the screen capture is %s", "black (protected or exclusive full-screen)" if black else "visible again")
             self._spawn(self.write_context(note))
-        if self._last_frame is not None and frame_diff(self._last_frame, frame) < SAME_FRAME:
+        # Against the last frame sent: a blinking caret or a clock's digit is not worth a frame, a real
+        # change anywhere is, however small its first step (core.types.frame_changed, Frame.grid).
+        if self._last_frame is not None and not frame_changed(self._last_frame, frame, SAME_FRAME):
             return
         try:
             await d.backend.send_frame(frame.jpeg)

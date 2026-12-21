@@ -336,6 +336,7 @@ def main(argv: list[str] | None = None) -> int:
     from .win import capture as _capture
 
     _capture.set_own_windows_shown(settings.screenshots_show_voxling)  # before any window shows
+    _capture.set_capture_backend(getattr(settings, "capture_backend", "auto"))
 
     try:
         from .win.credentials import CredentialStore

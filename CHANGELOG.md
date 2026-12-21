@@ -13,6 +13,17 @@ draft releases.
 
 ### Added
 
+- **Voxling sees full-screen games and video players.** The screen is now
+  copied the way Windows' own compositor shows it (DXGI Desktop Duplication, or
+  Windows Graphics Capture on Windows 11, where its yellow border can be
+  hidden), so DirectX games, flip-model and full-screen windows no longer come
+  out black; a whole-display copy takes a few milliseconds instead of ~50. The
+  old copy stays as the fallback, and Settings > General > Screen capture can
+  pick one. DRM-protected video (Netflix and the like) stays black, as Windows
+  blanks it for every app. Small real changes (a typed word) now count as a
+  change for the live picture, a blinking caret or the clock still don't, and
+  the screen worker reacts sooner after each step.
+
 - **"Summarise these 5 articles, each in its own document."** Voxling reads
   several web pages in one go (by address, or the tabs you have open), keeps
   only the article text, and makes one Word document per article, each saved
