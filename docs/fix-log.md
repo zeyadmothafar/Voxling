@@ -14,7 +14,7 @@ updated.
 ---
 
 ## 2026-12-21: A Teams event failed four times; no way to make five Word summaries longer
-Status: Fixed (branch `claude/teams-word-fixes-9154e0`; not merged or pushed).
+Status: Fixed (branch `claude/teams-word-fixes-9154e0`; merged into main and pushed in `8ec239d`, full suite passed).
 **Seen** (`voxling.log` 21:42-21:48, runs `20261221-2142*`, `-2143*`, `-2146*`): "create an event for tomorrow at
 4 pm, name it dummy event" with the Teams calendar in front. `office.calendar_event` took 12.4 s and said the form
 was open ("please press Save"), but the old Teams started and no form showed; the second try the same. "On my
