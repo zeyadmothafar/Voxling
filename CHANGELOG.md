@@ -24,6 +24,15 @@ draft releases.
   X" or "open the official site of Y" opens the right page in one step. Voxling
   can also read one section of a page ("the section about its fall") and
   scroll the browser there when you ask.
+- **A job that stops halfway is told its next step.** When Voxling stops after
+  one step of a longer request (a search done, the page not opened; a workbook
+  saved, no email yet), its reminder now names the next step, such as "call
+  web.mail_with_files with Book1.xlsx attached", instead of a plain "you are
+  not finished". A quick model works it out only when this happens (about
+  0.7 s and a tenth of a cent). If Voxling says nothing at all, it gets one
+  stronger nudge, and then you are told what was done and what is left; it
+  never says the job is done. A step that already worked is never named again.
+  Settings > Conversation > "Keep stalled jobs moving" turns it off.
 - **Scrolling and reading costs fewer replies.** When Voxling scrolls a window
   in a conversation, what is now on screen comes back with the step, so it no
   longer has to look again before reading it. On the cost bench a "scroll this
