@@ -296,6 +296,11 @@ def _tidy_caption(text: str) -> str:
     return " ".join(out)
 
 
+def job_worker_started(tools: Any) -> bool:
+    """The job just started runs on the job worker (not the planner, whose start result is answered as before)."""
+    return bool(getattr(getattr(tools, "job", None), "_voxling_worker", False))
+
+
 def _step_line(ev: LiveEvent, result: dict[str, Any]) -> str:
     """One short line for a finished tool call, for the decision model's "is the job done?" check."""
     args = ev.args if isinstance(ev.args, dict) else {}
@@ -460,6 +465,8 @@ class LiveSession:
         self._out_shown = ""  # the whole sentences of the model's current line already captioned
         self._job_request = ""  # the user's latest request: what the model is working on
         self._ledger = JobLedger()  # what the latest request changed, for its receipt (brain.receipt)
+        self.instruction = ""  # the live instruction and tools, as sent at start (the job worker uses them)
+        self.tool_list: list[Any] = []
         self._ledger_private = (private.active(), private.generation())  # its request was made in private mode
         self._last_in: tuple[str, float] | None = None  # the user's last finished line and when (fragments)
         self._receipt_shown = ""  # the receipt last shown, so an unchanged one is not sent again
@@ -560,11 +567,16 @@ class LiveSession:
             if self._dialect.fixed:
                 log.info("live: Arabic dialect chosen in Settings: %s", self._dialect.fixed)
             searches = bool(getattr(d.backend, "web_search", False))  # Gemini's Google Search; OpenAI Realtime has none
+            talk = getattr(d.settings, "live_talk", "little")
+            # Lean: the live model only talks and the job worker does every job (job_worker.py); the worker gets
+            # the full instruction and tools. "Talk a lot" keeps every step on the live model, which narrates it.
+            lean = bool(names) and talk != "lot" and self.tools.worker_ready()
+            self.tools.lean = lean
             instruction = system_instruction(d.settings.mode, self._language, catalogue,
                                              getattr(d.settings, "arabic_dialect", "match"), web_search=searches,
-                                             fallback=self._fallback,
-                                             talk=getattr(d.settings, "live_talk", "little"),
+                                             fallback=self._fallback, talk=talk,
                                              subscriber=is_subscriber(d.secrets))
+            base_size = len(instruction)
             if not getattr(d.settings, "camera_allowed", False):
                 instruction += ("\nThe camera is off in Settings: you have no camera tool. If the user asks you to "
                                 "look through the camera, tell them they can turn on \"Let Voxling look through the "
@@ -592,10 +604,22 @@ class LiveSession:
             instruction += WORKFLOW_INSTRUCTION  # saved workflows (workflow_tool.py)
             if hasattr(d.backend, "restore_note"):
                 d.backend.restore_note = self._restore_note  # what a fresh session after a drop must know
-            await d.backend.connect(instruction, tool_specs(names, recall=recall, remember=shared,
-                                                              camera=bool(getattr(d.settings, "camera_allowed", False)),
-                                                              share=d.share is not None)
-                                    + (workflow_spec(),))
+            kinds = dict(recall=recall, remember=shared, camera=bool(getattr(d.settings, "camera_allowed", False)),
+                         share=d.share is not None)
+            specs = tool_specs(names, **kinds) + (workflow_spec(),)
+            self.instruction, self.tool_list = instruction, list(specs)  # the job worker works by these
+            if lean:
+                instruction = system_instruction(d.settings.mode, self._language, "",
+                                                 getattr(d.settings, "arabic_dialect", "match"), web_search=searches,
+                                                 fallback=self._fallback, talk=talk,
+                                                 subscriber=is_subscriber(d.secrets), lean=True) + instruction[base_size:]
+                specs = tool_specs(names, lean=True, **kinds) + (workflow_spec(),)
+                log.info("live: lean (jobs go to the job worker); instruction %d bytes", len(instruction.encode("utf-8")))
+                if hasattr(d.backend, "context_tokens"):
+                    from .gemini import LEAN_CONTEXT_TOKENS
+
+                    d.backend.context_tokens = LEAN_CONTEXT_TOKENS
+            await d.backend.connect(instruction, specs)
         except BaseException as exc:
             if summary is not None:
                 summary.cancel()
@@ -1897,7 +1921,11 @@ class LiveSession:
             if self._reconnecting:
                 self._away_results += 1  # it goes out once the connection is back and carries the job on
             try:
-                await self.d.backend.send_tool_result(ev.call_id, ev.name, self._tag_language(result))
+                # A job handed to the worker: the model said what it will do in the same reply, so the "started"
+                # result needs no reply of its own (one live reply less per job); the job's note brings the next.
+                quiet = ev.name == "task" and result.get("started") is True and job_worker_started(self.tools)
+                await self.d.backend.send_tool_result(ev.call_id, ev.name, self._tag_language(result),
+                                                      **({"quiet": True} if quiet else {}))
             except Exception:
                 log.warning("sending a tool result failed", exc_info=True)
                 return
@@ -1912,6 +1940,51 @@ class LiveSession:
             self._stall_checked = self._progress
             self._last_out_at = self.clock()
             self._spawn(self._nudge_if_silent(self._progress))
+
+    async def run_step(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        """One step of a job the worker runs (``job_worker``): the tool runs as if the live model had called it,
+        and it goes into this request's receipt, evidence, steps and timing line, but its result goes to the
+        worker, not to the live model."""
+        from ..receipt import CURRENT as LEDGER
+
+        ev = LiveEvent("tool_call", name=name, args=args if isinstance(args, dict) else {})
+        steps, ledger = self._job_steps, self._ledger
+        before = len(ledger.entries)
+        timing, began = self._timing, self.clock()
+        token = LEDGER.set(ledger)
+        self.tool_started()
+        try:
+            if self._limit_end_at is not None:
+                result = dict(_LIMIT_RESULT)
+            elif self._limit_ask is not None:
+                result = dict(_LIMIT_ASK_RESULT)
+            else:
+                result = await self.tools.call(name, ev.args)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("job worker step failed: %s", name if name in _TOOL_NAMES else "unknown")
+            result = {"ok": False, "error": "That did not work because of a problem inside Voxling."}
+        finally:
+            LEDGER.reset(token)
+            self.tool_ended()
+        if not isinstance(result, dict):
+            result = {"result": result}
+        if timing is not None:
+            self._timing_result(timing, ev, result, self.clock() - began)
+        kind = SKILL_TOOL if result.get("skill") and name not in _TOOL_NAMES else name
+        try:
+            self._note_screen_steps(ledger, kind, result, before)
+        except Exception:  # noqa: BLE001
+            log.debug("live: noting screen steps failed", exc_info=True)
+        if steps is self._job_steps:
+            self._note_step_state(kind, result)
+            steps.append(_step_line(ev, result))
+            self._note_evidence()
+            self._progress += 1
+        if isinstance(result.get("needs_confirmation"), dict):
+            self._update_state()  # the question shows on the orb at once
+        return result
 
     def _new_job(self, request: str, *, how: str = "voice", answer: bool = False) -> None:
         self._timing_begin(how, answer)  # before the outcome is reset: the last request's line uses it

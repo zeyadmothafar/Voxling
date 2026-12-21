@@ -16,6 +16,106 @@ updated.
 
 ---
 
+## 2026-12-21: An hour of conversation toward $2.50: what Live bills, a job worker, lean conversations
+Status: Fixed in part (branch `claude/interesting-rosalind-7b2034`, not pushed). The $2.50 target is not reached with
+accuracy kept; what shipped is listed under "Shipped", the rest is off or rejected, with the numbers.
+Goal: bring an hour of conversation down to about $2.50; an hour was about $9.50.
+**What the bill is made of** (`scripts/live_cost_bench.py`, real `gemini-4-live`, fakes for every tool; all costs
+on the per-modality details Google bills):
+- **Idle costs nothing.** 30 s of streamed silence and 30 s of room noise: no usage report, no tokens added to the
+  context (the next reply's audio grew only by Voxling's own last answer). A spoken request's audio stays in the
+  context (~20 tokens a second), and so does Voxling's own spoken answer. Only the newest screen frame counts (10
+  frames sent, 264 image tokens on the next reply).
+- **Fresh connect: 0.78-0.83 s** (3 tries); resume after a clean close 0.7 s (the reconnect session, 20 Dec).
+- **Where a live reply's money goes** (6 long chains on main, 27 replies): re-read text 65%, Voxling's own past speech
+  re-read as audio ($3 a million, 4x text) 17%, thinking 10%, spoken output 6%, frames 2%. The instruction and tools
+  alone are ~8,300 tokens on every reply.
+- **The real log** (18-21 Dec, 142 requests, 145 min): $0.10 a request; 8% of the requests (6 to 39 steps, mostly
+  act/look loops on one page) made half of all tool results. `act` followed by `look` is the most common pair (85).
+- The bench now has six long chains (`--chains`, `--all`: files to Word, three changes to a sheet, web search to a
+  Word table, report to deck to Gmail draft, a list read by scrolling, three emails opened one by one) on a small
+  fake world (`NavWorld`), spoken requests (`--voice`, Windows' own voice, free), the session's "not finished yet"
+  reminders (`--remind`, with the case's own checks as the oracle), `--worker`, `--lean`, `--act-lists`,
+  `--thinking`.
+**Levers, before and after** (bench cost per request; per hour at 80 requests; "right" = every part done and the
+answer right):
+| Lever | Before | After | Right | Verdict |
+|---|---|---|---|---|
+| 1a. Chains of 3+ steps handed to a job worker (full live model) | chains $0.084 | $0.067 (-21%) | 6/6 vs 6/6 | not shipped: the worker misbehaved (below) |
+| 1b. Lean live model + job worker (`gemini-3.5-flash-lite`, cached) | 17 requests $0.052 ($4.13/h) | $0.049 ($3.92/h); live part -40% | 14/17 vs 13/17 | off by default (below) |
+| 1c. Lean + `gemini-4-hydrogen` worker | $0.052 | $0.082 ($6.56/h) | 10/13 | rejected: dearer, 20-73 s a one-step job |
+| 2. act lists what is on screen after a scroll | scroll-and-read: 7 replies, $0.112 | 3 replies, $0.024 | 2/2 vs 2/2 | **shipped** |
+| 3. Disconnect while idle | idle bills $0 | - | - | rejected: nothing to save |
+| 4. Live thinking "minimal" | thoughts ~10% | - | 6/10 vs 7/10 | rejected: a 24-reply rules loop, calls written into speech |
+| Spoken requests (4 everyday ones), main vs this branch | $0.0791 | $0.0794 | 3/4 vs 3/4 | unchanged, as expected |
+The bench's requests are shorter than real ones ($0.052 against $0.10 a request), so lever 2's effect on a real hour
+is from the log: about 35 looks after a scroll an hour at ~$0.02 each, about $0.7 of ~$9.50 (-7%).
+**The job worker** (`brain/live/job_worker.py`, new): a text model runs a request step by step through the session's
+own `run_step` (`LiveTools.call`), so the safety gate, the questions before risky steps (the job ends "waiting"; the
+live model asks and `confirm` resumes the step as always), receipts, step evidence for the done-claim guard, the
+request check, `count_check`, private mode ("on this PC only": no worker), the timing line and the ledger (kind
+"task") see what they see when the live model calls a tool. Its steps pass the "a job is running" guards
+(`IN_WORKER`); `look` sends no picture to the live model for it. Esc twice and `task` op stop cancel it. Every skill
+is a function of its own with its real JSON Schema (the live model's `skill` tool takes its arguments as JSON in a
+string; flash-lite cut that string short and looped 30 times). Forced function calling with 116 schemas is refused
+by Google ("too many states"), so it calls in AUTO mode and is nudged once when it answers in words. On a model with
+explicit caching the instruction and tools (~27k tokens) are cached once per conversation (15 min): a one-step job's
+worker cost fell from $0.010 to $0.002. Implicit caching (Gemini 4 models) only serves a job's later steps.
+**Lean conversations** (`live_job_model` set, Talk while working "little"): the live model gets a 6.8 KB instruction and
+5.8 KB of tools (no skill catalogue, no act rules or grammar; 25.9 + 9.6 KB before), only the window's name in screen
+notes, a 12k/7k context trim, and hands every job to `task`; the worker gets the full instruction and tools, the window
+in front and the last three jobs. Its live part cost 40% less. Why it is off: the cheap worker flailed in 3 of 17
+requests (35-37 calls on a request the live model does in 5), ran `command.run` where no command was needed, and once
+named the wrong file; Voxling's own past speech then became the largest part of the live bill (the lean model speaks
+three times a job: hand-off, a "checking on it", the result). Hydrogen was accurate but took 20-73 s for a one-step job
+and cost more than it saved.
+Shipped:
+- `tools.py`: after an act that scrolls (scroll, Page Up/Down) in the same window, the result carries `on_screen`
+  (up to 40 lines, as look lists them; refs bound). The instruction says so. `press ctrl+home` and the like are not
+  scrolls (a test counts element reads).
+- The job worker, lean mode, `run_step`, the cached worker model and the bench, off unless Settings > Conversation >
+  "Cheaper model for jobs (test)" (`live_job_worker`) is on. `LiveTools.task` uses the planner as before otherwise.
+- One switch per change, Settings > Conversation, translated in all five languages: "Show the screen after
+  scrolling" (`live_scroll_list`, on) and "Cheaper model for jobs (test)" (`live_job_worker`, off). Idle disconnect
+  was not built, so it has no switch.
+**Each change on its own, with speed** (measured again with timings, both sides at the same moment; first word =
+request sent to Voxling's first audio; total = to its last audio; interrupted = the user starts talking over a long
+answer to Google's "interrupted"; bench prices, per hour = per request x 80):
+Show the screen after scrolling (`live_scroll_list`), scroll-and-read request (the inbox chain beside it is not
+affected by the switch and shows the noise):
+| | Off | On |
+|---|---|---|
+| Cost per hour (scroll request) | $2.70 (wrong: it started a screen job) / $8.94 earlier run | $2.58 / $1.92 earlier run |
+| Right | 0/1 and 1/1 earlier | 1/1 and 1/1 earlier |
+| Live replies | 4 (screen job) / 7 | 4 / 3 |
+| First word | 0.49 s | 0.66 s |
+| Total time | 16.5 s | 9.0 s |
+| Inbox chain (no scroll), total | 10.5 s, $0.040 | 19.7 s, $0.064 (the model took two more steps: noise) |
+| Interrupted | not affected (no audio or session change) | |
+Cheaper model for jobs (`live_job_worker`, lean live + flash-lite worker), 6 requests (deck, count PDFs, two tabs,
+sort, PDF to Word, three emails):
+| | Off | On |
+|---|---|---|
+| Cost per request / per hour | $0.047 / $3.73 | $0.024 / $1.91 (live $0.099, worker $0.045 in all) |
+| Right | 4/6 (twice no answer at all) | 6/6 |
+| First word, median | 0.67 s | 0.60 s (the hand-off sentence; the result comes later) |
+| Total time, median | 11.1 s | 10.1 s |
+| Slower | | three emails 11.0 -> 15.7 s; deck 11.05 -> 10.97 s |
+| Interrupted (3 tries) | 0.36-0.38 s | 0.36 s each |
+On the 17 harder requests (above) it was right 14 times against 13, but flailed in 3 (35-37 worker calls), ran
+`command.run` unasked and once named the wrong file; median time per request 12.4 -> 13.0 s. So it stays off.
+Idle disconnect: not built. Idle costs $0; a fresh connect would add 0.78-0.83 s before the first word.
+Interrupting: Google stops in 0.36-0.38 s with or without the changes; Voxling stops its own speaker earlier, locally
+(echo-cancellation entry: ~180 ms), which none of these changes touch. Extra spend for these timings: ~$0.65.
+Not done / next: a worker as accurate as the live model at flash-lite's price (try a tighter worker instruction
+without the voice rules, or a model between the two); shorter spoken hand-offs in lean mode (the speech re-read is
+17-47% of a live reply); a real-voice hour on the PC with lean mode on to see the real per-hour figure.
+Tests: `tests/test_live_job_worker.py` (19): the worker's steps, finish, waiting, repeats, step limit, cut results,
+the cache (one per conversation, deleted at the end), errors without the key, lean instruction and tools, the lean trim
+in the setup, a lean job end to end through the session (steps, request check, job log, status), stop, not lean
+without a model or with Talk a lot, the guard, act's list after a scroll.
+Spent: about $7.55 on the Gemini key (21 Dec, Pacific 20-21 Dec), all bench and probes.
+
 ## 2026-12-21: WGC pictures still showed Voxling's own window now and then
 Status: Fixed (branch `claude/wgc-own-windows`, not pushed).
 Seen: after the arrival-time fix above, `test_voxlings_own_window_is_never_in_a_gpu_picture[wgc]` still failed 1 run in

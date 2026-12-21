@@ -41,7 +41,7 @@ from ...win.capture import SecretsUnknown
 from ..executor import Executor, TurnContext
 from ..stall import UNWIND_S, log_stacks, run_blocking, within
 from .base import ToolSpec, close_stream
-from . import topics
+from . import job_worker, topics
 from .workflow_tool import WORKFLOW_TOOL, LiveWorkflows
 from .resolve import (
     CALL_STATS, STALE_DIFF, CallStats, NotFound, Observation, Resolver, Target, find_targets, parse_query,
@@ -267,6 +267,15 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
 )
 
 SKILL_TOOL = "skill"
+LEAN_TASK = ToolSpec(
+    "task",
+    "Do anything on the PC (see the instructions): op delegate with text: the whole request with what it needs "
+    "from the conversation. Voxling's worker does it and you get a [Voxling] note when it ends. op status: still "
+    "running? op stop stops it.",
+    {"type": "object", "properties": {"op": {"type": "string", "enum": ["delegate", "status", "stop"]},
+                                      "text": {"type": "string"}}, "required": ["op"]},
+    blocking=False,
+)
 # A drag line that names a chart, in the languages Voxling speaks
 _CHART_WORDS = re.compile(r"chart|graph|plot|diagram|مخطط|رسم\s*بياني|gr[aá]fic|graphique|grafiek", re.I)
 _TITLE_WORDS = re.compile(r"title|heading|عنوان|t[ií]tulo|titre|titel", re.I)  # a drag of a chart's title
@@ -313,10 +322,18 @@ SHARE_SPEC = ToolSpec(
                                       "window": {"type": "string"}}, "required": ["op"]})
 
 
+# What a lean live model (it only talks; the job worker acts) is not offered: acting is the worker's.
+LEAN_LEFT_OUT = frozenset({"act", "find", SKILL_TOOL, topics.RULES_TOOL})
+
+
 def tool_specs(skill_names: list[str] | None = None, *, recall: bool = False,
-               remember: bool = False, camera: bool = False, share: bool = False) -> tuple[ToolSpec, ...]:
-    """Every tool for a conversation: ``TOOL_SPECS``, plus ``skill`` when there are skills to offer."""
+               remember: bool = False, camera: bool = False, share: bool = False,
+               lean: bool = False) -> tuple[ToolSpec, ...]:
+    """Every tool for a conversation: ``TOOL_SPECS``, plus ``skill`` when there are skills to offer. ``lean``:
+    without the tools that act (``LEAN_LEFT_OUT``), and ``task`` described as the way to do anything."""
     specs = TOOL_SPECS + ((skill_spec(skill_names), topics.RULES_SPEC) if skill_names else ())
+    if lean:
+        specs = tuple(LEAN_TASK if t.name == "task" else t for t in specs if t.name not in LEAN_LEFT_OUT)
     if recall:
         specs += (ToolSpec(
             "recall", "Read the user's past conversations saved on their PC. Call it when the request refers to, "
@@ -948,6 +965,28 @@ def controls_text(obs: Observation) -> str:
     return text + " Use these refs directly in act (click @e7); they stay valid while this window stays."
 
 
+SCROLL_LIST = 40  # lines of what is on screen that an act result lists after a scroll
+# A scroll or a page key (not ctrl+home and the like: in a sheet those move the cursor, they read nothing new)
+_SCROLLS = re.compile(r"\s*(scroll\b|press\s+(page\s?down|page\s?up|pgdn|pgup)\s*$)", re.I)
+
+
+def on_screen_text(obs: Observation) -> str:
+    """What a window shows after a scroll, as look lists it (every visible control and text, with refs)."""
+    frame, lines, more = obs.frame, [], False
+    if obs.table is not None:
+        for e in obs.table.elements:
+            x, y, w, h = e.rect
+            if w <= 0 or h <= 0 or (frame is not None and not frame.contains_frame_point(x + w // 2, y + h // 2)):
+                continue
+            if len(lines) >= SCROLL_LIST:
+                more = True
+                break
+            lines.append(element_line(e))
+    if not lines:
+        return "Nothing readable is listed; call look to read the window."
+    return "\n".join(lines) + ("\n(more on screen: call look for the rest)" if more else "")
+
+
 # --------------------------------------------------------------------------- reading the window: check, look, find
 #
 # check answers from what Voxling can read exactly first (the window's controls and values from UI
@@ -1461,6 +1500,11 @@ class LiveTools:
         self._before_open = False  # the act call running now has not acted yet
         self._ocr: Any = _UNSET  # voxling.win.ocr once loaded, None when it is not there; tests set a fake
         self.workflows = LiveWorkflows(self)  # the workflow tool (workflow_tool.py): runs use the job slot
+        # Lean: the live model only talks and hands every job on the PC to the job worker (task), so its
+        # instruction, tools and screen notes leave out what acting needs (``LiveSession.start`` decides).
+        self.lean = False
+        self.job_log: list[tuple[str, str]] = []  # (request, how it ended) of the worker's jobs, for the next ones
+        self._worker: Any = None  # the job worker's model, kept for the conversation (shutdown closes it)
 
     # ------------------------------------------------------------------ dispatch
 
@@ -1471,6 +1515,10 @@ class LiveTools:
     @property
     def screen_running(self) -> bool:
         return self.screen is not None and not self.screen.done()
+
+    def _other_job(self) -> bool:
+        """A job or screen job is working, and this call is not one of the job worker's own steps."""
+        return (self.job_running or self.screen_running) and not job_worker.IN_WORKER.get()
 
     async def call(self, name: str, args: dict) -> dict:
         """Run one tool call. Never raises except ``CancelledError``.
@@ -2043,6 +2091,15 @@ class LiveTools:
             if obs.window is not None and obs.window.hwnd == window.hwnd:
                 out["controls"] = controls_text(obs)
                 self._tell(obs)
+        elif (ok and window is not None and not window.own and not self.h.halted
+              and getattr(self.settings, "live_scroll_list", True)
+              and any(_SCROLLS.match(str(line)) for line in self._act_lines)):
+            # The same window scrolled: what is on screen now comes with the result. A look after a scroll was
+            # about one reply in eight (log of 18-21 Dec 2026), each re-reading the whole conversation.
+            obs = await self.observe()
+            if obs.window is not None and obs.window.hwnd == window.hwnd:
+                out["on_screen"] = on_screen_text(obs)
+                self._tell(obs)
         return out
 
     # ------------------------------------------------------------------ the screen summary
@@ -2137,10 +2194,14 @@ class LiveTools:
                 return
             if gen != self._gen:
                 return  # something acted while it was read: read again on the next beat
-            self._queued = queued = (obs, screen_summary(obs), keys, gen)
+            if self.lean and not new_window:
+                return  # the lean live model is told which window is in front, not what is in it
+            self._queued = queued = (obs, "[Voxling] " + screen_sentence(obs.window) if self.lean else screen_summary(obs),
+                                     keys, gen)
         if queued is not None and self.h.context_ok():
             obs, text = queued[0], queued[1]
-            topic, rules = topics.app_rules(obs.window.app if obs.window is not None else "", self.rules_sent)
+            topic, rules = ("", "") if self.lean else topics.app_rules(obs.window.app if obs.window is not None else "",
+                                                                       self.rules_sent)
             if await self.h.write_context(text + rules) and self._queued is queued and self._gen == queued[3]:
                 self.rules_sent.update({topic} - {""})
                 self._tell(obs)
@@ -2151,7 +2212,7 @@ class LiveTools:
 
     async def act(self, args: dict) -> dict:
         lines = _lines_arg(args)
-        if self.job_running or self.screen_running:
+        if self._other_job():
             return {"ok": False, "error": "A longer job is still working on the screen. Wait for it, or stop it first."}
         waiting = self._still_waiting()
         if waiting is not None:
@@ -2290,7 +2351,7 @@ class LiveTools:
         lang = self._reply_language()
         if lang:
             raw = _in_language(name, raw, lang, self.skills.registry)
-        if self.job_running or self.screen_running:
+        if self._other_job():
             return {"ok": False, "skill": name,
                     "error": "A longer job is still working on the screen. Wait for it, or stop it first."}
         again = self._repeated_step(args)
@@ -3345,6 +3406,8 @@ class LiveTools:
                 self.h.deps.brain.stop()
             except Exception:
                 log.warning("stopping the job failed", exc_info=True)
+            if self.job is not None and getattr(self.job, "_voxling_worker", False):
+                self.job.cancel()  # the job worker stops at once (between or inside a step)
         if self.screen_running and self.screen is not None:
             self.screen.cancel()  # the worker lets go of the mouse button as it stops
 
@@ -3354,6 +3417,12 @@ class LiveTools:
         Waits at most about ``2 * SHUTDOWN_WAIT_S``: what has not ended by then is left behind."""
         self.halt()
         self._cache = None
+        worker, self._worker = self._worker, None
+        if worker is not None:
+            try:
+                await asyncio.wait_for(worker.aclose(), SHUTDOWN_WAIT_S)
+            except Exception:  # noqa: BLE001
+                log.debug("closing the job worker's model failed", exc_info=True)
         inflight, self._inflight = self._inflight, None
         tasks = [t for t in list(self._continuations) if not t.done()]
         if self.job_running and self.job is not None:
@@ -3501,8 +3570,12 @@ class LiveTools:
                     break
                 lines.append(element_line(e))
             more = more or obs.table.truncated
-        text, still, exact = await asyncio.gather(self._look_text(obs, len(lines)), self._look_still(obs),
-                                                  self._look_editor(obs))
+        if job_worker.IN_WORKER.get():  # the worker reads text; a picture for the live model would be wasted
+            text, exact = await asyncio.gather(self._look_text(obs, len(lines)), self._look_editor(obs))
+            still = False
+        else:
+            text, still, exact = await asyncio.gather(self._look_text(obs, len(lines)), self._look_still(obs),
+                                                      self._look_editor(obs))
         out: dict[str, Any] = {
             "screen": screen_sentence(obs.window),
             "elements": "\n".join(lines) if lines else (
@@ -3990,10 +4063,21 @@ class LiveTools:
             text = _text_arg(args, "text", 2000)
             if self.job_running or self.screen_running:
                 return {"started": False, "error": "Another job is still running. Ask for its status or stop it first."}
+            mode = self.settings.mode
+            if mode == "guide":
+                return {"started": False, "error": f"The user is in {MODE_NAME.get(mode, mode)}, where Voxling does not "
+                                                   "act. Tell them, and offer to switch."}
             await self.drop_pending("moved_on")
+            self.h.halted = False  # a new request after Esc twice
             self.job_text = text
             self.job_started = self.h.clock()
             self.job_last = ""
+            model = self._worker_model() if self.lean else None
+            if model is not None:
+                self.job = asyncio.ensure_future(self._worker_job(text, model))
+                self.job._voxling_worker = True  # type: ignore[attr-defined]  # halt cancels it
+                return {"started": True, "note": "Say in a few words that you're on it. Report the result only from "
+                                                 "the [Voxling] note that comes when it ends."}
             self.job = asyncio.ensure_future(self._job(text))
             return {"started": True}
         if op == "status":
@@ -4003,9 +4087,106 @@ class LiveTools:
         if op == "stop":
             if not self.job_running:
                 return {"stopped": False, "error": "No job is running."}
-            self.h.deps.brain.stop()
+            if getattr(self.job, "_voxling_worker", False):
+                self.job.cancel()
+            else:
+                self.h.deps.brain.stop()
             return {"stopped": True}
         raise ValueError('op must be "delegate", "status" or "stop".')
+
+    def worker_ready(self) -> bool:
+        """A job worker can run in this conversation (``_worker_model`` would give one): Settings > Conversation >
+        "Cheaper model for jobs" is on, there is a Gemini key, and Voxling may go online."""
+        if not getattr(self.settings, "live_job_worker", False) or private.local_only():
+            return False
+        secrets = getattr(self.h.deps, "secrets", None)
+        try:
+            return bool(secrets is not None and (secrets.get("gemini") or "").strip())
+        except Exception:
+            return False
+
+    def _worker_model(self) -> Any:
+        """The job worker's model (``job_worker.MODEL`` with the user's Gemini key), or None: the setting is off,
+        there is no key, or Voxling may use only this PC. Then the planner does the job, as before."""
+        name = job_worker.MODEL
+        if not getattr(self.settings, "live_job_worker", False) or private.local_only():
+            return None
+        secrets = getattr(self.h.deps, "secrets", None)
+        try:
+            key = (secrets.get("gemini") or "").strip() if secrets is not None else ""
+        except Exception:
+            key = ""
+        if not key:
+            return None
+        model = self._worker
+        if model is None or model.model != name or model.key != key:
+            self._worker = model = job_worker.GeminiWorkerModel(key, name)  # one per conversation: its cache
+        return model
+
+    async def _job_background(self) -> str:
+        """What the worker knows before its first step: the window in front and its controls (their refs are
+        bound here, as a screen summary binds them for the live model)."""
+        try:
+            obs = await self.observe()
+        except Exception:
+            return ""
+        if obs.window is None or obs.window.own:
+            return ""
+        self._tell(obs)
+        return f"[Voxling] {screen_sentence(obs.window)} {controls_text(obs)}"
+
+    def _jobs_so_far(self) -> str:
+        """The last jobs of this conversation and how they ended, so "make that deck orange" knows the deck."""
+        if not self.job_log:
+            return ""
+        lines = [f"- {req[:200]} -> {end[:300]}" for req, end in self.job_log[-3:]]
+        return "Earlier jobs in this conversation (newest last):\n" + "\n".join(lines)
+
+    def _job_progress(self, line: str) -> None:
+        """A short line about the worker's step, as quiet context while the conversation is idle (no reply)."""
+        self.job_last = ""
+        if not self.summaries or not self.h.context_ok():
+            return
+        sent = asyncio.ensure_future(self.h.write_context(f"[Voxling] Job step: {line[:80]}"))
+        sent.add_done_callback(_quiet_outcome)
+
+    @staticmethod
+    def _book_worker(model: str, usage: Any, usd: float) -> None:
+        from ...core import spending
+
+        spending.record("task", f"gemini:{model}", usd, tokens_in=usage.input_tokens, tokens_out=usage.output_tokens)
+
+    async def _worker_job(self, text: str, model: Any) -> None:
+        """A request of several steps on the job worker; one [Voxling] note to the live model when it ends."""
+        token = job_worker.IN_WORKER.set(True)
+        step = getattr(self.h, "run_step", None) or self.call
+        specs = list(getattr(self.h, "tool_list", None) or tool_specs(sorted(getattr(self.skills, "registry", {}) or {})))
+        worker = job_worker.JobWorker(model, system=str(getattr(self.h, "instruction", "") or ""), tools=specs,
+                                      step=step, progress=self._job_progress,
+                                      should_stop=lambda: bool(getattr(self.h, "halted", False)), book=self._book_worker,
+                                      skills=getattr(self.skills, "registry", None))
+        out: job_worker.JobOutcome | None = None
+        try:
+            background = "\n\n".join(x for x in (self._jobs_so_far(), await self._job_background()) if x)
+            out = await worker.run(text, background)
+        except asyncio.CancelledError:
+            self.job_last = "The job was stopped."
+            self._ended("interrupted")
+            raise
+        except Exception as exc:
+            log.warning("job worker failed: %s", type(exc).__name__)
+            out = job_worker.JobOutcome("failed", "Voxling's worker could not reach its model.")
+        finally:
+            job_worker.IN_WORKER.reset(token)
+            self._release_pointer()
+        log.info("job worker: %s, %d steps, %d calls, %.1f s, ~$%.4f (%d of %d input tokens cached)", out.state,
+                 out.steps, out.calls, out.seconds, out.usd, out.usage.cached_tokens, out.usage.input_tokens)
+        self._ended({"done": "done", "stopped": "interrupted", "waiting": "waiting",
+                     "unconfirmed": "unconfirmed"}.get(out.state, "failed"))
+        note = job_worker.job_note(out)
+        self.job_log.append((" ".join(text.split()), f"{out.state}: {' '.join(out.summary.split())}"))
+        self.job_last = note.removeprefix("[Voxling] ")
+        self.h.note(note)
 
     async def undo(self, args: dict) -> dict:
         """"Undo that": the last job's changes go back as a job of their own (``brain.undo``)."""
