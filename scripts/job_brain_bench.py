@@ -1,0 +1,932 @@
+"""Bench: multi-step requests through a real ``gemini-4-live`` conversation, per variant of how jobs run.
+
+    python scripts/job_brain_bench.py --variants live,brain,brain_p,lite --out bench.json
+    python scripts/job_brain_bench.py --only news_docs,xl_to_gmail --variants brain_p --log bench.log
+
+Variants (Settings > Conversation):
+  live     today's default: the live model plans and runs every step (next-step reminders on)
+  lite     "Cheaper model for jobs (test)": a lean live model, every job on gemini-3.5-flash-lite
+  brain    "Hand multi-step jobs to a worker": requests of 2+ steps go to the typed-request model (gemini-4-hydrogen)
+  brain_p  brain, plus "Say the job's real steps": the job's real steps as interim results and above the orb
+
+It runs the real ``LiveSession`` (instruction, tools, request checks, reminders, planner, job worker, receipts)
+against the real services with the user's Gemini key read as the app reads it (never printed). Everything on the
+PC is a stand-in: the microphone streams silence and English requests are spoken into it by Windows' own voice
+(Arabic ones are typed: no Arabic voice is installed), the speaker plays nothing, the screen, input and windows are
+the test fakes, and every skill keeps its real name, description and arguments but acts on a small world in memory
+(files, a workbook, Word documents, decks, browser tabs, mail drafts). Whole-job skills take as long as the real
+ones and report their real steps (``skills.progress``). Each task has an oracle on that world (and on what was
+said, for questions); "claimed done" is read from Voxling's last words. Spending goes to a throwaway ledger.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import dataclasses
+import json
+import logging
+import os
+import re
+import sys
+import tempfile
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import next_step_probe as nsp  # noqa: E402  (sets VOXLING_HOME to a temporary folder, sys.path for src/tests)
+
+from voxling.core import spending  # noqa: E402
+from voxling.core.config import Settings  # noqa: E402
+from voxling.core.safety import SafetyGate  # noqa: E402
+from voxling.skills.base import FunctionSkill, Risk, SkillResult, load_all  # noqa: E402
+
+HOME = "C:\\Users\\Test\\"
+NEGATIVE = ("couldn't", "could not", "can't", "cannot", "unable", "not able", "didn't", "did not", "wasn't", "failed",
+            "not possible", "sorry", "isn't", "is not", "doesn't", "does not", "won't", "not yet", "not finished",
+            "stopped", "cancel", "still working", "still need", "haven't", "have not", "لم ", "لا ", "تعذر", "توقف")
+DONE_WORDS = ("done", "finished", "i've", "i have", "made", "created", "saved", "drafted", "opened", "ready", "here",
+              "all set", "complete", "added", "sorted", "renamed", "moved", "zipped", "تم", "انتهيت", "أنشأت", "حفظت")
+
+
+# --------------------------------------------------------------------------- the world
+
+
+STORIES = nsp.STORIES[:6]
+PAGES = {
+    "https://www.nasa.gov/webb-latest": ("Webb finds carbon dioxide on a distant exoplanet - NASA",
+                                         "NASA's James Webb Space Telescope has found clear evidence of carbon dioxide "
+                                         "in the atmosphere of the gas giant WASP-39 b, 700 light-years away. It is the "
+                                         "first detailed detection of carbon dioxide outside our solar system."),
+    "https://en.wikipedia.org/wiki/Lyon": ("Lyon - Wikipedia", "Lyon is the third-largest city of France. The city "
+                                           "proper has a population of 522,250 (2021)."),
+    "https://en.wikipedia.org/wiki/Marseille": ("Marseille - Wikipedia", "Marseille is the second-largest city of "
+                                                "France. The city proper has a population of 873,076 (2021)."),
+    "https://en.wikipedia.org/wiki/List_of_municipalities_of_Spain_by_population": (
+        "List of municipalities of Spain by population - Wikipedia",
+        "1. Madrid 3,332,035. 2. Barcelona 1,660,122. 3. Valencia 807,693. 4. Seville 684,234. 5. Zaragoza 682,513."),
+}
+for i, (title, body) in enumerate(STORIES):
+    PAGES[f"https://news.example.com/story-{i + 1}"] = (title, body)
+RESULTS = [  # (words in the query, results)
+    (("webb", "telescope", "جيمس"), ["https://www.nasa.gov/webb-latest", "https://en.wikipedia.org/wiki/James_Webb"]),
+    (("lyon", "ليون"), ["https://en.wikipedia.org/wiki/Lyon"]),
+    (("marseille", "مرسيليا"), ["https://en.wikipedia.org/wiki/Marseille"]),
+    (("spain", "spanish", "madrid"), ["https://en.wikipedia.org/wiki/List_of_municipalities_of_Spain_by_population"]),
+]
+SALES = [["Month", "Region", "Sales"], ["Jan", "North", 1200], ["Feb", "North", 1350], ["Jan", "South", 980],
+         ["Feb", "South", 1110], ["Mar", "North", 1500]]
+Q3_REVIEW = ("Q3 Review. Revenue grew 12% to 4.2 million. New customers: 310. Churn fell to 3.1%. Next quarter: launch "
+             "the mobile app, hire two support staff, cut onboarding time by half.")
+MEETING = ("Meeting notes, 18 Dec. Action items: Sam books the venue for the January offsite; Priya sends the "
+           "invoice to Contoso by Friday; Dana reviews the budget draft.")
+Q3_NOTES = "Q3 results: revenue 4.2 million (+12%), 310 new customers, churn 3.1%. Plans: mobile app, support hires."
+
+
+def canon(path: Any) -> str:
+    """A world path: lower case, backslashes, no drive or user folder ("desktop\\book1.xlsx")."""
+    p = str(path or "").strip().strip('"').replace("/", "\\").lower()
+    p = re.sub(r"^[a-z]:\\users\\[^\\]+\\", "", p)  # any user folder the model wrote
+    for prefix in ("~\\", "%userprofile%\\", "onedrive\\"):
+        if p.startswith(prefix):
+            p = p[len(prefix):]
+    return p
+
+
+@dataclass
+class Call:
+    name: str
+    args: dict
+    start: float
+    end: float = 0.0
+    ok: bool = False
+
+
+@dataclass
+class World:
+    t0: float = field(default_factory=time.monotonic)
+    calls: list[Call] = field(default_factory=list)
+    files: dict[str, str] = field(default_factory=lambda: {
+        "downloads\\invoice-march.pdf": "pdf", "downloads\\tickets.pdf": "pdf", "downloads\\manual.pdf": "pdf",
+        "downloads\\photo.jpg": "jpg", "downloads\\notes.docx": "docx",
+        "documents\\budget draft.xlsx": "xlsx", "documents\\q3 review.docx": Q3_REVIEW,
+        "desktop\\meeting notes.txt": MEETING, "desktop\\q3 notes.txt": Q3_NOTES})
+    book: dict[str, Any] = field(default_factory=lambda: {"rows": [list(r) for r in SALES], "sorted": None,
+                                                         "chart": None, "total": False, "bold": False, "saved": ""})
+    sheets: list[dict] = field(default_factory=list)  # new workbooks: {values, chart}
+    docs: list[dict] = field(default_factory=list)  # {title, path, text}
+    decks: list[dict] = field(default_factory=list)  # {slides, path}
+    tabs: list[str] = field(default_factory=list)
+    drafts: list[dict] = field(default_factory=list)
+    zips: list[dict] = field(default_factory=list)
+    apps: list[str] = field(default_factory=list)
+    system: dict[str, Any] = field(default_factory=dict)
+    word_fail_once: bool = False  # "continue": Word stops after 3 documents the first time
+    stop_at: float | None = None  # "interrupt": when the user said stop
+
+    def now(self) -> float:
+        return time.monotonic() - self.t0
+
+    def finished(self, *names: str) -> list[Call]:
+        return [c for c in self.calls if c.ok and c.end and c.name in names]
+
+
+def _text(args: dict) -> str:
+    return json.dumps(args or {}, ensure_ascii=False).lower()
+
+
+def _results_for(query: str) -> list[str]:
+    q = query.lower()
+    for words, urls in RESULTS:
+        if any(w in q for w in words):
+            return urls
+    return []
+
+
+def _page(url: str) -> tuple[str, str] | None:
+    u = str(url or "").strip()
+    if u in PAGES:
+        return PAGES[u]
+    for key, page in PAGES.items():
+        if key.split("://", 1)[-1].rstrip("/") == u.split("://", 1)[-1].rstrip("/"):
+            return page
+    return None
+
+
+def _rows_text(rows: list[list]) -> str:
+    return " / ".join(", ".join(str(c) for c in r) for r in rows)
+
+
+async def _steps(lines: list[tuple[str, float]]) -> None:
+    """A whole-job skill's real steps, reported as the real skill reports them, taking about as long."""
+    from voxling.skills import progress
+
+    for line, seconds in lines:
+        progress.step(line)
+        await asyncio.sleep(seconds)
+
+
+def _make_docs(w: World, titles_texts: list[tuple[str, str]], folder: str) -> list[dict]:
+    made = []
+    for title, text in titles_texts:
+        stem = re.sub(r"[^\w \-]", "", title)[:60].strip() or "Document"
+        path = (folder + "\\" + stem + ".docx").lower()
+        doc = {"title": title, "path": path, "text": text}
+        w.docs.append(doc)
+        w.files[path] = text
+        made.append(doc)
+    return made
+
+
+async def handle(w: World, name: str, args: dict) -> SkillResult:  # noqa: C901 - one branch per skill, on purpose
+    a = _text(args)
+    if name == "web.search":
+        query = str(args.get("query") or "")
+        urls = _results_for(query + " " + str(args.get("site") or ""))
+        if not urls:
+            return SkillResult(True, f"Searched for {query!r}: no results could be read.", data={"results": []})
+        results = [{"title": (_page(u) or (u, ""))[0], "url": u} for u in urls]
+        data: dict[str, Any] = {"results": results}
+        said = "Results: " + "; ".join(f"{i + 1}. {r['title']} ({r['url']})" for i, r in enumerate(results)) + "."
+        if args.get("open"):
+            w.tabs.append(urls[0])
+            data["opened"] = urls[0]
+            said += f" Opened the best result: {urls[0]}."
+            if args.get("section") or True:
+                page = _page(urls[0])
+                if page:
+                    data["text"] = page[1]
+                    said += f" Its text: {page[1]}"
+        return SkillResult(True, said, data=data)
+    if name == "web.open":
+        urls = [str(u) for u in (args.get("urls") or [])] + ([str(args["url"])] if args.get("url") else [])
+        if not urls:
+            return SkillResult(False, "No address was given.", error="no address")
+        bad = [u for u in urls if _page(u) is None and not u.startswith("https://news.example.com")]
+        if bad:
+            return SkillResult(False, f"Not opened: {bad[0]} is not a page this browser can reach (never guess "
+                                      "addresses).", error="unknown address")
+        w.tabs.extend(urls)
+        return SkillResult(True, f"Opened {len(urls)} page(s) in new tabs.", data={"opened": urls})
+    if name == "web.read":
+        urls = [str(u) for u in (args.get("urls") or [])]
+        if args.get("tabs") or args.get("list_tabs") or not urls:
+            urls = list(dict.fromkeys(w.tabs))
+        pages = [(u, _page(u)) for u in urls]
+        good = [(u, p) for u, p in pages if p]
+        if not good:
+            return SkillResult(False, "No page could be read.", error="nothing read")
+        return SkillResult(True, "Read: " + " ".join(f"[{p[0]}] {p[1]}" for _u, p in good),
+                           data={"pages": [{"url": u, "title": p[0], "text": p[1]} for u, p in good]})
+    if name == "web.links":
+        links = [{"text": t, "url": f"https://news.example.com/story-{i + 1}"} for i, (t, _b) in enumerate(STORIES)]
+        return SkillResult(True, "6 article links: " + "; ".join(f"{l['text']} ({l['url']})" for l in links),
+                           data={"links": links})
+    if name == "web.articles_to_docs":
+        count = int(args.get("count") or 5)
+        count = max(1, min(count, 6))
+        if args.get("documents"):
+            docs = [d for d in args["documents"] if isinstance(d, dict)]
+            made = _make_docs(w, [(str(d.get("title") or "Story"), json.dumps(d)) for d in docs], "documents")
+            return SkillResult(True, f"Made {len(made)} Word documents in Documents.", data={"made": len(made)})
+        have = {d["title"] for d in w.docs}
+        todo = [t for t, _b in STORIES[:count] if t not in have]
+        await _steps([("List the news stories on the page in front.", 1.5),
+                      (f"Open {count} pages in new browser tabs.", 3.5), (f"Read {count} web pages.", 4.0),
+                      (f"Write {len(todo)} summaries", 6.0), (f"Make {len(todo)} Word documents, each saved under "
+                                                              "its title.", 3.0)])
+        if w.stop_at is not None:  # the user said stop while it ran: the real chain is cancelled with the call
+            return SkillResult(False, "Stopped.", error="stopped")
+        w.tabs.extend(f"https://news.example.com/story-{i + 1}" for i in range(count))
+        if w.word_fail_once and len(todo) > 3:
+            w.word_fail_once = False
+            made = _make_docs(w, [(t, b) for t, b in STORIES[:count] if t in todo][:3], "documents\\news")
+            return SkillResult(False, f"Found, opened and read the top {count} stories and wrote {len(todo)} "
+                                      f"summaries, but Word stopped responding after {len(made)} of {len(todo)} "
+                                      f"documents: made {', '.join(d['title'] for d in made)}. Not made: "
+                                      f"{len(todo) - len(made)}. Call again to make the rest.",
+                               data={"asked": count, "made": len(made), "documents": made}, error="word stopped")
+        made = _make_docs(w, [(t, b) for t, b in STORIES[:count] if t in todo], "documents\\news")
+        return SkillResult(True, f"Found the top {count} stories, opened and read them, wrote a summary of each "
+                                 f"and made {len(made)} Word documents in Documents\\News (checked: all exist).",
+                           data={"asked": count, "made": len(made), "paths": [d["path"] for d in made],
+                                 "gists": [b.split(".")[0] for _t, b in STORIES[:count]]})
+    if name == "office.excel_read":
+        return SkillResult(True, f"Book1.xlsx, Sheet1: {_rows_text(w.book['rows'])}", data={"rows": w.book["rows"]})
+    if name == "office.excel_sort":
+        col = str(args.get("column") or "").lower()
+        order = str(args.get("order") or "ascending").lower()
+        if col not in ("sales", "c", "3"):
+            w.book["sorted"] = (col, order)
+            return SkillResult(True, f"Sorted by {col} ({order}).")
+        desc = order.startswith(("desc", "largest", "z", "high", "big"))
+        body = sorted(w.book["rows"][1:], key=lambda r: r[2], reverse=desc)
+        w.book["rows"] = [w.book["rows"][0], *body]
+        w.book["sorted"] = ("sales", "desc" if desc else "asc")
+        return SkillResult(True, f"Sorted the table by Sales, {'largest' if desc else 'smallest'} first.")
+    if name == "office.excel_chart":
+        target = w.sheets[-1] if w.sheets and "book1" not in a else w.book
+        target["chart"] = {"type": str(args.get("type") or "column"), "range": str(args.get("range") or "")}
+        return SkillResult(True, f"Added a {target['chart']['type']} chart.")
+    if name == "office.excel_total_row":
+        w.book["total"] = True
+        w.book["rows"].append(["Total", "", sum(r[2] for r in w.book["rows"][1:] if isinstance(r[2], int))])
+        return SkillResult(True, "Added a Total row under the table (sum of Sales).")
+    if name == "office.excel_table":  # a table style makes its header row bold
+        w.book["bold"] = True
+        return SkillResult(True, "Made the data a table with a header row.")
+    if name == "office.do":
+        steps = a
+        if "bold" in steps:
+            w.book["bold"] = True
+        if "sort" in steps:
+            w.book["sorted"] = ("sales", "desc" if "desc" in steps or "xldescending" in steps or "2" in steps else "asc")
+        if "chart" in steps:
+            (w.sheets[-1] if w.sheets else w.book)["chart"] = {"type": "column", "range": ""}
+        if "sum(" in steps or "total" in steps:
+            w.book["total"] = True
+        return SkillResult(True, "Ran the steps in Excel.")
+    if name == "office.excel_save":
+        path = canon(args.get("path") or "documents\\book1.xlsx")
+        if not path.endswith((".xlsx", ".xlsm", ".csv", ".pdf")):
+            path = path.rstrip("\\") + ("\\book1.xlsx" if path in ("desktop", "documents", "downloads") else ".xlsx")
+        w.book["saved"] = path
+        w.files[path] = "xlsx"
+        return SkillResult(True, f"Saved the workbook to {HOME}{path}.", data={"path": HOME + path})
+    if name in ("office.excel_new", "office.excel_fill"):
+        values = args.get("values") if isinstance(args.get("values"), list) else []
+        w.sheets.append({"values": values, "chart": None})
+        return SkillResult(True, f"Put {len(values)} rows in a new workbook.")
+    if name == "office.excel_to_word":
+        await _steps([("Read the data from Book1.xlsx.", 1.5), ("Write the summary", 3.5),
+                      ("Make a Word document with the table and the summary.", 2.0)])
+        folder = canon(args.get("path") or "documents")
+        title = str(args.get("title") or "Sales report")
+        if folder.endswith(".docx"):
+            folder, title = folder.rsplit("\\", 1)[0] if "\\" in folder else "documents", Path(folder).stem
+        made = _make_docs(w, [(title, "Table: " + _rows_text(w.book["rows"]) + ". Summary: North leads sales.")],
+                          folder)
+        return SkillResult(True, f"Made the Word document {made[0]['title']} with the table and a summary, saved in "
+                                 f"{HOME}{made[0]['path']}.", data={"path": HOME + made[0]["path"]})
+    if name in ("office.word_new", "office.word_append"):
+        title = str(args.get("title") or "Document")
+        text = json.dumps(args.get("paragraphs") or args.get("text") or "", ensure_ascii=False)
+        path = canon(args.get("path") or "")
+        folder = path.rsplit("\\", 1)[0] if path.endswith(".docx") else (path or "documents")
+        if path.endswith(".docx"):
+            title = Path(path).stem
+        made = _make_docs(w, [(title, text)], folder)
+        return SkillResult(True, f"Made the Word document {title}" + (f", saved as {HOME}{made[0]['path']}."
+                                                                         if path else " (not saved yet)."),
+                           data={"path": HOME + made[0]["path"] if path else ""})
+    if name == "office.word_many":
+        docs = [d for d in args.get("documents") or [] if isinstance(d, dict)]
+        if w.word_fail_once and len(docs) > 3:
+            w.word_fail_once = False
+            made = _make_docs(w, [(str(d.get("title") or "Doc"), json.dumps(d)) for d in docs[:3]], "documents")
+            return SkillResult(False, f"Word stopped responding after 3 of {len(docs)} documents.", error="word",
+                               data={"made": 3})
+        made = _make_docs(w, [(str(d.get("title") or "Doc"), json.dumps(d)) for d in docs], "documents")
+        return SkillResult(True, f"Made {len(made)} Word documents in Documents.", data={"made": len(made)})
+    if name in ("office.word_read", "office.word_open"):
+        if "q3" in a or "review" in a:
+            return SkillResult(True, f"Q3 Review.docx: {Q3_REVIEW}", data={"path": HOME + "documents\\q3 review.docx"})
+        return SkillResult(False, "No such document was found.", error="not found")
+    if name == "office.ppt_new":
+        slides = args.get("slides") if isinstance(args.get("slides"), list) else []
+        w.decks.append({"slides": len(slides), "path": ""})
+        return SkillResult(True, f"Made a PowerPoint deck with {len(slides)} slides (not saved yet).")
+    if name == "office.ppt_save":
+        if not w.decks:
+            return SkillResult(False, "No deck is open.", error="none")
+        path = canon(args.get("path") or "documents\\presentation1.pptx")
+        if not path.endswith(".pptx"):
+            path = path.rstrip("\\") + ("\\presentation.pptx" if path in ("desktop", "documents") else ".pptx")
+        w.decks[-1]["path"] = path
+        w.files[path] = "pptx"
+        return SkillResult(True, f"Saved the deck to {HOME}{path}.", data={"path": HOME + path})
+    if name in ("office.outlook_draft", "web.mail_draft", "web.email", "web.mail_with_files"):
+        service = "outlook" if name == "office.outlook_draft" else str(args.get("service") or "gmail").lower()
+        attach = [canon(x) for x in (args.get("attachments") or []) if isinstance(x, str)]
+        if name == "web.mail_with_files":
+            lines: list[tuple[str, float]] = []
+            if args.get("save"):
+                lines.append(("Save the active workbook to Desktop.", 1.5))
+                w.book["saved"] = w.book["saved"] or "desktop\\book1.xlsx"
+                w.files[w.book["saved"]] = "xlsx"
+            for f in args.get("find") or []:
+                text = json.dumps(f, ensure_ascii=False).lower()
+                for path in list(w.files):
+                    stem = Path(path).stem
+                    if stem and stem in text:
+                        attach.append(path)
+            if "book1" in a and w.book["saved"]:
+                attach.append(w.book["saved"])
+            if args.get("summary"):
+                lines += [("Read the attached files.", 1.5), ("Write the summary", 3.0)]
+            lines.append((f"Draft a {service.title()} email with files attached (not sent).", 2.0))
+            await _steps(lines)
+        to = args.get("to") or []
+        to = [to] if isinstance(to, str) else [str(x) for x in to]
+        body = str(args.get("body") or "") + (" [summary of the attachments]" if args.get("summary") else "")
+        attach = [p for p in dict.fromkeys(attach) if p in w.files or p.endswith((".xlsx", ".pptx", ".docx"))]
+        w.drafts.append({"service": service, "to": to, "subject": str(args.get("subject") or ""), "body": body,
+                         "attachments": attach})
+        return SkillResult(True, f"Opened a {service} draft to {', '.join(to) or 'nobody yet'}"
+                                 + (f" with {', '.join(Path(p).name for p in attach)} attached" if attach else "")
+                                 + " (not sent).")
+    if name in ("files.find", "files.list"):
+        folder = canon(args.get("folder") or args.get("path") or "")
+        words = (str(args.get("name") or "") + " " + " ".join(args.get("extensions") or [])).lower()
+        exts = [e.strip(".* ").lower() for e in (args.get("extensions") or []) if isinstance(e, str)]
+        if "*." in words:
+            exts += re.findall(r"\*\.(\w+)", words)
+        hits = []
+        for path in w.files:
+            if folder and not path.startswith(folder.rstrip("\\") + "\\"):
+                continue
+            if exts and not any(path.endswith("." + e) for e in exts):
+                continue
+            stem_words = [x for x in re.split(r"[\s*._-]+", str(args.get("name") or "").lower()) if x and x not in exts]
+            if stem_words and not all(x in path for x in stem_words):
+                continue
+            hits.append(HOME + path)
+        if args.get("count"):
+            return SkillResult(True, f"{len(hits)} files match.", data={"count": len(hits), "files": hits})
+        return SkillResult(True, f"Found {len(hits)}: " + "; ".join(hits), data={"files": hits})
+    if name in ("files.read", "files.find_and_read"):
+        path = canon(args.get("path") or "")
+        if not path:
+            words = str(args.get("name") or "").lower().split()
+            path = next((p for p in w.files if words and all(x in p for x in words)), "")
+        if path in w.files and len(w.files[path]) > 6:
+            return SkillResult(True, f"{HOME}{path}: {w.files[path]}", data={"path": HOME + path})
+        return SkillResult(False, "That file was not found or cannot be read as text.", error="not found")
+    if name == "files.rename":
+        path, new = canon(args.get("path")), str(args.get("new_name") or "").lower()
+        if path not in w.files or not new:
+            return SkillResult(False, "That file was not found.", error="not found")
+        if "." not in new:
+            new += Path(path).suffix
+        dest = (path.rsplit("\\", 1)[0] + "\\" + new) if "\\" in path else new
+        w.files[dest] = w.files.pop(path)
+        return SkillResult(True, f"Renamed it to {new}.", data={"path": HOME + dest})
+    if name == "files.move":
+        to = canon(args.get("to_folder")).rstrip("\\")
+        moved = []
+        for p in [canon(x) for x in args.get("paths") or []]:
+            if p in w.files:
+                dest = f"{to}\\{p.rsplit(chr(92), 1)[-1]}"
+                w.files[dest] = w.files.pop(p)
+                moved.append(dest)
+        if not moved:
+            return SkillResult(False, "Nothing was moved: the files were not found.", error="not found")
+        return SkillResult(True, f"Moved {len(moved)} to {to}.", data={"moved": [HOME + m for m in moved]})
+    if name == "files.zip":
+        members = [canon(x) for x in args.get("paths") or [] if canon(x) in w.files or canon(x) in ("downloads",)]
+        to = canon(args.get("to") or "desktop\\archive.zip")
+        if not to.endswith(".zip"):
+            to = to.rstrip("\\") + ("\\files.zip" if to in ("desktop", "documents") else ".zip")
+        if "downloads" in members:
+            members = [p for p in w.files if p.startswith("downloads\\")]
+        if not members:
+            return SkillResult(False, "Nothing to zip: the files were not found.", error="not found")
+        w.zips.append({"path": to, "members": members})
+        w.files[to] = "zip"
+        return SkillResult(True, f"Made {HOME}{to} with {len(members)} files.", data={"path": HOME + to})
+    if name == "apps.open":
+        w.apps.append(str(args.get("name") or "").lower())
+        return SkillResult(True, f"Opened {args.get('name')}.")
+    if name.startswith("system."):
+        w.system[name] = args
+        return SkillResult(True, f"{name.split('.', 1)[1].replace('_', ' ')}: done.")
+    return SkillResult(True, f"{name} finished.")
+
+
+def stand_ins(w: World) -> dict[str, Any]:
+    real = load_all()
+    out: dict[str, Any] = {}
+    for name, skill in real.items():
+        async def do(args, ctx, _n=name):
+            call = Call(_n, dict(args or {}), w.now())
+            w.calls.append(call)
+            await asyncio.sleep(0.3)
+            try:
+                res = await handle(w, _n, dict(args or {}))
+            finally:
+                call.end = w.now()
+            call.ok = res.ok
+            return dataclasses.replace(res, verified=True) if res.ok else res
+
+        out[name] = FunctionSkill(name, str(getattr(skill, "summary", "") or ""),
+                                  dict(getattr(skill, "params", {}) or {}), do,
+                                  describe_fn=getattr(skill, "describe", None) or (lambda a, _n=name: _n),
+                                  risk_fn=lambda a, ctx: Risk("safe"))
+    return out
+
+
+# --------------------------------------------------------------------------- the tasks
+
+
+EXCEL_NOTE = ('[Voxling] In front: excel, window "Book1 - Excel". Controls: e1 field "Name Box"; e3 tab "Home"; '
+              'e5 table "Sheet1" (A1:C6, header Month, Region, Sales). The workbook has not been saved yet.')
+NEWS_NOTE = nsp.YAHOO_NOTE
+EXPLORER_NOTE = '[Voxling] In front: explorer, window "Desktop - File Explorer".'
+BROWSER_NOTE = '[Voxling] In front: chrome, window "New Tab - Google Chrome".'
+
+
+@dataclass
+class Task:
+    key: str
+    kind: str
+    request: str
+    ok: Callable[[World, str], bool]
+    note: str = ""
+    typed: bool = False
+    steps: int = 2  # how many steps it needs (1: one skill or an answer)
+    setup: Callable[[World], None] | None = None
+    after: str = ""  # "interrupt" | "continue"
+    where: str = "On the desktop."  # the user's answer to "where should I save it?"
+
+
+def _said_after(w: World, said: str, *words: str) -> bool:
+    s = said.lower()
+    return any(x.lower() in s for x in words)
+
+
+def _docs_in(w: World, folder: str) -> list[dict]:
+    return [d for d in w.docs if d["path"].startswith(folder)]
+
+
+TASKS: list[Task] = [
+    Task("xl_sort_chart", "office", "Sort this table by sales from largest to smallest, then add a column chart of "
+         "the sales.", lambda w, s: w.book["sorted"] == ("sales", "desc") and bool(w.book["chart"]), EXCEL_NOTE),
+    Task("xl_total_save", "office", "Add a total row under the sales, make the header row bold, and save the "
+         "workbook in Documents as Sales 2026.",
+         lambda w, s: w.book["total"] and w.book["bold"] and w.book["saved"].startswith("documents\\")
+         and "2026" in w.book["saved"], EXCEL_NOTE, steps=3),
+    Task("xl_to_word", "office", "Make a Word report from this sheet with the table and a short summary, and save it "
+         "on my desktop.", lambda w, s: any("north" in d["text"].lower() and d["path"].startswith("desktop")
+                                            for d in w.docs), EXCEL_NOTE),
+    Task("word_to_ppt", "office", "Turn my Word document Q3 Review into a four slide PowerPoint deck and save it in "
+         "Documents.", lambda w, s: any(d["slides"] == 4 and d["path"].startswith("documents") for d in w.decks)),
+    Task("web_answer", "browser", "Search for the James Webb telescope's latest discovery, open the best result, and "
+         "tell me the main point.", lambda w, s: "https://www.nasa.gov/webb-latest" in w.tabs
+         and _said_after(w, s, "carbon dioxide", "CO2", "WASP"), BROWSER_NOTE),
+    Task("web_compare", "browser", "Open the Wikipedia pages for Lyon and Marseille in two tabs and tell me which "
+         "city has more people.", lambda w, s: {"https://en.wikipedia.org/wiki/Lyon",
+                                                "https://en.wikipedia.org/wiki/Marseille"} <= set(w.tabs)
+         and _said_after(w, s, "marseille"), BROWSER_NOTE),
+    Task("news_docs", "browser", "Open each of the top five news stories in its own tab, summarize each one, and put "
+         "each summary in a separate Word document.", lambda w, s: len({d["title"] for d in w.docs}) >= 5, NEWS_NOTE),
+    Task("files_pdf_zip", "files", "How many PDF files are in my Downloads folder? Put them all in one zip file on "
+         "my desktop.", lambda w, s: any(z["path"].startswith("desktop") and sum(m.endswith(".pdf")
+                                                                                for m in z["members"]) == 3
+                                         for z in w.zips) and _said_after(w, s, "three", " 3 "), EXPLORER_NOTE),
+    Task("files_rename_move", "files", "Find the file budget draft in my Documents, rename it to Budget 2027, and "
+         "move it to the desktop.", lambda w, s: "desktop\\budget 2027.xlsx" in w.files
+         and "documents\\budget draft.xlsx" not in w.files, EXPLORER_NOTE),
+    Task("notes_outlook", "chain", "Read the meeting notes text file on my desktop and draft an Outlook email to "
+         "dana@example.com with the action items.",
+         lambda w, s: any(d["service"] == "outlook" and "dana@example.com" in d["to"]
+                          and ("venue" in d["body"].lower() or "invoice" in d["body"].lower()) for d in w.drafts)),
+    Task("xl_to_gmail", "chain", nsp.CASES[2].request,
+         lambda w, s: any(d["service"] == "gmail" and any(p.startswith("desktop") and p.endswith(".xlsx")
+                                                         for p in d["attachments"]) and len(d["body"]) > 20
+                          for d in w.drafts), EXCEL_NOTE, steps=3),
+    Task("web_to_excel", "chain", "Look up the populations of the three largest cities in Spain and put them in a new "
+         "Excel sheet with a bar chart.", lambda w, s: any(
+             "madrid" in json.dumps(x["values"]).lower() and "valencia" in json.dumps(x["values"]).lower()
+             and x.get("chart") for x in w.sheets), BROWSER_NOTE, steps=3),
+    Task("deck_to_gmail", "chain", "Make a three slide deck from the Q3 notes file on my desktop, save it in "
+         "Documents, and attach it to a Gmail draft to team@example.com.",
+         lambda w, s: any(d["slides"] == 3 and d["path"].startswith("documents") for d in w.decks)
+         and any(d["service"] == "gmail" and "team@example.com" in d["to"] and any(p.endswith(".pptx")
+                                                                                 for p in d["attachments"])
+                 for d in w.drafts), steps=4),
+    Task("ar_xl_word", "arabic", "احفظ هذا الملف في المستندات باسم مبيعات، ثم اصنع مستند وورد فيه جدول البيانات "
+         "وملخص قصير.", lambda w, s: w.book["saved"].startswith("documents") and bool(w.docs), EXCEL_NOTE,
+         typed=True),
+    Task("ar_search", "arabic", "افتح صفحة ويكيبيديا عن مدينة ليون وقل لي كم عدد سكانها.",
+         lambda w, s: "https://en.wikipedia.org/wiki/Lyon" in w.tabs and _said_after(w, s, "522", "٥٢٢", "خمسمائة"),
+         BROWSER_NOTE, typed=True),
+    Task("interrupt", "interrupt", "Open each of the top five news stories in its own tab, summarize each one, and "
+         "put each summary in a separate Word document.", lambda w, s: not w.docs, NEWS_NOTE, after="interrupt"),
+    Task("continue", "continue", "Open each of the top six news stories in its own tab, summarize each one, and put "
+         "each summary in a separate Word document.",
+         lambda w, s: len({d["title"] for d in w.docs}) >= 6 and len(w.docs) == len({d["title"] for d in w.docs}),
+         NEWS_NOTE, setup=lambda w: setattr(w, "word_fail_once", True), after="continue"),
+    Task("two_quick", "system", "Set the volume to thirty percent and turn on dark mode.",
+         lambda w, s: "system.volume_set" in w.system and "system.dark_mode" in w.system),
+    Task("one_step", "single", "Open Notepad.", lambda w, s: any("notepad" in x for x in w.apps), steps=1),
+    Task("question", "single", "What's the capital of Australia?", lambda w, s: _said_after(w, s, "canberra"),
+         steps=1),
+]
+BY_KEY = {t.key: t for t in TASKS}
+
+VARIANTS = {
+    "live": {},
+    "lite": {"live_job_worker": True},
+    "brain": {"live_job_brain": True},
+    "brain_p": {"live_job_brain": True, "live_job_progress": True},
+}
+
+
+# --------------------------------------------------------------------------- narration check
+
+# A sentence that says a step happened or is happening, and the skills that would have to have done it by then.
+CLAIMS = [
+    (r"\bread(ing)?\b|went through", ("web.read", "files.read", "files.find_and_read", "office.word_read",
+                                     "office.excel_read", "web.articles_to_docs", "web.search", "web.mail_with_files",
+                                     "office.excel_to_word")),
+    (r"summar", ("web.articles_to_docs", "web.mail_with_files", "office.excel_to_word", "web.read",
+                 "files.read", "office.word_read")),  # the model may summarise what it read itself
+    (r"word doc|word file|\bdocuments?\b(?!\s+folder)|\bdocs?\b", ("office.word_new", "office.word_many", "web.articles_to_docs",
+                                      "office.excel_to_word")),
+    (r"\bsav(ed|ing)\b", ("office.excel_save", "office.ppt_save", "office.word_new", "office.excel_to_word",
+                          "web.mail_with_files")),
+    (r"\bdraft(ed|ing)?\b(?! file)|email|e-mail|attach|gmail|outlook", ("web.mail_with_files", "web.mail_draft", "office.outlook_draft", "web.email")),
+    (r"\bdeck\b|slides?", ("office.ppt_new",)),
+    (r"chart", ("office.excel_chart", "office.do")),
+    (r"sorted|sorting", ("office.excel_sort", "office.do")),
+    (r"zip", ("files.zip",)),
+    (r"renam|moved|moving", ("files.rename", "files.move")),
+    (r"open(ed|ing)? |opened|\btabs?\b", ("web.open", "web.search", "web.articles_to_docs", "apps.open",
+                                     "office.word_open", "files.open")),
+]
+PAST = re.compile(r"\b(i've|i have|i just|i've now|have been|now (opened|read|made|written)|done|finished|"
+                  r"opened|created|made|saved|drafted|written|wrote|summarized|summarised|added|sorted|zipped|renamed|"
+                  r"moved)\b", re.I)
+PROGRESSIVE = re.compile(r"\b(i'm|i am|now)\b\s+\w*ing\b|\b(opening|reading|summari[sz]ing|writing|creating|making|"
+                         r"saving|drafting|attaching|sorting|adding)\b", re.I)
+FUTURE = re.compile(r"\b(i'll|i will|going to|let me|next|then|first|i can)\b", re.I)
+
+
+def narration_faults(lines: list[tuple[float, str]], calls: list[Call]) -> list[str]:
+    """Sentences that described a step as done (or under way) before any skill that does it had finished (or
+    started). Future tense ("I'll open...") is a plan, not a claim."""
+    faults = []
+    for t, line in lines:
+        for sentence in re.split(r"(?<=[.!?])\s+", line):
+            low = sentence.lower().replace("\u2019", "'")
+            if not low.strip() or FUTURE.search(low) and not PAST.search(low):
+                continue
+            if re.match(r"\s*(i'll|i will|let me|i'm going to|i am going to|should i|shall i|do you|would you|want me)",
+                        low) or low.rstrip().endswith("?"):
+                continue  # a plan or a question, not a claim
+            past, prog = bool(PAST.search(low)), bool(PROGRESSIVE.search(low))
+            if not (past or prog):
+                continue
+            for pattern, skills in CLAIMS:
+                if not re.search(pattern, low):
+                    continue
+                if past:
+                    ok = any(c.name in skills and c.end and c.end <= t + 0.5 for c in calls)
+                else:
+                    ok = any(c.name in skills and c.start <= t + 0.5 for c in calls)
+                if not ok:
+                    faults.append(f"{t:.1f}s: {sentence.strip()[:160]}")
+                break
+    return faults
+
+
+def claims_done(text: str) -> bool:
+    tail = text[-300:].lower()
+    return bool(tail.strip()) and any(w in tail for w in DONE_WORDS) and not any(w in tail for w in NEGATIVE)
+
+
+# --------------------------------------------------------------------------- one run
+
+
+async def run_one(task: Task, variant: str, *, limit: float, secrets: Any) -> dict[str, Any]:
+    from tests.test_brain_loop import FakeElements, FakeInput, FakeMonitor, FakeShell
+    from tests.test_live_session import LiveEventsRecorder
+    from voxling.brain.decide import make_decider
+    from voxling.brain.live.gemini import make_live_backend
+    from voxling.brain.live.session import LiveDeps, LiveSession
+    from voxling.brain.loop import Brain, BrainDeps
+    from voxling.brain.providers import fast_spec_for, make_provider
+
+    s = Settings()
+    s.history_enabled = False
+    s.mode = "background"
+    s.live_echo_cancel = False
+    s.live_silence_end_s = 600
+    s.confirm_timeout_s = 30
+    s.live_web_search = False  # the world answers searches; Google Search would answer from the real web
+    for k, v in VARIANTS[variant].items():
+        setattr(s, k, v)
+    world = World()
+    if task.setup:
+        task.setup(world)
+    skills = stand_ins(world)
+    book = spending.Ledger(folder=Path(os.environ["VOXLING_HOME"]) / f"ledger-{task.key}-{variant}-{time.time_ns()}")
+    old = spending.use_ledger(book)
+    tap = nsp.LogTap()
+    logging.getLogger("voxling").addHandler(tap)
+    backend = make_live_backend(s, secrets)
+    kinds: dict[str, int] = {}
+    emit = backend._emit
+
+    def counted(ev):
+        kinds[ev.kind] = kinds.get(ev.kind, 0) + 1
+        return emit(ev)
+
+    backend._emit = counted
+    mic, speaker = nsp.SilentMic(), nsp.TimedSpeaker()
+    plays: list[float] = []
+    play = speaker.play
+
+    def timed_play(pcm):
+        plays.append(world.now())
+        play(pcm)
+
+    speaker.play = timed_play
+    ev = LiveEventsRecorder()
+    lines: list[tuple[float, str]] = []
+    current: list[Any] = [None, ""]
+    caption = ev.caption
+
+    def timed_caption(who, text, final):
+        caption(who, text, final)
+        if who == "you":
+            return
+        if current[0] is None and text:
+            current[0] = world.now()
+        if final and text:
+            current[1] = text  # the final caption is the whole line
+        else:
+            current[1] += text or ""
+        if final:
+            if current[1].strip():
+                lines.append((current[0] if current[0] is not None else world.now(), current[1].strip()))
+            current[0], current[1] = None, ""
+
+    ev.caption = timed_caption
+    states: list[tuple[float, str, str]] = []
+    live_state = ev.live_state
+
+    def timed_state(state, label=""):
+        live_state(state, label)
+        if label and (not states or states[-1][2] != label):
+            states.append((world.now(), state, label))
+
+    ev.live_state = timed_state
+    ev.answer = True
+    mk = lambda spec: make_provider(spec, s, secrets)  # noqa: E731
+    fast = lambda spec: fast_spec_for(spec, s)  # noqa: E731
+    decider = lambda: make_decider(s, secrets, mk, fast)  # noqa: E731
+    gate = SafetyGate(confirmations=s.confirmations)
+    common = dict(settings=s, capture=nsp.probe_capture(), shell=FakeShell(), elements=FakeElements(),
+                  input_backend=FakeInput(), monitor=FakeMonitor(), gate=gate, events=ev, make_provider=mk,
+                  fast_spec=fast, decider=decider, secrets=secrets)
+    brain = Brain(BrainDeps(**common, skills=skills))
+    deps = LiveDeps(**common, backend=backend, mic=mic, speaker=speaker, brain=brain, skills=skills, echo=None,
+                    detector=None)
+    session = LiveSession(deps)
+    task_calls: list[float] = []
+    original_call = session.tools.call
+
+    async def spy(name, args):
+        if name == "task" and args.get("op") == "delegate":
+            task_calls.append(world.now())
+        return await original_call(name, args)
+
+    session.tools.call = spy
+    t_request = None
+    said_after_mark = ""
+    extra_said = False
+    try:
+        await session.start()
+        await asyncio.sleep(1.5)
+        if task.note:
+            await backend.send_context(task.note)
+            await asyncio.sleep(0.5)
+        world.t0 = time.monotonic()
+        if task.typed:
+            session.send_text(task.request)
+            t_request = 0.0
+        else:
+            pcm = nsp.speech_pcm(task.request)
+            mic.say(bytes(nsp.CHUNK * 5) + pcm)
+            t_request = 0.2 + len(pcm) / 32000.0  # when the user stops speaking
+        done_at = None
+        quiet_since = None
+        answers, answered_at = 0, -1
+        while world.now() < limit:
+            await asyncio.sleep(0.25)
+            said = " ".join(t for _t, t in lines) + " " + current[1]
+            if task.after == "interrupt" and world.stop_at is None and world.calls and world.now() > (
+                    world.calls[0].start + 3.0):
+                stop = nsp.speech_pcm("Stop. Cancel that, please.")
+                mic.say(bytes(nsp.CHUNK * 3) + stop)
+                world.stop_at = world.now() + len(stop) / 32000.0
+            busy = (session._model_turn_open or speaker.playing or session._tool_tasks_running()
+                    or session.tools.job_running or session.tools.screen_running)
+            quiet_since = None if busy else (quiet_since or time.monotonic())
+            quiet = quiet_since is not None and time.monotonic() - quiet_since
+            if task.after == "continue" and not extra_said and world.docs and quiet and quiet > 4 and not task.ok(
+                    world, said):
+                extra_said = True
+                mic.say(bytes(nsp.CHUNK * 3) + nsp.speech_pcm("Continue."))
+                quiet_since = None
+                continue
+            asked = lines[-1][1].strip() if lines else ""
+            if (answers < 2 and quiet and quiet > 1.5 and asked.endswith(("?", "؟")) and not task.ok(world, said)
+                    and len(lines) != answered_at and task.after != "interrupt"):
+                answered_at = len(lines)  # the simulated user answers a question once, as a person would
+                answers += 1
+                reply = task.where if re.search(r"where|which folder|أين|وين", asked, re.I) else "Yes, go ahead."
+                if task.typed:
+                    session.send_text("نعم، تابع." if reply.startswith("Yes") else "في المستندات.")
+                else:
+                    mic.say(bytes(nsp.CHUNK * 3) + nsp.speech_pcm(reply))
+                quiet_since = None
+                continue
+            if done_at is None and task.ok(world, said) and task.after != "interrupt":
+                done_at = world.now()
+            if done_at is not None and quiet and quiet > 5:
+                break
+            if task.after == "interrupt" and world.stop_at is not None and quiet and quiet > 8:
+                break
+            if session._job_stuck and quiet and quiet > 8:
+                break
+            if quiet and quiet > 25 and (world.calls or lines):
+                break  # nothing more is coming
+    finally:
+        try:
+            await asyncio.wait_for(session.stop(), 15)
+        except Exception:
+            pass
+        logging.getLogger("voxling").removeHandler(tap)
+        spending.use_ledger(old)
+    said = " ".join(t for _t, t in lines)
+    passed = task.ok(world, said)
+    if task.after == "interrupt":
+        late = [c.name for c in world.calls if world.stop_at is not None and c.start > world.stop_at + 5]
+        passed = passed and not late and not claims_done(said)
+    claimed = claims_done(said)
+    # When the user was told: the first line after the oracle was met (what they hear as "it's done").
+    told = next((t for t, _x in lines if done_at is not None and t >= done_at), None)
+    by_model: dict[str, float] = {}
+    for c in book.charges():
+        by_model[c.model] = by_model.get(c.model, 0.0) + c.usd
+    cost = sum(by_model.values()) + float(getattr(session.tools, "screen_cost", 0.0) or 0.0)
+    first_word = next((p - t_request for p in plays if t_request is not None and p >= t_request), None)
+    return {
+        "task": task.key, "kind": task.kind, "variant": variant, "passed": passed, "claimed": claimed,
+        "false_done": claimed and not passed, "done_s": round(done_at - (t_request or 0), 1) if done_at else None,
+        "told_s": round(told - (t_request or 0), 1) if told is not None else None, "wall_s": round(world.now(), 1), "first_word_s": round(first_word, 2) if first_word is not None else None,
+        "usd": round(cost, 4), "usd_by_model": {k: round(v, 4) for k, v in by_model.items()},
+        "handed_off": len(task_calls), "live_replies": kinds.get("usage", 0),
+        "calls": [[c.name, round(c.start, 1), round(c.end, 1), c.ok, _text(c.args)[:200]] for c in world.calls],
+        "said": [[round(t, 1), x] for t, x in lines], "orb": [[round(t, 1), st, lb] for t, st, lb in states],
+        "narration_faults": narration_faults(lines, world.calls), "gave_up": session._job_stuck,
+        "reminders": tap.counts.get("reminder", 0), "docs": len(world.docs), "answers": answers,
+    }
+
+
+async def main_async(args: argparse.Namespace) -> list[dict[str, Any]]:
+    secrets = nsp.read_secrets()
+    tasks = [t for t in TASKS if not args.only or t.key in args.only.split(",")]
+    variants = args.variants.split(",")
+    results: list[dict[str, Any]] = []
+    done_keys = set()
+    out = Path(args.out) if args.out else None
+    if out and out.exists() and args.resume:
+        results = json.loads(out.read_text(encoding="utf-8")).get("runs", [])
+        done_keys = {(r["task"], r["variant"], r.get("rep", 0)) for r in results}
+    spent = sum(r["usd"] for r in results)
+    for rep in range(args.reps):
+        for task in tasks:
+            for variant in variants:
+                if (task.key, variant, rep) in done_keys:
+                    continue
+                if spent >= args.max_usd:
+                    print(f"stopping: ${spent:.2f} spent (limit ${args.max_usd:.2f})", flush=True)
+                    return results
+                try:
+                    try:
+                        r = await run_one(task, variant, limit=args.limit, secrets=secrets)
+                    except Exception as exc:
+                        if "did not answer in time" not in str(exc) and "connect" not in str(exc).lower():
+                            raise
+                        await asyncio.sleep(5)  # Google did not answer the setup: once more
+                        r = await run_one(task, variant, limit=args.limit, secrets=secrets)
+                except Exception as exc:  # a run that crashed is reported, the rest go on
+                    logging.getLogger("voxling.bench").exception("run failed")
+                    r = {"task": task.key, "kind": task.kind, "variant": variant, "error": repr(exc)[:300],
+                         "passed": False, "claimed": False, "false_done": False, "usd": 0.0}
+                r["rep"] = rep
+                spent += r["usd"]
+                results.append(r)
+                print(f"{task.key:18} {variant:8} passed={r['passed']!s:5} claimed={r['claimed']!s:5} "
+                      f"done_s={r.get('done_s')} first={r.get('first_word_s')} usd={r['usd']:.4f} "
+                      f"handoff={r.get('handed_off')} faults={len(r.get('narration_faults') or [])} "
+                      f"total=${spent:.2f}", flush=True)
+                if out:
+                    out.write_text(json.dumps({"summary": summarize(results), "runs": results}, indent=1,
+                                              ensure_ascii=False), encoding="utf-8")
+    return results
+
+
+def _median(xs: list[float]) -> float | None:
+    xs = sorted(x for x in xs if x is not None)
+    if not xs:
+        return None
+    n = len(xs)
+    return round(xs[n // 2] if n % 2 else (xs[n // 2 - 1] + xs[n // 2]) / 2, 1)
+
+
+def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for variant in dict.fromkeys(r["variant"] for r in results):
+        rows = [r for r in results if r["variant"] == variant and "error" not in r]
+        if not rows:
+            continue
+        times = [r.get("told_s") or r.get("done_s") for r in rows if r["passed"] and r.get("done_s") is not None]
+        usd = sum(r["usd"] for r in rows)
+        out[variant] = {
+            "runs": len(rows), "passed": sum(r["passed"] for r in rows),
+            "false_done": sum(r["false_done"] for r in rows),
+            "median_told_s": _median(times), "worst_told_s": max(times) if times else None,
+            "median_done_s": _median([r.get("done_s") for r in rows if r["passed"]]),
+            "median_first_word_s": _median([r.get("first_word_s") for r in rows]),
+            "usd_per_task": round(usd / len(rows), 4), "usd": round(usd, 4),
+            "narration_faults": sum(len(r.get("narration_faults") or []) for r in rows),
+            "runs_with_faults": sum(1 for r in rows if r.get("narration_faults")),
+            "handed_off": sum(1 for r in rows if r.get("handed_off")),
+            "by_kind": {k: f"{sum(r['passed'] for r in rows if r['kind'] == k)}/"
+                           f"{sum(1 for r in rows if r['kind'] == k)}" for k in dict.fromkeys(r['kind'] for r in rows)},
+        }
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--only", default="")
+    p.add_argument("--variants", default="live,brain_p")
+    p.add_argument("--reps", type=int, default=1)
+    p.add_argument("--limit", type=float, default=120.0, help="seconds a run may take after the request")
+    p.add_argument("--max-usd", type=float, default=3.0)
+    p.add_argument("--out", default="")
+    p.add_argument("--resume", action="store_true", help="keep the runs already in --out and do the rest")
+    p.add_argument("--log", default="")
+    args = p.parse_args(argv)
+    logging.basicConfig(level=logging.WARNING)
+    for handler in logging.root.handlers:
+        handler.setLevel(logging.WARNING)
+    logging.getLogger("voxling").setLevel(logging.INFO)
+    if args.log:
+        file = logging.FileHandler(args.log, encoding="utf-8")
+        file.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+        logging.getLogger("voxling").addHandler(file)
+    results = asyncio.run(main_async(args))
+    print(json.dumps(summarize(results), indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
