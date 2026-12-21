@@ -128,3 +128,14 @@ async def plan(provider: Any, request: str, steps: list[str], said: str, catalog
 def plain(text: str) -> str:
     """A step sentence safe inside a note in double quotes."""
     return re.sub(r"\s+", " ", str(text or "")).replace('"', "'").strip()
+
+
+def spoken(step: NextStep, tools: Iterable[str] = ()) -> str:
+    """The step as the reminder names it: the call itself first ("Call skill web.read: ..."), then the sentence. A
+    probe on 21 Dec: "Next step: Read the main text of the page" got a long answer from memory and the page opened
+    again; the live model calls what is named."""
+    text = plain(step.text)
+    if not step.skill or re.search(rf"(?<![\w.]){re.escape(step.skill)}(?![\w.])", text):
+        return text
+    kind = "the tool" if step.skill in set(tools) else "skill"
+    return f"Call {kind} {step.skill}: {text}"
