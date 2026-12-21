@@ -15,11 +15,6 @@ Voxling is a free, open-source assistant for Windows 10 and 11. Press a key and
 talk. Voxling listens, looks at your screen, answers out loud, and clicks, types
 and opens things for you. Or it just shows you where to click.
 
-> **Voxling was called Vayke** up to version 0.4.0. Install Voxling over Vayke
-> and everything carries over by itself: settings, history, memory, workflows
-> and saved keys. From source, run `.venv\Scripts\python -m pip install -e .`
-> again after pulling, then start it with `python -m voxling`.
-
 > **Early preview.** Voxling works end to end and has thousands of automated
 > tests, but few people have used it yet. It starts **In the background**: it
 > does the job for you and asks before risky steps, such as sending, deleting

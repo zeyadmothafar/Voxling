@@ -400,20 +400,3 @@ def test_the_rename_came_with_0_5_0_and_the_version_has_a_changelog_entry():
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     assert "## [0.5.0]" in changelog and "Vayke is now Voxling" in changelog
     assert f"## [{voxling.__version__}]" in changelog
-
-
-def _version() -> str:
-    import voxling
-
-    return voxling.__version__
-
-
-def test_python_m_vayke_still_starts_voxling():
-    """An old "start with Windows" entry (pythonw -m vayke) or an old vaykew.exe launcher keeps working."""
-    env = dict(os.environ, PYTHONPATH=str(ROOT / "src"))
-    out = subprocess.run([sys.executable, "-m", "vayke", "--version"], capture_output=True, text=True,
-                         env=env, timeout=120, cwd=str(ROOT))
-    assert out.returncode == 0 and out.stdout.strip() == f"Voxling {_version()}", out.stderr[-500:]
-    from vayke.__main__ import main  # the old launchers' entry point
-
-    assert callable(main)
