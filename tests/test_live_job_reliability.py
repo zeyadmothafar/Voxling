@@ -184,7 +184,8 @@ def test_room_noise_does_not_reset_the_count_and_the_note_ends_the_noisy_turn():
             if _stuck_notes(h):
                 break
         assert len(_retries(h)) == 1 and len(_stuck_notes(h)) == 1
-        assert h.backend.audio_ends == ends + 1 and h.session._holding_audio()
+        # Both the stronger nudge (live_next_step) and the note end the noisy turn first.
+        assert h.backend.audio_ends == ends + 2 and h.session._holding_audio()
         await h.session.stop()
 
     run(main())

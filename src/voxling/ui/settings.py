@@ -573,6 +573,12 @@ class SettingsWindow(W.Window):
             tr("Voxling's voice only talks, and each job on the PC runs on a cheaper text model, with the same "
                "questions and checks. Costs less, but is not yet as accurate."),
             self.live_job_worker)
+        self.live_next_step = W.Toggle(name=tr("Keep stalled jobs moving"))  # tr: a setting
+        self.next_step_row = W.setting_row(
+            tr("Keep stalled jobs moving"),  # tr: a setting: what Voxling does when it stops partway through a job
+            tr("When Voxling stops partway through a job, a quick model works out the next step and Voxling is told "
+               "to do it. Costs a little, only when that happens."), self.live_next_step)
+        self.live_next_step.toggled.connect(lambda on: self._set("live_next_step", bool(on)))
         self.live_scroll_list.toggled.connect(lambda on: self._set("live_scroll_list", bool(on)))
         self.live_job_worker.toggled.connect(lambda on: self._set("live_job_worker", bool(on)))
         self.web_search_row = W.setting_row(
@@ -593,6 +599,7 @@ class SettingsWindow(W.Window):
             W.setting_row(tr("Captions on screen"), tr("Shows what you and Voxling say, next to the orb."),
                           self.live_captions),
             self.mute_button_row,
+            self.next_step_row,
             self.scroll_list_row,
             self.job_worker_row,
         )
@@ -816,6 +823,7 @@ class SettingsWindow(W.Window):
         self.noise_row.description_label.setText(tr(NOISE_HELP[noise]))
         self.live_mute_button.set_checked(bool(getattr(s, "live_mute_button", True)))
         self.live_scroll_list.set_checked(bool(getattr(s, "live_scroll_list", True)))
+        self.live_next_step.set_checked(bool(getattr(s, "live_next_step", True)))
         self.live_job_worker.set_checked(bool(getattr(s, "live_job_worker", False)))
         self.live_silence_end_s.set_value(s.live_silence_end_s)
         self.live_max_minutes.set_value(s.live_max_minutes)
