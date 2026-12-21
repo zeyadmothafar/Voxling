@@ -110,10 +110,12 @@ class FlipWindow:
         user32.PeekMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT,
                                         wintypes.UINT]
         user32.DestroyWindow.argtypes = [wintypes.HWND]
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+        kernel32.GetModuleHandleW.restype = wintypes.HMODULE  # not the default int: a 64-bit handle
         proc = _WNDPROC(lambda h, m, w, l: user32.DefWindowProcW(h, m, w, l))
         name = f"VoxlingFlipTest{id(self)}"
-        wc = _WNDCLASSW(lpfnWndProc=proc, lpszClassName=name,
-                        hInstance=ctypes.windll.kernel32.GetModuleHandleW(None))
+        wc = _WNDCLASSW(lpfnWndProc=proc, lpszClassName=name, hInstance=kernel32.GetModuleHandleW(None))
         user32.RegisterClassW(ctypes.byref(wc))
         x, y, w, h = self.rect
         self.hwnd = user32.CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, name, self.title,

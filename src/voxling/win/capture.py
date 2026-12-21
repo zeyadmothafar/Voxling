@@ -861,6 +861,10 @@ class ScreenCapture:
         except Exception as exc:  # noqa: BLE001
             _gpu.failed(gpu, exc)
             return None
+        if gpu_capture.is_empty(got.raw):
+            # A picture no frame was copied into: never sent anywhere as "the screen is black".
+            _gpu.failed(gpu, gpu_capture.GpuCaptureError("an empty picture"))
+            return None
         _gpu.ok(gpu)
         if not got.fresh:
             _gpu.stale_fallbacks += 1  # Voxling's windows may still be in it: GDI this once
