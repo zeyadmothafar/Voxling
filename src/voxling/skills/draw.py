@@ -3,8 +3,9 @@
 The live model cannot draw with the mouse (a drag between two points is a straight line), but it
 can describe a picture: ready-made objects (a car, a house, a tree, a person, a road...) placed in
 boxes, and simple shapes for anything else. This skill renders them cleanly with Pillow (at three
-times the size, then reduced, for smooth edges) and saves a new PNG where ``images.generate`` saves its
-pictures (Pictures\\Voxling by default, with the same path checks). Then, by default, it draws the same
+times the size, then reduced, for smooth edges). It saves a PNG only when the user asked for a file
+(``core.save_place``: "draw a cat and save it"; ``open_in`` "none"), where ``images.generate`` saves its
+pictures, with the same path checks; drawn on Paint's canvas it saves nothing. Then, by default, it draws the same
 picture live in Paint, stroke by stroke, while the user watches (``trace`` turns it into vector parts,
 voxling.win.paint draws them with Paint's own tools); or it opens the PNG in Paint, or puts it on the
 clipboard to be pasted into a Paint canvas that is already open.
@@ -28,6 +29,7 @@ import math
 import ntpath
 import os
 import re
+import tempfile
 import threading
 from dataclasses import dataclass
 from datetime import datetime
@@ -2571,9 +2573,29 @@ def _unique(folder: Path, title: str) -> Path:
     raise Refused(_SAVE_ERROR)
 
 
-def plan_destination(args: dict[str, Any], ctx: SkillContext) -> tuple[Path, bool]:
+def no_file(args: dict[str, Any]) -> bool:
+    """The user asked for no file (``core.save_place``: drawing on a canvas, nothing said about saving)."""
+    return args.get("_no_file") is True
+
+
+def _scratch_png(img: Image.Image, title: str) -> Path | None:
+    """A throwaway copy of the picture outside the user's folders (the temp folder), only so that Paint can open
+    it when it cannot be drawn live; None when it cannot be written."""
+    try:
+        folder = Path(tempfile.mkdtemp(prefix="voxling-drawing-"))
+        path = folder / f"{title or 'Drawing'}.png"
+        img.save(path, "PNG")
+        return path
+    except OSError:
+        return None
+
+
+def plan_destination(args: dict[str, Any], ctx: SkillContext) -> tuple[Path, bool] | None:
     """(new PNG path, whether its folder may be created): Pictures\\Voxling by default, an existing
-    folder, or a new .png name; refused with a plain sentence where Voxling may not write."""
+    folder, or a new .png name; refused with a plain sentence where Voxling may not write. None: no file
+    (``no_file``)."""
+    if no_file(args):
+        return None
     title = _clean_title(args.get("title"))
     raw = str(args.get("path") or "").strip().strip("\"'")
     if not raw:
@@ -2715,7 +2737,7 @@ async def _prepare(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any] | 
         return _fail(exc.message)
     except OSError:
         return _fail(_SAVE_ERROR)
-    out = {**args, "_destination": plan}
+    out = {**args, "_destination": plan} if plan is not None else dict(args)
     if _clears_paint(args):
         out["_paint_open"] = await asyncio.to_thread(_paint_open)
     return out
@@ -2739,6 +2761,11 @@ def _describe(args: dict[str, Any]) -> str:
     where = args.get("_destination")
     target = f" as {where[0]}" if where else " in Pictures\\Voxling"
     choice = args.get("open_in", "paint_live")
+    if no_file(args):
+        if choice == "paint_live":
+            return f"Draw a picture from {n} shapes in Paint, stroke by stroke, without saving a file."
+        show = " and open it in Paint" if choice == "paint" else " and put it on the clipboard to paste into Paint"
+        return f"Draw a picture from {n} shapes{show}, without saving it."
     if choice == "paint_live":
         return f"Draw a picture from {n} shapes in Paint, stroke by stroke, saving a copy{target}."
     show = (" and open it in Paint" if choice == "paint" else
@@ -2786,27 +2813,38 @@ def _contents(args: dict[str, Any], drawn: int) -> str:
     return ", ".join(words)
 
 
-def _live_summary(live: Any, drawn: int, path: Path, opened: bool, args: dict[str, Any] | None = None) -> str:
+_NO_FILE_NOTE = "No file was saved: the user did not ask for one."
+
+
+def _live_summary(live: Any, drawn: int, path: Path | None, opened: bool, args: dict[str, Any] | None = None) -> str:
     shapes = _contents(args or {}, drawn)
     if live.stopped:
         why = " because the user took over the mouse or keyboard" if getattr(live, "took_over", False) else ""
+        kept = f'The whole picture ({shapes}) is saved as "{path}". ' if path else f"{_NO_FILE_NOTE} "
         return (f"Stopped drawing in Paint part way{why}, after {live.done} of {live.ops} steps; it is not "
-                f'finished. The whole picture ({shapes}) is saved as "{path}". Tell the user it was stopped; '
-                "do not draw it again or go on unless they ask.")
+                f"finished. {kept}Tell the user it was stopped; do not draw it again or go on unless they ask.")
     if live.ok:
         where = "in a new Paint window" if live.started else "in the Paint window"
         if live.resized:
             where += f" (its canvas resized to {live.canvas[0]}x{live.canvas[1]})"
         elif live.area[2:] != live.canvas:
             where += " (fitted inside the picture that was already there)"
+        copy = f' A copy is saved as "{path}".' if path else f" {_NO_FILE_NOTE}"
         return (f"Drew the picture live {where}, stroke by stroke ({shapes}, {live.seconds:g} s); it is on "
                 f"Paint's canvas now, not saved there yet. Do not draw it again, open the file, or use the "
-                f'mouse on it. A copy is saved as "{path}".')
+                f"mouse on it.{copy}")
     part_way = (f" after {live.done} of {live.ops} steps" if live.done else "")
     head = f"Could not draw it live in Paint ({live.reason}{part_way})"
+    if opened and path is None:
+        return (f"{head}, so the finished picture ({shapes}) was opened in Paint instead, as an unsaved picture "
+                "(nothing was saved in the user's folders). Tell the user it was opened as a picture rather than "
+                "drawn live. Do not draw it again.")
     if opened:
         return (f'{head}, so the finished picture ({shapes}) was saved as "{path}" and opened in Paint instead. '
                 "Tell the user it was opened as a picture rather than drawn live. Do not draw it again.")
+    if path is None:
+        return (f"{head}, and Paint could not be opened, so nothing was drawn and nothing saved. Tell the user in "
+                "one sentence; do not try to draw it with the mouse.")
     return f'{head}, and Paint could not be opened: the picture ({shapes}) is saved as "{path}"; tell the user.'
 
 
@@ -2815,12 +2853,25 @@ _PASTE = ('To put it into the Paint window that is already open, bring Paint to 
           'picture is larger), still selected, so it can be dragged into place.')
 
 
-def _picture_check(path: Path, size: tuple[int, int], asked: int, drawn: int, live: Any, choice: str,
+def _picture_check(path: Path | None, size: tuple[int, int], asked: int, drawn: int, live: Any, choice: str,
                    opened: bool, copied: bool) -> tuple[bool | None, str]:
     """The completion contract's read-back of a picture: the saved PNG (it is there, a picture of the right
     size), how many of the shapes asked for were drawn, and where it is shown as far as the skill knows
     (the live route's own count of steps done). False when the picture is missing or has fewer shapes than
-    were asked for; None when it is saved but could not be shown where it was asked to be."""
+    were asked for; None when it is saved but could not be shown where it was asked to be. With no file
+    (``path`` None) only the drawing itself is checked."""
+    if path is None:
+        if drawn < asked:
+            return False, f"drew {drawn} of {asked} shapes ({asked - drawn} skipped)"
+        if live is not None and live.ok:
+            if live.ops and live.done < live.ops:
+                return False, f"Paint drew only {live.done} of {live.ops} steps of the picture"
+            return True, f"all {asked} shapes drawn; Paint finished all {live.done} drawing steps; no file saved"
+        if opened:
+            return True, f"all {asked} shapes drawn; opened in Paint unsaved"
+        if copied:
+            return True, f"all {asked} shapes drawn; put on the clipboard"
+        return False, "the picture is not in Paint or on the clipboard"
     if not path.is_file():
         return False, f'the picture file "{path}" is not there'
     with Image.open(path) as saved:
@@ -2846,11 +2897,14 @@ def _picture_check(path: Path, size: tuple[int, int], asked: int, drawn: int, li
 
 async def draw_picture(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     try:
-        path, create = args.get("_destination") or await asyncio.to_thread(plan_destination, args, ctx)
+        planned = args.get("_destination") or await asyncio.to_thread(plan_destination, args, ctx)
     except Refused as exc:
         return _fail(exc.message)
     except OSError:
         return _fail(_SAVE_ERROR)
+    path: Path | None = None
+    if planned is not None:
+        path, create = planned
     img, drawn, skipped, warnings = await asyncio.to_thread(render, args)
     data: dict[str, Any] = {"shapes_drawn": drawn, "skipped": skipped}
     if warnings:
@@ -2858,29 +2912,44 @@ async def draw_picture(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     if not drawn:
         why = skipped[0]["reason"] if skipped else "no shapes were given"
         return SkillResult(False, f"Nothing was drawn ({why}), so no file was saved. {_HELP}", data, _NOTHING_DRAWN)
-    encoded = await asyncio.to_thread(_png, img)
-    try:
-        await asyncio.to_thread(_save, encoded, _Generation("", (path,), create, ()), ctx, path)
-    except Refused as exc:
-        return _fail(exc.message, data)
-    except OSError:
-        return _fail(_SAVE_ERROR, data)
+    if path is not None:
+        encoded = await asyncio.to_thread(_png, img)
+        try:
+            await asyncio.to_thread(_save, encoded, _Generation("", (path,), create, ()), ctx, path)
+        except Refused as exc:
+            return _fail(exc.message, data)
+        except OSError:
+            return _fail(_SAVE_ERROR, data)
     choice = args.get("open_in", "paint_live")
+    title = _clean_title(args.get("title"))
+
+    async def show_in_paint() -> bool:
+        """Open the finished picture in Paint: the saved file, or with no file a throwaway copy in the temp
+        folder (Paint can only open a file)."""
+        target = path if path is not None else await asyncio.to_thread(_scratch_png, img, title)
+        return target is not None and await asyncio.to_thread(_launch_paint, target)
+
     opened = copied = False
     live: Any = None
     if choice == "paint_live":
         live = await _draw_live(args, (img.width, img.height))
         if not live.ok and not live.stopped:  # not classic Paint, or it went wrong: the finished picture instead
-            opened = await asyncio.to_thread(_launch_paint, path)
+            opened = await show_in_paint()
     elif choice == "paint":
-        opened = await asyncio.to_thread(_launch_paint, path)
+        opened = await show_in_paint()
     elif choice == "clipboard":
         copied = await asyncio.to_thread(_copy_picture, img)
-    data = {"path": str(path), "opened": opened, "copied": copied, "width": img.width, "height": img.height,
-            **data}
+    data = {"opened": opened, "copied": copied, "width": img.width, "height": img.height, **data}
+    if path is not None:
+        data = {"path": str(path), **data}
+    else:
+        data["saved"] = False
     if live is not None:
         data = {"drawn_in_paint": bool(live.ok), **data, "live": _live_facts(live)}
-    summary = f'Drew {drawn} shape{"s" if drawn != 1 else ""} and saved the picture as "{path}"'
+    if path is not None:
+        summary = f'Drew {drawn} shape{"s" if drawn != 1 else ""} and saved the picture as "{path}"'
+    else:
+        summary = f'Drew {drawn} shape{"s" if drawn != 1 else ""} without saving a file'
     if live is not None:
         summary = _live_summary(live, drawn, path, opened, args)
     elif choice == "clipboard":
@@ -2892,12 +2961,16 @@ async def draw_picture(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         summary += "."
     elif opened:
         summary += ", and opened it in Paint. Do not draw it again with the mouse."
+    elif path is None:
+        summary += ", but Paint could not be opened: tell the user."
     else:
         summary += ", but Paint could not be opened: tell the user where the file is."
     if skipped:
         summary += f" {len(skipped)} shape{'s were' if len(skipped) != 1 else ' was'} skipped (see data.skipped)."
     if live is not None and live.stopped:  # stopped part way (the user took over): not done
         return SkillResult(False, summary, data, _STOPPED)
+    if path is None and not (opened or copied or (live is not None and live.ok)):
+        return SkillResult(False, summary, data, _NOTHING_DRAWN)  # nothing to show, and no file either
     result = SkillResult(True, summary, data)
     asked = len(args["shapes"]) if isinstance(args.get("shapes"), list) else drawn
     try:
@@ -2950,7 +3023,8 @@ _PARAMS: dict[str, Any] = {"type": "object", "properties": {
                                                        "draw inside the canvas as it is. Default: resize a "
                                                        "blank canvas, fit the drawing inside one with a picture."},
     "path": {"type": "string", "minLength": 1, "maxLength": 1024,
-             "description": "Existing folder or new .png path, only where the user said. Default: the user's save folder."},
+             "description": "Existing folder or new .png path, only when the user asked to save it, where they "
+                            "said. Drawn in Paint, a picture saves no file unless the user asks."},
 }, "required": ["shapes"], "additionalProperties": False}
 
 _SKILL = FunctionSkill(
