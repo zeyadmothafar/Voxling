@@ -212,6 +212,9 @@ class Settings:
     live_job_worker: bool = False
     # After an act that scrolls, what is on screen comes back with the result, so no look reply is needed.
     live_scroll_list: bool = True
+    # A request that stops halfway gets a reminder that names its next step (brain/live/next_step.py: the fast text
+    # model plans it only when a reminder is due), and a reminder with no answer at all one stronger nudge.
+    live_next_step: bool = True
     live_speaker: str = "auto"  # auto | headphones | speakers: how hard to guard against Voxling hearing itself
     live_captions: bool = True  # show what was said on screen
     live_mute_button: bool = True  # a mute button beside the orb while a conversation is on

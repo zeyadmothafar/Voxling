@@ -62,6 +62,7 @@ from ...win.capture import CaptureError
 from ..stall import run_blocking, within
 from .base import LiveBackend, LiveEvent, LiveUsage, Microphone, Speaker
 from . import done_claim
+from . import next_step
 from . import keep_language as keep
 from .prompt import (DialectTrack, asked_language, done_question, language_code, language_name, named_languages,
                      spoken_language, system_instruction)
@@ -147,6 +148,13 @@ RETRY_TEXT = ("(Voxling: there was no answer to the last note. The user's reques
               "Never repeat a completed action.)")
 UNFINISHED_TEXT = ("(Voxling: the user's request is not finished yet: \"{request}\". {missing}"
                    "Continue only the missing steps. Never repeat completed actions or open another draft.)")
+# The same reminder with the next step named (``next_step``, Settings > Conversation): on 21 Dec 2026 the plain one
+# moved three of four stalled multi-step requests nowhere; a step with its arguments gives Live something to call.
+NEXT_TEXT = ("(Voxling: the user's request is not finished yet: \"{request}\". {missing}Next step: {step} "
+             "Do it now with a tool call. Never repeat completed actions or open another draft.)")
+# No answer at all to a reminder: one stronger nudge, as a turn of its own (``send_turn``), naming the step again.
+STRONG_TEXT = ("(Voxling: there was no answer to the last note. The user's request: \"{request}\". Do this step "
+               "now, with a tool call: {step} Never repeat a completed action.)")
 NOT_DONE_TEXT = ("(Voxling: you said it is done, but the screen does not show it: \"{request}\". {why}"
                  "Your clicks and keys were sent, but they did not make the change. Tell the user in one short "
                  "sentence that it is not done yet, then do it another way: a skill if one fits (for example "
@@ -169,7 +177,7 @@ JOB_REMINDERS = 4  # reminders for one request at most: a model that keeps stopp
 FRUITLESS_REMINDERS = 2
 STUCK_TEXT = ("(Voxling: the user's request is stuck: \"{request}\". {why}Stop working on it now and call no tool. "
               "Tell the user aloud, in one or two short sentences, that you could not finish it, where it stands now "
-              "({status}), and ask whether to try again. Then wait for their answer.)")
+              "({status}){left}, and ask whether to try again. Never say it is done. Then wait for their answer.)")
 FRAGMENT_S = 3.0  # a line finished this soon after the last one may be the rest of the same sentence
 TIMING_FRESH_S = 15.0  # a sign the user stopped speaking older than this is not about the line just finished
 NOISE_S = 15.0  # the local detector says "speaking" but no word was heard this long: noise, for the reminders
@@ -478,6 +486,14 @@ class LiveSession:
         self._job_stuck = False  # the user was told the request is stuck: no more reminders for it
         self._job_gave_up_checked = False  # with every reminder used, the request was checked once more
         self._job_screen_checked = False  # the screen was already checked after this request's last claim
+        # The next step planned for this request (``next_step``), with what had worked when it was planned:
+        # a plan for the same state is used again, one for an older state is planned anew.
+        self._next_plan: tuple[frozenset[str], next_step.NextStep | None] | None = None
+        # What had worked when the stronger nudge (a turn of its own) went out: no answer to it either, with nothing
+        # moved since, and the user is told; a step that worked since earns the next stall a nudge of its own.
+        self._strong_mark: frozenset[str] | None = None
+        self._last_result_at = 0.0  # when the last tool result went to the model, and its size (no-answer report)
+        self._last_result_bytes = 0
         self._last_out_at = 0.0  # when the model last said or did anything
         self._stall_checked = -1  # this quiet spell already has a reminder or a check
         self._activity = False  # the service says the user is speaking
@@ -1035,14 +1051,17 @@ class LiveSession:
         task.add_done_callback(self._tasks.discard)
         return task
 
-    async def _send_text_safe(self, text: str) -> None:
+    async def _send_text_safe(self, text: str, *, turn: bool = False) -> None:
+        """``turn``: the note goes out as a turn of its own (``send_turn``: Gemini's ``clientContent`` with
+        ``turnComplete``), not as typed input in the live stream; a backend without one sends it as text."""
         back = self._back_at
         if back is not None and text.startswith("(Voxling"):
             self._back_at = None
             if self.clock() - back < BACK_S:
                 text = BACK_TEXT + text  # once: the user hears that the connection is back
+        send = getattr(self.d.backend, "send_turn", None) if turn else None
         try:
-            await self.d.backend.send_text(text)
+            await (send(text) if callable(send) else self.d.backend.send_text(text))
         except Exception:
             log.warning("sending text to the live model failed", exc_info=True)
 
@@ -1929,6 +1948,7 @@ class LiveSession:
             except Exception:
                 log.warning("sending a tool result failed", exc_info=True)
                 return
+            self._note_result_sent(result)
             if isinstance(result.get("needs_confirmation"), dict):
                 self._update_state()  # the question shows on the orb at once
                 self._spawn(self._ask_if_unasked(self.tools.pending, len(self._job_said)))
@@ -2000,6 +2020,7 @@ class LiveSession:
         self._drift_fixes = 0
         self._claim_state, self._claim_said, self._claim_fixed = "", "", False
         self._job_gave_up_checked = False
+        self._next_plan, self._strong_mark = None, None
         self.record_outcome("done")  # a new request: how the last one ended is no longer the end
         self._job_screen_checked = False
         self._last_out_at = self.clock()
@@ -2084,19 +2105,131 @@ class LiveSession:
         if (self._prompt_kind not in ("nudge", "job") or not self._job_request or self._job_stuck
                 or self._job_reminders >= JOB_REMINDERS or not self._can_remind(self._progress)):
             return False
-        if self._stuck(now, answered=False):
+        log.info("live: no answer to the reminder (%s)", self._no_answer_state(now))
+        # A reminder with no answer at all gets one stronger nudge before the request counts as stuck (a probe: a call
+        # spoken instead of made, then silence, had used the count up before any nudge went out). No answer to that
+        # either, with nothing moved since: the user is told where it stands, with no plain retry in between.
+        strong = self._next_step_on()
+        mark = _job_marks(self._job_steps)
+        if strong and self._strong_mark is not None and self._strong_mark == mark:
+            self._job_fruitless = max(self._job_fruitless + 1, FRUITLESS_REMINDERS)
+            self._tell_stuck(now, answered=False)
+            return True
+        if not strong and self._stuck(now, answered=False):
             return True
         self._job_reminders += 1
-        log.info("live: no answer to the reminder; reminding it again (%d of %d)", self._job_reminders, JOB_REMINDERS)
+        log.info("live: no answer to the reminder; reminding it again (%d of %d)%s", self._job_reminders,
+                 JOB_REMINDERS, ", as a turn of its own with the next step named" if strong else "")
         self._reply_since = now
         self._prompt_kind = "job"
         self._awaiting = True
         self._stall_checked = self._progress
         self._last_activity = now
+        if strong:
+            self._strong_mark = mark
+            self._spawn(self._strong_nudge(self._progress, self._job_request))
+            return True
         request = self._job_request[:300].replace('"', "'")
         self._timing_reminded()
         self._spawn(self._send_text_safe(RETRY_TEXT.format(request=request) + self._language_reminder()))
         return True
+
+    async def _strong_nudge(self, progress: int, request: str) -> None:
+        """No answer at all to a reminder (no words, no tool call): one stronger nudge. The next step is named
+        (the one planned for this state, or planned now), the user's turn is ended first if the speech detectors
+        still say "speaking" (the service waits for the end of a turn the room holds open), and the note goes out
+        as a turn of its own. Without a step it is the plain retry, as a turn of its own all the same."""
+        steps = list(self._job_steps)
+        step = await self._plan_next(request, steps, self._job_said)
+        if not self._can_remind(progress) or request != self._job_request or self._job_stuck:
+            return
+        if self._user_speaking():
+            self._turn_end_at = self.clock()  # the room's noise goes out as silence for a moment (_holding_audio)
+            if self._timing is not None:
+                self._timing.turn_ends += 1
+            await self._end_turn()
+        quoted = request[:300].replace('"', "'")
+        text = (STRONG_TEXT.format(request=quoted, step=next_step.plain(step.text)) if step is not None
+                else RETRY_TEXT.format(request=quoted))
+        self._timing_reminded()
+        await self._send_text_safe(text + self._language_reminder(), turn=True)
+        if self._reply_since is not None and self._progress == progress:
+            self._reply_since = self.clock()  # the wait for its answer starts now, not before the planning
+
+    # ------------------------------------------------------------------ the next step (next_step)
+
+    def _next_step_on(self) -> bool:
+        return bool(getattr(self.d.settings, "live_next_step", True))
+
+    async def _plan_next(self, request: str, steps: list[str], said: str) -> next_step.NextStep | None:
+        """The next concrete step of the request, from the fast text model (``next_step.plan``); None when
+        there is none to name: no model, no answer in time, or a step that already worked. A plan for the same
+        state of the request (the same steps worked) is used again: no second call."""
+        mark = _job_marks(steps)
+        if self._next_plan is not None and self._next_plan[0] == mark and request == self._job_request:
+            return self._next_plan[1]
+        step: next_step.NextStep | None = None
+        provider = None
+        try:
+            provider = self.d.make_provider(self.d.fast_spec(self.d.settings.provider))
+            names = set(self.tools.skill_names()) | set(_TOOL_NAMES)
+            language = language_name(display_language(self.d.settings) or "en") or "English"
+            step = await within(next_step.plan(provider, request, steps, said, self._plan_catalogue(), names,
+                                               language=language, practice=self.d.settings.mode == "dry-run"),
+                                next_step.PLAN_S)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.info("live: no next step planned (%s); the plain reminder goes out", type(exc).__name__)
+            step = None
+        finally:
+            close = getattr(provider, "aclose", None)
+            if callable(close):
+                try:
+                    await close()
+                except Exception:
+                    pass
+        if step is not None and next_step.repeats_done(step, steps):
+            log.info("live: the planned step (skill %s) already worked in this request; not naming it", step.skill)
+            step = None
+        elif step is not None:
+            log.info("live: next step planned in %.2f s (skill %s)", step.ms / 1000, step.skill or "none")
+        if request == self._job_request:
+            self._next_plan = (mark, step)
+        return step
+
+    def _plan_catalogue(self) -> str:
+        cached = getattr(self, "_plan_catalogue_text", None)
+        if cached is None:
+            cached = self._plan_catalogue_text = self.tools.skill_catalogue() or ""
+        return cached
+
+    def _note_result_sent(self, result: Any) -> None:
+        self._last_result_at = self.clock()
+        try:
+            import json
+
+            self._last_result_bytes = len(json.dumps(result, ensure_ascii=False, default=str).encode("utf-8"))
+        except Exception:  # noqa: BLE001
+            self._last_result_bytes = 0
+
+    def _no_answer_state(self, now: float) -> str:
+        """What might keep the service from answering a note, for the log (no words of the user's or the
+        model's): the microphone muted (silence goes out), a detector saying "speaking", a tool or a question
+        still open, the model's turn never closed, the size and age of the last tool result."""
+        running = sum(1 for t in self._tool_tasks.values() if not t.done())
+        age = now - self._last_result_at if self._last_result_at else -1.0
+        return (f"muted={self.muted} speaking={self._user_speaking()} service_activity={self._activity} "
+                f"tools_running={running} question_open={self.tools.pending is not None} "
+                f"turn_open={self._model_turn_open} last_result={self._last_result_bytes} B {age:.1f} s ago "
+                f"reconnecting={self._reconnecting}" + self._backend_state())
+
+    def _backend_state(self) -> str:
+        diag = getattr(self.d.backend, "diagnostics", None)
+        try:
+            return f" {diag()}" if callable(diag) else ""
+        except Exception:  # noqa: BLE001
+            return ""
 
     def _stuck(self, now: float, *, answered: bool) -> bool:
         """Called just before the next reminder would go out. Progress is the request's real state, not the
@@ -2127,8 +2260,11 @@ class LiveSession:
                  "instead of reminding again", self._job_fruitless,
                  "the same steps again" if answered else "no answer")
         self.record_outcome("gave_up")
+        plan = self._next_plan[1] if self._next_plan is not None else None
+        left = " ".join((plan.left if plan is not None else "").split()).rstrip(" .")
         self.d.events.notice("warn", N_("Voxling couldn't finish this request."),
-                             N_("Say \"try again\", or say what to change."))
+                             fmt("Still to do: {left}. Say \"try again\", or say what to change.", left=left)
+                             if left else N_("Say \"try again\", or say what to change."))
         self._reply_since = now
         self._reply_prompted = True
         self._prompt_kind = "status"
@@ -2144,9 +2280,11 @@ class LiveSession:
         why = ("You answered the last notes without moving it on. " if answered
                else "There was no answer to the last notes. ")
         self._timing_reminded()
+        rest = f" and what is still left ({next_step.plain(plan.text)})" if plan is not None else ""
         self._spawn(self._send_text_safe(
             STUCK_TEXT.format(request=self._job_request[:300].replace('"', "'"), why=why,
-                              status=_job_status(self._job_steps)) + self._language_reminder()))
+                              status=_job_status(self._job_steps), left=rest) + self._language_reminder(),
+            turn=not answered and self._next_step_on()))
 
     async def _request_reply(self, steps: list[str], *, room_noise: bool = False) -> None:
         """``room_noise``: Voxling ended the turn itself, so the detectors' "speaking" is the room's noise."""
@@ -2347,9 +2485,21 @@ class LiveSession:
                 log.info("live: the request is still not finished and every reminder was used; giving up")
                 self.record_outcome("gave_up")
             return
-        # turn_complete may precede the end of buffered speech.
-        while self._can_remind(out_before) and self._speaker_has_audio():
-            await asyncio.sleep(TICK_S)
+        # The next step is planned while the last words play out (only now, when a reminder is due: a request
+        # that finishes never waits for it).
+        planning = None
+        if self._next_step_on() and request == self._job_request and not self._job_stuck:
+            planning = asyncio.ensure_future(self._plan_next(request, steps, f"{said_all} {said}".strip()))
+        step: next_step.NextStep | None = None
+        try:
+            # turn_complete may precede the end of buffered speech.
+            while self._can_remind(out_before) and self._speaker_has_audio():
+                await asyncio.sleep(TICK_S)
+            if planning is not None and self._can_remind(out_before):
+                step = await planning
+        finally:
+            if planning is not None and not planning.done():
+                planning.cancel()  # the user spoke, or the model went on by itself
         if not self._can_remind(out_before):
             return
         if request != self._job_request or self._job_reminders >= JOB_REMINDERS or self._job_stuck:
@@ -2357,17 +2507,28 @@ class LiveSession:
         if self._stuck(self.clock(), answered=True):
             return
         self._job_reminders += 1
-        log.info("live: the request is not finished and the model stopped; reminding it (%d of %d)",
-                 self._job_reminders, JOB_REMINDERS)
+        log.info("live: the request is not finished and the model stopped; reminding it (%d of %d)%s",
+                 self._job_reminders, JOB_REMINDERS, " with the next step named" if step is not None else "")
         self._reply_since = self.clock()
         self._reply_prompted = True
         self._prompt_kind = "job"
         self._awaiting = True
         self._update_state()
         missing = "You said what you would do next but did not call the tool. " if said and not tools else ""
+        leaked = _LEAKED_CALL.search(said) if said and not tools else None
+        if leaked is not None:
+            # Gemini sometimes writes the call into its speech (",name:web.read}") instead of making it.
+            missing = (f"You spoke the call ({leaked.group().strip(' ,{}')}) instead of making it: make it as a "
+                       "real tool call. ")
         self._timing_reminded()
-        await self._send_text_safe(UNFINISHED_TEXT.format(request=request[:300].replace('"', "'"), missing=missing)
-                                   + self._language_reminder())
+        quoted = request[:300].replace('"', "'")
+        if step is not None:
+            if not missing and self._job_fruitless:
+                missing = "You answered the last note without doing it. "
+            text = NEXT_TEXT.format(request=quoted, missing=missing, step=next_step.plain(step.text))
+        else:
+            text = UNFINISHED_TEXT.format(request=quoted, missing=missing)
+        await self._send_text_safe(text + self._language_reminder())
 
     async def _confirm_on_screen(self, request: str, out_before: int) -> None:
         """The model said it is done after mouse or keyboard steps that nothing confirmed. Look at the
