@@ -131,7 +131,9 @@ def test_answering_a_question_pill_after_real_input_never_counts_as_taking_over(
         assert rec.confirms, "the risky step did not ask"
         assert ("paused", "You took over") not in rec.states
         assert rec.tasks[-1]["state"] == "done"
-        assert sum(1 for e in inp.events if e.kind == "mouse_down") == 2  # the approved click ran
+        # The approved click ran: "Send" can be pressed through UI Automation, so it no longer takes the pointer.
+        assert sum(1 for e in inp.events if e.kind == "mouse_down") == 1
+        assert brain.d.elements.acts == [(3, "invoke", "")]
 
     run(main())
 

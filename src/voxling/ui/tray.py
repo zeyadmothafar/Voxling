@@ -87,6 +87,7 @@ class Tray(QObject):
         self._mode = ctx.settings.mode if ctx.settings.mode in W.MODE_ORDER else "background"
         self._share: dict = {"shared": False}  # what Voxling sees: the whole screen or one window
         self.outline = None  # the soft outline around the shared window (voxling.ui.share_outline)
+        self.mouse_marker = None  # "Voxling is using the mouse", by the pointer (voxling.ui.mouse_marker)
         self._last_toast = 0.0
         self._last_toast_kind = ""  # "update" when the last balloon offered a new version
         self.updates = None  # ui.updates.UpdateChecker, set in start()
@@ -186,6 +187,7 @@ class Tray(QObject):
             (b.allowAllOffered, self.offer_allow_all),
             (b.showOpenModelsRequested, self.show_open_models),
             (b.shareChanged, self._on_share),
+            (b.mouseHeld, self._on_mouse_held),
             (b.taskChanged, self._on_task),
             (b.confirmRequested, self._on_confirm),
             (b.confirmResolved, self._on_confirm_resolved),
@@ -588,6 +590,18 @@ class Tray(QObject):
                 self.outline.set_state(self._share)
         except Exception:
             log.warning("the outline of the shared window could not be shown", exc_info=True)
+
+    def _on_mouse_held(self, state: dict) -> None:
+        held = isinstance(state, dict) and bool(state.get("held"))
+        try:
+            if self.mouse_marker is None and held:
+                from .mouse_marker import MouseMarker
+
+                self.mouse_marker = MouseMarker(self.ctx)
+            if self.mouse_marker is not None:
+                self.mouse_marker.set_state({"held": held})
+        except Exception:
+            log.warning("the mouse marker could not be shown", exc_info=True)
 
     def _on_muted(self, muted: bool) -> None:
         self._muted = bool(muted) and L.is_on(self._live)

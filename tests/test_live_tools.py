@@ -797,6 +797,10 @@ def test_settle_ends_after_one_still_sample_for_a_background_ui_automation_actio
         h.session.tools.settings.mode = "drive"
         grabs.clear()
         out = await call_tool(h, "act", call_id="b", lines=['click @"Search"'])
+        # "Use my mouse" presses a button through UI Automation too (the pointer stays with the user)
+        assert out["ok"] is True and h.els.acts[-1] == (1, "invoke", "") and len(grabs) == 2
+        grabs.clear()
+        out = await call_tool(h, "act", call_id="c", lines=['click @"Search" right'])
         assert out["ok"] is True and len(grabs) == 3  # real input: two still samples in a row
         await h.session.stop()
 
