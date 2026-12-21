@@ -57,7 +57,7 @@ def test_the_live_instruction_lists_the_topics_instead_of_their_rules():
     assert "They come with the first result of a skill of that kind" in text and "call rules with draw or decks" in text
     # The bulk is gone: the drawing objects, the email and calendar rules...
     assert "draw.picture draws the picture LIVE" not in text
-    assert "For corrections use web.calendar" not in text
+    assert "Corrections to an event" not in text
     assert INSTALLS_RULE not in text
     # ... but the short rules needed often stay (without the web.open one the model typed addresses with act).
     for rule in topics.CORE:

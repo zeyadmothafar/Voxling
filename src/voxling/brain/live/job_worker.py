@@ -61,10 +61,11 @@ SCREEN_SPEC = ToolSpec(
 )
 BRAIN_RULES = (
     "Plan the whole request first, then do it in as few steps as the results allow: one whole-job skill when one "
-    "covers it (its summary says what it does in one call), else one skill per part. For work inside an app that no "
-    "skill covers, call screen_job with that part of the job; use act only for a line or two on controls the "
-    "screen notes list (open an app, press a key). Never repeat a step that already worked. Call finish as soon "
-    "as every part is done or something cannot be done.\n\n"
+    "covers it (its summary says what it does in one call), else one skill per part. Work inside an app or a web "
+    "page that no skill covers (a form, a dialog, a list, an app you do not know, Teams' or a web app's own screen) "
+    "goes to screen_job with that part of the job, even when the screen note lists its controls: it sees the "
+    "window, works it and checks the result. Use act only to open an app or press one key. Never repeat a step "
+    "that already worked. Call finish as soon as every part is done or something cannot be done.\n\n"
 )
 # True inside the worker's task: its own steps pass the "a job is running" guards, and look sends no picture to
 # the live model.
@@ -315,6 +316,8 @@ class JobWorker:
         self.max_steps = max_steps
         self.paused: list[dict] | None = None  # the job so far, when it stopped to ask the user (``resume``)
         self.request = ""
+        self._more: list[str] = []  # requests added while the job runs (``add``)
+        self.ended = False  # the job has ended (or is ending): nothing more can join it
 
     def _said(self, name: str, args: dict) -> str:
         if self.describe is None:
@@ -348,7 +351,24 @@ class JobWorker:
             "that asked again now that it is answered); never redo a step that already worked.")}]
         return await self._go(contents)
 
+    def add(self, text: str) -> bool:
+        """The user asked for more while this job runs ("and zip them", or the live model split one request in two):
+        it joins this job, read before the worker's next reply, and the one outcome covers both. False when the job
+        has ended (its end is on its way)."""
+        text = " ".join(str(text or "").split())[:1200]
+        if self.ended or not text:
+            return False
+        self._more.append(text)
+        return True
+
     async def _go(self, contents: list[dict]) -> JobOutcome:
+        self.ended = False
+        try:
+            return await self._steps(contents)
+        finally:
+            self.ended = True
+
+    async def _steps(self, contents: list[dict]) -> JobOutcome:
         started = time.monotonic()
         out = JobOutcome("failed")
         nudged = False
@@ -361,6 +381,16 @@ class JobWorker:
                 if out.calls >= self.max_steps:
                     out.state, out.summary = "failed", "The job took too many steps and was stopped before the end."
                     return out
+                if self._more:
+                    more, self._more = self._more, []
+                    self.request = (self.request + " + " + " / ".join(more))[:2000]
+                    last = contents[-1] if contents and contents[-1].get("role") == "user" else None
+                    part = {"text": "While you work, the user also asked (do it as part of this job; finish only when "
+                                    "this is done too): " + " / ".join(more)}
+                    if last is None:
+                        contents.append({"role": "user", "parts": [part]})
+                    else:
+                        last["parts"] = list(last.get("parts") or []) + [part]
                 content, usage = await self.model.next(self.system, self.tools, contents)
                 out.calls += 1
                 out.usage.input_tokens += usage.input_tokens
@@ -387,6 +417,13 @@ class JobWorker:
                 for call in calls:
                     name = str(call.get("name") or "")
                     args = call.get("args") if isinstance(call.get("args"), dict) else {}
+                    if name == FINISH and self._more:  # the user asked for more while it finished: go on
+                        resp = {"name": FINISH, "response": {"ok": False, "error": "Not finished: while you worked "
+                                                             "the user asked for more (below). Do it, then finish."}}
+                        if call.get("id"):
+                            resp["id"] = call["id"]
+                        responses.append({"functionResponse": resp})
+                        continue
                     if name == FINISH:
                         ok = args.get("ok") is True
                         ended = JobOutcome("done" if ok else "failed", str(args.get("summary") or "")[:800])

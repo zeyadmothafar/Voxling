@@ -2243,6 +2243,11 @@ class LiveSession:
     # ------------------------------------------------------------------ the next step (next_step)
 
     def _next_step_on(self) -> bool:
+        """The fast model names the next step of a stalled request (``next_step``). Not while a job worker plans
+        the jobs (lean or "Hand multi-step jobs to a worker"): it plans every step itself, and on 21 Dec 2026 the
+        nudge named a skill that does not exist."""
+        if getattr(self.tools, "job_brain", False) or getattr(self.tools, "lean", False):
+            return False
         return bool(getattr(self.d.settings, "live_next_step", True))
 
     async def _plan_next(self, request: str, steps: list[str], said: str) -> next_step.NextStep | None:
