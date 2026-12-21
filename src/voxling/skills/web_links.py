@@ -34,7 +34,7 @@ import re
 import time
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
-from typing import Any
+from typing import Any, Iterable
 from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlsplit, urlunsplit
 
 from voxling.core.text import N_
@@ -519,11 +519,13 @@ def from_browser(uia: Any, tab: str = "") -> Page:
                 _from_uia_rows(list(found.get("rows") or found.get("links") or [])), "browser")
 
 
-def from_web(url: str, *, local_ok: bool = False) -> Page:
-    """The links of a page fetched over HTTPS (``web_read.fetch``: redirects followed, never to this PC)."""
-    client = web_read._client()
+def from_web(url: str, *, local_ok: Iterable[str] = ()) -> Page:
+    """The links of a page fetched over HTTPS (``web_read.fetch``: redirects followed, never to this PC). ``local_ok``:
+    the local hosts the user named (``web_read.local_hosts``)."""
+    allowed = frozenset(local_ok)
+    client = web_read._client(allow=allowed)
     try:
-        final, ctype, body = web_read.fetch(client, url, local_ok=local_ok)
+        final, ctype, body = web_read.fetch(client, url, local_ok=allowed)
     except web_read.FetchFailed as exc:
         return Page(url, why=exc.why, source="web")
     finally:
@@ -587,7 +589,8 @@ def read_links(args: dict[str, Any]) -> tuple[Page, list[Link]]:
     raw = str(args.get("url") or "").strip()
     page = Page()
     if raw:
-        page = from_web(normalize_url(raw), local_ok=True)
+        url = normalize_url(raw)
+        page = from_web(url, local_ok=web_read.local_hosts([url]))
     elif not _browser_windows():
         page = Page(why=NO_PAGE)
     else:
@@ -602,7 +605,7 @@ def read_links(args: dict[str, Any]) -> tuple[Page, list[Link]]:
         addressed = sum(1 for l in page.links if l.url)
         if not page.why and addressed == 0 and page.url and not _BROWSER_FEED.match(page.url):
             # The browser gave the links without their addresses (or none): read the page's own HTML.
-            fetched = from_web(page.url, local_ok=is_local_address(urlsplit(page.url).hostname or ""))
+            fetched = from_web(page.url, local_ok=web_read.local_hosts([page.url]))
             if fetched.links:
                 fetched.title = fetched.title or page.title
                 fetched.browser = page.browser
