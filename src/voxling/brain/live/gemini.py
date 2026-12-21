@@ -753,7 +753,10 @@ class GeminiLiveBackend:
         ws = None
         try:
             ws = await self._dial(connect, limit)
-            await ws.send(_dumps(self.setup_message(resume=resume)))
+            # The setup (instruction and tools, ~40 KB) is over the socket's write limit, so the send waits for
+            # the network to take it; a send that stalls must time out like the rest of the opening (21 Dec).
+            await asyncio.wait_for(ws.send(_dumps(self.setup_message(resume=resume))),
+                                   max(0.1, deadline - self._clock()))
             while True:
                 left = deadline - self._clock()
                 if left <= 0:

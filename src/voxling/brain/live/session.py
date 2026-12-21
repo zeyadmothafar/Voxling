@@ -84,6 +84,9 @@ START_SUMMARY_WAIT_S = 0.4  # how long start() waits after connecting for the fi
 # left behind on its thread; the conversation goes on (or ends) without it.
 AUDIO_OPEN_S = 10.0
 AUDIO_CLOSE_S = 2.0
+# Opening the connection (socket, setup, the service's answer): the backends' own limit is 10 s, this one
+# catches any wait they do not bound (a setup send stalled on the network hung a start for 5 minutes, 21 Dec).
+CONNECT_LIMIT_S = 15.0
 FRAME_LIMIT_S = 6.0
 WATCH_LIMIT_S = 12.0
 NUDGE_S = 6.0  # no reply at all this long after a tool result: remind the model once to carry on
@@ -635,7 +638,7 @@ class LiveSession:
                     from .gemini import LEAN_CONTEXT_TOKENS
 
                     d.backend.context_tokens = LEAN_CONTEXT_TOKENS
-            await d.backend.connect(instruction, specs)
+            await within(d.backend.connect(instruction, specs), CONNECT_LIMIT_S, what="live connect", logger=log)
         except BaseException as exc:
             if summary is not None:
                 summary.cancel()
@@ -650,7 +653,16 @@ class LiveSession:
                 self._set_state("off")
                 raise
             log.warning("live connect failed: %s", type(exc).__name__)
+            try:
+                await within(d.backend.close(), STOP_STEP_S)  # a connection left half-open is let go
+            except Exception:
+                pass
             self._set_state("off")
+            if isinstance(exc, TimeoutError):
+                late = ProviderError(N_("The conversation service did not answer in time."),
+                                     hint=N_("Check your internet connection and try again."), retryable=True)
+                late.kind = "timeout"  # type: ignore[attr-defined]
+                raise late from exc
             raise ProviderError(
                 N_("Voxling could not start the conversation."), hint=N_("Check your internet connection and try again.")
             ) from exc
@@ -693,7 +705,20 @@ class LiveSession:
         ]
         if d.run_ticker:
             self._pumps.append(asyncio.ensure_future(self._ticker()))
+        for pump in self._pumps:
+            pump.add_done_callback(self._pump_ended)
         self._update_state()
+
+    def _pump_ended(self, task: asyncio.Future) -> None:
+        """A pump (events, audio, the ticker) ended. One that failed would leave the conversation open but deaf or
+        mute: log the error with its traceback, tell the user and end the conversation."""
+        if task.cancelled() or task.exception() is None or not self._running or self._stopping:
+            return
+        log.error("a live conversation task failed; ending the conversation", exc_info=task.exception())
+        self._error = self._error or "failed"
+        self.d.events.notice("error", N_("Something went wrong inside Voxling, so the conversation ended."),
+                             N_("Start a new one. The details are in the log file."))
+        self._spawn(self.stop("failed"))
 
     async def _open_audio(self) -> None:
         """Open the speaker and the microphone on a thread of their own, waiting at most
@@ -768,11 +793,12 @@ class LiveSession:
         d = self.d
         self._stopping = True
         self._stop_reason = reason
-        if reason == "abandoned" or (reason == "closed" and self._error):
+        if reason in ("abandoned", "failed") or (reason == "closed" and self._error):
             self.record_outcome("failed")  # it got stuck, or an error ended it
         elif reason == "closed" or self._in_flight():
             self.record_outcome("interrupted")  # the connection dropped, or it ended with work under way
-        self._timing_close({"abandoned": "failed", "closed": "failed" if self._error else "interrupted",
+        self._timing_close({"abandoned": "failed", "failed": "failed",
+                            "closed": "failed" if self._error else "interrupted",
                             "max_minutes": "limit", "spending_limit": "limit"}.get(reason, "interrupted"))
         log.info("live stopped: reason=%s duration=%.1fs idle=%.1fs speech=%s transcript=%s output=%s "
                  "waiting=%s reconnecting=%s frames=%d turns=%d", reason or "stop", self.clock() - self._started_at,
