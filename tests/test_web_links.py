@@ -676,9 +676,10 @@ def test_the_catalogue_lists_both_and_nothing_else_was_shortened():
     assert len(text.encode()) <= CATALOGUE_BUDGET
     new = [l for l in text.splitlines() if l.startswith(("web.links(", "web.articles_to_docs("))]
     assert len(new) == 2
-    assert CATALOGUE_BUDGET == 7_408 + sum(len(l.encode()) + 1 for l in new)  # raised by exactly the new lines
+    # Raised by exactly the new lines (+ 3: web.search's line with open, tests/test_web_search_results.py).
+    assert CATALOGUE_BUDGET == 7_408 + 3 + sum(len(l.encode()) + 1 for l in new)
     without = catalogue({k: v for k, v in registry.items() if k not in ("web.links", "web.articles_to_docs")},
-                        budget=7_408)
+                        budget=7_408 + 3)
     assert [l for l in text.splitlines() if l not in new] == without.splitlines()
 
 

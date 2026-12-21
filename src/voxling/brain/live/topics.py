@@ -77,7 +77,9 @@ WEB_READ = (
     "each article and put each in its own document\" is two calls: web.read for all of them, then office.word_many "
     "once, with one {title, paragraphs} per article in the user's language (never office.word_new one by one). When "
     "fewer articles are open than the user asked for, open them first with web.open, then web.read their addresses. A "
-    "result with made_before already has those documents: say so, never make them again.")
+    "result with made_before already has those documents: say so, never make them again. One part of a page (\"the "
+    "section about its fall\"): web.read with section (its heading's words), and scroll true when the user asked to "
+    "scroll there or see it; never scroll and look for it.")
 WEB_OPEN = (
     "- Web pages and tabs: one web.open call: url for one page, urls for several (\"open these 5 websites\"), count "
     "for new empty tabs (\"open 5 tabs\"). It opens them all as new tabs and checks the tab strip: say they are open "
@@ -94,8 +96,10 @@ ARTICLES = (
     "how many made: when fewer were made, make the missing ones or tell the user, and never say all of them are done.")
 # Short and needed before the first web call (the full rule above comes with the web topic).
 NO_GUESSED_ADDRESSES = (
-    "- Articles or links on a page: web.articles_to_docs or web.links give their real addresses. Never make up or "
-    "guess a page's or an article's address.")
+    "- Articles or links on a page: web.articles_to_docs or web.links give their real addresses. A page whose address "
+    "you lack (\"open the Wikipedia page for X\", \"the official site of Y\"): one web.search with open \"first\", "
+    "plus section (its heading's words) and scroll true when the user also asked about one part of it; a plain "
+    "web.search lists its results' addresses. Never make up or guess a page's or an article's address.")
 HOW_MANY = (
     "- \"How many\" files (\"how many PDFs in Downloads\"): one files.find with count true, folder and extensions or "
     "name; it counts subfolders too (scope current_folder: that folder only). Answer with data.total, never the number "

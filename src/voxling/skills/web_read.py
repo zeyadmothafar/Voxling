@@ -24,6 +24,12 @@ sites (``browsers.SIGNED_IN_SITES``) and pages on this PC or the local network: 
 A page that sends the browser on with a ``<meta http-equiv="refresh">`` or a one-line script
 (``location.replace(...)``, as news aggregators' "read" links do) is followed there, like an HTTP redirect.
 
+One part of a page (``section``: "fall" for "the section about its fall") is the text under the heading whose words
+match best, down to the next heading of the same or a higher level (``section_of``; from the browser, the page's
+text split at the headings UI Automation lists). No heading that matches: the page's headings come back instead, so
+the model can ask or pick, and never answers from memory. ``scroll`` also scrolls the browser's tab in front to that
+heading when it shows the page (the heading's ScrollItem pattern: no click, key or wheel), best-effort.
+
 When a page is read for a link of ``web.links`` (``HINTS``: its headline), the headline is in the result, a page that
 could not be fetched is read from the open tab that shows that headline even when the tab's address is not the
 link's (the link went through a redirect), and a page that was not read is named by its headline.
@@ -89,6 +95,7 @@ LOCAL_NAME = ("its name leads to an address on this PC or the local network, so 
 NOTHING_TO_READ = N_("Say which pages to read: their addresses, or the tabs that are open.")  # tr: why a step did not work
 NO_TABS = N_("No browser tabs with web pages are open.")  # tr: why a step did not work
 NONE_READ = N_("Voxling could not read any of those pages.")  # tr: why a step did not work
+NO_SECTION = N_("That page has no section by that name.")  # tr: why a step did not work
 
 # While a whole job reads the links web.links found: each address's headline (``read_pages``).
 HINTS: contextvars.ContextVar[dict[str, str] | None] = contextvars.ContextVar("voxling_web_read_hints", default=None)
@@ -411,6 +418,145 @@ def _readable(html_text: str, *, strict: bool) -> Readable:
     title = (reader.meta.get("og:title") or headline or reader.h1 or reader.meta.get("twitter:title")
              or "".join(reader.title_parts))
     return Readable(_clean_title(title, site), _SPACE.sub(" ", site).strip(), text, len(paragraphs))
+
+
+# =========================================================================== one section of a page
+
+_SECTION_STOP = frozenset({"the", "a", "an", "of", "and", "its", "it", "his", "her", "their", "about", "on", "in",
+                           "to", "for", "section", "part", "chapter", "heading", "page", "article", "what", "says",
+                           "el", "la", "los", "las", "de", "del", "sobre", "le", "les", "des", "du", "het", "een",
+                           "van", "over", "عن", "قسم", "جزء", "في", "من"})
+_EDIT_MARK = re.compile(r"^\[\s*(?:edit|edit source|modifier|editar|bewerken|تعديل)\s*\]$", re.I)
+_NOTE_MARK = re.compile(r"\s*\[(?:\d{1,3}|[a-z]|note \d+|citation needed|nb \d+)\]", re.I)
+
+
+@dataclass
+class Section:
+    """What ``section_of`` found: the heading it matched and the text under it ("" when no heading matched)."""
+
+    heading: str = ""
+    text: str = ""
+    headings: list[str] = field(default_factory=list)  # every heading of the page, for "which one?"
+
+
+def _section_words(text: str) -> list[str]:
+    words = [w for w in re.findall(r"[^\W_]+", (text or "").casefold()) if w not in _SECTION_STOP]
+    return words or re.findall(r"[^\W_]+", (text or "").casefold())
+
+
+def _same_word(a: str, b: str) -> bool:
+    if a == b:
+        return True
+    if min(len(a), len(b)) < 4:
+        return False
+    stem = min(len(a), len(b), 5)
+    return a[:stem] == b[:stem]  # "falls" and "fall", "declining" and "decline"
+
+
+def match_heading(wanted: str, headings: list[str], title: str = "") -> int:
+    """The index of the heading ``wanted`` names (its words, e.g. "fall" or "the section about its fall"), -1 for
+    none: the most of its words, then the fewest other words, then the first. Words of the page's ``title`` count
+    half ("Fall of the Western Roman Empire" on the page "Roman Empire" is about the fall, not the whole page)."""
+    want = _section_words(wanted)
+    if not want:
+        return -1
+    common = set(_section_words(title)) if title else set()
+    weight = {w: 0.5 if any(_same_word(w, c) for c in common) else 1.0 for w in want}
+    total = sum(weight.values())
+    best, score = -1, (0.0, 0.0)
+    for i, heading in enumerate(headings):
+        have = _section_words(heading)
+        if not have:
+            continue
+        hits = sum(weight[w] for w in want if any(_same_word(w, h) for h in have))
+        s = (hits / total, -len(have))
+        if hits and s > score:
+            best, score = i, s
+    return best if score[0] >= 0.5 else -1
+
+
+def _tidy_section(lines: list[str]) -> str:
+    out = []
+    for line in lines:
+        line = _NOTE_MARK.sub("", line).strip()
+        if line and not _EDIT_MARK.match(line):
+            out.append(line)
+    return "\n\n".join(out)
+
+
+def section_of(html_text: str, wanted: str) -> Section:
+    """The part of a page under the heading ``wanted`` names, down to the next heading of the same or a higher
+    level (its subsections included, each under its own heading line)."""
+    reader = _Reader(True)
+    try:
+        reader.feed(html_text)
+        reader.close()
+    except Exception:  # noqa: BLE001 - a broken page: the blocks read before the break
+        reader.flush()
+    blocks = reader.blocks
+    if sum(len(b.text) for b in blocks if b.area != "body") >= 300:
+        blocks = [b for b in blocks if b.area != "body"]  # the article itself, not the menus around it
+    heads = [i for i, b in enumerate(blocks) if b.tag in _HEADINGS and len(b.text) <= 300]
+    names = [blocks[i].text for i in heads]
+    found = Section(headings=list(dict.fromkeys(names)))
+    title = next((blocks[i].text for i in heads if blocks[i].tag == "h1"), "")
+    if any(blocks[i].tag != "h1" for i in heads):  # the page's own title is not one of its sections
+        heads = [i for i in heads if blocks[i].tag != "h1"]
+        names = [blocks[i].text for i in heads]
+    at = match_heading(wanted, names, title)
+    if at < 0:
+        return found
+    start = heads[at]
+    level = int(blocks[start].tag[1])
+    lines: list[str] = []
+    for b in blocks[start + 1:]:
+        if b.tag in _HEADINGS and int(b.tag[1]) <= level:
+            break
+        if b.tag in _HEADINGS or _keep(b):
+            lines.append(b.text)
+    found.heading, found.text = blocks[start].text, _tidy_section(lines)
+    return found
+
+
+def section_in_text(text: str, headings: list[tuple[str, int]], wanted: str) -> Section:
+    """The same from a browser's view of the page: its text (``document_text``) and its headings
+    (``document_headings``): the lines from the heading ``wanted`` names to the next one of the same or a higher
+    level."""
+    names = [h for h, _level in headings]
+    found = Section(headings=list(dict.fromkeys(names)))
+    title = next((h for h, level in headings if level == 1), "")
+    pool = [(i, h) for i, (h, level) in enumerate(headings) if level != 1] or list(enumerate(names))
+    at = match_heading(wanted, [h for _i, h in pool], title)
+    if at < 0:
+        return found
+    heading, level = headings[pool[at][0]]
+    lines = [_SPACE.sub(" ", raw).strip() for raw in re.split(r"\r\n|\r|\n|\u2029|\u2028", text or "")]
+    levels = {h.casefold(): lv for h, lv in headings}
+
+    def level_of(line: str) -> int:
+        key = line.casefold()
+        if key in levels:
+            return levels[key]
+        return next((lv for h, lv in levels.items() if key.startswith(h) and len(key) <= len(h) + 12), 0)
+
+    # The heading's words can also stand in a table of contents: the place with the most text under it counts.
+    body: list[str] = []
+    for i, line in enumerate(lines):
+        if level_of(line) == 0 or not (line.casefold() == heading.casefold() or
+                                       line.casefold().startswith(heading.casefold())):
+            continue
+        under: list[str] = []
+        for nxt in lines[i + 1:]:
+            lv = level_of(nxt)
+            if lv and lv <= level:
+                break
+            under.append(nxt)
+        if sum(len(u) for u in under) > sum(len(b) for b in body):
+            body = under
+    if not body:
+        return found
+    found.heading, found.text = heading, _tidy_section([l for l in body if len(l) >= 2])
+    return found
 
 
 def plain_text(text: str) -> str:
@@ -754,9 +900,39 @@ def onward(html_text: str, url: str) -> str:
     return target
 
 
+# Pages fetched a moment ago by another skill (web.search confirms a Wikipedia article by fetching it): a read of
+# the same address straight after uses that copy instead of asking the site again (Wikipedia answers a quick
+# second request with "too many requests").
+RECENT_S = 300.0
+_RECENT: dict[str, tuple[float, str, str, str]] = {}
+
+
+def remember_page(url: str, final: str, ctype: str, body: str) -> None:
+    """Keep a page just fetched for ``RECENT_S`` (the last two only), under both its addresses."""
+    now = time.monotonic()
+    for key in [k for k, v in _RECENT.items() if now - v[0] > RECENT_S]:
+        _RECENT.pop(key, None)
+    while len({v[1] for v in _RECENT.values()}) >= 2:
+        oldest = min(_RECENT.values(), key=lambda v: v[0])[1]
+        for key in [k for k, v in _RECENT.items() if v[1] == oldest]:
+            _RECENT.pop(key, None)
+    for key in {url, final}:
+        _RECENT[key] = (now, final, ctype, body)
+
+
+def _recent(url: str) -> tuple[str, str, str] | None:
+    hit = _RECENT.get(url)
+    if hit is None or time.monotonic() - hit[0] > RECENT_S:
+        return None
+    return hit[1], hit[2], hit[3]
+
+
 def _fetch_page(client: Any, url: str, local_ok: Iterable[str]) -> tuple[str, str, str]:
     """``fetch``, then once more where a refresh or a script sends the browser: never from a public page to this PC
     or the local network."""
+    kept = _recent(url)
+    if kept is not None:
+        return kept
     final, ctype, body = fetch(client, url, local_ok=local_ok)
     if "html" in ctype or not ctype:
         target = onward(body, final)
@@ -766,7 +942,7 @@ def _fetch_page(client: Any, url: str, local_ok: Iterable[str]) -> tuple[str, st
     return final, ctype, body
 
 
-def _read_one(client: Any, item: _Item, limit: int, local_ok: Iterable[str]) -> None:
+def _read_one(client: Any, item: _Item, limit: int, local_ok: Iterable[str], section: str = "") -> None:
     host = (urlsplit(item.url).hostname or "").lower()
     try:
         final, ctype, body = _fetch_page(client, item.url, local_ok=local_ok)
@@ -779,6 +955,14 @@ def _read_one(client: Any, item: _Item, limit: int, local_ok: Iterable[str]) -> 
     if "html" in ctype or "xml" in ctype or not ctype:
         found = readable(body)
         title, site, text = found.title, found.site, found.text
+        if section and len(text) >= MIN_TEXT:
+            part = section_of(body, section)
+            item.page = {"n": item.n, "url": final, "host": (urlsplit(final).hostname or host).lower(),
+                         "title": title, "via": "web"}
+            if site:
+                item.page["site"] = site
+            _put_section(item.page, part, section)
+            return
     else:
         title, site, text = "", "", plain_text(body)
     if len(text) < MIN_TEXT:
@@ -791,15 +975,34 @@ def _read_one(client: Any, item: _Item, limit: int, local_ok: Iterable[str]) -> 
         item.page["site"] = site
 
 
-def _from_browser(uia: Any, item: _Item, limit: int) -> bool:
+def _put_section(page: dict[str, Any], part: Section, wanted: str) -> None:
+    """A page's result for one section: its text, or why not and the page's headings."""
+    if part.heading and part.text:
+        page.update(section=part.heading, text=part.text)
+        return
+    page.update(ok=False, why=f'the page has no section about "{wanted[:80]}"' if not part.heading
+                else f'the section "{part.heading}" has no text', sections=part.headings[:40])
+    page.pop("text", None)
+
+
+def _from_browser(uia: Any, item: _Item, limit: int, section: str = "") -> bool:
     if item.tab is None:
         return False
-    text = plain_text(_tab_text(uia, item.tab, limit))
+    raw = _tab_text(uia, item.tab, limit if not section else max(limit, 60_000))
+    text = plain_text(raw)
     if len(text) < MIN_TEXT:
         return False
     host = (urlsplit(item.url).hostname or "").lower()
     item.page = {"n": item.n, "url": item.url, "host": host, "title": item.tab.title, "text": text,
                  "via": "browser"}
+    if section:
+        headings: list[tuple[str, int]] = []
+        if item.tab.front:  # the headings of the page in front (a tab behind it is not read that way)
+            try:
+                headings = list(uia.document_headings(item.tab.hwnd) or [])
+            except Exception:  # noqa: BLE001
+                log.debug("the page's headings could not be read", exc_info=True)
+        _put_section(item.page, section_in_text(raw, headings, section), section)
     return True
 
 
@@ -820,16 +1023,16 @@ def _tab_by_headline(tabs: list[OpenTab], headline: str, claimed: set[int]) -> O
 
 
 def read_pages(urls: list[str], tabs: list[OpenTab] | None = None, *, page_chars: int = PAGE_CHARS,
-               local_ok: Iterable[str] = (), uia: Any = None) -> list[dict[str, Any]]:
+               local_ok: Iterable[str] = (), uia: Any = None, section: str = "") -> list[dict[str, Any]]:
     """Read every page (blocking): ``urls`` (each may be "" when ``tabs`` gives the address), ``tabs`` the open
     tab of each one, when known. Pages that could not be fetched are read from their tab when there is one
-    (``uia`` is opened then, unless given)."""
+    (``uia`` is opened then, unless given). ``section``: only the part under that heading (``section_of``)."""
     items = [_Item(i + 1, u, tabs[i] if tabs and i < len(tabs) else None) for i, u in enumerate(urls)]
     allowed = frozenset() if isinstance(local_ok, bool) else frozenset(local_ok)
     client = _client(allowed)
     try:
         with ThreadPoolExecutor(max_workers=max(1, min(PARALLEL, len(items))), thread_name_prefix="web-read") as pool:
-            list(pool.map(lambda it: _read_one(client, it, page_chars, allowed), items))
+            list(pool.map(lambda it: _read_one(client, it, page_chars, allowed, section), items))
     finally:
         client.close()
     hints = HINTS.get() or {}
@@ -854,7 +1057,7 @@ def read_pages(urls: list[str], tabs: list[OpenTab] | None = None, *, page_chars
                     claimed.add(id(it.tab))
                 if uia is None:
                     uia = UIA()
-                if _from_browser(uia, it, page_chars):
+                if _from_browser(uia, it, page_chars, section):
                     log.info("web.read: page %d read from the browser's tab", it.n)
         finally:
             if own and uia is not None:
@@ -919,6 +1122,10 @@ def _summary(pages: list[dict[str, Any]], skipped: list[dict[str, Any]], listed_
     for p in bad:
         named = f"\"{p['headline']}\", " if p.get("headline") else ""
         parts.append(f"Page {p['n']} ({named}{p.get('host') or 'no address'}) was not read: {p.get('why')}.")
+        if p.get("sections"):
+            parts.append("Its sections: " + "; ".join(p["sections"][:25]) + ". Call web.read again with section "
+                         "set to the one the user means, or tell the user it is not there; never answer from "
+                         "memory.")
     if bad and good:
         parts.append("Tell the user which pages were not read (by headline or site), never pretend they were.")
     if any(p.get("via") == "browser" for p in good):
@@ -929,10 +1136,69 @@ def _summary(pages: list[dict[str, Any]], skipped: list[dict[str, Any]], listed_
     if skipped:
         parts.append(f"{len(skipped)} open tab{'s were' if len(skipped) != 1 else ' was'} left out (mail, calendar, "
                      "this PC or the browser's own pages); they are read only when the user names them.")
+    if any(p.get("section") for p in good):
+        parts.append("Pages with section hold only the text under that heading: answer from it.")
     if good:
         parts.append("Each page's title, host and text is in data.pages. Write what the user asked from them; for "
                      "one document per page, call office.word_many once with every document.")
     return " ".join(parts)
+
+
+def _section_arg(args: dict[str, Any]) -> str:
+    raw = args.get("section")
+    return " ".join(str(raw).split())[:120] if isinstance(raw, str) else ""
+
+
+def _front_window_showing(uia: Any, url: str) -> int:
+    """The window (hwnd) of the frontmost browser window whose tab in front shows ``url``; 0 for none. Only the
+    window in front is looked at: a page behind other tabs is never brought forward."""
+    for w in WINDOWS():
+        app = str(getattr(w, "app", "") or "").lower().removesuffix(".exe")
+        if app not in BROWSER_APPS or not str(getattr(w, "title", "") or "").strip():
+            continue
+        hwnd = int(getattr(w, "hwnd", 0) or 0)
+        shown = tab_url(_address(_elements(uia, hwnd, 200)))
+        return hwnd if _same_page(shown, url) else 0
+    return 0
+
+
+def scroll_to(uia: Any, urls: list[str], heading: str, wait_s: float = 0.0) -> tuple[bool, str]:
+    """Best-effort: scroll the browser tab in front, when it shows one of ``urls``, to ``heading``; ``wait_s``: how
+    long a page opened a moment ago may take to show. (done, why not)."""
+    deadline = time.monotonic() + wait_s
+    why = "the page is not the tab in front in the browser"
+    while True:
+        try:
+            hwnd = next((h for h in (_front_window_showing(uia, u) for u in urls if u) if h), 0)
+            if hwnd:
+                if uia.scroll_to_heading(hwnd, heading):
+                    return True, ""
+                why = "the browser did not scroll to that heading"
+        except Exception:  # noqa: BLE001
+            log.debug("could not scroll to the heading", exc_info=True)
+            why = "the browser did not scroll to that heading"
+        if time.monotonic() >= deadline:
+            return False, why
+        time.sleep(0.4)
+
+
+def read_section(url: str, section: str, *, scroll: bool = False, wait_s: float = 0.0) -> dict[str, Any]:
+    """One page's ``section`` (blocking), for a skill that just opened the page (``web.search`` with open): the
+    page's result as ``web.read`` gives it, with ``scrolled`` / ``not_scrolled`` when ``scroll``."""
+    page = read_pages([url], section=section)[0]
+    if scroll and page.get("section"):
+        uia = UIA()
+        try:
+            done, why = scroll_to(uia, [page.get("url") or "", url], str(page["section"]), wait_s)
+        finally:
+            try:
+                uia.close()
+            except Exception:  # noqa: BLE001
+                pass
+        page["scrolled"] = done
+        if why:
+            page["not_scrolled"] = why
+    return page
 
 
 def _read(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -943,6 +1209,7 @@ def _read(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         page_chars = PAGE_CHARS
     page_chars = max(PAGE_CHARS_MIN, min(PAGE_CHARS_MAX, page_chars))
     raw = _urls(args)
+    section = _section_arg(args)
     want_tabs = args.get("tabs") is True or (args.get("list_tabs") is True)
     if not raw and not want_tabs:
         return SkillResult(False, "Not done: give urls (the pages' addresses) or tabs true (the open tabs).",
@@ -985,7 +1252,8 @@ def _read(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             tabs = usable
         # A local address the model named was already asked about (the risk check): only those hosts may be local.
         local_ok = local_hosts(urls) if raw else frozenset()
-        read = read_pages(urls, tabs, page_chars=page_chars, local_ok=local_ok, uia=uia) if urls else []
+        read = read_pages(urls, tabs, page_chars=page_chars, local_ok=local_ok, uia=uia,
+                          section=section) if urls else []
         for i in range(len(read) + len(bad)):
             pages.append(bad[i] if i in bad else read.pop(0))
     finally:
@@ -996,6 +1264,19 @@ def _read(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                 pass
     for i, p in enumerate(pages):
         p["n"] = i + 1
+    scrolled: dict[str, Any] = {}
+    shown = next((p for p in pages if p.get("section")), None)
+    if args.get("scroll") is True and shown is not None:
+        own = UIA()
+        try:
+            done, why = scroll_to(own, [shown.get("url") or "", *urls], str(shown["section"]))
+        finally:
+            try:
+                own.close()
+            except Exception:  # noqa: BLE001
+                pass
+        scrolled = {"scrolled": done} | ({"not_scrolled": why} if why else {})
+        log.info("web.read: scrolled to the section: %s", done)
     good = sum(1 for p in pages if p.get("text"))
     took = time.perf_counter() - started
     log.info("web.read: %d of %d page(s) read (%d from the browser), %d tab(s) left out, %.2f s", good, len(pages),
@@ -1005,9 +1286,17 @@ def _read(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         data["left_out"] = len(skipped)
     if len(raw) > MAX_PAGES:
         data["more"] = f"Only the first {MAX_PAGES} addresses were read; call again for the rest."
+    data.update(scrolled)
+    summary = _summary(pages, skipped, False)
+    if scrolled:
+        summary += (f' The browser tab now shows the heading "{shown["section"]}".' if scrolled["scrolled"] else
+                    f" The browser was not scrolled there ({scrolled['not_scrolled']}): say so, and answer from "
+                    "the text.")
     if not good:
-        return SkillResult(False, _summary(pages, skipped, False), data, error=NONE_READ, read_only=True)
-    return SkillResult(True, _summary(pages, skipped, False), data, read_only=True)
+        if section and any(p.get("sections") for p in pages):
+            return SkillResult(False, summary, data, error=NO_SECTION, read_only=True)
+        return SkillResult(False, summary, data, error=NONE_READ, read_only=True)
+    return SkillResult(True, summary, data, read_only=True)
 
 
 async def _do(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
@@ -1026,7 +1315,8 @@ def _describe(a: dict[str, Any]) -> str:
         return "List the open browser tabs."
     if n:
         shown = ", ".join(short_address(u if "://" in u else f"https://{u}") for u in urls[:6])
-        return f"Read {n} web page{'s' if n != 1 else ''}: {shown}{', ...' if n > 6 else ''}."
+        part = f' (the section "{_section_arg(a)[:60]}")' if _section_arg(a) else ""
+        return f"Read {n} web page{'s' if n != 1 else ''}{part}: {shown}{', ...' if n > 6 else ''}."
     return "Read the pages open in the browser's tabs."
 
 
@@ -1042,6 +1332,10 @@ _skill = FunctionSkill(
         "list_tabs": {"type": "boolean", "description": "true: only list the open tabs (title and address)."},
         "page_chars": {"type": "integer", "minimum": PAGE_CHARS_MIN, "maximum": PAGE_CHARS_MAX,
                        "description": f"Most characters of each page (default {PAGE_CHARS})."},
+        "section": {"type": "string", "maxLength": 120,
+                    "description": 'Only the part under this heading: its words, e.g. "fall".'},
+        "scroll": {"type": "boolean", "description": "true only when the user asked to scroll to it or see it: the "
+                                                     "browser tab in front also scrolls to that heading."},
     }, "additionalProperties": False},
     _do, _describe, _risk, read_only=True)
 _skill.timeout_s = 90.0  # type: ignore[attr-defined] - ten pages, three at a time, and the tabs' addresses
