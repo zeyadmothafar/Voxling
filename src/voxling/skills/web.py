@@ -572,9 +572,28 @@ def _describe_open(a: dict[str, Any]) -> str:
 # =========================================================================== web.calendar
 
 
+GOOGLE_NOT_NAMED = N_("Voxling opens Google Calendar only when you name it or have it in front.")
+GOOGLE_KEY = ("web.calendar",)  # in SkillContext.opened_tabs: this conversation opened a Google Calendar event
+
+
 def _calendar(args: dict, ctx: SkillContext) -> SkillResult:
+    from . import events
     from .calendar_event import event_link
 
+    # Google Calendar only when the user named Google or Gmail, or has it in front: on 21 Dec it opened while the
+    # Teams calendar was in front and the user had asked for "this calendar you see in front of you".
+    try:
+        front = events._front_calendar(events.FRONT())[0]
+    except Exception:  # noqa: BLE001 - no window information
+        front = ""
+    memory = ctx.opened_tabs if isinstance(ctx.opened_tabs, dict) else {}
+    ours = args.get("action") == "edit" and bool(memory.get(GOOGLE_KEY))  # fixing the event it opened earlier
+    if front != "google" and not ours and not events.names_google(getattr(ctx, "request", "") or ""):
+        other = f" The calendar in front is {events.LABELS.get(front, front)}." if front else ""
+        return SkillResult(False, "Not opened: the user did not name Google Calendar or Gmail and it is not in front."
+                           f"{other} For a new event use office.calendar_event (it uses the calendar in front or the "
+                           "one named); otherwise ask the user which calendar.", {"reason": "google_not_named"},
+                           error=GOOGLE_NOT_NAMED)
     try:
         url, data = event_link(args)
     except ValueError as exc:
@@ -583,6 +602,8 @@ def _calendar(args: dict, ctx: SkillContext) -> SkillResult:
         raise Refused(N_("That web address is too long."))
     choice = pick_browser(args, ctx, url, "web.calendar")
     _launch(url, marked(N_("the page")), choice)
+    if isinstance(ctx.opened_tabs, dict):
+        ctx.opened_tabs[GOOGLE_KEY] = True
     when = f"{data['date']} at {data['start']} ({data['timezone']})"
     if choice.browser is not None:
         data = {**data, "browser": choice.browser.label}

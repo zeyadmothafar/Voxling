@@ -23,6 +23,12 @@ from voxling.skills.when import WhenError, parse_when, spoken
 from tests.test_browser_tasks import EDGE, launched, pc, settings, window  # noqa: F401 - the launched fixture
 
 NOW = datetime(2026, 12, 21, 18, 43)  # a Monday
+PROGID = "AppX" + "sz2w8kr3vqa5h0xgxy7bdt9816yyqntm"  # the shape of the new Teams' ProgId for msteams:
+CLASSIC = r"C:\Users\Old\AppData\Local\Microsoft\Teams\current\Teams.exe"
+NEW_EXE = r"C:\Program Files\WindowsApps\MSTeams_26334.1708.5530.6563_x64__8wekyb3d8bbwe\ms-teams.exe"
+# 21 Dec on this PC: the new Teams installed and running, the user's choice for msteams: still the classic Teams
+NEW_AND_STALE = events.TeamsApps(new_progid=PROGID, handler_progid="TeamsURL", handler_exe=CLASSIC,
+                                 handler_exists=True, running=(NEW_EXE,))
 
 
 def zone(name: str):
@@ -155,12 +161,17 @@ def test_outlook_web_and_google_links():
 
 @pytest.fixture
 def clock(monkeypatch):
+    """The fixed clock and zone, the 21 Dec Teams apps; its value: the links opened in the new Teams."""
     monkeypatch.setattr(events, "NOW", lambda: NOW)
     monkeypatch.setattr(events, "ZONE", lambda: zone("Asia/Riyadh"))
-    monkeypatch.setattr(events, "TEAMS_INSTALLED", lambda: True)
+    monkeypatch.setattr(events, "TEAMS_APPS", lambda: NEW_AND_STALE)
     monkeypatch.setattr(office, "OUTLOOK_DESKTOP", lambda: False)
     monkeypatch.setattr(events, "TEAMS_FORM", lambda *a: pytest.fail("no Teams form to read"))
+    monkeypatch.setattr(events, "TEAMS_SAVE", lambda *a: pytest.fail("nothing may be saved here"))
     monkeypatch.setattr(events, "FRONT", lambda: None)
+    opened: list[tuple[str, str]] = []
+    monkeypatch.setattr(events, "OPEN_IN_TEAMS", lambda uri, progid: opened.append((progid, uri)) or (True, ""))
+    return opened
 
 
 def _run(args, ctx=None):
@@ -178,30 +189,36 @@ def test_with_the_teams_calendar_in_front_one_call_opens_the_filled_teams_form(m
         return True, "the form's title reads 'dummy event', its start time 16:00"
 
     monkeypatch.setattr(events, "TEAMS_FORM", form)
+    saves = []
+    monkeypatch.setattr(events, "TEAMS_SAVE", lambda *a: saves.append(a) or (
+        "saved", "the calendar shows 'Event icon, dummy event, 4:00 PM to 5:00 PM, Tuesday, December 22, 2026'"))
     r = _run({"title": "dummy event", "when": "tomorrow Tuesday at 4:00 p.m."})
-    assert r.ok and r.verified is True and len(launched) == 1
-    kind, link = launched[0]
-    assert kind == "default" and link.startswith("msteams:/l/meeting/new?subject=dummy%20event&startTime=2026-12-22T16"
-                                                 "%3A00%3A00%2B03%3A00&endTime=2026-12-22T17%3A00%3A00%2B03%3A00")
+    assert r.ok and r.verified is True and not launched  # the stale classic msteams: handler was never used
+    (progid, link), = clock
+    assert progid == PROGID and link.startswith("msteams:/l/meeting/new?subject=dummy%20event&startTime=2026-12-22T16"
+                                                "%3A00%3A00%2B03%3A00&endTime=2026-12-22T17%3A00%3A00%2B03%3A00")
     assert read == [("dummy event", datetime(2026, 12, 22, 16, 0))]
+    assert saves == [("dummy event", datetime(2026, 12, 22, 16, 0), events.TEAMS_SAVE_WAIT_S)]
     assert r.data["date"] == "2026-12-22" and r.data["weekday"] == "Tuesday" and r.data["start"] == "16:00"
     assert r.data["end"] == "17:00" and r.data["app"] == "teams" and r.data["sent"] is False
-    assert "Tuesday 22 December 2026, 16:00 to 17:00" in r.summary and "NOT saved" in r.summary
-    assert "Never type into its fields" in r.summary
+    assert r.data["saved"] is True and r.data["teams"] == "new" and "Event icon, dummy event" in r.seen
+    assert "Tuesday 22 December 2026, 16:00 to 17:00" in r.summary and "nothing was sent" in r.summary
+    assert "old classic Teams, so it was not used" in r.summary
 
 
 def test_a_teams_form_that_reads_differently_is_not_reported_as_right(monkeypatch, clock, launched):
     monkeypatch.setattr(events, "FRONT", lambda: window(5, "ms-teams", "Calendar | Microsoft Teams"))
     monkeypatch.setattr(events, "TEAMS_FORM", lambda *a: (False, "the form's title reads 'dummy eventdummy event'"))
-    r = _run({"title": "dummy event", "when": "tomorrow at 4pm"})
-    assert r.verified is False and "not right yet" in r.summary
+    r = _run({"title": "dummy event", "when": "tomorrow at 4pm"})  # TEAMS_SAVE fails the test if pressed
+    assert r.verified is False and "not right yet" in r.summary and r.data["saved"] is False
 
 
 def test_an_unreadable_teams_form_is_unchecked_and_said_so(monkeypatch, clock, launched):
     monkeypatch.setattr(events, "FRONT", lambda: window(5, "ms-teams", "Calendar | Microsoft Teams"))
     monkeypatch.setattr(events, "TEAMS_FORM", lambda *a: (None, ""))
-    r = _run({"title": "dummy event", "when": "tomorrow at 4pm"})
+    r = _run({"title": "dummy event", "when": "tomorrow at 4pm"})  # never saved unread
     assert r.ok and r.verified is None and "could not read the form back" in r.summary
+    assert "the form is open and NOT saved" in r.summary and r.data["saved"] is False
 
 
 def test_teams_free_uses_its_outlook_com_calendar_in_the_browser(monkeypatch, clock, launched):
@@ -225,16 +242,18 @@ def test_a_calendar_page_in_front_is_the_one_used(monkeypatch, clock, launched, 
     assert "No am/pm was said" in r.summary and "Monday 28 December 2026, 10:00 to 11:00" in r.summary
 
 
-def test_a_named_calendar_wins_and_without_any_teams_comes_before_google(monkeypatch, clock, launched):
+def test_a_named_calendar_wins_and_google_is_never_a_silent_last_resort(monkeypatch, clock, launched):
     pc(monkeypatch, installed=(EDGE,))
     r = _run({"title": "Plan", "when": "tomorrow at 4pm", "app": "google"})
     assert r.data["app"] == "google" and "calendar.google.com" in launched[-1][1]
     monkeypatch.setattr(events, "TEAMS_FORM", lambda *a: (None, ""))
     r = _run({"title": "Plan", "when": "tomorrow at 4pm"})
-    assert r.data["app"] == "teams" and launched[-1][1].startswith("msteams:")
-    monkeypatch.setattr(events, "TEAMS_INSTALLED", lambda: False)
+    assert r.data["app"] == "teams" and clock[-1][1].startswith("msteams:")
+    monkeypatch.setattr(events, "TEAMS_APPS", lambda: events.TeamsApps())  # no Teams, no Outlook
+    n = len(launched)
     r = _run({"title": "Plan", "when": "tomorrow at 4pm"})
-    assert r.data["app"] == "google"
+    assert not r.ok and len(launched) == n and r.data["ask_user"] is True and r.data["instead"] == "google"
+    assert r.error == events.ASK_GOOGLE and r.data["question"] == events.ASK_GOOGLE
 
 
 def test_words_without_a_time_open_nothing(monkeypatch, clock, launched):
@@ -408,7 +427,8 @@ def test_the_catalogue_grew_by_exactly_the_new_line():
     without = catalogue({k: v for k, v in registry.items() if k != events.NAME},
                         budget=CATALOGUE_BUDGET - len(line.encode()) - 1)
     assert [l for l in text.splitlines() if l != line] == without.splitlines()
-    assert CATALOGUE_BUDGET == 7_589 + 4 + len(line.encode()) + 1  # + 4: office.excel_chart's series and separate
+    # + 4: office.excel_chart's series and separate; + 60: office.word_rewrite's line (tests/test_word_rewrite.py)
+    assert CATALOGUE_BUDGET == 7_589 + 4 + 60 + len(line.encode()) + 1
 
 
 def test_the_rules_send_every_new_event_to_the_skill():
@@ -433,3 +453,177 @@ def test_the_calendar_the_user_names_is_used_even_with_another_in_front(monkeypa
     assert events.named_in("في تيمز") == "teams" and events.named_in("Teams or Gmail?") == ""
     monkeypatch.setattr(events, "FRONT", lambda: window(6, "chrome", "Inbox - Gmail - Google Chrome"))
     assert events.pick("auto")[0] == "google"
+
+
+# =========================================================================== 21 Dec: the right Teams, saved, asked
+
+
+@pytest.mark.parametrize("apps,route", [
+    # the new Teams installed, the user's choice still the classic Teams.exe (21 Dec): the new Teams, by its ProgId
+    (NEW_AND_STALE, "new"),
+    # the new Teams is itself the choice for msteams:
+    (events.TeamsApps(new_progid=PROGID, handler_progid=PROGID, running=(NEW_EXE,)), "new"),
+    # both installed, classic chosen and even running: never the classic one while the new Teams is here
+    (events.TeamsApps(new_progid=PROGID, handler_progid="TeamsURL", handler_exe=CLASSIC, handler_exists=True,
+                      running=(CLASSIC,)), "new"),
+    # only the classic Teams, the one running: its handler
+    (events.TeamsApps(handler_progid="TeamsURL", handler_exe=CLASSIC, handler_exists=True, running=(CLASSIC,)),
+     "classic"),
+    (events.TeamsApps(handler_exe=CLASSIC, handler_exists=True), "classic"),
+    # a handler whose program is gone, or that is not the Teams running: stale, and no new Teams to use
+    (events.TeamsApps(handler_exe=CLASSIC, handler_exists=False), ""),
+    (events.TeamsApps(handler_exe=CLASSIC, handler_exists=True, running=(NEW_EXE,)), ""),
+    # neither
+    (events.TeamsApps(), ""),
+])
+def test_the_teams_that_opens_the_link(apps, route):
+    assert events.teams_route(apps)[0] == route
+    assert apps.stale == (bool(apps.handler_exe) and not apps.handler_is_new and (
+        not apps.handler_exists or bool(apps.new_progid) or (bool(apps.running) and CLASSIC not in apps.running)))
+
+
+def test_only_the_classic_teams_opens_through_its_own_handler(monkeypatch, clock, launched):
+    only = events.TeamsApps(handler_progid="TeamsURL", handler_exe=CLASSIC, handler_exists=True, running=(CLASSIC,))
+    monkeypatch.setattr(events, "TEAMS_APPS", lambda: only)
+    monkeypatch.setattr(events, "FRONT", lambda: window(5, "teams", "Calendar | Microsoft Teams"))
+    monkeypatch.setattr(events, "TEAMS_FORM", lambda *a: (None, ""))
+    r = _run({"title": "Plan", "when": "tomorrow at 4pm"})
+    assert r.ok and not clock and launched[0][0] == "default" and launched[0][1].startswith("msteams:/l/meeting/new?")
+    assert r.data["teams"] == "classic" and r.data["saved"] is False
+
+
+def test_the_opener_refuses_anything_but_a_teams_link_and_an_appx_progid():
+    assert events._open_in_teams_windows("https://example.com", PROGID) == (False, "not a Teams link")
+    assert events._open_in_teams_windows("msteams:/l/meeting/new?subject=x", "TeamsURL") == (False, "not a Teams link")
+
+
+def test_no_usable_teams_asks_before_another_calendar(monkeypatch, clock, launched):
+    pc(monkeypatch, installed=(EDGE,))
+    monkeypatch.setattr(events, "FRONT", lambda: window(5, "ms-teams", "Calendar | Microsoft Teams"))
+    monkeypatch.setattr(events, "TEAMS_APPS", lambda: events.TeamsApps(handler_exe=CLASSIC, handler_exists=False))
+    r = _run({"title": "dummy event", "when": "tomorrow at 4pm"})
+    assert not r.ok and not launched and not clock
+    assert r.data["ask_user"] is True and r.data["instead"] == "teams_web" and r.error == events.ASK_TEAMS_WEB
+    assert "Ask the user exactly this question" in r.summary and 'app="teams_web"' in r.summary
+    # after the user's yes: Teams' own form, on the web
+    r = _run({"title": "dummy event", "when": "tomorrow at 4pm", "app": "teams_web"})
+    assert r.ok and launched[-1][1].startswith("https://teams.microsoft.com/l/meeting/new?subject=dummy%20event")
+    assert r.data["saved"] is False and "NOT saved" in r.summary
+    # no browser, classic Outlook set up: Outlook is offered, never opened unasked
+    pc(monkeypatch, installed=())
+    monkeypatch.setattr(office, "OUTLOOK_DESKTOP", lambda: True)
+    r = _run({"title": "dummy event", "when": "tomorrow at 4pm", "app": "teams"})
+    assert not r.ok and r.data["instead"] == "outlook" and r.error == events.ASK_TEAMS_OUTLOOK
+
+
+def test_teams_that_does_not_open_the_link_asks_and_never_falls_back(monkeypatch, clock, launched):
+    pc(monkeypatch, installed=(EDGE,))
+    monkeypatch.setattr(events, "OPEN_IN_TEAMS", lambda uri, progid: (False, "Windows error 1155"))
+    r = _run({"title": "dummy event", "when": "tomorrow at 4pm", "app": "teams"})
+    assert not r.ok and not launched and r.data["question"] == events.ASK_TEAMS_WEB
+    assert "Windows error 1155" in r.summary
+
+
+def test_a_meeting_with_attendees_is_checked_and_left_for_the_user_to_send(monkeypatch, clock, launched):
+    monkeypatch.setattr(events, "TEAMS_FORM", lambda *a: (True, "the form's title reads 'Review', its start time 10:00"))
+    r = _run({"title": "Review", "when": "next Monday 10am", "app": "teams", "attendees": ["sam@example.com"]})
+    assert r.ok and r.verified is True and r.data["saved"] is False and "NOT sent" in r.summary  # TEAMS_SAVE untouched
+    assert "attendees=sam@example.com" in clock[0][1]
+
+
+@pytest.mark.parametrize("state,seen,verified,said", [
+    ("unsaved", "the Teams form shows no Save button Voxling can press", None, "The form is open and NOT saved"),
+    ("unconfirmed", "the form closed after Save, but the event was not found in the calendar view", None,
+     "it should be saved but was not confirmed"),
+])
+def test_a_save_that_is_not_read_back_is_never_reported_saved(monkeypatch, clock, launched, state, seen, verified,
+                                                               said):
+    monkeypatch.setattr(events, "TEAMS_FORM", lambda *a: (True, "the form's title reads 'dummy event'"))
+    monkeypatch.setattr(events, "TEAMS_SAVE", lambda *a: (state, seen))
+    r = _run({"title": "dummy event", "when": "tomorrow at 4pm", "app": "teams"})
+    assert r.ok and r.verified is verified and r.data["saved"] is False and said in r.summary
+    assert "Never call this again" in r.summary and "Made the event" not in r.summary
+
+
+def test_the_quick_form_and_the_saved_entry_are_read_by_day_and_time():
+    start = datetime(2026, 12, 22, 16, 0)
+    quick = [Element(1, "field", "Add title", value="dummy event"),
+             Element(2, "button", "Tue 12/22/2026 4:00 PM - 5:00 PM")]
+    assert events.read_form(quick, "dummy event", start)[0] is True
+    monday = [Element(1, "field", "Add title", value="dummy event"),
+              Element(2, "button", "Mon 12/21/2026 10:00 PM - 10:30 PM")]  # 21 Dec: the wrong day and time
+    ok, seen = events.read_form(monday, "dummy event", start)
+    assert ok is False and "start time 22:00" in seen
+    wrong_day = [Element(1, "field", "Add title", value="dummy event"),
+                 Element(2, "combobox", "Start date", value="12/21/2026"),
+                 Element(3, "combobox", "Start time", value="4:00 PM")]
+    assert events.read_form(wrong_day, "dummy event", start) == (
+        False, "the form's title reads 'dummy event', its start time 16:00, its day is another day")
+    # Save: exactly one enabled button named Save, never Send
+    save = Element(9, "button", "Save")
+    assert events.save_button([Element(8, "button", "Send"), save]) is save
+    assert events.save_button([Element(8, "button", "Send")]) is None
+    assert events.save_button([save, Element(10, "button", "save")]) is None
+    assert events.save_button([Element(9, "button", "حفظ")]) is not None
+    # the saved event in the calendar: its title and start time, and its day when the entry names one
+    grid = [Element(1, "field", "Search", value="dummy event 4:00 PM"),
+            Element(2, "button", "Event icon, dummy event, 4:00 PM to 5:00 PM, Tuesday, December 22, 2026")]
+    assert "Event icon, dummy event" in events.saved_event(grid, "dummy event", start)
+    assert events.saved_event(grid, "dummy event", datetime(2026, 12, 29, 16, 0)) == ""  # another Tuesday
+    assert events.saved_event(grid[:1], "dummy event", start) == ""  # a field holding the words is no event
+    assert events.saved_event([Element(2, "button", "Event icon, dummy event, 10:00 PM to 10:30 PM")],
+                              "dummy event", start) == ""
+
+
+@pytest.mark.parametrize("words", [
+    "I want you to create a new event on my team's calendar for tomorrow at 4:00 p.m.",  # en, 21 Dec
+    "put it in my teams' calendar",
+    "add it to my team calendar",
+    "create it in Microsoft Teams",
+    "أضف موعدا في تقويم تيمز غدا الساعة 4",  # ar
+    "ضيفه على التيمز",
+    "crea un evento en Teams mañana a las 4",  # es
+    "ajoute un événement dans mon calendrier Teams",  # fr
+    "zet het in mijn Teams-agenda",  # nl
+])
+def test_teams_in_the_users_words(words):
+    assert events.named_in(words) == "teams"
+
+
+def test_a_team_of_people_and_two_calendars_name_no_calendar():
+    assert events.named_in("schedule a team meeting tomorrow at 4") == ""
+    assert events.named_in("Teams or Gmail?") == ""
+    assert events.named_in("open teams on the web") == "teams_web"
+
+
+def test_outlook_named_but_failing_asks_before_teams(monkeypatch, outlook, launched):
+    def broken(kind):
+        raise RuntimeError("profile not set up")
+
+    monkeypatch.setattr(outlook, "CreateItem", broken)
+    monkeypatch.setattr(events, "OPEN_IN_TEAMS", lambda *a: pytest.fail("Teams may not open unasked"))
+    r = _run({"title": "dummy event", "when": "tomorrow at 4pm", "app": "outlook"})
+    assert not r.ok and r.data["instead"] == "teams" and r.error == events.ASK_OUTLOOK_TEAMS and not launched
+
+
+def test_the_runner_marks_the_question_as_asking(monkeypatch, clock, launched, tmp_path):
+    pc(monkeypatch, installed=(EDGE,))
+    monkeypatch.setattr(events, "TEAMS_APPS", lambda: events.TeamsApps())
+    out = _call(_runner(tmp_path), "make an event on my teams calendar tomorrow at 4pm called dummy event",
+                events.NAME, {"title": "dummy event", "when": "tomorrow at 4pm"})
+    assert out["status"] == "asking" and out["data"]["question"] == events.ASK_TEAMS_WEB and not launched
+
+
+def test_web_calendar_opens_google_only_when_named_or_in_front(monkeypatch, clock, launched, tmp_path):
+    pc(monkeypatch, installed=(EDGE,))
+    monkeypatch.setattr(events, "FRONT", lambda: window(5, "ms-teams", "Calendar | Microsoft Teams"))
+    args = {"action": "create", "date": "2026-12-22", "start": "16:00", "title": "dummy event"}
+    out = _call(_runner(tmp_path), "I want you to create the event on this calendar you see in front of you",
+                "web.calendar", dict(args))
+    assert not out["ok"] and not launched and out["data"]["reason"] == "google_not_named"
+    assert "The calendar in front is Microsoft Teams" in out["summary"] and "office.calendar_event" in out["summary"]
+    out = _call(_runner(tmp_path), "put it in my google calendar", "web.calendar", dict(args))
+    assert out["ok"] and "calendar.google.com" in launched[-1][1]
+    monkeypatch.setattr(events, "FRONT", lambda: window(6, "chrome", "Google Calendar - Week of December 21, 2026"))
+    out = _call(_runner(tmp_path), "add it there", "web.calendar", dict(args))
+    assert out["ok"]

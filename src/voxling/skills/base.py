@@ -217,6 +217,9 @@ class SkillContext:
     # The web pages and tabs web.open opened in this conversation (the runner's record, changed in place): a
     # "continue" opens only what is missing.
     opened_tabs: dict | None = None
+    # The user's request as heard (casefolded; the runner's record), "" when not known: a calendar the words name,
+    # and the files a document skill may touch without asking (the ones the request names).
+    request: str = ""
 
     def known_folder(self, name: str) -> Path:
         """Desktop, Documents, ...: where Windows really keeps it (OneDrive can move them)."""
@@ -411,6 +414,7 @@ def groups() -> dict[str, list[Skill]]:
 SKILL_MODULES: tuple[str, ...] = (
     "apps", "calendar_event", "chains", "clipboard", "command", "connect", "draw", "events", "files", "images",
     "media", "office", "office_model", "system", "video", "web", "web_links", "web_read", "webmail", "winget",
+    "word_rewrite",
 )
 NOT_SKILL_MODULES: tuple[str, ...] = ("base", "browsers", "chart_layout", "progress", "runner", "summarize", "undo",
                                      "web_results", "when", "xlsx_text")  # the machinery, not skills
