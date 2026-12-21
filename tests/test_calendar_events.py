@@ -408,7 +408,7 @@ def test_the_catalogue_grew_by_exactly_the_new_line():
     without = catalogue({k: v for k, v in registry.items() if k != events.NAME},
                         budget=CATALOGUE_BUDGET - len(line.encode()) - 1)
     assert [l for l in text.splitlines() if l != line] == without.splitlines()
-    assert CATALOGUE_BUDGET == 7_589 + len(line.encode()) + 1
+    assert CATALOGUE_BUDGET == 7_589 + 4 + len(line.encode()) + 1  # + 4: office.excel_chart's series and separate
 
 
 def test_the_rules_send_every_new_event_to_the_skill():
