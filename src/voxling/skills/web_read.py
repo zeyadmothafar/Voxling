@@ -37,6 +37,7 @@ from html.parser import HTMLParser
 from typing import Any, Callable, Iterable
 from urllib.parse import urljoin, urlsplit
 
+from voxling.core import net_guard
 from voxling.core.text import N_
 
 from . import browsers
@@ -74,6 +75,8 @@ UNREACHABLE = "Voxling could not reach the site"
 TOO_LITTLE = "the page had almost no text (it may need a sign-in or a cookie choice)"
 NOT_A_PAGE = "it is not a web page Voxling can read (a PDF, a picture or a download)"
 LOCAL_REDIRECT = "it sent Voxling to an address on this PC or the local network"
+LOCAL_NAME = ("its name leads to an address on this PC or the local network, so Voxling did not open it; only a "
+              "local address the user gives themselves is read")
 
 NOTHING_TO_READ = N_("Say which pages to read: their addresses, or the tabs that are open.")  # tr: why a step did not work
 NO_TABS = N_("No browser tabs with web pages are open.")  # tr: why a step did not work
@@ -438,24 +441,43 @@ def _charset(content_type: str, head: bytes) -> str:
     return m.group(1)
 
 
-def _client() -> Any:
+def _local_ip(address: str) -> bool:
+    """For the pinned transport: is an address a name resolved to on this PC or the local network?"""
+    return is_local_address(address) or net_guard.tunnels_local(address)
+
+
+def _client(allow: Iterable[str] = ()) -> Any:
+    """The client every page is fetched with. Its transport resolves each host before each request (every
+    redirect hop), refuses a name that leads to this PC or the local network, and connects to exactly the address
+    it checked (``core.net_guard``). ``allow``: local hosts the user named and was asked about."""
     import httpx
 
+    transport = net_guard.PinnedTransport(allow=allow, local=_local_ip)
     return httpx.Client(timeout=httpx.Timeout(FETCH_TIMEOUT_S, connect=CONNECT_TIMEOUT_S), headers=HEADERS,
-                        follow_redirects=False)
+                        follow_redirects=False, transport=transport, trust_env=False)
 
 
-def fetch(client: Any, url: str, *, local_ok: bool = False) -> tuple[str, str, str]:
+def local_hosts(urls: Iterable[str]) -> frozenset[str]:
+    """The hosts of ``urls`` that are on this PC or the local network by their name or address: the ones the
+    risk check asked the user about before reading."""
+    hosts = ((urlsplit(u).hostname or "").lower() for u in urls)
+    return frozenset(h for h in hosts if h and is_local_address(h))
+
+
+def fetch(client: Any, url: str, *, local_ok: Iterable[str] = ()) -> tuple[str, str, str]:
     """(final url, content type, text) of a page, or raise ``FetchFailed``. Redirects are followed by hand so a
-    public page can never send Voxling to an address on this PC or the local network."""
+    public page can never send Voxling to an address on this PC or the local network. ``local_ok``: the local
+    hosts the user named (``local_hosts``); every other host must be public by name and by what it resolves to
+    (the client's transport checks that and pins the connection)."""
     import httpx
 
+    allowed = frozenset(str(h).lower() for h in local_ok) if not isinstance(local_ok, bool) else frozenset()
     started = time.monotonic()
     for _hop in range(MAX_REDIRECTS + 1):
         parts = urlsplit(url)
         if parts.scheme not in ("http", "https") or not parts.hostname:
             raise FetchFailed(NOT_A_PAGE, fallback=False)
-        if not local_ok and is_local_address(parts.hostname):
+        if is_local_address(parts.hostname) and parts.hostname.lower() not in allowed:
             raise FetchFailed(LOCAL_REDIRECT, fallback=False)
         try:
             with client.stream("GET", url) as r:
@@ -491,6 +513,9 @@ def fetch(client: Any, url: str, *, local_ok: bool = False) -> tuple[str, str, s
                 return url, ctype, text
         except FetchFailed:
             raise
+        except net_guard.LocalAddress:
+            log.info("web.read: %s resolves to a local address; not read", parts.hostname)
+            raise FetchFailed(LOCAL_NAME if _hop == 0 else LOCAL_REDIRECT, fallback=False) from None
         except httpx.TimeoutException:
             raise FetchFailed(TOO_SLOW) from None
         except (httpx.HTTPError, OSError, ValueError):
@@ -682,7 +707,7 @@ class _Item:
     fallback: bool = False  # the fetch failed in a way the browser's own copy can make up for
 
 
-def _read_one(client: Any, item: _Item, limit: int, local_ok: bool) -> None:
+def _read_one(client: Any, item: _Item, limit: int, local_ok: Iterable[str]) -> None:
     host = (urlsplit(item.url).hostname or "").lower()
     try:
         final, ctype, body = fetch(client, item.url, local_ok=local_ok)
@@ -720,15 +745,16 @@ def _from_browser(uia: Any, item: _Item, limit: int) -> bool:
 
 
 def read_pages(urls: list[str], tabs: list[OpenTab] | None = None, *, page_chars: int = PAGE_CHARS,
-               local_ok: bool = False, uia: Any = None) -> list[dict[str, Any]]:
+               local_ok: Iterable[str] = (), uia: Any = None) -> list[dict[str, Any]]:
     """Read every page (blocking): ``urls`` (each may be "" when ``tabs`` gives the address), ``tabs`` the open
     tab of each one, when known. Pages that could not be fetched are read from their tab when there is one
     (``uia`` is opened then, unless given)."""
     items = [_Item(i + 1, u, tabs[i] if tabs and i < len(tabs) else None) for i, u in enumerate(urls)]
-    client = _client()
+    allowed = frozenset() if isinstance(local_ok, bool) else frozenset(local_ok)
+    client = _client(allowed)
     try:
         with ThreadPoolExecutor(max_workers=max(1, min(PARALLEL, len(items))), thread_name_prefix="web-read") as pool:
-            list(pool.map(lambda it: _read_one(client, it, page_chars, local_ok), items))
+            list(pool.map(lambda it: _read_one(client, it, page_chars, allowed), items))
     finally:
         client.close()
     pending = [it for it in items if not it.page.get("text") and it.fallback]
@@ -865,7 +891,8 @@ def _read(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
             usable = usable[:MAX_PAGES]
             urls = [t.url for t in usable]
             tabs = usable
-        local_ok = bool(raw)  # an address the model named was already asked about (the risk check)
+        # A local address the model named was already asked about (the risk check): only those hosts may be local.
+        local_ok = local_hosts(urls) if raw else frozenset()
         read = read_pages(urls, tabs, page_chars=page_chars, local_ok=local_ok, uia=uia) if urls else []
         for i in range(len(read) + len(bad)):
             pages.append(bad[i] if i in bad else read.pop(0))

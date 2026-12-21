@@ -47,7 +47,19 @@ for credential prompts); a fresh read of a classic Win32 window 1-4 ms (``uia._c
 answers from the window manager), of a UI Automation toolkit 5-105 ms for 25-360 controls; painting
 adds nothing measurable to the encode.
 
-What it cannot see: secret fields of windows behind the one in front (only that window is read), a
+Windows behind the one in front (a picture of the whole screen shows them too)
+-------------------------------------------------------------------------------
+* A password manager or a banking app (``core.access.PASSWORD_MANAGERS`` / ``BANKING_APPS``) is painted
+  over whole, as far as it shows past the windows above it. It is not read: a vault list or an account
+  page is secret as a whole, and nothing is waited for.
+* Any other window behind is painted where an earlier read of it (when it was in front, with the same
+  size and title, within ``BEHIND_KEEP_S``; moved along if the window moved) found secret fields: a browser's password box stays
+  covered after the user clicks another window. A window behind that was never read is not read now
+  (that would cost a UI Automation read per window per picture).
+* Cost (measured, see the fix log): the window list is already taken for the credential prompts; the
+  rest is rectangle arithmetic, well under a millisecond for a usual desktop.
+
+What it cannot see: secret fields of a window behind that was never read in front (or changed since), a
 secret drawn as an image or in a canvas, and text that does not say what it is. Voxling's own windows
 never reach a picture (they are left out of every capture unless the user turns that off).
 """
@@ -68,6 +80,8 @@ MOVED_DIFF = 2.5  # ...while the screen moved less than this (thumbnail mean-abs
 WAIT_S = 0.6  # how long one picture waits for the read of a window never read before it is skipped
 SLOW_WAIT_S = 2.5  # the longest wait, for a window whose earlier reads were slow but finished
 LATE_MAX_S = 4.0  # a read that took longer than this is not kept for later pictures
+BEHIND_KEEP_S = 600.0  # a window's last read still paints it while it is behind, for this long
+_CUTS_MAX = 96  # rectangle pieces kept while cutting away the windows above one (past it: paint more, not less)
 _REMEMBERED = 64  # windows whose read times and log state are kept
 CREDENTIAL_APPS = frozenset({
     "credentialuibroker",  # Windows Hello, "Windows Security" password and PIN prompts
@@ -127,6 +141,7 @@ class SecretMask:
         self._running: _Job | None = None
         self._thread: threading.Thread | None = None
         self._took: dict[int, float] = {}  # window handle -> seconds its last finished read took
+        self._kept: dict[int, tuple[tuple, float, list[Rect]]] = {}  # handle -> (key, finished, rects) of its last read
         self._said: dict[int, bool] = {}  # window handle -> True while failing, False once it recovered
         #: counts for the doctor and the benchmark (no content)
         self.stats = {"reads": 0, "reused": 0, "unknown": 0, "read_s": 0.0, "slow": 0, "by_ocr": 0}
@@ -141,8 +156,10 @@ class SecretMask:
     def lookup(self, region: Rect | None = None) -> tuple[list[Rect], bool]:
         """(``areas``, whether they come from an earlier read): a picture painted with an earlier read
         goes through ``moved`` before it goes out."""
-        out = self._credential_windows()
+        layers = self._layers()
+        out = self._credential_windows(layers)
         window = self.shell.foreground()
+        out += self._behind(layers, window, region)
         if window is None or getattr(window, "own", False):
             return out, False  # the desktop, or one of Voxling's windows (never in a picture)
         whole = window.elevated or (window.app or "").lower() in CREDENTIAL_APPS
@@ -197,16 +214,56 @@ class SecretMask:
 
     # ------------------------------------------------------------------ the rules
 
-    def _credential_windows(self) -> list[Rect]:
+    def _layers(self) -> list | None:
+        """The visible windows, front first; None when the shell cannot list them."""
         layers = getattr(self.shell, "layers", None)
         if layers is None:
-            return []
+            return None
         try:
-            found = layers()
+            return list(layers() or ())
         except Exception:  # noqa: BLE001 - the window in front is still checked on its own
-            return []
+            return None
+
+    def _credential_windows(self, found: list | None = None) -> list[Rect]:
+        if found is None:
+            found = self._layers()
         return [tuple(l.rect) for l in found or ()
                 if (getattr(l, "app", "") or "").lower() in CREDENTIAL_APPS and l.rect[2] > 0 and l.rect[3] > 0]
+
+    def _behind(self, layers: list | None, front: WindowInfo | None, region: Rect | None) -> list[Rect]:
+        """What to paint over in the windows other than the one in front: password managers and banking apps
+        whole, other windows where their last read in front found secrets; each only where it shows."""
+        if not layers:
+            return []
+        from voxling.core.access import BANKING_APPS, PASSWORD_MANAGERS, app_key
+
+        front_hwnd = int(getattr(front, "hwnd", 0) or 0)
+        now = self.clock()
+        out: list[Rect] = []
+        above: list[Rect] = []
+        with self._cv:
+            kept = dict(self._kept)
+        for layer in layers:
+            rect = tuple(int(v) for v in layer.rect)
+            if getattr(layer, "own", False) or getattr(layer, "minimised", False) or rect[2] <= 0 or rect[3] <= 0:
+                continue  # Voxling's windows are left out of the capture: what is under them shows
+            hwnd = int(layer.hwnd)
+            mine = hwnd == front_hwnd or (front_hwnd and int(getattr(layer, "owner", 0) or 0) == front_hwnd)
+            if not mine and (region is None or _overlap(rect, region)):
+                if app_key(getattr(layer, "app", "")) in PASSWORD_MANAGERS or \
+                        app_key(getattr(layer, "app", "")) in BANKING_APPS:
+                    out += _visible(rect, above)
+                else:
+                    last = kept.get(hwnd)
+                    if last is not None and now - last[1] <= BEHIND_KEEP_S:
+                        _, was, title = last[0]
+                        if title == getattr(layer, "title", "") and abs(was[2] - rect[2]) <= 2 and \
+                                abs(was[3] - rect[3]) <= 2:
+                            dx, dy = rect[0] - was[0], rect[1] - was[1]  # the same window, moved: move its fields
+                            for r in last[2]:
+                                out += _visible((r[0] + dx, r[1] + dy, r[2], r[3]), above)
+            above.append(rect)
+        return out
 
     def _secrets_of(self, window: WindowInfo) -> tuple[list[Rect], bool]:
         key = _key(window)
@@ -252,6 +309,8 @@ class SecretMask:
             read = self._read
             if read is None or read.key != job.key or read.t < job.t:
                 self._read = _Read(job.key, job.t, done, rects)
+            self._kept[int(job.hwnd)] = (job.key, done, list(rects))  # paints this window once it is behind
+            _trim(self._kept)
         return rects
 
     def _unknown(self, why: str, hwnd: int = 0) -> SecretsUnknown:
@@ -312,6 +371,45 @@ class SecretMask:
                 with self._cv:
                     self._running = None
                 job.done.set()
+
+
+def _overlap(a: Rect, b: Rect) -> bool:
+    return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
+
+
+def _minus(r: Rect, c: Rect) -> list[Rect]:
+    """``r`` without ``c``: up to four rectangles."""
+    if not _overlap(r, c):
+        return [r]
+    x, y, w, h = r
+    x2, y2 = x + w, y + h
+    cx, cy, cx2, cy2 = max(x, c[0]), max(y, c[1]), min(x2, c[0] + c[2]), min(y2, c[1] + c[3])
+    out = []
+    if cy > y:
+        out.append((x, y, w, cy - y))  # above the cut
+    if cy2 < y2:
+        out.append((x, cy2, w, y2 - cy2))  # below it
+    if cx > x:
+        out.append((x, cy, cx - x, cy2 - cy))  # left of it
+    if cx2 < x2:
+        out.append((cx2, cy, x2 - cx2, cy2 - cy))  # right of it
+    return out
+
+
+def _visible(rect: Rect, above: list[Rect]) -> list[Rect]:
+    """The parts of ``rect`` that no window in ``above`` covers. Too many pieces: the rest is not cut (more is
+    painted, never less)."""
+    pieces = [tuple(int(v) for v in rect)]
+    for cut in above:
+        nxt: list[Rect] = []
+        for p in pieces:
+            nxt += _minus(p, cut)
+        if len(nxt) > _CUTS_MAX:
+            break
+        pieces = nxt
+        if not pieces:
+            break
+    return pieces
 
 
 def _trim(table: dict) -> None:

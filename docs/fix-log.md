@@ -16,6 +16,55 @@ updated.
 
 ---
 
+## 2026-12-21: Outside audit: a control step that failed open, share widened by screen text, web.read through DNS, masking behind the front window
+Status: Fixed (branch `claude/audit-security-e144a7`, not pushed).
+An outside audit listed four security bugs; the first three were confirmed in the code, the fourth was a documented
+limitation.
+- **The screen worker's control step failed open.** `ScreenWorker.control` built `type #N "{value}"` without escaping
+  and judged it with `gate.check(parse_line(probe))` inside `except Exception: verdict = None`: a `"` or a line break
+  in the value made the parse throw, and the step ran with no deny and no question. It also never followed a mode
+  switch, never checked that the control was still there, and gave the gate no terminal or landing context. Now the
+  worker builds the `Command` directly (the value stays in `text`) and calls `Executor.guard`, the safety half of
+  `Executor._run`: the mode, the copy-only rule, the terminal check, the landing point and window, the gate, the
+  question, the mode again after it (Practice and Show me how are followed), and `is_current`. Anything that raises
+  while judging refuses the step ("Voxling could not check this step for safety, so it did not do it.") and is
+  logged. No other `gate.check` in the code base swallowed its exception (the executor's three, `doctor`'s self-test).
+- **`share` could widen screen access on the model's word.** `mode`, `camera` and `private` already needed the user's
+  own recent line; `share` did not, so text in the shared window could talk the model into `share(op="screen")` or
+  another window. Now, while one window is shared, `op="screen"` or `op="window"` needs `access.match_share` on the
+  user's last line (or one sentence of it) asking for exactly that, within `MODE_LINE_WINDOW_S`, used once; the window
+  shared is the one the user named, not the model's argument. Narrowing while nothing is shared needs no words. The
+  typed path already ran `match_share` on the user's own text before any model; the planner has no `share`.
+- **`web.read` reached this PC through DNS.** The check was `is_local_address(host)`, a name check only, and every
+  address the model named got `local_ok=True` for all hops, so `127.0.0.1.nip.io`, or a public page redirecting to a
+  name that resolves to 169.254.169.254, was fetched. Now `core/net_guard.py` has `PinnedTransport`: before every
+  request (each redirect hop is one) it resolves the host with `getaddrinfo` (in the fetch worker thread, never on the
+  event loop), refuses when any address is not public (loopback, private, link-local, CGNAT, multicast, unspecified,
+  IPv4-in-IPv6, 6to4/Teredo carrying one), and connects to exactly the address it checked: the request URL gets the
+  address, the `Host` header keeps the name, and SNI and the certificate check use the name (httpcore's
+  `sni_hostname` extension); one pool per host, so a TLS connection made for one name is never reused for another.
+  Only the local hosts the model named, which the risk check asked the user about, may be local (`local_hosts`); a
+  redirect to another local host is refused. `trust_env=False` so a system proxy cannot bypass the pin. No other
+  place fetches an address the model chose (the providers, images, video, stt/tts and MCP use fixed or user-set
+  endpoints; the video skill hands YouTube links to Gemini, which fetches them itself).
+- **Masking covered only the window in front.** `SecretMask.lookup` now also paints windows behind it: password
+  managers and banking apps (`core.access.PASSWORD_MANAGERS` / `BANKING_APPS`) whole, and any window whose last read
+  in front (kept per window for `BEHIND_KEEP_S`, 10 min; same title and size, moved along if the window moved) found
+  secret fields, each cut to the part no window above covers (never painting over the window in front). A window
+  behind is never read now: that would cost a UI Automation read per window per picture. Measured on this PC:
+  `_behind` takes 0.018 ms for its 8 windows, 0.23 ms for 40 overlapping synthetic windows; the window list it uses
+  (0.69 ms) was already taken for the credential prompts.
+- **Tests.** `tests/test_prompt_injection.py` (46): hostile text in a page, an email, a document, a tool result and an
+  MCP result tries to widen `share`, switch the mode, turn on the camera, leave private mode, run commands or type in
+  a terminal, send mail, delete files, read local addresses through `web.read` (nine kinds of local answer, a redirect,
+  DNS rebinding, every hop resolved again) and write through MCP; the control step with quotes and line breaks, a
+  broken gate, a mode switch during the question and a vanished control; masking behind the front window.
+- **Still not covered.** A window behind that was never read in front (or whose title or size changed) keeps its
+  fields visible; a browser behind with a password field is covered only if it was read in front. Behind-window
+  apps are recognised by program name, so a banking site in a browser behind is not painted whole. An intranet site
+  under a public-looking name that resolves to a private address is refused by `web.read` (the user can read it from
+  the open tab). `web.read` no longer uses a system proxy.
+
 ## 2026-12-20: "Install Grok Build": a refused paste, a confirm error, silence, a false "done", and a PATH that wasn't seen
 Status: Fixed (branch `claude/install-flow-c469c4`, not pushed).
 The user's test (log and run receipts, 23:07-23:12): "copy the Chocolatey install command into the PowerShell", then
