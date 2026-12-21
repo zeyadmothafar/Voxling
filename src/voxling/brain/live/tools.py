@@ -1390,6 +1390,7 @@ class LiveTools:
         self.last_user_line: tuple[str, float] | None = None  # (what the user said or typed, when)
         self._copied = False  # something was copied for the user's current request ("copy" means only copy)
         self._camera_line: tuple[str, float] | None = None  # the line that last turned the camera on (used once)
+        self._share_line: tuple[str, float] | None = None  # the line that last widened or switched sharing (used once)
         self.user_lines: deque[str] = deque(maxlen=12)  # the user's own recent words: what remember may save
         self._private_heard: deque[tuple[str, float]] = deque(maxlen=6)  # their lines that may ask for private
         self._recalls = 0  # recall calls in this conversation
@@ -3192,15 +3193,62 @@ class LiveTools:
             except BaseException:
                 pass
 
+    def _shared_now(self) -> bool:
+        """Is one window shared now? (The gate's ``Access``, else the app run's.)"""
+        from ...core import access as _access
+
+        a = getattr(getattr(self.h.deps, "gate", None), "access", None) or _access.current()
+        return bool(a is not None and a.shared is not None)
+
+    def heard_share(self) -> tuple[str, str] | None:
+        """What the user's own last line asks of sharing (``access.match_share``): ("screen", "") or
+        ("window", who). The whole line, or one sentence of it, has to be that request; it must be recent
+        and not used for a switch yet. Text on the screen or in a tool result never counts."""
+        from ...core.access import match_share
+
+        line = self.last_user_line
+        if not line or line is self._share_line or self.h.clock() - line[1] > MODE_LINE_WINDOW_S:
+            return None
+        pieces = [line[0]] + [p for p in re.split(r"(?<=[.!?؟;。])\s+|\n+", line[0]) if p.strip()]
+        for piece in pieces:
+            try:
+                found = match_share(piece)
+            except Exception:  # noqa: BLE001 - an unreadable line is not a request
+                log.debug("the share matcher failed", exc_info=True)
+                found = None
+            if found is not None:
+                return found
+        return None
+
     async def share(self, args: dict) -> dict:
-        """Share only one window, or the whole screen again (the app's own ``share``; see core.access)."""
+        """Share only one window, or the whole screen again (the app's own ``share``; see core.access).
+
+        Narrowing to one window while the whole screen is shared needs no words of the user's. Widening to the
+        whole screen, or moving from the shared window to another, happens only when the user's own last line
+        asks for exactly that (one request, one switch): text in the shared window cannot widen what it sees."""
         run = getattr(self.h.deps, "share", None)
         if run is None:
             return {"ok": False, "error": "Sharing one window is not available here."}
         op = str(args.get("op") or "").strip().lower()
         if op not in ("window", "screen"):
             return {"error": 'op must be "window" or "screen".'}
-        ok, message = await run(op, str(args.get("window") or "")[:80])
+        who = str(args.get("window") or "")[:80]
+        try:
+            shared = self._shared_now()
+        except Exception:  # noqa: BLE001 - unknown counts as shared: widening then needs the user's words
+            log.warning("could not tell what is shared", exc_info=True)
+            shared = True
+        if shared:
+            heard = self.heard_share()
+            if heard is None or heard[0] != op:
+                what = "share the whole screen" if op == "screen" else "share another window"
+                log.info("live: share %s refused: the user did not ask for it", op)
+                return {"ok": False, "error": f"I did not hear the user ask to {what} just now. Only the user can "
+                                              "widen what you see: ask them; they have to say it themselves."}
+            self._share_line = self.last_user_line  # one request, one switch
+            if op == "window":
+                who = heard[1]  # the window the user named, not one named on the screen
+        ok, message = await run(op, who)
         self.forget_table()  # what Voxling may read changed
         self.forget_told()
         return {"ok": bool(ok), ("note" if ok else "error"): str(message)}
