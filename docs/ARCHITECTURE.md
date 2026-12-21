@@ -159,9 +159,10 @@ Settings > Conversation > "Hand multi-step jobs to a worker" (`live_job_brain`, 
 measured in `scripts/job_brain_bench.py`, see the fix log of 21 Dec 2026).
 The live model keeps every tool for single steps and answers, and hands any
 request of two or more steps to `task` (`prompt.BRAIN_ACT`, `tools.BRAIN_TASK`).
-`task` then runs `brain/live/job_worker.py` on the typed-request model
-(`settings.provider` when it is a Gemini model, else `gemini-4-hydrogen`,
-thinking low) instead of the planner.
+`task` then runs `brain/live/job_worker.py` on the Planning model (Settings >
+Conversation, `job_model`: `gemini-4-hydrogen` by default, or `gemini-4-neon`,
+more accurate and about twice the price a job; thinking low) instead of the
+planner.
 
 ```
 live model ── task delegate ──► JobWorker (generateContent, every skill as a function)
@@ -191,6 +192,34 @@ live model ── task delegate ──► JobWorker (generateContent, every skil
   `SILENT` (context only). The last part carries the result. Without a
   backend that answers in parts, progress goes as quiet context and the end
   as a note, as before.
+- A `task` that comes while a worker job runs joins it (`JobWorker.add`): the
+  worker reads it before its next reply (a `finish` that comes meanwhile gets a
+  "not finished" answer), and one outcome covers both. While the worker plans,
+  the flash-lite next-step nudge (`next_step.py`) is off.
+- **Task record** (`brain/live/task_record.py`): each worker job keeps what it
+  made and touched, from the steps' results: files made or changed and read
+  (paths; whole-job skills always return `data.paths`), tabs, events, drafts,
+  windows, steps verified or not, failures, the open question. The newest
+  records go to the worker before every job, to the live model in the job's
+  note, and into a fresh session's restore note. In a follow-up ("make them
+  longer") the worker works from the record (`office.word_read` with the paths,
+  then `office.word_rewrite`); its first search of the user's folders is held
+  with the record's paths, and runs only if called again.
+- **Outcome from evidence**: `JobOutcome.outcome` is verified, not_verified,
+  failed, asking, waiting or stopped, worked out from the steps
+  (`evidence.skill_verdict`, the screen worker's check, `act` only after a
+  `check` that says yes, never a count shortfall); the job's note starts with it.
+- **No "done" before the check** (Settings > Conversation, `live_done_gate`,
+  on): while a worker job runs (`done_claim.RUNNING`), or after an outcome or a
+  step nothing verified, `LiveSession._hold_audio` holds the live model's audio
+  until its words are read. A sentence that claims nothing plays at its end (or
+  after `HOLD_MAX_S`); one that claims done (`done_claim.claims_done`, five
+  languages, "scheduled, saved, sent, made…" included) drops what is held and
+  the rest of its turn, captions too, and the model is corrected. Gemini Live
+  speaks a hand-off in the turn after the tool call and its words come about a
+  second after the audio, so the first turn that speaks after `task` is read
+  but not held. Off: a "done" is corrected after it was said.
+  `claims_stopped`, `claims_heard`, `holds_blind` and `hold_waits` count it.
 - `skills/progress.py`: a skill reports `progress.step("Write 5 summaries")`;
   the runner reports every step of a whole-job skill (`STEP`) with that step's
   own sentence. Nobody listening: nothing happens.

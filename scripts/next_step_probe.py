@@ -38,7 +38,8 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+# VOXLING_BENCH_SRC: another checkout's src (the job-brain bench measures main against a branch this way)
+sys.path.insert(0, os.environ.get("VOXLING_BENCH_SRC") or str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))
 os.environ["VOXLING_HOME"] = tempfile.mkdtemp(prefix="voxling-next-step-probe-")  # never the user's own data
 
