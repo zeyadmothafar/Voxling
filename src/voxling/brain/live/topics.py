@@ -28,7 +28,7 @@ TOPICS: dict[str, str] = {
     "word": "a new Word document with text you wrote, opening and reading documents",
     "office": "any other change to an open Excel, Word or PowerPoint file: charts, sorting, totals, formatting",
     "email": "Gmail and Outlook drafts, changing them, attachments",
-    "calendar": "Google Calendar events",
+    "calendar": "calendar events and meetings: Teams, Outlook, Google Calendar",
     "draw": "drawing a picture in Paint",
     "pictures": "generated pictures",
     "youtube": "going to a time in a YouTube video, video summaries",
@@ -123,7 +123,7 @@ _WORKFLOW_TOPICS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Any other change to an open Excel workbook", ("office",)),
     ("Picture layout in decks", ("decks",)),
     ("When the user wants generated pictures", ("pictures", "decks")),
-    ("For Gmail or Google Calendar events", ("calendar",)),
+    ("New calendar events and meetings", ("calendar",)),
     ("For corrections use web.calendar", ("calendar",)),
     ("For \"the presentation in this folder\"", ("files", "decks")),
     ("Opening and reading are separate goals", ("files", "decks", "word")),
@@ -177,14 +177,14 @@ def topic_of(skill: str) -> str:
         return "decks"
     if s.startswith("office.word_"):
         return "word"
+    if s in ("web.calendar", "office.calendar_event"):
+        return "calendar"
     if s.startswith("office.outlook_") or s.startswith("web.mail") or s == "web.email":
         return "email"
     if s == "office.add_image" or s.startswith("images."):
         return "pictures"
     if s.startswith("office."):
         return "office"
-    if s == "web.calendar":
-        return "calendar"
     if s.startswith("web.video_"):
         return "youtube"
     if s.startswith("web."):
@@ -271,7 +271,7 @@ def rules_result(args: Any, sent: set[str] | None = None) -> dict[str, Any]:
 
 # The app in front -> the topic its rules belong to: a screen note about that app carries them once.
 APP_TOPICS = {"powerpnt": "decks", "excel": "office", "winword": "word", "outlook": "email", "olk": "email",
-              "mspaint": "draw"}
+              "mspaint": "draw", "ms-teams": "calendar"}
 
 
 def app_rules(app: str, sent: set[str]) -> tuple[str, str]:
