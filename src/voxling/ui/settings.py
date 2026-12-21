@@ -46,6 +46,11 @@ PAGES: tuple[tuple[str, str], ...] = (
 )
 
 DRIVE_ALLOWED_NAME = N_("Let Voxling use my mouse and keyboard")
+HANDBACK_NAME = N_("Give the mouse back after each step")  # tr: a switch: after using the real mouse, Voxling puts the pointer back where it was
+PAUSE_NAME = N_("Pause when I touch the mouse")  # tr: a switch: Voxling pauses when the user moves the mouse or types while it acts
+PAUSE_HELP = N_("Moving the mouse or typing while Voxling uses them pauses it until you say \"continue\". Off, "
+                "Voxling keeps going until you press Esc twice.")
+PAUSE_FORCED_HELP = N_("Always on while Allow everything is on: your touch is how you stop Voxling.")
 
 POINTER_NORMAL = 6
 POINTER_ASSISTIVE = 24
@@ -1568,8 +1573,8 @@ class SettingsWindow(W.Window):
         self._rows(
             act,
             self.mode_row,
-            W.setting_row(tr(DRIVE_ALLOWED_NAME), tr("Voxling moves your mouse and types like a person. "
-                                                     "Moving the mouse always takes control back."), self.drive_allowed),
+            W.setting_row(tr(DRIVE_ALLOWED_NAME), tr("Voxling moves your mouse and types like a person, then gives "
+                                                     "the pointer back."), self.drive_allowed),
             self.fallback_row,
         )
 
@@ -1621,8 +1626,15 @@ class SettingsWindow(W.Window):
         self.pointer_preset = W.Segmented([("normal", tr("Normal")), ("assistive", tr("Assistive pointer")),
                                            ("custom", tr("Custom"))])
         self.pointer_px = W.Stepper(1, 120, POINTER_NORMAL, 1, tr(" px"))  # tr: unit after a number of pixels; keep the leading space
+        self.mouse_handback = W.Toggle(name=tr(HANDBACK_NAME))
+        self.pause_on_touch = W.Toggle(name=tr(PAUSE_NAME))
+        self.pause_row = W.setting_row(tr(PAUSE_NAME), tr(PAUSE_HELP), self.pause_on_touch)
         self._rows(
             take,
+            W.setting_row(tr(HANDBACK_NAME), tr("Voxling borrows the pointer only for a moment, then puts it back "
+                                                "where it was, and brings your window back to the front."),
+                          self.mouse_handback),
+            self.pause_row,
             self._fitted_row(tr("Pointer sensitivity"), tr("How far the pointer may drift before Voxling decides you "
                                                            "took over. Assistive suits eye trackers, head pointers and "
                                                            "unsteady hands."), self.pointer_preset, 360, below=True),
@@ -1640,6 +1652,8 @@ class SettingsWindow(W.Window):
         self.command_policy.currentIndexChanged.connect(lambda _i: self._on_command_policy(self.command_policy.data()))
         self.pointer_preset.changed.connect(self._on_pointer_preset)
         self.pointer_px.valueChanged.connect(self._on_pointer_px)
+        self.mouse_handback.toggled.connect(lambda on: self._set("mouse_handback", bool(on)))
+        self.pause_on_touch.toggled.connect(self._on_pause_on_touch)
 
     # ------------------------------------------------------------------ Connections
     def _build_connections(self) -> None:
@@ -1712,6 +1726,11 @@ class SettingsWindow(W.Window):
         self.pointer_px.set_value(s.pointer_tolerance_px)
         preset = {POINTER_NORMAL: "normal", POINTER_ASSISTIVE: "assistive"}.get(s.pointer_tolerance_px, "custom")
         self.pointer_preset.set_value(preset)
+        self.mouse_handback.set_checked(bool(getattr(s, "mouse_handback", True)))
+        forced = allow_all.active(s)  # with Allow everything on, your touch is the brake: it cannot be turned off
+        self.pause_on_touch.set_checked(bool(getattr(s, "pause_on_touch", True)) or forced)
+        self.pause_on_touch.setEnabled(not forced)
+        self.pause_row.description_label.setText(tr(PAUSE_FORCED_HELP if forced else PAUSE_HELP))
 
     def _on_planner_speed(self, value: str) -> None:
         if self._loading or value not in SPEED_HELP:
@@ -1834,6 +1853,14 @@ class SettingsWindow(W.Window):
         else:
             self.pointer_px.spin.setFocus()
             self.pointer_px.spin.selectAll()
+
+    def _on_pause_on_touch(self, on: bool) -> None:
+        if self._loading:
+            return
+        if not on and allow_all.active(self.ctx.settings):
+            self.pause_on_touch.set_checked(True)  # never off while Allow everything is on
+            return
+        self._set("pause_on_touch", bool(on))
 
     def _on_pointer_px(self, value: int) -> None:
         preset = {POINTER_NORMAL: "normal", POINTER_ASSISTIVE: "assistive"}.get(int(value), "custom")

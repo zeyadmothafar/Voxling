@@ -41,6 +41,16 @@ draft releases.
   change for the live picture, a blinking caret or the clock still don't, and
   the screen worker reacts sooner after each step.
 
+- **Voxling gives the mouse back.** When a step needs the real mouse, Voxling
+  borrows the pointer only for that burst of steps, then puts it back exactly
+  where it was and brings your window back to the front (unless you asked to
+  see the other one). A small orange "Voxling is using the mouse" pill sits by
+  the pointer meanwhile. Buttons, ticks, tabs and lists are pressed through
+  accessibility first, even in "Use my mouse", so the pointer moves less. If
+  you touch the mouse or keyboard while Voxling uses them, it pauses and says
+  so once; say "continue" when you're ready. Settings > Safety > Taking over:
+  "Give the mouse back after each step" and "Pause when I touch the mouse"
+  (always on with Allow everything).
 - **"Summarise these 5 articles, each in its own document."** Voxling reads
   several web pages in one go (by address, or the tabs you have open), keeps
   only the article text, and makes one Word document per article, each saved

@@ -41,6 +41,7 @@ from ..core.types import (
 )
 
 from ..core.text import N_, fmt, join
+from ..win.handback import PAUSE_ABANDONED, PAUSED_STEP, PAUSED_WAITING, keeper_of
 
 # The character a key types with Shift on a US keyboard ("shift+;" is ":").
 _SHIFTED = dict(zip("`1234567890-=[]\\;',./", '~!@#$%^&*()_+{}|:"<>?'))
@@ -102,6 +103,12 @@ class TurnContext:
     # for it already: a request only to copy never types or pastes anywhere (``core.safety.asks_only_to_copy``).
     request: str = ""
     copied: bool = False
+    # While the user's touch has paused Voxling (``win.handback``): True, a step waits for "continue" (a
+    # typed task, a screen job); False, it returns "paused" at once (the live model hears the user itself).
+    wait_on_pause: bool = True
+    # A screen job asks once for the whole job, with its own title; the yes is noted here for it.
+    drive_label: str = ""
+    drive_granted: bool = False
 
 
 def _lock_workstation() -> bool:
@@ -351,6 +358,10 @@ class Executor:
         )
         if verdict.decision == "deny":
             return _fail("denied", verdict.reason or N_("Voxling does not do that."))
+        if acting:
+            held = await self._pause_gate(ctx)  # the user's touch paused Voxling: nothing goes on until "continue"
+            if held is not None:
+                return held
         if verb == "do":
             return await self._skill(cmd, ctx)
         if getattr(verdict, "waived", False):
@@ -403,6 +414,13 @@ class Executor:
             allowed = await self._allow_drive(cmd, ctx, label, point, result.detail)
             if allowed is not True:
                 return allowed
+        elif ctx.mode == "drive" and self._uia_first(cmd, element):
+            # Prefer no mouse: a left click, a scroll or a focus that UI Automation can do leaves the user's
+            # pointer where it is. Anything it cannot do (or does not confirm) goes through the real mouse.
+            result = await self._background(cmd, ctx, element)
+            if result.ok:
+                ctx.acted = True
+                return result
         return await self._drive(cmd, ctx, element, seen=seen, verdict=verdict)
 
     async def guard(self, cmd: Command, ctx: TurnContext, element: Element | None) -> ActionResult | None:
@@ -707,18 +725,21 @@ class Executor:
         if policy == "never":
             return _fail("needs_drive", join(why, NEVER_DRIVE) if why else NEVER_DRIVE)
         if policy == "always" and self.settings.drive_allowed:
+            ctx.drive_granted = True
             return True
         if policy == "session" and SESSION.mouse_ok:
+            ctx.drive_granted = True
             return True
         from ..core.allow_all import active
 
         if active(self.settings):
             _skipped_question()  # Allow everything: no "may Voxling use your mouse?" question
+            ctx.drive_granted = True
             return True
         approved = await self.events.confirm(
             {
                 "kind": "drive",
-                "title": label,
+                "title": ctx.drive_label or label,
                 "detail": N_("This step needs your real mouse and keyboard. If you allow it, Voxling will not ask "
                              "again until you close it.") if policy == "session"
                 else N_("This step needs your real mouse and keyboard for a moment."),
@@ -730,6 +751,7 @@ class Executor:
             return _fail("cancelled", N_("You did not allow Voxling to use the mouse and keyboard."))
         if policy == "session":
             SESSION.mouse_ok = True
+        ctx.drive_granted = True
         return True
 
     # ------------------------------------------------------------------ dry run
@@ -812,12 +834,51 @@ class Executor:
 
         return needs(N_("Key presses and pointer moves need the keyboard and mouse."))
 
+    async def _pause_gate(self, ctx: TurnContext) -> ActionResult | None:
+        """While the user's touch has Voxling paused (``win.handback``): wait for their "continue" (or answer
+        "paused" at once, for the live model). None = go ahead."""
+        keeper = keeper_of(self.input)
+        if keeper is None or not keeper.paused:
+            return None
+        if not ctx.wait_on_pause:
+            return _fail("paused", PAUSED_WAITING)
+        how = await keeper.wait_ready(ctx.should_stop)
+        if how == "stopped":
+            return _fail("cancelled", N_("Stopped."))
+        if how == "abandoned":
+            return _fail("cancelled", PAUSE_ABANDONED)
+        return None
+
+    async def _cut_short(self, ctx: TurnContext, keeper: Any) -> ActionResult:
+        """The user's touch stopped this step part-way. A typed task or a screen job waits for their "continue"
+        first, so what comes next is planned from the screen as they left it; the live model hears at once."""
+        if ctx.wait_on_pause:
+            how = await keeper.wait_ready(ctx.should_stop)
+            if how == "stopped":
+                return _fail("cancelled", N_("Stopped."))
+            if how == "abandoned":
+                return _fail("cancelled", PAUSE_ABANDONED)
+        return _fail("paused", PAUSED_STEP)
+
+    @staticmethod
+    def _uia_first(cmd: Command, element: Element | None) -> bool:
+        """Can this "Use my mouse" step be tried through UI Automation first? Only pointer steps on a known
+        element (typing and keys never move the pointer, and typed keys are what that mode promises): a left click
+        that presses, ticks, selects or opens it, a scroll, a focus. A click into a text field stays a real click:
+        where it lands puts the caret."""
+        if element is None or cmd.verb not in ("click", "double", "scroll", "focus"):
+            return False
+        if cmd.verb in ("click", "double"):
+            if cmd.button != "left" or set(cmd.keys or ()) - {MOUSE}:
+                return False  # a right click, or a click with a modifier held, means something UIA cannot say
+            double = cmd.verb == "double" or cmd.count >= 2
+            return choose_click_action(element, double=double) in ("invoke", "toggle", "select", "expand")
+        return True
+
     # ------------------------------------------------------------------ drive (SendInput)
 
     async def _drive(self, cmd: Command, ctx: TurnContext, element: Element | None, *,
                      seen: Element | None = None, verdict: Verdict | None = None) -> ActionResult:
-        from ..core.plan import plan_events
-
         self._follow_mode(ctx)  # the mouse/keyboard question may have waited on the user
         if ctx.mode == "guide":
             return _fail("refused", GUIDE_REFUSAL)
@@ -842,6 +903,25 @@ class Executor:
         else:
             return _fail("refused", N_("Let go of the keys you are holding, then try again."))
 
+        keeper = keeper_of(self.input)
+        if keeper is None:
+            return await self._drive_steps(cmd, ctx, element, seen, verdict, None, 0)
+        held = await self._pause_gate(ctx)  # the question may have waited while the user's touch paused Voxling
+        if held is not None:
+            return held
+        from ..win.handback import keeps_front
+
+        seq = keeper.begin_step(keep_front=keeps_front(ctx.request))
+        try:
+            return await self._drive_steps(cmd, ctx, element, seen, verdict, keeper, seq)
+        finally:
+            keeper.end_step()
+
+    async def _drive_steps(self, cmd: Command, ctx: TurnContext, element: Element | None, seen: Element | None,
+                           verdict: Verdict | None, keeper: Any, seq: int) -> ActionResult:
+        """The part of ``_drive`` that brings the window forward and posts the input (inside a burst)."""
+        from ..core.plan import plan_events
+
         # The input must land in the window Voxling looked at, never in whatever happens to be in front.
         if ctx.window is not None and ctx.window.hwnd:
             hwnd = ctx.window.hwnd
@@ -853,6 +933,8 @@ class Executor:
                 await asyncio.sleep(0.12)
                 if not brought or not await asyncio.to_thread(self._is_front, hwnd):
                     return _fail("not_in_front", NOT_IN_FRONT)
+                if keeper is not None:
+                    keeper.note_front(hwnd)  # Voxling put it in front: it may go back behind the user's window
                 if seen is None and cmd.n is None and not cmd.has_point and (
                         cmd.verb == "type" or self._presses_focused(cmd) or self._puts_text(cmd)):
                     stopped = await self._check_focus_again(cmd, ctx, verdict)
@@ -872,12 +954,18 @@ class Executor:
         if covered is not None:
             return covered
         ctx.posted_input = True
-        # Post in small pieces so Esc twice can cut a long drag or a long text short.
+        # Post in small pieces so Esc twice (or the user's own touch) can cut a long drag or a long text short.
         for i in range(0, len(events), 4):
             if ctx.should_stop():
                 await asyncio.to_thread(self.input.release_all)
                 return _fail("cancelled", N_("Stopped."))
+            if keeper is not None and keeper.interrupted(seq):
+                ctx.acted = ctx.acted or i > 0
+                return await self._cut_short(ctx, keeper)
             await asyncio.to_thread(self.input.post, events[i : i + 4])
+        if keeper is not None and keeper.interrupted(seq):
+            ctx.acted = True
+            return await self._cut_short(ctx, keeper)
         ctx.acted = True
         self._note_text(cmd, ctx, self._held())
         return _ok("sendinput")
