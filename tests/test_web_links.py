@@ -718,15 +718,16 @@ def test_only_a_page_that_only_sends_the_browser_on_is_followed():
 
 
 def test_a_public_page_never_refreshes_onward_to_this_pc(monkeypatch):
-    calls: list[tuple[str, bool]] = []
+    calls: list[tuple[str, frozenset]] = []
 
-    def fetch(client, url, *, local_ok=False):
-        calls.append((url, local_ok))
+    def fetch(client, url, *, local_ok=()):
+        calls.append((url, frozenset(local_ok)))
         if len(calls) == 1:
             return url, "text/html", '<meta http-equiv="refresh" content="0;url=http://192.168.1.1/admin">'
         raise web_read.FetchFailed(web_read.LOCAL_REDIRECT, fallback=False)
 
     monkeypatch.setattr(web_read, "fetch", fetch)
+    allowed = frozenset({"192.168.1.1"})  # even a local host the user named: never reached from a public page
     with pytest.raises(web_read.FetchFailed):
-        web_read._fetch_page(None, "https://public.example/go", local_ok=True)
-    assert calls == [("https://public.example/go", True), ("http://192.168.1.1/admin", False)]
+        web_read._fetch_page(None, "https://public.example/go", local_ok=allowed)
+    assert calls == [("https://public.example/go", allowed), ("http://192.168.1.1/admin", frozenset())]
