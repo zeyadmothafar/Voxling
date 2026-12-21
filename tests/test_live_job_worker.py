@@ -256,7 +256,7 @@ def test_the_lean_trim_goes_into_the_setup():
 
 
 def _lean(monkeypatch, model: ScriptModel, registry: dict):
-    h = live.make(skills=registry, live_job_model="gemini-3.5-flash-lite")
+    h = live.make(skills=registry, live_job_worker=True)
     h.deps.secrets = {"gemini": "key"}  # a dict has .get, as the secret store does
     monkeypatch.setattr(job_worker, "GeminiWorkerModel", lambda key, name: model)
     return h
@@ -328,7 +328,7 @@ def test_without_a_job_model_the_conversation_is_not_lean():
 def test_talk_a_lot_keeps_every_step_on_the_live_model():
     async def main():
         h = live.make(skills={"files.find": _skill("files.find", SkillResult(True, "x"))},
-                      live_job_model="gemini-3.5-flash-lite", live_talk="lot")
+                      live_job_worker=True, live_talk="lot")
         h.deps.secrets = {"gemini": "key"}
         await h.session.start()
         assert h.session.tools.lean is False
@@ -379,3 +379,16 @@ def test_spec_names_unchanged_for_full_conversations():
     names = [t.name for t in tool_specs(["files.find"])]
     assert "act" in names and "skill" in names
     assert isinstance(TOOL_SPECS[0], ToolSpec)
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_the_scroll_list_has_its_own_switch(on):
+    async def main():
+        h = live.make(mode="drive", live_scroll_list=on)
+        await h.session.start()
+        out = await live.call_tool(h, "act", call_id="a1", lines=["scroll 0 5"])
+        assert out["ok"] is True, out
+        assert ("on_screen" in out) is on
+        await h.session.stop()
+
+    live.run(main())

@@ -2092,6 +2092,7 @@ class LiveTools:
                 out["controls"] = controls_text(obs)
                 self._tell(obs)
         elif (ok and window is not None and not window.own and not self.h.halted
+              and getattr(self.settings, "live_scroll_list", True)
               and any(_SCROLLS.match(str(line)) for line in self._act_lines)):
             # The same window scrolled: what is on screen now comes with the result. A look after a scroll was
             # about one reply in eight (log of 18-21 Dec 2026), each re-reading the whole conversation.
@@ -4094,9 +4095,9 @@ class LiveTools:
         raise ValueError('op must be "delegate", "status" or "stop".')
 
     def worker_ready(self) -> bool:
-        """A job worker can run in this conversation (``_worker_model`` would give one)."""
-        name = str(getattr(self.settings, "live_job_model", "") or "").strip()
-        if not name.startswith("gemini") or private.local_only():
+        """A job worker can run in this conversation (``_worker_model`` would give one): Settings > Conversation >
+        "Cheaper model for jobs" is on, there is a Gemini key, and Voxling may go online."""
+        if not getattr(self.settings, "live_job_worker", False) or private.local_only():
             return False
         secrets = getattr(self.h.deps, "secrets", None)
         try:
@@ -4105,10 +4106,10 @@ class LiveTools:
             return False
 
     def _worker_model(self) -> Any:
-        """The job worker's model (``settings.live_job_model`` with the user's Gemini key), or None: no such model
-        is set, there is no key, or Voxling may use only this PC. Then the planner does the job, as before."""
-        name = str(getattr(self.settings, "live_job_model", "") or "").strip()
-        if not name or private.local_only() or not name.startswith("gemini"):
+        """The job worker's model (``job_worker.MODEL`` with the user's Gemini key), or None: the setting is off,
+        there is no key, or Voxling may use only this PC. Then the planner does the job, as before."""
+        name = job_worker.MODEL
+        if not getattr(self.settings, "live_job_worker", False) or private.local_only():
             return None
         secrets = getattr(self.h.deps, "secrets", None)
         try:

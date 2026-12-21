@@ -73,8 +73,40 @@ Shipped:
 - `tools.py`: after an act that scrolls (scroll, Page Up/Down) in the same window, the result carries `on_screen`
   (up to 40 lines, as look lists them; refs bound). The instruction says so. `press ctrl+home` and the like are not
   scrolls (a test counts element reads).
-- The job worker, lean mode, `run_step`, the cached worker model and the bench, off unless `live_job_model` is set.
-  `LiveTools.task` uses the planner as before in a full conversation.
+- The job worker, lean mode, `run_step`, the cached worker model and the bench, off unless Settings > Conversation >
+  "Cheaper model for jobs (test)" (`live_job_worker`) is on. `LiveTools.task` uses the planner as before otherwise.
+- One switch per change, Settings > Conversation, translated in all five languages: "Show the screen after
+  scrolling" (`live_scroll_list`, on) and "Cheaper model for jobs (test)" (`live_job_worker`, off). Idle disconnect
+  was not built, so it has no switch.
+**Each change on its own, with speed** (measured again with timings, both sides at the same moment; first word =
+request sent to Voxling's first audio; total = to its last audio; interrupted = the user starts talking over a long
+answer to Google's "interrupted"; bench prices, per hour = per request x 80):
+Show the screen after scrolling (`live_scroll_list`), scroll-and-read request (the inbox chain beside it is not
+affected by the switch and shows the noise):
+| | Off | On |
+|---|---|---|
+| Cost per hour (scroll request) | $2.70 (wrong: it started a screen job) / $8.94 earlier run | $2.58 / $1.92 earlier run |
+| Right | 0/1 and 1/1 earlier | 1/1 and 1/1 earlier |
+| Live replies | 4 (screen job) / 7 | 4 / 3 |
+| First word | 0.49 s | 0.66 s |
+| Total time | 16.5 s | 9.0 s |
+| Inbox chain (no scroll), total | 10.5 s, $0.040 | 19.7 s, $0.064 (the model took two more steps: noise) |
+| Interrupted | not affected (no audio or session change) | |
+Cheaper model for jobs (`live_job_worker`, lean live + flash-lite worker), 6 requests (deck, count PDFs, two tabs,
+sort, PDF to Word, three emails):
+| | Off | On |
+|---|---|---|
+| Cost per request / per hour | $0.047 / $3.73 | $0.024 / $1.91 (live $0.099, worker $0.045 in all) |
+| Right | 4/6 (twice no answer at all) | 6/6 |
+| First word, median | 0.67 s | 0.60 s (the hand-off sentence; the result comes later) |
+| Total time, median | 11.1 s | 10.1 s |
+| Slower | | three emails 11.0 -> 15.7 s; deck 11.05 -> 10.97 s |
+| Interrupted (3 tries) | 0.36-0.38 s | 0.36 s each |
+On the 17 harder requests (above) it was right 14 times against 13, but flailed in 3 (35-37 worker calls), ran
+`command.run` unasked and once named the wrong file; median time per request 12.4 -> 13.0 s. So it stays off.
+Idle disconnect: not built. Idle costs $0; a fresh connect would add 0.78-0.83 s before the first word.
+Interrupting: Google stops in 0.36-0.38 s with or without the changes; Voxling stops its own speaker earlier, locally
+(echo-cancellation entry: ~180 ms), which none of these changes touch. Extra spend for these timings: ~$0.65.
 Not done / next: a worker as accurate as the live model at flash-lite's price (try a tighter worker instruction
 without the voice rules, or a model between the two); shorter spoken hand-offs in lean mode (the speech re-read is
 17-47% of a live reply); a real-voice hour on the PC with lean mode on to see the real per-hour figure.
@@ -82,7 +114,7 @@ Tests: `tests/test_live_job_worker.py` (19): the worker's steps, finish, waiting
 the cache (one per conversation, deleted at the end), errors without the key, lean instruction and tools, the lean trim
 in the setup, a lean job end to end through the session (steps, request check, job log, status), stop, not lean
 without a model or with Talk a lot, the guard, act's list after a scroll.
-Spent: about $6.9 on the Gemini key (21 Dec, Pacific 20-21 Dec), all bench and probes.
+Spent: about $7.55 on the Gemini key (21 Dec, Pacific 20-21 Dec), all bench and probes.
 
 ## 2026-12-21: WGC pictures still showed Voxling's own window now and then
 Status: Fixed (branch `claude/wgc-own-windows`, not pushed).

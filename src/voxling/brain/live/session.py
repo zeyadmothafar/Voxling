@@ -614,8 +614,7 @@ class LiveSession:
                                                  fallback=self._fallback, talk=talk,
                                                  subscriber=is_subscriber(d.secrets), lean=True) + instruction[base_size:]
                 specs = tool_specs(names, lean=True, **kinds) + (workflow_spec(),)
-                log.info("live: lean (jobs go to %s); instruction %d bytes", d.settings.live_job_model,
-                         len(instruction.encode("utf-8")))
+                log.info("live: lean (jobs go to the job worker); instruction %d bytes", len(instruction.encode("utf-8")))
                 if hasattr(d.backend, "context_tokens"):
                     from .gemini import LEAN_CONTEXT_TOKENS
 

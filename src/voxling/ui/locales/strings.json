@@ -385,7 +385,7 @@
   },
   {
     "text": "The conversation hit a problem.",
-    "where": "src/voxling/brain/live/cascade.py:655, src/voxling/brain/live/session.py:1343, src/voxling/brain/live/session.py:1345",
+    "where": "src/voxling/brain/live/cascade.py:655, src/voxling/brain/live/session.py:1342, src/voxling/brain/live/session.py:1344",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
@@ -441,7 +441,7 @@
   },
   {
     "text": "Check your internet connection and try again.",
-    "where": "src/voxling/brain/live/gemini.py:96, src/voxling/brain/live/openai_realtime.py:167, src/voxling/brain/live/session.py:640, src/voxling/core/branding.py:96, src/voxling/voice/stt.py:273",
+    "where": "src/voxling/brain/live/gemini.py:96, src/voxling/brain/live/openai_realtime.py:167, src/voxling/brain/live/session.py:639, src/voxling/core/branding.py:96, src/voxling/voice/stt.py:273",
     "note": "hint under an error in a conversation Hint under a notice or an error: what the user can do about it."
   },
   {
@@ -751,102 +751,102 @@
   },
   {
     "text": "Voxling could not start the conversation.",
-    "where": "src/voxling/brain/live/session.py:640",
+    "where": "src/voxling/brain/live/session.py:639",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Voxling could not open the microphone or the speakers.",
-    "where": "src/voxling/brain/live/session.py:658",
+    "where": "src/voxling/brain/live/session.py:657",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Check that a microphone is connected and that Windows lets apps use it.",
-    "where": "src/voxling/brain/live/session.py:659",
+    "where": "src/voxling/brain/live/session.py:658",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation was cut off.",
-    "where": "src/voxling/brain/live/session.py:1207",
+    "where": "src/voxling/brain/live/session.py:1206",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Start it again in a moment.",
-    "where": "src/voxling/brain/live/session.py:1207",
+    "where": "src/voxling/brain/live/session.py:1206",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The camera is on. Voxling sees it instead of your screen.",
-    "where": "src/voxling/brain/live/session.py:1406",
+    "where": "src/voxling/brain/live/session.py:1405",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Say \"stop the camera\" when you're done.",
-    "where": "src/voxling/brain/live/session.py:1407",
+    "where": "src/voxling/brain/live/session.py:1406",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The camera stopped sending pictures. Voxling sees your screen again.",
-    "where": "src/voxling/brain/live/session.py:1410",
+    "where": "src/voxling/brain/live/session.py:1409",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "It may have been unplugged or taken by another app.",
-    "where": "src/voxling/brain/live/session.py:1411",
+    "where": "src/voxling/brain/live/session.py:1410",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The camera is off. Voxling sees your screen again.",
-    "where": "src/voxling/brain/live/session.py:1417",
+    "where": "src/voxling/brain/live/session.py:1416",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "The connection dropped for a moment. Voxling is back.",
-    "where": "src/voxling/brain/live/session.py:1661",
+    "where": "src/voxling/brain/live/session.py:1660",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Could not hear that",
-    "where": "src/voxling/brain/live/session.py:2037, src/voxling/controller.py:1546, src/voxling/controller.py:1553",
+    "where": "src/voxling/brain/live/session.py:2036, src/voxling/controller.py:1546, src/voxling/controller.py:1553",
     "note": "Notice in the panel (and a Windows notification): what happened. Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
     "text": "No answer yet. Check your internet connection and try again.",
-    "where": "src/voxling/brain/live/session.py:2057, src/voxling/ui/widgets.py:3618",
+    "where": "src/voxling/brain/live/session.py:2056, src/voxling/ui/widgets.py:3618",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Voxling couldn't finish this request.",
-    "where": "src/voxling/brain/live/session.py:2131",
+    "where": "src/voxling/brain/live/session.py:2130",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Say \"try again\", or say what to change.",
-    "where": "src/voxling/brain/live/session.py:2132",
+    "where": "src/voxling/brain/live/session.py:2131",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation ended after {span} of quiet.",
-    "where": "src/voxling/brain/live/session.py:2837",
+    "where": "src/voxling/brain/live/session.py:2836",
     "note": "Notice in the panel (and a Windows notification): what happened. {span} is a length of time, such as \"a minute\" Placeholders {span} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Start it again whenever you want to talk.",
-    "where": "src/voxling/brain/live/session.py:2838",
+    "where": "src/voxling/brain/live/session.py:2837",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation ended because it reached {span}.",
-    "where": "src/voxling/brain/live/session.py:2844",
+    "where": "src/voxling/brain/live/session.py:2843",
     "note": "Notice in the panel (and a Windows notification): what happened. {span} is the time limit, such as \"20 minutes\" Placeholders {span} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Start a new one whenever you want to keep going.",
-    "where": "src/voxling/brain/live/session.py:2845",
+    "where": "src/voxling/brain/live/session.py:2844",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Working",
-    "where": "src/voxling/brain/live/session.py:3102, src/voxling/ui/panel.py:73, src/voxling/ui/shell_live.py:49",
+    "where": "src/voxling/brain/live/session.py:3101, src/voxling/ui/panel.py:73, src/voxling/ui/shell_live.py:49",
     "note": "a one-word state beside the name Voxling at the top of the panel the live button while Voxling acts on the PC; best under ~22 characters"
   },
   {
@@ -1076,27 +1076,27 @@
   },
   {
     "text": "Working in the background",
-    "where": "src/voxling/brain/live/tools.py:2397, src/voxling/brain/live/tools.py:2472, src/voxling/brain/live/tools.py:2370",
+    "where": "src/voxling/brain/live/tools.py:2398, src/voxling/brain/live/tools.py:2473, src/voxling/brain/live/tools.py:2371",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. what Voxling is doing now, beside the orb in a conversation"
   },
   {
     "text": "Reading the screen",
-    "where": "src/voxling/brain/live/tools.py:3545",
+    "where": "src/voxling/brain/live/tools.py:3546",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short."
   },
   {
     "text": "Looking for \"{what}\"",
-    "where": "src/voxling/brain/live/tools.py:3677",
+    "where": "src/voxling/brain/live/tools.py:3678",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. {what} is the user's or the model's words Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Checking the screen",
-    "where": "src/voxling/brain/live/tools.py:3742, src/voxling/brain/providers/open_models.py:80",
+    "where": "src/voxling/brain/live/tools.py:3743, src/voxling/brain/providers/open_models.py:80",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. heading in the open models guide: quick checks that a step worked"
   },
   {
     "text": "Whisper on this PC",
-    "where": "src/voxling/brain/live/voice_parts.py:64, src/voxling/ui/settings.py:686",
+    "where": "src/voxling/brain/live/voice_parts.py:64, src/voxling/ui/settings.py:701",
     "note": "speech recognition that runs on the user's computer"
   },
   {
@@ -1739,12 +1739,12 @@
   },
   {
     "text": "Light",
-    "where": "src/voxling/brain/providers/open_models.py:68, src/voxling/ui/settings.py:2129",
+    "where": "src/voxling/brain/providers/open_models.py:68, src/voxling/ui/settings.py:2146",
     "note": "a kind of PC: modest, no graphics card System = follow the Windows theme"
   },
   {
     "text": "Balanced",
-    "where": "src/voxling/brain/providers/open_models.py:69, src/voxling/ui/settings.py:880, src/voxling/ui/settings.py:895",
+    "where": "src/voxling/brain/providers/open_models.py:69, src/voxling/ui/settings.py:897, src/voxling/ui/settings.py:912",
     "note": "a kind of PC: an everyday PC with 16 GB of memory or a graphics card how carefully the AI thinks"
   },
   {
@@ -1776,12 +1776,12 @@
   },
   {
     "text": "Speech to text",
-    "where": "src/voxling/brain/providers/open_models.py:82, src/voxling/ui/settings.py:1172",
+    "where": "src/voxling/brain/providers/open_models.py:82, src/voxling/ui/settings.py:1189",
     "note": "heading in the open models guide Settings row: a title or its one-line description."
   },
   {
     "text": "Spoken replies",
-    "where": "src/voxling/brain/providers/open_models.py:83, src/voxling/controller.py:411, src/voxling/controller.py:1855, src/voxling/ui/onboarding.py:493, src/voxling/ui/onboarding.py:497, src/voxling/ui/settings.py:1210, src/voxling/ui/settings.py:1179",
+    "where": "src/voxling/brain/providers/open_models.py:83, src/voxling/controller.py:411, src/voxling/controller.py:1855, src/voxling/ui/onboarding.py:493, src/voxling/ui/onboarding.py:497, src/voxling/ui/settings.py:1227, src/voxling/ui/settings.py:1196",
     "note": "heading in the open models guide A part of Voxling, in the notice \"{part} is not available (...)\". Switch label. Settings row: a title or its one-line description."
   },
   {
@@ -2834,7 +2834,7 @@
   },
   {
     "text": "Screen capture",
-    "where": "src/voxling/controller.py:395, src/voxling/ui/settings.py:2150, src/voxling/ui/settings.py:2168",
+    "where": "src/voxling/controller.py:395, src/voxling/ui/settings.py:2167, src/voxling/ui/settings.py:2185",
     "note": "A part of Voxling, in the notice \"{part} is not available (...)\". Accessible name, read aloud by screen readers. Settings row: a title or its one-line description."
   },
   {
@@ -7073,7 +7073,7 @@
   },
   {
     "text": "Cancel",
-    "where": "src/voxling/ui/allow_all_dialog.py:111, src/voxling/ui/open_models_guide.py:165, src/voxling/ui/settings.py:2438, src/voxling/ui/widgets.py:3374, src/voxling/ui/workflows_page.py:106",
+    "where": "src/voxling/ui/allow_all_dialog.py:111, src/voxling/ui/open_models_guide.py:165, src/voxling/ui/settings.py:2455, src/voxling/ui/widgets.py:3374, src/voxling/ui/workflows_page.py:106",
     "note": "Button label: keep it short. stops a download Inline question with two buttons: keep the buttons short."
   },
   {
@@ -7538,7 +7538,7 @@
   },
   {
     "text": "Address",
-    "where": "src/voxling/ui/connections_page.py:281, src/voxling/ui/connections_page.py:316, src/voxling/ui/onboarding.py:399, src/voxling/ui/onboarding.py:400, src/voxling/ui/settings.py:866",
+    "where": "src/voxling/ui/connections_page.py:281, src/voxling/ui/connections_page.py:316, src/voxling/ui/onboarding.py:399, src/voxling/ui/onboarding.py:400, src/voxling/ui/settings.py:883",
     "note": "Settings row: a title or its one-line description. label: a server's web address, or the program to start Accessible name, read aloud by screen readers. field label: the web address of a local service"
   },
   {
@@ -7578,7 +7578,7 @@
   },
   {
     "text": "Test",
-    "where": "src/voxling/ui/connections_page.py:293, src/voxling/ui/settings.py:2496, src/voxling/ui/widgets.py:3413, src/voxling/ui/widgets.py:3630, src/voxling/ui/widgets.py:3609",
+    "where": "src/voxling/ui/connections_page.py:293, src/voxling/ui/settings.py:2513, src/voxling/ui/widgets.py:3413, src/voxling/ui/widgets.py:3630, src/voxling/ui/widgets.py:3609",
     "note": "Button label: keep it short. button that checks a connection before it is saved button that asks the decision model one question button that checks a key works shown on the Test button while a key is being checked"
   },
   {
@@ -7663,7 +7663,7 @@
   },
   {
     "text": "Keep",
-    "where": "src/voxling/ui/connections_page.py:555, src/voxling/ui/connections_page.py:645, src/voxling/ui/connections_page.py:998, src/voxling/ui/history.py:372, src/voxling/ui/history.py:431, src/voxling/ui/settings.py:1980, src/voxling/ui/widgets.py:3394, src/voxling/ui/widgets.py:2700, src/voxling/ui/workflows_page.py:109",
+    "where": "src/voxling/ui/connections_page.py:555, src/voxling/ui/connections_page.py:645, src/voxling/ui/connections_page.py:998, src/voxling/ui/history.py:372, src/voxling/ui/history.py:431, src/voxling/ui/settings.py:1997, src/voxling/ui/widgets.py:3394, src/voxling/ui/widgets.py:2700, src/voxling/ui/workflows_page.py:109",
     "note": "Inline question with two buttons: keep the buttons short. button / question / confirm button for removing a server of the user's own deletes every past request after asking Keep = do not delete Button label: keep it short. button that cancels a deletion: keep it as it is"
   },
   {
@@ -7708,7 +7708,7 @@
   },
   {
     "text": " s",
-    "where": "src/voxling/ui/connections_page.py:691, src/voxling/ui/settings.py:615, src/voxling/ui/settings.py:1587, src/voxling/ui/settings.py:2401",
+    "where": "src/voxling/ui/connections_page.py:691, src/voxling/ui/settings.py:630, src/voxling/ui/settings.py:1604, src/voxling/ui/settings.py:2418",
     "note": "unit after a number of seconds; keep the leading space"
   },
   {
@@ -8101,7 +8101,7 @@
   },
   {
     "text": "What can I say?",
-    "where": "src/voxling/ui/help_window.py:104, src/voxling/ui/help_window.py:113, src/voxling/ui/history.py:467, src/voxling/ui/panel.py:1664, src/voxling/ui/settings.py:2179, src/voxling/ui/tray.py:221",
+    "where": "src/voxling/ui/help_window.py:104, src/voxling/ui/help_window.py:113, src/voxling/ui/history.py:467, src/voxling/ui/panel.py:1664, src/voxling/ui/settings.py:2196, src/voxling/ui/tray.py:221",
     "note": "Link. opens a list of example requests Button label: keep it short. Menu item. menu item; opens a list of example requests"
   },
   {
@@ -8331,7 +8331,7 @@
   },
   {
     "text": "History",
-    "where": "src/voxling/ui/history.py:323, src/voxling/ui/panel.py:1033, src/voxling/ui/settings.py:1956, src/voxling/ui/tray.py:261",
+    "where": "src/voxling/ui/history.py:323, src/voxling/ui/panel.py:1033, src/voxling/ui/settings.py:1973, src/voxling/ui/tray.py:261",
     "note": "the window's heading: past requests Tooltip and accessible name of an icon button. Heading of a group of settings. Menu item."
   },
   {
@@ -8356,7 +8356,7 @@
   },
   {
     "text": "Delete all",
-    "where": "src/voxling/ui/history.py:371, src/voxling/ui/settings.py:1979",
+    "where": "src/voxling/ui/history.py:371, src/voxling/ui/settings.py:1996",
     "note": "Inline question with two buttons: keep the buttons short."
   },
   {
@@ -8558,7 +8558,7 @@
   },
   {
     "text": "Follow Windows",
-    "where": "src/voxling/ui/onboarding.py:279, src/voxling/ui/settings.py:2131, src/voxling/ui/settings.py:2128",
+    "where": "src/voxling/ui/onboarding.py:279, src/voxling/ui/settings.py:2148, src/voxling/ui/settings.py:2145",
     "note": "use the language Windows is in animations on or off use the language Windows is set to"
   },
   {
@@ -8611,7 +8611,7 @@
   },
   {
     "text": "What leaves your computer",
-    "where": "src/voxling/ui/onboarding.py:340, src/voxling/ui/settings.py:1873",
+    "where": "src/voxling/ui/onboarding.py:340, src/voxling/ui/settings.py:1890",
     "note": "Page title or the lead sentence under it. Heading of a group of settings."
   },
   {
@@ -8635,7 +8635,7 @@
   },
   {
     "text": "Service",
-    "where": "src/voxling/ui/onboarding.py:383, src/voxling/ui/onboarding.py:392, src/voxling/ui/open_models_guide.py:272, src/voxling/ui/settings.py:863, src/voxling/ui/spending_window.py:64",
+    "where": "src/voxling/ui/onboarding.py:383, src/voxling/ui/onboarding.py:392, src/voxling/ui/open_models_guide.py:272, src/voxling/ui/settings.py:880, src/voxling/ui/spending_window.py:64",
     "note": "Accessible name, read aloud by screen readers. field label: the AI service Settings row: a title or its one-line description. the service that runs the open models the AI service whose key is used a column of the exported spending record"
   },
   {
@@ -8645,7 +8645,7 @@
   },
   {
     "text": "Model",
-    "where": "src/voxling/ui/onboarding.py:395, src/voxling/ui/settings.py:893, src/voxling/ui/settings.py:2478, src/voxling/ui/spending_window.py:65, src/voxling/ui/widgets.py:3254",
+    "where": "src/voxling/ui/onboarding.py:395, src/voxling/ui/settings.py:910, src/voxling/ui/settings.py:2495, src/voxling/ui/spending_window.py:65, src/voxling/ui/widgets.py:3254",
     "note": "field label: the AI model Settings row: a title or its one-line description. a column of the exported spending record Accessible name, read aloud by screen readers. the AI model a service uses (the field holds its name)"
   },
   {
@@ -8665,7 +8665,7 @@
   },
   {
     "text": "Key",
-    "where": "src/voxling/ui/onboarding.py:417, src/voxling/ui/onboarding.py:830, src/voxling/ui/settings.py:868, src/voxling/ui/settings.py:1053, src/voxling/ui/widgets.py:3366",
+    "where": "src/voxling/ui/onboarding.py:417, src/voxling/ui/onboarding.py:830, src/voxling/ui/settings.py:885, src/voxling/ui/settings.py:1070, src/voxling/ui/widgets.py:3366",
     "note": "field label: an API key Settings row: a title or its one-line description. Accessible name, read aloud by screen readers. the secret code from the AI service (an API key), not a keyboard key"
   },
   {
@@ -8735,11 +8735,11 @@
   },
   {
     "text": "Talk shortcut",
-    "where": "src/voxling/ui/onboarding.py:499, src/voxling/ui/settings.py:1501"
+    "where": "src/voxling/ui/onboarding.py:499, src/voxling/ui/settings.py:1518"
   },
   {
     "text": "Start or end a conversation",
-    "where": "src/voxling/ui/onboarding.py:501, src/voxling/ui/onboarding.py:663, src/voxling/ui/settings.py:1511, src/voxling/ui/settings.py:1529",
+    "where": "src/voxling/ui/onboarding.py:501, src/voxling/ui/onboarding.py:663, src/voxling/ui/settings.py:1528, src/voxling/ui/settings.py:1546",
     "note": "Settings row: a title or its one-line description."
   },
   {
@@ -8863,7 +8863,7 @@
   },
   {
     "text": "Hold to talk",
-    "where": "src/voxling/ui/onboarding.py:666, src/voxling/ui/settings.py:1526, src/voxling/ui/settings.py:522, src/voxling/ui/widgets.py:1782, src/voxling/ui/widgets.py:1792, src/voxling/ui/widgets.py:1793",
+    "where": "src/voxling/ui/onboarding.py:666, src/voxling/ui/settings.py:1543, src/voxling/ui/settings.py:522, src/voxling/ui/widgets.py:1782, src/voxling/ui/widgets.py:1792, src/voxling/ui/widgets.py:1793",
     "note": "on the large microphone button: press and hold it to speak Tooltip. Accessible name, read aloud by screen readers."
   },
   {
@@ -8881,11 +8881,11 @@
   },
   {
     "text": "Microphone found.",
-    "where": "src/voxling/ui/onboarding.py:713, src/voxling/ui/settings.py:1391"
+    "where": "src/voxling/ui/onboarding.py:713, src/voxling/ui/settings.py:1408"
   },
   {
     "text": "No microphone found.",
-    "where": "src/voxling/ui/onboarding.py:713, src/voxling/ui/settings.py:1391"
+    "where": "src/voxling/ui/onboarding.py:713, src/voxling/ui/settings.py:1408"
   },
   {
     "text": "Now: {language}",
@@ -8916,7 +8916,7 @@
   },
   {
     "text": "Voxling key",
-    "where": "src/voxling/ui/onboarding.py:872, src/voxling/ui/settings.py:1002",
+    "where": "src/voxling/ui/onboarding.py:872, src/voxling/ui/settings.py:1019",
     "note": "the key from the Voxling subscription email"
   },
   {
@@ -8958,7 +8958,7 @@
   },
   {
     "text": "Your key",
-    "where": "src/voxling/ui/onboarding.py:924, src/voxling/ui/settings.py:34, src/voxling/ui/settings.py:845",
+    "where": "src/voxling/ui/onboarding.py:924, src/voxling/ui/settings.py:34, src/voxling/ui/settings.py:862",
     "note": "settings page name in the side rail: the user's own API key Page title or the lead sentence under it."
   },
   {
@@ -9020,7 +9020,7 @@
   },
   {
     "text": "Hello. This is how Voxling sounds.",
-    "where": "src/voxling/ui/onboarding.py:1138, src/voxling/ui/settings.py:1469",
+    "where": "src/voxling/ui/onboarding.py:1138, src/voxling/ui/settings.py:1486",
     "note": "spoken aloud by the chosen voice to test it"
   },
   {
@@ -9072,7 +9072,7 @@
   },
   {
     "text": "Download",
-    "where": "src/voxling/ui/open_models_guide.py:145, src/voxling/ui/settings.py:2623",
+    "where": "src/voxling/ui/open_models_guide.py:145, src/voxling/ui/settings.py:2640",
     "note": "Button label: keep it short. downloads the model through Ollama Link."
   },
   {
@@ -9087,7 +9087,7 @@
   },
   {
     "text": "Open models",
-    "where": "src/voxling/ui/open_models_guide.py:203, src/voxling/ui/open_models_guide.py:322, src/voxling/ui/open_models_guide.py:253, src/voxling/ui/settings.py:871",
+    "where": "src/voxling/ui/open_models_guide.py:203, src/voxling/ui/open_models_guide.py:322, src/voxling/ui/open_models_guide.py:253, src/voxling/ui/settings.py:888",
     "note": "window title: the guide to free, open AI models Window title. Settings row: a title or its one-line description. free AI models that run on this PC or on Groq"
   },
   {
@@ -9140,7 +9140,7 @@
   },
   {
     "text": "The main model",
-    "where": "src/voxling/ui/open_models_guide.py:438, src/voxling/ui/settings.py:942",
+    "where": "src/voxling/ui/open_models_guide.py:438, src/voxling/ui/settings.py:959",
     "note": "the model chosen above does this job too Placeholder text in an empty field. conversations use the model chosen above"
   },
   {
@@ -9494,7 +9494,7 @@
   },
   {
     "text": "How Voxling works",
-    "where": "src/voxling/ui/panel.py:987, src/voxling/ui/panel.py:994, src/voxling/ui/settings.py:512, src/voxling/ui/settings.py:1567, src/voxling/ui/tray.py:244",
+    "where": "src/voxling/ui/panel.py:987, src/voxling/ui/panel.py:994, src/voxling/ui/settings.py:512, src/voxling/ui/settings.py:1584, src/voxling/ui/tray.py:244",
     "note": "Accessible name, read aloud by screen readers. Settings row: a title or its one-line description. Menu item that opens a submenu."
   },
   {
@@ -9708,57 +9708,57 @@
   },
   {
     "text": "Spending",
-    "where": "src/voxling/ui/settings.py:35, src/voxling/ui/settings.py:1682, src/voxling/ui/spending_window.py:595, src/voxling/ui/spending_window.py:782",
+    "where": "src/voxling/ui/settings.py:35, src/voxling/ui/settings.py:1699, src/voxling/ui/spending_window.py:595, src/voxling/ui/spending_window.py:782",
     "note": "settings page name in the side rail: what Voxling costs, and limits Page title or the lead sentence under it. the spending window's heading the spending window's heading for a subscriber"
   },
   {
     "text": "Voice",
-    "where": "src/voxling/ui/settings.py:36, src/voxling/ui/settings.py:526, src/voxling/ui/settings.py:545, src/voxling/ui/settings.py:1154, src/voxling/ui/settings.py:1201, src/voxling/ui/spending_window.py:62",
+    "where": "src/voxling/ui/settings.py:36, src/voxling/ui/settings.py:526, src/voxling/ui/settings.py:545, src/voxling/ui/settings.py:1171, src/voxling/ui/settings.py:1218, src/voxling/ui/spending_window.py:62",
     "note": "settings page name in the side rail Accessible name, read aloud by screen readers. Settings row: a title or its one-line description. Page title or the lead sentence under it. a row in \"What it went on\": turning speech into text and text into speech"
   },
   {
     "text": "Shortcuts",
-    "where": "src/voxling/ui/settings.py:37, src/voxling/ui/settings.py:1499",
+    "where": "src/voxling/ui/settings.py:37, src/voxling/ui/settings.py:1516",
     "note": "settings page name in the side rail: keyboard shortcuts Page title or the lead sentence under it."
   },
   {
     "text": "Safety",
-    "where": "src/voxling/ui/settings.py:38, src/voxling/ui/settings.py:1562",
+    "where": "src/voxling/ui/settings.py:38, src/voxling/ui/settings.py:1579",
     "note": "settings page name in the side rail Page title or the lead sentence under it."
   },
   {
     "text": "Connections",
-    "where": "src/voxling/ui/settings.py:39, src/voxling/ui/settings.py:1660",
+    "where": "src/voxling/ui/settings.py:39, src/voxling/ui/settings.py:1677",
     "note": "settings page name in the side rail: apps such as Notion that Voxling works in Page title or the lead sentence under it."
   },
   {
     "text": "Apps",
-    "where": "src/voxling/ui/settings.py:40, src/voxling/ui/settings.py:1676",
+    "where": "src/voxling/ui/settings.py:40, src/voxling/ui/settings.py:1693",
     "note": "settings page name in the side rail: where Voxling may act and look, app by app Page title or the lead sentence under it."
   },
   {
     "text": "Workflows",
-    "where": "src/voxling/ui/settings.py:41, src/voxling/ui/settings.py:1667",
+    "where": "src/voxling/ui/settings.py:41, src/voxling/ui/settings.py:1684",
     "note": "settings page name in the side rail: saved routines Voxling runs again by name Page title or the lead sentence under it."
   },
   {
     "text": "Privacy",
-    "where": "src/voxling/ui/settings.py:42, src/voxling/ui/settings.py:1872",
+    "where": "src/voxling/ui/settings.py:42, src/voxling/ui/settings.py:1889",
     "note": "settings page name in the side rail Page title or the lead sentence under it."
   },
   {
     "text": "General",
-    "where": "src/voxling/ui/settings.py:43, src/voxling/ui/settings.py:2122",
+    "where": "src/voxling/ui/settings.py:43, src/voxling/ui/settings.py:2139",
     "note": "settings page name in the side rail Page title or the lead sentence under it."
   },
   {
     "text": "Advanced",
-    "where": "src/voxling/ui/settings.py:44, src/voxling/ui/settings.py:2396",
+    "where": "src/voxling/ui/settings.py:44, src/voxling/ui/settings.py:2413",
     "note": "settings page name in the side rail Page title or the lead sentence under it."
   },
   {
     "text": "About",
-    "where": "src/voxling/ui/settings.py:45, src/voxling/ui/settings.py:2573",
+    "where": "src/voxling/ui/settings.py:45, src/voxling/ui/settings.py:2590",
     "note": "settings page name in the side rail Page title or the lead sentence under it."
   },
   {
@@ -9846,7 +9846,7 @@
   },
   {
     "text": "Automatic (recommended)",
-    "where": "src/voxling/ui/settings.py:70, src/voxling/ui/settings.py:675, src/voxling/ui/settings.py:2152",
+    "where": "src/voxling/ui/settings.py:70, src/voxling/ui/settings.py:690, src/voxling/ui/settings.py:2169",
     "note": "who holds conversations"
   },
   {
@@ -10216,12 +10216,12 @@
   },
   {
     "text": "How Voxling acts",
-    "where": "src/voxling/ui/settings.py:508, src/voxling/ui/settings.py:1563",
+    "where": "src/voxling/ui/settings.py:508, src/voxling/ui/settings.py:1580",
     "note": "Heading of a group of settings."
   },
   {
     "text": "When a step needs your mouse",
-    "where": "src/voxling/ui/settings.py:516, src/voxling/ui/settings.py:1572",
+    "where": "src/voxling/ui/settings.py:516, src/voxling/ui/settings.py:1589",
     "note": "Settings row: a title or its one-line description."
   },
   {
@@ -10281,7 +10281,7 @@
   },
   {
     "text": "The Google voice Voxling talks with in a conversation.",
-    "where": "src/voxling/ui/settings.py:545, src/voxling/ui/settings.py:772",
+    "where": "src/voxling/ui/settings.py:545, src/voxling/ui/settings.py:787",
     "note": "Settings row: a title or its one-line description."
   },
   {
@@ -10311,7 +10311,7 @@
   },
   {
     "text": "Captions on screen",
-    "where": "src/voxling/ui/settings.py:559, src/voxling/ui/settings.py:580",
+    "where": "src/voxling/ui/settings.py:559, src/voxling/ui/settings.py:593",
     "note": "Switch label. Settings row: a title or its one-line description."
   },
   {
@@ -10325,1339 +10325,1359 @@
     "note": "Settings row: a title or its one-line description."
   },
   {
+    "text": "Show the screen after scrolling",
+    "where": "src/voxling/ui/settings.py:567, src/voxling/ui/settings.py:565",
+    "note": "Settings row: a title or its one-line description. Switch label. a setting"
+  },
+  {
+    "text": "After Voxling scrolls a window, what is now on screen comes back with that step, so it needs one answer less to read it. Makes conversations cost less.",
+    "where": "src/voxling/ui/settings.py:568",
+    "note": "Settings row: a title or its one-line description."
+  },
+  {
+    "text": "Cheaper model for jobs (test)",
+    "where": "src/voxling/ui/settings.py:572, src/voxling/ui/settings.py:570",
+    "note": "Settings row: a title or its one-line description. Switch label. a setting; a test feature"
+  },
+  {
+    "text": "Voxling's voice only talks, and each job on the PC runs on a cheaper text model, with the same questions and checks. Costs less, but is not yet as accurate.",
+    "where": "src/voxling/ui/settings.py:573",
+    "note": "Settings row: a title or its one-line description."
+  },
+  {
     "text": "Search the web for current facts",
-    "where": "src/voxling/ui/settings.py:566, src/voxling/ui/settings.py:558",
+    "where": "src/voxling/ui/settings.py:579, src/voxling/ui/settings.py:558",
     "note": "Settings row: a title or its one-line description. Switch label. a setting"
   },
   {
     "text": "For news, weather, prices and other things that change, Voxling asks Google Search. Everything else it answers from what it knows.",
-    "where": "src/voxling/ui/settings.py:567, src/voxling/ui/settings.py:774",
+    "where": "src/voxling/ui/settings.py:580, src/voxling/ui/settings.py:789",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Shows what you and Voxling say, next to the orb.",
-    "where": "src/voxling/ui/settings.py:580",
+    "where": "src/voxling/ui/settings.py:593",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Who holds conversations",
-    "where": "src/voxling/ui/settings.py:587, src/voxling/ui/settings.py:591",
+    "where": "src/voxling/ui/settings.py:602, src/voxling/ui/settings.py:606",
     "note": "Heading of a group of settings. a group of settings: which AI hears and answers in a conversation Accessible name, read aloud by screen readers."
   },
   {
     "text": "Conversations",
-    "where": "src/voxling/ui/settings.py:592, src/voxling/ui/spending_window.py:57",
+    "where": "src/voxling/ui/settings.py:607, src/voxling/ui/spending_window.py:57",
     "note": "Settings row: a title or its one-line description. a row in \"What it went on\": spoken conversations"
   },
   {
     "text": "Hearing you",
-    "where": "src/voxling/ui/settings.py:595, src/voxling/ui/settings.py:596",
+    "where": "src/voxling/ui/settings.py:610, src/voxling/ui/settings.py:611",
     "note": "Accessible name, read aloud by screen readers. Settings row: a title or its one-line description. a setting: what turns the user's voice into words"
   },
   {
     "text": "What turns your voice into words in a conversation.",
-    "where": "src/voxling/ui/settings.py:597",
+    "where": "src/voxling/ui/settings.py:612",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Speaking",
-    "where": "src/voxling/ui/settings.py:600, src/voxling/ui/settings.py:601, src/voxling/ui/shell_live.py:45",
+    "where": "src/voxling/ui/settings.py:615, src/voxling/ui/settings.py:616, src/voxling/ui/shell_live.py:45",
     "note": "Accessible name, read aloud by screen readers. Settings row: a title or its one-line description. a setting: the voice Voxling answers with the live button while Voxling talks; best under ~22 characters"
   },
   {
     "text": "The voice Voxling answers with in a conversation.",
-    "where": "src/voxling/ui/settings.py:602",
+    "where": "src/voxling/ui/settings.py:617",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Speech server",
-    "where": "src/voxling/ui/settings.py:607",
+    "where": "src/voxling/ui/settings.py:622",
     "note": "Settings row: a title or its one-line description. a setting: the address of a speech program the user runs"
   },
   {
     "text": "The address of a speech program on this PC that hears and speaks, such as Speaches (speaches.ai). Any model it runs can hear you and answer aloud.",
-    "where": "src/voxling/ui/settings.py:608",
+    "where": "src/voxling/ui/settings.py:623",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "When a conversation ends",
-    "where": "src/voxling/ui/settings.py:614",
+    "where": "src/voxling/ui/settings.py:629",
     "note": "Heading of a group of settings."
   },
   {
     "text": " min",
-    "where": "src/voxling/ui/settings.py:616",
+    "where": "src/voxling/ui/settings.py:631",
     "note": "unit after a number of minutes; keep the leading space"
   },
   {
     "text": "End after silence",
-    "where": "src/voxling/ui/settings.py:619",
+    "where": "src/voxling/ui/settings.py:634",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "A conversation costs money while it is open, so it ends after this long with nobody speaking.",
-    "where": "src/voxling/ui/settings.py:619",
+    "where": "src/voxling/ui/settings.py:634",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Longest conversation",
-    "where": "src/voxling/ui/settings.py:621",
+    "where": "src/voxling/ui/settings.py:636",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "It ends after this long, even while you are still talking.",
-    "where": "src/voxling/ui/settings.py:621",
+    "where": "src/voxling/ui/settings.py:636",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Press Esc twice to end a conversation and stop everything at once.",
-    "where": "src/voxling/ui/settings.py:624"
+    "where": "src/voxling/ui/settings.py:639"
   },
   {
     "text": "{service}, hearing and speaking separately",
-    "where": "src/voxling/ui/settings.py:676",
+    "where": "src/voxling/ui/settings.py:691",
     "note": "who holds conversations; {service} is the chosen AI, such as Claude Placeholders {service} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Gemini Live with your saved key (quickest)",
-    "where": "src/voxling/ui/settings.py:677",
+    "where": "src/voxling/ui/settings.py:692",
     "note": "who holds conversations"
   },
   {
     "text": "OpenAI Realtime with your saved key (quickest)",
-    "where": "src/voxling/ui/settings.py:678",
+    "where": "src/voxling/ui/settings.py:693",
     "note": "who holds conversations"
   },
   {
     "text": "Automatic",
-    "where": "src/voxling/ui/settings.py:686, src/voxling/ui/settings.py:689, src/voxling/ui/settings.py:897, src/voxling/ui/settings.py:527",
+    "where": "src/voxling/ui/settings.py:701, src/voxling/ui/settings.py:704, src/voxling/ui/settings.py:914, src/voxling/ui/settings.py:527",
     "note": "Placeholder text in an empty field."
   },
   {
     "text": "Your speech server",
-    "where": "src/voxling/ui/settings.py:688, src/voxling/ui/settings.py:691"
+    "where": "src/voxling/ui/settings.py:703, src/voxling/ui/settings.py:706"
   },
   {
     "text": "Windows voices (free, stay on this PC)",
-    "where": "src/voxling/ui/settings.py:689, src/voxling/ui/settings.py:1300, src/voxling/ui/settings.py:1183"
+    "where": "src/voxling/ui/settings.py:704, src/voxling/ui/settings.py:1317, src/voxling/ui/settings.py:1200"
   },
   {
     "text": "Groq voices (English and Arabic)",
-    "where": "src/voxling/ui/settings.py:690"
+    "where": "src/voxling/ui/settings.py:705"
   },
   {
     "text": "Now: {service}",
-    "where": "src/voxling/ui/settings.py:697, src/voxling/ui/settings.py:701",
+    "where": "src/voxling/ui/settings.py:712, src/voxling/ui/settings.py:716",
     "note": "Tooltip. what the automatic choice uses right now Placeholders {service} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Your own voice choice",
-    "where": "src/voxling/ui/settings.py:762",
+    "where": "src/voxling/ui/settings.py:777",
     "note": "a subscriber's voice typed into the settings file"
   },
   {
     "text": "The voice Voxling talks with in a conversation.",
-    "where": "src/voxling/ui/settings.py:765"
+    "where": "src/voxling/ui/settings.py:780"
   },
   {
     "text": "For news, weather, prices and other things that change, Voxling searches the web. Everything else it answers from what it knows.",
-    "where": "src/voxling/ui/settings.py:767"
+    "where": "src/voxling/ui/settings.py:782"
   },
   {
     "text": "The OpenAI voice Voxling talks with in a conversation.",
-    "where": "src/voxling/ui/settings.py:771"
+    "where": "src/voxling/ui/settings.py:786"
   },
   {
     "text": "Voxling uses your own key to understand you, see your screen and decide what to do. One Gemini or OpenAI key covers it all, conversations included.",
-    "where": "src/voxling/ui/settings.py:845, src/voxling/ui/settings.py:970",
+    "where": "src/voxling/ui/settings.py:862, src/voxling/ui/settings.py:987",
     "note": "Page title or the lead sentence under it."
   },
   {
     "text": "Voxling subscription",
-    "where": "src/voxling/ui/settings.py:853, src/voxling/ui/settings.py:1016, src/voxling/ui/spending_page.py:253, src/voxling/ui/spending_window.py:839",
+    "where": "src/voxling/ui/settings.py:870, src/voxling/ui/settings.py:1033, src/voxling/ui/spending_page.py:253, src/voxling/ui/spending_window.py:839",
     "note": "Settings row: a title or its one-line description. a row on the Your key page for a subscriber shown while the plan's name is not known"
   },
   {
     "text": "Manage subscription",
-    "where": "src/voxling/ui/settings.py:854, src/voxling/ui/spending_page.py:161, src/voxling/ui/spending_window.py:640",
+    "where": "src/voxling/ui/settings.py:871, src/voxling/ui/spending_page.py:161, src/voxling/ui/spending_window.py:640",
     "note": "Button label: keep it short. opens the page to change or cancel the plan and see invoices"
   },
   {
     "text": "Your plan",
-    "where": "src/voxling/ui/settings.py:856, src/voxling/ui/spending_page.py:137, src/voxling/ui/spending_window.py:782, src/voxling/ui/spending_window.py:838, src/voxling/ui/spending_window.py:847",
+    "where": "src/voxling/ui/settings.py:873, src/voxling/ui/spending_page.py:137, src/voxling/ui/spending_window.py:782, src/voxling/ui/spending_window.py:838, src/voxling/ui/spending_window.py:847",
     "note": "Settings row: a title or its one-line description. the Voxling subscription plan the spending window's heading for a subscriber over the subscription plan's name"
   },
   {
     "text": "Change or cancel your plan, and see your invoices.",
-    "where": "src/voxling/ui/settings.py:856, src/voxling/ui/settings.py:1019",
+    "where": "src/voxling/ui/settings.py:873, src/voxling/ui/settings.py:1036",
     "note": "Settings row: a title or its one-line description. the Voxling subscription plan"
   },
   {
     "text": "Where the server on your network listens.",
-    "where": "src/voxling/ui/settings.py:866",
+    "where": "src/voxling/ui/settings.py:883",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Voxling does not show it again.",
-    "where": "src/voxling/ui/settings.py:867, src/voxling/ui/settings.py:2486"
+    "where": "src/voxling/ui/settings.py:884, src/voxling/ui/settings.py:2503"
   },
   {
     "text": "Kept in Windows Credential Manager, never in a file.",
-    "where": "src/voxling/ui/settings.py:868, src/voxling/ui/settings.py:2490",
+    "where": "src/voxling/ui/settings.py:885, src/voxling/ui/settings.py:2507",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Open the guide",
-    "where": "src/voxling/ui/settings.py:870",
+    "where": "src/voxling/ui/settings.py:887",
     "note": "Button label: keep it short. opens the guide to open models"
   },
   {
     "text": "Fast",
-    "where": "src/voxling/ui/settings.py:880"
+    "where": "src/voxling/ui/settings.py:897"
   },
   {
     "text": "Careful",
-    "where": "src/voxling/ui/settings.py:881, src/voxling/ui/settings.py:895",
+    "where": "src/voxling/ui/settings.py:898, src/voxling/ui/settings.py:912",
     "note": "how fast Voxling works on typed requests and long jobs how carefully the AI thinks"
   },
   {
     "text": "Speed",
-    "where": "src/voxling/ui/settings.py:882, src/voxling/ui/settings.py:1202, src/voxling/ui/settings.py:1209",
+    "where": "src/voxling/ui/settings.py:899, src/voxling/ui/settings.py:1219, src/voxling/ui/settings.py:1226",
     "note": "Settings row: a title or its one-line description. how fast the voice speaks Accessible name, read aloud by screen readers."
   },
   {
     "text": "For experts",
-    "where": "src/voxling/ui/settings.py:887, src/voxling/ui/settings.py:1600",
+    "where": "src/voxling/ui/settings.py:904, src/voxling/ui/settings.py:1617",
     "note": "Heading of a group of settings. a group of settings on the Safety page for experienced users"
   },
   {
     "text": "Voxling picks all of these for you. Change them only if you know you need to.",
-    "where": "src/voxling/ui/settings.py:889"
+    "where": "src/voxling/ui/settings.py:906"
   },
   {
     "text": "The version of the service Voxling uses. Pick one from the list or type its name.",
-    "where": "src/voxling/ui/settings.py:893",
+    "where": "src/voxling/ui/settings.py:910",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Quick",
-    "where": "src/voxling/ui/settings.py:895",
+    "where": "src/voxling/ui/settings.py:912",
     "note": "how carefully the AI thinks"
   },
   {
     "text": "Model for conversations",
-    "where": "src/voxling/ui/settings.py:902",
+    "where": "src/voxling/ui/settings.py:919",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "How carefully it thinks",
-    "where": "src/voxling/ui/settings.py:906"
+    "where": "src/voxling/ui/settings.py:923"
   },
   {
     "text": "Used when Speed is Balanced. Careful takes longer. Some services ignore this.",
-    "where": "src/voxling/ui/settings.py:906"
+    "where": "src/voxling/ui/settings.py:923"
   },
   {
     "text": "Model for quick checks",
-    "where": "src/voxling/ui/settings.py:909",
+    "where": "src/voxling/ui/settings.py:926",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "A smaller, faster version for quick checks. Leave it empty and Voxling picks one.",
-    "where": "src/voxling/ui/settings.py:909",
+    "where": "src/voxling/ui/settings.py:926",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Not available",
-    "where": "src/voxling/ui/settings.py:943",
+    "where": "src/voxling/ui/settings.py:960",
     "note": "Placeholder text in an empty field. no conversation model"
   },
   {
     "text": "Options: {models}.",
-    "where": "src/voxling/ui/settings.py:946",
+    "where": "src/voxling/ui/settings.py:963",
     "note": "{models} lists model names Placeholders {models} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Your Voxling subscription covers everything: understanding you, seeing your screen and conversations.",
-    "where": "src/voxling/ui/settings.py:995"
+    "where": "src/voxling/ui/settings.py:1012"
   },
   {
     "text": "This opens once Voxling reaches your account.",
-    "where": "src/voxling/ui/settings.py:1020",
+    "where": "src/voxling/ui/settings.py:1037",
     "note": "under Manage subscription while the account can't be reached"
   },
   {
     "text": "No key needed",
-    "where": "src/voxling/ui/settings.py:1053"
+    "where": "src/voxling/ui/settings.py:1070"
   },
   {
     "text": "Which of Groq's open models to use for each job, and what works less well.",
-    "where": "src/voxling/ui/settings.py:1065"
+    "where": "src/voxling/ui/settings.py:1082"
   },
   {
     "text": "Free models that suit this PC. We recommend {model}. The guide shows what to download for each job, and what works less well.",
-    "where": "src/voxling/ui/settings.py:1068",
+    "where": "src/voxling/ui/settings.py:1085",
     "note": "{model} is a model id such as qwen3-vl:8b Placeholders {model} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Listening@@heading of the Voice page group about how Voxling hears you",
-    "where": "src/voxling/ui/settings.py:1157",
+    "where": "src/voxling/ui/settings.py:1174",
     "note": "Heading of a group of settings."
   },
   {
     "text": "What turns your voice into words.",
-    "where": "src/voxling/ui/settings.py:1172",
+    "where": "src/voxling/ui/settings.py:1189",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "The language you speak to Voxling. Detecting takes a little longer.",
-    "where": "src/voxling/ui/settings.py:1174",
+    "where": "src/voxling/ui/settings.py:1191",
     "note": "Settings row: a title or its one-line description. the language the user speaks"
   },
   {
     "text": "Reading answers aloud@@heading of the Voice page group about spoken replies",
-    "where": "src/voxling/ui/settings.py:1178",
+    "where": "src/voxling/ui/settings.py:1195",
     "note": "Heading of a group of settings."
   },
   {
     "text": "Test voice",
-    "where": "src/voxling/ui/settings.py:1199",
+    "where": "src/voxling/ui/settings.py:1216",
     "note": "Button label: keep it short."
   },
   {
     "text": "Speak with",
-    "where": "src/voxling/ui/settings.py:1200",
+    "where": "src/voxling/ui/settings.py:1217",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Hear it",
-    "where": "src/voxling/ui/settings.py:1207",
+    "where": "src/voxling/ui/settings.py:1224",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Says one short sentence.",
-    "where": "src/voxling/ui/settings.py:1207, src/voxling/ui/settings.py:1470",
+    "where": "src/voxling/ui/settings.py:1224, src/voxling/ui/settings.py:1487",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "For typed requests and hold-to-talk.",
-    "where": "src/voxling/ui/settings.py:1210, src/voxling/ui/settings.py:1294",
+    "where": "src/voxling/ui/settings.py:1227, src/voxling/ui/settings.py:1311",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Choose the conversation voice",
-    "where": "src/voxling/ui/settings.py:1213",
+    "where": "src/voxling/ui/settings.py:1230",
     "note": "Link. opens the Conversation page of Settings"
   },
   {
     "text": "{speed}×",
-    "where": "src/voxling/ui/settings.py:1235",
+    "where": "src/voxling/ui/settings.py:1252",
     "note": "speaking speed, e.g. \"1.5×\" (one and a half times normal) Placeholders {speed} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "on this PC",
-    "where": "src/voxling/ui/settings.py:1257",
+    "where": "src/voxling/ui/settings.py:1274",
     "note": "where speech is turned into text"
   },
   {
     "text": "Automatic (now: {service})",
-    "where": "src/voxling/ui/settings.py:1260",
+    "where": "src/voxling/ui/settings.py:1277",
     "note": "{service} is where speech goes now Placeholders {service} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Only for holding to talk and for typed requests. In a conversation, {service} hears you.",
-    "where": "src/voxling/ui/settings.py:1288",
+    "where": "src/voxling/ui/settings.py:1305",
     "note": "Placeholders {service} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "How Voxling hears you when you hold the shortcut to talk, and how it reads its answers aloud.",
-    "where": "src/voxling/ui/settings.py:1290"
+    "where": "src/voxling/ui/settings.py:1307"
   },
   {
     "text": "For typed requests and hold-to-talk. In a conversation, Voxling uses the {service} voice from the Conversation page.",
-    "where": "src/voxling/ui/settings.py:1292",
+    "where": "src/voxling/ui/settings.py:1309",
     "note": "Placeholders {service} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Same voice as conversations",
-    "where": "src/voxling/ui/settings.py:1299, src/voxling/ui/settings.py:1182"
+    "where": "src/voxling/ui/settings.py:1316, src/voxling/ui/settings.py:1199"
   },
   {
     "text": "Voxling's other voices",
-    "where": "src/voxling/ui/settings.py:1303",
+    "where": "src/voxling/ui/settings.py:1320",
     "note": "a subscriber's choice of voice for spoken replies"
   },
   {
     "text": "OpenAI voices (use your OpenAI key)",
-    "where": "src/voxling/ui/settings.py:1305"
+    "where": "src/voxling/ui/settings.py:1322"
   },
   {
     "text": "OpenAI voices (need an OpenAI key)",
-    "where": "src/voxling/ui/settings.py:1307"
+    "where": "src/voxling/ui/settings.py:1324"
   },
   {
     "text": "Sends the answer's text to Voxling's service. It counts toward your plan.",
-    "where": "src/voxling/ui/settings.py:1334",
+    "where": "src/voxling/ui/settings.py:1351",
     "note": "under the choice of voice, for a subscriber"
   },
   {
     "text": "No Gemini key is saved, so Windows voices read the answers.",
-    "where": "src/voxling/ui/settings.py:1337"
+    "where": "src/voxling/ui/settings.py:1354"
   },
   {
     "text": "Sends the answer's text to Google. Costs a little.",
-    "where": "src/voxling/ui/settings.py:1338",
+    "where": "src/voxling/ui/settings.py:1355",
     "note": "under the choice of voice"
   },
   {
     "text": "No OpenAI key is saved, so Windows voices read the answers.",
-    "where": "src/voxling/ui/settings.py:1341"
+    "where": "src/voxling/ui/settings.py:1358"
   },
   {
     "text": "Sends the answer's text to OpenAI. Costs a little.",
-    "where": "src/voxling/ui/settings.py:1342",
+    "where": "src/voxling/ui/settings.py:1359",
     "note": "under the choice of voice"
   },
   {
     "text": "Windows voices read these answers. Conversations use the voice chosen on the Conversation page.",
-    "where": "src/voxling/ui/settings.py:1344"
+    "where": "src/voxling/ui/settings.py:1361"
   },
   {
     "text": "Also the voice in conversations.",
-    "where": "src/voxling/ui/settings.py:1360, src/voxling/ui/settings.py:1366"
+    "where": "src/voxling/ui/settings.py:1377, src/voxling/ui/settings.py:1383"
   },
   {
     "text": "Voice {number}",
-    "where": "src/voxling/ui/settings.py:1369",
+    "where": "src/voxling/ui/settings.py:1386",
     "note": "a subscriber's voice, by number Placeholders {number} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "System default",
-    "where": "src/voxling/ui/settings.py:1375",
+    "where": "src/voxling/ui/settings.py:1392",
     "note": "the Windows default voice"
   },
   {
     "text": "Voxling's voices follow this roughly.",
-    "where": "src/voxling/ui/settings.py:1381",
+    "where": "src/voxling/ui/settings.py:1398",
     "note": "under the speed slider, for a subscriber"
   },
   {
     "text": "Google's voices follow this roughly.",
-    "where": "src/voxling/ui/settings.py:1382",
+    "where": "src/voxling/ui/settings.py:1399",
     "note": "under the speed slider"
   },
   {
     "text": "Voxling could not play the voice. Check that a voice is installed and the speakers are on.",
-    "where": "src/voxling/ui/settings.py:1475"
+    "where": "src/voxling/ui/settings.py:1492"
   },
   {
     "text": "{service} did not answer, so a Windows voice spoke instead.",
-    "where": "src/voxling/ui/settings.py:1493",
+    "where": "src/voxling/ui/settings.py:1510",
     "note": "Placeholders {service} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "These work from anywhere in Windows.",
-    "where": "src/voxling/ui/settings.py:1499",
+    "where": "src/voxling/ui/settings.py:1516",
     "note": "Page title or the lead sentence under it."
   },
   {
     "text": "Open the ask panel",
-    "where": "src/voxling/ui/settings.py:1502, src/voxling/ui/settings.py:1515",
+    "where": "src/voxling/ui/settings.py:1519, src/voxling/ui/settings.py:1532",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Always on",
-    "where": "src/voxling/ui/settings.py:1508",
+    "where": "src/voxling/ui/settings.py:1525",
     "note": "this shortcut is always on and cannot be changed"
   },
   {
     "text": "Shows the panel where you talk or type.",
-    "where": "src/voxling/ui/settings.py:1515",
+    "where": "src/voxling/ui/settings.py:1532",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Stop everything",
-    "where": "src/voxling/ui/settings.py:1516",
+    "where": "src/voxling/ui/settings.py:1533",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Pressing Esc twice within a second stops Voxling, in every mode. This one cannot be changed.",
-    "where": "src/voxling/ui/settings.py:1516",
+    "where": "src/voxling/ui/settings.py:1533",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "To change a shortcut, click it and press the new keys.",
-    "where": "src/voxling/ui/settings.py:1519"
+    "where": "src/voxling/ui/settings.py:1536"
   },
   {
     "text": "Hold it, say what you want, let go.",
-    "where": "src/voxling/ui/settings.py:1527",
+    "where": "src/voxling/ui/settings.py:1544",
     "note": "\"it\" is the shortcut"
   },
   {
     "text": "Press it to start talking. Press it again to end.",
-    "where": "src/voxling/ui/settings.py:1530",
+    "where": "src/voxling/ui/settings.py:1547",
     "note": "\"it\" is the shortcut"
   },
   {
     "text": "Both shortcuts are the same. Change one of them.",
-    "where": "src/voxling/ui/settings.py:1544"
+    "where": "src/voxling/ui/settings.py:1561"
   },
   {
     "text": "{keys} starts with these keys, so talking may start first.",
-    "where": "src/voxling/ui/settings.py:1546",
+    "where": "src/voxling/ui/settings.py:1563",
     "note": "{keys} is the other shortcut, e.g. Ctrl+Shift+Space Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "What Voxling may do on its own, and when it asks first.",
-    "where": "src/voxling/ui/settings.py:1562",
+    "where": "src/voxling/ui/settings.py:1579",
     "note": "Page title or the lead sentence under it."
   },
   {
     "text": "Voxling moves your mouse and types like a person, then gives the pointer back.",
-    "where": "src/voxling/ui/settings.py:1576",
+    "where": "src/voxling/ui/settings.py:1593",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Confirmations",
-    "where": "src/voxling/ui/settings.py:1581",
+    "where": "src/voxling/ui/settings.py:1598",
     "note": "Heading of a group of settings."
   },
   {
     "text": "Ask before risky actions",
-    "where": "src/voxling/ui/settings.py:1582, src/voxling/ui/settings.py:1590",
+    "where": "src/voxling/ui/settings.py:1599, src/voxling/ui/settings.py:1607",
     "note": "Switch label. Settings row: a title or its one-line description."
   },
   {
     "text": "Voxling will send, delete and run programs without asking first.",
-    "where": "src/voxling/ui/settings.py:1584",
+    "where": "src/voxling/ui/settings.py:1601",
     "note": "Notice shown in a window."
   },
   {
     "text": "Money, passwords, personal data leaving this PC and security changes still ask. Turn this back on unless you are watching every step.",
-    "where": "src/voxling/ui/settings.py:1585",
+    "where": "src/voxling/ui/settings.py:1602",
     "note": "Notice shown in a window."
   },
   {
     "text": "Sending, deleting, paying, signing in and system changes wait for your yes. Off, Voxling still asks before money, passwords, personal data and security changes.",
-    "where": "src/voxling/ui/settings.py:1590",
+    "where": "src/voxling/ui/settings.py:1607",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Wait for an answer",
-    "where": "src/voxling/ui/settings.py:1594",
+    "where": "src/voxling/ui/settings.py:1611",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "After this long with no answer, Voxling takes it as a no.",
-    "where": "src/voxling/ui/settings.py:1594",
+    "where": "src/voxling/ui/settings.py:1611",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Voxling stops asking before risky actions, and uses your mouse without asking. Money, passwords, personal data and security still ask. A warning explains it first.",
-    "where": "src/voxling/ui/settings.py:1604",
+    "where": "src/voxling/ui/settings.py:1621",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Allow everything is on: Voxling acts without asking first.",
-    "where": "src/voxling/ui/settings.py:1606, src/voxling/ui/settings.py:1713",
+    "where": "src/voxling/ui/settings.py:1623, src/voxling/ui/settings.py:1730",
     "note": "Notice shown in a window."
   },
   {
     "text": "Background skills",
-    "where": "src/voxling/ui/settings.py:1612",
+    "where": "src/voxling/ui/settings.py:1629",
     "note": "Heading of a group of settings. a group of settings: jobs Voxling does directly, without clicking through windows"
   },
   {
     "text": "Commands",
-    "where": "src/voxling/ui/settings.py:1617",
+    "where": "src/voxling/ui/settings.py:1634",
     "note": "Settings row: a title or its one-line description. a setting: what Voxling does before it runs a command (PowerShell or Command Prompt)"
   },
   {
     "text": "Voxling does jobs such as files, Office documents and settings directly, without clicking through windows.",
-    "where": "src/voxling/ui/settings.py:1620",
+    "where": "src/voxling/ui/settings.py:1637",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Taking over",
-    "where": "src/voxling/ui/settings.py:1625",
+    "where": "src/voxling/ui/settings.py:1642",
     "note": "Heading of a group of settings. the user taking control of the mouse back from Voxling"
   },
   {
     "text": "Normal",
-    "where": "src/voxling/ui/settings.py:1626"
+    "where": "src/voxling/ui/settings.py:1643"
   },
   {
     "text": "Assistive pointer",
-    "where": "src/voxling/ui/settings.py:1626"
+    "where": "src/voxling/ui/settings.py:1643"
   },
   {
     "text": "Custom",
-    "where": "src/voxling/ui/settings.py:1627"
+    "where": "src/voxling/ui/settings.py:1644"
   },
   {
     "text": " px",
-    "where": "src/voxling/ui/settings.py:1628, src/voxling/ui/settings.py:2419",
+    "where": "src/voxling/ui/settings.py:1645, src/voxling/ui/settings.py:2436",
     "note": "unit after a number of pixels; keep the leading space"
   },
   {
     "text": "Voxling borrows the pointer only for a moment, then puts it back where it was, and brings your window back to the front.",
-    "where": "src/voxling/ui/settings.py:1634",
+    "where": "src/voxling/ui/settings.py:1651",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Pointer sensitivity",
-    "where": "src/voxling/ui/settings.py:1638"
+    "where": "src/voxling/ui/settings.py:1655"
   },
   {
     "text": "How far the pointer may drift before Voxling decides you took over. Assistive suits eye trackers, head pointers and unsteady hands.",
-    "where": "src/voxling/ui/settings.py:1638"
+    "where": "src/voxling/ui/settings.py:1655"
   },
   {
     "text": "Drift allowed",
-    "where": "src/voxling/ui/settings.py:1641",
+    "where": "src/voxling/ui/settings.py:1658",
     "note": "Settings row: a title or its one-line description. how far the pointer may drift, in pixels"
   },
   {
     "text": "Let Voxling work directly in apps you use, through each app's own connection.",
-    "where": "src/voxling/ui/settings.py:1660",
+    "where": "src/voxling/ui/settings.py:1677",
     "note": "Page title or the lead sentence under it."
   },
   {
     "text": "Save something Voxling did under a name, then say \"run\" and the name to do it again. Each step still asks before anything risky.",
-    "where": "src/voxling/ui/settings.py:1667",
+    "where": "src/voxling/ui/settings.py:1684",
     "note": "Page title or the lead sentence under it."
   },
   {
     "text": "Where Voxling may act, app by app, and what it may see.",
-    "where": "src/voxling/ui/settings.py:1676",
+    "where": "src/voxling/ui/settings.py:1693",
     "note": "Page title or the lead sentence under it."
   },
   {
     "text": "What Voxling costs at the AI service you chose, and the limits you set on it.",
-    "where": "src/voxling/ui/settings.py:1682, src/voxling/ui/settings.py:2682",
+    "where": "src/voxling/ui/settings.py:1699, src/voxling/ui/settings.py:2699",
     "note": "Page title or the lead sentence under it."
   },
   {
     "text": "Always, also after Voxling restarts. Turn it off here or from the tray menu.",
-    "where": "src/voxling/ui/settings.py:1714"
+    "where": "src/voxling/ui/settings.py:1731"
   },
   {
     "text": "Until Voxling closes. Turn it off here or from the tray menu.",
-    "where": "src/voxling/ui/settings.py:1716"
+    "where": "src/voxling/ui/settings.py:1733"
   },
   {
     "text": "Turn on “{setting}” in Settings > Safety first.",
-    "where": "src/voxling/ui/settings.py:1762",
+    "where": "src/voxling/ui/settings.py:1779",
     "note": "{setting} is the name of a switch on the Safety page Placeholders {setting} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Turn on “{setting}” below first.",
-    "where": "src/voxling/ui/settings.py:1784",
+    "where": "src/voxling/ui/settings.py:1801",
     "note": "{setting} is the name of a switch further down the page Placeholders {setting} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "What leaves this PC, and what Voxling keeps on it.",
-    "where": "src/voxling/ui/settings.py:1872",
+    "where": "src/voxling/ui/settings.py:1889",
     "note": "Page title or the lead sentence under it."
   },
   {
     "text": "Camera",
-    "where": "src/voxling/ui/settings.py:1881",
+    "where": "src/voxling/ui/settings.py:1898",
     "note": "Heading of a group of settings."
   },
   {
     "text": "Let Voxling look through the camera",
-    "where": "src/voxling/ui/settings.py:1882",
+    "where": "src/voxling/ui/settings.py:1899",
     "note": "a setting; Voxling may turn on the webcam when asked"
   },
   {
     "text": "Off until you turn it on. Then only when you ask in a conversation (\"turn on the camera\", \"what am I holding?\"). Your AI service sees the camera instead of your screen until you say stop; a camera badge by the orb and the camera light show while it's on.",
-    "where": "src/voxling/ui/settings.py:1886",
+    "where": "src/voxling/ui/settings.py:1903",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Private conversations",
-    "where": "src/voxling/ui/settings.py:1891",
+    "where": "src/voxling/ui/settings.py:1908",
     "note": "Heading of a group of settings."
   },
   {
     "text": "A private conversation leaves no trace on this PC: no history, no screenshots and no request text in the log, and your memory is neither used nor added to. Turn one on from the shield in the panel, the tray menu, or by saying \"private mode\". It ends with the conversation.",
-    "where": "src/voxling/ui/settings.py:1893"
+    "where": "src/voxling/ui/settings.py:1910"
   },
   {
     "text": "Make every conversation private",
-    "where": "src/voxling/ui/settings.py:1898",
+    "where": "src/voxling/ui/settings.py:1915",
     "note": "a setting"
   },
   {
     "text": "Keep private conversations on this PC",
-    "where": "src/voxling/ui/settings.py:1899",
+    "where": "src/voxling/ui/settings.py:1916",
     "note": "a setting; nothing goes online"
   },
   {
     "text": "Each conversation starts private, and nothing is saved until you turn this off.",
-    "where": "src/voxling/ui/settings.py:1904",
+    "where": "src/voxling/ui/settings.py:1921",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Uses only the AI on this PC: no conversation online, no online voice, pictures, web search or app connections. Hold the shortcut to talk, or type.",
-    "where": "src/voxling/ui/settings.py:1906",
+    "where": "src/voxling/ui/settings.py:1923",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "No AI on this PC is set up yet.",
-    "where": "src/voxling/ui/settings.py:1913"
+    "where": "src/voxling/ui/settings.py:1930"
   },
   {
     "text": "Set up an AI on this PC",
-    "where": "src/voxling/ui/settings.py:1914",
+    "where": "src/voxling/ui/settings.py:1931",
     "note": "Link. opens the open models guide"
   },
   {
     "text": "Personal memory",
-    "where": "src/voxling/ui/settings.py:1920",
+    "where": "src/voxling/ui/settings.py:1937",
     "note": "Heading of a group of settings."
   },
   {
     "text": "Use personal memory",
-    "where": "src/voxling/ui/settings.py:1921"
+    "where": "src/voxling/ui/settings.py:1938"
   },
   {
     "text": "Let the AI use my memory",
-    "where": "src/voxling/ui/settings.py:1922"
+    "where": "src/voxling/ui/settings.py:1939"
   },
   {
     "text": "Save preferences on this PC and recall them offline. With history on, Voxling also saves live conversation text. Memory stores text only.",
-    "where": "src/voxling/ui/settings.py:1927",
+    "where": "src/voxling/ui/settings.py:1944",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "The AI model you use reads your preferences and a short list of recent conversations, and looks up older ones only when a request needs them. Everything stays saved on this PC.",
-    "where": "src/voxling/ui/settings.py:1930",
+    "where": "src/voxling/ui/settings.py:1947",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Preference notes",
-    "where": "src/voxling/ui/settings.py:1934"
+    "where": "src/voxling/ui/settings.py:1951"
   },
   {
     "text": "Write up to 2,000 characters about how you want Voxling to work. Leave out passwords and access keys.",
-    "where": "src/voxling/ui/settings.py:1936"
+    "where": "src/voxling/ui/settings.py:1953"
   },
   {
     "text": "Save preferences",
-    "where": "src/voxling/ui/settings.py:1947",
+    "where": "src/voxling/ui/settings.py:1964",
     "note": "Button label: keep it short."
   },
   {
     "text": "Clear preferences",
-    "where": "src/voxling/ui/settings.py:1949",
+    "where": "src/voxling/ui/settings.py:1966",
     "note": "Inline question with two buttons: keep the buttons short."
   },
   {
     "text": "Delete saved preference notes?",
-    "where": "src/voxling/ui/settings.py:1949",
+    "where": "src/voxling/ui/settings.py:1966",
     "note": "Inline question with two buttons: keep the buttons short."
   },
   {
     "text": "Keep a history of requests",
-    "where": "src/voxling/ui/settings.py:1957, src/voxling/ui/settings.py:1964",
+    "where": "src/voxling/ui/settings.py:1974, src/voxling/ui/settings.py:1981",
     "note": "Switch label. Settings row: a title or its one-line description."
   },
   {
     "text": "Keep screenshots in history",
-    "where": "src/voxling/ui/settings.py:1958, src/voxling/ui/settings.py:1969",
+    "where": "src/voxling/ui/settings.py:1975, src/voxling/ui/settings.py:1986",
     "note": "Switch label. Settings row: a title or its one-line description."
   },
   {
     "text": "Screenshots can show private things: messages, documents, anything on screen.",
-    "where": "src/voxling/ui/settings.py:1960",
+    "where": "src/voxling/ui/settings.py:1977",
     "note": "Notice shown in a window."
   },
   {
     "text": "They stay on this PC in the data folder until you clear history.",
-    "where": "src/voxling/ui/settings.py:1961",
+    "where": "src/voxling/ui/settings.py:1978",
     "note": "Notice shown in a window."
   },
   {
     "text": "Saves what you asked and what Voxling did as ordinary files on this PC, in {folder}. Nothing there is sent anywhere. Turn this off to stop saving; Clear history below deletes what is saved, conversations too.",
-    "where": "src/voxling/ui/settings.py:1965",
+    "where": "src/voxling/ui/settings.py:1982",
     "note": "Settings row: a title or its one-line description. {folder} is a Windows folder name: keep it as it is Placeholders {folder} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Off unless you turn it on. Useful when something goes wrong and you want to see why.",
-    "where": "src/voxling/ui/settings.py:1969",
+    "where": "src/voxling/ui/settings.py:1986",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Open the data folder",
-    "where": "src/voxling/ui/settings.py:1977",
+    "where": "src/voxling/ui/settings.py:1994",
     "note": "Button label: keep it short."
   },
   {
     "text": "Clear history",
-    "where": "src/voxling/ui/settings.py:1979",
+    "where": "src/voxling/ui/settings.py:1996",
     "note": "Inline question with two buttons: keep the buttons short."
   },
   {
     "text": "Delete every saved run?",
-    "where": "src/voxling/ui/settings.py:1979",
+    "where": "src/voxling/ui/settings.py:1996",
     "note": "Inline question with two buttons: keep the buttons short."
   },
   {
     "text": "Right now: {sentence}",
-    "where": "src/voxling/ui/settings.py:2015",
+    "where": "src/voxling/ui/settings.py:2032",
     "note": "{sentence} says where the screen and voice go Placeholders {sentence} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "You accepted this during setup.",
-    "where": "src/voxling/ui/settings.py:2017"
+    "where": "src/voxling/ui/settings.py:2034"
   },
   {
     "text": "Not accepted yet. Setup asks before Voxling starts working.",
-    "where": "src/voxling/ui/settings.py:2018"
+    "where": "src/voxling/ui/settings.py:2035"
   },
   {
     "text": "Preferences could not be saved.",
-    "where": "src/voxling/ui/settings.py:2083"
-  },
-  {
-    "text": "Preferences saved on this PC.",
-    "where": "src/voxling/ui/settings.py:2089"
-  },
-  {
-    "text": "Preferences could not be cleared.",
-    "where": "src/voxling/ui/settings.py:2095"
-  },
-  {
-    "text": "Saved preferences cleared.",
     "where": "src/voxling/ui/settings.py:2100"
   },
   {
+    "text": "Preferences saved on this PC.",
+    "where": "src/voxling/ui/settings.py:2106"
+  },
+  {
+    "text": "Preferences could not be cleared.",
+    "where": "src/voxling/ui/settings.py:2112"
+  },
+  {
+    "text": "Saved preferences cleared.",
+    "where": "src/voxling/ui/settings.py:2117"
+  },
+  {
     "text": "Nothing to clear.",
-    "where": "src/voxling/ui/settings.py:2114"
+    "where": "src/voxling/ui/settings.py:2131"
   },
   {
     "text": "Deleted {n} run.",
-    "where": "src/voxling/ui/settings.py:2116",
+    "where": "src/voxling/ui/settings.py:2133",
     "note": "a run is one request Voxling worked on A count: one of two forms (one / many); {n} is the number. Singular: 'Deleted {n} run.'; plural: 'Deleted {n} runs.'. Placeholders {n} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Deleted {n} runs.",
-    "where": "src/voxling/ui/settings.py:2116",
+    "where": "src/voxling/ui/settings.py:2133",
     "note": "a run is one request Voxling worked on A count: one of two forms (one / many); {n} is the number. Singular: 'Deleted {n} run.'; plural: 'Deleted {n} runs.'. Placeholders {n} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Appearance",
-    "where": "src/voxling/ui/settings.py:2123",
+    "where": "src/voxling/ui/settings.py:2140",
     "note": "Heading of a group of settings."
   },
   {
     "text": "Language",
-    "where": "src/voxling/ui/settings.py:2127, src/voxling/ui/settings.py:1174, src/voxling/ui/settings.py:2135",
+    "where": "src/voxling/ui/settings.py:2144, src/voxling/ui/settings.py:1191, src/voxling/ui/settings.py:2152",
     "note": "Accessible name, read aloud by screen readers. Settings row: a title or its one-line description. the language the user speaks the language of the interface"
   },
   {
     "text": "System",
-    "where": "src/voxling/ui/settings.py:2129",
+    "where": "src/voxling/ui/settings.py:2146",
     "note": "System = follow the Windows theme"
   },
   {
     "text": "Dark",
-    "where": "src/voxling/ui/settings.py:2129",
+    "where": "src/voxling/ui/settings.py:2146",
     "note": "System = follow the Windows theme"
   },
   {
     "text": "See-through glass",
-    "where": "src/voxling/ui/settings.py:2130, src/voxling/ui/settings.py:2138",
+    "where": "src/voxling/ui/settings.py:2147, src/voxling/ui/settings.py:2155",
     "note": "Switch label. Settings row: a title or its one-line description."
   },
   {
     "text": "On",
-    "where": "src/voxling/ui/settings.py:2131",
+    "where": "src/voxling/ui/settings.py:2148",
     "note": "animations on or off"
   },
   {
     "text": "Off",
-    "where": "src/voxling/ui/settings.py:2131",
+    "where": "src/voxling/ui/settings.py:2148",
     "note": "animations on or off"
   },
   {
     "text": "Animation",
-    "where": "src/voxling/ui/settings.py:2132"
+    "where": "src/voxling/ui/settings.py:2149"
   },
   {
     "text": "The language of Voxling's own windows. Speech works in any language.",
-    "where": "src/voxling/ui/settings.py:2135",
+    "where": "src/voxling/ui/settings.py:2152",
     "note": "Settings row: a title or its one-line description. the language of the interface"
   },
   {
     "text": "Theme",
-    "where": "src/voxling/ui/settings.py:2137"
+    "where": "src/voxling/ui/settings.py:2154"
   },
   {
     "text": "System follows the Windows setting.",
-    "where": "src/voxling/ui/settings.py:2137"
+    "where": "src/voxling/ui/settings.py:2154"
   },
   {
     "text": "Your desktop shows softly through Voxling's windows. Turn it off on a slow PC; the glass turns frosted.",
-    "where": "src/voxling/ui/settings.py:2138",
+    "where": "src/voxling/ui/settings.py:2155",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "On your PC",
-    "where": "src/voxling/ui/settings.py:2142",
+    "where": "src/voxling/ui/settings.py:2159",
     "note": "Heading of a group of settings."
   },
   {
     "text": "Browser for web tasks",
-    "where": "src/voxling/ui/settings.py:2145, src/voxling/ui/settings.py:2172",
+    "where": "src/voxling/ui/settings.py:2162, src/voxling/ui/settings.py:2189",
     "note": "Accessible name, read aloud by screen readers. Settings row: a title or its one-line description."
   },
   {
     "text": "Show the companion",
-    "where": "src/voxling/ui/settings.py:2146, src/voxling/ui/settings.py:2162",
+    "where": "src/voxling/ui/settings.py:2163, src/voxling/ui/settings.py:2179",
     "note": "Switch label. Settings row: a title or its one-line description."
   },
   {
     "text": "Let screenshots show Voxling",
-    "where": "src/voxling/ui/settings.py:2147, src/voxling/ui/settings.py:2164",
+    "where": "src/voxling/ui/settings.py:2164, src/voxling/ui/settings.py:2181",
     "note": "Switch label. Voxling's windows appear in the user's screenshots Settings row: a title or its one-line description."
   },
   {
     "text": "Windows Graphics Capture",
-    "where": "src/voxling/ui/settings.py:2153",
+    "where": "src/voxling/ui/settings.py:2170",
     "note": "the name of a Windows feature; keep it if Windows does"
   },
   {
     "text": "Desktop Duplication",
-    "where": "src/voxling/ui/settings.py:2154",
+    "where": "src/voxling/ui/settings.py:2171",
     "note": "the name of a Windows feature that copies the screen"
   },
   {
     "text": "Classic (games may be black)",
-    "where": "src/voxling/ui/settings.py:2155",
+    "where": "src/voxling/ui/settings.py:2172",
     "note": "the old way of copying the screen"
   },
   {
     "text": "Start with Windows",
-    "where": "src/voxling/ui/settings.py:2158, src/voxling/ui/settings.py:2157",
+    "where": "src/voxling/ui/settings.py:2175, src/voxling/ui/settings.py:2174",
     "note": "Settings row: a title or its one-line description. Switch label."
   },
   {
     "text": "Voxling waits quietly in the tray after you sign in.",
-    "where": "src/voxling/ui/settings.py:2158, src/voxling/ui/settings.py:2385",
+    "where": "src/voxling/ui/settings.py:2175, src/voxling/ui/settings.py:2402",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "The orb on screen that shows where Voxling is looking and what it is doing.",
-    "where": "src/voxling/ui/settings.py:2162",
+    "where": "src/voxling/ui/settings.py:2179",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Voxling's windows and the orb show in your screenshots, recordings and screen sharing. Voxling never sees itself either way. Turn it off to keep Voxling out of every capture; the glass then shows what is behind it more exactly.",
-    "where": "src/voxling/ui/settings.py:2165",
-    "note": "Settings row: a title or its one-line description."
-  },
-  {
-    "text": "How Voxling copies your screen. Automatic also sees full-screen games and video players; protected videos stay black either way.",
-    "where": "src/voxling/ui/settings.py:2169",
-    "note": "Settings row: a title or its one-line description."
-  },
-  {
-    "text": "Where Voxling opens pages, Gmail and YouTube when you don't name a browser.",
-    "where": "src/voxling/ui/settings.py:2172",
-    "note": "Settings row: a title or its one-line description."
-  },
-  {
-    "text": "Help",
-    "where": "src/voxling/ui/settings.py:2176",
-    "note": "Heading of a group of settings. a group of settings about getting help"
-  },
-  {
-    "text": "Show tips",
-    "where": "src/voxling/ui/settings.py:2177, src/voxling/ui/settings.py:2182",
-    "note": "Switch label. Settings row: a title or its one-line description."
-  },
-  {
-    "text": "Show me around again",
-    "where": "src/voxling/ui/settings.py:2178, src/voxling/ui/settings.py:2601",
-    "note": "Button label: keep it short. opens setup again, from the first step"
-  },
-  {
-    "text": "A short tip the first time something new happens. Each one shows only once.",
     "where": "src/voxling/ui/settings.py:2182",
     "note": "Settings row: a title or its one-line description."
   },
   {
+    "text": "How Voxling copies your screen. Automatic also sees full-screen games and video players; protected videos stay black either way.",
+    "where": "src/voxling/ui/settings.py:2186",
+    "note": "Settings row: a title or its one-line description."
+  },
+  {
+    "text": "Where Voxling opens pages, Gmail and YouTube when you don't name a browser.",
+    "where": "src/voxling/ui/settings.py:2189",
+    "note": "Settings row: a title or its one-line description."
+  },
+  {
+    "text": "Help",
+    "where": "src/voxling/ui/settings.py:2193",
+    "note": "Heading of a group of settings. a group of settings about getting help"
+  },
+  {
+    "text": "Show tips",
+    "where": "src/voxling/ui/settings.py:2194, src/voxling/ui/settings.py:2199",
+    "note": "Switch label. Settings row: a title or its one-line description."
+  },
+  {
+    "text": "Show me around again",
+    "where": "src/voxling/ui/settings.py:2195, src/voxling/ui/settings.py:2618",
+    "note": "Button label: keep it short. opens setup again, from the first step"
+  },
+  {
+    "text": "A short tip the first time something new happens. Each one shows only once.",
+    "where": "src/voxling/ui/settings.py:2199",
+    "note": "Settings row: a title or its one-line description."
+  },
+  {
     "text": "Setup and tour",
-    "where": "src/voxling/ui/settings.py:2184",
+    "where": "src/voxling/ui/settings.py:2201",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Go through setup again: your key, your microphone and how Voxling helps.",
-    "where": "src/voxling/ui/settings.py:2184",
+    "where": "src/voxling/ui/settings.py:2201",
     "note": "Settings row: a title or its one-line description. a setting's title; the button opens setup again"
   },
   {
     "text": "Things to say",
-    "where": "src/voxling/ui/settings.py:2186",
+    "where": "src/voxling/ui/settings.py:2203",
     "note": "Settings row: a title or its one-line description. a setting's title; the button opens a list of example requests"
   },
   {
     "text": "Requests that work well, by kind.",
-    "where": "src/voxling/ui/settings.py:2186",
+    "where": "src/voxling/ui/settings.py:2203",
     "note": "Settings row: a title or its one-line description. a setting's title; the button opens a list of example requests"
   },
   {
     "text": "Saving files",
-    "where": "src/voxling/ui/settings.py:2204",
+    "where": "src/voxling/ui/settings.py:2221",
     "note": "Heading of a group of settings. a group of settings about where Voxling saves the files it makes"
   },
   {
     "text": "Change folder",
-    "where": "src/voxling/ui/settings.py:2206",
+    "where": "src/voxling/ui/settings.py:2223",
     "note": "Button label: keep it short. opens a folder picker for where Voxling saves new files"
   },
   {
     "text": "Open",
-    "where": "src/voxling/ui/settings.py:2207",
+    "where": "src/voxling/ui/settings.py:2224",
     "note": "Button label: keep it short. opens the folder where Voxling saves new files"
   },
   {
     "text": "Use the Voxling folder",
-    "where": "src/voxling/ui/settings.py:2208",
+    "where": "src/voxling/ui/settings.py:2225",
     "note": "Button label: keep it short. goes back to Documents\\Voxling"
   },
   {
     "text": "Ask me where to save each time",
-    "where": "src/voxling/ui/settings.py:2222, src/voxling/ui/settings.py:2234",
+    "where": "src/voxling/ui/settings.py:2239, src/voxling/ui/settings.py:2251",
     "note": "Switch label. Settings row: a title or its one-line description."
   },
   {
     "text": "Save new files to",
-    "where": "src/voxling/ui/settings.py:2227, src/voxling/ui/settings.py:2240",
+    "where": "src/voxling/ui/settings.py:2244, src/voxling/ui/settings.py:2257",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Documents, pictures, slides and other files Voxling makes for you go here, unless you say another place.",
-    "where": "src/voxling/ui/settings.py:2228",
+    "where": "src/voxling/ui/settings.py:2245",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Before saving something it made, Voxling asks once: your Voxling folder, the desktop, or somewhere else. Off: it saves straight into the folder above. Saying a place in your request always works.",
-    "where": "src/voxling/ui/settings.py:2235",
+    "where": "src/voxling/ui/settings.py:2252",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Windows default",
-    "where": "src/voxling/ui/settings.py:2332",
+    "where": "src/voxling/ui/settings.py:2349",
     "note": "use the browser Windows opens links with"
   },
   {
     "text": "Windows did not let Voxling change this. Try again, or add it in Task Manager > Startup.",
-    "where": "src/voxling/ui/settings.py:2389",
+    "where": "src/voxling/ui/settings.py:2406",
     "note": "use the names Windows shows in your language"
   },
   {
     "text": "For experts. The defaults suit most people; change these only if you know you need to.",
-    "where": "src/voxling/ui/settings.py:2396",
+    "where": "src/voxling/ui/settings.py:2413",
     "note": "Page title or the lead sentence under it."
   },
   {
     "text": "Limits for one request",
-    "where": "src/voxling/ui/settings.py:2398",
+    "where": "src/voxling/ui/settings.py:2415",
     "note": "Heading of a group of settings."
   },
   {
     "text": " times",
-    "where": "src/voxling/ui/settings.py:2400",
+    "where": "src/voxling/ui/settings.py:2417",
     "note": "unit after a number of looks at the screen (\"15 times\"); keep the leading space"
   },
   {
     "text": " words",
-    "where": "src/voxling/ui/settings.py:2403",
+    "where": "src/voxling/ui/settings.py:2420",
     "note": "unit after a number of words; keep the leading space"
   },
   {
     "text": "Double-check before saying done",
-    "where": "src/voxling/ui/settings.py:2404, src/voxling/ui/settings.py:2413",
+    "where": "src/voxling/ui/settings.py:2421, src/voxling/ui/settings.py:2430",
     "note": "Switch label. Settings row: a title or its one-line description."
   },
   {
     "text": "Looks at the screen",
-    "where": "src/voxling/ui/settings.py:2407",
+    "where": "src/voxling/ui/settings.py:2424",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Voxling stops and tells you how far it got after looking at the screen this many times.",
-    "where": "src/voxling/ui/settings.py:2407",
+    "where": "src/voxling/ui/settings.py:2424",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Time",
-    "where": "src/voxling/ui/settings.py:2409",
+    "where": "src/voxling/ui/settings.py:2426",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "In seconds. Voxling stops after this long, finished or not.",
-    "where": "src/voxling/ui/settings.py:2409",
+    "where": "src/voxling/ui/settings.py:2426",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Longest reply",
-    "where": "src/voxling/ui/settings.py:2411",
+    "where": "src/voxling/ui/settings.py:2428",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "About how many words Voxling may write each time it decides what to do. Larger allows longer plans and costs more.",
-    "where": "src/voxling/ui/settings.py:2411",
+    "where": "src/voxling/ui/settings.py:2428",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Looks at the screen once more before reporting success. When it is off, a change that nothing read back is reported as finished, not confirmed.",
-    "where": "src/voxling/ui/settings.py:2413",
+    "where": "src/voxling/ui/settings.py:2430",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "What Voxling sees",
-    "where": "src/voxling/ui/settings.py:2418",
+    "where": "src/voxling/ui/settings.py:2435",
     "note": "Heading of a group of settings."
   },
   {
     "text": " / 100",
-    "where": "src/voxling/ui/settings.py:2420",
+    "where": "src/voxling/ui/settings.py:2437",
     "note": "after a score, e.g. \"70 / 100\"; keep the leading space"
   },
   {
     "text": " ms",
-    "where": "src/voxling/ui/settings.py:2421",
+    "where": "src/voxling/ui/settings.py:2438",
     "note": "unit after a number of milliseconds; keep the leading space"
   },
   {
     "text": " controls",
-    "where": "src/voxling/ui/settings.py:2422",
+    "where": "src/voxling/ui/settings.py:2439",
     "note": "unit after a number of buttons, fields and links; keep the leading space"
   },
   {
     "text": "Screenshot size",
-    "where": "src/voxling/ui/settings.py:2425",
+    "where": "src/voxling/ui/settings.py:2442",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "The longest side of each screenshot, in pixels. Smaller is faster and cheaper; larger reads small text better.",
-    "where": "src/voxling/ui/settings.py:2425",
+    "where": "src/voxling/ui/settings.py:2442",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Picture sharpness",
-    "where": "src/voxling/ui/settings.py:2427",
+    "where": "src/voxling/ui/settings.py:2444",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "A score out of 100, from 30 (smallest file) to 95 (sharpest picture).",
-    "where": "src/voxling/ui/settings.py:2427",
+    "where": "src/voxling/ui/settings.py:2444",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Wait for the screen",
-    "where": "src/voxling/ui/settings.py:2429",
+    "where": "src/voxling/ui/settings.py:2446",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "In milliseconds (1,000 ms is one second): how long Voxling waits for the screen to react after each step.",
-    "where": "src/voxling/ui/settings.py:2429",
+    "where": "src/voxling/ui/settings.py:2446",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Controls read per window",
-    "where": "src/voxling/ui/settings.py:2431",
+    "where": "src/voxling/ui/settings.py:2448",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "How many buttons, fields and links Voxling reads in each window.",
-    "where": "src/voxling/ui/settings.py:2431",
+    "where": "src/voxling/ui/settings.py:2448",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Reset this page to the defaults",
-    "where": "src/voxling/ui/settings.py:2437",
+    "where": "src/voxling/ui/settings.py:2454",
     "note": "Inline question with two buttons: keep the buttons short. the eight settings on this page"
   },
   {
     "text": "Reset all eight?",
-    "where": "src/voxling/ui/settings.py:2437",
+    "where": "src/voxling/ui/settings.py:2454",
     "note": "Inline question with two buttons: keep the buttons short. the eight settings on this page"
   },
   {
     "text": "Reset",
-    "where": "src/voxling/ui/settings.py:2438",
+    "where": "src/voxling/ui/settings.py:2455",
     "note": "Inline question with two buttons: keep the buttons short."
   },
   {
     "text": "Decision model",
-    "where": "src/voxling/ui/settings.py:2465, src/voxling/ui/settings.py:2473, src/voxling/ui/settings.py:2474",
+    "where": "src/voxling/ui/settings.py:2482, src/voxling/ui/settings.py:2490, src/voxling/ui/settings.py:2491",
     "note": "Heading of a group of settings. a fast AI model that only answers yes-or-no and pick-one questions Accessible name, read aloud by screen readers. Settings row: a title or its one-line description."
   },
   {
     "text": "Answers quick questions about the screen, such as “is this step done?” or “which of these buttons is it?”, much faster than the chat model.",
-    "where": "src/voxling/ui/settings.py:2467"
+    "where": "src/voxling/ui/settings.py:2484"
   },
   {
     "text": "Decision model name",
-    "where": "src/voxling/ui/settings.py:2477",
+    "where": "src/voxling/ui/settings.py:2494",
     "note": "Accessible name, read aloud by screen readers."
   },
   {
     "text": "Leave it empty for the usual one.",
-    "where": "src/voxling/ui/settings.py:2478",
+    "where": "src/voxling/ui/settings.py:2495",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "32 letters and digits",
-    "where": "src/voxling/ui/settings.py:2482",
+    "where": "src/voxling/ui/settings.py:2499",
     "note": "Placeholder text in an empty field. what a Cloudflare account ID looks like"
   },
   {
     "text": "Cloudflare account ID",
-    "where": "src/voxling/ui/settings.py:2483, src/voxling/ui/settings.py:2485",
+    "where": "src/voxling/ui/settings.py:2500, src/voxling/ui/settings.py:2502",
     "note": "Accessible name, read aloud by screen readers. Settings row: a title or its one-line description."
   },
   {
     "text": "On your Cloudflare dashboard, under Workers AI.",
-    "where": "src/voxling/ui/settings.py:2485",
+    "where": "src/voxling/ui/settings.py:2502",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Cloudflare key",
-    "where": "src/voxling/ui/settings.py:2490",
+    "where": "src/voxling/ui/settings.py:2507",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Ask the decision model one question about a small picture",
-    "where": "src/voxling/ui/settings.py:2497",
+    "where": "src/voxling/ui/settings.py:2514",
     "note": "Tooltip."
   },
   {
     "text": "Asking the decision model",
-    "where": "src/voxling/ui/settings.py:2551",
+    "where": "src/voxling/ui/settings.py:2568",
     "note": "shown while the Test runs"
   },
   {
     "text": "It works. It answered in {ms} ms.",
-    "where": "src/voxling/ui/settings.py:2557",
+    "where": "src/voxling/ui/settings.py:2574",
     "note": "{ms} is a number of milliseconds Placeholders {ms} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Version {version}",
-    "where": "src/voxling/ui/settings.py:2581, src/voxling/ui/settings.py:2662",
+    "where": "src/voxling/ui/settings.py:2598, src/voxling/ui/settings.py:2679",
     "note": "Placeholders {version} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "A voice and screen agent for Windows. Say it, and it is done.",
-    "where": "src/voxling/ui/settings.py:2583"
+    "where": "src/voxling/ui/settings.py:2600"
   },
   {
     "text": "Freefall on GitHub",
-    "where": "src/voxling/ui/settings.py:2588",
+    "where": "src/voxling/ui/settings.py:2605",
     "note": "Link."
   },
   {
     "text": "Project page",
-    "where": "src/voxling/ui/settings.py:2589",
+    "where": "src/voxling/ui/settings.py:2606",
     "note": "Link."
   },
   {
     "text": "Licence",
-    "where": "src/voxling/ui/settings.py:2592",
+    "where": "src/voxling/ui/settings.py:2609",
     "note": "Settings row: a title or its one-line description. the software licence"
   },
   {
     "text": "Free and open source.",
-    "where": "src/voxling/ui/settings.py:2592",
+    "where": "src/voxling/ui/settings.py:2609",
     "note": "Settings row: a title or its one-line description. the software licence"
   },
   {
     "text": "Credit",
-    "where": "src/voxling/ui/settings.py:2593",
+    "where": "src/voxling/ui/settings.py:2610",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Built on ideas from Freefall (MIT).",
-    "where": "src/voxling/ui/settings.py:2593",
+    "where": "src/voxling/ui/settings.py:2610",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Source code",
-    "where": "src/voxling/ui/settings.py:2594",
+    "where": "src/voxling/ui/settings.py:2611",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Read it, report a problem, or help out.",
-    "where": "src/voxling/ui/settings.py:2594",
+    "where": "src/voxling/ui/settings.py:2611",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Open the log folder",
-    "where": "src/voxling/ui/settings.py:2602",
+    "where": "src/voxling/ui/settings.py:2619",
     "note": "Button label: keep it short."
   },
   {
     "text": "No telemetry",
-    "where": "src/voxling/ui/settings.py:2612",
+    "where": "src/voxling/ui/settings.py:2629",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Voxling sends nothing to its makers. Your screen and voice go only to the service whose key you added.",
-    "where": "src/voxling/ui/settings.py:2612, src/voxling/ui/settings.py:2678",
+    "where": "src/voxling/ui/settings.py:2629, src/voxling/ui/settings.py:2695",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Updates",
-    "where": "src/voxling/ui/settings.py:2619",
+    "where": "src/voxling/ui/settings.py:2636",
     "note": "Heading of a group of settings."
   },
   {
     "text": "Check for updates",
-    "where": "src/voxling/ui/settings.py:2620, src/voxling/ui/settings.py:2639",
+    "where": "src/voxling/ui/settings.py:2637, src/voxling/ui/settings.py:2656",
     "note": "Switch label. Settings row: a title or its one-line description."
   },
   {
     "text": "Check now",
-    "where": "src/voxling/ui/settings.py:2622",
+    "where": "src/voxling/ui/settings.py:2639",
     "note": "Button label: keep it short. button; asks GitHub for the newest version"
   },
   {
     "text": "Once a day, Voxling asks GitHub for the number of the newest version. Nothing about you or this PC is sent. Voxling never installs anything by itself.",
-    "where": "src/voxling/ui/settings.py:2639",
+    "where": "src/voxling/ui/settings.py:2656",
     "note": "Settings row: a title or its one-line description."
   },
   {
     "text": "Checking…",
-    "where": "src/voxling/ui/settings.py:2654",
+    "where": "src/voxling/ui/settings.py:2671",
     "note": "while asking GitHub for the newest version"
   },
   {
     "text": "Voxling {version} is available.",
-    "where": "src/voxling/ui/settings.py:2656",
+    "where": "src/voxling/ui/settings.py:2673",
     "note": "Placeholders {version} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "You have the newest version.",
-    "where": "src/voxling/ui/settings.py:2658"
+    "where": "src/voxling/ui/settings.py:2675"
   },
   {
     "text": "Voxling could not reach GitHub. Check your internet connection and try again.",
-    "where": "src/voxling/ui/settings.py:2660"
+    "where": "src/voxling/ui/settings.py:2677"
   },
   {
     "text": "Voxling collects nothing about how you use it. Your screen and voice go only to Voxling's service, while it works for you.",
-    "where": "src/voxling/ui/settings.py:2676"
+    "where": "src/voxling/ui/settings.py:2693"
   },
   {
     "text": "How much of your plan you have used, and when it starts again.",
-    "where": "src/voxling/ui/settings.py:2681",
+    "where": "src/voxling/ui/settings.py:2698",
     "note": "the Spending page's lead for a subscriber"
   },
   {
