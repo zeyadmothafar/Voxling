@@ -23,6 +23,7 @@ from .core import spending
 from .core.config import Settings, save_settings
 from .core.text import N_, fmt, join, marked
 from .core.types import ProviderError, SecretStore
+from .win.handback import keeper_of
 from .ui.bridge import Bridge
 from .workflow_control import WorkflowControl
 
@@ -404,8 +405,23 @@ class Controller(QObject):
         self._limit_backends()
         self.input = self._try(N_("Mouse and keyboard control"), input_backend)
         self.monitor = self._try(N_("The stop shortcut and hold-to-talk"), monitor)
+        if self.input is not None:
+            self.input = self._keep_pointer(self.input, getattr(self.shell, "unscoped", self.shell))
         self.recorder = self._try(N_("The microphone"), recorder)
         self.tts = self._try(N_("Spoken replies"), self._make_tts)
+
+    def _keep_pointer(self, backend: Any, raw_shell: Any) -> Any:
+        """Wrap the real input so the pointer (and the window in front) go back to the user after each burst,
+        and the user's own touch pauses Voxling (``win.handback``)."""
+        try:
+            from .win.handback import PointerKeeper
+
+            activate = getattr(raw_shell, "activate", None)  # the user's own window, even outside what is shared
+            return PointerKeeper(backend, settings=self.settings, monitor=self.monitor, activate=activate,
+                                 on_marker=lambda on: self.bridge.mouseHeld.emit({"held": bool(on)}))
+        except Exception:
+            log.exception("the pointer keeper could not start; the mouse is not handed back")
+            return backend
 
     def _limit_backends(self) -> None:
         """Wrap capture, UI Automation and the window in front so every path that sees the screen sees
@@ -804,6 +820,9 @@ class Controller(QObject):
         from .brain.memory import local_command
 
         s = self.settings
+        paused = keeper_of(getattr(self, "input", None))
+        if paused is not None and paused.paused and not self.live_running() and self._answer_pause(text):
+            return  # "continue" after the user's touch paused Voxling: the paused task goes on
         switch = private.match_phrase(text)
         if switch is not None:
             # "Private mode", "وضع خاص", "modo privado"...: handled here, never sent to a model or kept.
@@ -1009,6 +1028,9 @@ class Controller(QObject):
             asyncio.ensure_future(self._discard_recording())
         if self.input is not None:
             self.loop.run_in_executor(None, self._release_input)
+            keeper = keeper_of(self.input)
+            if keeper is not None:
+                self.loop.run_in_executor(None, keeper.reset)  # the pointer goes back; a pause is forgotten
         if self._task is not None and not self._task.done():
             self._task.cancel()
         self._pending_question = None
@@ -1568,11 +1590,22 @@ class Controller(QObject):
         self.bridge.showPanelRequested.emit()
 
     def _user_input(self, kind: str) -> None:
-        """Your input wins: real mouse or keyboard use stops a task that is driving (or a Practice run).
+        """Your input wins: real mouse or keyboard use while Voxling holds them pauses it until you say
+        "continue" (``win.handback``); a Practice run stops on a key press or a click.
 
         Not while a question pill is open, nor just after it closed: that input is the answer (a click
         on Allow, a key), and answering a question must never cancel the task."""
         if self._confirms or time.monotonic() - self._pill_closed_t < CONFIRM_GRACE_S:
+            return
+        keeper = keeper_of(self.input)
+        if keeper is not None:
+            if keeper.user_input(kind):
+                self._paused_by_touch(keeper)
+            if self.brain is not None and self.busy() and self.brain.user_took_over(kind, real=False):
+                if self._task is not None:
+                    self._task.cancel()  # a Practice run: nothing real was posted, so it simply stops
+                self.bridge.companionState.emit("paused", N_("You took over"))
+                self._idle_later(2.5)
             return
         if self.live_running():
             try:
@@ -1588,6 +1621,38 @@ class Controller(QObject):
                 self._task.cancel()
             self.bridge.companionState.emit("paused", N_("You took over"))
             self._idle_later(2.5)
+
+    def _paused_by_touch(self, keeper: Any) -> None:
+        """The user's touch paused Voxling: say so once (the conversation's own voice says it in a conversation)."""
+        from .win.handback import PAUSED_KEYS, PAUSED_MOUSE
+
+        message = PAUSED_KEYS if keeper.pause_kind == "keys" else PAUSED_MOUSE
+        self.bridge.companionState.emit("paused", N_("Paused"))
+        if self.live_running():
+            self.bridge.bubble.emit(message, 8000)
+            try:
+                self.live.user_paused(message)
+            except Exception:
+                log.exception("telling the conversation about the pause failed")
+        else:
+            self.events.say(message)  # the bubble and the spoken line, once
+
+    def _answer_pause(self, text: str) -> bool:
+        """While the user's touch has Voxling paused: "continue" goes on; anything else ends the paused work
+        (and is then handled as usual). True when the line was only the "continue"."""
+        keeper = keeper_of(self.input)
+        if keeper is None or not keeper.paused:
+            return False
+        from .win.handback import RESUMED, is_filler, is_resume
+
+        if is_resume(text):
+            keeper.resume()
+            self.bridge.bubble.emit(RESUMED, 2500)
+            self.bridge.companionState.emit("working" if self.busy() else "idle", "")
+            return True
+        if not is_filler(text):
+            keeper.abandon()
+        return False
 
     # ------------------------------------------------------------------ settings
 
