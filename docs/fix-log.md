@@ -16,6 +16,55 @@ updated.
 
 ---
 
+## 2026-12-21: An hour of conversation costs more than planned ($9.16 shown against $3.79 assumed)
+Status: Fixed (branch `claude/live-cost-bedf92`, not pushed). Measured with `scripts/live_cost_bench.py` against the
+real `gemini-4-live` (typed requests, fake skills and screen; nothing on the PC touched). Real spend: about $4.92.
+- **Google bills about twice what the meter showed.** Probes: `promptTokenCount` is ~2,055 tokens of the service's
+  own plus the listed context counted twice (a 6,900-token note added 13,900), and tool declarations count ~2.7
+  times. `usage_from` booked only the per-modality details. It now books the totals (the unlisted part in the same
+  modality mix), so the meter and the ledger show what Google counts. On the bench the old meter said $0.27 where
+  Google's counts price at $0.62. So the user's $9.16 an hour is probably about $18-21 at Google: check AI Studio's
+  billing for 21 Dec against this session's ~$4.92 to confirm.
+- **What starts a billed reply** (log of 18-21 Dec, 99 min, per hour): ~80 user requests, ~214 tool results (98
+  skill, 63 act, 38 look, 13 find), ~63 reminders, ~4 nudges, ~5 screen-check corrections, ~2 language notes: about
+  370 replies. 43 interrupted answers. Screen summaries (100) and screen-job progress already go as silent context.
+  Google sends one usage report per finished turn, summed over its replies: the "175k context" row of 20 Dec 17:33 is
+  ~30 replies of ~25k each in one request (39 tool calls), not one big context. Reminders carry the request and are
+  needed; the avoidable cost is in what every reply re-reads.
+- **The instruction: 42,659 -> 25,220 bytes** (114 skills, background mode). The rules for one kind of work moved to
+  `brain/live/topics.py` (13 topics). They reach the model (a) with the first result of a skill of that kind, (b) with
+  the screen note of its app (PowerPoint, Excel, Word, Outlook, Paint), or (c) from a new `rules` tool, which the
+  model must call first only for drawing and decks (their first call needs the format). The typed chat prompt still
+  sends them whole. The `web.open` and "how many files" rules stay in the instruction: without the first, the model
+  typed addresses with act. First reply of a conversation: 29,215 -> 20,155 billed prompt tokens (-31%); average
+  per reply 35,621 -> 28,092 (-21%).
+- **The skill enum stays.** It costs ~1,700 billed tokens a reply, but without it the model called skills and even
+  groups as tools of their own ("office:ppt_update", "apps", once the draw overlay instead of draw.picture). A skill
+  called by its own name is now counted as a skill step by the session (done claims, evidence, timing), which it
+  was not before.
+- **Context trim 40k/20k -> 24k/14k.** Probe: the trim works and counts the context itself; it fires on the reply
+  after the context passes the trigger. The 40k trigger was rarely reached (most conversations are 1-3 minutes). A
+  long request (four 6,000-token reads, then the answer) still finished right with 24k/14k ($0.091 vs $0.105).
+- **Frames.** ~265 image tokens each whatever the size (20 Dec), billed again on every later reply. They now go at
+  the idle pace (one per 3 s, on change) while a tool, a delegated job or a screen job runs, and at 1 fps only while
+  the user speaks or right after a step. `live stopped` now logs `frames=` and `turns=` for the next measurement.
+- **Tool descriptions.** `check`, `undo` and `screen_job` no longer repeat the instruction (-600 bytes).
+- **Bench, cost per request** (11 typed requests; "full" prices Google's own counts): before $0.0561 (9 of 11 right);
+  after $0.0546 with the rules required for every kind (6 of 11: the model wrote three calls into its speech, as the
+  base did once); with the rules required only for drawing and decks, the four affected cases were all right. On the
+  requests both versions finished, the saving per request was small (-2% to -19%): every bench request was a new
+  kind of work and paid one `rules` reply. Real conversations reuse a kind and average ~5 replies a request.
+- **Gemini Live Duplex (`gemini-live-duplex-1`): not used.** A different protocol (the Live Interactions API, not
+  BidiGenerateContent), no text turns during a session (Voxling's reminders and notes are text), only asynchronous
+  tools, no manual turn control, idle timeout 60 s. $0.09 a minute connected (silence included) is $5.40 an hour
+  before thinking tokens: already above the plan's $3.79, and Voxling would need a second live backend.
+- **Cache writes from 12 Jan 2027: nothing to change for Live.** `gemini-4-live` reports no cached tokens, is not in
+  Google's caching table, and its setup refuses `cacheControl`/`cache_control` (1007, both in setup and
+  generationConfig). The decision model uses `/decisions`, not Interactions. Only the screen worker (Interactions,
+  several turns) could be affected; caching helps it, so it stays on.
+- **Not done (follow-ups):** fewer replies per request (act already lists controls, yet `look` follows a scroll
+  about half the time); a bench run with voice and long chains, the mix real conversations have.
+
 ## 2026-12-20: "Install Grok Build": a refused paste, a confirm error, silence, a false "done", and a PATH that wasn't seen
 Status: Fixed (branch `claude/install-flow-c469c4`, not pushed).
 The user's test (log and run receipts, 23:07-23:12): "copy the Chocolatey install command into the PowerShell", then

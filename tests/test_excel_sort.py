@@ -317,13 +317,16 @@ def test_the_prompts_send_sorting_to_the_skill_and_never_to_dragging():
     from voxling.brain.live import prompt as live_prompt
     from voxling.brain.live import tools as live_tools
 
-    for text in (prompt.DOCUMENT_WORKFLOW, live_prompt._SKILLS, live_tools.OFFICE_HINT):
+    from voxling.brain.live import topics
+
+    office = topics.RULES["office"]  # the live model reads it with the rules tool, or with an Excel screen note
+    for text in (prompt.DOCUMENT_WORKFLOW, office, live_tools.OFFICE_HINT):
         assert "sorting rows: office.excel_sort" in text
-    for text in (prompt.DOCUMENT_WORKFLOW, live_prompt._SKILLS):
+    for text in (prompt.DOCUMENT_WORKFLOW, office):
         assert "never dragging" in text or "never by dragging" in text
         assert "the second column" in text
     assert "is two lines in one job" in prompt.DOCUMENT_WORKFLOW
-    assert "is one job" in live_prompt._SKILLS
+    assert "is one job" in office
 
 
 # --------------------------------------------------------------------------- real Excel (a hidden instance of its own)

@@ -28,7 +28,7 @@ import pytest
 from tests.test_excel_to_word import WordDoc
 from tests.test_skills_office import _installed, com, ctx, private_com  # noqa: F401
 from voxling.brain import prompt
-from voxling.brain.live import prompt as live_prompt
+from voxling.brain.live import prompt as live_prompt, topics
 from voxling.core.types import Element
 from voxling.skills import chains, clipboard, office, web_read
 from voxling.skills.base import REGISTRY, SkillContext, load_all
@@ -535,7 +535,7 @@ def test_an_earlier_requests_copy_still_asks(board, monkeypatch):
 @pytest.mark.parametrize("which", ["planner", "live"])
 def test_the_prompts_read_pages_with_web_read_and_make_every_document_in_one_call(which):
     text = (prompt.system_prompt("background", "pixels", "", skills="x") if which == "planner"
-            else live_prompt.system_instruction("background", skills="x"))
+            else live_prompt.system_instruction("background", skills="x") + "\n" + topics.RULES["web"])
     flat = " ".join(text.split())
     assert "Web pages and articles are read with web.read, several in one call" in flat
     assert "Never select all and copy a page, and never read the clipboard for it." in flat

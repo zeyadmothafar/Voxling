@@ -700,7 +700,9 @@ def test_gemini_is_told_when_to_use_it():
     from voxling.core.types import WindowInfo
 
     assert "office.do" in planner.DOCUMENT_WORKFLOW and "anything else: office.do" in planner.DOCUMENT_WORKFLOW
-    assert "column widths, number formats): office.do" in live._SKILLS
+    from voxling.brain.live import topics
+
+    assert "column widths, number formats): office.do" in topics.RULES["office"]  # live: the rules tool
     for app in ("excel", "winword", "powerpnt"):
         text = screen_summary(Observation(frame=None, table=None, window=WindowInfo(hwnd=1, app=app, title="x")))
         assert "office.do" in text and "never drag" in text

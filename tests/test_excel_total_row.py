@@ -159,7 +159,9 @@ def test_the_prompts_send_a_total_row_to_its_skill():
     from voxling.brain.live import prompt as live_prompt
     from voxling.brain.live import tools as live_tools
 
-    for text in (prompt.DOCUMENT_WORKFLOW, live_prompt._SKILLS):
+    from voxling.brain.live import topics
+
+    for text in (prompt.DOCUMENT_WORKFLOW, topics.RULES["office"]):  # live: the rules tool
         assert "office.excel_total_row (never office.excel_fill" in text
     assert "a total row: office.excel_total_row" in live_tools.OFFICE_HINT
 

@@ -208,7 +208,7 @@ def test_counting_a_few_thousand_files_is_well_under_a_second(ctx, home):
 def test_the_catalogue_stays_within_budget_and_the_prompts_route_how_many_to_the_total():
     listing = catalogue(load_all())
     assert len(listing.encode()) <= CATALOGUE_BUDGET
-    for source in (background_prompt._SKILLS, live_prompt._SKILLS):
+    for source in (background_prompt._SKILLS, live_prompt.system_instruction("background", skills="x")):
         assert '"How many" files' in source and "count true" in source and "data.total" in source
         assert '"at least"' in source
     assert "count?" in next(line for line in listing.splitlines() if line.startswith("files.find("))
