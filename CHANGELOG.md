@@ -110,6 +110,13 @@ draft releases.
 
 ### Fixed
 
+- **"A chart for debts and a chart for assets" makes exactly those two.**
+  Voxling now charts columns by their header ("Debts", "Assets"), makes one
+  chart per series when you ask for them separately, titles each with its
+  series and puts them side by side without covering anything. Each chart
+  reports what it really shows, read from Excel, so a chart with the wrong
+  data is no longer called done. Data label places in plain words ("outside
+  end", "on top", "centre") work on every chart type.
 - **Conversations cost less per reply.**
 - **"Open Paint and draw three circles" just draws them.** Drawing on Paint's
   canvas no longer asks where to save, and saves no file unless you ask ("draw

@@ -97,7 +97,7 @@ def test_parallel_calls_in_one_turn_never_add_more_than_asked():
     r.drafts = DraftTracker("Make two charts, one for assets and one for debt")  # the live probe's two calls
     outs = asyncio.run(turn({"type": "column"}, {"type": "column"}))
     assert len(made) == 2, "one chart, and the copy is sent back with what to do"
-    assert "call it again with that chart's own range" in next(o for o in outs if not o["ok"])["summary"]
+    assert "call it again with that chart's own series" in next(o for o in outs if not o["ok"])["summary"]
     outs = asyncio.run(turn({"type": "column", "range": "A1:A5,C1:C5"}))
     assert len(made) == 3 and outs[0]["ok"], "the second chart the user asked for, with its own cells"
     r.drafts = DraftTracker(USERS_REQUEST)

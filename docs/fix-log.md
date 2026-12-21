@@ -16,6 +16,47 @@ updated.
 
 ---
 
+## 2026-12-21: "a chart for debts and a chart for assets" made one chart of both, and passed as done
+Status: Fixed (branch `claude/separate-charts-1e85f0`, not pushed).
+**Seen** (main `25bbf1d`, log 18:35-18:39, run `20261221-183526-*`): on Month | Debt ($M) | Assets ($M), "two
+charts, one for debts and one for assets": `office.excel_chart` made A1:B61 (Debts), then A1:C61 (both series),
+later C1:C61 (Assets, no month labels). Three calls "failed after 0 ms"; one `excel_chart_update` was invalid
+("data_label_position not one of the options"); Live retitled the mixed chart "Assets" and said done, and the
+request check passed it.
+**Why:**
+- The skill took only a range, so the model had to work out cells per series, and got them wrong.
+- The 0 ms failures were refused before Excel was touched: the retries sent `A1:A61,C1:C61`, which the runner's
+  own "call it again with that chart's own range (e.g. A1:A5,C1:C5)" hint had suggested, and `parse_range` took
+  no comma, no whole column (`C:C`) and no sheet name (`Sheet1!`). The call arguments are not logged, so this is
+  read from the code and the hint; each of those forms reproduces "failed after 0 ms".
+- No result said which series a chart held, so neither Live nor the request check could compare the chart with the
+  request. The data-label words were matched to a short list, and "outside end" is not a place on a line chart.
+**What changed:**
+- `office.excel_chart` takes `series` (column headers: "Debts" finds "Debt ($M)"; a letter works too),
+  `separate` (one chart per series in one call) and `category` (default: the data's first column when it holds
+  labels). Each series is set by its own `=SERIES` formula over the labels column, titled with its header; separate
+  charts are put side by side right of the data (or from `move_to`) and moved under any chart already there.
+  Ranges may be `A1:A61,C1:C61`, `A1:A61 and C1:C61`, `Sheet1!A1:C61`, `A:A,C:C`, or one column (charted over the
+  labels column); a bad one says how to give cells or series.
+- Every chart call reads back from Excel what each chart holds (title, series, their cells):
+  "Chart 1 'Debt ($M)': series Debt ($M); Chart 2 'Assets ($M)': series Assets ($M)" is first in the summary
+  (so it is inside the request check's step line), in `data.charts` and in `seen`. A chart that does not hold the
+  series asked for is not verified. `excel_chart_update` and `excel_charts_arrange` report the series too.
+- Runner: "separately", "each its own chart", "a chart for X and a chart/one for Y", "it should show only ..." mark
+  the request; a chart made or changed for it that holds several series is reported first ("Not as asked: ...
+  Chart 1 holds Debt ($M), Assets ($M)") and left unverified. "A chart for X and a chart for Y" now counts as two;
+  every chart of a separate call counts; a call for other series is not "the same data"; the runner's hint now
+  says series instead of comma ranges.
+- Data labels: "outside end", "OutsideEnd", "xlLabelPositionOutsideEnd", "on top", "inside", "centre", "under",
+  "best fit" and more map to Excel's places; on a chart type without that place the nearest one is used and the
+  result says so (outside end on a line is above).
+- Descriptions and rules: the skill's description and the Live office topic say separate true with the named
+  series. Catalogue +4 bytes (`series?, separate?` shown; `CATALOGUE_BUDGET` 7,593, every other line unchanged).
+**Found on the way:** a hidden Excel ignores a new series' `Name`/`Values` once all of a chart's series were
+deleted (its formula stays `=SERIES(,,,1)`): the new series are set first, Excel's own removed after.
+**Tests:** `tests/test_separate_charts.py` (unit tests on the fake Excel, now with series, plus a real hidden Excel:
+two charts read back in 230 ms, the user's failed ranges, label places).
+
 ## 2026-12-21: Live stalled where it had to write summaries into a tool call (news to Word, Excel to Gmail)
 Status: Fixed (branch `claude/summaries-in-skills-d0d74a`, not pushed).
 **Seen** (main `da623ae`, log 16:33-16:37, runs `20261221-163325-*` and `20261221-163645-*`):
