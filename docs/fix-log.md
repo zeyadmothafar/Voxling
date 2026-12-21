@@ -14,7 +14,7 @@ updated.
 ---
 
 ## 2026-12-22: Job worker follow-ups: no "done" before the check, a task record, a second request joins, neon as an option
-Status: Fixed (branch `claude/followups-1to4`, not merged or pushed; waiting for review). Full suite after each commit passed.
+Status: Fixed, merged and pushed (22 Dec 2026). Full suite after each commit passed; on merged main: 8633 passed, 25 skipped.
 **Seen** (21 Dec 21:41–21:52, `voxling.log` from line 5180): the voice said "I have scheduled it" before the request
 check (which then said no, P(yes) 0.017); "make the summaries more detailed" searched the Desktop and opened files in
 an unrelated private folder because nothing kept the five paths once the context was trimmed; the flash-lite
