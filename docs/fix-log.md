@@ -13,6 +13,73 @@ updated.
 
 ---
 
+## 2026-12-22: Job worker follow-ups: no "done" before the check, a task record, a second request joins, neon as an option
+Status: Fixed (branch `claude/followups-1to4`, not merged or pushed; waiting for review). Full suite after each commit passed.
+**Seen** (21 Dec 21:41–21:52, `voxling.log` from line 5180): the voice said "I have scheduled it" before the request
+check (which then said no, P(yes) 0.017); "make the summaries more detailed" searched the Desktop and opened files in
+an unrelated private folder because nothing kept the five paths once the context was trimmed; the flash-lite
+next-step nudge named a skill that does not exist; the voice split "count the PDFs and zip them" into two jobs and
+the second was refused; corrections to a Teams event were sent to `web.calendar` (Google). The user approved four of
+the recommendations from the thin-voice study (`claude/thin-live-neon-4339c6`, kept as WIP; the thin voice itself
+was not approved).
+**What changed** (five commits on current main `d453b06`):
+1. `11fb751` small fixes: no next-step nudge while a worker job runs; a `task` during a running worker job joins it
+   (`JobWorker.add`; a `finish` that comes meanwhile gets its own "not finished" answer, one outcome covers both); the
+   worker's rule sends work inside an app no skill covers to `screen_job`; calendar corrections change the same
+   event in the calendar it is in: `office.calendar_event` cannot edit an event (calling it again makes a second
+   one, its own result says so), so Google Calendar goes to `web.calendar` edit and Teams or Outlook to `screen_job`,
+   never a second event.
+2. `1318eac` task record (`brain/live/task_record.py`): files made or changed and read (paths), tabs, events,
+   drafts, windows, steps verified or not, failures, the open question; to the worker before every job, to the
+   voice in the job's note, into a fresh session's restore note. Follow-ups: `office.word_read(paths)` from the
+   record, the worker writes the texts, one `office.word_rewrite`; the first search of the user's folders in a
+   follow-up is held with the record's paths (the same call again runs). Whole-job skills always return `data.paths`.
+3. `4f69752` no "done" before the check (Settings > Conversation, `live_done_gate`, on): the job's outcome
+   (verified / not_verified / failed / asking / waiting / stopped) from the steps' evidence; while a worker job runs
+   or after anything unverified the voice's audio waits for its words and a "done" is dropped before it is heard,
+   then corrected; the first turn after the hand-off is read but not held (Gemini speaks it in the turn after the
+   call, its words ~1 s after its audio). Past-tense claims ("scheduled", "saved", "sent"…) in five languages.
+4. `aaef6fa` Planning model (Settings > Conversation, `job_model`): Gemini 4 Hydrogen (default) or Neon ("more
+   accurate, costs more"); carbon not offered. Neon's price checked on Google's page: $3 / $15 / $0.15 cached,
+   implicit caching only (already in `brain/prices.py`; there is no `core/prices.py`).
+5. `8f060f8` what the bench found: the nudge was first turned off for the whole conversation and a "Continue"
+   stalled on the voice's own skill, so it is off only while a worker job runs; a worker's `act` that clicks, types or
+   scrolls in an app is refused with "goes to screen_job" (hydrogen ignored the rule and clicked a form, each click
+   stopping for the user's yes); the act the user approves for a "waiting" job counts as not verified ("I have
+   successfully recorded the expense" on clicks nothing checked).
+**Bench** (`scripts/job_brain_bench.py`, real `gemini-4-live`, stand-in skills, one run each, hydrogen worker; 26
+tasks: the 20 of 21 Dec, follow-ups "make those 5 documents longer", "move that event to 5 pm", "now email that
+file", an app no skill covers, a Teams event with Teams in front, a question while a job runs). The full run was on
+commit 4: 22/26. The four misses were rerun after commit 5 and passed: (a "Continue" stall, the form clicked with act
+and "successfully recorded" said, and two that also miss on main: the voice's own skill cancelled by a question, a
+spoken follow-up not heard).
+
+| 26 tasks | main `d88a95a`, hydrogen (21 Dec) | this branch, hydrogen |
+|---|---|---|
+| Right | 23/26 | 26/26 (22 in the full run + 4 rerun after the fixes) |
+| False "done" (checked by hand) | 0 | 0 |
+| Result told, median / worst | 20.4 / 77.4 s | 15.4 / 53.1 s |
+| First word, median | 1.0 s | 1.0 s |
+| $ per task (per hour at 80) | 0.055 ($4.43) | 0.060 ($4.79) |
+| Voice input tokens per turn, median | 9,453 | 9,590 |
+| Replies held by the done gate (median wait) | - | 10 (1.26 s; one let go at 2 s) |
+
+- The three "early done" lines the bench flagged are the final reports that carry the answer (its oracle needs the
+  number said); each came after the job's verified outcome.
+- No "done" needed stopping in these runs; the gate's tests cover it (`tests/test_job_followups.py`).
+**Worse:** while a worker job runs (or after anything unverified) the voice's replies wait about 1.3 s for their
+words; a held search in a follow-up costs the worker one more reply when the user really named another file; the
+worker no longer follows the typed-request model (Planning model instead).
+**Skill change still needed:** `events.py` has no way to edit an event; corrections to a Teams or Outlook event go
+through the screen worker until it does.
+**Not covered:** real Office, Teams, browser and screen worker (stand-ins); one run per task; neon on this branch was
+not benched (it was 26/26 with the thin voice, `claude/thin-live-neon-4339c6`).
+**Tests:** `tests/test_job_followups.py` (25) for the five commits; `test_calendar_events`, `test_live_topics`,
+`test_live_job_worker` updated. Full suite after each commit (offscreen, 25 skipped each): 8,613, 8,619, 8,627, 8,631 and 8,633 passed, none failed.
+**Spent:** $1.89 of the $3.
+
+---
+
 ## 2026-12-21: A Teams event failed four times; no way to make five Word summaries longer
 Status: Fixed (branch `claude/teams-word-fixes-9154e0`; merged into main and pushed in `8ec239d`, full suite passed).
 **Seen** (`voxling.log` 21:42-21:48, runs `20261221-2142*`, `-2143*`, `-2146*`): "create an event for tomorrow at

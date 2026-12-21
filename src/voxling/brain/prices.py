@@ -41,6 +41,8 @@ class TextPrice:
 TEXT_PRICES: dict[str, TextPrice] = {
     # Google (Gemini API)
     "gemini-4-carbon": TextPrice(4.00, 20.00, 0.20),
+    # Checked on Google's pricing page 22 Dec 2026 ("Planning model" can be neon): $3 in, $15 out (thinking
+    # included), $0.15 cached; implicit caching only; cache writes cost 1.25x input from 12 Jan 2027.
     "gemini-4-neon": TextPrice(3.00, 15.00, 0.15),
     "gemini-4-hydrogen": TextPrice(1.50, 7.50, 0.075),
     "gemini-3.8-flash": TextPrice(1.50, 7.50, 0.15),  # $0.75 / $3.75 until 2026-12-31

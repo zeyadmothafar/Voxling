@@ -124,7 +124,7 @@ _WORKFLOW_TOPICS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Picture layout in decks", ("decks",)),
     ("When the user wants generated pictures", ("pictures", "decks")),
     ("New calendar events and meetings", ("calendar",)),
-    ("For corrections use web.calendar", ("calendar",)),
+    ("Corrections to an event", ("calendar",)),
     ("For \"the presentation in this folder\"", ("files", "decks")),
     ("Opening and reading are separate goals", ("files", "decks", "word")),
     ("To put text you write", ("word",)),

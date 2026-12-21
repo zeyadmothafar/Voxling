@@ -439,7 +439,7 @@ def test_the_rules_send_every_new_event_to_the_skill():
     assert topics.APP_TOPICS["ms-teams"] == "calendar"
     rules = topics.RULES["calendar"]
     assert "office.calendar_event" in rules and "Never click or type through a calendar's screen" in rules
-    assert "For corrections use web.calendar" in rules
+    assert "Corrections to an event" in rules and "Never call office.calendar_event again for it" in rules
     assert "office.calendar_event" in DOCUMENT_WORKFLOW and "Teams" in topics.TOPICS["calendar"]
 
 
