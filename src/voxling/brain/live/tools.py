@@ -1552,6 +1552,7 @@ class LiveTools:
         # Settings > Conversation > "Hand multi-step jobs to a worker": task's jobs run on the typed-request model
         # (``LiveSession.start`` decides, as for lean).
         self.job_brain = False
+        self._job_worker: Any = None  # the JobWorker of the job running now (more can join it: ``JobWorker.add``)
         self.job_call = ""  # the live call (task) the running worker job answers, in parts when the backend can
         self.job_line = ""  # the worker job's real step now, above the orb
         self._paused: tuple[Any, float] | None = None  # a worker job that stopped to ask the user, and when
@@ -4137,6 +4138,13 @@ class LiveTools:
         op = args.get("op")
         if op == "delegate":
             text = _text_arg(args, "text", 2000)
+            running = self._job_worker if self.job_running and getattr(self.job, "_voxling_worker", False) else None
+            if running is not None and not job_worker.IN_WORKER.get() and running.add(text):
+                # 22 Dec 2026 bench: the live model split "count the PDFs and zip them" into two jobs; the second
+                # was refused while the first ran, and the zip was never made. Now it joins the running job.
+                log.info("live: a request joined the running job")
+                return {"started": True, "added": True, "note": "Added to the job that is running: Voxling's worker "
+                        "does this too, and its one answer covers both. Say in a few words that you'll do it too."}
             if self.job_running or self.screen_running:
                 return {"started": False, "error": "Another job is still running. Ask for its status or stop it first."}
             mode = self.settings.mode
@@ -4304,6 +4312,7 @@ class LiveTools:
                                       should_stop=lambda: bool(getattr(self.h, "halted", False)), book=self._book_worker,
                                       skills=getattr(self.skills, "registry", None),
                                       describe=self._step_sentence, brain=not self.lean)
+        self._job_worker = worker
         out: job_worker.JobOutcome | None = None
         try:
             if resume is not None:
