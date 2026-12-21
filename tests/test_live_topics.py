@@ -1,8 +1,9 @@
-"""The live model's cost per reply: topic rules on demand, no skill enum, the full token count, frames while busy.
+"""The live model's cost per reply: topic rules on demand, the billed token count, frames while busy.
 
 Background (measured against gemini-4-live on 21 Dec 2026, scripts/live_cost_bench.py): every model reply re-reads
-the whole context, and ``promptTokenCount`` is about twice the per-modality details plus ~2,000 tokens. So the fixed
-instruction and tool declarations are the main cost of a conversation. All fakes here.
+the whole context, so the fixed instruction and tool declarations are the main cost of a conversation. Google bills
+the per-modality details, not ``promptTokenCount`` (about twice them): checked against AI Studio's bill for
+18-20 Dec 2026. All fakes here.
 """
 from __future__ import annotations
 
@@ -149,19 +150,16 @@ def test_the_live_rules_tool_and_the_first_skill_result():
 # --------------------------------------------------------------------------- what a reply costs
 
 
-def test_the_meter_books_what_google_counts():
-    # A reply of gemini-4-live as Google reports it: the details list about half of promptTokenCount.
+def test_the_meter_books_what_google_bills():
+    # A reply of gemini-4-live as Google reports it: promptTokenCount is about twice the details, and a cached count
+    # comes too. AI Studio's bill (18-20 Dec 2026) matched the details, with no cache discount.
     meta = {"promptTokenCount": 29215, "responseTokenCount": 220, "thoughtsTokenCount": 81,
+            "cachedContentTokenCount": 12000,
             "promptTokensDetails": [{"modality": "TEXT", "tokenCount": 12511}, {"modality": "IMAGE", "tokenCount": 264}],
             "responseTokensDetails": [{"modality": "AUDIO", "tokenCount": 58}]}
-    u = usage_from(meta)
-    assert u.in_text + u.in_audio + u.in_image == 29215
-    assert u.in_image == 528  # the image is read twice too
-    assert u.out_audio == 58 and u.out_text == 162 + 81
-    # Details that add up (older models, tests): nothing changes.
-    assert usage_from({"promptTokenCount": 10, "promptTokensDetails": [{"modality": "AUDIO", "tokenCount": 10}],
-                       "responseTokenCount": 5, "responseTokensDetails": [{"modality": "AUDIO", "tokenCount": 5}]}) \
-        == LiveUsage(in_audio=10, out_audio=5)
+    assert usage_from(meta) == LiveUsage(in_text=12511, in_image=264, out_audio=58, out_text=81)
+    # Without details the totals are all there is: booked as audio, the dearer guess.
+    assert usage_from({"promptTokenCount": 10, "responseTokenCount": 5}) == LiveUsage(in_audio=10, out_audio=5)
 
 
 def test_the_context_trim_is_low_and_sent_on_every_connection():

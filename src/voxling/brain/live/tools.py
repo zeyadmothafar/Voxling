@@ -292,8 +292,8 @@ def skill_spec(names: list[str]) -> ToolSpec:
         {
             "type": "object",
             "properties": {
-                # The enum is billed again on every reply (about 1,700 tokens on gemini-4-live, measured 21 Dec
-                # 2026), but it keeps the model on this tool: without it the model called skills and even groups
+                # The enum is read again on every reply (about 1,700 tokens of promptTokenCount on gemini-4-live,
+                # measured 21 Dec 2026), but it keeps the model on this tool: without it the model called skills and even groups
                 # as tools of their own ("office:ppt_update", "apps", and once the draw tool instead of
                 # draw.picture) in scripts/live_cost_bench.py. Keep it.
                 "name": {"type": "string", "enum": list(names)},

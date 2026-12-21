@@ -143,7 +143,7 @@
   },
   {
     "text": "Open Settings > Your key and paste your Gemini key.",
-    "where": "src/voxling/brain/decide.py:705, src/voxling/brain/live/gemini.py:1228, src/voxling/brain/live/gemini.py:733",
+    "where": "src/voxling/brain/decide.py:705, src/voxling/brain/live/gemini.py:1216, src/voxling/brain/live/gemini.py:721",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
@@ -461,117 +461,117 @@
   },
   {
     "text": "Google did not accept the Gemini key.",
-    "where": "src/voxling/brain/live/gemini.py:323, src/voxling/brain/live/gemini.py:343, src/voxling/brain/live/gemini.py:365, src/voxling/voice/stt.py:474",
+    "where": "src/voxling/brain/live/gemini.py:311, src/voxling/brain/live/gemini.py:331, src/voxling/brain/live/gemini.py:353, src/voxling/voice/stt.py:474",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Your Google key cannot be used for live conversations.",
-    "where": "src/voxling/brain/live/gemini.py:325, src/voxling/brain/live/gemini.py:350",
+    "where": "src/voxling/brain/live/gemini.py:313, src/voxling/brain/live/gemini.py:338",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "You have used up your Google quota for now.",
-    "where": "src/voxling/brain/live/gemini.py:327, src/voxling/brain/live/gemini.py:345",
+    "where": "src/voxling/brain/live/gemini.py:315, src/voxling/brain/live/gemini.py:333",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Google did not accept the conversation settings.",
-    "where": "src/voxling/brain/live/gemini.py:329",
+    "where": "src/voxling/brain/live/gemini.py:317",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Google is having trouble right now.",
-    "where": "src/voxling/brain/live/gemini.py:331, src/voxling/brain/live/gemini.py:368",
+    "where": "src/voxling/brain/live/gemini.py:319, src/voxling/brain/live/gemini.py:356",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Google refused the connection ({status}).",
-    "where": "src/voxling/brain/live/gemini.py:332",
+    "where": "src/voxling/brain/live/gemini.py:320",
     "note": "Error message, shown to the user in a notice. Placeholders {status} are filled in by Voxling: keep them, you may move them. {status} is a number (an error code)."
   },
   {
     "text": "Google could not continue the conversation.",
-    "where": "src/voxling/brain/live/gemini.py:348",
+    "where": "src/voxling/brain/live/gemini.py:336",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Google did not accept the voice or language setting.",
-    "where": "src/voxling/brain/live/gemini.py:352",
+    "where": "src/voxling/brain/live/gemini.py:340",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Google still holds the last connection.",
-    "where": "src/voxling/brain/live/gemini.py:356",
+    "where": "src/voxling/brain/live/gemini.py:344",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Google could not continue the conversation because it is already open elsewhere.",
-    "where": "src/voxling/brain/live/gemini.py:359",
+    "where": "src/voxling/brain/live/gemini.py:347",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Google closed the conversation because nothing was sent for two minutes.",
-    "where": "src/voxling/brain/live/gemini.py:362",
+    "where": "src/voxling/brain/live/gemini.py:350",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Google ended the conversation.",
-    "where": "src/voxling/brain/live/gemini.py:366",
+    "where": "src/voxling/brain/live/gemini.py:354",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "The connection to Google dropped.",
-    "where": "src/voxling/brain/live/gemini.py:370",
+    "where": "src/voxling/brain/live/gemini.py:358",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Google closed the conversation unexpectedly.",
-    "where": "src/voxling/brain/live/gemini.py:371",
+    "where": "src/voxling/brain/live/gemini.py:359",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "The connection to Google was lost.",
-    "where": "src/voxling/brain/live/gemini.py:375",
+    "where": "src/voxling/brain/live/gemini.py:363",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Check your internet connection, then start the conversation again.",
-    "where": "src/voxling/brain/live/gemini.py:375, src/voxling/brain/live/openai_realtime.py:488",
+    "where": "src/voxling/brain/live/gemini.py:363, src/voxling/brain/live/openai_realtime.py:488",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "A part Voxling needs for conversations is missing.",
-    "where": "src/voxling/brain/live/gemini.py:736, src/voxling/brain/live/openai_realtime.py:884",
+    "where": "src/voxling/brain/live/gemini.py:724, src/voxling/brain/live/openai_realtime.py:884",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Reinstall Voxling, then try again.",
-    "where": "src/voxling/brain/live/gemini.py:737, src/voxling/brain/live/openai_realtime.py:885",
+    "where": "src/voxling/brain/live/gemini.py:725, src/voxling/brain/live/openai_realtime.py:885",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Google closed the conversation before it started.",
-    "where": "src/voxling/brain/live/gemini.py:816",
+    "where": "src/voxling/brain/live/gemini.py:804",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Google did not answer in time.",
-    "where": "src/voxling/brain/live/gemini.py:819",
+    "where": "src/voxling/brain/live/gemini.py:807",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Voxling could not reach Google.",
-    "where": "src/voxling/brain/live/gemini.py:821",
+    "where": "src/voxling/brain/live/gemini.py:809",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "The live conversation stopped unexpectedly.",
-    "where": "src/voxling/brain/live/gemini.py:911, src/voxling/brain/live/openai_realtime.py:1105",
+    "where": "src/voxling/brain/live/gemini.py:899, src/voxling/brain/live/openai_realtime.py:1105",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "No Google (Gemini) key is saved.",
-    "where": "src/voxling/brain/live/gemini.py:1227, src/voxling/brain/live/gemini.py:732",
+    "where": "src/voxling/brain/live/gemini.py:1215, src/voxling/brain/live/gemini.py:720",
     "note": "Error message, shown to the user in a notice."
   },
   {
