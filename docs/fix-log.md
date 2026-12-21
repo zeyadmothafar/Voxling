@@ -16,6 +16,56 @@ updated.
 
 ---
 
+## 2026-12-21: Full-screen games and video players came out black; every change looked the same
+Status: Fixed (branch `claude/screen-capture-721829`, not pushed).
+Seen: the user asked whether Voxling works with full-screen apps and games. The live picture of those was black, and
+the log showed "could not capture display 1 (ScreenShotError… BitBlt)" moments.
+Why: every grab was GDI (`mss`, BitBlt), which copies what GDI sees: DirectX flip-model and full-screen surfaces
+(games, video players) are black or stale there, a whole 2560x1440 display took ~50 ms, and the live gate compared
+64x36 thumbnails, so a small real change (a typed word) was missed like a caret is.
+What changed:
+- **`win/gpu_capture.py` (new):** DXGI Desktop Duplication and Windows Graphics Capture through a small comtypes
+  D3D11/DXGI layer and the `winrt` capture packages (a few KB each, on the runtime Voxling already ships for OCR).
+  Chosen over `windows-capture` (needs full `opencv-python`, which clashes with our headless OpenCV, ~40 MB more) and
+  `dxcam` (one camera per output per process, a SIGTERM handler, monitor-only WGC). DXGI gives its own dirty and
+  moved rects; a grab copies on the GPU and reads only the rectangle asked for.
+- **`win/capture.py`:** one GPU backend per process (Windows allows one duplication per display per process), tried
+  in order by the new setting `capture_backend` (Settings > General > Screen capture; 4 new strings, translated) ("auto": WGC only where its yellow border can be hidden, Windows 11;
+  DXGI everywhere else; "wgc", "dxgi", "gdi"), GDI last. A backend that cannot be made is said once; one that fails
+  falls back to GDI for that grab, is dropped after 3 failures in a row and made again after 30 s, logged once per
+  stretch. An idle display that has drawn nothing since the duplication started is one GDI grab, not a failure.
+- **Voxling's own windows:** "Let screenshots show Voxling" needs the per-grab exclusion (setting the affinity once
+  would hide Voxling from the user's own screenshots), so it stays per grab. The GPU paths hand over pictures already
+  composed, so `own_windows_hidden()` now records when and where it left windows out, and a GPU grab of a display
+  with one of them waits (up to 100 ms) for a picture composed after that, or is taken through GDI. With the setting
+  off nothing is toggled and nothing waits.
+- **Masks on every path:** all backends return raw pixels that go through the same `encode_frame` / `image_bgrx`
+  (shared window, hidden apps, password fields) before any encode; tests check each backend path (grab, grab_image,
+  ScopedCapture grab, grab_image and region_grabber).
+- **Dirty regions and the live gate:** frames carry a change grid (one byte per 8x8 frame px, after masking) and
+  `Frame.dirty` (rects changed since the previous grab of that region: DXGI's own, else the grids compared).
+  `core.types.frame_changed` replaces the thumbnail-only gate in `live/session.py`: compared with the last frame
+  *sent*, a patch up to 2 cells thick and 4 long (a caret, a clock digit, a spinner) is not a change; anything larger,
+  6 small patches at once, or the old thumbnail difference is.
+- **Screen worker:** `shoot` takes the masked pixels straight from capture (`grab_image`; no JPEG q92 encode and
+  decode) and reads the controls while the screen is captured. `_settle` waits for a change in the window's area
+  (Voxling's own windows ignored, so the orb animating does not count) and then 80 ms of stillness, capped at the old
+  0.35 s; on GDI and WGC, which cannot say where a change is, it still waits 0.35 s.
+- **Glass (`ui/glass_hub.py`):** already one shared grab for every pane, dropping to one a second when still (M8);
+  left as it is.
+- New dependencies in `pyproject.toml`, `requirements/lock.txt` (hash-pinned) and the PyInstaller spec;
+  `--doctor` says which backend captured.
+Measured (this PC, Windows 10 22H2, 2560x1440 at 125 %):
+- Whole-display grab, before the session locked: GDI 49.6 ms wall / 16.4 ms CPU, DXGI 4.0 ms / 3.9 ms, pixel for
+  pixel the same picture (mean difference 0.0).
+- Screen worker `shoot` on a busy synthetic 2560x1440 screen (`tests` doubles, nothing real read): 480–630 ms before,
+  290–370 ms after (JPEG round trip gone, controls read alongside); the rest is the PNG and the resize.
+- Not yet measured, the PC was locked for the rest of the session: WGC timings, the flip-model and full-display
+  windows (`tests/flip_window.py`), and the settle time on a real window. The desktop tests in
+  `tests/test_gpu_capture.py` skip while the session is locked and run these when it is not.
+Still black on every backend: DRM-protected video (Netflix and other PlayReady players), which Windows blanks for any
+capturing app; and the secure desktop (UAC prompt, lock screen).
+
 ## 2026-12-21: Outside audit: a control step that failed open, share widened by screen text, web.read through DNS, masking behind the front window
 Status: Fixed (branch `claude/audit-security-e144a7`, not pushed).
 An outside audit listed four security bugs; the first three were confirmed in the code, the fourth was a documented

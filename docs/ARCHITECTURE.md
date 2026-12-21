@@ -578,6 +578,12 @@ delegated job.
    on the windows that are showing for the length of that grab only. The user's
    own screenshots and screen sharing do show them, unless "Let screenshots show
    Voxling" (Settings > General) is off: then every window is excluded all the time.
+   The GPU capture paths (`win/gpu_capture.py`: Windows Graphics Capture, DXGI
+   Desktop Duplication) hand over pictures the compositor already made, so a grab
+   there takes only one composed after the windows were left out
+   (`_OwnWindowsHidden.fresh_after`), waiting up to `FRESH_WAIT_MS`, and goes
+   through GDI when none comes. Every backend's pixels go through the same masking
+   (`encode_frame` / `image_bgrx`) before anything is encoded.
    The glass is then made from the screen around each window (`glass.ambient_behind`).
    Windows refuses that call (error 8) for a see-through window drawn through
    `UpdateLayeredWindow`, which is Qt's default for translucent widgets. So
@@ -646,6 +652,9 @@ class ScreenCapture:                                      # implements CaptureBa
     def cursor_pos(self) -> tuple[int, int]
     def display_at(self, sx: int, sy: int) -> Display
     def grab(self, display=None, *, max_edge=1280, quality=70) -> Frame
+    def grab_image(self, display=None, *, keep=None, blank=None) -> Frame  # Frame.image: full-res PIL, masked
+    def wait_change(self, area, since, timeout_s) -> bool | None  # None: this backend cannot tell
+def set_capture_backend(name: str) -> None                # "auto" | "wgc" | "dxgi" | "gdi"
 
 # input.py
 OUR_TAG: int                                              # dwExtraInfo marker on every injected event

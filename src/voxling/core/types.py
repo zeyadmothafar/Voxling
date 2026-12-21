@@ -65,6 +65,16 @@ class Frame:
     # Small grayscale thumbnail (row-major bytes, THUMB_W x THUMB_H) used for
     # cheap change detection. Optional: backends should fill it.
     thumb: bytes | None = None
+    # A finer grayscale grid for change detection: one byte per ``GRID_CELL`` x ``GRID_CELL`` frame px
+    # (row-major, ``grid_size`` cells), taken after masking. Optional, like the thumbnail.
+    grid: bytes | None = None
+    grid_size: tuple[int, int] = (0, 0)
+    # Screen px rectangles that changed since the capture's previous grab of this region (Desktop
+    # Duplication's own rects, or the grids compared); None when not known.
+    dirty: tuple[Rect, ...] | None = None
+    backend: str = ""  # how the pixels were captured: "wgc", "dxgi", "gdi" (empty for other sources)
+    # The full-resolution picture (PIL, masked) when asked for one instead of a JPEG (``grab_image``).
+    image: Any = field(default=None, repr=False, compare=False)
 
     THUMB_W = 64
     THUMB_H = 36
@@ -105,6 +115,85 @@ def frame_diff(a: Frame | None, b: Frame | None) -> float:
         return 255.0
     ta, tb = a.thumb, b.thumb
     return sum(abs(x - y) for x, y in zip(ta, tb)) / len(ta)
+
+
+GRID_CELL = 8  # frame px per change-grid cell (a 1280 px wide frame: 160 cells across)
+GRID_LEVEL = 12  # a cell whose mean grey moved more than this (0..255) changed
+SMALL_PATCH = 4  # a changed patch at most 2 cells thick and this many long: a caret, a clock digit, a spinner
+SMALL_PATCHES = 6  # ...but this many of them at once is a real change (a table of numbers updating)
+
+
+def _patches(a: Frame, b: Frame) -> list[tuple[int, int, int, int]] | None:
+    """The changed patches between two frames' grids, as cell boxes (col0, row0, col1, row1 inclusive),
+    or None when the grids cannot be compared (missing, another size or region)."""
+    if (a is None or b is None or not a.grid or not b.grid or a.grid_size != b.grid_size
+            or len(a.grid) != len(b.grid) or tuple(a.region) != tuple(b.region)):
+        return None
+    cols, rows = a.grid_size
+    if cols <= 0 or rows <= 0 or cols * rows != len(a.grid):
+        return None
+    level = GRID_LEVEL
+    changed = {i for i, (x, y) in enumerate(zip(a.grid, b.grid)) if x - y > level or y - x > level}
+    if not changed:
+        return []
+    if len(changed) * 4 > cols * rows:  # most of the picture: one patch, no need to trace it
+        return [(0, 0, cols - 1, rows - 1)]
+    patches = []
+    while changed:
+        start = changed.pop()
+        stack = [start]
+        c0 = c1 = start % cols
+        r0 = r1 = start // cols
+        while stack:
+            i = stack.pop()
+            r, c = divmod(i, cols)
+            c0, c1, r0, r1 = min(c0, c), max(c1, c), min(r0, r), max(r1, r)
+            for dr in (-1, 0, 1):
+                rr = r + dr
+                if 0 <= rr < rows:
+                    for dc in (-1, 0, 1):
+                        cc = c + dc
+                        j = rr * cols + cc
+                        if 0 <= cc < cols and j in changed:
+                            changed.discard(j)
+                            stack.append(j)
+        patches.append((c0, r0, c1, r1))
+    return patches
+
+
+def grid_rects(a: Frame, b: Frame) -> list[Rect] | None:
+    """Screen px rectangles that changed from ``a`` to ``b`` (their grids compared), or None."""
+    patches = _patches(a, b)
+    if patches is None:
+        return None
+    rx, ry, rw, rh = b.region
+    sx, sy = rw / max(1, b.width), rh / max(1, b.height)
+    out = []
+    for c0, r0, c1, r1 in patches:
+        x0, y0 = c0 * GRID_CELL, r0 * GRID_CELL
+        x1, y1 = min(b.width, (c1 + 1) * GRID_CELL), min(b.height, (r1 + 1) * GRID_CELL)
+        left, top = rx + math.floor(x0 * sx), ry + math.floor(y0 * sy)
+        out.append((left, top, rx + math.ceil(x1 * sx) - left, ry + math.ceil(y1 * sy) - top))
+    return out
+
+
+def frame_changed(a: Frame | None, b: Frame | None, same: float = 1.0) -> bool:
+    """Is ``b`` worth sending after ``a``? A change across the picture (the thumbnails differ by
+    ``same`` or more), or a change that is not just a blinking caret, a clock's digit or a spinner:
+    a patch larger than ``SMALL_PATCH`` cells, or ``SMALL_PATCHES`` small ones at once. Compare
+    with the last frame *sent*, so small real changes (typing) add up until they count."""
+    if frame_diff(a, b) >= same:
+        return True
+    patches = _patches(a, b)  # type: ignore[arg-type]
+    if not patches:
+        return False
+    if len(patches) >= SMALL_PATCHES:
+        return True
+    for c0, r0, c1, r1 in patches:
+        across, thick = max(c1 - c0, r1 - r0) + 1, min(c1 - c0, r1 - r0) + 1
+        if thick > 2 or across > SMALL_PATCH:
+            return True
+    return False
 
 
 # --------------------------------------------------------------------------- windows and elements

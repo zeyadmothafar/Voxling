@@ -2118,6 +2118,15 @@ class SettingsWindow(W.Window):
         self.web_browser.setAccessibleName(tr("Browser for web tasks"))
         self.companion = W.Toggle(name=tr("Show the companion"))
         self.screenshots = W.Toggle(name=tr("Let screenshots show Voxling"))  # tr: Voxling's windows appear in the user's screenshots
+        self.capture_backend = W.Combo()
+        self.capture_backend.setMinimumWidth(240)
+        self.capture_backend.setAccessibleName(tr("Screen capture"))
+        self.capture_backend.set_items([
+            ("auto", tr("Automatic (recommended)")),
+            ("wgc", tr("Windows Graphics Capture")),  # tr: the name of a Windows feature; keep it if Windows does
+            ("dxgi", tr("Desktop Duplication")),  # tr: the name of a Windows feature that copies the screen
+            ("gdi", tr("Classic (games may be black)")),  # tr: the old way of copying the screen
+        ])
         self.autostart = W.Toggle(name=tr("Start with Windows"))
         self.autostart_row = W.setting_row(tr("Start with Windows"), tr("Voxling waits quietly in the tray after you "
                                                                         "sign in."), self.autostart)
@@ -2129,6 +2138,9 @@ class SettingsWindow(W.Window):
                           tr("Voxling's windows and the orb show in your screenshots, recordings and screen sharing. "
                              "Voxling never sees itself either way. Turn it off to keep Voxling out of every capture; "
                              "the glass then shows what is behind it more exactly."), self.screenshots),
+            W.setting_row(tr("Screen capture"),
+                          tr("How Voxling copies your screen. Automatic also sees full-screen games and video "
+                             "players; protected videos stay black either way."), self.capture_backend),
             self.autostart_row,
             W.setting_row(tr("Browser for web tasks"), tr("Where Voxling opens pages, Gmail and YouTube when you "
                                                           "don't name a browser."), self.web_browser),
@@ -2156,6 +2168,7 @@ class SettingsWindow(W.Window):
         self.motion.changed.connect(self._on_motion)
         self.companion.toggled.connect(lambda on: self._set("companion_enabled", bool(on)))
         self.screenshots.toggled.connect(self._on_screenshots)
+        self.capture_backend.currentIndexChanged.connect(lambda _i: self._on_capture_backend())
         self.autostart.toggled.connect(self._on_autostart)
         self.web_browser.currentIndexChanged.connect(lambda _i: self._on_web_browser())
 
@@ -2265,6 +2278,10 @@ class SettingsWindow(W.Window):
         self.motion_row.description_label.setText(tr(MOTION_HELP[motion_value]))
         self.companion.set_checked(s.companion_enabled)
         self.screenshots.set_checked(bool(getattr(s, "screenshots_show_voxling", True)))
+        self.capture_backend.blockSignals(True)
+        self.capture_backend.setCurrentIndex(max(0, self.capture_backend.findData(
+            str(getattr(s, "capture_backend", "auto") or "auto"))))
+        self.capture_backend.blockSignals(False)
         self._load_web_browser()
         self._load_saving()
         self.tips.set_checked(bool(getattr(s, "tips", True)))
@@ -2322,6 +2339,15 @@ class SettingsWindow(W.Window):
 
         capture.set_own_windows_shown(bool(on))  # every window now; the glass follows on the save
         self._set("screenshots_show_voxling", bool(on))
+
+    def _on_capture_backend(self) -> None:
+        if self._loading:
+            return
+        from ..win import capture
+
+        value = self.capture_backend.data() or "auto"
+        capture.set_capture_backend(value)  # the next grab uses it
+        self._set("capture_backend", value)
 
     def _on_autostart(self, on: bool) -> None:
         if self._loading:
