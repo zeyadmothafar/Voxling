@@ -4218,57 +4218,57 @@
   },
   {
     "text": "Voxling could not find a file like that.",
-    "where": "src/voxling/skills/chains.py:76",
+    "where": "src/voxling/skills/chains.py:82",
     "note": "why a step did not work"
   },
   {
     "text": "Say the file's name, its type or where it is.",
-    "where": "src/voxling/skills/chains.py:77",
-    "note": "why a step did not work"
-  },
-  {
-    "text": "Voxling cannot read the text of this kind of file.",
-    "where": "src/voxling/skills/chains.py:78",
-    "note": "why a step did not work"
-  },
-  {
-    "text": "No workbook is open in Excel. Say which file to use.",
-    "where": "src/voxling/skills/chains.py:79",
-    "note": "why a step did not work"
-  },
-  {
-    "text": "Several workbooks are open in Excel. Say which one to use.",
-    "where": "src/voxling/skills/chains.py:80",
-    "note": "why a step did not work"
-  },
-  {
-    "text": "Say which files to attach.",
-    "where": "src/voxling/skills/chains.py:81",
-    "note": "why a step did not work"
-  },
-  {
-    "text": "Voxling stopped part-way through this job.",
-    "where": "src/voxling/skills/chains.py:82",
-    "note": "why a job of several steps did not finish"
-  },
-  {
-    "text": "More than one file has that name. Give its full path.",
     "where": "src/voxling/skills/chains.py:83",
     "note": "why a step did not work"
   },
   {
-    "text": "That did not work because of a problem inside Voxling.",
-    "where": "src/voxling/skills/chains.py:84, src/voxling/skills/runner.py:86",
+    "text": "Voxling cannot read the text of this kind of file.",
+    "where": "src/voxling/skills/chains.py:84",
     "note": "why a step did not work"
   },
   {
-    "text": "Say what each document should hold.",
+    "text": "No workbook is open in Excel. Say which file to use.",
     "where": "src/voxling/skills/chains.py:85",
     "note": "why a step did not work"
   },
   {
+    "text": "Several workbooks are open in Excel. Say which one to use.",
+    "where": "src/voxling/skills/chains.py:86",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "Say which files to attach.",
+    "where": "src/voxling/skills/chains.py:87",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "Voxling stopped part-way through this job.",
+    "where": "src/voxling/skills/chains.py:88",
+    "note": "why a job of several steps did not finish"
+  },
+  {
+    "text": "More than one file has that name. Give its full path.",
+    "where": "src/voxling/skills/chains.py:89",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "That did not work because of a problem inside Voxling.",
+    "where": "src/voxling/skills/chains.py:90, src/voxling/skills/runner.py:86",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "Say what each document should hold.",
+    "where": "src/voxling/skills/chains.py:91",
+    "note": "why a step did not work"
+  },
+  {
     "text": "Voxling found no news stories on that page.",
-    "where": "src/voxling/skills/chains.py:796",
+    "where": "src/voxling/skills/chains.py:983",
     "note": "why a step did not work"
   },
   {

@@ -86,16 +86,19 @@ WEB_OPEN = (
     "type into an address bar, Voxling replaces its text).")
 ARTICLES = (
     "- Articles on a page (\"open the six news at the top of this page, each in its own tab, summarise each in its own "
-    "Word document\"): web.articles_to_docs with count. It finds them with web.links, opens them as tabs and reads "
-    "them; then write one summary per story and call it again with documents (one {title, paragraphs} per story, in "
-    "order) and the same count. To open or read the articles on a page any other way, get their addresses with "
+    "Word document\"): web.articles_to_docs with count and language (the user's). In one call it finds them with "
+    "web.links, opens them as tabs, reads them, summarises each and makes the documents: never write the summaries "
+    "yourself. only_read true when the user asked only to open or read them. Only when its result asks for it, write "
+    "one summary per page it lists and call it again with documents (one {title, paragraphs} per page, in order) and "
+    "the same count. To open or read the articles on a page any other way, get their addresses with "
     "web.links first (kind articles, count). If web.read cannot read a page, read it from its open tab (web.read tabs "
     "true), then tell the user which ones failed, by headline. A result with count_check says how many were asked and "
     "how many made: when fewer were made, make the missing ones or tell the user, and never say all of them are done.")
 # Short and needed before the first web call (the full rule above comes with the web topic).
 NO_GUESSED_ADDRESSES = (
-    "- Articles or links on a page: web.articles_to_docs or web.links give their real addresses. Never make up or "
-    "guess a page's or an article's address.")
+    "- Articles or links on a page: web.articles_to_docs (stories into Word documents: all of it in one call, no "
+    "web.links first) or web.links give their real addresses. Never make up or guess a page's or an article's "
+    "address.")
 HOW_MANY = (
     "- \"How many\" files (\"how many PDFs in Downloads\"): one files.find with count true, folder and extensions or "
     "name; it counts subfolders too (scope current_folder: that folder only). Answer with data.total, never the number "
