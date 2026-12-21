@@ -307,6 +307,10 @@ def _step_line(ev: LiveEvent, result: dict[str, Any]) -> str:
     what = str(result.get("summary") or result.get("error") or result.get("status") or "")
     if name == "check" and result.get("answer"):
         what = f"answered {result['answer']}: {result.get('why') or ''}"
+    counted = str(result.get("count_check") or "")
+    if counted:  # "6 Word documents asked, 1 made": the request check needs the numbers, not a cut summary
+        what = what.replace(f"Count: {counted}", "").strip()
+        return f"{name}: {ok}. {' '.join(what.split())[:120]} [{' '.join(counted.split())[:200]}]".strip()
     return f"{name}: {ok}. {' '.join(what.split())[:160]}".strip()
 
 
@@ -1561,10 +1565,13 @@ class LiveSession:
             state = done_claim.FAILED
         elif skill in _NO_SCREEN_PROOF and skill_verdict(result) is False:
             state = done_claim.UNVERIFIED  # an install or a command: no look at the screen can confirm it later
+        elif result.get("count_short"):
+            state = done_claim.SHORT  # fewer documents, tabs or summaries than the user asked for
         else:
             state = ""
         self._claim_state, self._claim_said, self._claim_fixed = state, "", False
-        self._claim_what = str(result.get("error") or result.get("summary") or result.get("note") or "")[:300]
+        self._claim_what = str(result.get("count_check") if state == done_claim.SHORT else
+                               result.get("error") or result.get("summary") or result.get("note") or "")[:300]
 
     def evidence_unconfirmed(self, why: str = "") -> None:
         """A check of the screen answered no or was unsure: until a new step, "done" is corrected at once."""

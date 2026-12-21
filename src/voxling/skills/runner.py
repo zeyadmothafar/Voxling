@@ -54,7 +54,7 @@ GROUP_TIMEOUT_S: dict[str, float] = {"office": 120.0, "images": 180.0}
 # Kinds whose question the setting "Ask before risky actions" may skip. Everything else always asks.
 SKIPPABLE_KINDS = frozenset({"files", "system"})
 ALWAYS_ASK_KINDS = frozenset({"delete", "send", "command", "install", "network", "privacy", "power", "quit"})
-CATALOGUE_BUDGET = 7_408  # bytes of skill catalogue in a prompt (room for office.do, office.excel_total_row, the three whole-job skills, files.find's count, web.mail_read, office.excel_charts_arrange and its layout, apps.install, voxling.settings, connections.setup, all of web.open's arguments, web.read and office.word_many: the others stay as they were)
+CATALOGUE_BUDGET = 7_544  # bytes of skill catalogue in a prompt (room for office.do, office.excel_total_row, the three whole-job skills, files.find's count, web.mail_read, office.excel_charts_arrange and its layout, apps.install, voxling.settings, connections.setup, all of web.open's arguments, web.read, office.word_many, web.links and web.articles_to_docs: the others stay as they were)
 CHART_WAIT_S = 60.0  # longest wait for a chart the same request is still making (a call sent twice in parallel)
 MAX_ARGS_TEXT = 20_000  # characters of arguments given as JSON text
 
@@ -690,6 +690,11 @@ class DraftTracker:
             r"next to each other|beside each other|one (?:under|below|above|beside|next to) (?:the )?(?:other|"
             r"another)|stack(?:ed)?|on top of each other|not on top)\b|(?:افصل|رتب|رتّب|جنب بعض|بجانب بعض|"
             r"متداخل|فوق بعض)", text))
+        # "Open the six news at the top, each in a tab, a Word document each": how many of each kind of thing the
+        # request asks for, and what its calls made (``SkillRunner._count_note``). 21 Dec 2026: six asked, one made,
+        # and nothing told the model so.
+        self.asked = items_asked(text)
+        self.counted: dict[str, set[str]] = {}
         self.read_document = False
         self.opened_summary = False
         self.opened: set[bytes] = set()
@@ -837,6 +842,7 @@ class SkillRunner:
             self._note_made(out.get("skill") or name, args if info["args"] is None else info["args"], out)
             used = args if info["args"] is None else info["args"]
             self._note_doc(str(out.get("skill") or name or ""), out, parse_args_text(used)[0])
+            self._count_note(name, out)
             return out
         except asyncio.CancelledError:
             out = {"status": "cancelled"}
@@ -865,6 +871,44 @@ class SkillRunner:
                 said += "; fixed: " + fixes_log(info["fixes"])
             log.info("skill %s: risk %s, %.2f s, %s", (out or {}).get("skill", name) if known else "unknown", level, took,
                      said)
+
+    def _count_note(self, name: Any, out: dict) -> None:
+        """The request asked for N of something (documents, tabs, summaries) and this call makes them: say how
+        many of the N this request has made so far, so the model goes on, or says so, instead of "done"."""
+        try:
+            drafts = self.drafts
+            asked = getattr(drafts, "asked", None) or {}
+            skill = str(out.get("skill") or name or "")
+            if not asked or out.get("status") != DONE:
+                return
+            data = out.get("data") if isinstance(out.get("data"), dict) else {}
+            notes, short = [], False
+            for kind, n in asked.items():
+                label, skills = _COUNTED[kind]
+                if skill not in skills:
+                    continue
+                keys = _made_keys(kind, skill, data)
+                if not keys and not (skill == "web.articles_to_docs" and _job_touches(kind, data)):
+                    continue
+                have = drafts.counted.setdefault(kind, set())
+                have.update(keys)
+                m = len(have)
+                if m < n:
+                    short = True
+                    notes.append(f"{n} {label} asked, {m} made so far in this request: {n - m} still missing. "
+                                 "Make the missing ones (the same call again makes only those), or tell the user "
+                                 f"which could not be made and why; never say all {n} are done.")
+                else:
+                    notes.append(f"{n} {label} asked, {m} made: that count is complete.")
+            if notes:
+                out["count_check"] = " ".join(notes)
+                if short:
+                    out["count_short"] = True
+                out["summary"] = f"{out.get('summary') or ''} Count: {out['count_check']}".strip()
+                log.info("count check: %s %s", skill, "; ".join(
+                    f"{k} {len(drafts.counted.get(k, ()))} of {n}" for k, n in asked.items()))
+        except Exception:  # noqa: BLE001 - never break a call that worked
+            log.debug("the count check failed", exc_info=True)
 
     @staticmethod
     def _saved(name: Any, args: Any, out: dict) -> None:
@@ -1800,7 +1844,7 @@ class SkillRunner:
         res = _held_to_contract(skill, name, res)
         # A skill that settles its own save place (office.word_many) asks "where should I save it?" like the runner.
         asking = not res.ok and isinstance(res.data, dict) and res.data.get("needs_place") is True \
-            and name == "office.word_many"
+            and name in ("office.word_many", "web.articles_to_docs")
         out = self._result(name, level, DONE if res.ok else ASKING if asking else FAILED, res)
         if res.ok and res.undo:
             if len(self._undo_for) > 64:
@@ -1829,6 +1873,94 @@ def _doc_words(args: dict) -> set[str]:
 
 
 _COUNT_WORDS = {"one": 1, "a": 1, "an": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6}
+
+# --------------------------------------------------------------------------- how many things a request asks for
+
+_NUMBER_WORDS = {
+    # English, Spanish, French, Dutch, Arabic (and its Egyptian and Gulf spellings): 2 to 12
+    "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+    "eleven": 11, "twelve": 12, "couple": 2,
+    "dos": 2, "tres": 3, "cuatro": 4, "cinco": 5, "seis": 6, "siete": 7, "ocho": 8, "nueve": 9, "diez": 10,
+    "deux": 2, "trois": 3, "quatre": 4, "cinq": 5, "sept": 7, "huit": 8, "neuf": 9, "dix": 10,
+    "twee": 2, "drie": 3, "vier": 4, "vijf": 5, "zes": 6, "zeven": 7, "acht": 8, "negen": 9, "tien": 10,
+    "اثنين": 2, "اتنين": 2, "ثلاث": 3, "ثلاثة": 3, "ثلاثه": 3, "تلات": 3, "تلاتة": 3, "اربع": 4, "أربع": 4,
+    "اربعة": 4, "أربعة": 4, "خمس": 5, "خمسة": 5, "خمسه": 5, "ست": 6, "ستة": 6, "سته": 6, "سبع": 7, "سبعة": 7,
+    "ثمان": 8, "ثمانية": 8, "تمانية": 8, "تسع": 9, "تسعة": 9, "عشر": 10, "عشرة": 10,
+}
+_KIND_NOUNS = {
+    "documents": r"(?:word\s+)?(?:documents?|docs?|word\s+files?|documentos?|documenten|مستندات|ملفات\s+وورد|وثائق)",
+    "tabs": r"(?:tabs?|pestañas?|onglets?|tabbladen|tabs|تبويبات|علامات\s+تبويب)",
+    "summaries": r"(?:summar(?:y|ies)|resúmenes|résumés|samenvattingen|ملخصات)",
+    "stories": r"(?:news|articles?|stories|headlines|links|noticias|artículos|actualités|nouvelles|artikelen|"
+               r"nieuwsberichten|berichten|أخبار|اخبار|مقالات|عناوين)",
+}
+_EACH = (r"\b(?:each|every|one per|its own|their own|own|separate|separately|cada|chaque|chacun\w*|elk\w*|"
+         r"apart\w*)\b|(?:كل|منفصل|منفصلة|لوحده|لوحدها)")
+_ANY_TAB = r"\btabs?\b|pestañas?|onglets?|tabblad(?:en)?|تبويب"
+_ANY_DOC = r"\b(?:documents?|docs?|word|documentos?|documenten)\b|مستند|وورد|وثيقة|وثائق"
+_SUMMARISE = r"summari[sz]\w*|resum\w*|samenvat\w*|لخص|تلخيص|ملخص"
+
+
+def items_asked(text: str) -> dict[str, int]:
+    """How many documents, tabs, summaries and stories a request asks for: "open those six news, each in its own
+    tab, summarise each, a Word document each" -> 6 of each. Only counts of two or more (one is no list)."""
+    text = " ".join(str(text or "").casefold().split())
+    number = r"(\d{1,2}|" + "|".join(sorted(map(re.escape, _NUMBER_WORDS), key=len, reverse=True)) + r")"
+    found: dict[str, int] = {}
+    for kind, noun in _KIND_NOUNS.items():
+        for m in re.finditer(number + r"\s+(?:[^\W\d]+\s+){0,3}?" + noun + r"(?!\w)", text):
+            word = m.group(1)
+            n = int(word) if word.isdigit() else _NUMBER_WORDS.get(word, 0)
+            if 2 <= n <= 50:
+                found[kind] = max(found.get(kind, 0), n)
+    n = max(found.values(), default=0)
+    if n and re.search(_EACH, text):
+        # "six news ... each in a separate tab ... a Word document each": every kind named gets the count
+        if re.search(_ANY_TAB, text):
+            found.setdefault("tabs", n)
+        if re.search(_ANY_DOC, text):
+            found.setdefault("documents", n)
+        if re.search(_SUMMARISE, text):
+            found.setdefault("summaries", n)
+    return {k: v for k, v in found.items() if k != "stories" or len(found) == 1}
+
+
+# Each kind: what the user calls them, and the skills whose results make them.
+_COUNTED = {
+    "documents": ("Word documents", ("office.word_new", "office.word_many", "web.articles_to_docs",
+                                     "office.excel_to_word")),
+    "tabs": ("tabs", ("web.open", "web.articles_to_docs")),
+    "summaries": ("pages read to summarise", ("web.read", "web.articles_to_docs")),
+    "stories": ("pages read", ("web.read", "web.articles_to_docs")),
+}
+
+
+def _job_touches(kind: str, data: dict) -> bool:
+    """Does a web.articles_to_docs result speak of this kind (its first call: tabs and pages; its second:
+    documents)?"""
+    if kind == "documents":
+        return bool(data.get("documents"))
+    if kind == "tabs":
+        return "tabs_verified" in data
+    return bool(data.get("pages"))
+
+
+def _made_keys(kind: str, skill: str, data: dict) -> list[str]:
+    """What a call's result made of one kind: document paths (or names), opened addresses, pages read."""
+    if skill == "web.articles_to_docs":
+        return []  # its own steps (web.open, web.read, office.word_many) were counted as they ran
+    if kind == "documents":
+        keys = [str(d.get("path") or d.get("document") or "") for d in data.get("documents") or []
+                if isinstance(d, dict)] or [str(p) for p in data.get("paths") or [] if p]
+        if not keys:  # one document: its file once saved, else its name in Word
+            keys = [str(data.get("path") or data.get("document") or "")]
+        return [k.casefold() for k in keys if k]
+    if kind == "tabs":
+        urls = [str(u) for u in data.get("urls") or [] if u] + ([str(data["url"])] if data.get("url") else [])
+        blank = data.get("new_empty_tabs") if isinstance(data.get("new_empty_tabs"), int) else 0
+        return urls + [f"new tab {i} {id(data)}" for i in range(blank)]
+    pages = [p for p in data.get("pages") or [] if isinstance(p, dict) and p.get("text")]
+    return [str(p.get("url") or p.get("n")) for p in pages]
 _CHART_KINDS = ("column", "bar", "line", "pie", "doughnut", "donut", "area", "scatter")
 
 

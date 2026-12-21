@@ -8,7 +8,11 @@
 * ``office.word_many``: several new Word documents in one call ("summarise each article into its own
   document"), each saved under a file name made from its title in the place the user chose (asked once for
   the whole batch) and read back. A document this conversation already made under that title is not made
-  again, so a retry or "continue" makes only the missing ones.
+  again, so a retry or "continue" makes only the missing ones;
+* ``web.articles_to_docs``: "the top six stories on this page, each in its own tab and its own Word document": the
+  first call lists the stories with ``web.links`` (never a guessed address), opens them with ``web.open`` and reads
+  them with ``web.read``; the model writes one summary per story (its own words, no other model call) and the
+  second call makes the documents with ``office.word_many`` and checks that as many exist as were asked for.
 
 Each model round trip costs about a second of thinking and a fair chance the model stops before the job is
 done; a chain saves two to four of them.
@@ -49,6 +53,7 @@ FIND_READ = "files.find_and_read"
 EXCEL_WORD = "office.excel_to_word"
 MAIL_FILES = "web.mail_with_files"
 WORD_MANY = "office.word_many"
+ARTICLES_DOCS = "web.articles_to_docs"
 
 FIND_LIMIT = 10  # matches asked of files.find: enough to list for the user, few enough to say aloud
 
@@ -782,6 +787,218 @@ def _normalize_word_many(args: dict[str, Any]) -> dict[str, Any]:
     return args
 
 
+# --------------------------------------------------------------------------- web.articles_to_docs
+
+
+ARTICLES_MAX = MANY_MAX  # stories in one job (one document each)
+ARTICLES_KEY = ("web.articles_to_docs",)  # in SkillContext.opened_tabs: the stories this conversation listed
+ARTICLES_KEPT_S = 30 * 60
+NO_STORIES = N_("Voxling found no news stories on that page.")  # tr: why a step did not work
+
+
+def _clamp(value: Any, low: int, high: int, default: int) -> int:
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(low, min(high, n))
+
+
+def _front_title() -> str:
+    """The frontmost browser window's title ("" when none, or it cannot be told)."""
+    from . import web_read
+
+    try:
+        for w in web_read.WINDOWS():
+            app = str(getattr(w, "app", "") or "").lower().removesuffix(".exe")
+            if app in web_read.BROWSER_APPS and str(getattr(w, "title", "") or "").strip():
+                return str(getattr(w, "title", "") or "")
+    except Exception:  # noqa: BLE001
+        return ""
+    return ""
+
+
+def _words_of(text: str) -> set[str]:
+    return set(re.findall(r"[^\W_]{3,}", str(text or "").casefold()))
+
+
+def _like(a: str, b: str) -> bool:
+    wa, wb = _words_of(a), _words_of(b)
+    return bool(wa and wb) and len(wa & wb) / min(len(wa), len(wb)) >= 0.6
+
+
+def _earlier_stories(memory: dict | None, args: dict[str, Any], count: int, start: int) -> dict[str, Any] | None:
+    """The stories this conversation already listed for the same call, when the browser still shows that page or
+    one of those stories ("continue" after a stop): web.links would read the story in front, not the list."""
+    import time as _time
+
+    if memory is None:
+        return None
+    held = memory.get(ARTICLES_KEY)
+    if not isinstance(held, dict) or _time.monotonic() - float(held.get("when", 0.0)) > ARTICLES_KEPT_S:
+        return None
+    if (held.get("count"), held.get("start"), held.get("tab"), held.get("url")) != (
+            count, start, str(args.get("tab") or ""), str(args.get("url") or "")):
+        return None
+    front = _front_title()
+    if not front:
+        return held
+    names = [str(held.get("page_title") or "")] + [str(l.get("text") or "") for l in held.get("links") or []]
+    names += [str(t) for t in held.get("titles") or []]
+    return held if any(n and _like(front, n) for n in names) else None
+
+
+async def _articles_to_docs(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    import time as _time
+
+    from . import web_read
+
+    steps = _Steps(ARTICLES_DOCS)
+    memory = ctx.opened_tabs if isinstance(ctx.opened_tabs, dict) else None
+    count = _clamp(args.get("count"), 1, ARTICLES_MAX, 0)
+    start = _clamp(args.get("start"), 1, 500, 1)
+    documents = [d for d in args.get("documents") or [] if isinstance(d, dict)]
+    if documents:
+        return await _articles_write(steps, args, ctx, count, documents, memory)
+    count = count or 5
+
+    held = _earlier_stories(memory, args, count, start)
+    if held is not None:
+        links = [dict(l) for l in held.get("links") or []]
+        page = {"page_url": held.get("page_url", ""), "page_title": held.get("page_title", "")}
+        steps.done.append(["web.links", f"the {len(links)} stories listed earlier in this conversation"])
+    else:
+        find: dict[str, Any] = {"kind": "articles", "count": count}
+        for key in ("tab", "url"):
+            if str(args.get(key) or "").strip():
+                find[key] = str(args[key]).strip()
+        if start > 1:
+            find["start"] = start
+        out = await steps.do("web.links", find)
+        if not _worked(out):
+            return steps.stopped("web.links", out, error=out.get("error") or NO_STORIES,
+                                 why=_sentence(out.get("summary")) + " Never make up an article's address.")
+        found = _data(out)
+        links = [l for l in found.get("links") or [] if isinstance(l, dict) and l.get("url")]
+        page = {"page_url": found.get("page_url", ""), "page_title": found.get("page_title", "")}
+        steps.said(f"found {len(links)} stories on the page, in screen order")
+    if not links:
+        return steps.stopped("web.links", {"status": "failed"}, error=NO_STORIES,
+                             why="the page has no links that look like news stories. Never make up an address: ask "
+                                 "the user which stories they mean.")
+    urls = [str(l["url"]) for l in links]
+    data: dict[str, Any] = {"asked": count, "found": len(links), "links": links, **page}
+    said: list[str] = [f"Found {len(links)} of the {count} stories asked for, in the order they show on the page."
+                       if len(links) < count else f"Found the top {len(links)} stories on the page."]
+
+    if args.get("open_tabs", True) is not False:
+        out = await steps.do("web.open", {"urls": urls})
+        if not _worked(out):
+            return steps.stopped("web.open", out)
+        opened = _data(out)
+        data["tabs_verified"] = out.get("verified")
+        said.append(_sentence(out.get("summary")))
+        if opened.get("not_seen"):
+            data["tabs_not_seen"] = opened["not_seen"]
+
+    token = web_read.HINTS.set({u: str(l.get("text") or "") for u, l in zip(urls, links)})
+    try:
+        out = await steps.do("web.read", {"urls": urls})
+    finally:
+        web_read.HINTS.reset(token)
+    read = _data(out)
+    pages = [p for p in read.get("pages") or [] if isinstance(p, dict)]
+    good = [p for p in pages if p.get("text")]
+    bad = [p for p in pages if not p.get("text")]
+    for i, p in enumerate(pages):
+        if i < len(links):
+            p["headline"] = str(links[i].get("text") or p.get("headline") or "")
+    if not good:
+        return steps.stopped("web.read", out, why="none of the stories could be read: "
+                             + "; ".join(f"\"{p.get('headline')}\" ({p.get('why')})" for p in bad)
+                             + ". Tell the user which, by headline. Never make up their text.")
+    data.update(pages=good, read=len(good))
+    if bad:
+        data["not_read"] = [{"n": p.get("n"), "headline": p.get("headline"), "host": p.get("host"),
+                             "why": p.get("why")} for p in bad]
+        said.append(f"Read {len(good)} of {len(pages)}; not read: "
+                    + "; ".join(f"\"{p.get('headline')}\" ({p.get('why')})" for p in bad)
+                    + ". Tell the user which, by headline.")
+    else:
+        said.append(f"Read all {len(good)}.")
+    said.append(f"Nothing is in Word yet. Write one summary per page in data.pages (in the user's language), then "
+                f"call {ARTICLES_DOCS} again with documents: one {{title, paragraphs}} per page, in this order, and "
+                f"count {count}. Do not call web.links, web.open or web.read again for them.")
+    if memory is not None:
+        memory[ARTICLES_KEY] = {"when": _time.monotonic(), "count": count, "start": start,
+                                "tab": str(args.get("tab") or ""), "url": str(args.get("url") or ""),
+                                "links": links, "titles": [str(p.get("title") or "") for p in good],
+                                "read": len(good), "not_read": data.get("not_read", []), **page}
+    data["next"] = "write the summaries, then call again with documents"
+    return steps.finish(" ".join(s for s in said if s), data)
+
+
+async def _articles_write(steps: _Steps, args: dict[str, Any], ctx: SkillContext, count: int,
+                          documents: list[dict[str, Any]], memory: dict | None) -> SkillResult:
+    from pathlib import Path
+
+    held = memory.get(ARTICLES_KEY) if memory is not None else None
+    held = held if isinstance(held, dict) else {}
+    asked = count or int(held.get("count") or 0) or len(documents)
+    many: dict[str, Any] = {"documents": documents[:MANY_MAX]}
+    for key in ("folder",):
+        if str(args.get(key) or "").strip():
+            many[key] = str(args[key]).strip()
+    if args.get("again") is True:
+        many["again"] = True
+    out = await steps.do(WORD_MANY, many)
+    if not _worked(out):
+        return steps.stopped(WORD_MANY, out)
+    made = _data(out)
+    docs = [d for d in made.get("documents") or [] if isinstance(d, dict)]
+    on_disk = [d for d in docs if Path(str(d.get("path") or "")).is_file()]
+    data: dict[str, Any] = {"asked": asked, "made": len(on_disk), "documents": docs,
+                            "paths": [d["path"] for d in on_disk]}
+    if made.get("folder"):
+        data["folder"] = made["folder"]
+    said = [_sentence(out.get("summary"))]
+    if len(on_disk) < asked:
+        missing = asked - len(on_disk)
+        data["missing"] = missing
+        names = [str(n.get("headline") or "") for n in held.get("not_read") or [] if isinstance(n, dict)]
+        said.append(f"{asked} documents were asked for and {len(on_disk)} exist: {missing} "
+                    f"{'is' if missing == 1 else 'are'} missing"
+                    + (f" (not read: {'; '.join(n for n in names if n)})" if any(names) else "")
+                    + ". Tell the user exactly that; never say all of them are done.")
+    else:
+        said.append(f"Checked: all {asked} documents asked for exist, each read back.")
+    result = steps.finish(" ".join(s for s in said if s), data)
+    if len(on_disk) < asked:
+        result.verified = False
+    return result
+
+
+def _describe_articles(a: dict[str, Any]) -> str:
+    docs = [d for d in a.get("documents") or [] if isinstance(d, dict)]
+    if docs:
+        return f"Make {len(docs)} Word document{'s' if len(docs) != 1 else ''}, one per news story, each saved under its title."
+    n = _clamp(a.get("count"), 1, ARTICLES_MAX, 5)
+    where = f'the tab "{str(a["tab"])[:60]}"' if a.get("tab") else "the page in front"
+    tabs = " in new tabs" if a.get("open_tabs", True) is not False else ""
+    return f"Find the top {n} news stories on {where}, open them{tabs} and read them."
+
+
+def _normalize_articles(args: dict[str, Any]) -> dict[str, Any]:
+    """The documents in the shapes office.word_many takes; "n" or "number" for count."""
+    for key in ("n", "number", "how_many", "top"):
+        if "count" not in args and isinstance(args.get(key), (int, str)):
+            args["count"] = args.pop(key)
+    if isinstance(args.get("count"), str) and args["count"].strip().isdigit():
+        args["count"] = int(args["count"].strip())
+    return _normalize_word_many(args) if args.get("documents") or any(
+        isinstance(args.get(k), list) for k in ("docs", "items", "files")) else args
+
+
 # --------------------------------------------------------------------------- registration
 
 
@@ -875,6 +1092,28 @@ _chain(
         "again": {"type": "boolean", "description": "true only when the user asks to make them again as new files."},
     }, "required": ["documents"], "additionalProperties": False},
     _word_many, _describe_word_many, 600.0, _normalize_word_many)
+
+_chain(
+    ARTICLES_DOCS,
+    "Top news stories to Word, one document each: call with count (lists them with web.links, opens them in "
+    "tabs, reads them), write the summaries, then call again with documents.",
+    {"type": "object", "properties": {
+        "count": {"type": "integer", "minimum": 1, "maximum": ARTICLES_MAX, "description": "How many stories."},
+        "documents": {"type": "array", "minItems": 1, "maxItems": MANY_MAX,
+                      "items": {"type": "object", "properties": {
+                          "title": {"type": "string", "maxLength": 300}, "paragraphs": _PARAS,
+                          "text": {"type": "string", "description": "Plain text; each line becomes a paragraph."}},
+                          "required": ["title"], "additionalProperties": False},
+                      "description": "Second call: one summary per story read, in order."},
+        "start": {"type": "integer", "minimum": 1, "description": "From this story on (1 = the first)."},
+        "tab": {"type": "string", "maxLength": 200, "description": "An open tab's title or address. Default: the "
+                                                                    "page in front."},
+        "url": {"type": "string", "maxLength": 2048, "description": "Only a page address the user gave."},
+        "open_tabs": {"type": "boolean", "description": "false: read them without opening tabs."},
+        "folder": {"type": "string", "maxLength": 1024, "description": "Only a folder the user named."},
+        "again": {"type": "boolean", "description": "true only when the user asks to make them again."},
+    }, "additionalProperties": False},
+    _articles_to_docs, _describe_articles, 600.0, _normalize_articles)
 
 # The Word document's path is settled the way every new file is (``core.save_place``): the runner asks "where
 # should I save it?" before the chain makes anything, and hands the chain the full path in the chosen folder.

@@ -13,6 +13,14 @@ draft releases.
 
 ### Added
 
+- **"Open the six news at the top of this page, each in its own tab, and put
+  each summary in its own Word document."** Voxling now reads the links a page
+  really has, in the order you see them (top to bottom, left to right), keeps
+  only the news stories (no menus, sign-in, comments, videos or adverts, one
+  link per story), opens exactly those as tabs, reads them and makes one
+  document each. It never makes up an article's address, says by headline which
+  stories it could not read, and if you asked for six and fewer were made, it
+  says how many are missing instead of "done".
 - **"Summarise these 5 articles, each in its own document."** Voxling reads
   several web pages in one go (by address, or the tabs you have open), keeps
   only the article text, and makes one Word document per article, each saved

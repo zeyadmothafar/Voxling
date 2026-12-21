@@ -241,7 +241,7 @@
   },
   {
     "text": "Voxling does not do that.",
-    "where": "src/voxling/brain/executor.py:353, src/voxling/brain/executor.py:443, src/voxling/brain/executor.py:905, src/voxling/brain/executor.py:471, src/voxling/skills/runner.py:1225, src/voxling/skills/runner.py:1240",
+    "where": "src/voxling/brain/executor.py:353, src/voxling/brain/executor.py:443, src/voxling/brain/executor.py:905, src/voxling/brain/executor.py:471, src/voxling/skills/runner.py:1269, src/voxling/skills/runner.py:1284",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did."
   },
   {
@@ -385,7 +385,7 @@
   },
   {
     "text": "The conversation hit a problem.",
-    "where": "src/voxling/brain/live/cascade.py:655, src/voxling/brain/live/session.py:1301, src/voxling/brain/live/session.py:1303",
+    "where": "src/voxling/brain/live/cascade.py:655, src/voxling/brain/live/session.py:1305, src/voxling/brain/live/session.py:1307",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
@@ -441,7 +441,7 @@
   },
   {
     "text": "Check your internet connection and try again.",
-    "where": "src/voxling/brain/live/gemini.py:96, src/voxling/brain/live/openai_realtime.py:167, src/voxling/brain/live/session.py:604, src/voxling/core/branding.py:96, src/voxling/voice/stt.py:273",
+    "where": "src/voxling/brain/live/gemini.py:96, src/voxling/brain/live/openai_realtime.py:167, src/voxling/brain/live/session.py:608, src/voxling/core/branding.py:96, src/voxling/voice/stt.py:273",
     "note": "hint under an error in a conversation Hint under a notice or an error: what the user can do about it."
   },
   {
@@ -751,102 +751,102 @@
   },
   {
     "text": "Voxling could not start the conversation.",
-    "where": "src/voxling/brain/live/session.py:604",
+    "where": "src/voxling/brain/live/session.py:608",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Voxling could not open the microphone or the speakers.",
-    "where": "src/voxling/brain/live/session.py:622",
+    "where": "src/voxling/brain/live/session.py:626",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Check that a microphone is connected and that Windows lets apps use it.",
-    "where": "src/voxling/brain/live/session.py:623",
+    "where": "src/voxling/brain/live/session.py:627",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation was cut off.",
-    "where": "src/voxling/brain/live/session.py:1166",
+    "where": "src/voxling/brain/live/session.py:1170",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Start it again in a moment.",
-    "where": "src/voxling/brain/live/session.py:1166",
+    "where": "src/voxling/brain/live/session.py:1170",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The camera is on. Voxling sees it instead of your screen.",
-    "where": "src/voxling/brain/live/session.py:1364",
-    "note": "Notice in the panel (and a Windows notification): what happened."
-  },
-  {
-    "text": "Say \"stop the camera\" when you're done.",
-    "where": "src/voxling/brain/live/session.py:1365",
-    "note": "Hint under a notice or an error: what the user can do about it."
-  },
-  {
-    "text": "The camera stopped sending pictures. Voxling sees your screen again.",
     "where": "src/voxling/brain/live/session.py:1368",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
-    "text": "It may have been unplugged or taken by another app.",
+    "text": "Say \"stop the camera\" when you're done.",
     "where": "src/voxling/brain/live/session.py:1369",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
+    "text": "The camera stopped sending pictures. Voxling sees your screen again.",
+    "where": "src/voxling/brain/live/session.py:1372",
+    "note": "Notice in the panel (and a Windows notification): what happened."
+  },
+  {
+    "text": "It may have been unplugged or taken by another app.",
+    "where": "src/voxling/brain/live/session.py:1373",
+    "note": "Hint under a notice or an error: what the user can do about it."
+  },
+  {
     "text": "The camera is off. Voxling sees your screen again.",
-    "where": "src/voxling/brain/live/session.py:1375",
+    "where": "src/voxling/brain/live/session.py:1379",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "The connection dropped for a moment. Voxling is back.",
-    "where": "src/voxling/brain/live/session.py:1616",
+    "where": "src/voxling/brain/live/session.py:1623",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Could not hear that",
-    "where": "src/voxling/brain/live/session.py:1923, src/voxling/controller.py:1524, src/voxling/controller.py:1531",
+    "where": "src/voxling/brain/live/session.py:1930, src/voxling/controller.py:1524, src/voxling/controller.py:1531",
     "note": "Notice in the panel (and a Windows notification): what happened. Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
     "text": "No answer yet. Check your internet connection and try again.",
-    "where": "src/voxling/brain/live/session.py:1943, src/voxling/ui/widgets.py:3618",
+    "where": "src/voxling/brain/live/session.py:1950, src/voxling/ui/widgets.py:3618",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Voxling couldn't finish this request.",
-    "where": "src/voxling/brain/live/session.py:2017",
+    "where": "src/voxling/brain/live/session.py:2024",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Say \"try again\", or say what to change.",
-    "where": "src/voxling/brain/live/session.py:2018",
+    "where": "src/voxling/brain/live/session.py:2025",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation ended after {span} of quiet.",
-    "where": "src/voxling/brain/live/session.py:2720",
+    "where": "src/voxling/brain/live/session.py:2727",
     "note": "Notice in the panel (and a Windows notification): what happened. {span} is a length of time, such as \"a minute\" Placeholders {span} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Start it again whenever you want to talk.",
-    "where": "src/voxling/brain/live/session.py:2721",
-    "note": "Hint under a notice or an error: what the user can do about it."
-  },
-  {
-    "text": "The conversation ended because it reached {span}.",
-    "where": "src/voxling/brain/live/session.py:2727",
-    "note": "Notice in the panel (and a Windows notification): what happened. {span} is the time limit, such as \"20 minutes\" Placeholders {span} are filled in by Voxling: keep them, you may move them."
-  },
-  {
-    "text": "Start a new one whenever you want to keep going.",
     "where": "src/voxling/brain/live/session.py:2728",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
+    "text": "The conversation ended because it reached {span}.",
+    "where": "src/voxling/brain/live/session.py:2734",
+    "note": "Notice in the panel (and a Windows notification): what happened. {span} is the time limit, such as \"20 minutes\" Placeholders {span} are filled in by Voxling: keep them, you may move them."
+  },
+  {
+    "text": "Start a new one whenever you want to keep going.",
+    "where": "src/voxling/brain/live/session.py:2735",
+    "note": "Hint under a notice or an error: what the user can do about it."
+  },
+  {
     "text": "Working",
-    "where": "src/voxling/brain/live/session.py:2982, src/voxling/ui/panel.py:73, src/voxling/ui/shell_live.py:49",
+    "where": "src/voxling/brain/live/session.py:2989, src/voxling/ui/panel.py:73, src/voxling/ui/shell_live.py:49",
     "note": "a one-word state beside the name Voxling at the top of the panel the live button while Voxling acts on the PC; best under ~22 characters"
   },
   {
@@ -3639,7 +3639,7 @@
   },
   {
     "text": "Voxling does not know the mode \"{mode}\", so it will not act.",
-    "where": "src/voxling/core/safety.py:1073, src/voxling/skills/runner.py:1160",
+    "where": "src/voxling/core/safety.py:1073, src/voxling/skills/runner.py:1204",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step. Placeholders {mode} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -4203,52 +4203,57 @@
   },
   {
     "text": "Voxling could not find a file like that.",
-    "where": "src/voxling/skills/chains.py:71",
-    "note": "why a step did not work"
-  },
-  {
-    "text": "Say the file's name, its type or where it is.",
-    "where": "src/voxling/skills/chains.py:72",
-    "note": "why a step did not work"
-  },
-  {
-    "text": "Voxling cannot read the text of this kind of file.",
-    "where": "src/voxling/skills/chains.py:73",
-    "note": "why a step did not work"
-  },
-  {
-    "text": "No workbook is open in Excel. Say which file to use.",
-    "where": "src/voxling/skills/chains.py:74",
-    "note": "why a step did not work"
-  },
-  {
-    "text": "Several workbooks are open in Excel. Say which one to use.",
-    "where": "src/voxling/skills/chains.py:75",
-    "note": "why a step did not work"
-  },
-  {
-    "text": "Say which files to attach.",
     "where": "src/voxling/skills/chains.py:76",
     "note": "why a step did not work"
   },
   {
-    "text": "Voxling stopped part-way through this job.",
+    "text": "Say the file's name, its type or where it is.",
     "where": "src/voxling/skills/chains.py:77",
-    "note": "why a job of several steps did not finish"
+    "note": "why a step did not work"
   },
   {
-    "text": "More than one file has that name. Give its full path.",
+    "text": "Voxling cannot read the text of this kind of file.",
     "where": "src/voxling/skills/chains.py:78",
     "note": "why a step did not work"
   },
   {
+    "text": "No workbook is open in Excel. Say which file to use.",
+    "where": "src/voxling/skills/chains.py:79",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "Several workbooks are open in Excel. Say which one to use.",
+    "where": "src/voxling/skills/chains.py:80",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "Say which files to attach.",
+    "where": "src/voxling/skills/chains.py:81",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "Voxling stopped part-way through this job.",
+    "where": "src/voxling/skills/chains.py:82",
+    "note": "why a job of several steps did not finish"
+  },
+  {
+    "text": "More than one file has that name. Give its full path.",
+    "where": "src/voxling/skills/chains.py:83",
+    "note": "why a step did not work"
+  },
+  {
     "text": "That did not work because of a problem inside Voxling.",
-    "where": "src/voxling/skills/chains.py:79, src/voxling/skills/runner.py:86",
+    "where": "src/voxling/skills/chains.py:84, src/voxling/skills/runner.py:86",
     "note": "why a step did not work"
   },
   {
     "text": "Say what each document should hold.",
-    "where": "src/voxling/skills/chains.py:80",
+    "where": "src/voxling/skills/chains.py:85",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "Voxling found no news stories on that page.",
+    "where": "src/voxling/skills/chains.py:796",
     "note": "why a step did not work"
   },
   {
@@ -6268,16 +6273,16 @@
   },
   {
     "text": "Voxling could not tell how risky this is, so it asks first.",
-    "where": "src/voxling/skills/runner.py:1710, src/voxling/skills/runner.py:1708"
+    "where": "src/voxling/skills/runner.py:1754, src/voxling/skills/runner.py:1752"
   },
   {
     "text": "Voxling could not check your app permissions, so it did not do this.",
-    "where": "src/voxling/skills/runner.py:1724",
+    "where": "src/voxling/skills/runner.py:1768",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Use {skill}",
-    "where": "src/voxling/skills/runner.py:1983",
+    "where": "src/voxling/skills/runner.py:2115",
     "note": "a step in the list of what Voxling did; {skill} is a skill name such as files.write Placeholders {skill} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -6636,7 +6641,7 @@
   },
   {
     "text": "That web address is too long.",
-    "where": "src/voxling/skills/web.py:165, src/voxling/skills/web.py:571"
+    "where": "src/voxling/skills/web.py:165, src/voxling/skills/web.py:583"
   },
   {
     "text": "A web address cannot contain spaces; search for it instead.",
@@ -6679,7 +6684,7 @@
   },
   {
     "text": "This address is on this PC or your local network (such as a router), so Voxling asks first.",
-    "where": "src/voxling/skills/web.py:317, src/voxling/skills/web_read.py:818"
+    "where": "src/voxling/skills/web.py:317, src/voxling/skills/web_links.py:577, src/voxling/skills/web_read.py:907"
   },
   {
     "text": "the pages",
@@ -6687,73 +6692,97 @@
   },
   {
     "text": "Voxling could not tell which program your browser is, so it cannot open new empty tabs. Say which browser to use.",
-    "where": "src/voxling/skills/web.py:419"
+    "where": "src/voxling/skills/web.py:429"
   },
   {
     "text": "the page",
-    "where": "src/voxling/skills/web.py:573, src/voxling/skills/web.py:401, src/voxling/skills/web.py:406"
+    "where": "src/voxling/skills/web.py:585, src/voxling/skills/web.py:401, src/voxling/skills/web.py:406"
   },
   {
     "text": "Say what to search for.",
-    "where": "src/voxling/skills/web.py:604"
+    "where": "src/voxling/skills/web.py:616"
   },
   {
     "text": "That search is too long.",
-    "where": "src/voxling/skills/web.py:606"
+    "where": "src/voxling/skills/web.py:618"
   },
   {
     "text": "Voxling cannot search \"{site}\".",
-    "where": "src/voxling/skills/web.py:608",
+    "where": "src/voxling/skills/web.py:620",
     "note": "Placeholders {site} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "\"{domain}\" is not a website name.",
-    "where": "src/voxling/skills/web.py:612",
+    "where": "src/voxling/skills/web.py:624",
     "note": "Placeholders {domain} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "the search",
-    "where": "src/voxling/skills/web.py:635"
+    "where": "src/voxling/skills/web.py:647"
   },
   {
     "text": "\"{address}\" in {field} is not an email address.",
-    "where": "src/voxling/skills/web.py:670",
+    "where": "src/voxling/skills/web.py:682",
     "note": "Placeholders {address}, {field} are filled in by Voxling: keep them, you may move them. {address} is a web address."
   },
   {
     "text": "The subject cannot have line breaks.",
-    "where": "src/voxling/skills/web.py:685, src/voxling/skills/webmail.py:1592, src/voxling/skills/webmail.py:1505"
+    "where": "src/voxling/skills/web.py:697, src/voxling/skills/webmail.py:1592, src/voxling/skills/webmail.py:1505"
   },
   {
     "text": "The email is too long to open this way; shorten the text, or use the office skills to draft it in Outlook.",
-    "where": "src/voxling/skills/web.py:692"
+    "where": "src/voxling/skills/web.py:704"
   },
   {
     "text": "Windows has no email app set for new emails, so Voxling opened nothing. Say which to use: Gmail or Outlook on the web in your browser, or Outlook on this PC.",
-    "where": "src/voxling/skills/web.py:697"
+    "where": "src/voxling/skills/web.py:709"
   },
   {
     "text": "a new email",
-    "where": "src/voxling/skills/web.py:717, src/voxling/skills/webmail.py:1628"
+    "where": "src/voxling/skills/web.py:729, src/voxling/skills/webmail.py:1628"
+  },
+  {
+    "text": "No web page is open in a browser. Open the page first, or say its address.",
+    "where": "src/voxling/skills/web_links.py:54",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "No open browser tab matches that. Say the tab's title or the page's address.",
+    "where": "src/voxling/skills/web_links.py:55",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "Voxling found no links on that page.",
+    "where": "src/voxling/skills/web_links.py:56",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "Voxling found no news stories among the links on that page.",
+    "where": "src/voxling/skills/web_links.py:57",
+    "note": "why a step did not work"
+  },
+  {
+    "text": "Something went wrong while reading the page's links.",
+    "where": "src/voxling/skills/web_links.py:668"
   },
   {
     "text": "Say which pages to read: their addresses, or the tabs that are open.",
-    "where": "src/voxling/skills/web_read.py:81",
+    "where": "src/voxling/skills/web_read.py:89",
     "note": "why a step did not work"
   },
   {
     "text": "No browser tabs with web pages are open.",
-    "where": "src/voxling/skills/web_read.py:82",
+    "where": "src/voxling/skills/web_read.py:90",
     "note": "why a step did not work"
   },
   {
     "text": "Voxling could not read any of those pages.",
-    "where": "src/voxling/skills/web_read.py:83",
+    "where": "src/voxling/skills/web_read.py:91",
     "note": "why a step did not work"
   },
   {
     "text": "Something went wrong while reading the pages.",
-    "where": "src/voxling/skills/web_read.py:927"
+    "where": "src/voxling/skills/web_read.py:1019"
   },
   {
     "text": "Voxling did not find a new email open in Gmail or Outlook on the web. Open a new email first, or ask Voxling to write one.",
