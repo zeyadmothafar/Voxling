@@ -82,9 +82,10 @@ each sentence as it is written. `brain/live/voice_parts.py` picks the hearing an
 the voice per provider (Settings `live_engine`, `live_hear`, `live_speak`).
 
 ```
-MicStream (16 kHz) -> EchoGuard -> GeminiLiveBackend.send_audio
+MicStream (16 kHz) -> EchoCanceller -> EchoGuard -> GeminiLiveBackend.send_audio
 screen (change-gated, <= 1 fps) ->            .send_frame
                                               .events() -> audio  -> SpeakerStream (24 kHz)
+                                                                          -> EchoCanceller (reference)
                                                         -> text   -> captions
                                                         -> tool calls -> LiveSession tools
                                                                           -> Executor, SafetyGate, UI Automation
@@ -98,6 +99,7 @@ screen (change-gated, <= 1 fps) ->            .send_frame
 | Session | `brain/live/session.py` | pumps, states, captions, the cost guard, tool dispatch |
 | Tools | `brain/live/tools.py`, `resolve.py` | `act`, `look`, `find`, `check`, `say`, `draw`, `confirm`, `task`, `screen_job` (see The screen worker), `mode`, `skill` (see Background skills) |
 | Audio | `voice/stream.py` | continuous capture and playback, barge-in flush, the echo guard |
+| Echo, voice detection | `voice/echo.py` | WebRTC echo cancellation between speaker and microphone; Silero VAD in numpy ("Smart" voice detection); `make_echo_parts`, `make_detector` |
 
 Rules that keep it safe and cheap:
 
@@ -112,9 +114,17 @@ Rules that keep it safe and cheap:
 - A conversation is billed while it is open, so the session ends itself after
   `live_silence_end_s` of silence and after `live_max_minutes` at most. Frames
   are sent only when the screen changed.
-- Gemini detects speech and interruptions. The local `SpeechDetector` drives
-  the interface and gates microphone audio when Strong filter is on. In speaker
-  mode, `EchoGuard` uses recent output levels to reject delayed playback.
+- Gemini detects speech and interruptions. The local `SpeechDetector` (or
+  `SmartDetector`, Settings > Conversation > Voice detection) drives the
+  interface and gates microphone audio when Strong filter is on. In speaker
+  mode, `EchoCanceller` (WebRTC AEC3, Settings > Conversation > Echo
+  cancellation) removes Voxling's voice from the microphone on the
+  microphone's audio thread, with every block the speaker plays as its
+  reference; `EchoGuard` then works on what is left, using recent output
+  levels to reject delayed playback, and sends the chunks it held back while
+  deciding with the one that opened it. Without the canceller (headphones,
+  turned off, or a library that failed: logged once) the guard works alone,
+  as before.
 - Barge-in is also local: the service sends audio faster than it is spoken, so
   a finished answer can sit whole in the speaker's queue with nothing left for
   the service to interrupt. When `EchoGuard` opens for the user's voice
