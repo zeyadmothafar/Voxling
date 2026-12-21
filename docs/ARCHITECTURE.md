@@ -582,7 +582,12 @@ delegated job.
    Desktop Duplication) hand over pictures the compositor already made, so a grab
    there takes only one composed after the windows were left out
    (`_OwnWindowsHidden.fresh_after`), waiting up to `FRESH_WAIT_MS`, and goes
-   through GDI when none comes. Every backend's pixels go through the same masking
+   through GDI when none comes. The compositor still applies the exclusion a frame
+   or two late (a frame it was already making shows the windows), while GDI applies
+   it at once, so where the windows were (`_OwnWindowsHidden.rects_in`, plus
+   `OWN_PAD` for shadows) the GPU picture is copied again through GDI before the
+   windows are shown again (`ScreenCapture._cover_with_gdi`); if GDI cannot, the
+   whole grab is GDI. Every backend's pixels go through the same masking
    (`encode_frame` / `image_bgrx`) before anything is encoded.
    The glass is then made from the screen around each window (`glass.ambient_behind`).
    Windows refuses that call (error 8) for a see-through window drawn through
