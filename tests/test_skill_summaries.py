@@ -562,3 +562,39 @@ def test_the_skills_take_summary_and_language():
         assert props["summary"]["type"] == "boolean" and props["language"]["type"] == "string"
     props = REGISTRY[ARTICLES].params["properties"]
     assert props["only_read"]["type"] == "boolean" and "language" in props
+
+
+def test_the_mail_arguments_live_sends_are_put_right_before_they_are_checked(home, model):
+    # the probe of 21 Dec 2026: three calls refused before this one worked
+    fakes = Fakes()
+    book = make_xlsx(home / "Desktop" / "Sales.xlsx")
+    _mail_fakes(fakes, book)
+    r = make_runner(home, fakes)
+    out = chain_call(r, MAIL, {"service": "Gmail", "find": "Sales.xlsx", "to": "sam@example.com; kim@example.com",
+                               "summarise": True})
+    assert out["ok"], out["summary"]
+    assert fakes.args("files.find")["name"] == "*Sales*xlsx*"
+    draft = fakes.args("web.mail_draft")
+    assert draft["service"] == "gmail" and draft["to"] == ["sam@example.com", "kim@example.com"]
+    assert draft["body"].startswith("Summary of story x") and draft["attachments"] == [str(book)]
+
+
+def test_summarize_true_on_the_articles_is_what_they_do_anyway_and_false_only_reads():
+    from voxling.skills.base import REGISTRY, load_all
+
+    load_all()
+    tidy = REGISTRY[ARTICLES].normalize
+    assert tidy({"count": 6, "summarize": True}) == {"count": 6}
+    assert tidy({"count": 6, "summary": False}) == {"count": 6, "only_read": True}
+
+
+def test_a_name_open_in_excel_is_read_from_excel_never_from_word(home, model):
+    fakes = Fakes()
+    fakes.results["office.excel_read"] = SkillResult(True, "Read.", {"workbook": "Sales.xlsx", "sheet": "S",
+                                                                     "values": [["Month", "Sales"], ["Jan", 5]]})
+    fakes.results["web.mail_draft"] = SkillResult(True, "Drafted. Not sent.", {}, verified=True, seen="ok")
+    r = make_runner(home, fakes)
+    out = chain_call(r, MAIL, {"service": "gmail", "attachments": ["Sales.xlsx"], "summary": True})
+    assert out["ok"], out["summary"]
+    assert "office.word_read" not in fakes.names() and fakes.args("office.excel_read") == {"workbook": "Sales.xlsx"}
+    assert "Month\tSales\nJan\t5" in model.texts()[0]

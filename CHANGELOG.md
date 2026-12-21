@@ -13,6 +13,12 @@ draft releases.
 
 ### Added
 
+- **Summaries without the stall.** "Summarise each of these six news stories
+  into its own Word document" and "put a summary of this file in the email
+  body" now finish in one step: Voxling reads the pages or the files and writes
+  the summaries with your text model, in your language, then makes the
+  documents or the draft. Before, the voice conversation sometimes stopped right
+  at that step. Each summary shows on the spending meter.
 - **Scrolling and reading costs fewer replies.** When Voxling scrolls a window
   in a conversation, what is now on screen comes back with the step, so it no
   longer has to look again before reading it. On the cost bench a "scroll this

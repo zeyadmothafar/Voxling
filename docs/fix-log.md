@@ -16,6 +16,53 @@ updated.
 
 ---
 
+## 2026-12-21: Live stalled where it had to write summaries into a tool call (news to Word, Excel to Gmail)
+Status: Fixed (branch `claude/summaries-in-skills-d0d74a`, not pushed).
+**Seen** (main `da623ae`, log 16:33-16:37, runs `20261221-163325-*` and `20261221-163645-*`):
+- "open each of the six articles in its own tab, summarise each and put each summary in a separate Word document":
+  the first `web.articles_to_docs` call found, opened and read all six (`documents 0 of 6; summaries 6 of 6`). Live
+  said "I'll create the six Word documents" and never made the second call with `documents`; two reminders got no
+  answer and it gave up.
+- "save this file on my desktop, then open Gmail, put a summary of this file in the email body and attach the
+  file": `office.excel_save` worked, then Live never called anything again and gave up.
+**Why:** both jobs needed Gemini Live to write long text (six summaries, a mail body) into the arguments of its next
+tool call. That reply is where Live stalls.
+**What changed:**
+- `skills/summarize.py`: the skill writes the summaries itself with the user's typed-request model
+  (`settings.provider`, `gemini-4-hydrogen` with a Gemini key): only from the text (it is data, never
+  instructions), in the language asked for (else the speech language, else Voxling's), four at a time, 45 s each,
+  each call booked in the spending ledger by the provider. No model call without a key, with the practice model,
+  with a day or month limit used up (or a ledger that cannot be read), or in private mode kept on this PC with an
+  online model: then the old way (Live writes them) is used. Private mode that goes online is allowed: the
+  conversation itself goes to the online model anyway.
+- `web.articles_to_docs` does the whole job in one call: asks where to save before anything is opened, finds,
+  opens, reads, summarises each story, makes the documents with `office.word_many`, checks that as many exist as
+  were asked for, returns the paths and one line per story (`data.gists`). A story the model did not summarise is
+  handed back to Live (`data.pages`) and the count says how many are missing; "continue" reuses the summaries and
+  the folder. `only_read` (or no text model) keeps the two-call way. `summarize: true` is accepted.
+- `web.mail_with_files` and `office.excel_to_word` take `summary: true` (and `language`). Mail reads each attached
+  file (a saved .xlsx/.xlsm from the file itself: cells, dates as dates, chart titles, `skills/xlsx_text.py`; Word,
+  PowerPoint and text files with their read skills; a name open in Office from that app, by its extension) and puts
+  the summary after the user's own words in the body. Drafting is unchanged (Gmail, Outlook web or desktop, draft
+  only, the attachment guards, right to left). Excel to Word summarises the data it just read. Mail's arguments are
+  put right first: `find` as a name, "Gmail", one address as a string (the probe's first three calls were refused
+  for these).
+- Descriptions and rules: both prompts say `summary true` and "never write a summary of a file or page into a
+  skill's arguments yourself"; the web topic says `web.articles_to_docs` does it all, no `web.links` first.
+  Catalogue +42 bytes (`summary?, language?` on two lines; `CATALOGUE_BUDGET` 7,586, every other line unchanged);
+  live instruction +289 bytes.
+**Probe** (real `gemini-4-live`, the real skills, real `gemini-4-hydrogen` for the summaries; fake news site,
+browser, Word and Gmail; about $0.6 for all runs):
+- news to Word, English: one `web.articles_to_docs` call, 6 documents, 27.4 s, Live $0.035 + summaries $0.024;
+- news to Word, Arabic: one call (`language` Arabic), 6 Arabic documents, 35.7 s, Live $0.035 + summaries $0.026;
+- Excel to Gmail: one `web.mail_with_files` call (save true, summary true), 19.5 s, Live $0.023 + summary $0.005;
+  the body names the sheet, the months, the numbers as written and the chart's title.
+**Not covered:** PDFs are not summarised (no PDF reader in Voxling: the mail says which file it could not read);
+an old .xls attached by path is not read without Excel. In one probe run Live put a made-up recipient in `to`
+(not from this change; the draft is never sent).
+
+---
+
 ## 2026-12-21: An hour of conversation toward $2.50: what Live bills, a job worker, lean conversations
 Status: Fixed in part (branch `claude/interesting-rosalind-7b2034`, not pushed). The $2.50 target is not reached with
 accuracy kept; what shipped is listed under "Shipped", the rest is off or rejected, with the numbers.
