@@ -17,7 +17,7 @@ updated.
 ---
 
 ## 2026-12-21: A start hung for five minutes behind "Paused"; Voxling must never stay stuck
-Status: Fixed (branch `claude/never-stuck-faac01`, not pushed).
+Status: Fixed (branch `claude/never-stuck-faac01`; merged into main and pushed in `cdb1fc8`, full suite 8,562 passed).
 **Seen** (main `25bbf1d`, `voxling.log` 18:44-18:49): the user's mouse paused Voxling during a burst in Teams
 ("the user used the mouse during a burst; paused", 18:44:18), Live withdrew a tool call and the conversation ended
 (18:44:20). Two starts at 18:44:42 and 18:44:45 logged "echo cancellation on" and "live instruction", then nothing
@@ -76,7 +76,7 @@ every thread's stack.
 ---
 
 ## 2026-12-21: "a chart for debts and a chart for assets" made one chart of both, and passed as done
-Status: Fixed (branch `claude/separate-charts-1e85f0`, not pushed).
+Status: Fixed (branch `claude/separate-charts-1e85f0`; merged into main and pushed in `cdb1fc8`, full suite 8,562 passed).
 **Seen** (main `25bbf1d`, log 18:35-18:39, run `20261221-183526-*`): on Month | Debt ($M) | Assets ($M), "two
 charts, one for debts and one for assets": `office.excel_chart` made A1:B61 (Debts), then A1:C61 (both series),
 later C1:C61 (Assets, no month labels). Three calls "failed after 0 ms"; one `excel_chart_update` was invalid
@@ -119,7 +119,7 @@ two charts read back in 230 ms, the user's failed ranges, label places).
 ---
 
 ## 2026-12-21: "Create an event tomorrow at 4 pm called X" was clicked through the Teams calendar, on the wrong day
-Status: Fixed (branch `claude/calendar-events-4f1635`, not pushed).
+Status: Fixed (branch `claude/calendar-events-4f1635`; merged into main and pushed in `cdb1fc8`, full suite 8,562 passed).
 **Seen** (main `25bbf1d`, log 18:41-18:44, runs `20261221-184110-*` and `20261221-184325-*`): with the Teams calendar
 in front, "create a new event for tomorrow Tuesday at 4 pm and name it dummy event". Live clicked "Create a new event"
 and typed through the new Teams screen with `act`, `look` and `find` (reading the window's text failed: Teams is a
@@ -175,7 +175,7 @@ for the read-back: the user's own Teams was not touched. Outlook on the web's co
 Microsoft either.
 
 ## 2026-12-21: Live stalled where it had to write summaries into a tool call (news to Word, Excel to Gmail)
-Status: Fixed (branch `claude/summaries-in-skills-d0d74a`, not pushed).
+Status: Fixed (branch `claude/summaries-in-skills-d0d74a`; merged into main and pushed in `25bbf1d`).
 **Seen** (main `da623ae`, log 16:33-16:37, runs `20261221-163325-*` and `20261221-163645-*`):
 - "open each of the six articles in its own tab, summarise each and put each summary in a separate Word document":
   the first `web.articles_to_docs` call found, opened and read all six (`documents 0 of 6; summaries 6 of 6`). Live
@@ -222,7 +222,7 @@ an old .xls attached by path is not read without Excel. In one probe run Live pu
 ---
 
 ## 2026-12-21: "Open the Wikipedia page for X, scroll to the section about Y" stalled after the search
-Status: Fixed (branch `claude/search-links-07a70d`, not pushed).
+Status: Fixed (branch `claude/search-links-07a70d`; merged into main and pushed in `25bbf1d`).
 **Seen** (21 Dec 16:31, main `da623ae`): "Open the Wikipedia page for the Roman Empire, scroll down to the section
 about its fall and tell me what it says". Live called `web.search` ("Roman Empire Wikipedia"), Google's results opened
 in Chrome, then it repeated itself after two reminders and gave up: "I've searched for it in Chrome, but haven't
@@ -263,7 +263,7 @@ form, Live stopped after the page opened and needed two reminders.
 ---
 
 ## 2026-12-21: A request that stopped after one step got a reminder Live ignored
-Status: Fixed (branch `claude/next-step-nudge-7ceef2`, not pushed).
+Status: Fixed (branch `claude/next-step-nudge-7ceef2`; merged into main and pushed in `25bbf1d`).
 **Seen** (user's PC, main `da623ae`, log 16:31-16:37): three of four multi-step requests did one step (`web.search`;
 `web.articles_to_docs` read six stories and made no document; `office.excel_save`), the request check said
 "unfinished", and the plain reminder ("the request is not finished yet, continue only the missing steps") moved
