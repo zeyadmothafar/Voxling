@@ -84,7 +84,7 @@ class Link:
 # =========================================================================== addresses
 
 _WRAP_KEYS = ("url", "u", "q", "dest", "destination", "target", "redirect", "redirect_url", "to", "link", "href",
-              "goto", "out", "r")
+              "goto", "out", "r", "uddg")
 _TRACKING = re.compile(r"^(?:utm_\w+|ref|ref_src|ref_url|referrer|guccounter|guce_\w+|ncid|cmpid|cmp|ocid|fbclid|gclid|"
                        r"dclid|msclkid|mc_cid|mc_eid|src|smid|smtyp|partner|taid|cvid|ei|sr_share|soc_src|soc_trk|"
                        r"tracking|trk|yptr|_ga|_gl|igshid|spm|share|from|via|at_\w+|xtor|ito|icid|intcmp|traffic_source)$",
@@ -101,6 +101,8 @@ def unwrap(url: str) -> str:
         m = re.search(r"/RU=([^/]+)/R[KS]=", parts.path)  # Yahoo's click tracker
         if m:
             inner = unquote(m.group(1))
+        elif host.endswith("bing.com") and parts.path.startswith("/ck/"):
+            inner = _bing_target(parts.query)
         else:
             for key, value in parse_qsl(parts.query, keep_blank_values=False):
                 if key.lower() in _WRAP_KEYS and re.match(r"^https?(?::|%3A)//", value, re.I):
@@ -111,6 +113,21 @@ def unwrap(url: str) -> str:
             return url
         url = inner
     return url
+
+
+def _bing_target(query: str) -> str:
+    """Where Bing's click tracker (``bing.com/ck/a?...&u=a1<base64 of the address>``) leads; "" when unknown."""
+    import base64
+    import binascii
+
+    for key, value in parse_qsl(query):
+        if key == "u" and value.startswith("a1"):
+            raw = value[2:]
+            try:
+                return base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-8")
+            except (binascii.Error, UnicodeDecodeError, ValueError):
+                return ""
+    return ""
 
 
 def page_key(url: str) -> str:
@@ -450,13 +467,13 @@ def _from_uia_rows(rows: list[Any]) -> list[Link]:
     return links
 
 
-def _browser_windows() -> list[Any]:
-    """The browser windows, front first. A window without a title is one of the browser's own helper windows
-    (Chrome has two on a fresh desktop), never a page."""
+def _browser_windows(only: str = "") -> list[Any]:
+    """The browser windows, front first (``only``: that browser's, e.g. "chrome"). A window without a title is one
+    of the browser's own helper windows (Chrome has two on a fresh desktop), never a page."""
     out = []
     for w in web_read.WINDOWS():
         app = str(getattr(w, "app", "") or "").lower().removesuffix(".exe")
-        if app in web_read.BROWSER_APPS and str(getattr(w, "title", "") or "").strip():
+        if app in web_read.BROWSER_APPS and str(getattr(w, "title", "") or "").strip() and app == (only or app):
             out.append((w, app))
     return out
 
@@ -469,9 +486,10 @@ def _match_tab(wanted: str, name: str) -> float:
     return len(a & b) / len(a)
 
 
-def from_browser(uia: Any, tab: str = "") -> Page:
-    """The links of the page in front of the frontmost browser window, or of the open tab ``tab`` names."""
-    windows = _browser_windows()
+def from_browser(uia: Any, tab: str = "", only: str = "") -> Page:
+    """The links of the page in front of the frontmost browser window, or of the open tab ``tab`` names
+    (``only``: in that browser's windows, e.g. "chrome")."""
+    windows = _browser_windows(only)
     if not windows:
         return Page(why=NO_PAGE)
     target = None  # (window, app, tab element or None, the element to select again afterwards)

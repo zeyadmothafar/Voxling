@@ -1529,6 +1529,79 @@ class UIAElements:
                 continue
         return {"url": page, "links": links}
 
+    def document_headings(self, hwnd: int, limit: int = 300) -> list[tuple[str, int]]:
+        """The headings of the page window ``hwnd`` shows, in page order: ``[(text, level 1-9), ...]`` (the
+        HeadingLevel property Chrome, Edge, Brave and Firefox give their h1-h6). [] when none can be read."""
+        try:
+            return list(self._submit(lambda ctx: self._document_headings(ctx, int(hwnd), int(limit))[0],
+                                     HARD_BUDGET_S * 3 + 3.0) or [])
+        except UIAError as exc:
+            self.last_error = str(exc)
+            log.info("document headings: %s", exc)
+            return []
+
+    def scroll_to_heading(self, hwnd: int, text: str) -> bool:
+        """Scroll the page window ``hwnd`` shows so its heading ``text`` is in view (the heading's ScrollItem
+        pattern: no click, key or mouse wheel). False when no such heading can be scrolled to."""
+        try:
+            return bool(self._submit(lambda ctx: self._scroll_to_heading(ctx, int(hwnd), str(text)),
+                                     HARD_BUDGET_S * 3 + 3.0))
+        except UIAError as exc:
+            self.last_error = str(exc)
+            log.info("scroll to heading: %s", exc)
+            return False
+
+    @staticmethod
+    def _document_headings(ctx: _Ctx, hwnd: int, limit: int) -> tuple[list[tuple[str, int]], list[Any]]:
+        U = ctx.U
+        doc = UIAElements._find_document(ctx, hwnd)
+        if not doc:
+            return [], []
+        level_id = int(getattr(U, "UIA_HeadingLevelPropertyId", 30173))
+        none = int(getattr(U, "HeadingLevel_None", 80050))
+        req = getattr(ctx, "_req_headings", None)
+        if req is None:
+            req = ctx.auto.CreateCacheRequest()
+            req.AddProperty(ctx.pid["Name"])
+            req.AddProperty(level_id)
+            req.TreeScope = U.TreeScope_Element
+            ctx._req_headings = req  # type: ignore[attr-defined]
+        cond = ctx.auto.CreateNotCondition(ctx.auto.CreatePropertyCondition(level_id, none))
+        found = doc.FindAllBuildCache(U.TreeScope_Descendants, cond, req)
+        out: list[tuple[str, int]] = []
+        elements: list[Any] = []
+        for i in range(min(int(found.Length if found else 0), limit)):
+            try:
+                el = found.GetElement(i)
+                level = int(el.GetCachedPropertyValue(level_id) or none) - none
+                name = _WS.sub(" ", str(el.CachedName or "")).strip()
+            except (ctx.COMError, OSError, ValueError, TypeError):
+                continue
+            if name and 1 <= level <= 9:
+                out.append((name[:300], level))
+                elements.append(el)
+        return out, elements
+
+    @staticmethod
+    def _scroll_to_heading(ctx: _Ctx, hwnd: int, text: str) -> bool:
+        want = _WS.sub(" ", text).strip().casefold()
+        if not want:
+            return False
+        names, elements = UIAElements._document_headings(ctx, hwnd, 600)
+        at = next((i for i, (name, _level) in enumerate(names) if name.casefold() == want), -1)
+        if at < 0:  # a heading whose text the page shows with a little more ("History[edit]")
+            at = next((i for i, (name, _level) in enumerate(names) if name.casefold().startswith(want)), -1)
+        if at < 0:
+            return False
+        try:
+            item = ctx.pattern(elements[at], "ScrollItem")
+            if item is None:
+                return False
+            item.ScrollIntoView()
+            return True
+        except (ctx.COMError, OSError, ValueError):
+            return False
+
     def close(self) -> None:
         """Stop the COM thread. Elements from earlier snapshots become unusable."""
         with self._lock:
