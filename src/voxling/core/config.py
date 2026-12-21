@@ -126,6 +126,12 @@ class Settings:
     allow_all: str = "off"
     confirm_timeout_s: int = 30  # an unanswered confirmation is denied after this
     pointer_tolerance_px: int = 6  # pointer drift below this is not "the user took over"
+    # The real mouse is borrowed for a moment (win.handback): after each burst of steps the pointer goes back where
+    # it was, and the window that was in front comes back when that is safe.
+    mouse_handback: bool = True
+    # The user's own mouse or keyboard use pauses a burst until they say "continue". Always on while Allow
+    # everything is on (core.allow_all): then the user's touch is the only brake besides Esc twice.
+    pause_on_touch: bool = True
     # Background skills (voxling.skills): jobs done directly (files, Office, settings, apps) instead
     # of through the screen. Off: every job goes through the screen.
     skills_enabled: bool = True

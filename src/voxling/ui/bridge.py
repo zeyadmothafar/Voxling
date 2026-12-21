@@ -97,6 +97,7 @@ class Bridge(QObject):
     allowAllChanged = Signal(str)  # Allow everything is "off", on for this "session" or "always" (core.allow_all)
     allowAllOffered = Signal()  # the user said "allow everything": show its warning (only that turns it on)
     shareChanged = Signal(dict)  # see module docstring: one window shared, or the whole screen
+    mouseHeld = Signal(dict)  # {"held": bool}: Voxling holds the real mouse now (win.handback; the marker by the pointer)
 
     # ----- UI -> controller -------------------------------------------------
     submitRequested = Signal(str)  # the user typed a request

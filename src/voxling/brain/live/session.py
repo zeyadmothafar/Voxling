@@ -90,6 +90,11 @@ REPLY_GRACE_S = 12.0  # one bounded wait after asking for the missing reply
 REPLY_TEXT = ("(Voxling: no reply reached the user. Acknowledge their latest request aloud and continue "
               "only unfinished work. If anything is unclear, ask them to repeat it. "
               "Never repeat an action or treat this reminder as approval.)")
+PAUSE_NOTE = ("[Voxling] The user just used the mouse or keyboard while Voxling was using them, so Voxling paused "
+              "(it let go and did not finish the step). Tell them once, in one short sentence in their language, "
+              "with this meaning: \"{message}\" Then wait: real mouse and keyboard steps go on only after they say "
+              "continue, and a step tried before that answers \"paused\". If they ask for something else instead, "
+              "do that.")
 _CANCEL_TEXT = {
     "stop": "The user pressed Esc twice to stop this. Don't retry unless they ask.",
     "takeover": ("Stopped: the real mouse or keyboard was used while Voxling was acting, so Voxling let go. "
@@ -804,6 +809,11 @@ class LiveSession:
         The conversation stays open. Callable from any thread.
         """
         self._soon(self._stop_actions_now)
+
+    def user_paused(self, message: str) -> None:
+        """The user's touch paused Voxling while it held the mouse or keyboard (``win.handback``): the model
+        says so once, in the user's language, and waits for their "continue". Call on the brain's loop."""
+        self.note(PAUSE_NOTE.format(message=message))
 
     def user_took_over(self) -> bool:
         """Real mouse or keyboard input arrived. True if it cancelled an action using real input.
@@ -1676,12 +1686,28 @@ class LiveSession:
             if said is not None:
                 self._allow_all_said(said)  # never a job: voice only offers Allow everything
                 return
+            self._answer_pause(line)
             self._history.record("heard", line)
             if self._running:
                 self._spawn(self._local_memory(line))
             asked = self._timing_asking()
             self.tools.on_user_line(line)
             self._new_job(line, answer=self._timing_answered(asked))
+
+    def _answer_pause(self, line: str) -> None:
+        """While the user's touch has Voxling paused: their "continue" lets the real mouse and keyboard go on;
+        anything else they ask ends the paused work. Only the user's own line does this, never the model."""
+        from ...win.handback import is_filler, is_resume, keeper_of
+
+        keeper = keeper_of(getattr(self.d, "input_backend", None))
+        if keeper is None or not keeper.paused:
+            return
+        if is_resume(line):
+            keeper.resume()
+            self.note("[Voxling] The user said continue: carry on with the request where it paused. Look at the "
+                      "screen first; repeat a step only if it did not finish.")
+        elif not is_filler(line):
+            keeper.abandon()
 
     def _phrase_switch(self, line: str) -> str | None:
         """What a finished line asks of private mode as a whole sentence (``private.match_phrase``).

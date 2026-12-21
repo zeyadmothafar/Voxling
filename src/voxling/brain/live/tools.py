@@ -2655,6 +2655,7 @@ class LiveTools:
             mode=self.settings.mode, frame=obs.frame, table=obs.table, window=obs.window,
             recent_text=self.recent_text, should_stop=lambda: self.h.halted,
             request=self.last_user_line[0] if self.last_user_line is not None else "", copied=self._copied,
+            wait_on_pause=False,  # paused by the user's touch: the model hears it at once and waits for their word
         )
         self.cur_ctx = ctx
         raised = asyncio.Event()

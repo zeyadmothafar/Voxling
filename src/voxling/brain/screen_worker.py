@@ -43,6 +43,7 @@ from ..core.commands import parse_line
 from ..core.text import N_
 from ..core.types import ActionResult, Command, Element, ElementTable, Frame, Usage, WindowInfo
 from .computer_use import CONTROL, CONTROL_ACTIONS, FINISH, ZOOM, Action, ComputerUseError, Picture, request_text
+from ..win.handback import give_back
 from .executor import UNCHECKED, TurnContext
 
 log = logging.getLogger("voxling.worker")
@@ -64,6 +65,7 @@ STALE_NOTE = 3  # turns in a row that changed nothing: the model is told to try 
 STALE_END = 5  # ... and then the job ends as not done, rather than burning time and money
 
 STOPPED = N_("Stopped.")
+POINTER_QUESTION = N_("Use the mouse and keyboard for this job")  # tr: a question's title: may Voxling use the real mouse and keyboard for a whole job on the screen
 
 
 @dataclass
@@ -445,12 +447,13 @@ class ScreenWorker:
             return ActionResult(False, error="cancelled", detail=STOPPED)
         cmd = parse_line(line)
         ctx = self._ctx(shot)
-        if not self.pointer_ok and ctx.mode == "background" and cmd.verb not in ("wait",):
-            allowed = await self._ask_pointer(cmd, ctx)
-            if allowed is not True:
-                return allowed
-            ctx.drive_ok = True
+        if not self.pointer_ok and ctx.mode == "background":
+            # Prefer no mouse: the executor tries UI Automation first, and only a step that truly needs the real
+            # mouse or keyboard asks, once for the whole job, with the job's own question.
+            ctx.drive_label = POINTER_QUESTION
         result = await self.executor.run(cmd, ctx)
+        if ctx.drive_granted:
+            self.pointer_ok = True
         self.recent_text = ctx.recent_text
         return result
 
@@ -460,9 +463,8 @@ class ScreenWorker:
         allow = getattr(self.executor, "_allow_drive", None)
         if allow is None:
             return ActionResult(False, error="needs_drive", detail="This job needs your mouse and keyboard.")
-        label = N_("Use the mouse and keyboard for this job")  # tr: a question's title: may Voxling use the real mouse and keyboard for a whole job on the screen
         why = N_("This job needs the real mouse and keyboard.")  # tr: why a step did not work, shown under the step
-        res = await allow(cmd, ctx, label, None, why)
+        res = await allow(cmd, ctx, POINTER_QUESTION, None, why)
         if res is True:
             self.pointer_ok = True
         return res
@@ -623,6 +625,7 @@ class ScreenWorker:
         finally:
             spending.reset_kind(kind)
             await self.hand.let_go(shot)
+            await give_back(getattr(self.executor, "input", None))
             out.seconds = self.clock() - started
             out.usage = self.usage
             out.actions = self.actions

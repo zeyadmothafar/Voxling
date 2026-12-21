@@ -61,6 +61,7 @@ from ..core.types import (
 )
 from ..core.text import N_, fmt
 from ..skills.runner import DraftTracker
+from ..win.handback import give_back
 from .executor import BrainEvents, Executor, TurnContext
 from .evidence import CHECKED_LABEL, UNCONFIRMED_LABEL, Proof, skill_verdict
 from .history import RunLog
@@ -411,6 +412,7 @@ class Brain:
                     await asyncio.to_thread(self.d.input_backend.release_all)
                 except Exception:
                     log.exception("release_all failed")
+                await give_back(self.d.input_backend)  # the task ended: the pointer goes back now
         outcome.steps = len(steps)
         for st in steps:
             if st.state in ("running", "pending"):
@@ -477,11 +479,12 @@ class Brain:
             ledger.not_done(what, CANNOT_UNDO)
         return Outcome("failed", CANNOT_UNDO_ANY, ended="gave_up")
 
-    def user_took_over(self, kind: str = "") -> bool:
+    def user_took_over(self, kind: str = "", *, real: bool = True) -> bool:
         """The user touched the mouse or keyboard (``kind`` as the input hooks name it: key,
         mouse_button, wheel, mouse_move; "" when not known). True if that stops a task.
 
-        A task that posted real input stops on any of it. A Practice run (nothing real is posted) stops
+        A task that posted real input stops on any of it (with ``real``; without it, the pointer keeper
+        pauses such a task instead, ``win.handback``). A Practice run (nothing real is posted) stops
         on a key press or a click once it has been running for a moment."""
         took = False
         now = time.monotonic()
@@ -491,7 +494,7 @@ class Brain:
             ctx = run.ctx
             practice = (ctx.mode == "dry-run" and kind in DRY_RUN_TAKEOVER
                         and now - run.started >= DRY_RUN_ARM_S)
-            if ctx.posted_input or practice:
+            if (real and ctx.posted_input) or practice:
                 run.stop.set()
                 took = True
         return took

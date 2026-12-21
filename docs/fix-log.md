@@ -16,6 +16,50 @@ updated.
 
 ---
 
+## 2026-12-21: Voxling takes the mouse only for a moment, gives it back, and pauses when you touch it
+Status: Fixed (branch `claude/mouse-handback-607170`, not pushed).
+The user asked for "your pointer stays parked" (as in OpenAI's Skydive). A hidden second desktop and window messages
+into apps that don't support them are unreliable on Windows, so this is the part Windows does reliably. Earlier, when
+the user touched the mouse mid-step, Voxling stopped and said it "let go", which confused them.
+- **No mouse where accessibility can do it.** "In the background" already pressed controls through UI Automation
+  first. "Use my mouse" now does too for a left click that presses, ticks, selects or opens a control, a scroll and a
+  focus (`Executor._uia_first`); a click into a text field stays a real click (where it lands puts the caret), and
+  right clicks, clicks with a key held, typing and keys stay real. The screen worker no longer asks "use the mouse
+  for this job?" before every step in "In the background": the executor tries UI Automation first, and only a step
+  that really needs the mouse asks, once per job (`TurnContext.drive_label` / `drive_granted`). Measured over the 26
+  test files that run requests (a pytest plugin that tallies each acting step by how it was carried out): before,
+  35 of 148 steps (24 %) used the real mouse for a click, scroll or press, plus 106 pointer moves inside drags;
+  after, 32 of 149 (21 %), the same 106 drag moves. What is left really needs the pointer: drags, right clicks,
+  clicks on spots with no pressable control.
+- **The pointer goes back** (`win/handback.py`, `PointerKeeper`, which wraps the SendInput backend). Before the first
+  step of a burst it remembers the pointer, the window in front and its focused control. Steps within 1.5 s of each
+  other share the burst; it never ends while a key or button is held (a drag). When it ends (1.5 s after its last
+  step, or at once when the task, the act or the screen job ends) the pointer goes back with one tagged absolute move,
+  checked and corrected with `SetCursorPos` if a pixel off. The user's window comes back to the front only when
+  Voxling itself brought the other one forward in that burst, that one is still in front (no dialog came up), the
+  user's window is still there, shown and not Voxling's own, and the request did not ask to open, show or switch to
+  something (`keeps_front`, in the five languages). Esc twice puts the pointer back, not the window.
+- **Pause, not "let go".** Real input that is not Voxling's own (the hooks tell by `OUR_TAG` on Voxling's SendInput
+  events) during a burst pauses it: held keys and buttons are let go, a step in flight stops before its next event,
+  the pointer stays with the user, and Voxling says once "You moved the mouse, so I've paused. Say "continue" when
+  you're ready." (or "You used the keyboard"). Every later acting step waits (a typed task, a screen job) or answers
+  "paused" at once (the live model, which hears the user itself). "continue", "go on", "كمّل", "continúa", "continue",
+  "ga door" and the like (`is_resume`, a short line only) go on; anything else the user asks ends the paused work;
+  "hmm" does neither. Only the user's own line resumes, never the model. Input between bursts pauses nothing.
+- **The marker.** `ui/mouse_marker.py`: a small orange glass pill by the pointer, "Voxling is using the mouse" with a
+  soft spinner, from the first pointer step of a burst to the hand-back. Click-through, never focused, Voxling's own
+  window, and kept out of every capture (`WDA_EXCLUDEFROMCAPTURE`). `Bridge.mouseHeld` drives it from the tray.
+- **Settings > Safety > Taking over:** "Give the mouse back after each step" (on) and "Pause when I touch the mouse"
+  (on; can't be turned off while Allow everything is on; off, Voxling keeps going until Esc twice). Translated into
+  ar, es, fr, nl.
+- **Tests.** `tests/test_mouse_handback.py` (37, one more opt-in): fakes for SendInput, the pointer, the window in
+  front and the hooks: the pointer back exactly (and corrected), bursts, no hand-back mid-drag, the window back only
+  when safe, pause on the user's input and none on Voxling's own tagged input, waiting for "continue", the words in
+  every language, the marker shown and hidden, click-through and excluded from capture, the settings, UI Automation
+  first in "Use my mouse", the screen worker asking only when needed, the controller saying it once.
+  `VOXLING_REAL_INPUT_TESTS=1` runs one real test that clicks a button on a window the test creates and checks the
+  pointer came back (not run here: it moves the real pointer).
+
 ## 2026-12-21: Outside audit: a control step that failed open, share widened by screen text, web.read through DNS, masking behind the front window
 Status: Fixed (branch `claude/audit-security-e144a7`, not pushed).
 An outside audit listed four security bugs; the first three were confirmed in the code, the fourth was a documented
