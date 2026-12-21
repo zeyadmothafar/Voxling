@@ -30,7 +30,27 @@ Things we especially want to hear about:
 - **`Esc` twice stops everything**, in every mode.
 - **Dangerous actions ask first**: sending, deleting, paying, entering
   credentials. An unanswered question is a "no".
-- **Password fields are never read.**
+- **Password fields are never read.** Pictures of the screen paint over the
+  password, PIN and code fields of the window in front. Password managers and
+  banking apps visible behind it are painted over whole, and so are fields
+  found earlier in a window that is now behind (when it was read in front).
+- **A safety check that fails refuses the step.** The step never runs
+  unchecked, including the screen worker's accessible-control steps, which go
+  through the same checks as every other step (the mode, the gate, the
+  question, the mode again after the question).
+- **Only your own words widen what Voxling sees.** While one window is
+  shared, sharing the whole screen again or moving to another window happens
+  only when your own recent words ask for exactly that, once per request.
+  Text on the screen, in a page, an email, a document or a tool's reply cannot
+  do it, and the same holds for switching the mode, turning on the camera and
+  leaving private mode.
+- **Reading a web page never reaches this PC or your local network** unless
+  you gave that local address yourself (and said yes). Every address and every
+  redirect is looked up first; a name that leads to a local, private,
+  link-local or cloud-metadata address is refused, and the connection goes to
+  exactly the address that was checked, so the name cannot be re-pointed in
+  between. For this, `web.read` connects directly and does not use a system
+  proxy.
 - **Keys and app sign-ins live in Windows Credential Manager** and nowhere
   else.
 - **No telemetry.** Voxling sends nothing to its makers.
@@ -67,6 +87,11 @@ Things we especially want to hear about:
 - **Administrator windows are refused**, not half-driven.
 
 ## What Voxling cannot promise
+
+A window behind the one in front is not read for password fields when it is
+taken: only its last read in front (if any) is used, and password managers and
+banking apps are recognised by their program name. A secret drawn as a
+picture, or a field that does not say what it is, can still show.
 
 A model decides what to click. It can misread the screen or misunderstand you.
 Use **Practice** mode to see what it would do, keep confirmations on (and

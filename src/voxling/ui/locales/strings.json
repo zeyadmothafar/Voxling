@@ -220,153 +220,163 @@
     "note": "why a step did not work, shown under the step"
   },
   {
+    "text": "Voxling could not check this step for safety, so it did not do it.",
+    "where": "src/voxling/brain/executor.py:156",
+    "note": "why a step did not work, shown under the step"
+  },
+  {
+    "text": "Practice: this step was not carried out.",
+    "where": "src/voxling/brain/executor.py:157",
+    "note": "a practice run: nothing was clicked or typed"
+  },
+  {
     "text": "The stop shortcut (Esc twice) is not working, so Voxling will not use your mouse or keyboard. Restart Voxling, or let it work in the background.",
-    "where": "src/voxling/brain/executor.py:182",
+    "where": "src/voxling/brain/executor.py:184",
     "note": "why a step did not work, shown under the step"
   },
   {
     "text": "Windows blocked the input. The app may be running as administrator.",
-    "where": "src/voxling/brain/executor.py:290",
+    "where": "src/voxling/brain/executor.py:292",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did."
   },
   {
     "text": "Voxling does not do that.",
-    "where": "src/voxling/brain/executor.py:351, src/voxling/brain/executor.py:848, src/voxling/brain/executor.py:414, src/voxling/skills/runner.py:1225, src/voxling/skills/runner.py:1240",
+    "where": "src/voxling/brain/executor.py:353, src/voxling/brain/executor.py:443, src/voxling/brain/executor.py:905, src/voxling/brain/executor.py:471, src/voxling/skills/runner.py:1225, src/voxling/skills/runner.py:1240",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did."
   },
   {
     "text": "Locked the PC.",
-    "where": "src/voxling/brain/executor.py:385",
+    "where": "src/voxling/brain/executor.py:387",
     "note": "What a step did. Shown under a step in the panel's list of what Voxling did."
   },
   {
     "text": "Windows did not lock the PC.",
-    "where": "src/voxling/brain/executor.py:386, src/voxling/skills/system.py:730",
-    "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did."
-  },
-  {
-    "text": "That did not work.",
-    "where": "src/voxling/brain/executor.py:496, src/voxling/brain/loop.py:569, src/voxling/brain/workflows.py:1080",
-    "note": "How a request ended, shown with the task in the panel and in History."
-  },
-  {
-    "text": "This step needs your real mouse and keyboard. If you allow it, Voxling will not ask again until you close it.",
-    "where": "src/voxling/brain/executor.py:665",
-    "note": "Why Voxling asks: under the title of the confirmation that asks before a step."
-  },
-  {
-    "text": "This step needs your real mouse and keyboard for a moment.",
-    "where": "src/voxling/brain/executor.py:667",
-    "note": "Why Voxling asks: under the title of the confirmation that asks before a step."
-  },
-  {
-    "text": "You did not allow Voxling to use the mouse and keyboard.",
-    "where": "src/voxling/brain/executor.py:673",
-    "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did."
-  },
-  {
-    "text": "Could not find anything called \"{name}\" to open.",
-    "where": "src/voxling/brain/executor.py:690",
-    "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did. Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
-  },
-  {
-    "text": "Would open \"{name}\".",
-    "where": "src/voxling/brain/executor.py:692",
-    "note": "What a step did. Shown under a step in the panel's list of what Voxling did. a practice run: nothing is opened Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
-  },
-  {
-    "text": "{n} mouse and keyboard actions planned, none carried out.",
-    "where": "src/voxling/brain/executor.py:700",
-    "note": "What a step did. Shown under a step in the panel's list of what Voxling did. a practice run; {n} is a number, almost always more than one Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
-  },
-  {
-    "text": "Accessibility is not available.",
-    "where": "src/voxling/brain/executor.py:707",
-    "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Voxling did."
-  },
-  {
-    "text": "A right or middle click needs the mouse.",
-    "where": "src/voxling/brain/executor.py:712",
-    "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Voxling did."
-  },
-  {
-    "text": "Nothing accessible is at that spot.",
-    "where": "src/voxling/brain/executor.py:714",
-    "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Voxling did."
-  },
-  {
-    "text": "\"{name}\" is disabled.",
-    "where": "src/voxling/brain/executor.py:716, src/voxling/brain/executor.py:735",
-    "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did. Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
-  },
-  {
-    "text": "That element cannot be pressed without the mouse.",
-    "where": "src/voxling/brain/executor.py:722",
-    "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Voxling did."
-  },
-  {
-    "text": "No text field has focus.",
-    "where": "src/voxling/brain/executor.py:729",
-    "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Voxling did."
-  },
-  {
-    "text": "That field only accepts typed keys.",
-    "where": "src/voxling/brain/executor.py:731",
-    "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Voxling did."
-  },
-  {
-    "text": "Text with Enter or Tab has to be typed.",
-    "where": "src/voxling/brain/executor.py:733",
-    "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Voxling did."
-  },
-  {
-    "text": "The screen changed and that field is gone or has moved.",
-    "where": "src/voxling/brain/executor.py:737",
-    "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did."
-  },
-  {
-    "text": "That element cannot take focus without a click.",
-    "where": "src/voxling/brain/executor.py:745",
-    "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Voxling did."
-  },
-  {
-    "text": "Scrolling here needs the mouse wheel.",
-    "where": "src/voxling/brain/executor.py:750",
-    "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Voxling did."
-  },
-  {
-    "text": "Key presses and pointer moves need the keyboard and mouse.",
-    "where": "src/voxling/brain/executor.py:756",
-    "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Voxling did."
-  },
-  {
-    "text": "Mouse and keyboard control is not available on this system.",
-    "where": "src/voxling/brain/executor.py:770",
+    "where": "src/voxling/brain/executor.py:388, src/voxling/skills/system.py:730",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did."
   },
   {
     "text": "The screen changed and that element is gone or has moved.",
-    "where": "src/voxling/brain/executor.py:772, src/voxling/brain/executor.py:718",
+    "where": "src/voxling/brain/executor.py:460, src/voxling/brain/executor.py:829, src/voxling/brain/executor.py:775",
+    "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did."
+  },
+  {
+    "text": "That did not work.",
+    "where": "src/voxling/brain/executor.py:553, src/voxling/brain/loop.py:569, src/voxling/brain/workflows.py:1080",
+    "note": "How a request ended, shown with the task in the panel and in History."
+  },
+  {
+    "text": "This step needs your real mouse and keyboard. If you allow it, Voxling will not ask again until you close it.",
+    "where": "src/voxling/brain/executor.py:722",
+    "note": "Why Voxling asks: under the title of the confirmation that asks before a step."
+  },
+  {
+    "text": "This step needs your real mouse and keyboard for a moment.",
+    "where": "src/voxling/brain/executor.py:724",
+    "note": "Why Voxling asks: under the title of the confirmation that asks before a step."
+  },
+  {
+    "text": "You did not allow Voxling to use the mouse and keyboard.",
+    "where": "src/voxling/brain/executor.py:730",
+    "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did."
+  },
+  {
+    "text": "Could not find anything called \"{name}\" to open.",
+    "where": "src/voxling/brain/executor.py:747",
+    "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did. Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
+  },
+  {
+    "text": "Would open \"{name}\".",
+    "where": "src/voxling/brain/executor.py:749",
+    "note": "What a step did. Shown under a step in the panel's list of what Voxling did. a practice run: nothing is opened Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
+  },
+  {
+    "text": "{n} mouse and keyboard actions planned, none carried out.",
+    "where": "src/voxling/brain/executor.py:757",
+    "note": "What a step did. Shown under a step in the panel's list of what Voxling did. a practice run; {n} is a number, almost always more than one Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
+  },
+  {
+    "text": "Accessibility is not available.",
+    "where": "src/voxling/brain/executor.py:764",
+    "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Voxling did."
+  },
+  {
+    "text": "A right or middle click needs the mouse.",
+    "where": "src/voxling/brain/executor.py:769",
+    "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Voxling did."
+  },
+  {
+    "text": "Nothing accessible is at that spot.",
+    "where": "src/voxling/brain/executor.py:771",
+    "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Voxling did."
+  },
+  {
+    "text": "\"{name}\" is disabled.",
+    "where": "src/voxling/brain/executor.py:773, src/voxling/brain/executor.py:792",
+    "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did. Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
+  },
+  {
+    "text": "That element cannot be pressed without the mouse.",
+    "where": "src/voxling/brain/executor.py:779",
+    "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Voxling did."
+  },
+  {
+    "text": "No text field has focus.",
+    "where": "src/voxling/brain/executor.py:786",
+    "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Voxling did."
+  },
+  {
+    "text": "That field only accepts typed keys.",
+    "where": "src/voxling/brain/executor.py:788",
+    "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Voxling did."
+  },
+  {
+    "text": "Text with Enter or Tab has to be typed.",
+    "where": "src/voxling/brain/executor.py:790",
+    "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Voxling did."
+  },
+  {
+    "text": "The screen changed and that field is gone or has moved.",
+    "where": "src/voxling/brain/executor.py:794",
+    "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did."
+  },
+  {
+    "text": "That element cannot take focus without a click.",
+    "where": "src/voxling/brain/executor.py:802",
+    "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Voxling did."
+  },
+  {
+    "text": "Scrolling here needs the mouse wheel.",
+    "where": "src/voxling/brain/executor.py:807",
+    "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Voxling did."
+  },
+  {
+    "text": "Key presses and pointer moves need the keyboard and mouse.",
+    "where": "src/voxling/brain/executor.py:813",
+    "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Voxling did."
+  },
+  {
+    "text": "Mouse and keyboard control is not available on this system.",
+    "where": "src/voxling/brain/executor.py:827",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did."
   },
   {
     "text": "Let go of the keys you are holding, then try again.",
-    "where": "src/voxling/brain/executor.py:786",
+    "where": "src/voxling/brain/executor.py:843",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did."
   },
   {
     "text": "Stopped.",
-    "where": "src/voxling/brain/executor.py:822, src/voxling/brain/loop.py:391, src/voxling/brain/loop.py:538, src/voxling/brain/loop.py:571, src/voxling/brain/loop.py:683, src/voxling/brain/loop.py:761, src/voxling/brain/screen_worker.py:66, src/voxling/brain/workflows.py:1253, src/voxling/brain/workflows.py:1222, src/voxling/brain/workflows.py:1223, src/voxling/skills/draw.py:69",
+    "where": "src/voxling/brain/executor.py:879, src/voxling/brain/loop.py:391, src/voxling/brain/loop.py:538, src/voxling/brain/loop.py:571, src/voxling/brain/loop.py:683, src/voxling/brain/loop.py:761, src/voxling/brain/screen_worker.py:66, src/voxling/brain/workflows.py:1253, src/voxling/brain/workflows.py:1222, src/voxling/brain/workflows.py:1223, src/voxling/skills/draw.py:69",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did. How a request ended, shown with the task in the panel and in History."
   },
   {
     "text": "You did not allow this step.",
-    "where": "src/voxling/brain/executor.py:857, src/voxling/brain/executor.py:369, src/voxling/brain/screen_worker.py:498, src/voxling/skills/runner.py:83",
+    "where": "src/voxling/brain/executor.py:914, src/voxling/brain/executor.py:371, src/voxling/brain/executor.py:453, src/voxling/skills/runner.py:83",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did. why a step did not work"
   },
   {
     "text": "There is no screenshot to point at.",
-    "where": "src/voxling/brain/executor.py:965",
+    "where": "src/voxling/brain/executor.py:1022",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did."
   },
   {
@@ -1061,27 +1071,27 @@
   },
   {
     "text": "Saved to your preferences on this PC.",
-    "where": "src/voxling/brain/live/tools.py:1523",
+    "where": "src/voxling/brain/live/tools.py:1524",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Working in the background",
-    "where": "src/voxling/brain/live/tools.py:2302, src/voxling/brain/live/tools.py:2377, src/voxling/brain/live/tools.py:2275",
+    "where": "src/voxling/brain/live/tools.py:2303, src/voxling/brain/live/tools.py:2378, src/voxling/brain/live/tools.py:2276",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. what Voxling is doing now, beside the orb in a conversation"
   },
   {
     "text": "Reading the screen",
-    "where": "src/voxling/brain/live/tools.py:3390",
+    "where": "src/voxling/brain/live/tools.py:3438",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short."
   },
   {
     "text": "Looking for \"{what}\"",
-    "where": "src/voxling/brain/live/tools.py:3518",
+    "where": "src/voxling/brain/live/tools.py:3566",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. {what} is the user's or the model's words Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Checking the screen",
-    "where": "src/voxling/brain/live/tools.py:3583, src/voxling/brain/providers/open_models.py:80",
+    "where": "src/voxling/brain/live/tools.py:3631, src/voxling/brain/providers/open_models.py:80",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. heading in the open models guide: quick checks that a step worked"
   },
   {
@@ -6669,7 +6679,7 @@
   },
   {
     "text": "This address is on this PC or your local network (such as a router), so Voxling asks first.",
-    "where": "src/voxling/skills/web.py:317, src/voxling/skills/web_read.py:792"
+    "where": "src/voxling/skills/web.py:317, src/voxling/skills/web_read.py:818"
   },
   {
     "text": "the pages",
@@ -6728,22 +6738,22 @@
   },
   {
     "text": "Say which pages to read: their addresses, or the tabs that are open.",
-    "where": "src/voxling/skills/web_read.py:78",
+    "where": "src/voxling/skills/web_read.py:81",
     "note": "why a step did not work"
   },
   {
     "text": "No browser tabs with web pages are open.",
-    "where": "src/voxling/skills/web_read.py:79",
+    "where": "src/voxling/skills/web_read.py:82",
     "note": "why a step did not work"
   },
   {
     "text": "Voxling could not read any of those pages.",
-    "where": "src/voxling/skills/web_read.py:80",
+    "where": "src/voxling/skills/web_read.py:83",
     "note": "why a step did not work"
   },
   {
     "text": "Something went wrong while reading the pages.",
-    "where": "src/voxling/skills/web_read.py:900"
+    "where": "src/voxling/skills/web_read.py:927"
   },
   {
     "text": "Voxling did not find a new email open in Gmail or Outlook on the web. Open a new email first, or ask Voxling to write one.",

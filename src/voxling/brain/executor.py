@@ -153,6 +153,8 @@ ADMIN_WINDOW_IN_THE_WAY = N_("A window that runs as administrator covers that sp
                              "there.")  # tr: why a step did not work, shown under the step
 NEVER_DRIVE = N_("This step needs your mouse or keyboard, and Voxling is set never to use them. "
                  "You can change this in Settings > Safety.")  # tr: why a step did not work, shown under the step
+UNCHECKED = N_("Voxling could not check this step for safety, so it did not do it.")  # tr: why a step did not work, shown under the step
+PRACTICE_STEP = N_("Practice: this step was not carried out.")  # tr: a practice run: nothing was clicked or typed
 
 
 class _Session:
@@ -402,6 +404,61 @@ class Executor:
             if allowed is not True:
                 return allowed
         return await self._drive(cmd, ctx, element, seen=seen, verdict=verdict)
+
+    async def guard(self, cmd: Command, ctx: TurnContext, element: Element | None) -> ActionResult | None:
+        """The safety half of ``_run`` for a step that another path carries out itself (the screen worker's
+        accessible-control actions): the mode, the copy-only rule, the gate with the context ``_run`` gives
+        it, the question, the mode again after the question, and whether ``element`` is still on screen.
+
+        None = go ahead. A judgement that raises refuses the step: it never runs unchecked (fail closed).
+        """
+        try:
+            return await self._guard(cmd, ctx, element)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("the safety check for a %s step failed; the step was refused", cmd.verb)
+            return _fail("denied", UNCHECKED)
+
+    async def _guard(self, cmd: Command, ctx: TurnContext, element: Element | None) -> ActionResult | None:
+        from ..core.commands import describe
+        from ..core.plan import target_point
+
+        self._follow_mode(ctx)
+        acting = ctx.mode in ("background", "drive")
+        if cmd.verb == "type" and element is not None and element.secure:
+            from ..core.redact import remember_secret
+
+            remember_secret(cmd.text)
+        terminal = acting and self._puts_text(cmd) and await self._focus_terminal(ctx)
+        if acting and self._copy_only_refuses(cmd, ctx, element, bool(terminal)):
+            return _fail("denied", COPY_ONLY_REFUSAL)
+        point = target_point(cmd, ctx.frame, ctx.table)
+        lands, target = await self._landing(cmd, point)
+        verdict = self.gate.check(
+            cmd, mode=ctx.mode, element=element, window=ctx.window, recent_text=ctx.recent_text,
+            held=self._held(), point=lands, target=target, terminal=terminal,
+        )
+        if verdict.decision == "deny":
+            return _fail("denied", verdict.reason or N_("Voxling does not do that."))
+        if getattr(verdict, "waived", False):
+            _skipped_question()
+        if verdict.decision == "confirm" and ctx.mode != "dry-run":
+            approved = await self.events.confirm({
+                "kind": "risk", "title": describe(cmd, element), "detail": verdict.reason,
+                "secure": bool(element is not None and element.secure),
+                "x": point[0] if point else None, "y": point[1] if point else None,
+            })
+            if not approved:
+                return _fail("cancelled", N_("You did not allow this step."))
+        self._follow_mode(ctx)  # the user may have switched to Practice or "Show me how" while we waited
+        if ctx.mode == "guide":
+            return _fail("refused", GUIDE_REFUSAL)
+        if ctx.mode == "dry-run":
+            return _ok("dry-run", PRACTICE_STEP)
+        if element is not None and not await self._is_current(element):
+            return _fail("stale_element", N_("The screen changed and that element is gone or has moved."))
+        return None
 
     async def _open(self, cmd: Command, ctx: TurnContext, resolved: tuple | None, link: str,
                     looked_up: bool) -> ActionResult:

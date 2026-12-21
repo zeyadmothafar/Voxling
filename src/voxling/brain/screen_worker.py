@@ -41,9 +41,9 @@ from typing import Any, Awaitable, Callable
 from ..core import spending
 from ..core.commands import parse_line
 from ..core.text import N_
-from ..core.types import ActionResult, Element, ElementTable, Frame, Usage, WindowInfo
+from ..core.types import ActionResult, Command, Element, ElementTable, Frame, Usage, WindowInfo
 from .computer_use import CONTROL, CONTROL_ACTIONS, FINISH, ZOOM, Action, ComputerUseError, Picture, request_text
-from .executor import TurnContext
+from .executor import UNCHECKED, TurnContext
 
 log = logging.getLogger("voxling.worker")
 
@@ -480,22 +480,27 @@ class ScreenWorker:
             return ActionResult(False, error="no_element", detail=f"There is no control {cid or '(none)'} in the list.")
         if action not in CONTROL_ACTIONS:
             return ActionResult(False, error="bad_command", detail=f"Unknown control action {action}.")
-        # The safety gate judges it as the click or typing it stands for.
-        probe = f"click #{element.n}" if action in ("invoke", "select", "toggle", "expand", "collapse") else \
-            f'type #{element.n} "{value}"' if action == "set_value" else f"move #{element.n}"
+        # The safety gate judges it as the click or typing it stands for, through the executor's own checks
+        # (the mode, the copy-only rule, the gate with the same context, the question, the mode again after it,
+        # whether the control is still there). The command is built, never parsed from text: any quote or line
+        # break in ``value`` stays in ``text``. If judging fails, the step is refused.
+        verb = "click" if action in ("invoke", "select", "toggle", "expand", "collapse") else \
+            "type" if action == "set_value" else "move"
+        probe = Command(verb, raw=f"{verb} #{element.n}", n=element.n, text=value if verb == "type" else "")
         ctx = self._ctx(shot)
+        guard = getattr(self.executor, "guard", None)
+        if guard is None:
+            log.warning("the executor has no guard; control step refused")
+            return ActionResult(False, error="denied", detail=UNCHECKED)
         try:
-            verdict = self.executor.gate.check(parse_line(probe), mode=ctx.mode, element=element, window=shot.window,
-                                               recent_text=self.recent_text)
+            stop = await guard(probe, ctx, element)
+        except asyncio.CancelledError:
+            raise
         except Exception:
-            verdict = None
-        if verdict is not None and verdict.decision == "deny":
-            return ActionResult(False, error="denied", detail=verdict.reason)
-        if verdict is not None and verdict.decision == "confirm":
-            approved = await self.events.confirm({"kind": "risk", "title": f"{action} {element.name or element.role}",
-                                                  "detail": verdict.reason, "x": None, "y": None})
-            if not approved:
-                return ActionResult(False, error="cancelled", detail=N_("You did not allow this step."))
+            log.exception("the safety check for a control step failed; the step was refused")
+            return ActionResult(False, error="denied", detail=UNCHECKED)
+        if stop is not None:
+            return stop
         if action == "move_to" or action == "resize":
             nums = [float(n) for n in value.replace(",", " ").split() if _is_number(n)]
             if len(nums) < 2:

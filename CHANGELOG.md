@@ -32,6 +32,15 @@ draft releases.
   connects online apps the same way, and can open any page of its own
   Settings.
 
+### Security
+
+- Text in a page, an email, a document or a connected app can no longer get
+  Voxling to share more of your screen: only your own words widen a shared
+  window. Reading a web page never reaches this PC or your home network
+  through a name that points there, a password manager or banking app behind
+  the window in front is blacked out of screen pictures, and a step whose
+  safety check fails is not done.
+
 ### Fixed
 
 - **Installing a program is smooth and honest.** Once you say yes to an
