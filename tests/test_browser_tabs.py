@@ -366,7 +366,8 @@ def test_prompts_send_pages_and_tabs_to_web_open():
     from voxling.brain import prompt
     from voxling.brain.live import prompt as live_prompt
 
-    for text in (prompt.DOCUMENT_WORKFLOW, live_prompt._SKILLS):
+    # The live rule stays in the instruction itself (brain.live.topics.CORE).
+    for text in (prompt.DOCUMENT_WORKFLOW, live_prompt.system_instruction("background", skills="x")):
         assert "web.open" in text and "urls" in text and "count" in text
         assert "never type" in text.lower() or "never by typing" in text.lower()
 
