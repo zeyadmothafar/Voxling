@@ -356,7 +356,7 @@
   },
   {
     "text": "Stopped.",
-    "where": "src/voxling/brain/executor.py:847, src/voxling/brain/executor.py:858, src/voxling/brain/executor.py:961, src/voxling/brain/loop.py:392, src/voxling/brain/loop.py:541, src/voxling/brain/loop.py:574, src/voxling/brain/loop.py:686, src/voxling/brain/loop.py:764, src/voxling/brain/screen_worker.py:68, src/voxling/brain/workflows.py:1253, src/voxling/brain/workflows.py:1222, src/voxling/brain/workflows.py:1223, src/voxling/skills/draw.py:69",
+    "where": "src/voxling/brain/executor.py:847, src/voxling/brain/executor.py:858, src/voxling/brain/executor.py:961, src/voxling/brain/loop.py:392, src/voxling/brain/loop.py:541, src/voxling/brain/loop.py:574, src/voxling/brain/loop.py:686, src/voxling/brain/loop.py:764, src/voxling/brain/screen_worker.py:68, src/voxling/brain/workflows.py:1253, src/voxling/brain/workflows.py:1222, src/voxling/brain/workflows.py:1223, src/voxling/skills/draw.py:71",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did. How a request ended, shown with the task in the panel and in History."
   },
   {
@@ -1071,27 +1071,27 @@
   },
   {
     "text": "Saved to your preferences on this PC.",
-    "where": "src/voxling/brain/live/tools.py:1529",
+    "where": "src/voxling/brain/live/tools.py:1554",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Working in the background",
-    "where": "src/voxling/brain/live/tools.py:2312, src/voxling/brain/live/tools.py:2387, src/voxling/brain/live/tools.py:2285",
+    "where": "src/voxling/brain/live/tools.py:2337, src/voxling/brain/live/tools.py:2412, src/voxling/brain/live/tools.py:2310",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. what Voxling is doing now, beside the orb in a conversation"
   },
   {
     "text": "Reading the screen",
-    "where": "src/voxling/brain/live/tools.py:3448",
+    "where": "src/voxling/brain/live/tools.py:3477",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short."
   },
   {
     "text": "Looking for \"{what}\"",
-    "where": "src/voxling/brain/live/tools.py:3576",
+    "where": "src/voxling/brain/live/tools.py:3605",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. {what} is the user's or the model's words Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Checking the screen",
-    "where": "src/voxling/brain/live/tools.py:3641, src/voxling/brain/providers/open_models.py:80",
+    "where": "src/voxling/brain/live/tools.py:3670, src/voxling/brain/providers/open_models.py:80",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. heading in the open models guide: quick checks that a step worked"
   },
   {
@@ -3741,33 +3741,43 @@
     "note": "the user said \"the same folder as that file\" and Voxling could not find it"
   },
   {
+    "text": "Sorry, I didn't catch where. Should I save it on the desktop, or in your Voxling folder?",
+    "where": "src/voxling/core/save_place.py:50",
+    "note": "Voxling asked where to save a file and did not understand the answer; it asks once more, plainly"
+  },
+  {
+    "text": "This one can only be made as a file, so it has to be saved somewhere. Should I save it on the desktop, or in your Voxling folder?",
+    "where": "src/voxling/core/save_place.py:51",
+    "note": "the user said \"don't save it\", but the thing Voxling makes is a file (a document, a text file)"
+  },
+  {
     "text": "Voxling saves into a folder, not straight onto \"{folder}\". Name a folder there.",
-    "where": "src/voxling/core/save_place.py:462, src/voxling/core/save_place.py:474",
+    "where": "src/voxling/core/save_place.py:571, src/voxling/core/save_place.py:583",
     "note": "Placeholders {folder} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling will not save into \"{folder}\": it is a Windows or program folder. Choose one of your own folders, such as Documents or the desktop.",
-    "where": "src/voxling/core/save_place.py:471, src/voxling/core/save_place.py:458",
+    "where": "src/voxling/core/save_place.py:580, src/voxling/core/save_place.py:567",
     "note": "Placeholders {folder} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling will not save into \"{folder}\": it belongs to Windows, another app or another user. Choose one of your own folders.",
-    "where": "src/voxling/core/save_place.py:477",
+    "where": "src/voxling/core/save_place.py:586",
     "note": "Placeholders {folder} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "I could not find a folder called \"{name}\" on {drive}:. Which folder should I save it in?",
-    "where": "src/voxling/core/save_place.py:573",
+    "where": "src/voxling/core/save_place.py:682",
     "note": "Placeholders {drive}, {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "I could not find a folder called \"{name}\". Which folder should I save it in?",
-    "where": "src/voxling/core/save_place.py:575",
+    "where": "src/voxling/core/save_place.py:684",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Could not find a free name next to \"{path}\".",
-    "where": "src/voxling/core/save_place.py:619, src/voxling/skills/clipboard.py:388",
+    "where": "src/voxling/core/save_place.py:728, src/voxling/skills/clipboard.py:388",
     "note": "Placeholders {path} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -4544,12 +4554,12 @@
   },
   {
     "text": "Voxling could not do that as it was asked.",
-    "where": "src/voxling/skills/draw.py:67, src/voxling/skills/runner.py:88",
+    "where": "src/voxling/skills/draw.py:69, src/voxling/skills/runner.py:88",
     "note": "why a step did not work"
   },
   {
     "text": "This clears the picture in the open Paint window. Anything not saved there is lost.",
-    "where": "src/voxling/skills/draw.py:71"
+    "where": "src/voxling/skills/draw.py:73"
   },
   {
     "text": "Could not find \"{path}\": there is no user folder \"{profile}\" on this PC. Use the user's own folder instead, such as \"{example}\".",

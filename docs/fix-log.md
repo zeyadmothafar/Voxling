@@ -42,6 +42,58 @@ merge and this fix (from 21 Dec 08:51 UTC; $0.92 by 08:56) show about 2.2 times 
 
 ---
 
+## 2026-12-21: "Open Paint and draw three circles" asked where to save five times and drew nothing
+Status: Fixed (branch `claude/paint-draw-865e8f`, not pushed).
+Seen (run `20261221-115214`): `apps.open` opened Paint, then `draw.picture` came back `asking` five times ("Where
+should I save it?"). The user said "Don't save it, just draw the circles." and it asked again. The model then said four
+times that "the tool insists on a location" and it would use the desktop, but its calls still came back `asking`. It
+fell back to a `screen_job`: 9 actions in 70 s, one `key_down bad_command`, no circles. The user said "Stop".
+Why:
+- **Every drawing was a saving skill.** `save_place.SAVERS["draw.picture"]` sent every call through "where should I
+  save it?" (`save_ask` is on by default). `draw.picture` always wrote a PNG, even when it drew live on Paint's canvas,
+  where no file is needed.
+- **"Don't save it" was no answer.** `answer_of` knew places only, so `SaveJob.hear` returned False and the line
+  became a new request with a new job, which asked again.
+- **The loop.** Calling again while the question was unanswered raised the same question each time, with nothing new
+  from the user. The result text did not say that the model may not pick a place, so it said it had.
+- **`screen_job` for drawing.** Nothing stopped it. A screen job drags straight lines and cannot draw a circle.
+- **`key_down bad_command`.** The worker read `key` only for `key_down`, `key_up` and `press_key`, and `keys` only for
+  `hotkey`. The computer-use model sent `keys`, which became "No key given".
+What changed:
+- **`core/save_place.py`:**
+  - A `Saver` can be `optional`. `draw.picture` is optional unless `open_in` is "none". It saves only when
+    `SaveJob.wants_file()` is true: the request asks to save or export ("draw a cat and save it", in en/ar/es/fr/nl),
+    or names a place, or the answer to the question is a place. Otherwise the call runs with `_no_file`, the model's
+    own `path` is dropped, and nothing is asked.
+  - A new `Place` kind `none` covers "don't save it", "no need to save", "just draw it", "no", "nowhere" and the
+    same in the other four languages (Arabic forms with و too). A pending question then goes ahead without saving.
+  - A file that must be a file (`files.write`, Office…) gets one plain sentence instead (`MUST_SAVE`). A second
+    "don't save" ends it as not done.
+  - Calling again while the question is unanswered returns `already_asked` with "still waiting; never choose a place
+    yourself or say the tool insists". No new question is shown beside the orb.
+  - A line that is no answer keeps the earlier request (`after_unanswered`). The next question is plainer
+    (`ASK_AGAIN`). After that it is settled: the Settings folder, or nothing saved in a private conversation.
+- **`skills/draw.py`:** with `_no_file` it draws without writing a PNG. If Paint cannot be drawn in live, the picture
+  opens in Paint from a throwaway copy in the temp folder, never from the user's folders. The summary says "No file
+  was saved". The read-back checks the drawing itself.
+- **`brain/live/tools.py`:** a `screen_job` whose text is a picture in Paint ("draw three circles", ar/es/fr/nl) is not
+  started; the model is told to call `draw.picture`, or to say plainly that it can't. Drawing in PowerPoint and other
+  apps is untouched.
+- **`brain/screen_worker.py`:** key actions read `key`, `keys` (a list or "ctrl+c") or `key_combination`. A
+  `bad_command` logs the argument names, never their values.
+- **Prompts:** the draw rules say a drawing saves no file unless the user asks, and never to draw with the mouse or a
+  screen job. The live save rule says only the user's answer picks the place.
+- **Rules after the cost cut:** checked. The run shows `rules` called before the first `draw.picture`; the "draw"
+  topic still carries the circle and colour rules.
+Tested: `tests/test_paint_draw_save.py` (86 tests: answers and requests in all five languages, the runner, the live
+session, the screen-job guard, the worker's keys). Real Paint on a hidden desktop: the real `draw.picture` through
+the skill runner, with the user's own sentence as the request, in a Paint window opened first. Status `done` in
+0.4 s, nothing asked. The canvas read back shows three separate solid circles: red, blue and black, each with aspect
+1.0 and fill 0.79 (a circle is 0.785). No PNG in the test profile or in the real Desktop, Pictures or Documents.
+Not tested: the live model end to end (no paid probe was run); Windows 11's new Paint (the temp-copy route).
+
+---
+
 ## 2026-12-21: A first GPU picture could be black; WGC pictures could still show Voxling
 Status: Fixed (branch `claude/gpu-capture-fixes`, not pushed).
 Seen: with the PC unlocked, three real-screen tests of the GPU capture failed on main (74d1e49): a Desktop
