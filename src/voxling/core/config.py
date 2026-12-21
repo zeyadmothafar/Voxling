@@ -207,6 +207,11 @@ class Settings:
     live_voice: str = ""  # a Gemini voice name ("" = the service's default)
     live_silence_end_s: int = 60  # end the conversation after this much silence (it costs money while open)
     live_max_minutes: int = 20  # and never let one conversation run longer than this
+    # Lean conversations (brain/live/job_worker.py): the live model only talks and every job runs on a cheaper text
+    # model (job_worker.MODEL). Off: it was not as accurate in scripts/live_cost_bench.py (docs/fix-log.md, 21 Dec).
+    live_job_worker: bool = False
+    # After an act that scrolls, what is on screen comes back with the result, so no look reply is needed.
+    live_scroll_list: bool = True
     live_speaker: str = "auto"  # auto | headphones | speakers: how hard to guard against Voxling hearing itself
     live_captions: bool = True  # show what was said on screen
     live_mute_button: bool = True  # a mute button beside the orb while a conversation is on

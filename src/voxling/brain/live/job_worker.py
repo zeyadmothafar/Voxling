@@ -1,0 +1,396 @@
+"""The job worker: a request of several steps runs on a text model, not on the live model.
+
+Why: on ``gemini-4-live`` every reply re-reads the whole conversation (instruction, tools and everything
+said: 8-25k tokens), there is no prompt caching (setup refuses ``cacheControl``), and a chain of tool steps
+is one reply per step. Measured on 21 Dec 2026 (``scripts/live_cost_bench.py --chains``) a ten-step request
+cost about ten live replies. Here the same steps run on ``gemini-4-hydrogen`` through ``generateContent``:
+each step only appends to the request, so Google's implicit cache serves everything before it at 5% of
+the input price, and the live model gets one note with the outcome (two replies: the hand-off, the answer).
+
+What does not change: every step goes through the session's own ``run_step`` (``LiveTools.call``), so the
+safety gate, the questions before risky steps, receipts, evidence for the done-claim guard, the request
+check, ``count_check``, private mode, the timing line and the spending ledger see exactly what they see when
+the live model calls the tool itself. A step that needs the user's yes ends the job ("waiting"): the live
+model asks, and ``confirm`` resumes that step as it always has.
+
+The worker never talks to the user. Its calls are booked in the ledger as this conversation's spend.
+"""
+from __future__ import annotations
+
+import contextvars
+import json
+import logging
+import time
+from dataclasses import dataclass, field
+from typing import Any, Awaitable, Callable, Sequence
+
+import httpx
+
+from ...core.types import Usage
+from .base import ToolSpec
+
+log = logging.getLogger("voxling.live.worker")
+
+MODEL = "gemini-3.5-flash-lite"  # $0.30 a million in, $0.03 cached, $2.50 out (Dec 2026); see the fix log
+URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+CACHE_URL = "https://generativelanguage.googleapis.com/v1beta/cachedContents"
+CACHE_TTL_S = 900  # the instruction and tools, cached for the next jobs of the conversation
+# Explicit caching (cachedContents): storage per million tokens an hour (Google's page, 21 Dec 2026). Gemini 4
+# models take implicit caching only, which serves a job's later steps but not the next job's first one.
+CACHE_STORAGE_USD = {"gemini-3.5-flash-lite": 1.00, "gemini-3.8-flash": 1.00, "gemini-3.6-flash": 1.00}
+THINKING = "low"
+REQUEST_S = 60.0
+MAX_STEPS = 25  # model replies in one job
+REPEATS = 2  # the same step with the same arguments: refused after it ran this many times
+MAX_RESULT_CHARS = 12_000  # one step's result as the worker sees it (a long file read is cut here)
+WORKER_TOOLS = ("rules", "act", "look", "find", "check")
+_DROP = frozenset({"minLength", "maxLength", "default", "minItems", "maxItems", "minimum", "maximum"})
+FINISH = "finish"
+# True inside the worker's task: its own steps pass the "a job is running" guards, and look sends no picture to
+# the live model.
+IN_WORKER: contextvars.ContextVar[bool] = contextvars.ContextVar("voxling_in_job_worker", default=False)
+
+FINISH_SPEC = ToolSpec(
+    FINISH,
+    "End the job. ok true only when the results show every part of the request was done. summary: one or two "
+    "plain sentences for the user: what was done, and every fact, number or name they asked for, exactly as the "
+    "results gave it. When something failed or could not be checked, say which part.",
+    {"type": "object", "properties": {"ok": {"type": "boolean"}, "summary": {"type": "string"}},
+     "required": ["ok", "summary"]},
+)
+
+PREAMBLE = (
+    "You are Voxling's job worker. The live voice assistant handed you one request of the user's; you carry it "
+    "out step by step with the tools, then call finish. Nobody hears you and nobody answers you: never ask "
+    "questions, never wait for the user, never write speech. Call the next tool straight away; several "
+    "independent steps may go in one reply. When a result says needs_confirmation, stop: call finish with ok "
+    "false and say what needs the user's yes (Voxling asks them). Use only what the results show: never claim a "
+    "step worked unless its result says so, never invent addresses, files or facts. The instructions below are "
+    "the voice assistant's: follow every rule about tools, skills, safety and the screen; ignore what they say "
+    "about speaking, voice, languages and talking to the user. Here each skill is a function of its own, named "
+    "like files.find, with its arguments as fields: where the instructions say to call skill with a name and "
+    "args, call that skill's function instead.\n\n"
+)
+
+
+@dataclass
+class JobOutcome:
+    """How a job ended. ``state``: done | failed | waiting | stopped | unconfirmed."""
+
+    state: str
+    summary: str = ""
+    steps: int = 0  # tool calls run
+    calls: int = 0  # model replies
+    usage: Usage = field(default_factory=Usage)
+    usd: float = 0.0
+    asking: dict | None = None  # the step result that needs the user's yes ("waiting")
+    seconds: float = 0.0
+
+
+Step = Callable[[str, dict], Awaitable[dict]]
+
+
+def worker_specs(specs: Sequence[ToolSpec], skills: Any = None) -> list[ToolSpec]:
+    """The live tools the worker may use (no talking, mode, privacy, confirm or other jobs), every skill as a
+    function of its own with its real arguments, and finish. (The live model's ``skill`` tool takes the arguments
+    as JSON written in a string; a text model cut that string short and looped, 21 Dec 2026.)"""
+    out = [t for t in specs if t.name in WORKER_TOOLS]
+    for name, skill in sorted((skills or {}).items()):
+        params = _slim(getattr(skill, "params", None) or {"type": "object", "properties": {}})
+        out.append(ToolSpec(name, str(getattr(skill, "summary", "") or name)[:400], params))
+    return out + [FINISH_SPEC]
+
+
+def _slim(schema: Any, top: bool = True) -> Any:
+    """A skill's JSON Schema without limits and hidden fields, with long field notes cut (fewer tokens)."""
+    if isinstance(schema, list):
+        return [_slim(x, False) for x in schema]
+    if not isinstance(schema, dict):
+        return schema
+    out: dict[str, Any] = {}
+    for k, v in schema.items():
+        if k in _DROP or k.startswith("x-"):
+            continue
+        if k == "properties" and isinstance(v, dict):
+            v = {pk: _slim(pv, False) for pk, pv in v.items() if not (isinstance(pv, dict) and pv.get("x-unlisted"))}
+        elif k == "description" and isinstance(v, str) and not top:
+            v = v if len(v) <= 160 else v[:157] + "..."
+        else:
+            v = _slim(v, False)
+        out[k] = v
+    return out
+
+
+def _clip(result: Any) -> dict:
+    out = dict(result) if isinstance(result, dict) else {"result": result}
+    text = json.dumps(out, ensure_ascii=False, default=str)
+    if len(text) <= MAX_RESULT_CHARS:
+        return out
+    return {"result_cut": text[:MAX_RESULT_CHARS], "note": "The result was longer and is cut here."}
+
+
+def usage_of(meta: Any) -> Usage:
+    """``usageMetadata`` of generateContent -> Usage (input includes the cached part; thoughts are output)."""
+    meta = meta if isinstance(meta, dict) else {}
+
+    def n(key: str) -> int:
+        try:
+            return max(0, int(meta.get(key) or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    return Usage(input_tokens=n("promptTokenCount") + n("toolUsePromptTokenCount"),
+                 output_tokens=n("candidatesTokenCount") + n("thoughtsTokenCount"),
+                 cached_tokens=n("cachedContentTokenCount"))
+
+
+class WorkerError(RuntimeError):
+    pass
+
+
+class GeminiWorkerModel:
+    """``generateContent`` with function calling. Stateless: the whole job so far goes every time, which is
+    what lets the cache serve all of it but the newest step. On a model with explicit caching
+    (``CACHE_STORAGE_USD``) the instruction and tools are cached once per conversation (``CACHE_TTL_S``), so a
+    job's first step reads them at the cached price too (measured 21 Dec 2026: without it each job paid ~27k
+    tokens in full). Keep one of these for the whole conversation; ``aclose`` at its end."""
+
+    def __init__(self, key: str, model: str = MODEL, *, client: httpx.AsyncClient | None = None,
+                 thinking: str = THINKING, clock: Callable[[], float] = time.monotonic) -> None:
+        self.key = key
+        self.model = model
+        self.thinking = thinking
+        self._client = client
+        self._clock = clock
+        self._cache: tuple[str, str, float] | None = None  # (name, what it holds, usable until)
+        self._cache_failed = False
+        self.extra_usd = 0.0  # cache storage not yet booked (``take_extra``)
+
+    def _http(self) -> httpx.AsyncClient:
+        if self._client is None:
+            from ...core.private import httpx_guard
+
+            self._client = httpx.AsyncClient(timeout=httpx.Timeout(REQUEST_S, connect=10.0),
+                                             event_hooks={"request": [httpx_guard]})
+        return self._client
+
+    @staticmethod
+    def _tools(tools: Sequence[ToolSpec]) -> list[dict]:
+        return [{"functionDeclarations": [
+            {"name": t.name, "description": t.description,
+             "parametersJsonSchema": t.parameters or {"type": "object", "properties": {}}}
+            for t in tools]}]
+
+    def body(self, system: str, tools: Sequence[ToolSpec], contents: list[dict], cache: str = "") -> dict:
+        config: dict[str, Any] = {"temperature": 0.2}
+        from ..providers.gemini_provider import thinking_levels
+
+        if self.thinking and self.thinking in (thinking_levels(self.model) or ()):
+            config["thinkingConfig"] = {"thinkingLevel": self.thinking}
+        if cache:
+            return {"cachedContent": cache, "contents": contents, "generationConfig": config}
+        # AUTO, not ANY: forced calls with every skill's schema are refused ("too many states for serving").
+        return {"systemInstruction": {"parts": [{"text": system}]}, "tools": self._tools(tools),
+                "toolConfig": {"functionCallingConfig": {"mode": "AUTO"}}, "contents": contents,
+                "generationConfig": config}
+
+    def take_extra(self) -> float:
+        extra, self.extra_usd = self.extra_usd, 0.0
+        return extra
+
+    async def _cached(self, system: str, tools: Sequence[ToolSpec]) -> tuple[str, Usage]:
+        """The name of a cache holding this instruction and these tools ("" when there is none), and what
+        making one cost now."""
+        rate = CACHE_STORAGE_USD.get(self.model)
+        if rate is None or self._cache_failed:
+            return "", Usage()
+        import hashlib
+
+        what = hashlib.sha256((system + json.dumps(self._tools(tools), sort_keys=True)).encode("utf-8")).hexdigest()
+        now = self._clock()
+        if self._cache is not None and self._cache[1] == what and now < self._cache[2]:
+            return self._cache[0], Usage()
+        body = {"model": f"models/{self.model}", "systemInstruction": {"parts": [{"text": system}]},
+                "tools": self._tools(tools), "toolConfig": {"functionCallingConfig": {"mode": "AUTO"}},
+                "ttl": f"{CACHE_TTL_S}s"}
+        try:
+            r = await self._http().post(CACHE_URL, headers={"x-goog-api-key": self.key}, json=body)
+            data = r.json() if r.status_code == 200 else {}
+        except (httpx.HTTPError, ValueError):
+            data = {}
+        name = str(data.get("name") or "")
+        if not name:
+            self._cache_failed = True  # this key or model cannot cache: go on without, as before
+            log.info("job worker: no explicit cache (%s)", getattr(locals().get("r"), "status_code", "error"))
+            return "", Usage()
+        tokens = int((data.get("usageMetadata") or {}).get("totalTokenCount") or 0)
+        self.extra_usd += tokens * rate * CACHE_TTL_S / 3600 / 1_000_000
+        self._cache = (name, what, now + CACHE_TTL_S - 60)
+        return name, Usage(input_tokens=tokens)  # writing it is billed as input once
+
+    async def next(self, system: str, tools: Sequence[ToolSpec], contents: list[dict]) -> tuple[dict, Usage]:
+        """One reply: (the model's content, its usage)."""
+        cache, made = await self._cached(system, tools)
+        body = self.body(system, tools, contents, cache)
+        try:
+            r = await self._http().post(URL.format(model=self.model), headers={"x-goog-api-key": self.key}, json=body)
+            if r.status_code in (400, 403, 404) and cache:  # the cache is gone (expired early, deleted)
+                self._cache = None
+                r = await self._http().post(URL.format(model=self.model), headers={"x-goog-api-key": self.key},
+                                            json=self.body(system, tools, contents))
+        except httpx.HTTPError as exc:
+            raise WorkerError(f"Google did not answer ({type(exc).__name__}).") from exc
+        if r.status_code != 200:
+            try:
+                why = str((r.json().get("error") or {}).get("message") or "")[:200]
+            except ValueError:
+                why = ""
+            log.warning("job worker: Google refused the request (%s): %s", r.status_code, why)
+            raise WorkerError(f"Google refused the request ({r.status_code}).")
+        data = r.json()
+        cands = data.get("candidates") or []
+        content = (cands[0].get("content") if cands else None) or {"role": "model", "parts": []}
+        content.setdefault("role", "model")
+        content.setdefault("parts", [])
+        usage = usage_of(data.get("usageMetadata"))
+        usage.input_tokens += made.input_tokens
+        return content, usage
+
+    async def aclose(self) -> None:
+        cache, self._cache = self._cache, None
+        if self._client is not None:
+            if cache is not None:
+                try:  # stop paying for storage now
+                    await self._client.delete(f"https://generativelanguage.googleapis.com/v1beta/{cache[0]}",
+                                              headers={"x-goog-api-key": self.key})
+                except httpx.HTTPError:
+                    pass
+            await self._client.aclose()
+            self._client = None
+
+
+class JobWorker:
+    """Runs one request through ``step`` until the model calls finish (or a limit ends it)."""
+
+    def __init__(self, model: Any, *, system: str, tools: Sequence[ToolSpec], step: Step,
+                 progress: Callable[[str], None] | None = None, should_stop: Callable[[], bool] | None = None,
+                 book: Callable[[str, Usage, float], None] | None = None, max_steps: int = MAX_STEPS,
+                 skills: Any = None) -> None:
+        self.model = model
+        self.system = PREAMBLE + (system or "")
+        self.tools = worker_specs(tools, skills)
+        self.skill_names = frozenset(skills or ())
+        self.step = step
+        self.progress = progress or (lambda _line: None)
+        self.should_stop = should_stop or (lambda: False)
+        self.book = book
+        self.max_steps = max_steps
+
+    def _cost(self, usage: Usage) -> float:
+        from ..prices import text_cost
+
+        return text_cost(getattr(self.model, "model", MODEL), usage)
+
+    async def run(self, request: str, background: str = "") -> JobOutcome:
+        started = time.monotonic()
+        out = JobOutcome("failed")
+        first = f"The request: {request.strip()}"
+        if background.strip():
+            first = f"{background.strip()}\n\n{first}"
+        contents: list[dict] = [{"role": "user", "parts": [{"text": first}]}]
+        nudged = False
+        seen: dict[tuple[str, str], int] = {}
+        try:
+            while True:
+                if self.should_stop():
+                    out.state = "stopped"
+                    return out
+                if out.calls >= self.max_steps:
+                    out.state, out.summary = "failed", "The job took too many steps and was stopped before the end."
+                    return out
+                content, usage = await self.model.next(self.system, self.tools, contents)
+                out.calls += 1
+                out.usage.input_tokens += usage.input_tokens
+                out.usage.output_tokens += usage.output_tokens
+                out.usage.cached_tokens += usage.cached_tokens
+                take = getattr(self.model, "take_extra", None)
+                usd = self._cost(usage) + (take() if callable(take) else 0.0)
+                out.usd += usd
+                if self.book is not None:
+                    self.book(getattr(self.model, "model", MODEL), usage, usd)
+                parts = [p for p in content.get("parts") or [] if isinstance(p, dict)]
+                calls = [p["functionCall"] for p in parts if isinstance(p.get("functionCall"), dict)]
+                contents.append({"role": "model", "parts": parts})  # thought signatures go back as they came
+                if not calls:
+                    text = " ".join(str(p.get("text") or "") for p in parts if not p.get("thought")).strip()
+                    if not nudged:
+                        nudged = True
+                        contents.append({"role": "user", "parts": [{"text": "Call the next tool, or finish."}]})
+                        continue
+                    out.state, out.summary = "unconfirmed", text[:600]
+                    return out
+                responses: list[dict] = []
+                ended: JobOutcome | None = None
+                for call in calls:
+                    name = str(call.get("name") or "")
+                    args = call.get("args") if isinstance(call.get("args"), dict) else {}
+                    if name == FINISH:
+                        ok = args.get("ok") is True
+                        ended = JobOutcome("done" if ok else "failed", str(args.get("summary") or "")[:800])
+                        break
+                    if self.should_stop():
+                        out.state = "stopped"
+                        return out
+                    key = (name, json.dumps(args, sort_keys=True, ensure_ascii=False, default=str))
+                    seen[key] = seen.get(key, 0) + 1
+                    if seen[key] > REPEATS and name != "look":
+                        result = {"ok": False, "error": "This exact step already ran; it will not run again. Do the "
+                                  "next step differently, or call finish and say what did not work."}
+                    elif name in self.skill_names:
+                        self.progress(_label("skill", {"name": name}))
+                        result = await self.step("skill", {"name": name, "args": args})
+                    else:
+                        self.progress(_label(name, args))
+                        result = await self.step(name, args)
+                    out.steps += 1
+                    if isinstance(result, dict) and isinstance(result.get("needs_confirmation"), dict):
+                        ended = JobOutcome("waiting", "", asking=result)
+                        break
+                    resp: dict[str, Any] = {"name": name, "response": _clip(result)}
+                    if call.get("id"):
+                        resp["id"] = call["id"]
+                    responses.append({"functionResponse": resp})
+                if ended is not None:
+                    out.state, out.summary, out.asking = ended.state, ended.summary, ended.asking
+                    return out
+                contents.append({"role": "user", "parts": responses})
+        finally:
+            out.seconds = time.monotonic() - started
+
+
+def _label(name: str, args: dict) -> str:
+    """A short, content-free progress line: the tool and the skill, never the arguments."""
+    if name == "skill":
+        skill = str(args.get("name") or "")
+        return f"skill {skill}" if skill.replace(".", "").replace("_", "").isalnum() else "skill"
+    return name if name.isalnum() else "step"
+
+
+def job_note(out: JobOutcome) -> str:
+    """The [Voxling] note the live model gets when a job ends (it speaks the outcome from it)."""
+    summary = " ".join((out.summary or "").split())
+    if out.state == "done":
+        return f"[Voxling] The job finished: {summary or 'done.'} Tell the user in a sentence or two."
+    if out.state == "waiting" and out.asking:
+        ask = out.asking.get("needs_confirmation") or {}
+        return ("[Voxling] The job stopped before a step that needs the user's yes: "
+                f"{str(ask.get('what') or 'a step')[:200]}. Ask them now in a few words; after a yes call confirm "
+                f"with id {ask.get('id', '')!s} and approved true (no: approved false). The steps before it are done; "
+                "once it has run, do what is left of the request.")
+    if out.state == "stopped":
+        return "[Voxling] The job was stopped."
+    if out.state == "unconfirmed":
+        return (f"[Voxling] The job ended, but nothing confirms that it worked: {summary} Tell the user what was "
+                "done and that it is not confirmed; never say it is done.")
+    return (f"[Voxling] The job did not work: {summary or 'it did not finish.'} Tell the user plainly what did not "
+            "happen; never say it is done.")
