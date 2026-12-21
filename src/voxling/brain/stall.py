@@ -60,12 +60,14 @@ async def _unwind(task: asyncio.Future, grace_s: float) -> None:
         task.add_done_callback(_forget)
 
 
-async def within(aw: Awaitable[Any], limit_s: float, *, grace_s: float = UNWIND_S) -> Any:
+async def within(aw: Awaitable[Any], limit_s: float, *, grace_s: float = UNWIND_S, what: str = "",
+                 logger: logging.Logger | None = None) -> Any:
     """``await aw``, for at most ``limit_s`` seconds.
 
     Raises ``TimeoutError`` when it takes longer: ``aw`` is cancelled and given ``grace_s`` to
     unwind, then left behind if it still has not finished. Cancelling the caller cancels ``aw``
-    the same way (bounded by ``grace_s``) and re-raises.
+    the same way (bounded by ``grace_s``) and re-raises. With ``logger``, a time-out first logs
+    ``what`` (which must hold no user content) and where ``aw`` was waiting, as code locations.
     """
     task = asyncio.ensure_future(aw)
     try:
@@ -76,6 +78,12 @@ async def within(aw: Awaitable[Any], limit_s: float, *, grace_s: float = UNWIND_
         raise
     if task in done:
         return task.result()
+    if logger is not None:
+        try:
+            where = task_stack(task)
+        except Exception as exc:  # noqa: BLE001 - a diagnosis must never break anything
+            where = f"  (unknown: {type(exc).__name__})"
+        logger.warning("%s did not finish within %.1f s; it was waiting at:\n%s", what or "a step", limit_s, where)
     task.cancel()
     await _unwind(task, grace_s)
     raise TimeoutError(f"took longer than {limit_s:.1f} s")
