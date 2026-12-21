@@ -134,6 +134,10 @@ VOICE_DETECTION_HELP = {  # settings.live_voice_detection
                 "does not keep Voxling waiting. It may notice that you stopped a moment later."),  # tr: the "Smart" choice for voice detection
 }
 
+# The job worker's model (settings.job_model; core.config.CHOICES): measured in scripts/job_brain_bench.py
+# (docs/fix-log.md, 22 Dec 2026). Carbon is not offered: it cost the most and was no more accurate.
+PLANNING_MODELS = (("gemini-4-hydrogen", N_("Gemini 4 Hydrogen (default)")),  # tr: a model choice
+                   ("gemini-4-neon", N_("Gemini 4 Neon (more accurate, costs more)")))  # tr: a model choice
 TALK_HELP = {  # settings.live_talk; brain/live/prompt.talk_rule says what the model is told
     "little": N_("Voxling says its plan, anything that needs you, and the result. Every step still shows beside "
                  "the orb."),  # tr: the "A little" choice for how much Voxling talks while it works
@@ -585,6 +589,15 @@ class SettingsWindow(W.Window):
             tr("Say the job's real steps"),  # tr: a setting: while a job runs, Voxling says what it is really doing
             tr("While a job runs, Voxling may say each real step as it starts, not only show it beside the orb. It "
                "never describes a step that has not happened. Costs a little more."), self.live_job_progress)
+        self.job_model = W.Combo()
+        self.job_model.setFixedWidth(280)
+        self.job_model.setAccessibleName(tr("Planning model"))
+        self.job_model_row = W.setting_row(
+            tr("Planning model"),  # tr: a setting: which AI model plans and does the jobs on the PC
+            tr("The model that plans and does jobs of several steps with your Gemini key. Neon gets more jobs right "
+               "and costs about twice as much for each job."), self.job_model)
+        self.job_model.currentIndexChanged.connect(
+            lambda _i: self._set("job_model", self.job_model.data() or "gemini-4-hydrogen"))
         self.live_done_gate = W.Toggle(name=tr("No \"done\" before the check"))  # tr: a setting
         self.done_gate_row = W.setting_row(
             tr("No \"done\" before the check"),  # tr: a setting: Voxling never says a job is done before it was checked
@@ -622,6 +635,7 @@ class SettingsWindow(W.Window):
             self.mute_button_row,
             self.next_step_row,
             self.job_brain_row,
+            self.job_model_row,
             self.job_progress_row,
             self.done_gate_row,
             self.scroll_list_row,
@@ -851,6 +865,10 @@ class SettingsWindow(W.Window):
         self.live_job_worker.set_checked(bool(getattr(s, "live_job_worker", False)))
         self.live_job_brain.set_checked(bool(getattr(s, "live_job_brain", True)))
         self.live_done_gate.set_checked(bool(getattr(s, "live_done_gate", True)))
+        planner = getattr(s, "job_model", "gemini-4-hydrogen")
+        self.job_model.set_items([(k, tr(v)) for k, v in PLANNING_MODELS],
+                                 planner if planner in dict(PLANNING_MODELS) else "gemini-4-hydrogen")
+        self.job_model_row.setVisible(bool(getattr(s, "live_job_brain", True)) and not self.subscriber())
         self.live_job_progress.set_checked(bool(getattr(s, "live_job_progress", False)))
         self.live_silence_end_s.set_value(s.live_silence_end_s)
         self.live_max_minutes.set_value(s.live_max_minutes)

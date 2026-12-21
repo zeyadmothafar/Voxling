@@ -362,6 +362,7 @@ STEP_STATE = ("started just now, not finished: say only that it is doing this, i
 # Settings > Conversation > "Hand multi-step jobs to a worker": the worker's model when the typed-request model is
 # not a Gemini one (the worker needs the Gemini key either way).
 BRAIN_MODEL = "gemini-4-hydrogen"
+PLANNING_MODELS = ("gemini-4-hydrogen", "gemini-4-neon")  # core.config.CHOICES["job_model"]
 BRAIN_THINKING = "low"  # measured 21 Dec 2026: 3.6 s for the first reply of a job, ~2 s for each next one
 
 # What a lean live model (it only talks; the job worker acts) is not offered: acting is the worker's.
@@ -4222,13 +4223,12 @@ class LiveTools:
     def _worker_model(self) -> Any:
         """The job worker's model with the user's Gemini key, or None: the setting is off, there is no key, or
         Voxling may use only this PC. Then the planner does the job, as before. Lean: ``job_worker.MODEL``; "Hand
-        multi-step jobs to a worker": the typed-request model when it is a Gemini one, else ``BRAIN_MODEL``."""
+        multi-step jobs to a worker": Settings > Conversation > "Planning model" (``job_model``: hydrogen or neon)."""
         if self.lean:
             name, thinking, setting = job_worker.MODEL, job_worker.THINKING, "live_job_worker"
         else:
-            spec = str(getattr(self.settings, "provider", "") or "")
-            vendor, _sep, model = spec.partition(":")
-            name = model.strip() if vendor.strip() == "gemini" and model.strip() else BRAIN_MODEL
+            chosen = str(getattr(self.settings, "job_model", "") or "").strip()
+            name = chosen if chosen in PLANNING_MODELS else BRAIN_MODEL
             thinking, setting = BRAIN_THINKING, "live_job_brain"
         if not getattr(self.settings, setting, False) or private.local_only():
             return None
