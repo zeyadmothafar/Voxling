@@ -170,6 +170,20 @@ def test_repeats_done_allows_the_same_skill_only_while_items_are_still_missing()
     assert not next_step.repeats_done(next_step.NextStep("", "Look at the screen."), ["look: ok. A window."])
 
 
+def test_the_reminder_names_the_call_itself():
+    """Probe, 21 Dec: "Next step: Read the main text of the page" was answered from memory; the call is named."""
+    step = next_step.NextStep("web.read", "Read the open Wikipedia tab and find the section about the fall.")
+    assert next_step.spoken(step) == ("Call skill web.read: Read the open Wikipedia tab and find the section about "
+                                      "the fall.")
+    named = next_step.NextStep("web.read", "Call skill web.read on the open tab.")
+    assert next_step.spoken(named) == "Call skill web.read on the open tab."
+    assert next_step.spoken(next_step.NextStep("look", "Look at the page."), {"look", "act"}) == \
+        "Call the tool look: Look at the page."
+    assert next_step.spoken(next_step.NextStep("", "Tell the user what it says.")) == "Tell the user what it says."
+    assert next_step.spoken(next_step.NextStep("web.read", 'Read the "Fall" section.')) == \
+        "Call skill web.read: Read the 'Fall' section."
+
+
 def test_parse_keeps_only_a_usable_step():
     names = {"web.open", "web.read"}
     got = next_step.parse("Skill: web.open\nNext: Open https://en.wikipedia.org/wiki/Roman_Empire\nleft: reading it",

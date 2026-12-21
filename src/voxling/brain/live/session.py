@@ -2149,7 +2149,7 @@ class LiveSession:
                 self._timing.turn_ends += 1
             await self._end_turn()
         quoted = request[:300].replace('"', "'")
-        text = (STRONG_TEXT.format(request=quoted, step=next_step.plain(step.text)) if step is not None
+        text = (STRONG_TEXT.format(request=quoted, step=next_step.spoken(step, _TOOL_NAMES)) if step is not None
                 else RETRY_TEXT.format(request=quoted))
         self._timing_reminded()
         await self._send_text_safe(text + self._language_reminder(), turn=True)
@@ -2525,7 +2525,7 @@ class LiveSession:
         if step is not None:
             if not missing and self._job_fruitless:
                 missing = "You answered the last note without doing it. "
-            text = NEXT_TEXT.format(request=quoted, missing=missing, step=next_step.plain(step.text))
+            text = NEXT_TEXT.format(request=quoted, missing=missing, step=next_step.spoken(step, _TOOL_NAMES))
         else:
             text = UNFINISHED_TEXT.format(request=quoted, missing=missing)
         await self._send_text_safe(text + self._language_reminder())
