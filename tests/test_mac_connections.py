@@ -10,6 +10,7 @@ import pytest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from voxling.connections import manager as mcp
+from voxling.connections import oauth
 from voxling.connections.oauth import Loopback, SignInFailed
 from voxling.mac import connections
 
@@ -130,7 +131,8 @@ def test_dispatch_rejects_changed_tool_facts_without_sending():
         manager.shutdown()
 
 
-def test_shutdown_closes_a_sign_in_waiting_for_the_browser():
+def test_shutdown_closes_a_sign_in_waiting_for_the_browser(monkeypatch):
+    monkeypatch.setattr(mcp, "sys", SimpleNamespace(platform="darwin"))
     entered, closed = threading.Event(), threading.Event()
 
     @asynccontextmanager
@@ -152,7 +154,8 @@ def test_shutdown_closes_a_sign_in_waiting_for_the_browser():
     assert manager._thread is None
 
 
-def test_loopback_close_releases_waiting_executor():
+def test_loopback_close_releases_waiting_executor(monkeypatch):
+    monkeypatch.setattr(oauth, "sys", SimpleNamespace(platform="darwin"))
     loopback = Loopback.__new__(Loopback)
     loopback._got = threading.Event()
     loopback._result = None
