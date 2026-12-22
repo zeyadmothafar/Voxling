@@ -171,6 +171,11 @@ draft releases.
   sent. A question you ignored lapses after five minutes and with Esc twice. If
   the window moved while Voxling waited for you, it looks again and doesn't
   click the old spot.
+- **Calendar events land on the day and hour you said.** Phrases such as "next
+  week Tuesday", "the Friday after next", "tonight at 12", "vanavond om 8 uur"
+  or "ce soir à 8h" gave the wrong day or hour. They are now right in all five
+  languages, and when your words can mean two days, have already passed, or
+  aren't understood, Voxling asks one short question instead of guessing.
 - **Teams events open in the right Teams and are saved.** On a PC where an old
   Teams still answered Teams links, the event opened in the old app and was
   never made. Voxling now opens the new Teams, checks the form, and saves an

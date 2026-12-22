@@ -298,7 +298,7 @@
   },
   {
     "text": "Voxling does not do that.",
-    "where": "src/voxling/brain/executor.py:365, src/voxling/brain/executor.py:536, src/voxling/brain/executor.py:1072, src/voxling/brain/executor.py:564, src/voxling/skills/runner.py:1326, src/voxling/skills/runner.py:1341",
+    "where": "src/voxling/brain/executor.py:365, src/voxling/brain/executor.py:536, src/voxling/brain/executor.py:1072, src/voxling/brain/executor.py:564, src/voxling/skills/runner.py:1390, src/voxling/skills/runner.py:1405",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did."
   },
   {
@@ -3740,7 +3740,7 @@
   },
   {
     "text": "Voxling does not know the mode \"{mode}\", so it will not act.",
-    "where": "src/voxling/core/safety.py:1073, src/voxling/skills/runner.py:1261",
+    "where": "src/voxling/core/safety.py:1073, src/voxling/skills/runner.py:1325",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step. Placeholders {mode} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -6577,16 +6577,16 @@
   },
   {
     "text": "Voxling could not tell how risky this is, so it asks first.",
-    "where": "src/voxling/skills/runner.py:1844, src/voxling/skills/runner.py:1842"
+    "where": "src/voxling/skills/runner.py:1908, src/voxling/skills/runner.py:1906"
   },
   {
     "text": "Voxling could not check your app permissions, so it did not do this.",
-    "where": "src/voxling/skills/runner.py:1858",
+    "where": "src/voxling/skills/runner.py:1922",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Use {skill}",
-    "where": "src/voxling/skills/runner.py:2233",
+    "where": "src/voxling/skills/runner.py:2297",
     "note": "a step in the list of what Voxling did; {skill} is a skill name such as files.write Placeholders {skill} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -7204,6 +7204,118 @@
   {
     "text": "Something went wrong while writing the email.",
     "where": "src/voxling/skills/webmail.py:1761"
+  },
+  {
+    "text": "Monday",
+    "where": "src/voxling/skills/when.py:41"
+  },
+  {
+    "text": "Tuesday",
+    "where": "src/voxling/skills/when.py:41"
+  },
+  {
+    "text": "Wednesday",
+    "where": "src/voxling/skills/when.py:41"
+  },
+  {
+    "text": "Thursday",
+    "where": "src/voxling/skills/when.py:41"
+  },
+  {
+    "text": "Friday",
+    "where": "src/voxling/skills/when.py:41"
+  },
+  {
+    "text": "Saturday",
+    "where": "src/voxling/skills/when.py:41"
+  },
+  {
+    "text": "Sunday",
+    "where": "src/voxling/skills/when.py:41"
+  },
+  {
+    "text": "January",
+    "where": "src/voxling/skills/when.py:42, src/voxling/ui/spending_window.py:51",
+    "note": "a month's full name, as in \"December 2026\""
+  },
+  {
+    "text": "February",
+    "where": "src/voxling/skills/when.py:42, src/voxling/ui/spending_window.py:51",
+    "note": "a month's full name, as in \"December 2026\""
+  },
+  {
+    "text": "March",
+    "where": "src/voxling/skills/when.py:42, src/voxling/ui/spending_window.py:51",
+    "note": "a month's full name, as in \"December 2026\""
+  },
+  {
+    "text": "April",
+    "where": "src/voxling/skills/when.py:42, src/voxling/ui/spending_window.py:51",
+    "note": "a month's full name, as in \"December 2026\""
+  },
+  {
+    "text": "May",
+    "where": "src/voxling/skills/when.py:42, src/voxling/ui/history.py:58, src/voxling/ui/spending_window.py:51, src/voxling/ui/spending_window.py:53",
+    "note": "short month name in a date a month's full name, as in \"December 2026\""
+  },
+  {
+    "text": "June",
+    "where": "src/voxling/skills/when.py:42, src/voxling/ui/spending_window.py:51",
+    "note": "a month's full name, as in \"December 2026\""
+  },
+  {
+    "text": "July",
+    "where": "src/voxling/skills/when.py:42, src/voxling/ui/spending_window.py:52",
+    "note": "a month's full name"
+  },
+  {
+    "text": "August",
+    "where": "src/voxling/skills/when.py:42, src/voxling/ui/spending_window.py:52",
+    "note": "a month's full name"
+  },
+  {
+    "text": "September",
+    "where": "src/voxling/skills/when.py:43, src/voxling/ui/spending_window.py:52",
+    "note": "a month's full name"
+  },
+  {
+    "text": "October",
+    "where": "src/voxling/skills/when.py:43, src/voxling/ui/spending_window.py:52",
+    "note": "a month's full name"
+  },
+  {
+    "text": "November",
+    "where": "src/voxling/skills/when.py:43, src/voxling/ui/spending_window.py:52",
+    "note": "a month's full name"
+  },
+  {
+    "text": "December",
+    "where": "src/voxling/skills/when.py:43, src/voxling/ui/spending_window.py:52",
+    "note": "a month's full name"
+  },
+  {
+    "text": "Which day and time do you mean?",
+    "where": "src/voxling/skills/when.py:46"
+  },
+  {
+    "text": "{weekday} {day} {month} {year}, {time}",
+    "where": "src/voxling/skills/when.py:704",
+    "note": "Placeholders {day}, {month}, {time}, {weekday}, {year} are filled in by Voxling: keep them, you may move them."
+  },
+  {
+    "text": "Which do you mean: {first} or {second}?",
+    "where": "src/voxling/skills/when.py:711",
+    "note": "Placeholders {first}, {second} are filled in by Voxling: keep them, you may move them."
+  },
+  {
+    "text": "{when} has already passed. Which day and time do you mean?",
+    "where": "src/voxling/skills/when.py:713",
+    "note": "Placeholders {when} are filled in by Voxling: keep them, you may move them."
+  },
+  {
+    "text": "Is {when} right?",
+    "where": "src/voxling/skills/when.py:715",
+    "note": "Placeholders {when} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "winget, the Windows Package Manager, is not on this PC. Install \"App Installer\" from the Microsoft Store, then try again.",
@@ -8600,11 +8712,6 @@
     "text": "Apr",
     "where": "src/voxling/ui/history.py:58, src/voxling/ui/spending_window.py:53",
     "note": "short month name in a date"
-  },
-  {
-    "text": "May",
-    "where": "src/voxling/ui/history.py:58, src/voxling/ui/spending_window.py:51, src/voxling/ui/spending_window.py:53",
-    "note": "short month name in a date a month's full name, as in \"December 2026\""
   },
   {
     "text": "Jun",
@@ -12309,61 +12416,6 @@
   {
     "text": "Your subscription isn't active, so paid conversations and tasks don't start. Manage subscription to start it again.",
     "where": "src/voxling/ui/spending_page.py:266, src/voxling/ui/spending_window.py:857"
-  },
-  {
-    "text": "January",
-    "where": "src/voxling/ui/spending_window.py:51",
-    "note": "a month's full name, as in \"December 2026\""
-  },
-  {
-    "text": "February",
-    "where": "src/voxling/ui/spending_window.py:51",
-    "note": "a month's full name, as in \"December 2026\""
-  },
-  {
-    "text": "March",
-    "where": "src/voxling/ui/spending_window.py:51",
-    "note": "a month's full name, as in \"December 2026\""
-  },
-  {
-    "text": "April",
-    "where": "src/voxling/ui/spending_window.py:51",
-    "note": "a month's full name, as in \"December 2026\""
-  },
-  {
-    "text": "June",
-    "where": "src/voxling/ui/spending_window.py:51",
-    "note": "a month's full name, as in \"December 2026\""
-  },
-  {
-    "text": "July",
-    "where": "src/voxling/ui/spending_window.py:52",
-    "note": "a month's full name"
-  },
-  {
-    "text": "August",
-    "where": "src/voxling/ui/spending_window.py:52",
-    "note": "a month's full name"
-  },
-  {
-    "text": "September",
-    "where": "src/voxling/ui/spending_window.py:52",
-    "note": "a month's full name"
-  },
-  {
-    "text": "October",
-    "where": "src/voxling/ui/spending_window.py:52",
-    "note": "a month's full name"
-  },
-  {
-    "text": "November",
-    "where": "src/voxling/ui/spending_window.py:52",
-    "note": "a month's full name"
-  },
-  {
-    "text": "December",
-    "where": "src/voxling/ui/spending_window.py:52",
-    "note": "a month's full name"
   },
   {
     "text": "Typed tasks",
