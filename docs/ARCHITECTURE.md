@@ -209,10 +209,35 @@ live model ── task delegate ──► JobWorker (generateContent, every skil
   longer") the worker works from the record (`office.word_read` with the paths,
   then `office.word_rewrite`); its first search of the user's folders is held
   with the record's paths, and runs only if called again.
-- **Outcome from evidence**: `JobOutcome.outcome` is verified, not_verified,
-  failed, asking, waiting or stopped, worked out from the steps
-  (`evidence.skill_verdict`, the screen worker's check, `act` only after a
-  `check` that says yes, never a count shortfall); the job's note starts with it.
+- **The end decides**: `JobOutcome.outcome` is verified, incomplete (some of
+  it is there and what is missing is known), not_verified, failed, asking,
+  waiting or stopped; the job's note starts with it. It comes from one look at
+  the end (`skills/end_state.py`), not from a doubt a step left on its way:
+  1. Each step's own proof (`evidence.skill_verdict`). A doubt or a failure is
+     dropped when a later step of the same family did the same thing (same
+     file, cells, event, tab) and read it back, or a `check` said yes after it.
+  2. What is still open is read again now (`end_state.READERS`: files, windows,
+     tabs, volume, brightness, playback, cells, a mail draft). A reader only
+     reads; no answer leaves the doubt. `READ_S` each, `ALL_S` in all.
+  3. The whole request is compared with what is there: counts ("six
+     documents", files that must be on the disk) and the set of charts
+     (`skills/chart_wishes.py`: how many, which kind, one series each or a
+     mixed one, five languages) against the charts read from the sheet now
+     (`office.charts_there`).
+  4. Only a change no reader knows gets one look at the window in front
+     (`LiveSession.look_for`).
+  5. When the worker and the readings disagree, the decision model is asked
+     whether what is there covers the request (`final_look.FinalLook.covers`).
+  A worker that calls `finish` with something missing is sent back once. The
+  check of whether a request is finished sees the same end state, so finished
+  work gets no reminder, and `Asked.before_job` starts no second job for it.
+- **Already there is done**: a call refused because this request made the same
+  thing earlier returns done with `already_there`, after a look that it still
+  is (`SkillRunner._charts_there`, `_repeat_done`). Something that was there
+  before the request is no proof.
+- **An offer is a question** (`done_claim.OFFER`): while a request waits for
+  the user's choice, a sentence that says the work starts is cut off, and a
+  turn with no question is corrected. No audio is held for it.
 - **No "done" before the check** (Settings > Conversation, `live_done_gate`,
   on): while a worker job runs (`done_claim.RUNNING`), or after an outcome or a
   step nothing verified, `LiveSession._hold_audio` holds the live model's audio

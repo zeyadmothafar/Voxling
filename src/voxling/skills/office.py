@@ -4751,6 +4751,41 @@ async def charts_on_sheet(workbook: str, sheet: str) -> set[str] | None:
         return None
 
 
+def chart_kind(code: Any) -> str:
+    """Excel's chart type number as the kind a person names: a stacked or 3-D bar chart is a bar chart; "" for others."""
+    try:
+        code = int(code)
+    except (TypeError, ValueError):
+        return ""
+    return next((k for k, codes in _KIND_CODES.items() if code in codes), "")
+
+
+_KIND_CODES = {  # XlChartType
+    "column": (51, 52, 53, 54, 55, 56, -4100), "bar": (57, 58, 59, 60, 61, 62), "line": (4, 63, 64, 65, 66, 67, -4101),
+    "pie": (5, 68, 69, 70, 71, -4102), "doughnut": (-4120, 80), "area": (1, 76, 77, 78, 79, -4098),
+    "scatter": (-4169, 72, 73, 74, 75),
+}
+
+
+async def charts_there(workbook: str = "", sheet: str = "") -> list[dict[str, Any]] | None:
+    """Every chart in an open workbook (or on one of its sheets), read now: what it is called, its kind, its title and
+    the names of its series. For the look at the end of a job (``end_state``): it changes nothing, starts nothing and
+    never brings Excel to the front. None when that can't be told (Excel closed, the workbook or sheet gone)."""
+    def work(com: ComLayer) -> list[dict[str, Any]]:
+        app, _ = _get_app(com, EXCEL, start=False)
+        wb, _ = _workbook(app, workbook or None, create=False)
+        sheets = [_sheet(com, wb, sheet, create=False)[0]] if sheet else \
+            [wb.Worksheets.Item(i) for i in range(1, min(int(wb.Worksheets.Count), 30) + 1)]
+        return [{"workbook": str(wb.Name), "sheet": str(ws.Name), "chart": str(o.Name), "title": _chart_title(o.Chart),
+                 "type": chart_kind(o.Chart.ChartType), "series": [s["name"] for s in chart_contents(o.Chart)]}
+                for ws in sheets for o in _chart_objects(ws)[:50]]
+
+    try:
+        return await _job("Excel", work)
+    except Exception:  # noqa: BLE001 - can't tell
+        return None
+
+
 def _describe_arrange(a: dict[str, Any]) -> str:
     """The receipt's line: the layout the skill will use (below the data with none given is a row)."""
     try:

@@ -180,6 +180,17 @@ draft releases.
   any email you have open, and leave its layout, links and signature as they
   were. Right to left needs no Gmail setting any more, and Voxling checks it on
   the screen.
+- **Finished work is told as finished.** Before Voxling reports a job it looks at
+  what is there: the charts on the sheet, the documents on your disk, the
+  windows, tabs and settings it changed. A doubt that a later step settled is
+  gone, and a step repeated because its result is there already counts as done
+  instead of "Excel says the chart exists". It no longer reminds itself of work
+  that is done or does it a second time. When something is missing it says what
+  was made and exactly what is not: "five summaries are saved; the sixth page
+  took too long". "A pie comparing both and a bar chart for each" is understood
+  as three charts, in English, Arabic, Spanish, French and Dutch.
+- **Asked to suggest, Voxling asks.** If it says "I'll open..." while you were to
+  choose, it is cut off, and offers two or three options with a question.
 - **Long lists are readable.** In a list taller than the screen, such as the
   Gemini voices, the last names were drawn on top of the first ones. Every
   dropdown, and the tray menu on a small screen, is now one column that scrolls
