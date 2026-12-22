@@ -442,6 +442,54 @@ def test_finished_work_gets_no_reminder_and_no_second_job(monkeypatch):
     live.run(main())
 
 
+def test_a_filled_draft_is_finished_and_told_as_not_sent(monkeypatch):
+    """Bench, 22 Dec: "an email draft ... (not sent)" was read as unfinished, and the model pressed Send."""
+    judge = Judge(unfinished=0.1, covers=0.97)
+    draft = SkillResult(True, "Drafted.", {"url": "https://mail.google.com"}, verified=True)
+    model = ScriptModel([[fcall("web.mail_with_files")], [fcall(job_worker.FINISH, ok=True, summary="Drafted it.")]])
+
+    async def main():
+        h, _made = _brain(monkeypatch, model, {"web.mail_with_files": _skill("web.mail_with_files", draft)})
+        h.deps.decider = lambda: judge
+        await h.session.start()
+        await _say(h, "Email the report to sam@example.com in Gmail")
+        await _hand(h, "Draft a Gmail email to sam@example.com with the report", "d1")
+        await live.until(lambda: h.session.task_outcomes == ["verified"])
+        assert "(not sent)" in h.session.final.end.text()  # what the user is told keeps it
+        shown = h.session.final.state([])
+        assert "not sent)" not in shown and "Voxling never sends one by itself" in shown
+        await h.session.final.covers("email it", h.session.final.end)
+        assert "Voxling never sends one by itself" in judge.asked[-1][1]
+        await h.session.stop()
+
+    live.run(main())
+
+
+def test_an_unproven_click_called_done_twice_is_cut_off(monkeypatch):
+    """"The email has now been sent", after a click nothing confirmed, in a request that is not finished."""
+    async def main():
+        h = live.make()
+        judge = Judge(unfinished=0.95, claims_done=0.95)
+        h.deps.decider = lambda: judge
+
+        async def act(name, args):
+            return {"ok": True, "status": "done"}
+
+        h.session.tools.call = act
+        await h.session.start()
+        await live.say_line(h, "Send that email to Sam")
+        await live.call_tool(h, "act", call_id="a1")
+        h.backend.push(LiveEvent("transcript_out", text="The email has now been sent.", final=True))
+        h.backend.push(LiveEvent("turn_complete"))
+        await live.until(lambda: h.session._claim_state == done_claim.UNCONFIRMED)
+        h.backend.push(LiveEvent("transcript_out", text="Your email has been sent to Sam.", final=True))
+        h.backend.push(LiveEvent("turn_complete"))
+        await live.until(lambda: any("That wasn't confirmed" in t for t in h.backend.texts))
+        await h.session.stop()
+
+    live.run(main())
+
+
 @pytest.mark.parametrize("covers, outcome", [(0.97, "verified"), (0.03, "failed"), (0.5, "failed")])
 def test_a_worker_that_gives_up_on_finished_work_is_not_believed(monkeypatch, covers, outcome):
     """The opposite of a false "done": it says it failed, and everything asked for is there. Unsure: it failed."""

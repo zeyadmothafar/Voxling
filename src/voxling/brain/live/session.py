@@ -3126,6 +3126,10 @@ class LiveSession:
         if request == self._job_request and not await self.final.still_open(request):
             self._show_end(True)  # what the job left is all there: nothing to remind the model of
             return
+        if unverified and request == self._job_request and yes_no_verdict((answers or {}).get("claims_done")) == "yes":
+            # It called an unproven click done ("the email has been sent") and the request is not finished: said again
+            # before a new step, it is cut off (``done_claim``).
+            self.evidence_unconfirmed("the request is not finished, and nothing shows that the last step worked")
         if request == self._job_request and self._timing is not None:
             self._timing.early_stop()
         if self._job_reminders >= JOB_REMINDERS:
