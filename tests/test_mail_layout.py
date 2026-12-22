@@ -439,3 +439,15 @@ def test_a_translation_left_out_of_the_call_is_made_all_the_same(monkeypatch, fa
     page = RichMail(html="<div>مرحبا دانا، هذه خطة الرحلة</div>", page_subject="x")  # Arabic already
     result = draft(page, monkeypatch, tmp_path, edit=True, rtl=True, request=asked)
     assert result.ok and webmail.NOT_RTL_TEXT.strip() not in result.summary and result.data["direction"] == "rtl"
+
+
+@pytest.mark.parametrize("signature, left", [
+    ("", ""), ("\n\n--\nSam Lee\nexample.com", ""), ("\n\nSam Lee\nexample.com", ""),
+    ("\n\n--\nسام لي\nexample.com", ""),  # the name translated with the rest
+    ("\n\n--\nأول\nثان\nثالث\nرابع", "رابع")])  # more than the signature holds: it is text of the email
+def test_a_signature_given_back_with_the_body_is_not_there_twice(monkeypatch, fast, launched, tmp_path, signature, left):
+    page = RichMail(html=TRIP + SIGNATURE, page_subject="Your trip")
+    result = draft(page, monkeypatch, tmp_path, edit=True, body="## خطة الرحلة\n\nمرحبا دانا،\n\nأراك يوم الاثنين." + signature)
+    assert result.ok and result.verified is True, result.summary
+    assert page.html.count("Sam Lee") == 1 and page.html.count("example.com</a>") == 1 and "سام لي" not in page.html
+    assert "أراك يوم الاثنين." in page.html and (left in page.html)

@@ -38,6 +38,9 @@ the sessions' hand-over notes.
   replay before the push: an English body was turned, and called done. The email skill now looks at the body and at the
   user's own words, and translates when they asked for it (`webmail._translation_asked`). When they did not, the result
   says plainly that only the direction changed.
+- **The signature twice.** In another replay the model translated the body itself and gave it back with the signature, the
+  name in it translated too, so it was not known as the signature the email keeps (`webmail._without`). What follows a
+  "--" line now counts as the signature when it is no longer than the one the email has.
 
 **Tests.** One for each in `test_live_check_vision.py`, `test_end_state.py`, `test_event_words.py`,
 `test_job_followups.py` and `test_mail_layout.py`.

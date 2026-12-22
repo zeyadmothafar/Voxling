@@ -1492,15 +1492,24 @@ def _copied(ui: Any, hwnd: int, clip: _Clip, before: Shown) -> Any | None:
 def _without(lines: list[Block], tail: list[Block]) -> list[Block]:
     """A new body without the signature the model repeated under it: the email keeps its own."""
     end = [_flat(b.text) for b in tail if _flat(b.text)]
+    have = [i for i, b in enumerate(lines) if b.kind != markup.BLANK]
+    said = [_flat(markup.plain(lines[i].text)) for i in have]
+    cut = None
     for skip in (0, 1):  # with and without the "-- " line
         want = end[skip:]
-        have = [i for i, b in enumerate(lines) if b.kind != markup.BLANK]
-        if want and len(have) > len(want) and [_flat(markup.plain(lines[i].text)) for i in have[-len(want):]] == want:
-            out = lines[:have[-len(want)]]
-            while out and (out[-1].kind == markup.BLANK or _flat(out[-1].text) == "--"):
-                out.pop()
-            return out
-    return lines
+        if cut is None and want and len(have) > len(want) and said[-len(want):] == want:
+            cut = have[-len(want)]
+    if cut is None and end[:1] == ["--"] and "--" in said[1:]:
+        # The same signature in other words: a translated body came with the name in it translated too (22 Dec 2026).
+        at = len(said) - 1 - said[::-1].index("--")
+        if at and 0 < len(said) - 1 - at <= len(end) - 1:
+            cut = have[at]
+    if cut is None:
+        return lines
+    out = lines[:cut]
+    while out and (out[-1].kind == markup.BLANK or _flat(out[-1].text) == "--"):
+        out.pop()
+    return out
 
 
 def replace_body(ui: Any, hwnd: int, text: str, rtl: bool) -> dict[str, Any]:
