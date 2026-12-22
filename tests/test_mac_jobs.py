@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sys
 import time
 from datetime import datetime
 from types import SimpleNamespace
@@ -417,6 +418,7 @@ def test_a_key_that_is_not_switched_on_yet_is_explained(panel):
     assert "leaked" in panel._explained("Google rejected the key (it was leaked).")
 
 
+@pytest.mark.skipif(sys.platform == "darwin", reason="the Windows setup is not part of the Mac app")
 def test_the_money_words_are_the_windows_setups():
     from voxling.ui import onboarding
 
