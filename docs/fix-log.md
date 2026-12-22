@@ -13,8 +13,44 @@ updated.
 
 ---
 
+## 2026-12-22: "Delete the dummy event" could make a second one, and Teams and Outlook did not find "dummy"
+Status: Pushed (merged into main; full suite on `2ddfe76`: 10,855 passed, 0 failed).
+
+**Seen.** Trying the three fixes below together with real Gemini, before the user had them: in one run of "Delete the dummy
+event today at 10 pm", the voice called `office.calendar_event` with the title and the time but no `action`.
+
+**Why.** The skill read a missing action as "make". It was on its way to opening a form for a new event. The user's own words
+were known, and nothing looked at them.
+
+**What changed**
+- `calendar_change.settle_action`, before the runner reads the day and time: with no action, "delete", "cancel" or "take it off"
+  (five languages) means a deletion, which still asks the user; a new time or name means a change; the answer to the skill's
+  own question keeps that question's action. When the words leave it open ("move it" without a new time, "delete this and make
+  that"), nothing is done and the model is told to say which. The event's own name is left out of the reading ("Cancel
+  subscription", "Move house").
+- The skill's description says "Always say which" where it said "Default make".
+- Teams, Outlook and "is it on my calendar?" now also look for the event with or without a word like "event" or "meeting", as
+  Google Calendar does since today (`calendar_check.likely_names`), and use the name as the calendar spells it.
+
+**Measured.** With real Gemini on the made-up page: deleting (hydrogen twice, neon once), renaming, an Arabic request and a
+repeating event all right, 3 to 6 s from the end of the request, 19 s with a question in between. $0.55.
+
+**Not covered.** A call that says `action=make` outright is taken at its word. If none of the user's words have been
+recognised when the call comes, a missing action still means "make"; that was not seen in any run.
+
+**Tests.** `test_calendar_change.py`, the last two parts.
+
+**The three fixes together, with real Gemini on stand-ins.** Clicks: 11 of 11 windows right in 3 to 23 s, two of them by saying
+that what was asked for is not there. Window phrases: 10 of 10, with three turns in which Gemini answered nothing (first sign
+of work within 6.6 s). An email with six summaries, three charts, six articles, a web answer and an event moved in a follow-up:
+all right.
+
+**Found, not fixed.** "In this ledger app, add a new expense of 42 dollars for Taxi and save it": in about half the runs the
+live model clicks by itself (`act`) where it should hand the job to the screen worker, and once it said "I've added it" before
+it saw that nothing had happened. The same before today's merges: 3 of 8 runs handed over, against 4 of 8 now.
+
 ## 2026-12-22: Gemini Live answers a request with nothing: Voxling now does it by itself
-Status: Fixed. Branch `claude/exciting-faraday-59b7f6` (full suite: 10,508 passed, 0 failed, 31 skipped).
+Status: Pushed (merged into main; full suite on `2ddfe76`: 10,855 passed, 0 failed).
 
 **Seen.** "Make this window fill the screen", then 20 to 40 s of silence, then "nothing has changed". In the logs since
 16 December, 16 of 240 requests had a reminder that nobody answered.
@@ -71,7 +107,7 @@ written answer to a question knows no internet and no picture of the screen.
 ---
 
 ## 2026-12-22: Clicking through an app was slow: a small model now takes the plain steps
-Status: Fixed. Branch `claude/fast-clicks-7adf5e`, not merged yet.
+Status: Pushed (merged into main; full suite on `2ddfe76`: 10,855 passed, 0 failed).
 
 **Seen.** The user: clicking is slow. Deleting one event in a calendar window took 23 to 33 s for five presses.
 
@@ -153,7 +189,7 @@ windows. The two Notepad tasks of the benchmark were not run.
   the user.
 
 ## 2026-12-22: Deleting, moving or renaming an event in Google Calendar went to the slow screen worker
-Status: Fixed (full suite: 10,652 passed, 32 skipped). Branch `claude/google-calendar-4242b6`.
+Status: Pushed (merged into main; full suite on `2ddfe76`: 10,855 passed, 0 failed).
 
 **Seen.** "Delete the dummy event today at 10 pm" worked directly in Teams and Outlook. In Google Calendar it was handed to
 the screen worker, at about 5 s a click.
@@ -180,8 +216,8 @@ never gives; on a visible one it was not measured. With Gemini, spoken, on the p
 hydrogen 4 to 9 s, neon 6 to 13 s, and 24 to 31 s where a question was asked in between. $1.16 in all.
 
 **Not covered.** The user's real Google Calendar was never opened for this on purpose: the names of the pencil, the fields and
-"Don't send" outside English are likely translations, not seen (`tests/fixtures/google_calendar_words.json` says which). Teams
-and Outlook still need the whole title: "dummy" does not find "dummy event" there.
+"Don't send" outside English are likely translations, not seen (`tests/fixtures/google_calendar_words.json` says which). The same
+names in Teams and Outlook: the entry above.
 
 **A test opened a page in the user's browser.** While this was built, one old test ran the new code without a stand-in for the
 way Windows opens an address (`web.OPENER`), and one tab with Google Calendar opened in the user's Chrome. Nothing on it was
