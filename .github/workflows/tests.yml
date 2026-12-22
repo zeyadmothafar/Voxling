@@ -1,4 +1,4 @@
-# Runs Voxling's whole test suite on Windows: on every push to main, on every pull request, by hand,
+# Runs Voxling's whole test suite on Windows: on pushes to main and macos/preview, on every pull request, by hand,
 # and from release.yml before any installer is built (a failure here stops the release).
 #
 # Tests that need something a GitHub runner does not have skip themselves and say why (the log
@@ -9,7 +9,7 @@ name: Tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, macos/preview]
   pull_request:
   workflow_dispatch: {}
   workflow_call:

@@ -208,6 +208,8 @@ def test_lock_files_pin_every_dependency_within_its_bounds():
     for wanted, pins in ((project["dependencies"] + extras["connections"], app), (extras["dev"], dev)):
         for line in wanted:
             req = Requirement(line)
+            if req.marker is not None and not req.marker.evaluate({"sys_platform": "win32"}):
+                continue  # the lock files are the Windows build's: a macOS-only line is not in them
             name = canonicalize_name(req.name)
             assert name in pins, f"{name} is not pinned"
             assert req.specifier.contains(pins[name][0], prereleases=True), f"{name}=={pins[name][0]} is outside {req}"

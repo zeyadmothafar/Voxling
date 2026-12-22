@@ -43,7 +43,6 @@ from typing import Any, Callable, Iterable
 from voxling.core.safety import RUNNABLE_EXTENSIONS
 from voxling.core.text import N_, fmt, fmt_n, join, marked
 from voxling.core.ziplimit import SUPPORTED as ZIP_SUPPORTED, ZipLimitError, iter_member
-from voxling.win import search_index
 
 from .base import (AmbiguousFileName, FunctionSkill, Risk, SkillContext, SkillResult, UnsafePath, is_voxling_data,
                    register, voxling_folders)
@@ -1052,12 +1051,21 @@ def _describe_find(args: dict[str, Any]) -> str:
 # Where a name or extension search looks first. The index answers in well under a second on a typical PC;
 # the known folders catch a file saved seconds ago that the index has not taken in yet; the walk of the
 # whole folder runs only when both find nothing (or, with the index down, after the known folders).
-SEARCH_INDEX: Callable[..., list[str] | None] = search_index.query  # tests replace it (tests/conftest.py)
+# The Mac image provider also uses these shared file helpers. The Windows
+# search backend is deliberately absent from the Mac application bundle.
+if sys.platform == "win32":
+    from voxling.win import search_index
+    SEARCH_INDEX: Callable[..., list[str] | None] = search_index.query
+    INDEX_ROWS_MAX = search_index.TOP_MAX
+else:
+    def SEARCH_INDEX(*args, **kwargs) -> None:
+        return None
+
+    INDEX_ROWS_MAX = 1000
 INDEX_TIME_S = 1.0  # the index gives up after this long, and the search walks instead
 # Rows asked for, newest first. The index also holds clutter the rules refuse (.git, node_modules, dot
 # folders): on a developer's PC most of the newest 200 rows for "report" were refused, while 1,000 rows
 # still took only ~0.4 s. A full page with fewer than `limit` kept means "maybe more": the walk runs too.
-INDEX_ROWS_MAX = search_index.TOP_MAX
 FIND_KNOWN_DEPTH = 2  # the known folders' own items and two levels of subfolders
 FIND_KNOWN_SCAN_MAX = 20_000  # items the known-folder stage looks at, in all
 FIND_KNOWN_TIME_S = 1.5

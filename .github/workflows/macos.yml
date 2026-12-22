@@ -1,0 +1,57 @@
+name: macOS preview
+
+on:
+  pull_request:
+  push:
+    branches: [macos/preview]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: macos-15
+    timeout-minutes: 35
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          architecture: arm64
+
+      - name: Install dependencies
+        run: |
+          python -c 'import platform, sys; assert (sys.platform, platform.machine()) == ("darwin", "arm64")'
+          python -m pip install --disable-pip-version-check ".[dev]" -r packaging/requirements-build.txt
+          python -m pip check
+
+      - name: Test the macOS preview
+        env:
+          VOXLING_HOME: ${{ runner.temp }}/voxling-home
+        run: |
+          python -m voxling --doctor
+          python -m voxling --smoke-test
+          python -m pytest -p no:cacheprovider tests/test_mac_*.py
+
+      - name: Build and verify the Apple Silicon disk image
+        run: |
+          PYTHON=python bash packaging/macos/build.sh
+          cd dist/macos
+          shasum -a 256 -c Voxling-*-macos-arm64.dmg.sha256
+
+      - name: Keep the preview disk image
+        uses: actions/upload-artifact@v7
+        with:
+          name: Voxling-macOS-arm64-preview
+          path: |
+            dist/macos/Voxling-*-macos-arm64.dmg
+            dist/macos/Voxling-*-macos-arm64.dmg.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

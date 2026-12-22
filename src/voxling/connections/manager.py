@@ -166,6 +166,11 @@ class ConnectionManager:
         try:
             loop.run_forever()
         finally:
+            pending = asyncio.all_tasks(loop)
+            for task in pending:
+                task.cancel()
+            if pending:
+                loop.run_until_complete(asyncio.wait(pending, timeout=0.5))
             with contextlib.suppress(Exception):
                 loop.run_until_complete(loop.shutdown_asyncgens())
             loop.close()
@@ -185,16 +190,23 @@ class ConnectionManager:
         self._loop = None
 
     async def _stop_all(self) -> None:
-        tasks = []
-        for srv in list(self._servers.values()):
+        sessions = set()
+        connecting = set(self._inflight.values())
+        for sid, srv in list(self._servers.items()):
+            self._generation[sid] = self._generation.get(sid, 0) + 1
             if srv.stop is not None:
                 srv.stop.set()
-            if srv.task is not None:
-                tasks.append(srv.task)
-        if tasks:
-            _done, pending = await asyncio.wait(tasks, timeout=STOP_WAIT_S)
-            for t in pending:
-                t.cancel()
+            if srv.task is not None and not srv.task.done():
+                sessions.add(srv.task)
+                if srv.session is None:  # a handshake may be waiting for browser sign-in
+                    srv.task.cancel()
+        pending = sessions | connecting
+        if pending:
+            _, pending = await asyncio.wait(pending, timeout=STOP_WAIT_S)
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.wait(pending, timeout=0.5)
 
     def _submit(self, coro) -> concurrent.futures.Future:
         if self._loop is None:
@@ -759,9 +771,11 @@ class ConnectionManager:
 
     # ------------------------------------------------------------------ calls
 
-    async def call(self, server_id: str, tool: str, args: dict, *, timeout_s: float | None = None) -> dict:
+    async def call(self, server_id: str, tool: str, args: dict, *, timeout_s: float | None = None,
+                   expected_tool: ToolFacts | None = None) -> dict:
         """Call one tool (from any loop). Returns ``{"content", "structured", "is_error"}``;
-        raises ``ConnectionProblem`` with a plain sentence when it could not be done."""
+        raises ``ConnectionProblem`` with a plain sentence when it could not be done.
+        A manually reviewed call can require matching tool facts on a connected session."""
         spec = self.spec(server_id)
         app = spec.name if spec is not None else server_id
         if spec is None or not self.config.is_on(server_id):
@@ -771,19 +785,26 @@ class ConnectionManager:
         if private.local_only():  # app connections reach online accounts: none in a conversation kept on this PC
             raise ConnectionProblem(private.BLOCKED, code="private")
         limit = float(timeout_s or spec.timeout_s)
-        fut = self._submit(self._call(server_id, tool, args, limit))
+        fut = self._submit(self._call(server_id, tool, args, limit, expected_tool))
         try:
             return await asyncio.wrap_future(fut)
         except asyncio.CancelledError:
             fut.cancel()
             raise
 
-    async def _call(self, server_id: str, tool: str, args: dict, limit: float) -> dict:
+    async def _call(self, server_id: str, tool: str, args: dict, limit: float,
+                    expected_tool: ToolFacts | None = None) -> dict:
         srv = self._servers.get(server_id)
         app = srv.spec.name if srv is not None else server_id
         started = time.perf_counter()
         outcome = "failed"
         try:
+            if expected_tool is not None and (
+                    srv is None or srv.status.state != CONNECTED or srv.session is None
+                    or expected_tool.server != server_id or expected_tool.name != tool
+                    or [facts for facts in srv.tools if facts.name == tool] != [expected_tool]):
+                outcome = "reviewed tool changed"
+                raise ConnectionProblem(N_("The tool changed. Review again."), code="failed")
             if (srv is None or srv.status.state in (OFF, ERROR)) and self.config.is_on(server_id) and \
                     self.signed_in(server_id):
                 # Not connected (never started, or it gave up): connect once, shared with any other

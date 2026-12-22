@@ -5,7 +5,10 @@ import sys
 
 
 def main() -> int:
-    from .app import main as app_main
+    if sys.platform == 'darwin':
+        from .mac.app import main as app_main
+    else:
+        from .app import main as app_main
 
     return app_main(sys.argv[1:])
 
