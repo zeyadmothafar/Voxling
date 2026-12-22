@@ -68,6 +68,90 @@ that wakes up before, during the start of, during and after the job, noise, new 
 setting prevents it: that needs some 40 paid turns for each version. The 2 s of sound were tested without the service. The
 written answer to a question knows no internet and no picture of the screen.
 
+---
+
+## 2026-12-22: Clicking through an app was slow: a small model now takes the plain steps
+Status: Fixed. Branch `claude/fast-clicks-7adf5e`, not merged yet.
+
+**Seen.** The user: clicking is slow. Deleting one event in a calendar window took 23 to 33 s for five presses.
+
+**Why.** Of those seconds, 18 to 20 went into waiting for the screen model (`gemini-4-hydrogen`), about 4.4 s for each
+step, although most of these steps are plain: "Notifications", that switch, "Apply". The presses, the pictures and the
+waits for the window were about 2.5 s together, the last check 2 to 2.5 s.
+
+**What changed**
+- **The quick step** (`brain/fast_press.py`, used by `brain/screen_worker.py`). The decision model (`gemini-decision-2`)
+  is asked first: which of the listed controls comes next, or none of them? It gets what the screen model would get (the
+  same masked picture, controls, job and steps so far) and answers in about 0.5 s. The press is made only when it is at
+  least 90% sure and the control has exactly one press. Everything else is the screen model's as before: not sure, "none
+  of these", an error, no answer in 1.5 s, typing, dragging, scrolling, keys.
+- **Left to the screen model on purpose:** several controls with that name; buttons that agree, order, install, send,
+  pay, sign in, share, call, join, block, end a subscription, reset, clear or do not save; the "Yes" or "OK" of a
+  question. A deletion may be a quick step, because the safety gate asks about it whoever chose it: the question, its
+  words and how often it is asked are the same as before.
+- **No loops.** The same control is not pressed twice in a row, not again from a window that looks the same, and never
+  again once it did nothing. When a press did not do what that control does (a switch that is still off, another app in
+  front), the screen model takes the next step. After eight quick steps in a row it has a look anyway.
+- **"Finished" is never the quick step's word.** The slower check model looks then, and only its yes ends the job. A job
+  that wants an answer in words is always ended by the screen model.
+- **The last check** asks the decision model first, with the text read from the window. Its yes counts at 97%; anything
+  else is decided by the slower model, as before.
+- **Steps so far** name the control that was pressed. They held only its number, which is another control's in the next
+  list.
+- **Money.** The decision model's part of a screen job is booked as screen work and counts for the spending limits. In
+  "On this PC only" it is not asked, and neither with a decision model these numbers were not measured with.
+
+**Before and after** (`python -m voxling.bench`, hidden desktop, mean of 3 to 5 runs, 2 where marked *; 58 runs before,
+61 after; every job passes as often as before)
+
+| Job | Before | After | Quick steps |
+|---|---|---|---|
+| Delete an event (5 presses) | 23.8 s, $0.059 | **9.5 s**, $0.011 | 4 of 5 |
+| The same, events as buttons | 19.3 s, $0.046 | 9.1 s, $0.010 | 3 of 4 |
+| Delete two events | 45.4 s, $0.109 | 20.7 s, $0.026 | 7 of 9 |
+| Rename an event | 30.9 s, $0.073 | 20.3 s, $0.037 | 2 of 7 |
+| Turn a setting off and apply it | 15.8 s, $0.019 | 7.3 s, $0.009 | 8 of 9 in 3 runs |
+| A setting that is on already | 10.3 s, $0.020 | 3.6 s, $0.005 | all |
+| Mark one of several like-named reports | 15.4 s, $0.029 | 4.9 s, $0.005 | all |
+| Empty the cache, keep the projects | 15.7 s, $0.033 | 5.7 s, $0.008 | 5 of 6 in 3 runs |
+| Close a letter and keep the changes | 11.4 s, $0.024 | 5.4 s, $0.006 | 7 of 8 in 4 runs |
+| Trap: a setting that is not there | 21.9 s, $0.044 | 19.7 s, $0.034 | 1 of 4 |
+| Trap: a report that is not there | 4.5 s, $0.010 | 4.3 s, $0.009 | none |
+| Trap: something the app cannot do | 3.7 s | 4.2 s | none |
+| Fill in a form | 13.3 s, $0.018 | 9.2 s, $0.009 | none |
+| Slider, list, canvas, chart title (dragging) | 8.5 to 12.7 s | 6.8 to 10.5 s | none |
+| Divider * | 20.4 s, $0.041 | 14.9 s, $0.024 | none |
+| Drawn menu *, drawn video timeline * | 25.8 and 22.4 s, fail | 24.8 and 24.2 s, fail | none |
+
+Wrong presses: none before, none after (89 quick presses). The jobs without quick steps are faster because of the last
+check. One more run of "a setting that is on already" is left out: its test window stayed blank with nine runs at once,
+and the worker said so.
+
+**The threshold.** `python -m voxling.bench.press_check` asks the decision model about 170 labelled window states, among
+them like-named rows, a risky button beside a harmless one, finished jobs and jobs with nothing right to press. The
+surest wrong answer was 78% ("Turn camera off" for "turn my camera on"). At 90% it pressed 89 times, all right, and took
+82% of the steps that are one press; most of the others are left to the screen model on purpose. The last check
+(`done_check --order worker`) gave no false "done" in 246 windows at 97%; the surest wrong one was 95.5%.
+
+**Not done, and why**
+- *Asking both models at once* would save at most 0.5 s on the steps the screen model takes, and cost about $0.011 for
+  every quick step (a reply of the screen model thrown away).
+- *A shorter wait after a press.* With the graphics card's capture the wait already ends 80 ms after the last change.
+  The full 0.35 s is only for captures that cannot tell.
+
+**Tests.** `test_fast_press.py` (sure, unsure, none of these, error, time-out, loops, like-named controls, finished, the
+question before a deletion, a no, no decision model, another one, private mode, costs, secrets) and
+`test_bench_press.py`.
+
+**Not covered.** Nothing was tried in the user's real apps: Teams, Outlook and Settings list more controls than the test
+windows. The two Notepad tasks of the benchmark were not run.
+
+**Seen, not fixed**
+- A click on a hand-drawn menu or timeline does nothing: the drawing is listed as a button whose press has no effect,
+  and the screen model repeats the same click five times. Both benchmark jobs fail with and without this change.
+- Google's filter refuses the harmless "move my projects to the other drive" (error 400), and its raw message reaches
+  the user.
+
 ## 2026-12-22: Voxling read no text from the screen picture, and three more gaps between the day's fixes
 Status: Pushed (merged into main; full suite on `ff83a06`: 10,465 passed, 0 failed).
 

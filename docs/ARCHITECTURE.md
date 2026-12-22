@@ -265,10 +265,27 @@ job beside the conversation, like `task`.
 ```
 screen_job start ──► ScreenWorker (brain/screen_worker.py)
    loop: Shot (full-resolution picture of the window in front + its accessible controls)
-         ──► computer-use model (brain/computer_use.py) ──► actions
+         ──► quick step (brain/fast_press.py): the decision model names the next control, if it is sure
+         ──► else computer-use model (brain/computer_use.py) ──► actions
          ──► Hand / control ──► Executor (gate, kill switch, mode) ──► new Shot, what changed
-   finish ──► done-check (before vs now, the check model) ──► [Voxling] note
+   finish ──► done-check (before vs now, the decision model, then the check model) ──► [Voxling] note
 ```
+
+- **The quick step.** The computer-use model takes 3 to 6 seconds a step, most
+  of a job's time. Before it is asked, the decision model (see below) gets the
+  same picture, controls, job and steps so far, and answers which control to
+  press next, or "none of these", in one pass of about half a second. The press is
+  made only at P >= 0.90 (`fast_press.SURE_AT`), on a control with exactly one
+  press (invoke, select, toggle or expand), and through the same gate. The
+  computer-use model takes the step when the answer is unsure, "none of these",
+  an error or later than 1.5 seconds; for typing, dragging, scrolling and keys;
+  when several controls have that name; for buttons that agree, order, send, pay,
+  sign in, share, call, reset or clear, and the "OK" of a question; and right after a quick
+  press that did not do what that control does. The same press is never made
+  twice from the same window, and a control that did nothing is not pressed by
+  it again. After eight quick steps in a row the computer-use model has a look.
+  It works only with the decision model its thresholds were measured with
+  (`gemini-decision-2`), and not in "On this PC only".
 
 - **Model.** `computer_use.make_client`: Google's Interactions API with the
   `computer_use` tool (`environment: desktop`, Gemini 4 models take it
@@ -306,7 +323,10 @@ screen_job start ──► ScreenWorker (brain/screen_worker.py)
   picture first.
 - **Honest results.** After every action the model is told what changed in
   the window (or that nothing did). A finish with success is checked against
-  the screen; only "yes" is reported as done. Five turns in a row that change
+  the screen; only "yes" is reported as done. The decision model is asked first
+  and its yes counts at 0.97; anything else is the check model's to say. When
+  the quick step is what called the job finished, only the check model's yes
+  ends it. Five turns in a row that change
   nothing end the job as not done. The live model reports only from the final
   note. Progress lines go to the live model as quiet context.
 - Practice and "Show me how" refuse screen jobs. Esc twice, the user taking
@@ -323,6 +343,16 @@ press / move / release stream is posted as window messages that the apps turn
 back into Qt events (`bench/apps.py`, `MessageAdapter`). Each app writes its
 state to a file, so pass or fail never depends on what Voxling claims. Background
 skills are off during a run. The live agents cost money on the saved key.
+
+`--tasks calendar,press` runs the windows made for pressing (`bench/press_apps.py`):
+a calendar, a settings window with pages, a list of reports with nearly the same
+names, a storage dialog with a risky button beside a harmless one, a letter that
+asks to be saved, and jobs that cannot be done there, which pass when nothing was
+changed and Voxling says so. Each row lists who chose every step and which presses
+were wrong; `--no-quick` leaves every step to the computer-use model.
+`python -m voxling.bench.press_check` asks the decision model alone about 170
+labelled window states (`bench/press_cases.py`) and prints how often it is right
+at each threshold: run it before changing the thresholds, the wording or the model.
 
 ## Speed
 
@@ -386,7 +416,7 @@ exactly; its yes counts at 0.97 for a "done" check (0.90 otherwise) and only
 when the edited box's text read back agrees, its no at P(no) 0.90; anything
 else goes to the vision chat model as a second opinion, and both unsure is
 "unsure". `python -m voxling.bench.done_check` measures it on a labelled set
-of synthetic windows. The resolver prefers exact accessible labels,
+of synthetic windows (`--order worker`: the screen worker's own last check). The resolver prefers exact accessible labels,
 then considers up to six similar controls. A choice among weak matches must
 reach 0.85 confidence. Target decisions get two seconds and the fallback
 visual lookup gets 4.5 seconds. A timeout requests fresh controls. Live

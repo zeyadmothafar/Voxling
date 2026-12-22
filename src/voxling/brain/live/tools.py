@@ -4642,8 +4642,10 @@ class LiveTools:
         worker = ScreenWorker(
             executor=self.executor, capture=d.capture, elements=d.elements, shell=d.shell, settings=self.settings,
             events=self.executor.events, client=client,
-            checker=model_checker(d.make_provider, spec, CHECK_EFFORT if spec == CHECK_MODEL_GEMINI else "low"),
+            checker=model_checker(d.make_provider, spec, CHECK_EFFORT if spec == CHECK_MODEL_GEMINI else "low",
+                                  decider=self.decision_backend if getattr(d, "decider", None) else None),
             progress=self._screen_progress, should_stop=lambda: bool(getattr(self.h, "halted", False)),
+            decider=self.decision_backend if getattr(d, "decider", None) else None,
         )
         try:
             out = await worker.run(text)
