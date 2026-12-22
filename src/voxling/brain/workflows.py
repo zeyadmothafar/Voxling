@@ -14,6 +14,9 @@ the safety gate, per-app permissions and confirmations all apply, so a risky ste
 has no field that could skip any of that, and an imported file is checked field by field (unknown
 fields, a changed checksum and skills whose arguments do not fit are refused). Nothing here runs on
 a schedule: a workflow runs only when the user asks for it.
+
+The file is loaded and saved through ``core.safe_file``: a copy is kept beside it, a damaged file is set
+aside, and nothing is saved while the file cannot be read.
 """
 from __future__ import annotations
 
@@ -24,9 +27,7 @@ import difflib
 import hashlib
 import json
 import logging
-import os
 import re
-import tempfile
 import threading
 import time
 import unicodedata
@@ -35,6 +36,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
+from ..core import safe_file
 from ..core.config import data_dir
 from ..core.redact import scrub
 from ..core.text import N_, fmt
@@ -296,19 +298,16 @@ def store_path() -> Path:
     return data_dir() / FILE_NAME
 
 
-def _write_atomic(path: Path, data: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=".workflows-", suffix=".tmp", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+NOT_READABLE = N_("Your saved workflows can't be opened right now because another program is using the file. "
+                  "Nothing was changed. Try again in a moment.")
+
+
+def _is_store(data: dict) -> bool:
+    return isinstance(data.get("workflows", []), list)
+
+
+def _empty_store(_damaged: bytes) -> dict:
+    return {"version": VERSION, "workflows": []}
 
 
 class WorkflowStore:
@@ -323,26 +322,44 @@ class WorkflowStore:
         return self._path or store_path()
 
     def all(self) -> list[Workflow]:
+        """The saved workflows. While another program holds the file, the ones in its copy."""
+        return self._load()[0]
+
+    def _load(self, *, to_change: bool = False) -> tuple[list[Workflow], bool]:
+        """The workflows, and whether an entry could not be read and was left out. ``to_change``: they will be
+        saved again, so a file that cannot be opened raises ``WorkflowError`` instead."""
         with _lock:
-            try:
-                raw = json.loads(self.path.read_text(encoding="utf-8"))
-            except FileNotFoundError:
-                return []
-            except (OSError, ValueError):
-                log.warning("the workflows file could not be read; it is left as it is")
-                return []
-        items = raw.get("workflows") if isinstance(raw, dict) else None
+            got = safe_file.load(self.path, "workflows", valid=_is_store, rescue=_empty_store)
+        if got.state == "locked" and to_change:
+            raise WorkflowError(NOT_READABLE)
         out: list[Workflow] = []
-        for item in items if isinstance(items, list) else []:
+        left_out = False
+        for item in (got.data or {}).get("workflows", []):
             try:
                 out.append(workflow_from_dict(item, strict=False))
-            except WorkflowError:
+            except (WorkflowError, TypeError, ValueError, RecursionError):
+                left_out = True
                 log.warning("a saved workflow could not be read and is left out")
-        return out
+        return out, left_out
+
+    def _change(self) -> list[Workflow]:
+        """``all`` for a change that ``_save`` follows. An entry that would be left out of the new file is kept
+        in a second file first."""
+        items, left_out = self._load(to_change=True)
+        if left_out:
+            try:
+                safe_file.set_aside(self.path)
+            except OSError:
+                raise WorkflowError(NOT_READABLE) from None
+        return items
 
     def _save(self, items: list[Workflow]) -> None:
         with _lock:
-            _write_atomic(self.path, {"version": VERSION, "workflows": [w.to_dict() for w in items]})
+            try:
+                safe_file.save(self.path, {"version": VERSION, "workflows": [w.to_dict() for w in items]},
+                               valid=_is_store)
+            except PermissionError:  # another program holds the file: it is as it was
+                raise WorkflowError(NOT_READABLE) from None
 
     def get(self, wid: str) -> Workflow | None:
         return next((w for w in self.all() if w.id == wid), None)
@@ -355,7 +372,7 @@ class WorkflowStore:
         """Keep ``wf``. A workflow of the same name is replaced only with ``replace``."""
         wf = workflow_from_dict(wf.to_dict(), strict=False)  # checked again, whatever made it
         with _lock:
-            items = self.all()
+            items = self._change()
             same = [w for w in items if name_key(w.name) == name_key(wf.name) and w.id != wf.id]
             if same and not replace:
                 raise WorkflowError(fmt("There is already a workflow called \"{name}\".", name=wf.name))
@@ -387,7 +404,7 @@ class WorkflowStore:
 
     def delete(self, wid: str) -> bool:
         with _lock:
-            items = self.all()
+            items = self._change()
             kept = [w for w in items if w.id != wid]
             if len(kept) == len(items):
                 return False
@@ -409,7 +426,7 @@ class WorkflowStore:
     def move(self, wid: str, offset: int) -> None:
         """Move a workflow up (negative) or down the list."""
         with _lock:
-            items = self.all()
+            items = self._change()
             i = next((k for k, w in enumerate(items) if w.id == wid), None)
             if i is None:
                 return
@@ -439,7 +456,7 @@ def export_data(workflows: list[Workflow]) -> dict:
 
 
 def export_file(path: Path, workflows: list[Workflow]) -> None:
-    _write_atomic(Path(path), export_data(workflows))
+    safe_file.write_atomic(Path(path), safe_file.dump(export_data(workflows)))
 
 
 def parse_import(raw: bytes | str, registry: dict | None = None) -> list[Workflow]:
