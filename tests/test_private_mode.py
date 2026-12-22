@@ -129,7 +129,7 @@ def test_memory_is_not_read_in_a_private_conversation():
     private.start()
     assert not memory.allowed(s, "gemini:x") and not memory.allowed(s, LOCAL, history=True)
     assert memory.read_preferences() == ""
-    assert memory.recall("zebra trip last time") == [] and memory.recent_index() == []
+    assert memory.recall("zebra trip last time") == [] and not memory.has_past()
     assert memory.model_context(s, "gemini:x", "what did we discuss last time about the zebra", index=True) == ""
     assert memory.read_preferences(user=True) == "I like tea with mint", "Settings still shows the user their own notes"
 
@@ -166,7 +166,7 @@ def test_a_live_conversation_gets_no_memory_and_saves_no_history():
         private.start()
         await h.session.start()
         try:
-            assert "mint" not in h.backend.system and "recent_conversations" not in h.backend.system
+            assert "mint" not in h.backend.system and "call recall first" not in h.backend.system
             assert not {"recall", "remember"} & {t.name for t in h.backend.tools}
             await say_line(h, f"remember that I like {SECRET}")
             assert not (await call_tool(h, "remember", "m1", note=f"likes {SECRET}"))["ok"]
