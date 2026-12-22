@@ -4803,7 +4803,7 @@
   },
   {
     "text": "More than one file in the current File Explorer folder matches that name. Give a full path.",
-    "where": "src/voxling/skills/files.py:503, src/voxling/skills/office.py:1920, src/voxling/skills/office.py:7315"
+    "where": "src/voxling/skills/files.py:503, src/voxling/skills/office.py:1920, src/voxling/skills/office.py:7316"
   },
   {
     "text": "At least one path is needed.",
@@ -5634,7 +5634,7 @@
   },
   {
     "text": "This writes over cells that already have data; Excel cannot undo it.",
-    "where": "src/voxling/skills/office.py:2431, src/voxling/skills/office.py:4959, src/voxling/skills/office_model.py:1259"
+    "where": "src/voxling/skills/office.py:2431, src/voxling/skills/office.py:4960, src/voxling/skills/office_model.py:1259"
   },
   {
     "text": "Say which column to sort by: its header, its letter, or its place (2 for the second column).",
@@ -5768,7 +5768,7 @@
   },
   {
     "text": "Excel did not take: {failed}. Tell the user those parts are not done.",
-    "where": "src/voxling/skills/office.py:3519, src/voxling/skills/office.py:3645, src/voxling/skills/office.py:4504",
+    "where": "src/voxling/skills/office.py:3519, src/voxling/skills/office.py:3645, src/voxling/skills/office.py:4505",
     "note": "Placeholders {failed} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -5916,7 +5916,7 @@
   },
   {
     "text": "There is no chart on {sheet}.",
-    "where": "src/voxling/skills/office.py:3967, src/voxling/skills/office.py:4710",
+    "where": "src/voxling/skills/office.py:3967, src/voxling/skills/office.py:4711",
     "note": "Placeholders {sheet} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -5926,627 +5926,627 @@
   },
   {
     "text": "type {type}",
-    "where": "src/voxling/skills/office.py:4063",
+    "where": "src/voxling/skills/office.py:4064",
     "note": "Placeholders {type} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "title {title}",
-    "where": "src/voxling/skills/office.py:4072",
+    "where": "src/voxling/skills/office.py:4073",
     "note": "Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "title removed",
-    "where": "src/voxling/skills/office.py:4072"
+    "where": "src/voxling/skills/office.py:4073"
   },
   {
     "text": "title shown",
-    "where": "src/voxling/skills/office.py:4076"
+    "where": "src/voxling/skills/office.py:4077"
   },
   {
     "text": "title hidden",
-    "where": "src/voxling/skills/office.py:4076"
+    "where": "src/voxling/skills/office.py:4077"
   },
   {
     "text": "title size {size} points",
-    "where": "src/voxling/skills/office.py:4088",
+    "where": "src/voxling/skills/office.py:4089",
     "note": "Placeholders {size} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "title bold",
-    "where": "src/voxling/skills/office.py:4096"
+    "where": "src/voxling/skills/office.py:4097"
   },
   {
     "text": "title not bold",
-    "where": "src/voxling/skills/office.py:4096"
+    "where": "src/voxling/skills/office.py:4097"
   },
   {
     "text": "category axis title {title}",
-    "where": "src/voxling/skills/office.py:4113",
+    "where": "src/voxling/skills/office.py:4114",
     "note": "Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "category axis title removed",
-    "where": "src/voxling/skills/office.py:4113"
+    "where": "src/voxling/skills/office.py:4114"
   },
   {
     "text": "value axis title {title}",
-    "where": "src/voxling/skills/office.py:4115",
+    "where": "src/voxling/skills/office.py:4116",
     "note": "Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "value axis title removed",
-    "where": "src/voxling/skills/office.py:4115"
+    "where": "src/voxling/skills/office.py:4116"
   },
   {
     "text": "size {width} x {height} points",
-    "where": "src/voxling/skills/office.py:4130",
+    "where": "src/voxling/skills/office.py:4131",
     "note": "Placeholders {height}, {width} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{n} column right",
-    "where": "src/voxling/skills/office.py:4146",
+    "where": "src/voxling/skills/office.py:4147",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} column right'; plural: '{n} columns right'. Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "{n} columns right",
-    "where": "src/voxling/skills/office.py:4146",
+    "where": "src/voxling/skills/office.py:4147",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} column right'; plural: '{n} columns right'. Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "{n} column left",
-    "where": "src/voxling/skills/office.py:4147",
+    "where": "src/voxling/skills/office.py:4148",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} column left'; plural: '{n} columns left'. Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "{n} columns left",
-    "where": "src/voxling/skills/office.py:4147",
+    "where": "src/voxling/skills/office.py:4148",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} column left'; plural: '{n} columns left'. Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "{n} row down",
-    "where": "src/voxling/skills/office.py:4149",
+    "where": "src/voxling/skills/office.py:4150",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} row down'; plural: '{n} rows down'. Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "{n} rows down",
-    "where": "src/voxling/skills/office.py:4149",
+    "where": "src/voxling/skills/office.py:4150",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} row down'; plural: '{n} rows down'. Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "{n} row up",
-    "where": "src/voxling/skills/office.py:4150",
+    "where": "src/voxling/skills/office.py:4151",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} row up'; plural: '{n} rows up'. Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "{n} rows up",
-    "where": "src/voxling/skills/office.py:4150",
+    "where": "src/voxling/skills/office.py:4151",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} row up'; plural: '{n} rows up'. Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "to the sheet's edge",
-    "where": "src/voxling/skills/office.py:4152"
+    "where": "src/voxling/skills/office.py:4153"
   },
   {
     "text": "a move: it is already at the sheet's edge",
-    "where": "src/voxling/skills/office.py:4157"
+    "where": "src/voxling/skills/office.py:4158"
   },
   {
     "text": "moved {how}",
-    "where": "src/voxling/skills/office.py:4159",
+    "where": "src/voxling/skills/office.py:4160",
     "note": "Placeholders {how} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "moved right of the data",
-    "where": "src/voxling/skills/office.py:4168"
+    "where": "src/voxling/skills/office.py:4169"
   },
   {
     "text": "moved below the data",
-    "where": "src/voxling/skills/office.py:4172"
+    "where": "src/voxling/skills/office.py:4173"
   },
   {
     "text": "moved to {cell}",
-    "where": "src/voxling/skills/office.py:4176",
+    "where": "src/voxling/skills/office.py:4177",
     "note": "Placeholders {cell} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "colors (the chart has no data)",
-    "where": "src/voxling/skills/office.py:4190"
+    "where": "src/voxling/skills/office.py:4191"
   },
   {
     "text": "colors (the chart has {n} points; Voxling colors at most {limit} one by one)",
-    "where": "src/voxling/skills/office.py:4192",
+    "where": "src/voxling/skills/office.py:4193",
     "note": "Placeholders {limit}, {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "colors {colors}",
-    "where": "src/voxling/skills/office.py:4203, src/voxling/skills/office.py:4211",
+    "where": "src/voxling/skills/office.py:4204, src/voxling/skills/office.py:4212",
     "note": "Placeholders {colors} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "background {color}",
-    "where": "src/voxling/skills/office.py:4225",
+    "where": "src/voxling/skills/office.py:4226",
     "note": "Placeholders {color} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "text {color}",
-    "where": "src/voxling/skills/office.py:4229",
+    "where": "src/voxling/skills/office.py:4230",
     "note": "Placeholders {color} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "legend hidden",
-    "where": "src/voxling/skills/office.py:4234"
+    "where": "src/voxling/skills/office.py:4235"
   },
   {
     "text": "legend on the right",
-    "where": "src/voxling/skills/office.py:4241"
+    "where": "src/voxling/skills/office.py:4242"
   },
   {
     "text": "legend on the left",
-    "where": "src/voxling/skills/office.py:4241"
+    "where": "src/voxling/skills/office.py:4242"
   },
   {
     "text": "legend at the top",
-    "where": "src/voxling/skills/office.py:4242"
+    "where": "src/voxling/skills/office.py:4243"
   },
   {
     "text": "legend at the bottom",
-    "where": "src/voxling/skills/office.py:4242"
+    "where": "src/voxling/skills/office.py:4243"
   },
   {
     "text": "data labels shown",
-    "where": "src/voxling/skills/office.py:4252"
+    "where": "src/voxling/skills/office.py:4253"
   },
   {
     "text": "data labels hidden",
-    "where": "src/voxling/skills/office.py:4252"
+    "where": "src/voxling/skills/office.py:4253"
   },
   {
     "text": "data labels {position}",
-    "where": "src/voxling/skills/office.py:4267",
+    "where": "src/voxling/skills/office.py:4268",
     "note": "Placeholders {position} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "data labels {position} (this chart type has no {asked}; {position} is nearest)",
-    "where": "src/voxling/skills/office.py:4269",
+    "where": "src/voxling/skills/office.py:4270",
     "note": "Placeholders {asked}, {position} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "title centred at the top",
-    "where": "src/voxling/skills/office.py:4279, src/voxling/skills/office.py:4279, src/voxling/skills/office.py:4280"
+    "where": "src/voxling/skills/office.py:4280, src/voxling/skills/office.py:4280, src/voxling/skills/office.py:4281"
   },
   {
     "text": "title centred over the top of the plot",
-    "where": "src/voxling/skills/office.py:4280"
+    "where": "src/voxling/skills/office.py:4281"
   },
   {
     "text": "title in the middle of the plot",
-    "where": "src/voxling/skills/office.py:4281"
-  },
-  {
-    "text": "title at the top left",
-    "where": "src/voxling/skills/office.py:4281"
-  },
-  {
-    "text": "title at the top right",
     "where": "src/voxling/skills/office.py:4282"
   },
   {
-    "text": "The title is now centred at the top of the chart.",
-    "where": "src/voxling/skills/office.py:4284"
+    "text": "title at the top left",
+    "where": "src/voxling/skills/office.py:4282"
   },
   {
-    "text": "The title is now at the top left of the chart.",
+    "text": "title at the top right",
+    "where": "src/voxling/skills/office.py:4283"
+  },
+  {
+    "text": "The title is now centred at the top of the chart.",
     "where": "src/voxling/skills/office.py:4285"
   },
   {
-    "text": "The title is now at the top right of the chart.",
+    "text": "The title is now at the top left of the chart.",
     "where": "src/voxling/skills/office.py:4286"
   },
   {
-    "text": "The title is now in the middle of the chart.",
+    "text": "The title is now at the top right of the chart.",
     "where": "src/voxling/skills/office.py:4287"
   },
   {
-    "text": "The title is now at the middle left of the chart.",
+    "text": "The title is now in the middle of the chart.",
     "where": "src/voxling/skills/office.py:4288"
   },
   {
-    "text": "The title is now at the middle right of the chart.",
+    "text": "The title is now at the middle left of the chart.",
     "where": "src/voxling/skills/office.py:4289"
   },
   {
-    "text": "The title is now centred at the bottom of the chart.",
+    "text": "The title is now at the middle right of the chart.",
     "where": "src/voxling/skills/office.py:4290"
   },
   {
-    "text": "The title is now at the bottom left of the chart.",
+    "text": "The title is now centred at the bottom of the chart.",
     "where": "src/voxling/skills/office.py:4291"
   },
   {
-    "text": "The title is now at the bottom right of the chart.",
+    "text": "The title is now at the bottom left of the chart.",
     "where": "src/voxling/skills/office.py:4292"
   },
   {
+    "text": "The title is now at the bottom right of the chart.",
+    "where": "src/voxling/skills/office.py:4293"
+  },
+  {
     "text": "The chart has no title now.",
-    "where": "src/voxling/skills/office.py:4393"
+    "where": "src/voxling/skills/office.py:4394"
   },
   {
     "text": "Nothing changed: the call said nothing to change. To move the chart, give shift_columns (3 moves it right, -3 left) or shift_rows (5 moves it down, -5 up), or move_to a cell; or give its size, colors, background, text color, type, title, legend or data labels; to move its title, give title_position (center, middle, left, right).",
-    "where": "src/voxling/skills/office.py:4433"
+    "where": "src/voxling/skills/office.py:4434"
   },
   {
     "text": "{change} (read back, {why})",
-    "where": "src/voxling/skills/office.py:4459",
+    "where": "src/voxling/skills/office.py:4460",
     "note": "Placeholders {change}, {why} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Nothing on {chart} changed: Excel did not take {failed}. Tell the user it is not done; don't say it is.",
-    "where": "src/voxling/skills/office.py:4494",
+    "where": "src/voxling/skills/office.py:4495",
     "note": "Placeholders {chart}, {failed} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Changed {chart} on {sheet}: {changes}.",
-    "where": "src/voxling/skills/office.py:4497",
+    "where": "src/voxling/skills/office.py:4498",
     "note": "Placeholders {changes}, {chart}, {sheet} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "It now covers {cells}.",
-    "where": "src/voxling/skills/office.py:4500",
+    "where": "src/voxling/skills/office.py:4501",
     "note": "Placeholders {cells} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "one under another, right of the data",
-    "where": "src/voxling/skills/office.py:4521"
-  },
-  {
-    "text": "side by side, right of the data",
     "where": "src/voxling/skills/office.py:4522"
   },
   {
-    "text": "side by side, below the data",
+    "text": "side by side, right of the data",
     "where": "src/voxling/skills/office.py:4523"
   },
   {
-    "text": "one under another, below the data",
+    "text": "side by side, below the data",
     "where": "src/voxling/skills/office.py:4524"
   },
   {
+    "text": "one under another, below the data",
+    "where": "src/voxling/skills/office.py:4525"
+  },
+  {
     "text": "Charts go in a row (side by side) or a column (one under another).",
-    "where": "src/voxling/skills/office.py:4537"
+    "where": "src/voxling/skills/office.py:4538"
   },
   {
     "text": "the charts are not side by side: their tops are {tops} points",
-    "where": "src/voxling/skills/office.py:4633",
+    "where": "src/voxling/skills/office.py:4634",
     "note": "Placeholders {tops} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "the charts are not one under another: their left edges are {lefts} points",
-    "where": "src/voxling/skills/office.py:4635",
+    "where": "src/voxling/skills/office.py:4636",
     "note": "Placeholders {lefts} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "the charts are not a gap apart in a row",
-    "where": "src/voxling/skills/office.py:4642"
-  },
-  {
-    "text": "the charts are not a gap apart in a column",
     "where": "src/voxling/skills/office.py:4643"
   },
   {
+    "text": "the charts are not a gap apart in a column",
+    "where": "src/voxling/skills/office.py:4644"
+  },
+  {
     "text": "The gap between charts is from 0 to 300 points (15 is about one row).",
-    "where": "src/voxling/skills/office.py:4659"
+    "where": "src/voxling/skills/office.py:4660"
   },
   {
     "text": "charts is a list of chart names or titles, such as [\"Chart 1\", \"Chart 2\"].",
-    "where": "src/voxling/skills/office.py:4666"
+    "where": "src/voxling/skills/office.py:4667"
   },
   {
     "text": "{chart} is not where it was put",
-    "where": "src/voxling/skills/office.py:4772",
+    "where": "src/voxling/skills/office.py:4773",
     "note": "Placeholders {chart} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{a} and {b} overlap",
-    "where": "src/voxling/skills/office.py:4777",
+    "where": "src/voxling/skills/office.py:4778",
     "note": "Placeholders {a}, {b} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{chart} covers the data",
-    "where": "src/voxling/skills/office.py:4782",
+    "where": "src/voxling/skills/office.py:4783",
     "note": "Placeholders {chart} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "the charts' places could not be read back",
-    "where": "src/voxling/skills/office.py:4802"
+    "where": "src/voxling/skills/office.py:4803"
   },
   {
     "text": "side by side from {cell}",
-    "where": "src/voxling/skills/office.py:4810",
+    "where": "src/voxling/skills/office.py:4811",
     "note": "Placeholders {cell} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "one under another from {cell}",
-    "where": "src/voxling/skills/office.py:4812",
+    "where": "src/voxling/skills/office.py:4813",
     "note": "Placeholders {cell} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Tried to arrange the charts on {sheet} {how}, but the read-back from Excel shows: {problems}. Tell the user it is not done; don't say it is.",
-    "where": "src/voxling/skills/office.py:4815",
+    "where": "src/voxling/skills/office.py:4816",
     "note": "Placeholders {how}, {problems}, {sheet} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Arranged {n} chart on {sheet} {how}: {where}.",
-    "where": "src/voxling/skills/office.py:4819",
+    "where": "src/voxling/skills/office.py:4820",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: 'Arranged {n} chart on {sheet} {how}: {where}.'; plural: 'Arranged {n} charts on {sheet} {how}, {gap} points apart: {where}.'. Placeholders {how}, {n}, {sheet}, {where} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "Arranged {n} charts on {sheet} {how}, {gap} points apart: {where}.",
-    "where": "src/voxling/skills/office.py:4819",
+    "where": "src/voxling/skills/office.py:4820",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: 'Arranged {n} chart on {sheet} {how}: {where}.'; plural: 'Arranged {n} charts on {sheet} {how}, {gap} points apart: {where}.'. Placeholders {gap}, {how}, {n}, {sheet}, {where} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "Read back from Excel: side by side, their tops level, and no chart overlaps another or the data.",
-    "where": "src/voxling/skills/office.py:4823"
+    "where": "src/voxling/skills/office.py:4824"
   },
   {
     "text": "Read back from Excel: one under another, their left edges lined up, and no chart overlaps another or the data.",
-    "where": "src/voxling/skills/office.py:4825"
+    "where": "src/voxling/skills/office.py:4826"
   },
   {
     "text": "Read back from Excel: no chart overlaps another or the data.",
-    "where": "src/voxling/skills/office.py:4828"
+    "where": "src/voxling/skills/office.py:4829"
   },
   {
     "text": "{name} has never been saved. Give a path to save it to.",
-    "where": "src/voxling/skills/office.py:4848, src/voxling/skills/office.py:5613, src/voxling/skills/office.py:6358",
+    "where": "src/voxling/skills/office.py:4849, src/voxling/skills/office.py:5614, src/voxling/skills/office.py:6359",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "paragraphs is a list of {style, text}.",
-    "where": "src/voxling/skills/office.py:5267, src/voxling/skills/office.py:5272",
+    "where": "src/voxling/skills/office.py:5268, src/voxling/skills/office.py:5273",
     "note": "Placeholders {style, text} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Give the text to write.",
-    "where": "src/voxling/skills/office.py:5279, src/voxling/skills/word_rewrite.py:67"
+    "where": "src/voxling/skills/office.py:5280, src/voxling/skills/word_rewrite.py:67"
   },
   {
     "text": "At most {n} characters can be written at once.",
-    "where": "src/voxling/skills/office.py:5281",
+    "where": "src/voxling/skills/office.py:5282",
     "note": "Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "No open document is called {name}.",
-    "where": "src/voxling/skills/office.py:5372",
+    "where": "src/voxling/skills/office.py:5373",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "No document is open in Word.",
-    "where": "src/voxling/skills/office.py:5374"
+    "where": "src/voxling/skills/office.py:5375"
   },
   {
     "text": "office.word_replace only changes words already in an open document. To write new text, use office.word_new for a new document or office.word_append for the end of an open one.",
-    "where": "src/voxling/skills/office.py:5513"
+    "where": "src/voxling/skills/office.py:5514"
   },
   {
     "text": "Give the text to find on one line.",
-    "where": "src/voxling/skills/office.py:5529",
+    "where": "src/voxling/skills/office.py:5530",
     "note": "A sentence shown on its own beside another one (a message and its hint)."
   },
   {
     "text": "Word finds and replaces at most 255 characters at a time.",
-    "where": "src/voxling/skills/office.py:5531",
+    "where": "src/voxling/skills/office.py:5532",
     "note": "A sentence shown on its own beside another one (a message and its hint)."
   },
   {
     "text": "Give the slides as a list of slide descriptions.",
-    "where": "src/voxling/skills/office.py:5762"
+    "where": "src/voxling/skills/office.py:5763"
   },
   {
     "text": "At most {n} slides can be written at once.",
-    "where": "src/voxling/skills/office.py:5764",
+    "where": "src/voxling/skills/office.py:5765",
     "note": "Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "Slide {number} is listed more than once.",
-    "where": "src/voxling/skills/office.py:5769",
+    "where": "src/voxling/skills/office.py:5770",
     "note": "Placeholders {number} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{layout} is not a picture layout. Use full or auto.",
-    "where": "src/voxling/skills/office.py:5780",
+    "where": "src/voxling/skills/office.py:5781",
     "note": "Placeholders {layout} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Give the text to update on slide {number}.",
-    "where": "src/voxling/skills/office.py:5782",
+    "where": "src/voxling/skills/office.py:5783",
     "note": "Placeholders {number} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Use a six-digit hex color for {role}, such as #F57C00.",
-    "where": "src/voxling/skills/office.py:5804",
+    "where": "src/voxling/skills/office.py:5805",
     "note": "Placeholders {role} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "No open presentation is called {name}.",
-    "where": "src/voxling/skills/office.py:5816",
+    "where": "src/voxling/skills/office.py:5817",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "No presentation is open in PowerPoint.",
-    "where": "src/voxling/skills/office.py:5818"
+    "where": "src/voxling/skills/office.py:5819"
   },
   {
     "text": "A slide to update is beyond the requested slide count.",
-    "where": "src/voxling/skills/office.py:6239"
+    "where": "src/voxling/skills/office.py:6240"
   },
   {
     "text": "Give the slide text, slide count, colors, text direction or picture layout to update.",
-    "where": "src/voxling/skills/office.py:6241"
+    "where": "src/voxling/skills/office.py:6242"
   },
   {
     "text": "At most {n} slides can be added at once.",
-    "where": "src/voxling/skills/office.py:6254",
+    "where": "src/voxling/skills/office.py:6255",
     "note": "Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "Reducing this presentation to {count} slides requires approval to remove slides.",
-    "where": "src/voxling/skills/office.py:6256",
+    "where": "src/voxling/skills/office.py:6257",
     "note": "Placeholders {count} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "This can remove slides after slide {count} from the open presentation.",
-    "where": "src/voxling/skills/office.py:6337",
+    "where": "src/voxling/skills/office.py:6338",
     "note": "Placeholders {count} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{name} is not a readable image file.",
-    "where": "src/voxling/skills/office.py:6458",
+    "where": "src/voxling/skills/office.py:6459",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "The presentation has no slide {number}.",
-    "where": "src/voxling/skills/office.py:6464",
+    "where": "src/voxling/skills/office.py:6465",
     "note": "Placeholders {number} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Select one slide in PowerPoint or give its slide number.",
-    "where": "src/voxling/skills/office.py:6477"
+    "where": "src/voxling/skills/office.py:6478"
   },
   {
     "text": "Place the cursor where the picture should go in Word.",
-    "where": "src/voxling/skills/office.py:6516"
+    "where": "src/voxling/skills/office.py:6517"
   },
   {
     "text": "Slide and presentation apply to PowerPoint pictures.",
-    "where": "src/voxling/skills/office.py:6533"
+    "where": "src/voxling/skills/office.py:6534"
   },
   {
     "text": "Document applies to Word pictures.",
-    "where": "src/voxling/skills/office.py:6535"
+    "where": "src/voxling/skills/office.py:6536"
   },
   {
     "text": "Too many or too long recipients.",
-    "where": "src/voxling/skills/office.py:6789"
+    "where": "src/voxling/skills/office.py:6790"
   },
   {
     "text": "{name} is open and was never saved. Save it first, then attach the saved file.",
-    "where": "src/voxling/skills/office.py:6965",
+    "where": "src/voxling/skills/office.py:6966",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} is open and was never saved, and Voxling could not save it.",
-    "where": "src/voxling/skills/office.py:6973",
+    "where": "src/voxling/skills/office.py:6974",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" is open in {app}, which keeps it locked, and Voxling could not make a copy of it. Save and close it there, then ask Voxling to attach it again.",
-    "where": "src/voxling/skills/office.py:7210",
+    "where": "src/voxling/skills/office.py:7211",
     "note": "Placeholders {app}, {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" is open in another program, which keeps it locked, and Voxling could not make a copy of it. Close it there, then ask Voxling to attach it again.",
-    "where": "src/voxling/skills/office.py:7212",
+    "where": "src/voxling/skills/office.py:7213",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Voxling did not find the draft it opened in Outlook, so it changed nothing and opened no new draft.",
-    "where": "src/voxling/skills/office.py:7260"
+    "where": "src/voxling/skills/office.py:7261"
   },
   {
     "text": "The subject or the message is too long.",
-    "where": "src/voxling/skills/office.py:7309"
+    "where": "src/voxling/skills/office.py:7310"
   },
   {
     "text": "An attachment path is empty.",
-    "where": "src/voxling/skills/office.py:7319, src/voxling/skills/office.py:7424"
+    "where": "src/voxling/skills/office.py:7320, src/voxling/skills/office.py:7425"
   },
   {
     "text": "There is no file to attach at {path}.",
-    "where": "src/voxling/skills/office.py:7321, src/voxling/skills/office.py:7426",
+    "where": "src/voxling/skills/office.py:7322, src/voxling/skills/office.py:7427",
     "note": "Placeholders {path} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Outlook may have opened the draft. Check the compose window before opening another.",
-    "where": "src/voxling/skills/office.py:7336"
+    "where": "src/voxling/skills/office.py:7337"
   },
   {
     "text": "Classic Outlook is unavailable. No compose window was opened.",
-    "where": "src/voxling/skills/office.py:7344"
+    "where": "src/voxling/skills/office.py:7345"
   },
   {
     "text": "{name} contains XML that Voxling does not read.",
-    "where": "src/voxling/skills/office.py:7587",
+    "where": "src/voxling/skills/office.py:7588",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} is damaged; its text could not be read.",
-    "where": "src/voxling/skills/office.py:7589, src/voxling/skills/office.py:7628",
+    "where": "src/voxling/skills/office.py:7590, src/voxling/skills/office.py:7629",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} is too large to read (over 300 MB).",
-    "where": "src/voxling/skills/office.py:7602",
+    "where": "src/voxling/skills/office.py:7603",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} could not be read: it is damaged, protected with a password, or not really this kind of file.",
-    "where": "src/voxling/skills/office.py:7607",
+    "where": "src/voxling/skills/office.py:7608",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} is not a presentation Voxling can read.",
-    "where": "src/voxling/skills/office.py:7724",
+    "where": "src/voxling/skills/office.py:7725",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} is not a document Voxling can read.",
-    "where": "src/voxling/skills/office.py:7883",
+    "where": "src/voxling/skills/office.py:7884",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} is too large to read.",
-    "where": "src/voxling/skills/office.py:7898, src/voxling/skills/office.py:7622, src/voxling/skills/office.py:7631",
+    "where": "src/voxling/skills/office.py:7899, src/voxling/skills/office.py:7623, src/voxling/skills/office.py:7632",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} could not be read.",
-    "where": "src/voxling/skills/office.py:7911, src/voxling/skills/office.py:7600",
+    "where": "src/voxling/skills/office.py:7912, src/voxling/skills/office.py:7601",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "PowerPoint is not open. Give the path of the presentation to read.",
-    "where": "src/voxling/skills/office.py:8011"
+    "where": "src/voxling/skills/office.py:8012"
   },
   {
     "text": "Word is not open. Give the path of the document to read.",
-    "where": "src/voxling/skills/office.py:8078"
+    "where": "src/voxling/skills/office.py:8079"
   },
   {
     "text": "Reading .{suffix} files needs {app}, which is not installed here. Saved as .{modern}, the file can be read without it.",
-    "where": "src/voxling/skills/office.py:8128",
+    "where": "src/voxling/skills/office.py:8129",
     "note": "Placeholders {app}, {modern}, {suffix} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{name} came from the internet. Reading a .{suffix} file would open it in {app} outside Protected View, so Voxling does not. Saved as .{modern}, it can be read without {app}.",
-    "where": "src/voxling/skills/office.py:8136",
+    "where": "src/voxling/skills/office.py:8137",
     "note": "Placeholders {app}, {modern}, {name}, {suffix} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Give a file path or the name of an open presentation, not both.",
-    "where": "src/voxling/skills/office.py:8145"
+    "where": "src/voxling/skills/office.py:8146"
   },
   {
     "text": "Give the documents to read.",
-    "where": "src/voxling/skills/office.py:8222"
+    "where": "src/voxling/skills/office.py:8223"
   },
   {
     "text": "Give paths, or one path or document name, not both.",
-    "where": "src/voxling/skills/office.py:8249"
+    "where": "src/voxling/skills/office.py:8250"
   },
   {
     "text": "Give a file path or the name of an open document, not both.",
-    "where": "src/voxling/skills/office.py:8253"
+    "where": "src/voxling/skills/office.py:8254"
   },
   {
     "text": "Voxling cannot use those Office steps.",

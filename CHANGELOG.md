@@ -178,6 +178,9 @@ draft releases.
   your screen. It now only uses an Excel, Word or PowerPoint that you have open
   yourself, or starts a fresh one. PowerPoint can only run once, so if another
   program is using it, Voxling leaves it alone and tells you.
+- **Charts on right-to-left sheets land in the column you asked for.** A chart
+  could end a hair inside the next column, so Voxling named the wrong cells and
+  the next move started one column off.
 - **You only hear the language you speak.** An English speaker could still get
   an Arabic answer, mostly after a web search. The cause was Voxling's own
   instruction, which named Arabic to everybody; it no longer does. And an

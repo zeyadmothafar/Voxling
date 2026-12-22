@@ -1872,6 +1872,21 @@ def test_real_excel_fill_read_save(private_com, ctx, tmp_path):
     assert r.ok and len(r.data["workbooks"]) == 2
 
 
+def test_a_chart_on_a_right_to_left_sheet_stays_inside_its_column():
+    """Measured in Excel on 22 Dec: 786,000 points from column A it keeps a chart's Left in steps of 1/16 point. 785866.8
+    became 785866.8125, the chart's edge lay 0.01 point in column A, and "column B" was reported as column A."""
+    last = SimpleNamespace(Left=786391.2, Width=48.0)
+    ws = SimpleNamespace(DisplayRightToLeft=True, Cells=lambda row, col: last)
+    end = last.Left + last.Width
+    for cell_left in (0.0, 32.4, 61.2, 91.2, 139.2):
+        for width in (480.0, 359.9, 720.03):
+            x = office._chart_left(ws, SimpleNamespace(Width=width), cell_left)
+            assert x * 16 == int(x * 16), "a place Excel can keep as it is"
+            assert 0 <= (end - cell_left) - (x + width) < 1 / 16 + 1e-6, "never past the column's edge"
+    ws.DisplayRightToLeft = False
+    assert office._chart_left(ws, SimpleNamespace(Width=480.0), 32.4) == 32.4
+
+
 @pytest.mark.skipif(not _installed("Excel.Application"), reason="real Office: Excel is not installed")
 def test_real_excel_chart_is_moved_resized_and_recolored(private_com, ctx):
     """The user's case: a chart was made, then "move it and make it orange" was done with the mouse and

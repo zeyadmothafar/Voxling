@@ -4033,11 +4033,12 @@ def _right_to_left(ws: Any) -> bool:
 def _chart_left(ws: Any, obj: Any, cell_left: float) -> float:
     """The chart's Left that lines its first column up with a cell whose Left is ``cell_left``. On a
     right-to-left sheet a cell's Left counts from column A (on the right) but a chart's Left counts from
-    the far end of the sheet (on the left)."""
+    the far end of the sheet (on the left). That far out Excel keeps positions in steps of 1/16 point: rounded
+    up, the chart's edge would lie in the next column, and Excel would name that one as the chart's cell."""
     if not _right_to_left(ws):
         return cell_left
     last = ws.Cells(1, MAX_COLS)
-    return float(last.Left) + float(last.Width) - cell_left - float(obj.Width)
+    return math.floor((float(last.Left) + float(last.Width) - cell_left - float(obj.Width)) * 16) / 16
 
 
 def _apply_chart(ws: Any, obj: Any, plan: dict[str, Any],

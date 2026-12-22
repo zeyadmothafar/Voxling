@@ -25,6 +25,7 @@ from voxling.brain.decide import Answer
 from voxling.brain.live import asked, job_worker
 from voxling.brain.live.asked import ANSWER, RUN, UNSURE, Line, judge
 from voxling.brain.live.base import LiveEvent
+from voxling.brain.live.prompt import spoken_language
 from voxling.core.config import runs_dir
 from voxling.core.types import WindowInfo
 from voxling.skills.base import SkillResult
@@ -401,7 +402,8 @@ def test_an_ordinary_request_starts_at_once(monkeypatch, said, job):
         h.deps.decider = lambda: pytest.fail("a clear case needs no model")
         await h.session.start()
         for i, line in enumerate(said):
-            await _say(h, line, voxling="Done. Anything else?" if i else "")
+            more = "تم. هل تريد شيئا آخر؟" if spoken_language(said[0]) == "ar" else "Done. Anything else?"
+            await _say(h, line, voxling=more if i else "")  # in their language: any other is never played
             out = await _hand(h, job if i == len(said) - 1 else line, f"d{i}")
             assert out["started"] is True, out
             await _ended(h)

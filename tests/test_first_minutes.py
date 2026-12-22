@@ -151,7 +151,10 @@ def test_setup_waits_quietly_for_a_new_key_and_says_so(at_key_step, monkeypatch)
     assert ob.key.waiting_for_key() and ob.key.is_testing()
     assert ob.key.result.state == "busy" and "still switching this key on" in ob.key.result.text.text()
     assert ob.key_help.isHidden() and not ob.key.edit.error, "nothing says that the key is wrong"
-    wait_ms(60)
+    for _ in range(50):  # 5 ms after the refusal, but a busy PC may take longer
+        wait_ms(60)
+        if len(tests) > 1:
+            break
     assert len(tests) == 2 and tests[-1] == tests[0], "the same key is tested again without a click"
     ctx.bridge.keyCheckResult.emit("gemini", True, "Google is ready.")
     assert ob.key.result.state == "ok" and not ob.key.waiting_for_key()

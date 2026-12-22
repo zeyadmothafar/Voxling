@@ -13,6 +13,21 @@ updated.
 
 ---
 
+## 2026-12-22: On a right-to-left sheet a chart could end up "in" the column next to the one asked for
+Status: Fixed.
+**Seen:** `test_real_excel_chart_is_moved_resized_and_recolored` failed on this PC, before and after today's other
+fixes: asked for column C on a right-to-left sheet, the chart was reported in column B.
+**Why:** on such a sheet a chart's place is counted from the far end, some 786,000 points away, and there Excel keeps it
+in steps of 1/16 point. 785866.8 became 785866.8125: the chart's edge lay 0.01 point inside the next column, so Excel
+named that one. Nothing to see on the sheet, but Voxling said the wrong cells, and the next "move it one column" started
+from the wrong one. It depends on the column widths, so it came and went.
+**What changed:** `_chart_left` in `skills/office.py` rounds down to Excel's own step.
+**Tests:** `test_a_chart_on_a_right_to_left_sheet_stays_inside_its_column`, and the real Excel one above. Measured in a
+hidden Excel: 8 of 64 moves between columns were off before.
+**Also, two tests corrected, not Voxling:** five cases of `test_an_ordinary_request_starts_at_once` had Voxling answer an
+Arabic speaker in English, which the language fix of today never plays; and the test of a new Google key waited 60 ms,
+too short on a busy PC.
+
 ## 2026-12-22: A long list drew its last rows on top of its first ones
 Status: Fixed.
 **Seen:** Settings > Conversation > Voice: the first three rows showed two names on top of each other ("Default" and
