@@ -688,7 +688,7 @@ def test_settle_waits_the_whole_cap_when_the_capture_cannot_tell(monkeypatch):
     shot = type("S", (), {"frame": Frame(jpeg=b"", width=10, height=10, region=(0, 0, 100, 100))})()
     t0 = time.perf_counter()
     asyncio.run(worker._settle(shot, time.monotonic()))
-    assert time.perf_counter() - t0 >= 0.11
+    assert time.perf_counter() - t0 >= 0.09  # 0.12 less two ticks of Windows' 15.6 ms clock
 
 
 # --------------------------------------------------------------------------- the real compositor
@@ -819,7 +819,8 @@ def test_voxlings_own_window_is_never_in_a_gpu_picture(backend, still):
             assert frame.backend == backend, "a GPU picture, not GDI's"
             for dx, dy in ((150, 100), (2, 2), (297, 197)):
                 px = frame.image.getpixel((rect[0] - d.x + dx, rect[1] - d.y + dy))
-                assert not (abs(px[0] - WANT[0]) < 40 and abs(px[2] - WANT[2]) < 40), f"Voxling's window is in its own picture ({frame.backend})"
+                # all three colours: a grey desktop is near WANT in red and blue
+                assert not _near(px[:3], WANT, 40), f"Voxling's window is in its own picture ({frame.backend}): {px}"
         user32 = ctypes.windll.user32
         value = ctypes.c_uint(99)
         user32.GetWindowDisplayAffinity(ctypes.c_void_p(win.hwnd), ctypes.byref(value))
