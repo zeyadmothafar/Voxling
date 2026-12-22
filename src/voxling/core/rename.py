@@ -71,13 +71,13 @@ def _rename_files(folder: Path, old: str, new: str) -> list[str]:
     return problems
 
 
-def _merge(src: Path, dst: Path, old: str, new: str) -> tuple[int, int]:
+def _merge(src: Path, dst: Path, old: str, new: str, data_files_dir: Path) -> tuple[int, int]:
     """Copy into ``dst`` every file of ``src`` that ``dst`` lacks. Returns (copied, kept back):
     kept back counts files that ``dst`` already has with other content, and files that could not be copied."""
     copied = kept = 0
     for here, dirs, files in os.walk(src):
         rel = Path(here).relative_to(src)
-        if rel == Path("."):
+        if rel == data_files_dir:
             dirs[:] = [d for d in dirs if d not in _SKIP]
         target_dir = dst / rel
         try:
@@ -89,7 +89,7 @@ def _merge(src: Path, dst: Path, old: str, new: str) -> tuple[int, int]:
             if rel == Path(".") and name.startswith("moved-from-"):
                 continue
             source = Path(here) / name
-            target = target_dir / (_new_file_name(name, old, new) if rel == Path(".") else name)
+            target = target_dir / (_new_file_name(name, old, new) if rel == data_files_dir else name)
             if target.exists():
                 try:
                     same = filecmp.cmp(source, target, shallow=False)
@@ -105,9 +105,14 @@ def _merge(src: Path, dst: Path, old: str, new: str) -> tuple[int, int]:
     return copied, kept
 
 
-def move_legacy_folder(root: Path, new: str, legacy: tuple[str, ...]) -> list[str]:
+def move_legacy_folder(
+    root: Path, new: str, legacy: tuple[str, ...], *, data_files_dir: Path = Path(".")
+) -> list[str]:
     """Bring ``root/<old>``, for the newest old name that has a folder, to ``root/<new>``. Returns
-    one plain line for the log when something was done. Never raises for a file problem."""
+    one plain line for the log when something was done. Never raises for a file problem.
+
+    App-named data files may be kept in a subdirectory of the profile.
+    """
     lines: list[str] = []
     dest = root / new
     try:
@@ -131,12 +136,12 @@ def move_legacy_folder(root: Path, new: str, legacy: tuple[str, ...]) -> list[st
             except OSError:
                 pass  # a file in it is open (an old copy still running): copy instead
         if renamed:
-            leftover = _rename_files(dest, old, new)
+            leftover = _rename_files(dest / data_files_dir, old, new)
             line = f"moved {src} to {dest}"
             if leftover:
                 line += f" ({len(leftover)} file(s) kept their old name)"
         else:
-            copied, kept = _merge(src, dest, old, new)
+            copied, kept = _merge(src, dest, old, new, data_files_dir)
             if kept:
                 line = (f"copied {copied} file(s) from {src} to {dest}; kept {src} because {kept} file(s) "
                         f"there differ from the ones in {dest}")

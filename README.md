@@ -4,6 +4,8 @@
 
 # Voxling
 
+> **Apple Silicon preview** · [Mac setup, supported features and native test checklist](docs/macos-preview.md)
+
 **Tell your PC what to do. Voxling sees the screen and does it.**
 
 [![Tests](https://github.com/zeyadmothafar/Voxling/actions/workflows/tests.yml/badge.svg)](https://github.com/zeyadmothafar/Voxling/actions/workflows/tests.yml)

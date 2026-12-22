@@ -302,7 +302,7 @@
   },
   {
     "text": "Voxling does not do that.",
-    "where": "src/voxling/brain/executor.py:365, src/voxling/brain/executor.py:536, src/voxling/brain/executor.py:1072, src/voxling/brain/executor.py:564, src/voxling/skills/runner.py:1390, src/voxling/skills/runner.py:1405",
+    "where": "src/voxling/brain/executor.py:365, src/voxling/brain/executor.py:536, src/voxling/brain/executor.py:1072, src/voxling/brain/executor.py:564, src/voxling/skills/runner.py:1411, src/voxling/skills/runner.py:1426",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did."
   },
   {
@@ -2716,22 +2716,26 @@
   },
   {
     "text": "This connection is not available.",
-    "where": "src/voxling/connections/manager.py:407, src/voxling/connections/manager.py:620",
+    "where": "src/voxling/connections/manager.py:419, src/voxling/connections/manager.py:632",
     "note": "a connection that no longer exists"
   },
   {
+    "text": "The tool changed. Review again.",
+    "where": "src/voxling/connections/manager.py:807"
+  },
+  {
     "text": "{app} has no such action now.",
-    "where": "src/voxling/connections/manager.py:814",
+    "where": "src/voxling/connections/manager.py:835",
     "note": "why a step did not work; {app} is an app such as Notion Placeholders {app} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "The program for {app} was not found on this PC.",
-    "where": "src/voxling/connections/manager.py:951",
+    "where": "src/voxling/connections/manager.py:972",
     "note": "why a connection failed; {app} is the name of a connection Placeholders {app} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{app} did not answer in time.",
-    "where": "src/voxling/connections/manager.py:953",
+    "where": "src/voxling/connections/manager.py:974",
     "note": "why a connection failed; {app} is an app such as Notion Placeholders {app} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -3709,7 +3713,7 @@
   },
   {
     "text": "\"{name}\" is a program or script file, and opening it runs it.",
-    "where": "src/voxling/core/safety.py:804, src/voxling/core/safety.py:835, src/voxling/skills/apps.py:995, src/voxling/skills/apps.py:1071, src/voxling/skills/files.py:2494",
+    "where": "src/voxling/core/safety.py:804, src/voxling/core/safety.py:835, src/voxling/skills/apps.py:995, src/voxling/skills/apps.py:1071, src/voxling/skills/files.py:2502",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step. Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
@@ -3744,7 +3748,7 @@
   },
   {
     "text": "Voxling does not know the mode \"{mode}\", so it will not act.",
-    "where": "src/voxling/core/safety.py:1073, src/voxling/skills/runner.py:1325",
+    "where": "src/voxling/core/safety.py:1073, src/voxling/skills/runner.py:1346",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step. Placeholders {mode} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -4119,7 +4123,7 @@
   },
   {
     "text": "\"{name}\" looks like a key or password store.",
-    "where": "src/voxling/skills/apps.py:1074, src/voxling/skills/files.py:1958, src/voxling/skills/files.py:2227, src/voxling/skills/files.py:2497",
+    "where": "src/voxling/skills/apps.py:1074, src/voxling/skills/files.py:1966, src/voxling/skills/files.py:2235, src/voxling/skills/files.py:2505",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
@@ -4427,7 +4431,7 @@
   },
   {
     "text": "The text is too long (more than {n} characters).",
-    "where": "src/voxling/skills/clipboard.py:328, src/voxling/skills/files.py:1672",
+    "where": "src/voxling/skills/clipboard.py:328, src/voxling/skills/files.py:1680",
     "note": "Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
@@ -4729,476 +4733,476 @@
   },
   {
     "text": "Could not find \"{path}\": there is no user folder \"{profile}\" on this PC. Use the user's own folder instead, such as \"{example}\".",
-    "where": "src/voxling/skills/files.py:298",
+    "where": "src/voxling/skills/files.py:297",
     "note": "Placeholders {example}, {path}, {profile} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Could not find \"{path}\".",
-    "where": "src/voxling/skills/files.py:305, src/voxling/skills/files.py:1595, src/voxling/skills/files.py:2139, src/voxling/skills/files.py:2188, src/voxling/skills/files.py:2541, src/voxling/skills/files.py:2582, src/voxling/skills/files.py:732, src/voxling/skills/files.py:1989, src/voxling/skills/files.py:2252, src/voxling/skills/undo.py:281",
+    "where": "src/voxling/skills/files.py:304, src/voxling/skills/files.py:1603, src/voxling/skills/files.py:2147, src/voxling/skills/files.py:2196, src/voxling/skills/files.py:2549, src/voxling/skills/files.py:2590, src/voxling/skills/files.py:731, src/voxling/skills/files.py:1997, src/voxling/skills/files.py:2260, src/voxling/skills/undo.py:281",
     "note": "Placeholders {path} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Windows did not allow access to \"{path}\". It may be open in another app or protected.",
-    "where": "src/voxling/skills/files.py:307",
+    "where": "src/voxling/skills/files.py:306",
     "note": "Placeholders {path} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "\"{path}\" already exists.",
-    "where": "src/voxling/skills/files.py:309",
+    "where": "src/voxling/skills/files.py:308",
     "note": "Placeholders {path} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Windows could not use \"{path}\": {reason}.",
-    "where": "src/voxling/skills/files.py:311",
+    "where": "src/voxling/skills/files.py:310",
     "note": "Placeholders {path}, {reason} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "the top of a drive",
-    "where": "src/voxling/skills/files.py:476",
+    "where": "src/voxling/skills/files.py:475",
     "note": "completes \"... is in {area}\""
   },
   {
     "text": "a Windows or program folder",
-    "where": "src/voxling/skills/files.py:477",
+    "where": "src/voxling/skills/files.py:476",
     "note": "completes \"... is in {area}\""
   },
   {
     "text": "another user's folder",
-    "where": "src/voxling/skills/files.py:478",
+    "where": "src/voxling/skills/files.py:477",
     "note": "completes \"... is in {area}\""
   },
   {
     "text": "another app's data folder (AppData)",
-    "where": "src/voxling/skills/files.py:479",
+    "where": "src/voxling/skills/files.py:478",
     "note": "completes \"... is in {area}\""
   },
   {
     "text": "A path is needed.",
-    "where": "src/voxling/skills/files.py:493, src/voxling/skills/files.py:508"
+    "where": "src/voxling/skills/files.py:492, src/voxling/skills/files.py:507"
   },
   {
     "text": "\"{path}\" is not a valid path.",
-    "where": "src/voxling/skills/files.py:495, src/voxling/skills/files.py:510",
+    "where": "src/voxling/skills/files.py:494, src/voxling/skills/files.py:509",
     "note": "Placeholders {path} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "More than one file in the current File Explorer folder matches that name. Give a full path.",
-    "where": "src/voxling/skills/files.py:503, src/voxling/skills/office.py:1761, src/voxling/skills/office.py:7157"
+    "where": "src/voxling/skills/files.py:502, src/voxling/skills/office.py:1761, src/voxling/skills/office.py:7157"
   },
   {
     "text": "At least one path is needed.",
-    "where": "src/voxling/skills/files.py:523"
+    "where": "src/voxling/skills/files.py:522"
   },
   {
     "text": "At most {n} paths can be given at once.",
-    "where": "src/voxling/skills/files.py:525",
+    "where": "src/voxling/skills/files.py:524",
     "note": "Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "Voxling will not change \"{path}\" because it is in {area}.",
-    "where": "src/voxling/skills/files.py:540",
+    "where": "src/voxling/skills/files.py:539",
     "note": "Placeholders {area}, {path} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling will not change \"{path}\" because it looks like a key or password store.",
-    "where": "src/voxling/skills/files.py:543, src/voxling/skills/office.py:1684",
+    "where": "src/voxling/skills/files.py:542, src/voxling/skills/office.py:1684",
     "note": "Placeholders {path} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling will not move, rename or delete \"{path}\" itself.",
-    "where": "src/voxling/skills/files.py:553",
+    "where": "src/voxling/skills/files.py:552",
     "note": "Placeholders {path} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "\"{path}\" is in {area}, so Voxling asks before looking through it.",
-    "where": "src/voxling/skills/files.py:560",
+    "where": "src/voxling/skills/files.py:559",
     "note": "Placeholders {area}, {path} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling could not check these files first, so it asks.",
-    "where": "src/voxling/skills/files.py:576"
+    "where": "src/voxling/skills/files.py:575"
   },
   {
     "text": "The Recycle Bin is only available on Windows.",
-    "where": "src/voxling/skills/files.py:647"
+    "where": "src/voxling/skills/files.py:646"
   },
   {
     "text": "\"{path}\" is on a network location without a Recycle Bin, so Voxling will not delete it.",
-    "where": "src/voxling/skills/files.py:655",
+    "where": "src/voxling/skills/files.py:654",
     "note": "Placeholders {path} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "\"{path}\" is on a drive without a Recycle Bin, so Voxling will not delete it.",
-    "where": "src/voxling/skills/files.py:658",
+    "where": "src/voxling/skills/files.py:657",
     "note": "Placeholders {path} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Windows could not move the items to the Recycle Bin (error {code}).",
-    "where": "src/voxling/skills/files.py:672",
+    "where": "src/voxling/skills/files.py:671",
     "note": "Placeholders {code} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Moving the items to the Recycle Bin was cancelled.",
-    "where": "src/voxling/skills/files.py:674"
+    "where": "src/voxling/skills/files.py:673"
   },
   {
     "text": "Showing a file in Explorer needs Windows.",
-    "where": "src/voxling/skills/files.py:715"
+    "where": "src/voxling/skills/files.py:714"
   },
   {
     "text": "Explorer could not show the file (error {code}).",
-    "where": "src/voxling/skills/files.py:738",
+    "where": "src/voxling/skills/files.py:737",
     "note": "Placeholders {code} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "A new name is needed.",
-    "where": "src/voxling/skills/files.py:813"
+    "where": "src/voxling/skills/files.py:812"
   },
   {
     "text": "\"{name}\" cannot be a file name: names cannot contain \\ / : * ? \" < > |.",
-    "where": "src/voxling/skills/files.py:815",
+    "where": "src/voxling/skills/files.py:814",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" cannot be a file name: it cannot end with a dot or a space.",
-    "where": "src/voxling/skills/files.py:817",
+    "where": "src/voxling/skills/files.py:816",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" is a name Windows keeps for itself.",
-    "where": "src/voxling/skills/files.py:819",
+    "where": "src/voxling/skills/files.py:818",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "That name is too long.",
-    "where": "src/voxling/skills/files.py:821"
+    "where": "src/voxling/skills/files.py:820"
   },
   {
     "text": "Something went wrong while working with the files.",
-    "where": "src/voxling/skills/files.py:872"
+    "where": "src/voxling/skills/files.py:871"
   },
   {
     "text": "Voxling cannot look through a folder used to store passwords or credentials.",
-    "where": "src/voxling/skills/files.py:914"
+    "where": "src/voxling/skills/files.py:913"
   },
   {
     "text": "Could not find the folder \"{path}\".",
-    "where": "src/voxling/skills/files.py:941, src/voxling/skills/files.py:1385",
+    "where": "src/voxling/skills/files.py:940, src/voxling/skills/files.py:1393",
     "note": "Placeholders {path} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "\"{path}\" is a file, not a folder.",
-    "where": "src/voxling/skills/files.py:943, src/voxling/skills/files.py:1980, src/voxling/skills/files.py:2423",
+    "where": "src/voxling/skills/files.py:942, src/voxling/skills/files.py:1988, src/voxling/skills/files.py:2431",
     "note": "Placeholders {path} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Open the folder you want to search in File Explorer and bring it to the front.",
-    "where": "src/voxling/skills/files.py:997"
+    "where": "src/voxling/skills/files.py:996"
   },
   {
     "text": "Choose the current File Explorer folder or give a folder path.",
-    "where": "src/voxling/skills/files.py:1005"
+    "where": "src/voxling/skills/files.py:1004"
   },
   {
     "text": "Voxling cannot search a folder used to store passwords or credentials.",
-    "where": "src/voxling/skills/files.py:1012, src/voxling/skills/files.py:1383"
+    "where": "src/voxling/skills/files.py:1011, src/voxling/skills/files.py:1391"
   },
   {
     "text": "Give a name pattern, file extensions or text to look for.",
-    "where": "src/voxling/skills/files.py:1381"
+    "where": "src/voxling/skills/files.py:1389"
   },
   {
     "text": "Folders do not contain text; search for files instead.",
-    "where": "src/voxling/skills/files.py:1388"
+    "where": "src/voxling/skills/files.py:1396"
   },
   {
     "text": "Search for files when filtering by extension.",
-    "where": "src/voxling/skills/files.py:1390"
+    "where": "src/voxling/skills/files.py:1398"
   },
   {
     "text": "\"{name}\" is not a file you named or Voxling made, so Voxling asks before reading it.",
-    "where": "src/voxling/skills/files.py:1526",
+    "where": "src/voxling/skills/files.py:1534",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" is not a file you named or Voxling made, so Voxling asks before changing it.",
-    "where": "src/voxling/skills/files.py:1528",
+    "where": "src/voxling/skills/files.py:1536",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Voxling will not read \"{path}\" because it looks like a key or password store.",
-    "where": "src/voxling/skills/files.py:1568, src/voxling/skills/files.py:1592, src/voxling/skills/files.py:2336, src/voxling/skills/files.py:2416, src/voxling/skills/office.py:1777, src/voxling/skills/office.py:1793",
+    "where": "src/voxling/skills/files.py:1576, src/voxling/skills/files.py:1600, src/voxling/skills/files.py:2344, src/voxling/skills/files.py:2424, src/voxling/skills/office.py:1777, src/voxling/skills/office.py:1793",
     "note": "Placeholders {path} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "\"{path}\" is in {area}, so Voxling asks before reading it.",
-    "where": "src/voxling/skills/files.py:1572, src/voxling/skills/files.py:2340, src/voxling/skills/office.py:1798",
+    "where": "src/voxling/skills/files.py:1580, src/voxling/skills/files.py:2348, src/voxling/skills/office.py:1798",
     "note": "Placeholders {area}, {path} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "\"{path}\" is a folder; list it instead of reading it.",
-    "where": "src/voxling/skills/files.py:1597",
+    "where": "src/voxling/skills/files.py:1605",
     "note": "Placeholders {path} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "\"{name}\" could not be read; it may be damaged or protected with a password.",
-    "where": "src/voxling/skills/files.py:1608",
+    "where": "src/voxling/skills/files.py:1616",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" is not a text file ({ext}), so Voxling cannot read it as text.",
-    "where": "src/voxling/skills/files.py:1618",
+    "where": "src/voxling/skills/files.py:1626",
     "note": "Placeholders {ext}, {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" is not a text file, so Voxling cannot read it as text.",
-    "where": "src/voxling/skills/files.py:1625",
+    "where": "src/voxling/skills/files.py:1633",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" is a program or script file type; opening it later would run it.",
-    "where": "src/voxling/skills/files.py:1646, src/voxling/skills/files.py:1846",
+    "where": "src/voxling/skills/files.py:1654, src/voxling/skills/files.py:1854",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "This replaces the existing file \"{path}\" (the old one goes to the Recycle Bin).",
-    "where": "src/voxling/skills/files.py:1649, src/voxling/skills/files.py:2234",
+    "where": "src/voxling/skills/files.py:1657, src/voxling/skills/files.py:2242",
     "note": "Placeholders {path} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "\"{path}\" is a folder.",
-    "where": "src/voxling/skills/files.py:1674, src/voxling/skills/files.py:1867",
+    "where": "src/voxling/skills/files.py:1682, src/voxling/skills/files.py:1875",
     "note": "Placeholders {path} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "\"{name}\" is not a code editor.",
-    "where": "src/voxling/skills/files.py:1797",
+    "where": "src/voxling/skills/files.py:1805",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" is not a text file, so Voxling will not add text to it.",
-    "where": "src/voxling/skills/files.py:1876, src/voxling/skills/files.py:1886",
+    "where": "src/voxling/skills/files.py:1884, src/voxling/skills/files.py:1894",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{path}\" is already a file.",
-    "where": "src/voxling/skills/files.py:1922",
+    "where": "src/voxling/skills/files.py:1930",
     "note": "Placeholders {path} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "This moves {count} files and folders.",
-    "where": "src/voxling/skills/files.py:1955",
+    "where": "src/voxling/skills/files.py:1963",
     "note": "Placeholders {count} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "This replaces {n} item in \"{folder}\" (the old one goes to the Recycle Bin).",
-    "where": "src/voxling/skills/files.py:1968",
+    "where": "src/voxling/skills/files.py:1976",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: 'This replaces {n} item in \"{folder}\" (the old one goes to the Recycle Bin).'; plural: 'This replaces {n} items in \"{folder}\" (the old ones go to the Recycle Bin).'. Placeholders {folder}, {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "This replaces {n} items in \"{folder}\" (the old ones go to the Recycle Bin).",
-    "where": "src/voxling/skills/files.py:1969",
+    "where": "src/voxling/skills/files.py:1977",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: 'This replaces {n} item in \"{folder}\" (the old one goes to the Recycle Bin).'; plural: 'This replaces {n} items in \"{folder}\" (the old ones go to the Recycle Bin).'. Placeholders {folder}, {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "Two of the items are called \"{name}\".",
-    "where": "src/voxling/skills/files.py:1991",
+    "where": "src/voxling/skills/files.py:1999",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Cannot put the folder \"{path}\" inside itself.",
-    "where": "src/voxling/skills/files.py:1994",
+    "where": "src/voxling/skills/files.py:2002",
     "note": "Placeholders {path} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "\"{path}\" is already in that folder.",
-    "where": "src/voxling/skills/files.py:1996",
+    "where": "src/voxling/skills/files.py:2004",
     "note": "Placeholders {path} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{n} item with the same name is already in \"{folder}\". Ask to overwrite, or pick another folder.",
-    "where": "src/voxling/skills/files.py:1999",
+    "where": "src/voxling/skills/files.py:2007",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} item with the same name is already in \"{folder}\". Ask to overwrite, or pick another folder.'; plural: '{n} items with the same names are already in \"{folder}\". Ask to overwrite, or pick another folder.'. Placeholders {folder}, {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "{n} items with the same names are already in \"{folder}\". Ask to overwrite, or pick another folder.",
-    "where": "src/voxling/skills/files.py:2001",
+    "where": "src/voxling/skills/files.py:2009",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} item with the same name is already in \"{folder}\". Ask to overwrite, or pick another folder.'; plural: '{n} items with the same names are already in \"{folder}\". Ask to overwrite, or pick another folder.'. Placeholders {folder}, {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "Voxling will not name a file \"{name}\" because that is how key or password stores are named.",
-    "where": "src/voxling/skills/files.py:2113",
+    "where": "src/voxling/skills/files.py:2121",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" is a program or script file type; opening it would run it.",
-    "where": "src/voxling/skills/files.py:2116",
+    "where": "src/voxling/skills/files.py:2124",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" already exists in that folder.",
-    "where": "src/voxling/skills/files.py:2145",
+    "where": "src/voxling/skills/files.py:2153",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "This moves \"{name}\" to the Recycle Bin.",
-    "where": "src/voxling/skills/files.py:2164",
+    "where": "src/voxling/skills/files.py:2172",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "This moves {n} items to the Recycle Bin.",
-    "where": "src/voxling/skills/files.py:2166",
+    "where": "src/voxling/skills/files.py:2174",
     "note": "Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "This moves {n} items ({total} files and folders in all) to the Recycle Bin.",
-    "where": "src/voxling/skills/files.py:2168",
+    "where": "src/voxling/skills/files.py:2176",
     "note": "Placeholders {n}, {total} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "{n} item could not be moved to the Recycle Bin.",
-    "where": "src/voxling/skills/files.py:2194",
+    "where": "src/voxling/skills/files.py:2202",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} item could not be moved to the Recycle Bin.'; plural: '{n} items could not be moved to the Recycle Bin.'. Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "{n} items could not be moved to the Recycle Bin.",
-    "where": "src/voxling/skills/files.py:2195",
+    "where": "src/voxling/skills/files.py:2203",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} item could not be moved to the Recycle Bin.'; plural: '{n} items could not be moved to the Recycle Bin.'. Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "\"{path}\" is in {area}, so Voxling asks before copying from it.",
-    "where": "src/voxling/skills/files.py:2231, src/voxling/skills/files.py:1963",
+    "where": "src/voxling/skills/files.py:2239, src/voxling/skills/files.py:1971",
     "note": "Placeholders {area}, {path} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "\"{path}\" already exists. Ask to overwrite it, or pick another name.",
-    "where": "src/voxling/skills/files.py:2258, src/voxling/skills/files.py:1679",
+    "where": "src/voxling/skills/files.py:2266, src/voxling/skills/files.py:1687",
     "note": "Placeholders {path} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling will not zip a whole drive (\"{path}\").",
-    "where": "src/voxling/skills/files.py:2267",
+    "where": "src/voxling/skills/files.py:2275",
     "note": "Placeholders {path} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "There are more than {n} files to zip; zip smaller parts.",
-    "where": "src/voxling/skills/files.py:2290",
+    "where": "src/voxling/skills/files.py:2298",
     "note": "Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "The files are larger than 4 GB together; zip smaller parts.",
-    "where": "src/voxling/skills/files.py:2296"
+    "where": "src/voxling/skills/files.py:2304"
   },
   {
     "text": "Two of the items have the same name, so they cannot go into one zip file.",
-    "where": "src/voxling/skills/files.py:2299"
+    "where": "src/voxling/skills/files.py:2307"
   },
   {
     "text": "Files in \"{path}\" with the same names are replaced (the old ones go to the Recycle Bin).",
-    "where": "src/voxling/skills/files.py:2355",
+    "where": "src/voxling/skills/files.py:2363",
     "note": "Placeholders {path} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Could not find the zip file \"{path}\".",
-    "where": "src/voxling/skills/files.py:2414",
+    "where": "src/voxling/skills/files.py:2422",
     "note": "Placeholders {path} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "\"{name}\" is not a zip file Voxling can open.",
-    "where": "src/voxling/skills/files.py:2425",
+    "where": "src/voxling/skills/files.py:2433",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "The zip file has more than {n} items, so Voxling will not extract it.",
-    "where": "src/voxling/skills/files.py:2429",
+    "where": "src/voxling/skills/files.py:2437",
     "note": "Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "The zip file would take more than 4 GB once extracted, so Voxling will not extract it.",
-    "where": "src/voxling/skills/files.py:2431"
-  },
-  {
-    "text": "The zip file contains an unsafe path (\"{name}\") that would land outside the folder, so Voxling extracted nothing.",
-    "where": "src/voxling/skills/files.py:2436",
-    "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
-  },
-  {
-    "text": "The zip file is password protected; Voxling cannot extract it.",
     "where": "src/voxling/skills/files.py:2439"
   },
   {
-    "text": "The zip file uses a kind of compression Voxling cannot extract.",
-    "where": "src/voxling/skills/files.py:2441"
-  },
-  {
-    "text": "The zip file contains a link (\"{name}\"), so Voxling extracted nothing.",
+    "text": "The zip file contains an unsafe path (\"{name}\") that would land outside the folder, so Voxling extracted nothing.",
     "where": "src/voxling/skills/files.py:2444",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
+    "text": "The zip file is password protected; Voxling cannot extract it.",
+    "where": "src/voxling/skills/files.py:2447"
+  },
+  {
+    "text": "The zip file uses a kind of compression Voxling cannot extract.",
+    "where": "src/voxling/skills/files.py:2449"
+  },
+  {
+    "text": "The zip file contains a link (\"{name}\"), so Voxling extracted nothing.",
+    "where": "src/voxling/skills/files.py:2452",
+    "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
+  },
+  {
     "text": "{n} file is already in \"{folder}\". Ask to overwrite, or pick another folder.",
-    "where": "src/voxling/skills/files.py:2449",
+    "where": "src/voxling/skills/files.py:2457",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} file is already in \"{folder}\". Ask to overwrite, or pick another folder.'; plural: '{n} files are already in \"{folder}\". Ask to overwrite, or pick another folder.'. Placeholders {folder}, {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "{n} files are already in \"{folder}\". Ask to overwrite, or pick another folder.",
-    "where": "src/voxling/skills/files.py:2450",
+    "where": "src/voxling/skills/files.py:2458",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: '{n} file is already in \"{folder}\". Ask to overwrite, or pick another folder.'; plural: '{n} files are already in \"{folder}\". Ask to overwrite, or pick another folder.'. Placeholders {folder}, {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "A file in the zip has the same name as a folder that is already there.",
-    "where": "src/voxling/skills/files.py:2453"
+    "where": "src/voxling/skills/files.py:2461"
   },
   {
     "text": "\"{name}\" in the zip file is damaged or larger than it says, so Voxling stopped extracting.",
-    "where": "src/voxling/skills/files.py:2472",
+    "where": "src/voxling/skills/files.py:2480",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Could not find \"{path}\". Search for it with files.find.",
-    "where": "src/voxling/skills/files.py:2513",
+    "where": "src/voxling/skills/files.py:2521",
     "note": "Placeholders {path} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Could not open \"{name}\": {detail}",
-    "where": "src/voxling/skills/files.py:2516",
+    "where": "src/voxling/skills/files.py:2524",
     "note": "Placeholders {detail}, {name} are filled in by Voxling: keep them, you may move them. {detail} is the service's own explanation, usually in English. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Sort the desktop icons by name.",
-    "where": "src/voxling/skills/files.py:2624"
+    "where": "src/voxling/skills/files.py:2632"
   },
   {
     "text": "Sort the desktop icons by name, from Z to A.",
-    "where": "src/voxling/skills/files.py:2625"
+    "where": "src/voxling/skills/files.py:2633"
   },
   {
     "text": "Sort the desktop icons by date modified, oldest first.",
-    "where": "src/voxling/skills/files.py:2626"
+    "where": "src/voxling/skills/files.py:2634"
   },
   {
     "text": "Sort the desktop icons by date modified, newest first.",
-    "where": "src/voxling/skills/files.py:2627"
+    "where": "src/voxling/skills/files.py:2635"
   },
   {
     "text": "Sort the desktop icons by size, smallest first.",
-    "where": "src/voxling/skills/files.py:2628"
+    "where": "src/voxling/skills/files.py:2636"
   },
   {
     "text": "Sort the desktop icons by size, largest first.",
-    "where": "src/voxling/skills/files.py:2629"
+    "where": "src/voxling/skills/files.py:2637"
   },
   {
     "text": "Sort the desktop icons by type.",
-    "where": "src/voxling/skills/files.py:2630"
+    "where": "src/voxling/skills/files.py:2638"
   },
   {
     "text": "Sort the desktop icons by type, from Z to A.",
-    "where": "src/voxling/skills/files.py:2631"
+    "where": "src/voxling/skills/files.py:2639"
   },
   {
     "text": "The desktop icons can be sorted by name, date modified, size or type.",
-    "where": "src/voxling/skills/files.py:2661"
+    "where": "src/voxling/skills/files.py:2669"
   },
   {
     "text": "Choose an existing folder or a new .png file for the image.",
@@ -6581,16 +6585,16 @@
   },
   {
     "text": "Voxling could not tell how risky this is, so it asks first.",
-    "where": "src/voxling/skills/runner.py:1908, src/voxling/skills/runner.py:1906"
+    "where": "src/voxling/skills/runner.py:1929, src/voxling/skills/runner.py:1927"
   },
   {
     "text": "Voxling could not check your app permissions, so it did not do this.",
-    "where": "src/voxling/skills/runner.py:1922",
+    "where": "src/voxling/skills/runner.py:1943",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Use {skill}",
-    "where": "src/voxling/skills/runner.py:2297",
+    "where": "src/voxling/skills/runner.py:2318",
     "note": "a step in the list of what Voxling did; {skill} is a skill name such as files.write Placeholders {skill} are filled in by Voxling: keep them, you may move them."
   },
   {

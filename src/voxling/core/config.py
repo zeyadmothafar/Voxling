@@ -1,7 +1,7 @@
 """Settings and where Voxling keeps its files.
 
-Settings are a small JSON file in %APPDATA%\\Voxling. Secrets (API keys) are not
-here: they live in Windows Credential Manager (``voxling.win.credentials``).
+Settings live in %APPDATA%\\Voxling on Windows and ~/Library/Application Support/Voxling
+on macOS. API keys live in Windows Credential Manager or macOS Keychain.
 Set VOXLING_HOME to redirect everything to one folder (tests, portable use).
 
 Voxling was called Vayke up to 0.4.0, and Amrak before that. The first time a
@@ -17,6 +17,7 @@ import json
 import math
 import os
 import re
+import sys
 import threading
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
@@ -46,10 +47,14 @@ def _home_override() -> Path | None:
 
 
 def roaming_root() -> Path:
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support"
     return Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
 
 
 def local_root() -> Path:
+    if sys.platform == "darwin":
+        return roaming_root()
     return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
 
 
@@ -68,10 +73,13 @@ def _move_old_folders() -> None:
         if key in _moved:
             return
         _moved.add(key)
-        from .rename import move_legacy_folders
+        from .rename import move_legacy_folder, move_legacy_folders
 
         try:
-            _move_lines.extend(move_legacy_folders(roaming, local, APP_NAME, LEGACY_APP_NAMES))
+            if sys.platform == "darwin":
+                _move_lines.extend(move_legacy_folder(roaming, APP_NAME, ("Vayke",), data_files_dir=Path("data")))
+            else:
+                _move_lines.extend(move_legacy_folders(roaming, local, APP_NAME, LEGACY_APP_NAMES))
         except Exception as exc:  # never stops the app from starting
             _move_lines.append(f"could not move the old folders: {exc}")
 
@@ -85,7 +93,7 @@ def take_move_report() -> list[str]:
 
 
 def config_dir() -> Path:
-    """Roaming settings: %APPDATA%\\Voxling."""
+    """Settings and app state in the app's platform-specific folder."""
     _move_old_folders()
     base = _home_override() or roaming_root() / APP_NAME
     base.mkdir(parents=True, exist_ok=True)
@@ -93,10 +101,13 @@ def config_dir() -> Path:
 
 
 def data_dir() -> Path:
-    """Local data (run history, logs): %LOCALAPPDATA%\\Voxling."""
+    """Local data such as run history and logs."""
     _move_old_folders()
-    override = _home_override()
-    base = (override / "data") if override else local_root() / APP_NAME
+    base = _home_override()
+    if base is not None or sys.platform == "darwin":
+        base = (base or roaming_root() / APP_NAME) / "data"
+    else:
+        base = local_root() / APP_NAME
     base.mkdir(parents=True, exist_ok=True)
     return base
 

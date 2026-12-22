@@ -1,0 +1,30 @@
+# macOS preview build
+
+Use macOS 14 or later on Apple Silicon and a native Python 3.11 or later. From the repository root, run the following in Terminal.
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install . -r packaging/requirements-build.txt
+PYTHON=python bash packaging/macos/build.sh
+open dist/macos/Voxling.app
+```
+
+The build creates `dist/macos/Voxling.app`, a versioned `Voxling-<version>-macos-arm64.dmg`, and its SHA-256 checksum next to it. The disk image contains Voxling and an Applications shortcut. The build mounts the image to check its contents, the app signature, architecture, and resources. It then starts the packaged app and its doctor in a temporary profile with Qt offscreen and networking disabled. Successful runs of the macOS preview workflow keep the disk image and checksum for seven days as the `Voxling-macOS-arm64-preview` artifact.
+
+Run the packaged doctor interactively with `dist/macos/Voxling.app/Contents/MacOS/Voxling --doctor`. macOS asks for screen recording, Accessibility, microphone, camera, or Automation permission as you use the corresponding feature. To manage these permissions, open System Settings → Privacy & Security. The local and CI previews use ad-hoc signing. A downloaded preview can trigger a Gatekeeper warning, and ad-hoc builds can require you to grant permissions again after rebuilding.
+
+## Developer ID signing and notarization
+
+On a Mac with a Developer ID Application certificate and its private key installed in Keychain, use the full identity name displayed by `security find-identity -v -p codesigning`. Set `VOXLING_MAC_NOTARY_PROFILE` to the name of an existing Keychain profile configured with `xcrun notarytool store-credentials` to submit the disk image to Apple. This requires Xcode command-line tools and access to Apple's notary service.
+
+```sh
+PYTHON=python \
+VOXLING_MAC_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
+VOXLING_MAC_NOTARY_PROFILE="voxling-notary" \
+bash packaging/macos/build.sh
+```
+
+Setting only `VOXLING_MAC_SIGN_IDENTITY` signs the app and disk image for local verification. With a notary profile, the build waits for Apple to accept the image, staples and verifies the ticket, and computes the checksum of the final image.
+
+[Apple's distribution and notarization guide](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution)

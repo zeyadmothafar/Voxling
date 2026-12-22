@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>io.github.zeyadmothafar.voxling</string>
+    <key>CFBundleName</key>
+    <string>Voxling</string>
+    <key>CFBundleDisplayName</key>
+    <string>Voxling</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>LSBackgroundOnly</key>
+    <false/>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Voxling uses the microphone when you start voice input.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Voxling uses the camera when you choose to take a picture for a request.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Voxling uses Automation when you ask it to open Safari tabs, export text from selected Safari pages to Word files, or create notes, documents, spreadsheets or presentations.</string>
+</dict>
+</plist>

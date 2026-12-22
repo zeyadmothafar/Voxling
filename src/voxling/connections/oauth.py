@@ -152,6 +152,7 @@ class Loopback:
 
     def close(self) -> None:
         """Stop listening (waits up to a fifth of a second for the listener thread)."""
+        self._got.set()  # release an executor thread waiting for the redirect
         server, self._server = getattr(self, "_server", None), None
         if server is not None:
             server.shutdown()
