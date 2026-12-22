@@ -4,6 +4,11 @@
   ``deeplink/compose``) with to, cc, bcc, subject and body filled in, in the browser ``voxling.skills.browsers``
   picks (named, else the user's browser for web tasks, else the default; asked when it is not clear which
   one is signed in). With ``attachments`` it then attaches them the way ``web.mail_attach`` does.
+  The address holds what fits in it: the people, the subject and a short plain text. Any other body is pasted into
+  the open email with its layout: light Markdown (``core.mail_markup``) becomes headings, lists, bold and links, each
+  block with its own direction. ``edit`` changes the email that is open, whoever wrote it: a new body in place of the
+  old one, ``translate_to`` (each line in its place, ``core.mail_html``), ``rtl``. The signature stays. Every change is
+  read back line by line (``win.uia_text``), with its headings and lists, and its direction from where the lines sit.
 * ``web.mail_attach`` attaches files to the new email already open in a browser window.
 * "Outlook" means Outlook on this PC when classic Outlook is set up with an account and the user did not say
   "on the web" (``on_the_web``): the draft then goes through ``office.outlook_draft``, whose attachments go in
@@ -55,10 +60,14 @@ import re
 import sys
 import time
 from collections import Counter
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable
 from urllib.parse import quote, urlencode
 
+from voxling.core import mail_html, mail_markup as markup
+from voxling.core.mail_markup import Block
 from voxling.core.safety import PATH_IN_MAIL_FIELD, looks_like_path
 from voxling.core.text import N_, fmt, join, marked
 
@@ -163,6 +172,7 @@ PRIVATE_UPLOAD = N_("This conversation stays on this PC, so Voxling does not upl
 NO_DRAFT_OPEN = N_("Voxling did not find the email it wrote open in a browser window, so it changed nothing and "
                    "opened no new email.")
 EDIT_NOT_TAKEN = N_("The email did not take the change.")
+TOO_LONG = N_("This text is too long for an email. Put it in a document and attach that instead.")
 
 # What the model reads for each reason attaching failed (English; the user sees the translated message).
 _REASONS: dict[str, str] = {
@@ -512,24 +522,24 @@ def _real_click_windows(hwnd: int, x: int, y: int) -> str:
     return ""
 
 
-VK_CONTROL, VK_LCONTROL = 0x11, 0xA2
+VK_BACK, VK_SHIFT, VK_CONTROL, VK_DELETE = 0x08, 0x10, 0x11, 0x2E
+VK_LSHIFT, VK_RSHIFT, VK_LCONTROL = 0xA0, 0xA1, 0xA2
 WM_KEYDOWN, WM_KEYUP = 0x0100, 0x0101
 _KEY_SETTLE_S = 0.35  # the browser reading the posted keys while Ctrl reads as held
 
 
-def _key_lparam(vk: int, up: bool) -> int:
-    scan = int(_user32().MapVirtualKeyW(vk, 0)) & 0xFF
-    lp = 1 | (scan << 16)
+def _key_lparam(vk: int, up: bool, scan: int = 0, extended: bool = False) -> int:
+    scan = scan or int(_user32().MapVirtualKeyW(vk, 0)) & 0xFF
+    lp = 1 | (scan << 16) | (int(extended) << 24)
     return lp | (1 << 30) | (1 << 31) if up else lp
 
 
-def _post_ctrl_key_windows(hwnd: int, letter: str) -> bool:
-    """Ctrl+``letter`` (v: paste, z: undo) posted to the browser window as key messages: no real keyboard, and
-    only that window gets it. Chromium reads the Ctrl state of its own input thread, so for the moment the keys
-    are read that state says Ctrl is down (its thread's input is joined to Voxling's, then let go)."""
+def _post_keys_windows(hwnd: int, messages: list[tuple[int, int, int]], held: tuple[int, ...]) -> bool:
+    """Key messages ``(message, key, lparam)`` posted to the browser window: no real keyboard, and only that window
+    gets them. Chromium reads which keys are held from its own input thread, so for the moment the messages are read
+    that state says exactly ``held`` are down (its thread's input is joined to Voxling's, then let go)."""
     u = _user32()
     k = ctypes.WinDLL("kernel32", use_last_error=True)
-    vk = ord(letter.upper())
     tid = int(u.GetWindowThreadProcessId(hwnd, None) or 0)
     me = int(k.GetCurrentThreadId())
     if not tid:
@@ -540,11 +550,12 @@ def _post_ctrl_key_windows(hwnd: int, letter: str) -> bool:
     try:
         if joined and u.GetKeyboardState(state):
             saved = bytes(state)
-            state[VK_CONTROL] = state[VK_LCONTROL] = 0x80
+            for i in range(256):
+                state[i] = 0x80 if i in held else state[i] & 0x01  # nothing else down; Caps Lock and so on stay
             u.SetKeyboardState(state)
-        sent = all(bool(u.PostMessageW(hwnd, msg, key, _key_lparam(key, msg == WM_KEYUP)))
-                   for msg, key in ((WM_KEYDOWN, VK_CONTROL), (WM_KEYDOWN, vk), (WM_KEYUP, vk),
-                                    (WM_KEYUP, VK_CONTROL)))
+        elif held:
+            return False  # without the held keys a paste would type a letter
+        sent = all(bool(u.PostMessageW(hwnd, msg, key, lparam)) for msg, key, lparam in messages)
         time.sleep(_KEY_SETTLE_S)
         return sent
     finally:
@@ -552,6 +563,31 @@ def _post_ctrl_key_windows(hwnd: int, letter: str) -> bool:
             u.SetKeyboardState((ctypes.c_ubyte * 256)(*saved))
         if joined:
             u.AttachThreadInput(me, tid, False)
+
+
+def _post_ctrl_key_windows(hwnd: int, letter: str) -> bool:
+    """Ctrl+``letter`` (a: select all, c: copy, v: paste, z: undo) posted to the browser window."""
+    vk = ord(letter.upper())
+    return _post_keys_windows(hwnd, [(msg, key, _key_lparam(key, msg == WM_KEYUP)) for msg, key in (
+        (WM_KEYDOWN, VK_CONTROL), (WM_KEYDOWN, vk), (WM_KEYUP, vk), (WM_KEYUP, VK_CONTROL))], (VK_CONTROL, VK_LCONTROL))
+
+
+def _post_clear_windows(hwnd: int) -> bool:
+    """Delete, then Backspace, posted to the browser window: the selected text goes, and then the heading or list
+    point it started in, which would otherwise swallow the text pasted next."""
+    return _post_keys_windows(hwnd, [(msg, key, _key_lparam(key, msg == WM_KEYUP, extended=key == VK_DELETE))
+                                     for key in (VK_DELETE, VK_BACK) for msg in (WM_KEYDOWN, WM_KEYUP)], ())
+
+
+def _post_direction_windows(hwnd: int, rtl: bool) -> bool:
+    """Ctrl with the right Shift key (right to left) or the left one (left to right), posted to the browser window:
+    Chromium's own command for the writing direction of the selected paragraphs. It works in any text box, a rich
+    editor too, and keeps everything in it; it needs a right-to-left keyboard language in Windows."""
+    shift, scan = (VK_RSHIFT, 0x36) if rtl else (VK_LSHIFT, 0x2A)
+    return _post_keys_windows(hwnd, [
+        (WM_KEYDOWN, VK_CONTROL, _key_lparam(VK_CONTROL, False)), (WM_KEYDOWN, VK_SHIFT, _key_lparam(VK_SHIFT, False, scan)),
+        (WM_KEYUP, VK_SHIFT, _key_lparam(VK_SHIFT, True, scan)), (WM_KEYUP, VK_CONTROL, _key_lparam(VK_CONTROL, True))],
+        (VK_CONTROL, VK_LCONTROL, VK_SHIFT, shift))
 
 
 def _safe_word(text: Any, limit: int = 32) -> str:
@@ -629,6 +665,37 @@ class MailUI:
     def post_ctrl_key(self, hwnd: int, letter: str) -> bool:
         return _post_ctrl_key_windows(hwnd, letter)
 
+    def post_clear(self, hwnd: int) -> bool:
+        return _post_clear_windows(hwnd)
+
+    def post_direction(self, hwnd: int, rtl: bool) -> bool:
+        return _post_direction_windows(hwnd, rtl)
+
+    def body_lines(self, element: Any) -> list[Any] | None:
+        from voxling.win import uia_text
+
+        return uia_text.lines(self._uia, element)
+
+    def caret_start(self, element: Any) -> bool:
+        from voxling.win import uia_text
+
+        return uia_text.select(self._uia, element, "start")
+
+    def all_selected(self, element: Any) -> bool:
+        from voxling.win import uia_text
+
+        return uia_text.all_selected(self._uia, element)
+
+    def sides(self, element: Any) -> list[tuple[str, str]] | None:
+        from voxling.win import uia_text
+
+        return uia_text.sides(self._uia, element)
+
+    def clipboard_html(self) -> tuple[str, int] | None:
+        from voxling.win.input import clipboard_html
+
+        return clipboard_html()
+
     def clipboard_save(self) -> Any:
         from voxling.win.input import clipboard_save
 
@@ -659,8 +726,8 @@ def _name(e: Any) -> str:
 
 
 def _starts(name: str, options: Iterable[str]) -> bool:
-    return any(name == o or name.startswith(o + " ") or name.startswith(o + " (") or name.startswith(o + "…")
-               for o in options)
+    # "Message body, press Alt+F10 to exit" is what Outlook on the web calls its body.
+    return any(name == o or name.startswith((o + " ", o + "…", o + ",")) for o in options)
 
 
 def service_of(title: str) -> str:
@@ -1099,16 +1166,23 @@ def _field(elements: Iterable[Any], names: Iterable[str], roles: tuple[str, ...]
 
 
 # Marks a page may put in text that a reader cannot see (zero width, direction marks, soft hyphens).
-_INVISIBLE = re.compile("[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]")
-BODY_READ_MAX = 6000  # characters of the body the model gets back
-PASTE_WAIT_S = 4.0  # the page taking the pasted body
-UNDO_WAIT_S = 3.0
+_INVISIBLE = markup.INVISIBLE
+BODY_MAX = 60_000  # characters of a body Voxling writes; a longer text belongs in a document
+BODY_READ_MAX = 12_000  # characters of the body the model gets back
+PASTE_WAIT_S = 6.0  # the page taking the pasted body
+SAME_STEP_S = 0.25  # two reads this far apart that say the same: the page has stopped changing
+CLEAR_WAIT_S = 1.5
+COPY_WAIT_S = 2.0
+SELECT_WAIT_S = 1.0
+UNDO_WAIT_S = 1.0  # after each Ctrl+Z
+UNDOS = 5  # a replaced body is up to three steps back (paste, Backspace, Delete)
+CLIPBOARD_TRIES = 6
 
 
 def _flat(text: Any) -> str:
     """Text to compare a field with: no white space (the browser joins paragraphs without new lines) and no
     invisible marks."""
-    return "".join(_INVISIBLE.sub("", str(text or "")).split())
+    return markup.flat(text)
 
 
 def _body(ui: Any, hwnd: int) -> Any | None:
@@ -1117,7 +1191,9 @@ def _body(ui: Any, hwnd: int) -> Any | None:
 
 
 def body_text(ui: Any, element: Any) -> str:
-    """All of the body's text (the controls table keeps only its start)."""
+    """All of the body's text as one string (the controls table keeps only its start). Only to compare with, and
+    only where ``Shown`` has no lines: it joins the paragraphs, and moves numbers in right-to-left lines. It is
+    never put back into an email."""
     read = getattr(ui, "read_text", None)
     text = read(element) if read is not None else None
     if text is None:
@@ -1136,8 +1212,9 @@ def _words(text: Any) -> Counter:
 
 
 def body_check(now: str, new: str, before: str) -> str:
-    """How the body reads after a change: "ok" (the new text, exactly once, nothing else), "unchanged", "duplicate"
-    (the new text more than once), "leftover" (the new text and other text, such as the old body) or "other"."""
+    """How the body reads after a change, from its text alone: "ok" (the new text, exactly once, nothing else),
+    "unchanged", "duplicate" (the new text more than once), "leftover" (the new text and other text, such as the old
+    body) or "other". ``mail_markup.compare`` is used instead wherever the page gives the body line by line."""
     if _flat(now) == _flat(new):
         return "ok"
     have, want = _words(now), _words(new)
@@ -1152,6 +1229,65 @@ def body_check(now: str, new: str, before: str) -> str:
     return "other"
 
 
+@dataclass
+class Shown:
+    """What the open email's body shows: its lines (headings, paragraphs, list points), or only its text."""
+    lines: list[Block]
+    exact: bool  # read line by line; False: from one string, without its structure
+    text: str = ""
+
+    @property
+    def empty(self) -> bool:
+        return not any(_flat(b.text) for b in self.lines)
+
+    @property
+    def lists(self) -> bool:
+        return any(b.kind in markup.LISTS for b in self.lines)
+
+    def body(self) -> str:
+        """As a body the model can read and give back."""
+        return markup.to_markdown(self.lines) if self.exact else self.text
+
+
+def shown(ui: Any, hwnd: int) -> Shown:
+    target = _body(ui, hwnd)
+    if target is None:
+        return Shown([], False)
+    read = getattr(ui, "body_lines", None)
+    lines = read(target) if read is not None else None
+    if lines is not None:
+        return Shown(list(lines), True)
+    text = body_text(ui, target)
+    return Shown([Block(markup.PARA, line) if line.strip() else Block(markup.BLANK) for line in text.split("\n")],
+                 False, text)
+
+
+@dataclass
+class Body:
+    """A body to write: its HTML and plain text, the lines it must show afterwards, and ``keep``: the lines that stay
+    after it (a signature, a quoted message), already part of ``html`` when they are pasted with it."""
+    html: str
+    text: str
+    lines: list[Block]
+    rtl: bool
+    keep: list[Block] = field(default_factory=list)
+    written: bool = True  # ``lines`` came from a written body (with ** and links), not from a page
+
+    def judge(self, now: Shown, before: Shown) -> str:
+        if now.exact:
+            return markup.compare(now.lines, self.lines, before.lines, self.keep, written=self.written)
+        want = markup.to_text(self.lines) if self.written else "\n".join(b.text for b in self.lines)
+        return body_check(now.text, "\n".join([want, *(b.text for b in self.keep)]) if self.keep else want,
+                          before.text)
+
+
+def written_body(text: str, rtl: bool) -> Body:
+    from voxling.win.input import body_html
+
+    lines = markup.parse(text)
+    return Body(body_html(text, rtl), markup.to_text(lines), lines, rtl)
+
+
 _BODY_STATES = {
     "duplicate": "the new text came out twice",
     "leftover": "the new text came out with other text still in the body (such as the old text)",
@@ -1159,7 +1295,543 @@ _BODY_STATES = {
     "unchanged": "the body did not take the new text",
     "not_found": "the email's body was not found",
     "several": "more than one email body is open in that window",
+    "no_body": "the email's body was not found",
+    "not_selected": "the text in the body could not be selected",
+    "no_clipboard": "the clipboard was busy, or holds something too large for Voxling to put back afterwards",
+    "no_keys": "the browser window did not take the paste",
+    "not_copied": "the open email could not be read with its layout",
+    "empty": "the body has no text to translate",
+    "no_model": "Voxling has no text model it may use for the translation now (read the body with web.mail_read, "
+                "translate it, and give it back whole in body)",
+    "not_translated": "the text model did not give a translation",
+    "moved": "the email changed while Voxling was working on it, so Voxling left it alone",
 }
+
+
+class _Clip:
+    """The user's clipboard: kept before Voxling puts anything on it, and put back at the end (unless something else
+    was copied meanwhile: that stays)."""
+
+    def __init__(self, ui: Any) -> None:
+        self.ui, self.saved, self.seq = ui, None, None
+
+    def __enter__(self) -> "_Clip":
+        return self
+
+    def __exit__(self, *_exc: Any) -> None:
+        if self.saved is not None and self.seq is not None and not self.ui.clipboard_restore(self.saved, self.seq):
+            log.info("edit: the clipboard was not put back (something else was copied meanwhile)")
+        self.saved = self.seq = None
+
+    def put(self, text: str, html: str | None, rtl: bool) -> bool:
+        for i in range(CLIPBOARD_TRIES):
+            if i:
+                SLEEP(STEP_S)
+            if self.saved is None:
+                self.saved = self.ui.clipboard_save()  # None: busy, or too big to put back: never lose it
+            seq = None if self.saved is None else self.ui.clipboard_put(text, html, rtl)
+            if seq is not None:
+                self.seq = seq
+                return True
+        return False
+
+    def copied(self, hwnd: int) -> str | None:
+        """The HTML of what is selected in the browser window (a posted Ctrl+C)."""
+        read = getattr(self.ui, "clipboard_html", None)
+        if read is None or not self.put("", None, False):
+            return None
+        if not self.ui.post_ctrl_key(hwnd, "c"):
+            return None
+        got = _wait(read, COPY_WAIT_S)
+        if not got:
+            return None
+        self.seq = got[1]
+        return str(got[0])
+
+
+def _select_all(ui: Any, hwnd: int, target: Any) -> bool:
+    """Select the whole body and nothing else: through UI Automation, and where that falls short (a body that starts
+    with a list: its first point cannot be selected that way) with Ctrl+A posted to the focused body."""
+    select = getattr(ui, "select_text", None)
+    if select is None or not select(target):
+        return False
+    whole = getattr(ui, "all_selected", None)
+    if whole is None:
+        return True
+    if _wait(lambda: whole(target), SELECT_WAIT_S):
+        return True
+    log.info("edit: the body was not all selected; selecting it with Ctrl+A")
+    return bool(ui.post_ctrl_key(hwnd, "a") and _wait(lambda: whole(target), SELECT_WAIT_S))
+
+
+def _caret(ui: Any, target: Any) -> bool:
+    """The caret at the start of the body, with nothing selected."""
+    caret = getattr(ui, "caret_start", None)
+    return bool(caret is not None and target is not None and caret(target))
+
+
+def _settled(ui: Any, hwnd: int, before: Shown) -> Shown:
+    """The body once the page has stopped changing it: two reads in a row that say the same and are not ``before``."""
+    end = CLOCK() + PASTE_WAIT_S
+    last: Shown | None = None
+    while True:
+        now = shown(ui, hwnd)
+        if (now == last and now != before) or CLOCK() >= end:
+            return now
+        last = now
+        SLEEP(SAME_STEP_S)
+
+
+def _paste(ui: Any, hwnd: int, clip: _Clip, body: Body, before: Shown, start: bool) -> tuple[str, Shown]:
+    """Paste ``body`` over the whole body (cleared first), or at its ``start``, as HTML and plain text, with a Ctrl+V
+    posted to the browser window. Returns (a state of ``mail_markup.compare`` or a reason of ``_BODY_STATES``; what
+    the body shows now)."""
+    target = _body(ui, hwnd)
+    if target is None:
+        return "no_body", before
+    try:
+        ui.act(target, "focus")
+    except Exception:  # noqa: BLE001 - selecting it focuses it too
+        log.debug("could not focus the body first")
+    ready = (start or before.empty) and _caret(ui, target)
+    if not ready and (start or not _select_all(ui, hwnd, target)):
+        return "not_selected", before
+    if not clip.put(body.text, body.html, body.rtl):
+        return "no_clipboard", before
+    clear = getattr(ui, "post_clear", None)
+    from_ = before
+    if not start and not before.empty and clear is not None and clear(hwnd):
+        # A heading or a list the old text starts with would swallow the new text (it came out inside the heading).
+        _wait(lambda: shown(ui, hwnd).empty, CLEAR_WAIT_S)
+        from_ = shown(ui, hwnd)
+        if not from_.empty and from_ != before:
+            return "other", from_
+    if not ui.post_ctrl_key(hwnd, "v"):
+        return "no_keys", from_
+    now = _settled(ui, hwnd, from_)
+    return body.judge(now, before), now
+
+
+def _undo_paste(ui: Any, hwnd: int, before: Shown) -> bool:
+    """Undo a paste that came out wrong (Ctrl+Z posted to the window, step by step); True when the old body is back."""
+    def back() -> bool:
+        now = shown(ui, hwnd)
+        return now == before if now.exact else _flat(now.text) == _flat(before.text)
+
+    for _ in range(UNDOS):
+        if back():
+            return True
+        if not ui.post_ctrl_key(hwnd, "z"):
+            return False
+        if _wait(back, UNDO_WAIT_S):
+            return True
+    return back()
+
+
+def put_body(ui: Any, hwnd: int, clip: _Clip, body: Body, before: Shown, *, start: bool = False,
+             old_html: str = "") -> dict[str, Any]:
+    """Write ``body`` into the open email and read it back, once: over the whole body, or at its ``start`` (a new
+    email, whose signature stays under it). A paste that came out wrong is undone, and tried once more only when the
+    old body is seen to be back: a paste that may still be there is never repeated. When the undo fails, the old body
+    (``old_html``) is pasted back. Returns {"state": "ok", "layout" (every word is there, once, in another layout) or
+    a key of ``_BODY_STATES``, "how": "paste" | "set_value", "body": what it reads now, "undone": bool}."""
+    state, now, undone = "unchanged", before, False
+    for attempt in range(2):
+        state, now = _paste(ui, hwnd, clip, body, before, start)
+        log.info("edit: pasting the body (try %d): %s", attempt + 1, state)
+        if state in ("ok", "layout"):
+            return {"state": state, "how": "paste", "body": now.body(), "shown": now}
+        if state in ("no_body", "not_selected", "no_clipboard"):
+            break
+        undone = _undo_paste(ui, hwnd, before)
+        log.info("edit: the wrong paste was %s", "undone" if undone else "NOT undone")
+        if not undone:
+            if old_html and not start:
+                old = Body(old_html, before.text, before.lines, body.rtl, written=False)
+                again, now = _paste(ui, hwnd, clip, old, shown(ui, hwnd), False)
+                undone = again == "ok"
+                log.info("edit: pasting the old body back: %s", again)
+            return {"state": state, "how": "paste", "body": now.body(), "undone": undone, "shown": now}
+        now = before
+        if state == "no_keys":
+            break
+    out: dict[str, Any] = {"state": state, "how": "paste", "body": now.body(), "undone": undone, "shown": now}
+    if len(body.lines) == 1 and not body.keep and body.written and not markup.structured(body.lines) and before.empty:
+        # One plain line has no layout to lose: UI Automation can set it. Longer text never goes in this way: it
+        # would come out as one run of words.
+        target = _body(ui, hwnd)
+        if target is not None:
+            outcome = ui.act(target, "set_value", body.text)
+            now = _settled(ui, hwnd, before)
+            result = body.judge(now, before)
+            log.info("edit: setting the body through UI Automation: %s (%s)", result,
+                     "ok" if getattr(outcome, "ok", False) else "refused")
+            if result == "ok":
+                return {"state": "ok", "how": "set_value", "body": now.body(), "shown": now}
+    return out
+
+
+def _copied(ui: Any, hwnd: int, clip: _Clip, before: Shown) -> Any | None:
+    """The open body as HTML (``mail_html.Node``), copied from the page; None when it could not be had, or is not
+    what the page shows."""
+    target = _body(ui, hwnd)
+    if target is None or before.empty or not _select_all(ui, hwnd, target):
+        return None
+    html = clip.copied(hwnd)
+    _caret(ui, target)  # never leave the whole email selected: the next key would replace it
+    if not html:
+        log.info("edit: the open body could not be copied")
+        return None
+    root = mail_html.read(mail_html.fragment(html))
+    if before.exact and markup.compare(before.lines, mail_html.blocks(root), written=False) not in ("ok", "layout"):
+        log.info("edit: what was copied is not the open body")
+        return None
+    return root
+
+
+def _without(lines: list[Block], tail: list[Block]) -> list[Block]:
+    """A new body without the signature the model repeated under it: the email keeps its own."""
+    end = [_flat(b.text) for b in tail if _flat(b.text)]
+    for skip in (0, 1):  # with and without the "-- " line
+        want = end[skip:]
+        have = [i for i, b in enumerate(lines) if b.kind != markup.BLANK]
+        if want and len(have) > len(want) and [_flat(markup.plain(lines[i].text)) for i in have[-len(want):]] == want:
+            out = lines[:have[-len(want)]]
+            while out and (out[-1].kind == markup.BLANK or _flat(out[-1].text) == "--"):
+                out.pop()
+            return out
+    return lines
+
+
+def replace_body(ui: Any, hwnd: int, text: str, rtl: bool) -> dict[str, Any]:
+    """Make the open email's body exactly ``text`` (light Markdown), once, with the signature and any quoted message
+    that were under it left as they were. Returns ``put_body``'s result, with "how": "same" when nothing had to
+    change and "kept": the lines that stayed under the new text."""
+    found = _field(ui.elements(hwnd), BODY_NAMES)
+    if len(found) != 1:
+        return {"state": "not_found" if not found else "several", "how": "", "body": ""}
+    before = shown(ui, hwnd)
+    body = written_body(text, rtl)
+    if body.judge(before, Shown([], before.exact)) == "ok":
+        return {"state": "ok", "how": "same", "body": before.body(), "shown": before}
+    with _Clip(ui) as clip:
+        root = _copied(ui, hwnd, clip, before) if getattr(ui, "clipboard_html", None) is not None else None
+        old_html = ""
+        if root is not None:
+            old_html = mail_html.write(root)
+            _head, tail = mail_html.split_tail(root)
+            keep = [b for b in mail_html.blocks(tail) if _flat(b.text)]
+            if keep:
+                body.lines, body.keep = _without(body.lines, keep), keep
+                if body.judge(before, Shown([], before.exact)) == "ok":
+                    return {"state": "ok", "how": "same", "body": before.body(), "shown": before, "kept": keep}
+                body.html = markup.to_html(body.lines, rtl) + mail_html.write(tail)
+                body.text = markup.to_text(body.lines + [Block(markup.BLANK), *keep])
+        out = put_body(ui, hwnd, clip, body, before, old_html=old_html)
+    out["kept"] = body.keep
+    return out
+
+
+def write_new_body(ui: Any, hwnd: int, text: str, rtl: bool) -> dict[str, Any]:
+    """Put ``text`` into a new email, above the signature the page put there."""
+    before = shown(ui, hwnd)
+    body = written_body(text, rtl)
+    body.keep = [b for b in before.lines if _flat(b.text)]
+    with _Clip(ui) as clip:
+        out = put_body(ui, hwnd, clip, body, before, start=True)
+    out["kept"] = body.keep
+    return out
+
+
+# The running event loop, for the text model a skill asks while it works in its own thread.
+_LOOP: ContextVar[Any] = ContextVar("voxling_webmail_loop", default=None)
+TRANSLATE_WAIT_S = 150.0
+
+
+def _translated(sources: list[str], ctx: SkillContext, language: str) -> list[str | None]:
+    """``mail_translate.translate`` from the skill's thread."""
+    from . import mail_translate
+
+    loop = _LOOP.get()
+    job = mail_translate.translate(sources, ctx, language)
+    if loop is None:
+        return asyncio.run(job)
+    return asyncio.run_coroutine_threadsafe(job, loop).result(TRANSLATE_WAIT_S)
+
+
+def translate_body(ui: Any, hwnd: int, ctx: SkillContext, language: str) -> dict[str, Any]:
+    """The open email's subject and body in ``language``, whoever wrote it: each heading, paragraph and list point is
+    translated in its place, so the layout, links and pictures stay, and so do the signature and a quoted message.
+    The body then runs the way the language does. Returns ``put_body``'s result with "rtl", "subject" (the
+    translated subject, or "") and "left" (lines that could not be translated and stayed as they were)."""
+    from voxling.win.input import rtl_text
+
+    from .summarize import Unavailable
+
+    before = shown(ui, hwnd)
+    if before.empty:
+        return {"state": "empty", "how": "", "body": ""}
+    with _Clip(ui) as clip:  # the user has their clipboard back while the model works
+        root = _copied(ui, hwnd, clip, before)
+    if root is None:
+        return {"state": "not_copied", "how": "", "body": before.body(), "undone": True}
+    old_html = mail_html.write(root)
+    head, tail = mail_html.split_tail(root)
+    found = mail_html.pieces(head)
+    field_ = _field(ui.elements(hwnd), SUBJECT_NAMES)
+    subject = str(getattr(field_[0], "value", "") or "").strip() if len(field_) == 1 else ""
+    try:
+        got = _translated([p.source for p in found] + ([subject] if subject else []), ctx, language)
+        done = [p.made(t) if t else None for p, t in zip(found, got)]
+        # A line whose marks came back wrong: its strings one by one, which cannot lose a link.
+        retry = [t for p, made, text in zip(found, done, got) if made is None and text for t in p.texts()]
+        single = _translated([t.source for t in retry], ctx, language) if retry else []
+    except Unavailable as exc:
+        return {"state": "no_model", "how": "", "why": str(exc), "body": before.body()}
+    left = 0
+    for text, new in zip(retry, single):
+        if new:
+            text.put(new)
+        else:
+            left += 1
+    for piece, made, text in reversed(list(zip(found, done, got))):  # the last first: a line may change its length
+        if made is not None:
+            piece.put(made)
+        elif not text:
+            left += 1
+    if found and left >= len(found):
+        return {"state": "not_translated", "how": "", "body": before.body()}
+    rtl = rtl_text(head.text())
+    mail_html.turn(head, rtl)
+    keep = [b for b in mail_html.blocks(tail) if _flat(b.text)]
+    lines = mail_html.blocks(head)
+    body = Body(mail_html.write(head) + mail_html.write(tail), "\n".join(b.text for b in [*lines, *keep]), lines, rtl,
+                keep, written=False)
+    if shown(ui, hwnd) != before:
+        return {"state": "moved", "how": "", "body": shown(ui, hwnd).body()}
+    with _Clip(ui) as clip:
+        out = put_body(ui, hwnd, clip, body, before, old_html=old_html)
+    new_subject = (got[len(found)] or "") if subject and len(got) > len(found) else ""
+    return {**out, "rtl": rtl, "subject": new_subject.strip(), "left": left, "kept": keep, "lines": lines}
+
+
+def _rtl_wanted(args: dict[str, Any]) -> bool | None:
+    """True: make the body right to left; False: left to right; None: nothing asked (an Arabic body is right to left
+    by default, as Word paragraphs are)."""
+    from voxling.win.input import rtl_text
+
+    if isinstance(args.get("rtl"), bool):
+        return args["rtl"]
+    body = str(args.get("body") or "")
+    return True if body and rtl_text(body) else None
+
+
+_RTL_TIP_GIVEN = False  # the Gmail setting is explained once while Voxling runs
+
+
+def forget_rtl_tip() -> None:
+    """Tests: explain Gmail's right-to-left setting again."""
+    global _RTL_TIP_GIVEN
+    _RTL_TIP_GIVEN = False
+
+
+def _letters(text: str) -> str:
+    return "".join(sorted(ch for ch in _flat(text) if ch.isalpha()))
+
+
+def body_side(ui: Any, hwnd: int, keep: Iterable[Block] = ()) -> str:
+    """Which way the body runs, from where its lines sit on the screen: "rtl", "ltr", "mixed", or "" when no line
+    tells. ``keep``: lines that do not count (a signature stays as it is)."""
+    target = _body(ui, hwnd)
+    if target is None:
+        return ""
+    read = getattr(ui, "sides", None)
+    found = read(target) if read is not None else None
+    if found is None:
+        direction = getattr(ui, "text_direction", None)
+        return str(direction(target) or "") if direction is not None else ""
+    skip = {_letters(b.text) for b in keep}
+    seen = {side for words, side in found if side and _letters(words) and _letters(words) not in skip}
+    return seen.pop() if len(seen) == 1 else "mixed" if seen else ""
+
+
+def _turn_with_keys(ui: Any, hwnd: int, rtl: bool, before: Shown) -> bool:
+    """The browser's own writing-direction keys on the whole body. Nothing is pasted: everything in it stays."""
+    post = getattr(ui, "post_direction", None)
+    target = _body(ui, hwnd)
+    if post is None or target is None or not _select_all(ui, hwnd, target):
+        return False
+    done = bool(post(hwnd, rtl))
+    _caret(ui, target)
+    now = shown(ui, hwnd)
+    if before.exact and markup.compare(now.lines, before.lines, written=False) not in ("ok", "layout"):
+        log.info("direction: the text changed with the direction keys; undoing it")
+        _undo_paste(ui, hwnd, before)
+        return False
+    return done
+
+
+def _turn_with_html(ui: Any, hwnd: int, rtl: bool, before: Shown) -> tuple[bool, list[Block]]:
+    """The body copied with its layout, every block of it turned, and pasted back over itself. Returns (pasted and
+    read back, the lines of the signature, which keep their own direction)."""
+    from voxling.win.input import rtl_text
+
+    if getattr(ui, "clipboard_html", None) is None:
+        return False, []
+    with _Clip(ui) as clip:
+        root = _copied(ui, hwnd, clip, before)
+        if root is None:
+            return False, []
+        old_html = mail_html.write(root)
+        head, tail = mail_html.split_tail(root)
+        mail_html.turn(head, rtl)
+        if rtl and rtl_text(tail.text()):
+            mail_html.turn(tail, True)
+        keep = [b for b in mail_html.blocks(tail) if _flat(b.text)]
+        lines = mail_html.blocks(head)
+        body = Body(mail_html.write(head) + mail_html.write(tail), "\n".join(b.text for b in before.lines), lines, rtl,
+                    keep, written=False)
+        out = put_body(ui, hwnd, clip, body, before, old_html=old_html)
+    return out["state"] in ("ok", "layout"), keep
+
+
+def press_rtl_button(ui: Any, hwnd: int, service: str) -> tuple[str, str]:
+    """The service's own right-to-left button (Gmail shows it only with a setting of its own on), with the body
+    selected. Returns (state, reason) like ``set_direction``."""
+    target = _body(ui, hwnd)
+    if target is None:
+        return "ltr", "no_body"
+    elements = ui.elements(hwnd)
+    button = next((e for e in elements if getattr(e, "role", "") in ("button", "menuitem")
+                   and getattr(e, "enabled", True) and _starts(_name(e), RTL_NAMES)), None)
+    if button is None:
+        toggle = next((e for e in elements if getattr(e, "role", "") in ("button", "tab")
+                       and _starts(_name(e), FORMAT_NAMES)), None)
+        if toggle is not None:  # the formatting bar is hidden: show it, then look again
+            ui.act(toggle, "invoke")
+            SLEEP(STEP_S)
+            button = next((e for e in ui.elements(hwnd) if getattr(e, "role", "") in ("button", "menuitem")
+                           and getattr(e, "enabled", True) and _starts(_name(e), RTL_NAMES)), None)
+    if button is None:
+        log.info("rtl: %s shows no right-to-left button", service)
+        return "ltr", "no_rtl_button"
+    _select_all(ui, hwnd, target)
+    outcome = ui.act(button, "invoke")
+    _caret(ui, target)
+    if not getattr(outcome, "ok", True):
+        log.info("rtl: the right-to-left button did not respond")
+        return "ltr", "not_taken"
+    return "unchecked", ""
+
+
+def set_direction(ui: Any, hwnd: int, kind: str, *, rtl: bool = True, pasted: bool = False,
+                  keep: Iterable[Block] = ()) -> tuple[str, str]:
+    """Make the open email's body run right to left (or left to right) and read it back from where its lines sit.
+    Returns (state, reason): "rtl" or "ltr" as read on the screen, "unchecked" (set, but the screen could not tell);
+    reason when it is not as asked: no_body, empty, no_rtl_button or not_taken.
+
+    Three ways, none of which touches the user's keyboard, until one is seen to have worked:
+
+    1. the browser's own writing-direction keys (``post_direction``): nothing is pasted, so nothing can be lost. They
+       leave a list's points on their old margin, so a body with a list takes the second way first;
+    2. the body copied as HTML, each block given its direction, and pasted back (not when Voxling ``pasted`` it with
+       its direction a moment ago);
+    3. the mail service's own button."""
+    want, other = ("rtl", "ltr") if rtl else ("ltr", "rtl")
+    keep = list(keep)
+    if _body(ui, hwnd) is None:
+        return other, "no_body"
+    if body_side(ui, hwnd, keep) == want:
+        return want, ""
+    before = shown(ui, hwnd)
+    if before.empty:
+        return other, "empty"
+    ways = ["keys"] if pasted else ["html", "keys"] if before.lists else ["keys", "html"]
+    for way in [*ways, *(["button"] if rtl else [])]:
+        reason = ""
+        if way == "keys":
+            done = _turn_with_keys(ui, hwnd, rtl, before)
+        elif way == "html":
+            done, keep_now = _turn_with_html(ui, hwnd, rtl, before)
+            keep = keep_now or keep
+        else:
+            state, reason = press_rtl_button(ui, hwnd, kind)
+            done = state == "unchecked"
+        if not done:
+            if way == "button":
+                return other, reason or "not_taken"
+            log.info("direction: %s did not work", way)
+            continue
+        if _wait(lambda: body_side(ui, hwnd, keep) == want, RTL_WAIT_S):
+            log.info("direction: %s made it %s", way, want)
+            return want, ""
+        side = body_side(ui, hwnd, keep)
+        log.info("direction: after %s the body reads %s", way, side or "unknown")
+        if not side:
+            return "unchecked", ""  # set, and no line tells: another way would change nothing that can be seen
+    return other, "not_taken"
+
+
+def rtl_summary(state: str, reason: str, service: str, rtl: bool = True) -> str:
+    """What the model reads about the body's direction. Never "done" unless the screen showed it."""
+    global _RTL_TIP_GIVEN
+    way = "right to left" if rtl else "left to right"
+    if state == ("rtl" if rtl else "ltr"):
+        return f"The body is {way}: checked on the screen. "
+    if state == "unchecked":
+        return (f"Voxling set the body {way} but could not check the result on the screen. "
+                f"Tell the user exactly that: you set it {way} but couldn't check it. Never say it is done. ")
+    tip = ""
+    if reason == "no_rtl_button" and service == GMAIL and not _RTL_TIP_GIVEN:
+        _RTL_TIP_GIVEN = True
+        tip = f"Tell the user once: {GMAIL_RTL_TIP}. "
+    why = {"no_rtl_button": f"neither {way} text nor the browser's own direction keys changed it, and the email shows "
+                            f"no {way} button", "no_body": "the email's body was not found",
+           "empty": "the body has no text yet",
+           "not_taken": f"neither {way} text, nor the browser's own direction keys, nor the email's own button changed "
+                        "it"}.get(reason, "it did not change")
+    return (f"The body is NOT {way} yet ({why}). Do not say it is. {tip}Never try it with act: pasting or "
+            "typing into the body adds a second copy of the text. Tell the user. ")
+
+
+def _body_said(outcome: dict[str, Any]) -> str:
+    """What the model reads about a body change that did not come out right."""
+    state = outcome.get("state", "")
+    why = _BODY_STATES.get(state, "the body did not take the new text")
+    said = f"The body was NOT changed as asked: {why}. "
+    if outcome.get("undone"):
+        said += "Voxling undid that, so the body holds what it held before. "
+    elif state in ("duplicate", "leftover", "other"):
+        now = str(outcome.get("body") or "")
+        said += (f"It could NOT be undone: the body now reads: \"{now[:600]}\". Tell the user exactly that. "
+                 if now else "It could NOT be undone. ")
+    return said + ("Never paste or type into the body with act to fix it (that adds another copy). Tell the user, or "
+                   "call web.mail_draft with edit true and the COMPLETE body once more. ")
+
+
+def _translated_said(outcome: dict[str, Any], language: str) -> str:
+    left = int(outcome.get("left") or 0)
+    said = (f"Voxling translated the body to {language} itself, line by line: headings, lists, links and the signature "
+            "stay as they were. ")
+    return said + (f"{left} line{'s' if left != 1 else ''} could not be translated and stayed as before: tell the "
+                   "user. " if left else "")
+
+
+def _layout_said(outcome: dict[str, Any], want: list[Block]) -> str:
+    """The text is there, once, but the page shows another layout than the one written."""
+    now = outcome.get("shown")
+    return (f"Every word of the new text is in the body, once, but its layout came out differently: Voxling wrote "
+            f"{markup.said(want)}, and the email shows {markup.said(now.lines if now else [])}. Tell the user exactly "
+            "that in one sentence; do not write the body again. ")
+
+
+def _body_put_said(outcome: dict[str, Any]) -> str:
+    now = outcome.get("shown")
+    kept = "; what stood under it (the signature) is as it was" if outcome.get("kept") else ""
+    if outcome.get("how") == "same":
+        return "The body already held exactly that text. "
+    seen = f": {markup.said(now.lines)}" if now is not None and now.exact else ""
+    return (f"The body now holds exactly the new text, once, and nothing else{kept} (read back from the page{seen}). ")
 
 
 def _chips(elements: Iterable[Any]) -> list[str]:
@@ -1183,8 +1855,9 @@ _ADDRESS = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+")
 
 
 def read_compose(ui: Any, hwnd: int, kind: str) -> dict[str, Any]:
-    """What the open email shows: recipients, subject, the whole body (cut at ``BODY_READ_MAX``), the files it
-    shows as attached and the body's direction. Read through UI Automation; nothing is changed."""
+    """What the open email shows: recipients, subject, the whole body with its headings and lists as light Markdown
+    (cut at ``BODY_READ_MAX``), the files it shows as attached and the body's direction. Read through UI Automation;
+    nothing is changed."""
     elements = ui.elements(hwnd)
     out: dict[str, Any] = {"service": SERVICES[kind][0]}
     for key in ("to", "cc", "bcc"):
@@ -1202,246 +1875,17 @@ def read_compose(ui: Any, hwnd: int, kind: str) -> dict[str, Any]:
     out["subject"] = str(getattr(subject[0], "value", "") or "") if len(subject) == 1 else ""
     bodies = _field(elements, BODY_NAMES)
     if len(bodies) == 1:
-        text = body_text(ui, bodies[0]).strip("\n")
+        text = shown(ui, hwnd).body().strip("\n")
         out["body"] = text[:BODY_READ_MAX]
         if len(text) > BODY_READ_MAX:
             out["body_truncated"] = True
-        direction = getattr(ui, "text_direction", None)
-        if direction is not None and text.strip():
-            out["direction"] = direction(bodies[0]) or "unknown"
+        if text.strip():
+            out["direction"] = body_side(ui, hwnd) or "unknown"
     else:
         out["body"] = ""
         out["body_found"] = False if not bodies else "several"
     out["attachments"] = _chips(elements)
     return out
-
-
-def _paste_body(ui: Any, hwnd: int, text: str, html: str, rtl: bool, before: str) -> tuple[str, str]:
-    """Select only the body (UI Automation, inside the body) and paste ``text`` over it as HTML and plain text,
-    with a Ctrl+V posted to the browser window. The user's clipboard is put back afterwards. Returns (state of
-    ``body_check`` or "no_body", "not_selected", "no_clipboard", "no_keys"; what the body reads now)."""
-    target = _body(ui, hwnd)
-    if target is None:
-        return "no_body", before
-    try:
-        ui.act(target, "focus")
-    except Exception:  # noqa: BLE001 - selecting it focuses it too
-        log.debug("could not focus the body first")
-    select = getattr(ui, "select_text", None)
-    if select is None or not select(target):
-        return "not_selected", before
-    saved = ui.clipboard_save()
-    if saved is None:  # busy, or too big to put back: never lose the user's clipboard
-        return "no_clipboard", before
-    seq = ui.clipboard_put(text, html, rtl)
-    if seq is None:
-        return "no_clipboard", before
-    try:
-        if not ui.post_ctrl_key(hwnd, "v"):
-            return "no_keys", before
-
-        def taken() -> str:
-            b = _body(ui, hwnd)
-            now = body_text(ui, b) if b is not None else ""
-            return now if body_check(now, text, before) != "unchanged" else ""
-
-        now = _wait(taken, PASTE_WAIT_S)
-        if not now:
-            b = _body(ui, hwnd)
-            now = body_text(ui, b) if b is not None else before
-        return body_check(now, text, before), now
-    finally:
-        if not ui.clipboard_restore(saved, seq):
-            log.info("edit: the clipboard was not put back (something else was copied meanwhile)")
-
-
-def _undo_paste(ui: Any, hwnd: int, before: str) -> bool:
-    """Undo a paste that came out wrong (Ctrl+Z posted to the window); True when the old body is back."""
-    if not ui.post_ctrl_key(hwnd, "z"):
-        return False
-
-    def back() -> bool:
-        b = _body(ui, hwnd)
-        return b is not None and _flat(body_text(ui, b)) == _flat(before)
-
-    return bool(_wait(back, UNDO_WAIT_S))
-
-
-def replace_body(ui: Any, hwnd: int, text: str, rtl: bool, *, force: bool = False) -> dict[str, Any]:
-    """Make the open email's body exactly ``text``, once: the whole body is selected and the new body pasted over
-    it (as right-to-left HTML when ``rtl``), then read back. A paste that comes out wrong (twice, or with old text
-    left) is undone and tried once more. When pasting cannot work, UI Automation sets the text instead (plain
-    text). Returns {"state": "ok" or a key of ``_BODY_STATES``, "how": "paste" | "set_value" | "same", "body":
-    what it reads now, "undone": bool}. ``force`` pastes even when the text is already there (to make it right to
-    left)."""
-    found = _field(ui.elements(hwnd), BODY_NAMES)
-    if len(found) != 1:
-        return {"state": "not_found" if not found else "several", "how": "", "body": ""}
-    before = body_text(ui, found[0])
-    if not force and _flat(before) == _flat(text):
-        return {"state": "ok", "how": "same", "body": before}
-    from voxling.win.input import body_html
-
-    html = body_html(text, rtl)
-    undone = False
-    wrong = ""  # how a paste came out wrong, before it was undone
-    state, now = "unchanged", before
-    for attempt in range(2):
-        state, now = _paste_body(ui, hwnd, text, html, rtl, before)
-        log.info("edit: pasting the body (try %d): %s", attempt + 1, state)
-        if state == "ok":
-            return {"state": "ok", "how": "paste", "body": now}
-        if state in ("duplicate", "leftover", "other"):
-            wrong = state
-            undone = _undo_paste(ui, hwnd, before)
-            log.info("edit: the wrong paste was %s", "undone" if undone else "NOT undone")
-            if not undone:
-                return {"state": state, "how": "paste", "body": now, "undone": False}
-            now = before
-            continue
-        if state != "unchanged":
-            break  # no body, nothing selected, no clipboard, no keys: pasting cannot work here
-    target = _body(ui, hwnd)
-    if target is None:
-        return {"state": "not_found", "how": "", "body": now}
-    outcome = ui.act(target, "set_value", text)
-    again = _body(ui, hwnd)
-    now = body_text(ui, again) if again is not None else ""
-    result = body_check(now, text, before)
-    log.info("edit: setting the body through UI Automation: %s (%s)", result,
-             "ok" if getattr(outcome, "ok", False) else "refused")
-    out: dict[str, Any] = {"state": result, "how": "set_value", "body": now}
-    if undone:
-        out["undone"] = True
-        if result == "unchanged" and wrong:
-            out.update(state=wrong, how="paste")  # what went wrong is how the paste came out
-    return out
-
-
-def _rtl_wanted(args: dict[str, Any]) -> bool | None:
-    """True: make the body right to left; False: leave it; None: nothing asked (an Arabic body is right to left
-    by default, as Word paragraphs are)."""
-    from voxling.win.input import rtl_text
-
-    if isinstance(args.get("rtl"), bool):
-        return args["rtl"]
-    body = str(args.get("body") or "")
-    return True if body and rtl_text(body) else None
-
-
-_RTL_TIP_GIVEN = False  # the Gmail setting is explained once while Voxling runs
-
-
-def forget_rtl_tip() -> None:
-    """Tests: explain Gmail's right-to-left setting again."""
-    global _RTL_TIP_GIVEN
-    _RTL_TIP_GIVEN = False
-
-
-def make_rtl(ui: Any, hwnd: int, service: str) -> tuple[str, str]:
-    """Make the open email's body right to left with the service's own right-to-left button (the body selected
-    first, through UI Automation), and read it back from where its lines sit. Returns (state, reason): state
-    "rtl" (checked), "unchecked" (pressed, but the screen could not tell), "ltr" (not right to left); reason
-    for "ltr": no_body, no_rtl_button or not_taken."""
-    direction = getattr(ui, "text_direction", None)
-    select = getattr(ui, "select_text", None)
-
-    def body() -> Any | None:
-        found = _field(ui.elements(hwnd), BODY_NAMES)
-        return found[0] if len(found) == 1 else None
-
-    target = body()
-    if target is None:
-        return "ltr", "no_body"
-    if direction is not None and direction(target) == "rtl":
-        return "rtl", ""
-    elements = ui.elements(hwnd)
-    button = next((e for e in elements if getattr(e, "role", "") in ("button", "menuitem")
-                   and getattr(e, "enabled", True) and _starts(_name(e), RTL_NAMES)), None)
-    if button is None:
-        toggle = next((e for e in elements if getattr(e, "role", "") in ("button", "tab")
-                       and _starts(_name(e), FORMAT_NAMES)), None)
-        if toggle is not None:  # the formatting bar is hidden: show it, then look again
-            ui.act(toggle, "invoke")
-            SLEEP(STEP_S)
-            button = next((e for e in ui.elements(hwnd) if getattr(e, "role", "") in ("button", "menuitem")
-                           and getattr(e, "enabled", True) and _starts(_name(e), RTL_NAMES)), None)
-    if button is None:
-        log.info("rtl: %s shows no right-to-left button", service)
-        return "ltr", "no_rtl_button"
-    if select is not None:
-        select(target)
-    outcome = ui.act(button, "invoke")
-    if not getattr(outcome, "ok", True):
-        log.info("rtl: the right-to-left button did not respond")
-        return "ltr", "not_taken"
-    if direction is None:
-        return "unchecked", ""
-    seen = _wait(lambda: (lambda b: b is not None and direction(b) == "rtl")(body()), RTL_WAIT_S)
-    if seen:
-        return "rtl", ""
-    now = body()
-    state = direction(now) if now is not None else ""
-    log.info("rtl: after the button the body reads %s", state or "unknown")
-    return ("ltr", "not_taken") if state == "ltr" else ("unchecked", "")
-
-
-def rtl_summary(state: str, reason: str, service: str) -> str:
-    """What the model reads about the body's direction. Never "done" unless the screen showed it."""
-    global _RTL_TIP_GIVEN
-    if state == "rtl":
-        return "The body is right to left: checked on the screen. "
-    if state == "unchecked":
-        return ("Voxling pressed the email's right-to-left button but could not check the result on the screen. "
-                "Tell the user exactly that: you set it right to left but couldn't check it. Never say it is done. ")
-    tip = ""
-    if reason == "no_rtl_button" and service == GMAIL and not _RTL_TIP_GIVEN:
-        _RTL_TIP_GIVEN = True
-        tip = f"Tell the user once: {GMAIL_RTL_TIP}. "
-    why = {"no_rtl_button": "pasting it again as right-to-left text did not change it, and the email shows no "
-                            "right-to-left button", "no_body": "the email's body was not found",
-           "not_taken": "pasting it as right-to-left text and the right-to-left button did not change it"
-           }.get(reason, "it did not change")
-    return (f"The body is NOT right to left yet ({why}). Do not say it is. {tip}Never try it with act: pasting or "
-            "typing into the body adds a second copy of the text. Tell the user, or call web.mail_draft once more with "
-            "edit true and rtl true (and the complete body) to try again. ")
-
-
-def set_direction(ui: Any, hwnd: int, kind: str, *, pasted: bool) -> tuple[str, str]:
-    """Make the open email's body right to left and read it back: (state, reason) as ``make_rtl``. Unless the body
-    was just pasted as right-to-left text (``pasted``), it is pasted again as right-to-left HTML first (the most
-    reliable way: it needs no setting in Gmail); then the service's own right-to-left button, if it shows one."""
-    direction = getattr(ui, "text_direction", None)
-    target = _body(ui, hwnd)
-    if target is None:
-        return "ltr", "no_body"
-    if direction is not None and direction(target) == "rtl":
-        return "rtl", ""
-    if not pasted:
-        text = body_text(ui, target)
-        if text.strip():
-            again = replace_body(ui, hwnd, text, True, force=True)
-            if again["state"] == "ok":
-                now = _body(ui, hwnd)
-                if direction is not None and now is not None and \
-                        _wait(lambda: direction(_body(ui, hwnd) or now) == "rtl", RTL_WAIT_S):
-                    return "rtl", ""
-    return make_rtl(ui, hwnd, kind)
-
-
-def _body_said(outcome: dict[str, Any]) -> str:
-    """What the model reads about a body change that did not come out right."""
-    state = outcome.get("state", "")
-    why = _BODY_STATES.get(state, "the body did not take the new text")
-    said = f"The body was NOT changed as asked: {why}. "
-    if outcome.get("undone"):
-        said += "Voxling undid that, so the body holds what it held before. "
-    elif state in ("duplicate", "leftover", "other"):
-        now = str(outcome.get("body") or "")
-        said += (f"It could NOT be undone: the body now reads: \"{now[:600]}\". Tell the user exactly that. "
-                 if now else "It could NOT be undone. ")
-    return said + ("Never paste or type into the body with act to fix it (that adds another copy). Tell the user, or "
-                   "call web.mail_draft with edit true and the COMPLETE body once more. ")
 
 
 def _set_field(ui: Any, hwnd: int, names: Iterable[str], text: str, what: str) -> str:
@@ -1476,6 +1920,7 @@ def _mail_edit(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = No
     subject = args.get("subject")
     if subject is not None:
         _no_path(str(subject), "subject")
+    _fits(args)
     files = _files(args, ctx)
     if files and private.local_only():
         raise MailRefused("private_upload", PRIVATE_UPLOAD)
@@ -1512,18 +1957,30 @@ def _mail_edit(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = No
             (done if state == "ok" else unchecked if state == "unchecked" else failed).append(what)
         want = _rtl_wanted(args)
         body_note = ""
-        new_body = None if args.get("body") is None else str(args["body"]).replace("\r\n", "\n")
+        language = " ".join(str(args.get("translate_to") or "").split())
+        new_body = None if args.get("body") is None else str(args["body"])
         outcome: dict[str, Any] = {}
         if new_body is not None:
             fields.append(("body", BODY_NAMES, new_body))
             outcome = replace_body(ui, hwnd, new_body, bool(want))
-            if outcome["state"] == "ok":
-                done.append("body")
-                body_note = ("The body now holds exactly the new text, once, and nothing else (read back from the "
-                             "page). " if outcome["how"] != "same" else "The body already held exactly that text. ")
-            else:
-                failed.append("body")
-                body_note = _body_said(outcome)
+            lines = markup.parse(new_body)
+        elif language:
+            fields.append(("body", BODY_NAMES, language))
+            outcome = translate_body(ui, hwnd, ctx, language)
+            lines = outcome.get("lines") or []
+            want = bool(outcome.get("rtl")) if outcome.get("rtl") is not None else want
+        layout = outcome.get("state") == "layout"
+        if outcome.get("state") in ("ok", "layout"):
+            done.append("body")
+            body_note = _layout_said(outcome, lines) if layout else _body_put_said(outcome)
+            if new_body is None:
+                body_note = _translated_said(outcome, language) + body_note
+                if outcome["subject"] and subject is None:
+                    state = _set_field(ui, hwnd, SUBJECT_NAMES, outcome["subject"], "subject")
+                    (done if state == "ok" else unchecked if state == "unchecked" else failed).append("subject")
+        elif outcome:
+            failed.append("body")
+            body_note = _body_said(outcome)
         summary = f"Changed the email already open in {name}; no new email was opened. "
         if done:
             summary += f"Changed and checked: {', '.join(done)}. "
@@ -1537,15 +1994,21 @@ def _mail_edit(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = No
         if outcome.get("how"):
             data["body_how"] = outcome["how"]
         verified: bool | None = bool(done) and not unchecked and not failed
-        if want and "body" not in failed:
-            pasted = outcome.get("state") == "ok" and outcome.get("how") == "paste"
-            state, reason = set_direction(ui, hwnd, kind, pasted=pasted)
-            data["direction"] = state if state != "ltr" else "ltr"
+        if layout or outcome.get("left"):
+            verified = None if verified else verified
+        # Left to right only when that is what was asked, or what the language of a translation runs.
+        turn = "body" not in failed and bool(want or (want is False and (outcome.get("rtl") is False
+                                                                        or not (fields or files))))
+        if turn:
+            pasted = outcome.get("state") in ("ok", "layout") and outcome.get("how") == "paste"
+            state, reason = set_direction(ui, hwnd, kind, rtl=bool(want), pasted=pasted, keep=outcome.get("kept") or ())
+            asked = "rtl" if want else "ltr"
+            data["direction"] = state
             if reason:
                 data["direction_reason"] = reason
-            summary += rtl_summary(state, reason, kind)
-            if state != "rtl":
-                verified = False if state == "ltr" else None
+            summary += rtl_summary(state, reason, kind, bool(want))
+            if state != asked:
+                verified = None if state == "unchecked" else False
             elif not fields:
                 verified = True
         attached_ok = True
@@ -1556,13 +2019,13 @@ def _mail_edit(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = No
             attached_ok = attached.ok
             if not attached.ok:
                 verified = False
-            elif not fields and not want:
+            elif not fields and not turn:
                 verified = True
         data["email"] = read_compose(ui, hwnd, kind)
         summary += "Not sent: the draft stays for the user. data.email is what the email shows now."
     ok = not failed and attached_ok
-    if not fields and not files and not want:
-        ok, summary = False, "Nothing to change: give the new body, subject, recipients, files or rtl."
+    if not fields and not files and not turn:
+        ok, summary = False, "Nothing to change: give the new body, translate_to, subject, recipients, files or rtl."
     result = SkillResult(ok, summary, data, None if ok else marked(EDIT_NOT_TAKEN), verified=verified,
                          seen="the open email shows the change" if verified else "")
     return result
@@ -1577,48 +2040,85 @@ def _no_path(value: str, field: str) -> None:
         raise MailRefused("path_in_field", PATH_IN_MAIL_FIELD)
 
 
-def compose_url(service: str, args: dict[str, Any]) -> str:
+def _plain_body(args: dict[str, Any]) -> str:
+    """The body when it may go into the email's address: lines of plain text that run left to right. "" for one with
+    headings, lists, bold or links, or an Arabic one: those are pasted, with their layout."""
+    body = str(args.get("body") or "").replace("\r\n", "\n")
+    return "" if _rtl_wanted(args) or markup.structured(markup.parse(body)) else body
+
+
+def compose_plan(service: str, args: dict[str, Any]) -> tuple[str, list[str]]:
+    """``(address, later)``: the address that opens the new email with what fits in it, and the fields to fill in on
+    the page after that. An address holds ``URL_MAX`` characters, and an Arabic letter takes six of them, so a body
+    goes in only when it is short and plain."""
     for key in ("to", "cc", "bcc"):
         value = args.get(key)
         for item in value if isinstance(value, list) else [value]:
             _no_path(str(item or ""), key)
-    to = _addresses(args.get("to"), "to")
-    cc = _addresses(args.get("cc"), "cc")
-    bcc = _addresses(args.get("bcc"), "bcc")
     subject = str(args.get("subject") or "")
-    body = str(args.get("body") or "").replace("\r\n", "\n")
     _no_path(subject, "subject")
     if any(c in subject for c in "\r\n"):
         raise MailRefused("subject_lines", N_("The subject cannot have line breaks."))
-    base = SERVICES[service][1]
-    if service == GMAIL:
-        fields = [("view", "cm"), ("fs", "1"), ("to", ",".join(to)), ("cc", ",".join(cc)), ("bcc", ",".join(bcc)),
-                  ("su", subject), ("body", body)]
-    else:
-        fields = [("to", ",".join(to)), ("cc", ",".join(cc)), ("bcc", ",".join(bcc)), ("subject", subject),
-                  ("body", body)]
-    query = urlencode([(k, v) for k, v in fields if v or k in ("view", "fs")], quote_via=quote, safe="@,")
-    url = base + "?" + query
-    if len(url) > URL_MAX:
-        raise MailRefused("too_long", N_("The email is too long to open this way; shorten the text, or ask for an "
-                                         "Outlook draft on this PC."))
-    return url
+    _fits(args)
+    values = {"to": ",".join(_addresses(args.get("to"), "to")), "cc": ",".join(_addresses(args.get("cc"), "cc")),
+              "bcc": ",".join(_addresses(args.get("bcc"), "bcc")), "subject": subject, "body": _plain_body(args)}
+    later = ["body"] if str(args.get("body") or "").strip() and not values["body"].strip() else []
+    names = {"subject": "su"} if service == GMAIL else {}
+    fixed = [("view", "cm"), ("fs", "1")] if service == GMAIL else []
+    for drop in ("", "body", "subject", "bcc", "cc", "to"):
+        if drop and values[drop]:
+            values[drop] = ""
+            later.append(drop)
+        query = urlencode(fixed + [(names.get(k, k), v) for k, v in values.items() if v], quote_via=quote, safe="@,")
+        url = SERVICES[service][1] + ("?" + query if query or service != GMAIL else "")
+        if len(url) <= URL_MAX:
+            break
+    return url, later
+
+
+def compose_url(service: str, args: dict[str, Any]) -> str:
+    return compose_plan(service, args)[0]
+
+
+def _fits(args: dict[str, Any]) -> None:
+    if len(str(args.get("body") or "")) > BODY_MAX:
+        raise MailRefused("too_long", TOO_LONG)
+
+
+def _fill_later(ui: Any, hwnd: int, args: dict[str, Any], later: list[str]) -> tuple[str, dict[str, Any], list[str]]:
+    """Fill in what did not fit in the address. Returns (what the model reads, the body's outcome, the fields that
+    did not take their text)."""
+    note, outcome, missing = "", {}, []
+    for key, names in (("to", RECIPIENT_NAMES["to"]), ("cc", RECIPIENT_NAMES["cc"]), ("bcc", RECIPIENT_NAMES["bcc"]),
+                       ("subject", SUBJECT_NAMES)):
+        if key in later:
+            text = str(args["subject"]) if key == "subject" else ", ".join(_addresses(args.get(key), key))
+            if _set_field(ui, hwnd, names, text, key) != "ok":
+                missing.append(key)
+    if "body" in later:
+        text = str(args["body"])
+        outcome = write_new_body(ui, hwnd, text, bool(_rtl_wanted(args)))
+        if outcome["state"] == "layout":
+            note = _layout_said(outcome, markup.parse(text))
+        elif outcome["state"] != "ok":
+            missing.append("body")
+            note = _body_said(outcome)
+    return note, outcome, missing
 
 
 def _mail_draft(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = None) -> SkillResult:
     from voxling.core import private
 
-    if args.pop("edit", False):
+    if args.pop("edit", False) or args.get("translate_to"):  # only an email that is open can be translated
         args.pop("on_the_web", None)
         return _mail_edit(args, ctx, mouse)
     saved = _saved_first(args)
     args.pop("on_the_web", None)
     want_rtl = _rtl_wanted(args)
-    args.pop("rtl", None)
     service = str(args.get("service") or GMAIL)
     if service not in SERVICES:
         raise MailRefused("unknown_service", N_("Voxling writes web emails in Gmail or Outlook on the web."))
-    url = compose_url(service, args)
+    url, later = compose_plan(service, args)
     files = _files(args, ctx)
     if files and private.local_only():
         raise MailRefused("private_upload", PRIVATE_UPLOAD)
@@ -1632,76 +2132,98 @@ def _mail_draft(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = N
     data: dict[str, Any] = {"service": name}
     if choice.browser is not None:
         data["browser"] = choice.browser.label
-    opened = saved + f"Opened a new {name} email{where} with the fields filled in. "
+    opened = saved + f"Opened a new {name} email{where}. "
     app = choice.browser.key if choice.browser is not None else browsers.default_key()
-    if not files and not want_rtl:
-        # Read the new email back: a browser that took the address is not yet an email on the screen (20 Dec: the
-        # call came back in 0.03 s, and nothing said what the email held).
-        with MAIL_UI() as ui:
-            found = _wait(lambda: _compose_window(ui, service, app), DRAFT_SEEN_S)
-            shows = read_compose(ui, *found) if found else None
-            if shows is not None and _draft_misses(args, shows):  # the page may still be filling it in
-                shows = _wait(lambda: (lambda now: now if not _draft_misses(args, now) else None)(
-                    read_compose(ui, *found)), SETTLE_S) or read_compose(ui, *found)
-        return _draft_seen(opened, data, args, shows)
+    waits = bool(files or later or want_rtl)  # there is more to do on the page than to read it
     with MAIL_UI() as ui:
-        found = _wait(lambda: _compose_window(ui, service, app), COMPOSE_WAIT_S)
-        if not found and not files:
-            result = SkillResult(True, opened + "Not sent: the draft stays for the user. " + rtl_summary(
-                "ltr", "no_body", service), {"direction": "ltr", "direction_reason": "compose_not_ready"})
-        elif not found:
+        # The new email is read back at the end: a browser that took the address is not yet an email on the screen
+        # (20 Dec: the call came back in 0.03 s, and nothing said what the email held).
+        found = _wait(lambda: _compose_window(ui, service, app), COMPOSE_WAIT_S if waits else DRAFT_SEEN_S)
+        if not found:
+            if not files:
+                return _not_seen(opened, data, later, want_rtl)
             exc = AttachFailed("compose_not_ready", COMPOSE_NOT_READY)
             result = _not_attached(name, files[0], exc, [], files[1:], opened)
             result.summary += (" Once the email shows in the browser (the user may need to sign in), call "
-                               "web.mail_attach with the files, not web.mail_draft again.")
+                               + ("web.mail_draft with edit true, the complete body and the files"
+                                  if "body" in later else "web.mail_attach with the files")
+                               + ", never a new web.mail_draft.")
+            result.data = {**data, **result.data}
+            return result
+        hwnd, kind = found
+        said, outcome, missing = "", {}, []
+        if later or want_rtl:
+            settle(ui, hwnd)
+        if later:
+            said, outcome, missing = _fill_later(ui, hwnd, args, later)
+        if want_rtl and "body" not in missing:
+            pasted = outcome.get("how") == "paste"
+            state, reason = set_direction(ui, hwnd, kind, pasted=pasted, keep=outcome.get("kept") or ())
+            data["direction"] = state
+            if reason:
+                data["direction_reason"] = reason
+            said += rtl_summary(state, reason, kind)
+        result = _attach_all(ui, hwnd, kind, files, "", mouse=mouse, app=app) if files else SkillResult(True, "", {})
+        shows, body = read_compose(ui, hwnd, kind), shown(ui, hwnd)
+        if _draft_misses(args, shows, body):  # the page may still be filling it in
+            _wait(lambda: not _draft_misses(args, read_compose(ui, hwnd, kind), shown(ui, hwnd)), SETTLE_S)
+            shows, body = read_compose(ui, hwnd, kind), shown(ui, hwnd)
+    missing = list(dict.fromkeys([*_draft_misses(args, shows, body), *missing]))
+    result.data = {**data, **result.data, "email": shows}
+    if not result.ok:
+        result.data["draft_open"] = True
+    if outcome.get("how"):
+        result.data["body_how"] = outcome["how"]
+    result.summary = opened + (result.summary + " " if result.summary else "") + _draft_said(args, body, missing) + said
+    if "not sent" not in result.summary.casefold():
+        result.summary += "Not sent: the draft stays for the user."
+    result.summary = result.summary.strip()
+    if result.ok:
+        # Never "failed": the email is open, and a retry would open a second one. The model hears what is missing.
+        whole = not missing and outcome.get("state") != "layout" and data.get("direction", "rtl") == "rtl"
+        result.verified = result.verified is not False if whole else None
+        if whole:
+            result.seen = "; ".join(x for x in (result.seen, "the new email shows in the browser with its fields "
+                                                             "filled in, read back") if x)
         else:
-            hwnd, kind = found
-            if files:
-                result = _attach_all(ui, hwnd, kind, files, opened, mouse=mouse, app=app)
-            else:
-                result = SkillResult(True, opened + "Not sent: the draft stays for the user.", {})
-            if want_rtl:
-                settle(ui, hwnd)
-                state, reason = set_direction(ui, hwnd, kind, pasted=False)
-                result.data["direction"] = state
-                if reason:
-                    result.data["direction_reason"] = reason
-                result.summary += " " + rtl_summary(state, reason, kind)
-                if state != "rtl" and result.verified:
-                    result.verified = None if state == "unchecked" else False
-            result.data["email"] = read_compose(ui, hwnd, kind)
-    result.data = {**data, **result.data}
+            result.seen = ""
     return result
 
 
 DRAFT_SEEN_S = 15.0  # a new email showing in the browser, to read it back
 
 
-def _draft_seen(opened: str, data: dict[str, Any], args: dict[str, Any], shows: dict[str, Any] | None) -> SkillResult:
-    """The result for a new email without files: what the browser shows of it, read back."""
-    if shows is None:
-        return SkillResult(True, opened + "Voxling could not see the new email in the browser yet (it may still be "
-                           "loading, or ask the user to sign in), so what it holds is not checked: do not say it is "
-                           "ready; call web.mail_read to look again. Not sent: the draft stays for the user.",
-                           {**data, "seen": False}, verified=None)
-    misses = _draft_misses(args, shows)
-    if misses:
-        # Not "failed": the email is open, and a retry would open a second one. The model hears what is missing.
-        return SkillResult(True, opened + f"But the email in the browser does not show the {' and '.join(misses)} "
-                           "as asked (data.email is what it shows). Tell the user; to fix it call web.mail_draft with "
-                           "edit true and the complete text, never a new email. Not sent: the draft stays for the "
-                           "user.", {**data, "email": shows}, verified=None)
-    empty = "" if args.get("body") else " Its body is empty."
-    return SkillResult(True, opened + f"It shows in the browser as asked (read back).{empty} Not sent: the draft "
-                       "stays for the user.", {**data, "email": shows}, verified=True,
-                       seen="the new email shows in the browser with the fields filled in")
+def _not_seen(opened: str, data: dict[str, Any], later: list[str], want_rtl: bool | None) -> SkillResult:
+    """The browser took the address, but no new email showed in it."""
+    missing = [k for k in ("to", "cc", "bcc", "subject", "body") if k in later]
+    then = (f"The {' and '.join(missing)} {'is' if len(missing) == 1 else 'are'} not in it yet: once the user sees the "
+            "email, call web.mail_draft with edit true and the complete text of each, never a new email. " if missing
+            else "Call web.mail_read to look again. ")
+    if want_rtl and not missing:
+        then += "It is not right to left yet either: call web.mail_draft with edit true and rtl true then. "
+    return SkillResult(True, opened + "Voxling could not see the new email in the browser yet (it may still be loading, "
+                       "or ask the user to sign in), so what it holds is not checked: do not say it is ready. " + then
+                       + "Not sent: the draft stays for the user.",
+                       {**data, "seen": False, **({"direction": "ltr", "direction_reason": "compose_not_ready"}
+                                                  if want_rtl else {})}, verified=None)
 
 
-def _draft_misses(args: dict[str, Any], shows: dict[str, Any]) -> list[str]:
+def _draft_said(args: dict[str, Any], body: Shown, missing: list[str]) -> str:
+    if missing:
+        return (f"The email in the browser does not show the {' and '.join(missing)} as asked (data.email is what it "
+                "shows). Tell the user; to fix it call web.mail_draft with edit true and the complete text, never a new "
+                "email. ")
+    if not str(args.get("body") or "").strip():
+        return "Its fields show as asked (read back). Its body is empty. "
+    seen = f": the body has {markup.said(body.lines)}" if body.exact else ""
+    return f"It shows in the browser as asked (read back{seen}). "
+
+
+def _draft_misses(args: dict[str, Any], shows: dict[str, Any], body: Shown) -> list[str]:
     """The fields a new email does not show as asked. Its body may hold more (Gmail adds the user's signature)."""
-    body, subject = str(args.get("body") or ""), str(args.get("subject") or "")
+    text, subject = str(args.get("body") or ""), str(args.get("subject") or "")
     misses = []
-    if body and body_check(shows.get("body", ""), body, "") not in ("ok", "leftover"):
+    if text.strip() and written_body(text, False).judge(body, Shown([], body.exact)) not in ("ok", "leftover", "layout"):
         misses.append("body")
     if subject and _flat(shows.get("subject")) != _flat(subject):
         misses.append("subject")
@@ -1730,8 +2252,9 @@ def _mail_read(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = No
     files = shows.get("attachments") or []
     summary = (f"Read the email open in {shows['service']}: subject {shows.get('subject')!r}, a body of {n} "
                f"characters" + (f", {len(files)} file(s) shown as attached" if files else "") + ". data has its "
-               "fields. To change the body call web.mail_draft with edit true and the COMPLETE new body: it replaces "
-               "the body. Never paste or type into the body with act.")
+               "fields; in the body # marks a heading and - or 1. a list point. To change the body call web.mail_draft "
+               "with edit true and the COMPLETE new body, in the same form: it replaces the body. To translate it: "
+               "translate_to instead of body. Never paste or type into the body with act.")
     return SkillResult(True, summary, shows, verified=True, seen="the open email's fields, read from the page")
 
 
@@ -1741,6 +2264,7 @@ def _mail_read(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = No
 def _run(name: str, fn: Callable[..., SkillResult]):
     async def do(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         mouse = _mouse_asker(ctx, asyncio.get_running_loop())
+        _LOOP.set(asyncio.get_running_loop())
         try:
             result = None
             if name == "web.mail_draft":
@@ -1885,6 +2409,9 @@ def _normalize(args: dict[str, Any]) -> dict[str, Any]:
         if alias in args and "attachments" not in args:
             value = args.pop(alias)
             args["attachments"] = value if isinstance(value, list) else [value]
+    if args.get("translate_to") or "rtl" in args and not any(args.get(k) for k in (
+            "to", "cc", "bcc", "subject", "body", "attachments")):
+        args["edit"] = True  # it is the email that is open: a new one would be empty
     service = args.get("service")
     if isinstance(service, str):
         low = service.strip().lower()
@@ -1907,23 +2434,34 @@ def _describe_draft(a: dict[str, Any]) -> str:
             + (f" with {len(files)} attached file{'s' if len(files) != 1 else ''}" if files else "") + " (not sent).")
 
 
+# Of an email that is open: Voxling finds its window by itself, so this needs no room in the catalogue.
+_OPEN_IN = {**BROWSER_PARAMS["browser"], "x-unlisted": True}
+
 _DRAFT = FunctionSkill(
     "web.mail_draft",
-    "Open a new Gmail or Outlook-on-the-web email in the user's browser with to, cc, bcc, subject and body filled "
-    "in, and attach files (full paths) through the email's attach button. Never sends it. edit=true changes the email "
-    "already open instead (never a second one).",
+    # The job worker (``job_worker.worker_specs``) can only give the fields it is shown, so what changes an open email
+    # is listed; short first sentences pay for it (``CATALOGUE_BUDGET``).
+    "Write or edit a web email. Opens a new Gmail or Outlook-on-the-web email in the user's browser with to, cc, bcc, "
+    "subject and body filled in and files attached (full paths). edit=true changes the email that is open instead (never "
+    "a second one): its text, files, language (translate_to) or direction (rtl). Never sends it.",
     {"type": "object", "properties": {
         "service": {"type": "string", "enum": [GMAIL, OUTLOOK], "default": GMAIL},
         "to": _ADDRESS_LIST, "cc": _ADDRESS_LIST, "bcc": _ADDRESS_LIST,
         "subject": {"type": "string", "maxLength": 300},
-        "body": {"type": "string", "maxLength": 1500},
+        "body": {"type": "string",
+                 "description": "The whole text, as long as it needs to be. Light Markdown makes the layout: ## for a "
+                                "heading, - or 1. for list points, **bold**, [words](https://...) for a link, an empty "
+                                "line between paragraphs."},
         "attachments": _FILES,
-        "edit": {"type": "boolean", "x-unlisted": True,
-                 "description": "true: change the email Voxling already opened (only the fields given: body, "
-                                "subject, recipients, files, rtl) instead of opening a new one. Use it for every "
-                                "change to a draft."},
-        "rtl": {"type": "boolean", "x-unlisted": True,
-                "description": "Make the body right to left and check it (an Arabic body is by default)."},
+        "edit": {"type": "boolean",
+                 "description": "true: change the email that is open (only the fields given), never a new one. Use it "
+                                "for every change to a draft."},
+        "rtl": {"type": "boolean",
+                "description": "With edit, and no body: true makes the body right to left and checks it (an Arabic body "
+                               "is by default); false: left to right."},
+        "translate_to": {"type": "string", "maxLength": 40,
+                         "description": "With edit, and no body: translate the open email, whoever wrote it, into this "
+                                        "language; its layout, links and signature stay."},
         "on_the_web": {"type": "boolean",
                        "description": "Outlook only: true when the user said Outlook on the web (outlook.com, "
                                       "Hotmail). Otherwise an Outlook email goes to Outlook on this PC when it is "
@@ -1941,13 +2479,13 @@ register(_DRAFT)
 
 _ATTACH = FunctionSkill(
     "web.mail_attach",
-    "Attach files (full paths) to the new email already open in Gmail or Outlook on the web, through its attach "
+    "Attach files. They go (full paths) to the new email open in Gmail or Outlook on the web, through its attach "
     "button and the Windows file window, and confirm the attachment shows. Never sends it.",
     {"type": "object", "properties": {
         "attachments": {**_FILES, "minItems": 1},
         "service": {"type": "string", "enum": [GMAIL, OUTLOOK],
                     "description": "Default: whichever the browser window shows."},
-        "browser": BROWSER_PARAMS["browser"],
+        "browser": _OPEN_IN,
     }, "required": ["attachments"], "additionalProperties": False},
     _run("web.mail_attach", _mail_attach),
     describe_fn=lambda a: f"Attach {len(a.get('attachments') or [])} file(s) to the new web email (not sent).",
@@ -1960,12 +2498,12 @@ register(_ATTACH)
 
 _READ = FunctionSkill(
     "web.mail_read",
-    "Read an open web email. It gives the new email open in Gmail or Outlook on the web: to, subject, the "
+    "Read the open web email. It gives the new email open in Gmail or Outlook on the web: to, subject, the "
     "whole body and the files shown as attached. Changes nothing.",
     {"type": "object", "properties": {
         "service": {"type": "string", "enum": [GMAIL, OUTLOOK],
                     "description": "Default: whichever the browser window shows."},
-        "browser": BROWSER_PARAMS["browser"],
+        "browser": _OPEN_IN,
     }, "additionalProperties": False},
     _run("web.mail_read", _mail_read),
     describe_fn=lambda a: "Read the email open in the browser.",

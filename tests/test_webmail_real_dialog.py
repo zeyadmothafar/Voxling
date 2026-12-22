@@ -144,14 +144,15 @@ def test_changing_the_open_draft_and_its_direction_in_a_real_browser(tmp_path, k
     the subject untouched and the clipboard as it was.
     edit_rtl: Gmail's right-to-left button is there too. edit_no_button: Gmail's right-to-left editing support is
     off (no button): the pasted HTML alone makes it right to left. edit_twice: the 20 Dec translation, then a second
-    change: still one copy, of the second text only."""
+    change: still one copy, of the second text only.
+    The clipboard is that of a window station of its own, never that of whoever runs the tests."""
     from voxling.bench.desktop import HiddenDesktop
 
     out = tmp_path / "result.json"
     env = dict(os.environ)
     env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
     env["VOXLING_HOME"] = str(tmp_path / "home")
-    with HiddenDesktop(f"VoxlingMailEdit{os.getpid()}") as desk:
+    with HiddenDesktop(f"VoxlingMailEdit{os.getpid()}", own_clipboard=True) as desk:
         code = desk.run([sys.executable, __file__, str(out), key, exe, mode], env=env, timeout_s=150)
     result = json.loads(out.read_text(encoding="utf-8"))
     assert code == 0 and result["compose_found"], result
@@ -181,8 +182,10 @@ def _inner_edit(out: Path, key: str, exe: str, mode: str) -> int:
     from voxling.win import input as vin
 
     mark = f"voxling clipboard check {os.getpid()}"
-    saved = vin.clipboard_save()
     try:
+        from test_webmail_layout_real import visible_by_style  # beside this file: the inner run is a script
+
+        visible_by_style()
         from voxling.skills import webmail
         from voxling.skills.base import SkillContext
 
@@ -198,7 +201,7 @@ def _inner_edit(out: Path, key: str, exe: str, mode: str) -> int:
         hwnd = found[0]
         with webmail.MAIL_UI() as ui:
             body, = webmail._field(ui.elements(hwnd), webmail.BODY_NAMES)
-            report["direction_before"] = ui.text_direction(body)
+            report["direction_before"] = webmail._wait(lambda: ui.text_direction(body), 10.0)  # the page may still load
         for text in ([ARABIC_1, ARABIC_2] if mode == "edit_twice" else [ARABIC_1]):
             result = webmail._mail_edit({"body": text, "service": "gmail"}, SkillContext(settings=None, home=tmp))
             step = dict(ok=result.ok, verified=result.verified, summary=result.summary[:600],
@@ -206,12 +209,11 @@ def _inner_edit(out: Path, key: str, exe: str, mode: str) -> int:
                         body_how=result.data.get("body_how", ""))
             with webmail.MAIL_UI() as ui:
                 body, = webmail._field(ui.elements(hwnd), webmail.BODY_NAMES)
-                now = ui.read_text(body) or ""
-                have, want = webmail._words(now), webmail._words(text)
-                # How many whole copies of the new text the body holds (read by words: Chromium reads a right-to-left
-                # line with numbers back in another order), and whether it holds anything else.
-                step["copies"] = min(have[w] // n for w, n in want.items())
-                step["exact"] = have == want
+                now = "\n".join(b.text for b in ui.body_lines(body))
+                want = [line for line in text.split("\n") if line]
+                # How many whole copies of the new text the body holds, and whether it holds anything else.
+                step["copies"] = min(now.split("\n").count(line) for line in want)
+                step["exact"] = [line for line in now.split("\n") if line] == want
                 step["now"] = now[:300]
                 step["english_left"] = "Dear" in now or "ملخص البيانات" in now and text == ARABIC_2
                 step["read_back"] = ui.text_direction(body)
@@ -227,8 +229,6 @@ def _inner_edit(out: Path, key: str, exe: str, mode: str) -> int:
         out.write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
         return 1
     finally:
-        if saved is not None:
-            vin.clipboard_restore(saved, None)  # the clipboard of whoever runs the tests, as it was
         browser.kill()
         subprocess.run(["powershell", "-NoProfile", "-Command",
                         "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*"

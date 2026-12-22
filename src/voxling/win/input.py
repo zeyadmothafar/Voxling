@@ -300,14 +300,12 @@ def rtl_html(text: str) -> str:
 
 
 def body_html(text: str, rtl: bool) -> str:
-    """The HTML for a whole email body: one ``<div>`` paragraph a line (empty lines kept), right to left and
-    aligned right when ``rtl``."""
-    if rtl:
-        return rtl_html(text)
-    from html import escape
+    """The HTML for a whole email body written in light Markdown (``core.mail_markup``): headings, lists, bold and
+    links, one ``<div>`` paragraph for every other line (empty lines kept); each block right to left and aligned
+    right when ``rtl``."""
+    from voxling.core.mail_markup import parse, to_html
 
-    lines = str(text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
-    return "".join(f'<div dir="ltr">{escape(line) if line else "<br>"}</div>' for line in lines)
+    return to_html(parse(text), rtl)
 
 
 def cf_html(fragment: str, rtl: bool = True) -> bytes:
@@ -450,6 +448,27 @@ def clipboard_put(text: str, html: str | None = None, rtl: bool = True) -> int |
     clipboard's new sequence number, or None when it could not be had."""
     body = str(text or "").replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n")
     return _clipboard_set_text(body, html, rtl)
+
+
+def clipboard_html() -> tuple[str, int] | None:
+    """The "HTML Format" text on the clipboard with the clipboard's sequence number; None when it holds none."""
+    u, k = _clip()
+    html_id = u.RegisterClipboardFormatW("HTML Format")
+    if not html_id or not _open_clipboard(None):
+        return None
+    try:
+        handle = u.GetClipboardData(html_id) if u.IsClipboardFormatAvailable(html_id) else None
+        size = int(k.GlobalSize(handle) or 0) if handle else 0
+        ptr = k.GlobalLock(handle) if size else None
+        if not ptr:
+            return None
+        try:
+            data = ctypes.string_at(ptr, size)
+        finally:
+            k.GlobalUnlock(handle)
+    finally:
+        u.CloseClipboard()
+    return data.split(b"\0", 1)[0].decode("utf-8", "replace"), _clipboard_seq()
 
 
 def clipboard_restore(saved: list[tuple[int, bytes]] | None, seq: int | None) -> bool:

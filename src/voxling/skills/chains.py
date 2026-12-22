@@ -780,10 +780,24 @@ async def _summary_body(steps: _Steps, files: list[str], ctx: SkillContext, lang
         if s is None:
             failed.append(f"{name} (the text model did not answer)")
             continue
-        parts.append(f"{s.title}\n{s.text()}" if several or not body.strip() else s.text())
+        parts.append((f"## {s.title}\n\n" if several or not body.strip() else "") + _summary_lines(s))
     if failed:
         log.info("%s: no summary of %d files", MAIL_FILES, len(failed))
     return "\n\n".join(parts), None
+
+
+def _summary_lines(s: summarize.Summary) -> str:
+    """A summary as a part of an email body (light Markdown, ``core.mail_markup``): an empty line between its
+    paragraphs, its points as one list."""
+    out: list[str] = []
+    listed = False
+    for p in s.paragraphs:
+        point = p.get("style") == "List Bullet"
+        if out and not (point and listed):
+            out.append("")
+        out.append(("- " if point else "") + str(p.get("text") or ""))
+        listed = point
+    return "\n".join(out)
 
 
 def _describe_mail(a: dict[str, Any]) -> str:
@@ -1373,7 +1387,7 @@ _chain(
 
 _chain(
     MAIL_FILES,
-    "Draft one email with files attached, in one call: finds each file in find, adds attachments (full paths, or "
+    "Draft one email with files. In one call it finds each file in find, adds attachments (full paths, or "
     "the name of a document Voxling just made), with summary true puts a summary of the files in the body, then "
     "opens the Gmail or Outlook draft. Never sends.",
     {"type": "object", "properties": {
@@ -1385,7 +1399,7 @@ _chain(
                         "items": {"type": "string", "minLength": 1, "maxLength": 1024}},
         "to": _ADDRESSES,
         "subject": {"type": "string", "maxLength": 300},
-        "body": {"type": "string"},
+        "body": {"type": "string", "description": "Light Markdown (## heading, - points, **bold**), any length."},
         "cc": _ADDRESSES, "bcc": _ADDRESSES,
         "on_the_web": {"type": "boolean", "description": "Outlook only: Outlook on the web, not on this PC."},
         "save": {"type": "boolean", "description": "The user asked to save the file too (\"save it and attach "
