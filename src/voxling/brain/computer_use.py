@@ -94,6 +94,7 @@ class Action:
     call_id: str = ""
     intent: str = ""
     confirm: str = ""  # the model's own safety check asks the user first: its explanation
+    by: str = ""  # "quick": chosen by the decision model (``fast_press``), not by the screen model
 
 
 @dataclass
