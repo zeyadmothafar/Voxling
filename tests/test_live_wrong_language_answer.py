@@ -178,7 +178,9 @@ def test_an_acknowledgement_is_not_an_answer_and_the_answer_is_asked_for_once(qu
     run(main())
 
 
-def test_at_most_two_corrections_for_one_request():
+def test_after_two_notes_the_user_is_told_and_no_wrong_turn_is_ever_played():
+    """A service that can't start its session again (OpenAI Realtime, the cascade). Until 22 Dec the third wrong turn
+    was played. With Gemini the session starts again after one note: test_live_language_never_wrong.py."""
     async def main():
         h, _ = _session()
         await h.session.start()
@@ -188,10 +190,13 @@ def test_at_most_two_corrections_for_one_request():
             await until(lambda: len(notes(h)) == n)
             assert QUESTION in notes(h)[-1], "the second correction carries the question too"
             cut_by_the_service(h)
-        turn(h, *SLIP, tag=WRONG)
-        await until(lambda: finals(h))
-        await settle(h)
-        assert len(notes(h)) == 2, "left to the user after that"
+        for _ in range(4):
+            turn(h, *SLIP, tag=WRONG)
+            await asyncio.sleep(0.04)
+        assert len(notes(h)) == 2, "no loop"
+        assert not finals(h) and not h.speaker.played
+        said = [n for n in h.ev.notices if "wrong language" in n[1]]
+        assert len(said) == 1 and "Settings > Voice" in said[0][2], "told once, in words"
         await h.session.stop()
 
     run(main())
@@ -265,12 +270,16 @@ def test_a_tool_call_right_after_the_slip_is_not_withdrawn():
         await say_line(h, "Create an event for tomorrow at 4 and tell me what you did.")
         turn(h, *SLIP, end=False, tag=WRONG)
         h.backend.push(h.backend.tool_call("c1", "say", text="x"))
-        await until(lambda: h.session._lang_pending)
+        await until(lambda: h.session._drift_note)
         assert not notes(h), "no note of its own"
         gate.set()
         await until(lambda: h.backend.result("c1") is not None)
         said = h.backend.result("c1")["answer_in"]
-        assert said.startswith("[Voxling] You are speaking Arabic. Speak English") and "They asked" not in said
+        assert said.startswith("[Voxling] You are speaking Arabic. Speak English")
+        # The step may or may not be what they asked for (on 22 Dec it was not, and the question was forgotten).
+        assert 'They asked: "Create an event for tomorrow at 4 and tell me what you did."' in said
+        assert "If this result is what they asked for, tell them" in said
+        assert "Never repeat a step that was already done." in said
         turn(h, "I created the event for you, and it is in the calendar.")
         await until(lambda: any(p.startswith(RIGHT) for p in h.speaker.played))
         assert not any(p.startswith(WRONG) for p in h.speaker.played)
@@ -286,7 +295,7 @@ def test_the_user_going_on_stops_the_correction():
         await h.session.start()
         await say_line(h, QUESTION)
         turn(h, *SLIP, end=False, tag=WRONG)
-        await until(lambda: h.session._drift_fixes)
+        await until(lambda: h.session._drift_notes)
         await say_line(h, "Never mind, what is the time?")
         await asyncio.sleep(0.1)
         assert not notes(h)
@@ -303,12 +312,18 @@ def test_an_ordinary_reply_is_played_piece_by_piece_with_no_wait():
             await h.session.start()
             await say_line(h, question)
             assert h.session._reply_code() == language
-            for n, piece in enumerate(words, 1):  # audio first here: it never waits for words
+            # The first audio waits for the first words, which come with it (48 of 49 turns in the same message).
+            h.backend.push(LiveEvent("audio", audio=bytes(480)))
+            await settle(h)
+            assert not h.speaker.played
+            h.backend.push(LiveEvent("transcript_out", text=words[0]))
+            await until(lambda: len(h.speaker.played) == 1)
+            for n, piece in enumerate(words[1:], 2):  # from there on the audio never waits
                 h.backend.push(LiveEvent("audio", audio=bytes(480)))
                 await until(lambda: len(h.speaker.played) == n)
                 h.backend.push(LiveEvent("transcript_out", text=piece))
                 await settle(h)
-            assert not h.session.hold_waits and not notes(h)
+            assert h.session.hold_waits == [0.0] and not notes(h)
             await h.session.stop()
 
     run(main())

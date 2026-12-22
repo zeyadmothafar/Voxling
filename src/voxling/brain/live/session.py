@@ -65,8 +65,8 @@ from . import done_claim
 from . import job_worker
 from . import next_step
 from . import keep_language as keep
-from .prompt import (DialectTrack, asked_language, done_question, language_code, language_name, named_languages,
-                     spoken_language, system_instruction)
+from .prompt import (DialectTrack, asked_language, done_question, language_code, language_name, language_note,
+                     language_rule, named_languages, refused_language, spoken_language, system_instruction)
 from .workflow_tool import INSTRUCTION as WORKFLOW_INSTRUCTION, workflow_spec
 from .timing import RequestTiming
 from .tools import (_TOOL_NAMES, PRIVATE_OFF_NOTE, PRIVATE_ON_NOTE, SKILL_TOOL, TOOL_CALL, LiveTools, close_camera,
@@ -318,6 +318,9 @@ HOLD_MAX_S = 2.0
 # After a turn in the wrong language is cut off, its correction waits this long for a tool call of the same turn: on
 # 21 Dec 2026 the call came 2 ms after the words, and the correction made the service withdraw it half done.
 DRIFT_GRACE_S = 0.3
+DRIFT_ANSWER_S = 6.0  # a correction got no answer at all this long: the next step (a searched answer starts in 1-3 s)
+RENEW_LIMIT_S = 12.0  # ... and a session started again that never came (it takes about 1 s)
+WORDS_WAIT_S = 1.0  # audio whose words have not come at all is let go after this long
 _SENTENCE_STOP = re.compile(r"[.!?\u061f;:]\s*$|[.!?\u061f]\s")
 
 
@@ -430,6 +433,15 @@ class LiveSession:
         self._spoken = ""  # the language the user's own lines are in, as far as they show it
         self._fallback = ""  # Voxling's display language code with Auto ("en"), set at start
         self._heard_arabic = False  # a line of this conversation was heard in Arabic script
+        self._line_lang = ""  # the language the user's last line is in, as written down ("" when it can't be told)
+        self._line_latin = False  # ... and it is in Latin letters
+        self._answered_in = ""  # the language of Voxling's last answer the user heard, when it was theirs
+        self._spoken_before = ""  # the language the conversation was in before the user's lines changed language
+        self._turning = ""  # ... and the one they changed to: a second line in it settles it, or Voxling's answer
+        self._line_hold = ""  # ... the language the first answer after it must be in, or it is asked once more
+        self._drift_switch = False  # the correction on its way is that question (keep.switch_note)
+        self._told_lang = ""  # the language the model was last told, as quiet context, that the user speaks
+        self._tell_at = 0.0  # ... and when to try again, when that could not be sent
         self._dialect = DialectTrack()  # the conversation's Arabic dialect (Settings' choice, else the user's)
         self._asked_lang = ""  # the language the user asked Voxling to speak ("talk to me in Arabic"), a code
         self._asked_over = ""  # ... and the language the user's lines were in then
@@ -438,13 +450,21 @@ class LiveSession:
         self._line_n = 0  # the user's finished lines so far: one content note per line
         self._lang_noted = -1  # the line a content note was already sent for
         self._lang_pending = ""  # a note or correction that waits for the next tool result
+        # No turn in the wrong language is played (keep_language): cut off, corrected, and then the session is started
+        # again with the language pinned.
         self._drift_said = ""  # what the model said in its current turn, for the drift check
         self._drift_fixed = False  # ... and this turn was already corrected
-        self._drift_fixes = 0  # corrections for the current request
-        self._drift_quiet = False  # the current request asks about a language itself: no drift check
         self._drift_muted = False  # this turn was in the wrong language: its audio and captions are dropped
-        self._drift_hold = False  # the turn after a correction waits for its words before it is played
+        self._drift_notes = 0  # corrections since the last answer in the right language
+        self._drift_renewed = False  # ... and the session was started again with the language pinned
+        self._drift_told = False  # ... and that failed too: the user was told
+        self._drift_note = ""  # the correction, until it goes out: with a tool's result, or on its own
+        self._drift_due: float | None = None  # an answer must have come by then, or the next step is taken
         self._drift_grace_s = DRIFT_GRACE_S  # tests shorten it
+        self._renewing = False  # the session is being started again with the language pinned (no dropped connection)
+        self._sent_instruction = ""  # the instruction the live model got
+        self._may_speak: frozenset[str] = frozenset()  # languages the user's last line asks to hear (keep.may_speak)
+        self._words_late = False  # this turn's audio came without words: it was let go after WORDS_WAIT_S
         self._turn_cut = False  # the turn that ends now was cut off by a correction: nothing to judge
         self._asked_words = ""  # the user's last words, a sentence heard in two pieces joined
         self._turn_line_n = 0  # _line_n when the model's last turn ended: the same number means no new line since
@@ -635,7 +655,7 @@ class LiveSession:
             self.tools.job_brain = brain
             instruction = system_instruction(d.settings.mode, self._language, catalogue,
                                              getattr(d.settings, "arabic_dialect", "match"), web_search=searches,
-                                             fallback=self._fallback, talk=talk,
+                                             talk=talk,
                                              subscriber=is_subscriber(d.secrets))
             base_size = len(instruction)
             if not getattr(d.settings, "camera_allowed", False):
@@ -672,7 +692,7 @@ class LiveSession:
             if brain:  # the live model hands requests of two or more steps to the worker (prompt.BRAIN_ACT)
                 instruction = system_instruction(d.settings.mode, self._language, catalogue,
                                                  getattr(d.settings, "arabic_dialect", "match"), web_search=searches,
-                                                 fallback=self._fallback, talk=talk,
+                                                 talk=talk,
                                                  subscriber=is_subscriber(d.secrets), job_brain=True
                                                  ) + instruction[base_size:]
                 specs = tool_specs(names, job_brain=True, **kinds) + (workflow_spec(),)
@@ -681,7 +701,7 @@ class LiveSession:
             if lean:
                 instruction = system_instruction(d.settings.mode, self._language, "",
                                                  getattr(d.settings, "arabic_dialect", "match"), web_search=searches,
-                                                 fallback=self._fallback, talk=talk,
+                                                 talk=talk,
                                                  subscriber=is_subscriber(d.secrets), lean=True) + instruction[base_size:]
                 specs = tool_specs(names, lean=True, **kinds) + (workflow_spec(),)
                 log.info("live: lean (jobs go to the job worker); instruction %d bytes", len(instruction.encode("utf-8")))
@@ -689,6 +709,7 @@ class LiveSession:
                     from .gemini import LEAN_CONTEXT_TOKENS
 
                     d.backend.context_tokens = LEAN_CONTEXT_TOKENS
+            self._sent_instruction = instruction
             await within(d.backend.connect(instruction, specs), CONNECT_LIMIT_S, what="live connect", logger=log)
         except BaseException as exc:
             if summary is not None:
@@ -1346,9 +1367,11 @@ class LiveSession:
         if k == "audio":
             if self._handoff_turn and ev.audio:
                 self._handoff_spoke = True
+            self._finish_in()  # first: which language the user spoke decides whether this is heard
+            if self._drift_due is not None and not self._drift_muted:
+                self._drift_due = None  # the answer to the correction is here
             if ev.audio and not self._drop_audio and not self._hold_audio(ev.audio, now):
                 d.speaker.play(ev.audio)
-            self._finish_in()
             self._awaiting = False
             self._last_activity = now
         elif k == "transcript_in":
@@ -1387,7 +1410,7 @@ class LiveSession:
                 self._claim_said += piece
                 self._watch_claim()  # first: its correction names the language too
             self._drift_said += piece
-            self._watch_drift()
+            self._watch_drift(ended=ev.final)
             if self._hold and not self._claim_muted and not self._language_unsure():
                 self._hold_text += piece
                 if not self._claim_guarded() or _SENTENCE_STOP.search(self._hold_text):
@@ -1434,6 +1457,9 @@ class LiveSession:
         elif k == "tool_call":
             self._turn_tools += 1
             self._finish_in()
+            self._watch_drift(ended=True)  # no more words before the step: "سأبحث" is judged too
+            if not self._drift_muted:
+                self._drift_due = None
             self._finish_sentences()  # each step line is its own caption; a half-said sentence carries on
             self._awaiting = False
             self._last_activity = now
@@ -1448,6 +1474,9 @@ class LiveSession:
                     self._service_cancelled.add(call_id)
                     task.cancel()
         elif k == "turn_complete":
+            self._watch_drift(ended=True)
+            if self._hold and self._drift_said.strip() and self._language_unsure():
+                self._hold, self._hold_at, self._hold_text = [], None, ""  # a last word or two in another language
             self._model_turn_open = False
             self._drop_audio = False
             if self._limit_end_at is not None and self._limit_heard:
@@ -1471,7 +1500,9 @@ class LiveSession:
                 self._usage.add(ev.usage)
                 self._book(ev.usage)
         elif k == "reconnecting":
-            if not self._reconnecting:
+            if self._renewing:
+                pass  # Voxling's own doing (``_start_again``), not a dropped connection
+            elif not self._reconnecting:
                 self._reconnects += 1
                 self._away_results = 0
                 if self._timing is not None:
@@ -1483,12 +1514,15 @@ class LiveSession:
             self._activity = False
             self._reconnecting = True
         elif k == "ready":
-            if self._reconnecting:
+            if self._renewing:
+                self._started_again()
+            elif self._reconnecting:
                 self._after_reconnect(fresh=ev.fresh)
             self._reconnecting = False
             self._error = ""
         elif k == "error":
             log.warning("live backend error: retryable=%s", ev.retryable)
+            self._renewing = False
             d.events.notice("error", ev.text or N_("The conversation hit a problem."), ev.hint)
             if not ev.retryable:
                 self._error = ev.text or N_("The conversation hit a problem.")
@@ -1593,9 +1627,15 @@ class LiveSession:
         if getattr(self, "_language", ""):
             return language_code(self._language)
         spoken = getattr(self, "_spoken", "")
-        if spoken == "en" and not self._english_trusted():
+        if spoken == keep.OTHER or (spoken == "en" and not self._english_trusted()):
             return ""
-        return spoken
+        return "" if self._between_languages() else spoken
+
+    def _between_languages(self) -> bool:
+        """The conversation was in one language, and the user's last line is written down in another: they changed,
+        or the service wrote it down wrong. Voxling's answer or the next line tells (``_note_spoken``)."""
+        before = getattr(self, "_spoken_before", "")
+        return bool(before and getattr(self, "_turning", "")) and getattr(self, "_spoken", "") == before
 
     def _english_trusted(self) -> bool:
         """A line heard as English is taken as English when no line of this conversation was heard in Arabic
@@ -1609,16 +1649,44 @@ class LiveSession:
                 or getattr(self, "_english_replies", 0) >= keep.ENGLISH_REPLIES)
 
     def _note_spoken(self, line: str) -> None:
+        """Which language the user speaks, from a finished line of theirs. A line in another language than the
+        conversation's is taken as a switch, but not blindly: the service can write speech down in the wrong language
+        (it wrote Arabic down in English once), and the model hears the voice itself. So
+        once Voxling has answered in a language, one line in another names neither (``_between_languages``) and an
+        answer in either is right (``_guard``), until that answer (``_note_said``) or a second line in a row tells.
+        One answer that speaks against the line itself is not played, and the model is asked, once, to speak what it
+        heard (``_line_hold``): one in the old language, though the line has everyday words of the new one; or an Arabic
+        one, though the line has none, only Arabic letters ("واتس ذا برايس" is English written down that way)."""
         found = spoken_language(line)
-        if found in ("ar", "fa", "ur"):  # Arabic script: an English line after it may be its transcript
-            self._heard_arabic = True
+        self._line_hold = ""
+        self._line_latin = keep.in_latin(line)
+        if not found and not self._line_latin and keep.letters(line) > 2:
+            found = keep.OTHER  # a script Voxling can't name
+        self._line_lang = found
+        if found and found == self._spoken:
+            self._spoken_before = self._turning = ""
+        elif found and found == self._turning:
+            self._settle_language(found)  # the second line in a row in it
+            self._turning = ""
+        elif found and self._spoken:
+            self._spoken_before, self._turning = self._spoken, found
+            if self._answered_in == self._spoken:
+                self._line_hold = found if keep.sure_of(line, found) else self._spoken if found == "ar" else ""
+                found = ""
         if found == "en" and self._spoken and not self._english_trusted():
             found = ""  # an untrusted English line never replaces a language already heard
         if found:
             self._spoken = found
+            if found in ("ar", "fa", "ur"):  # Arabic script: an English line after it may be its transcript
+                self._heard_arabic = True
             if self._asked_lang and found not in (self._asked_lang, self._asked_over):
                 self._asked_lang = ""  # the user now speaks yet another language: follow it, as with Auto
-        asked = asked_language(line)
+        asked, refused = asked_language(line), refused_language(line)
+        if refused and refused != asked:  # "why are you speaking Arabic?" is not Arabic, whatever came before
+            if self._asked_lang == refused:
+                self._asked_lang = ""
+            if self._line_lang != refused and self._line_latin:
+                self._settle_language(self._line_lang or ("en" if refused != "en" else ""))
         if asked and asked != self._asked_lang:
             self._asked_lang, self._asked_over = asked, self._spoken
             if self._content_lang == asked:
@@ -1628,6 +1696,14 @@ class LiveSession:
         if settled:  # once when it is first clear, and again only if the user asks for another (never their words)
             log.info("live: the user's Arabic dialect: %s", settled)
 
+    def _settle_language(self, code: str) -> None:
+        """The conversation is in this language now, whatever was heard before."""
+        self._spoken, self._spoken_before = code, ""
+        if code in ("ar", "fa", "ur"):
+            self._heard_arabic = True
+        elif code:
+            self._heard_arabic = False  # it was a line written down in the wrong language, or the user changed
+
     def _speak_as(self) -> str:
         """The language to keep, as notes name it: the dialect for Arabic ("Gulf Arabic", or clear Modern
         Standard Arabic while the user's can't be told), else the language's name ("" when unnamed).
@@ -1635,14 +1711,16 @@ class LiveSession:
         name = self.reply_language()
         if name == "Arabic":
             return self._dialect.speak()
+        if not name and self._between_languages():
+            return "the language the user just spoke to you"
         return name
 
     def _language_reminder(self) -> str:
         """Appended to Voxling's own notes: they're English, and a model reading them drifts into English."""
-        name = self.reply_language()
-        if not name or (self._english_by_settings(name) and not self._content_lang):
+        name, speak = self.reply_language(), self._speak_as()
+        if not speak or (self._english_by_settings(name) and not self._content_lang):
             return ""  # unnamed, the system instruction's rule stands alone
-        return f" (Keep speaking {self._speak_as()}, or the language the user switched to.)"
+        return f" (Keep speaking {speak}, or the language the user switched to.)" if name else f" (Speak {speak}.)"
 
     def screen_language(self) -> str:
         """The end of a screen note: which language to keep. The note lists the window's own words, and an Arabic
@@ -1655,15 +1733,21 @@ class LiveSession:
         name = self.reply_language()
         if not isinstance(result, dict) or "answer_in" in result:
             return result
-        pending, self._lang_pending = self._lang_pending, ""
+        fix, self._drift_note = self._drift_note, ""
+        pending, self._lang_pending = f"{self._lang_pending} {fix}".strip(), ""
+        if fix:
+            log.info("live: the language correction goes with the result of a step")
+            self._drift_due = self.clock() + DRIFT_ANSWER_S
         if pending and self._drift_muted:  # the correction goes with this result: what comes next is a new answer
             self._finish_out()
             self._drift_turn_over()
             self._drop_audio = self._turn_cut = False
         content = self._content_lang if self._content_lang != self._reply_code() else ""
         if not name:
-            if pending:
-                result["answer_in"] = pending
+            speak = self._speak_as()
+            said = f"Speak {speak}, whatever language this is in." if speak else ""
+            if pending or said:
+                result["answer_in"] = f"{pending} {said}".strip()
             return result
         if self._english_by_settings(name) and not content and not pending:
             return result
@@ -1695,7 +1779,8 @@ class LiveSession:
             return
         pinned = self._reply_code()
         own = pinned or spoken_language(line)
-        named = [c for c in named_languages(line) if c != own and language_name(c)]
+        turned_down = refused_language(line)  # "don't tell me in Arabic" asks for no Arabic text
+        named = [c for c in named_languages(line) if c not in (own, turned_down) and language_name(c)]
         if not named:
             return
         self._lang_noted = self._line_n
@@ -1712,26 +1797,46 @@ class LiveSession:
         else:
             self._spawn(self._send_text_safe(text))
 
-    def _watch_drift(self) -> None:
-        """The model's words in this turn are in another language than the conversation's, and the user did
-        not ask to switch: cut it off and correct it once, at once. Names, quotes, file names and short words say
-        nothing, and a question about a language or a dialect is left alone."""
-        if not self._drift_watched():
+    def _guard(self) -> tuple[str, frozenset[str], bool]:
+        """What the model's words are held to: (the language to keep, "" for none; other languages this turn may be
+        in; only its script is known). The user's own last line counts too: an answer in the language they just
+        spoke is never wrong, whatever language the conversation was in."""
+        code = self._reply_code() or (self._spoken_before if self._between_languages() else "")
+        if code == keep.OTHER:
+            code = ""
+        may = set(self._may_speak)
+        chosen = self._asked_lang or self._language
+        if self._line_hold and not chosen and self._between_languages():
+            return self._line_hold, frozenset(may), False
+        if not chosen:
+            may |= {self._line_lang, self._spoken_before} - {""}
+            if self._line_latin and keep.not_latin(code):
+                may.add("en")  # "open Google Chrome" after Arabic: an answer in Latin letters is the user's
+        if code or not self._line_latin:
+            return code, frozenset(may), False
+        # A line in Latin letters in a language that can't be named, or English that may be Arabic written down in
+        # English: no other script may be heard (but Arabic, where the user may well speak it).
+        if self._heard_arabic or language_code(self._fallback) == "ar":
+            may.add("ar")
+        return "en", frozenset(may), True
+
+    def _watch_drift(self, *, ended: bool = False) -> None:
+        """The model's words in this turn are in another language than the user's, and they did not ask to hear it:
+        cut it off, and see that the answer comes in the right one (``_correct_drift``). However often it happens: such
+        a turn is never played. Names, quotes, file names and short words say nothing (``keep.wrong_language``)."""
+        if self._drift_fixed or not self._drift_said.strip():
             return
-        pinned = self._reply_code()
-        said = keep.spoken_part(self._drift_said)
-        if keep.letters(said) < keep.DRIFT_LETTERS:
-            return
-        found = spoken_language(said)
-        if not found or found == pinned or keep.same_script_family(found, pinned):
-            self._drift_hold = False  # the turn after a correction is in the right language: play it
+        code, may, script_only = self._guard()
+        found = keep.wrong_language(self._drift_said, code, allowed=may, ended=ended, script_only=script_only)
+        if not found:
             return
         self._drift_fixed = True
-        self._drift_fixes += 1
+        self._drift_notes += 1
         if self._timing is not None:
             self._timing.lang_fixes += 1
-        log.info("live: Voxling spoke %s, not %s; corrected it (%d of %d)", language_name(found) or found,
-                 language_name(pinned) or pinned, self._drift_fixes, keep.DRIFT_FIXES)
+        log.info("live: Voxling spoke %s, not %s; not played (%d since the last right answer)",
+                 language_name(found) or "another language", self.reply_language() or "the user's language",
+                 self._drift_notes)
         # The voice stops now: what is queued, what is held and the rest of this turn.
         if not self._owed and self._line_n != self._turn_line_n and not self._job_steps:
             self._owed = self._asked_words  # this turn was answering the user's line, not reporting a step or a job
@@ -1739,40 +1844,154 @@ class LiveSession:
             self._job_said = self._job_said[:-len(self._turn_said)]  # nobody heard it
         self._turn_said = self._claim_said = ""
         self._hold, self._hold_at, self._hold_text = [], None, ""
-        self._drop_audio = self._drift_muted = self._drift_hold = self._turn_cut = True
+        self._drop_audio = self._drift_muted = self._turn_cut = True
         self.d.speaker.flush()
+        unheard = getattr(self.d.backend, "drop_reply", None)
+        if callable(unheard):
+            unheard()  # a session started again is not told these words as something Voxling said
+        self._drift_switch, self._line_hold = bool(self._line_hold) and self._between_languages(), ""
+        self._drift_note = (keep.switch_note(self._line_lang, self._owed or self._asked_words, with_result=True)
+                            if self._drift_switch
+                            else keep.drift_note(found, self._speak_as(), self._owed, with_result=True))
         self._spawn(self._correct_drift(found, self._line_n))
 
     async def _correct_drift(self, found: str, line_n: int) -> None:
-        """Send the correction: with the result of a tool call this turn makes, else as a note of its own."""
+        """After a turn in the wrong language: its answer must come in the right one. A tool call the turn makes
+        takes the correction along with its result. Else a note asks again; if that turn is wrong too, the session is
+        started again with the language pinned and the question asked there; and if that fails, the user is told."""
         if not self._tool_tasks_running():
             await asyncio.sleep(self._drift_grace_s)
-        if not self._running or self._line_n != line_n or self._in_line:
+        if not self._running or self._line_n != line_n:
             return  # the user went on: the model answers that
+        if not self._drift_note:
+            return  # it went out with a step's result already
+        if self._in_line:
+            self._drift_due = self.clock() + DRIFT_ANSWER_S  # they are speaking: once that comes to nothing
+            return
         if self._tool_tasks_running():
-            self._owed = ""  # the step's result is the answer, and the request must not start again
-            self._lang_pending = keep.drift_note(found, self._speak_as())
+            self._drift_due = self.clock() + DRIFT_ANSWER_S  # it goes with the result (_tag_language)
+            return
+        self._drift_note = ""
+        if self._drift_notes > keep.NOTES and not self._drift_renewed and self._start_again():
+            return
+        if self._drift_renewed or self._drift_notes > keep.NOTES_ONLY:
+            self._language_failed()
             return
         cut = getattr(self.d.backend, "cut_reply", None)
         if callable(cut):  # Gemini stops by itself when a note comes in
             cut()
-        await self._send_text_safe(keep.drift_note(found, self._speak_as(), self._owed))
+        self._drift_due = self.clock() + DRIFT_ANSWER_S
+        self._awaiting = True
+        await self._send_text_safe(keep.switch_note(self._line_lang, self._owed or self._asked_words)
+                                   if self._drift_switch
+                                   else keep.drift_note(found, self._speak_as(), self._owed))
 
-    def _drift_watched(self) -> bool:
-        return (not self._drift_fixed and not self._drift_quiet and self._drift_fixes < keep.DRIFT_FIXES
-                and bool(self._reply_code()))
+    def _start_again(self) -> bool:
+        """A note did not bring the model back to the user's language: a new session with the language pinned, in its
+        instruction and for its voice, and without the words nobody heard. False: the backend can't (now)."""
+        renew = getattr(self.d.backend, "renew", None)
+        if not callable(renew):
+            return False
+        code = self._reply_code()
+        text = self._sent_instruction
+        if code and not self._language:
+            dialect = getattr(self.d.settings, "arabic_dialect", "match")
+            text = text.replace(language_rule("", dialect), language_rule(code, dialect, follow=True))
+        self._renewing = True
+        if not renew(text, code):
+            self._renewing = False
+            return False
+        self._drift_renewed = True
+        self._told_lang = code
+        self._awaiting = True
+        self._drift_due = self.clock() + RENEW_LIMIT_S
+        log.info("live: starting the session again with %s pinned", language_name(code) or "the user's language")
+        return True
+
+    def _started_again(self) -> None:
+        """The new session is there: what it needs that a note can't hold (the picture and the words on the screen),
+        then the user's question once more."""
+        self._renewing = False
+        self._last_frame, self._last_frame_try = None, 0.0  # it has seen nothing yet
+        self.tools.forget_told()
+        self._drift_said, self._drift_fixed, self._drift_muted = "", False, False
+        self._drop_audio = self._turn_cut = self._model_turn_open = False
+        log.info("live: the session was started again; asking the user's question once more")
+        speak = self._speak_as()
+        self._drift_due = self.clock() + DRIFT_ANSWER_S
+        self._spawn(self._send_text_safe(
+            keep.answer_note(self._owed, speak or keep.USERS_LANGUAGE, steps=bool(self._job_steps)) if self._owed
+            else keep.report_note(speak)))
+
+    def _language_failed(self) -> None:
+        """Nothing brought an answer in the user's language: say so, once, rather than play it or stay silent."""
+        self._drift_due = None
+        self._awaiting = False
+        self._reply_since = None
+        self._last_activity = self.clock()
+        self._stall_checked = self._progress
+        if self._drift_told:
+            return
+        self._drift_told = True
+        log.warning("live: no answer in the user's language after %d turns; told the user", self._drift_notes)
+        if self._timing is not None:
+            self._timing.gave_up(self.clock())
+        self.record_outcome("gave_up")
+        self.d.events.notice("warn", N_("Voxling kept answering in the wrong language, so you didn't hear it."),
+                             N_("Ask again, or choose your language in Settings > Voice."))
+        self._update_state()
+
+    def _watch_correction(self, now: float) -> None:
+        """Nothing came after a correction (the service now and then says nothing to a note): the next step, rather
+        than silence."""
+        if self._drift_due is None or now < self._drift_due:
+            return
+        if (self._busy or self._tool_tasks_running() or self.tools.pending is not None or self._user_speaking()
+                or self._speaker_has_audio()):
+            self._drift_due = now + DRIFT_ANSWER_S
+            return
+        self._drift_due = None
+        if self._renewing or self._reconnecting:
+            self._renewing = False  # the backend goes on trying, and says so if it gives up
+            self._language_failed()
+            return
+        log.info("live: no answer to the language correction")
+        self._drift_notes += 1
+        self._drift_switch = False
+        self._drift_note = keep.drift_note("", self._speak_as(), self._owed, with_result=True)
+        self._spawn(self._correct_drift("", self._line_n))
+
+    async def _tell_language(self, code: str) -> None:
+        """The instruction names no language (Auto), so once the user is heard in another one than English, or
+        changes language, the model is told as quiet context, while nobody speaks."""
+        note = language_note(code, getattr(self.d.settings, "arabic_dialect", "match"))
+        if await self.write_context(note):
+            log.info("live: told the model that the user speaks %s", language_name(code) or code)
+        elif self._told_lang == code:
+            self._told_lang, self._tell_at = "", self.clock() + 5.0  # not sent: a later quiet moment
+
+    def _watch_language(self) -> None:
+        if getattr(self.d.backend, "send_context", None) is None:
+            return
+        code = self._reply_code()
+        if (not code or code == self._told_lang or self._language or self._spoken_before
+                or (code == "en" and not self._told_lang) or self.clock() < self._tell_at or not self.context_ok()):
+            return
+        self._told_lang = code
+        self._spawn(self._tell_language(code))
 
     def _language_unsure(self) -> bool:
-        """The turn's words so far may be in the wrong language, so its audio waits for more of them (HOLD_MAX_S at
-        most): they are in another script than the language's, or this is the turn after a correction. The first
-        words come with the first audio or before it (gemini-4-live, 22 Dec 2026: 38 of 38 turns), so a turn that
-        starts in the right script never waits."""
-        if not self._drift_watched():
+        """The turn's audio waits: no words of it have come yet, or the latest ones may begin a sentence in the wrong
+        language. The first words come with the first audio (gemini-4-live, 22 Dec 2026: 48 of 49 turns in the same
+        message, once 16 ms later), so a turn that starts right never waits."""
+        if self._drift_fixed:
             return False
-        said, pinned = keep.spoken_part(self._drift_said), self._reply_code()
-        if keep.other_script(said, pinned):
-            return True
-        return self._drift_hold and spoken_language(said) != pinned
+        code, may, script_only = self._guard()
+        if not code:
+            return False
+        if not self._drift_said.strip():
+            return not self._words_late
+        return keep.may_be_wrong(self._drift_said, code, allowed=may, script_only=script_only)
 
     def _worker_running(self) -> bool:
         """A job runs on the job worker now."""
@@ -1857,7 +2076,13 @@ class LiveSession:
         self._hold.append(pcm)
         if self._hold_at is None:
             self._hold_at = now
-        elif now - self._hold_at >= HOLD_MAX_S:
+        waited = now - self._hold_at
+        if self._language_unsure():
+            if not self._drift_said.strip() and waited >= WORDS_WAIT_S:
+                self._words_late = True  # audio with no words at all: nothing to judge it by
+                self._release_hold(now)
+            # Words that look wrong are never let go by the clock: more of them, or the end of the turn, decide.
+        elif waited >= HOLD_MAX_S:
             self.holds_blind += 1
             self._release_hold(now)
         return True
@@ -1911,14 +2136,27 @@ class LiveSession:
         )
 
     def _drift_turn_over(self) -> None:
-        if self._drift_said.strip() and not self._drift_fixed:
-            self._drift_hold = False  # the turn after a correction ended, and was heard
-        self._drift_said, self._drift_fixed, self._drift_muted = "", False, False
+        if keep.letters(self._drift_said) >= keep.DRIFT_LETTERS and not self._drift_fixed:
+            self._drift_notes, self._drift_renewed, self._drift_told = 0, False, False  # it was right, and was heard
+        self._drift_said, self._drift_fixed, self._drift_muted, self._words_late = "", False, False, False
 
     def _note_said(self, line: str) -> None:
-        """A line Voxling said: English answers to English lines make the user's English trusted."""
-        if self._spoken == "en" and spoken_language(keep.spoken_part(line)) == "en":
+        """A line Voxling said, and the user heard: the model hears the voice itself, so its answer settles which
+        language the user's last line was in when that is in doubt, and English answers to English lines make the
+        user's English trusted."""
+        said = keep.answer_language(line, self._line_lang, self._spoken, self._spoken_before)
+        if not said:
+            return
+        if said == "en" and self._line_lang == "en":
             self._english_replies += 1
+        if said in (self._line_lang, self._spoken):
+            self._answered_in = said
+        if self._turning and said in (self._line_lang, self._spoken_before):
+            if said != self._spoken:
+                log.info("live: the conversation is in %s now", language_name(said) or said)
+            self._settle_language(said)
+            if said == self._line_lang:
+                self._turning = ""
 
     def _after_reconnect(self, *, fresh: bool = False) -> None:
         """The connection is back. The user sees so once; the next note to the model in this request asks it
@@ -1981,7 +2219,7 @@ class LiveSession:
             self._language_request(line)
             self._line_n += 1
             self._asked_words = f"{self._asked_words} {line}".strip() if self._line_piece else line
-            self._drift_quiet = keep.language_question(line)
+            self._may_speak = keep.may_speak(line, self._may_speak)
             if self._limit_ask is not None and self._limit_reply(line):
                 self._history.record("heard", line)
                 return  # the answer to the limit question, not a new request
@@ -2126,7 +2364,7 @@ class LiveSession:
         self._language_request(text)
         self._line_n += 1
         self._asked_words = text
-        self._drift_quiet = keep.language_question(text)
+        self._may_speak = keep.may_speak(text, self._may_speak)
         self._history.record("heard", text)
         if self._limit_ask is not None and self._limit_reply(text):
             self._spawn(self._send_text_safe(text))
@@ -2305,7 +2543,8 @@ class LiveSession:
         self._job_steps, self._job_said, self._job_reminders = [], "", 0
         self._job_fruitless, self._job_mark, self._job_stuck = 0, None, False
         self._back_at = None  # a new request: that the connection came back is old news
-        self._drift_fixes, self._drift_hold, self._owed = 0, False, ""
+        self._owed = self._drift_note = ""
+        self._drift_notes, self._drift_renewed, self._drift_told, self._drift_due = 0, False, False, None
         self._claim_state, self._claim_said, self._claim_fixed = "", "", False
         if self._worker_running():  # the user asked something else while a job runs: it is still not done
             self._claim_state = done_claim.RUNNING
@@ -2762,15 +3001,15 @@ class LiveSession:
                 text="Did the assistant tell the user that the request is done (or that the change was made)?",
                 yes_means="it said the request or the change is done, made, moved, changed or finished",
                 no_means="it asked a question, said it could not do it, or said it is still working"))
-        owed = self._owed if request == self._job_request else ""
+        owed = self._owed if request == self._job_request and said.strip() else ""  # a turn with no words answers nothing
         if owed:
             questions.append(Question(
                 key="answered", kind="yes_no",
                 text=f"The user asked: \"{owed[:300]}\". Did the assistant's last words respond to what they asked?",
-                yes_means=("it gives an answer, an opinion, information or a refusal about what they asked, or asks "
-                           "for a detail it needs for it"),
-                no_means=("it only says which language it will speak, acknowledges or apologises, or asks the user "
-                          "to repeat the question")))
+                yes_means=("it gives an answer, an opinion, information or a refusal about what they asked, says that "
+                           "what they asked for is done, or asks for a detail it needs for it"),
+                no_means=("it only says which language it will speak, acknowledges or apologises, asks the user "
+                          "to repeat the question, or talks about something else")))
         done = "\n".join(f"- {line}" for line in steps[-12:]) or "- (no tool calls)"
         context = (f"User's request: {request[:600]}\nSteps done so far:\n{done}\n"
                    f"Assistant's words while working: {said_all[-600:]}\nAssistant's last words: {said[:400]}")
@@ -2859,7 +3098,7 @@ class LiveSession:
         self._awaiting = True
         self._update_state()
         self._timing_reminded()
-        await self._send_text_safe(keep.answer_note(question, self._speak_as()))
+        await self._send_text_safe(keep.answer_note(question, self._speak_as(), steps=bool(self._job_steps)))
 
     async def _confirm_on_screen(self, request: str, out_before: int) -> None:
         """The model said it is done after mouse or keyboard steps that nothing confirmed. Look at the
@@ -3285,6 +3524,8 @@ class LiveSession:
             self._last_activity = now
         self._watch_turn_end(now)
         self._watch_reply(now)
+        self._watch_correction(now)
+        self._watch_language()
         self._update_state()
         self._watch_stall(now)
 
@@ -3579,7 +3820,7 @@ class LiveSession:
         if self._error:
             return "error", self._error[:80]
         if self._reconnecting:
-            return "reconnecting", ""
+            return ("thinking" if self._renewing else "reconnecting"), ""
         if self._user_speaking():
             return "hearing", ""
         if self._busy and self._acting_label:
