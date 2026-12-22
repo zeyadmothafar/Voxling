@@ -58,12 +58,11 @@ def ran(monkeypatch):
 
 @pytest.fixture
 def asked(monkeypatch):
-    """Every approval dialog's words; ``answers`` are given in turn, then Yes."""
+    """The words a Mac shows in every approval dialog (never its title); ``answers`` are given in turn, then Yes."""
     seen = SimpleNamespace(texts=[], answers=[])
 
     def answer(box):
-        seen.texts.append("\n".join(filter(None, (box.windowTitle(), box.text(), box.informativeText(),
-                                                  box.detailedText()))))
+        seen.texts.append("\n".join(filter(None, (box.text(), box.informativeText(), box.detailedText()))))
         assert box.defaultButton() is box.button(QMessageBox.No)
         reply = seen.answers.pop(0) if seen.answers else True
         return QMessageBox.Yes if (reply() if callable(reply) else reply) else QMessageBox.No

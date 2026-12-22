@@ -179,7 +179,7 @@ class Features:
 
     def _confirm(self, title, text, details="", collapsed=""):
         """The one approval step: No is the default, and Stop is a No. ``collapsed`` is said when the details are too
-        long to show at once."""
+        long to show at once. macOS never shows ``title``: what the user has to know goes in the text."""
         box = QMessageBox(self)
         box.setWindowTitle(tr(title))
         box.setTextFormat(Qt.PlainText)
@@ -296,8 +296,9 @@ class Features:
             return
         self._show_steps(N_("Your job"))
         step = plan.steps[number - 1]
-        if self._cancel.is_set() or not self._confirm(
-                fmt("Step {number} of {n}", number=number, n=len(plan.steps)), *self._question(step)):
+        place = fmt("Step {number} of {n}", number=number, n=len(plan.steps))
+        asked, details = self._question(step)
+        if self._cancel.is_set() or not self._confirm(place, join(place, asked, sep="\n\n"), details):
             self._plan_over()
             return
         self._local_task(lambda: run_step(step), self._step_done,
