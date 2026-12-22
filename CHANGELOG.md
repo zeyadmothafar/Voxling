@@ -176,6 +176,8 @@ draft releases.
   or "ce soir à 8h" gave the wrong day or hour. They are now right in all five
   languages, and when your words can mean two days, have already passed, or
   aren't understood, Voxling asks one short question instead of guessing.
+  When Voxling had to work the day out from your words, it says the exact day
+  and time and waits for your yes before saving.
 - **Smoother first minutes.** The Ask panel fits low and scaled screens: the
   request box, Stop and End always show, and the newest step or the result is in
   view. Setup accepts both kinds of Google key and waits while Google switches a

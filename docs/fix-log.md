@@ -171,8 +171,10 @@ a day and an hour. "Next" and "this" changed nothing; "8 uur" and "8h" always co
    both are possible, it asks which one, and the model cannot answer for the user. The same question is never asked
    twice in a row. A day in the event's name ("Monday review") is not its day. "Tonight at 8:00" is 20:00 for
    `web.calendar` too, which used to demand 08:00.
-4. `When.interpreted` and `When.exact` are ready for "say the exact day and time before saving" (audit G1), which
-   `skills/events.py` does not use yet.
+4. The exact day and time are said before saving (audit G1, added on main after the merge). When the words had to be
+   worked out ("next week Tuesday", "tonight at 12"), Voxling asks "Is Tuesday 29 December 2026, 15:00 right?" and
+   makes nothing until the user answers (`SkillRunner._say_day_first`). Plain words ("tomorrow at 4pm") are never
+   asked about, and a day that an answered question already named is not asked about again.
 **Meanings chosen**: "next Friday" and "volgende vrijdag" ask when the one a week later is possible; "que viene",
 "prochain" and "الجاي" are the coming one; 12 at night is the midnight that ends that day; "Friday at midnight" asks.
 **Tests**: `tests/test_when_phrases.py` (a table for each language, with week, month and year ends and a clock change),

@@ -13,6 +13,7 @@ import pytest
 from voxling.skills import events
 from voxling.skills.base import REGISTRY, FunctionSkill, SkillResult, load_all
 from voxling.skills.runner import DraftTracker, SkillRunner
+from voxling.skills.when import WhenAsk, parse_when, question
 
 from tests.test_browser_tasks import settings
 
@@ -70,6 +71,10 @@ def start_of(args) -> str:
 def test_a_right_date_from_the_model_is_never_replaced(runner, monkeypatch, now, request_text, right):
     monkeypatch.setattr(events, "NOW", lambda: now)
     out = ask_for(runner, request_text, right)
+    if out["status"] == "asking":  # worked out from the words: the user hears that exact day first, never another one
+        assert runner.given == [] and parse_when(request_text, now).interpreted
+        assert out["data"]["question"] == question(WhenAsk("", "check", (datetime.fromisoformat(right),)))
+        out = ask_for(runner, "yes", right)
     assert out["ok"], out
     assert start_of(runner.given[0]) == right
 
@@ -82,7 +87,7 @@ def test_the_users_plain_words_still_win_over_a_wrong_day_from_the_model(runner)
 
 
 def test_a_missing_time_is_filled_from_the_words(runner):
-    assert ask_for(runner, "an event the Friday after next at 3pm for 30 minutes", None)["ok"]
+    assert ask_for(runner, "an event on Friday 1 January at 3pm for 30 minutes", None)["ok"]
     assert runner.given[0]["when"] == "2027-01-01 15:00" and runner.given[0]["duration"] == 30
 
 
@@ -147,3 +152,48 @@ def test_another_time_in_the_request_leaves_the_models_reading(runner):
 def test_the_requested_time_counts_the_part_of_the_day(text, clock):
     """web.calendar refuses any other start than this: "tonight at 8:00" used to demand 08:00."""
     assert DraftTracker(text).requested_time == clock
+
+
+@pytest.mark.parametrize("words,day", [
+    ("next week Tuesday at 3pm", "2026-12-29 15:00"),
+    ("the Friday after next at 3pm", "2027-01-01 15:00"),
+    ("tonight at 12", "2026-12-23 00:00"),
+])
+@pytest.mark.parametrize("exact", [False, True])
+def test_the_exact_day_is_said_before_an_interpreted_one_is_saved(runner, words, day, exact):
+    """Audit G1: the words, or the date the model worked out from them, wait for the user's yes, once."""
+    first = ask_for(runner, f"create an event {words} called Review", day if exact else words)
+    assert runner.given == [] and first["data"]["ask_user"] is True
+    assert first["data"]["question"].startswith("Is ")
+    again = ask_for(runner, "", day, new_request=False)  # the model answers for the user
+    assert runner.given == [] and again["data"]["ask_user"] is True
+    ask_for(runner, "yes", day)
+    assert [start_of(a) for a in runner.given] == [day]
+
+
+@pytest.mark.parametrize("words", ["tomorrow at 4pm", "today at 10 p.m.", "Friday at 3pm", "tonight at 8"])
+def test_plain_words_are_saved_without_a_question(runner, words):
+    ask_for(runner, f"create an event {words} called Review", words)
+    assert len(runner.given) == 1
+
+
+def test_the_length_said_is_kept_across_the_question(runner):
+    out = ask_for(runner, "an event the Friday after next at 3pm for 30 minutes", None)
+    assert out["data"]["ask_user"] is True and "30 minutes" in out["summary"] and runner.given == []
+
+
+def test_a_day_the_user_was_already_told_is_not_asked_twice(runner):
+    """"Which do you mean: Friday 25 December or Friday 1 January?" "The Friday after next": both days were named."""
+    said = "create an event next Friday at 3pm called Review"
+    assert ask_for(runner, said, "next Friday at 3pm")["status"] == "asking"
+    assert ask_for(runner, "the Friday after next at 3pm", "the Friday after next at 3pm")["ok"]
+    assert [start_of(a) for a in runner.given] == ["2027-01-01 15:00"]
+    # another question in between ("in Teams or Google?") does not bring the first one back
+    assert ask_for(runner, "in Teams", "the Friday after next at 3pm")["ok"]
+
+
+def test_another_event_later_is_asked_about_again(runner):
+    ask_for(runner, "create an event next week Tuesday at 3pm called Review", "next week Tuesday at 3pm")
+    assert ask_for(runner, "yes", "2026-12-29 15:00")["ok"]
+    out = ask_for(runner, "and one next week Wednesday at 3pm called Plan", "next week Wednesday at 3pm", title="Plan")
+    assert out["status"] == "asking" and "30 December" in out["data"]["question"] and len(runner.given) == 1
