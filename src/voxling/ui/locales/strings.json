@@ -4409,7 +4409,7 @@
   },
   {
     "text": "Voxling found no news stories on that page.",
-    "where": "src/voxling/skills/chains.py:988",
+    "where": "src/voxling/skills/chains.py:1002",
     "note": "why a step did not work"
   },
   {
@@ -4744,7 +4744,7 @@
   },
   {
     "text": "Could not open {what}: {detail}",
-    "where": "src/voxling/skills/events.py:606, src/voxling/skills/web.py:153, src/voxling/skills/web.py:397, src/voxling/skills/webmail.py:1628",
+    "where": "src/voxling/skills/events.py:606, src/voxling/skills/web.py:153, src/voxling/skills/web.py:397, src/voxling/skills/webmail.py:2128",
     "note": "Placeholders {detail}, {what} are filled in by Voxling: keep them, you may move them. {detail} is the service's own explanation, usually in English."
   },
   {
@@ -4803,7 +4803,7 @@
   },
   {
     "text": "More than one file in the current File Explorer folder matches that name. Give a full path.",
-    "where": "src/voxling/skills/files.py:503, src/voxling/skills/office.py:1920, src/voxling/skills/office.py:7316"
+    "where": "src/voxling/skills/files.py:503, src/voxling/skills/office.py:1920, src/voxling/skills/office.py:7317"
   },
   {
     "text": "At least one path is needed.",
@@ -6455,24 +6455,24 @@
   },
   {
     "text": "The subject or the message is too long.",
-    "where": "src/voxling/skills/office.py:7310"
+    "where": "src/voxling/skills/office.py:7311"
   },
   {
     "text": "An attachment path is empty.",
-    "where": "src/voxling/skills/office.py:7320, src/voxling/skills/office.py:7425"
+    "where": "src/voxling/skills/office.py:7321, src/voxling/skills/office.py:7426"
   },
   {
     "text": "There is no file to attach at {path}.",
-    "where": "src/voxling/skills/office.py:7322, src/voxling/skills/office.py:7427",
+    "where": "src/voxling/skills/office.py:7323, src/voxling/skills/office.py:7428",
     "note": "Placeholders {path} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Outlook may have opened the draft. Check the compose window before opening another.",
-    "where": "src/voxling/skills/office.py:7337"
+    "where": "src/voxling/skills/office.py:7338"
   },
   {
     "text": "Classic Outlook is unavailable. No compose window was opened.",
-    "where": "src/voxling/skills/office.py:7345"
+    "where": "src/voxling/skills/office.py:7346"
   },
   {
     "text": "{name} contains XML that Voxling does not read.",
@@ -7059,7 +7059,7 @@
   },
   {
     "text": "The subject cannot have line breaks.",
-    "where": "src/voxling/skills/web.py:820, src/voxling/skills/webmail.py:1592, src/voxling/skills/webmail.py:1505"
+    "where": "src/voxling/skills/web.py:820, src/voxling/skills/webmail.py:2061, src/voxling/skills/webmail.py:1950"
   },
   {
     "text": "The email is too long to open this way; shorten the text, or use the office skills to draft it in Outlook.",
@@ -7071,7 +7071,7 @@
   },
   {
     "text": "a new email",
-    "where": "src/voxling/skills/web.py:852, src/voxling/skills/webmail.py:1628"
+    "where": "src/voxling/skills/web.py:852, src/voxling/skills/webmail.py:2128"
   },
   {
     "text": "No web page is open in a browser. Open the page first, or say its address.",
@@ -7123,115 +7123,115 @@
   },
   {
     "text": "Voxling did not find a new email open in Gmail or Outlook on the web. Open a new email first, or ask Voxling to write one.",
-    "where": "src/voxling/skills/webmail.py:130"
-  },
-  {
-    "text": "Voxling could not find the attach button in the new email.",
-    "where": "src/voxling/skills/webmail.py:132"
-  },
-  {
-    "text": "The attach button in the new email did not respond.",
-    "where": "src/voxling/skills/webmail.py:133"
-  },
-  {
-    "text": "More than one email is being written in that window. Close the others, or attach the file yourself.",
-    "where": "src/voxling/skills/webmail.py:134"
-  },
-  {
-    "text": "The window for choosing a file did not open.",
-    "where": "src/voxling/skills/webmail.py:136"
-  },
-  {
-    "text": "The window for choosing a file did not open, and the last way to open it is a click with your mouse, which Voxling is set never to use. You can change this in Settings > Safety.",
-    "where": "src/voxling/skills/webmail.py:137"
-  },
-  {
-    "text": "The window for choosing a file did not open, and you did not allow Voxling to click the attach button with the mouse.",
     "where": "src/voxling/skills/webmail.py:139"
   },
   {
-    "text": "The window for choosing a file did not open, and Voxling could not click the attach button safely with the mouse (the browser was not in front, or something covered the button).",
+    "text": "Voxling could not find the attach button in the new email.",
     "where": "src/voxling/skills/webmail.py:141"
   },
   {
+    "text": "The attach button in the new email did not respond.",
+    "where": "src/voxling/skills/webmail.py:142"
+  },
+  {
+    "text": "More than one email is being written in that window. Close the others, or attach the file yourself.",
+    "where": "src/voxling/skills/webmail.py:143"
+  },
+  {
+    "text": "The window for choosing a file did not open.",
+    "where": "src/voxling/skills/webmail.py:145"
+  },
+  {
+    "text": "The window for choosing a file did not open, and the last way to open it is a click with your mouse, which Voxling is set never to use. You can change this in Settings > Safety.",
+    "where": "src/voxling/skills/webmail.py:146"
+  },
+  {
+    "text": "The window for choosing a file did not open, and you did not allow Voxling to click the attach button with the mouse.",
+    "where": "src/voxling/skills/webmail.py:148"
+  },
+  {
+    "text": "The window for choosing a file did not open, and Voxling could not click the attach button safely with the mouse (the browser was not in front, or something covered the button).",
+    "where": "src/voxling/skills/webmail.py:150"
+  },
+  {
     "text": "Click the attach button in the new email",
-    "where": "src/voxling/skills/webmail.py:143",
+    "where": "src/voxling/skills/webmail.py:152",
     "note": "a question's title: may Voxling click the email's attach button with the real mouse"
   },
   {
     "text": "The browser did not open the window for choosing a file. Voxling can click the attach button once with your mouse and then put the pointer back. If you allow it, Voxling will not ask again until you close it.",
-    "where": "src/voxling/skills/webmail.py:144"
+    "where": "src/voxling/skills/webmail.py:153"
   },
   {
     "text": "The browser did not open the window for choosing a file. Voxling can click the attach button once with your mouse and then put the pointer back.",
-    "where": "src/voxling/skills/webmail.py:147"
+    "where": "src/voxling/skills/webmail.py:156"
   },
   {
     "text": "Voxling could not fill in the window for choosing a file, so it closed it.",
-    "where": "src/voxling/skills/webmail.py:149"
+    "where": "src/voxling/skills/webmail.py:158"
   },
   {
     "text": "The window for choosing a file did not take the file, so Voxling closed it.",
-    "where": "src/voxling/skills/webmail.py:150"
+    "where": "src/voxling/skills/webmail.py:159"
   },
   {
     "text": "The new email does not show the file as attached.",
-    "where": "src/voxling/skills/webmail.py:151"
+    "where": "src/voxling/skills/webmail.py:160"
   },
   {
     "text": "The window for choosing a file said the file is in use by another program, and Voxling could not make a copy of it to attach instead. Close it in that program, then ask Voxling to attach it again.",
-    "where": "src/voxling/skills/webmail.py:152"
+    "where": "src/voxling/skills/webmail.py:161"
   },
   {
     "text": "The new email opened, but Voxling did not find it ready in the browser. If it asks you to sign in, sign in first.",
-    "where": "src/voxling/skills/webmail.py:154"
+    "where": "src/voxling/skills/webmail.py:163"
   },
   {
     "text": "\"{name}\" is not attached. The email is open and not sent: drag the file into it, or ask Voxling to show the file in its folder.",
-    "where": "src/voxling/skills/webmail.py:156",
+    "where": "src/voxling/skills/webmail.py:165",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" is not a file Voxling can find. Give its full path.",
-    "where": "src/voxling/skills/webmail.py:158",
+    "where": "src/voxling/skills/webmail.py:167",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" is larger than 25 MB, too big to attach to an email. Share it from OneDrive or Google Drive instead.",
-    "where": "src/voxling/skills/webmail.py:159",
+    "where": "src/voxling/skills/webmail.py:168",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Voxling attaches at most 10 files to one email.",
-    "where": "src/voxling/skills/webmail.py:161"
+    "where": "src/voxling/skills/webmail.py:170"
   },
   {
     "text": "This conversation stays on this PC, so Voxling does not upload files to a web mail service.",
-    "where": "src/voxling/skills/webmail.py:162"
+    "where": "src/voxling/skills/webmail.py:171"
   },
   {
     "text": "Voxling did not find the email it wrote open in a browser window, so it changed nothing and opened no new email.",
-    "where": "src/voxling/skills/webmail.py:163"
+    "where": "src/voxling/skills/webmail.py:172"
   },
   {
     "text": "The email did not take the change.",
-    "where": "src/voxling/skills/webmail.py:165"
+    "where": "src/voxling/skills/webmail.py:174"
+  },
+  {
+    "text": "This text is too long for an email. Put it in a document and attach that instead.",
+    "where": "src/voxling/skills/webmail.py:175"
   },
   {
     "text": "Say which file to attach.",
-    "where": "src/voxling/skills/webmail.py:1075"
+    "where": "src/voxling/skills/webmail.py:1142"
   },
   {
     "text": "Voxling writes web emails in Gmail or Outlook on the web.",
-    "where": "src/voxling/skills/webmail.py:1471, src/voxling/skills/webmail.py:1620, src/voxling/skills/webmail.py:1715"
-  },
-  {
-    "text": "The email is too long to open this way; shorten the text, or ask for an Outlook draft on this PC.",
-    "where": "src/voxling/skills/webmail.py:1603"
+    "where": "src/voxling/skills/webmail.py:1915, src/voxling/skills/webmail.py:2120, src/voxling/skills/webmail.py:2237"
   },
   {
     "text": "Something went wrong while writing the email.",
-    "where": "src/voxling/skills/webmail.py:1761"
+    "where": "src/voxling/skills/webmail.py:2285"
   },
   {
     "text": "Monday",

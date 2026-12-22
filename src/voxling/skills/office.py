@@ -7262,14 +7262,13 @@ NO_OUTLOOK_DRAFT = N_("Voxling did not find the draft it opened in Outlook, so i
                       "draft.")
 
 
-def outlook_body_html(body: str) -> str:
-    """A right-to-left HTML body for Outlook: every line a ``dir="rtl"`` paragraph, aligned right."""
-    from html import escape
+def outlook_body_html(body: str, rtl: bool = True) -> str:
+    """An HTML body for Outlook from light Markdown (``core.mail_markup``): its headings, lists, bold and links, every
+    other line a paragraph; each block right to left and aligned right when ``rtl``."""
+    from voxling.core.mail_markup import parse, to_html
 
-    lines = str(body or "").replace("\r\n", "\n").split("\n")
-    paragraphs = "".join(f'<p dir="rtl" style="text-align:right;margin:0">{escape(line) if line else "&nbsp;"}</p>'
-                         for line in lines)
-    return f'<html><body dir="rtl" style="direction:rtl;text-align:right">{paragraphs}</body></html>'
+    way = ' dir="rtl" style="direction:rtl;text-align:right"' if rtl else ""
+    return f"<html><body{way}>{to_html(parse(body), rtl, word=True)}</body></html>"
 
 
 def _outlook_rtl(args: dict[str, Any], body: str) -> bool:
@@ -7281,8 +7280,10 @@ def _outlook_rtl(args: dict[str, Any], body: str) -> bool:
 
 
 def _set_outlook_body(mail: Any, body: str, rtl: bool) -> None:
-    if rtl:
-        mail.HTMLBody = outlook_body_html(body)
+    from voxling.core.mail_markup import parse, structured
+
+    if rtl or structured(parse(body)):
+        mail.HTMLBody = outlook_body_html(body, rtl)
     else:
         mail.Body = body.replace("\r\n", "\n").replace("\n", "\r\n")
 
@@ -7511,19 +7512,18 @@ def _safe_addresses(value: Any) -> list[str]:
 
 
 _add("office.outlook_draft",
-     "Open one filled email draft in Classic Outlook. Pass the finished message as body in this call. "
-     "Recipients are optional. The draft is never sent here.",
+     "Draft one Outlook email. Opens one filled email draft in Classic Outlook: pass the finished message as body in "
+     "this call. Recipients are optional. edit=true changes the draft already open instead. It is never sent here.",
      {"type": "object", "properties": {
          "to": {"type": "array", "items": {"type": "string"}}, "cc": {"type": "array", "items": {"type": "string"}},
          "bcc": {"type": "array", "items": {"type": "string"}}, "subject": {"type": "string"},
-         "body": {"type": "string", "description": "Plain text; new lines become line breaks. Long text is fine."},
+         "body": {"type": "string", "description": "Light Markdown (## heading, - points, **bold**), any length."},
          "attachments": {"type": "array", "items": {"type": "string"},
                          "description": "Full paths of the files (a file Voxling just made: data.path of its result)."},
-         # Named in the prompt, not in the catalogue (``x-unlisted``): its bytes stay for the other skills.
-         "edit": {"type": "boolean", "x-unlisted": True,
+         "edit": {"type": "boolean",
                   "description": "true: change the draft Voxling already opened instead of opening a new one (only "
                                  "the fields given)."},
-         "rtl": {"type": "boolean", "x-unlisted": True,
+         "rtl": {"type": "boolean",
                  "description": "A right-to-left body (an Arabic body is by default)."}}},
      _outlook_draft, _describe_draft, _sources_risk, _prepare_attachments)
 
