@@ -875,3 +875,9 @@ def test_what_office_do_changed_is_kept_in_words_not_only_counted():
            "data": {"steps": [{"step": 1, "value": 7}]}}
     line, = end_state.made([Step("office.do", {"app": "excel", "steps": ["ActiveSheet.Name"]}, out)])
     assert line.startswith("Ran all 1 steps in Excel")
+
+
+def test_a_chart_whose_details_are_not_known_is_told_in_its_own_sentence():
+    made = end_state.made([Step("office.excel_chart", {"type": "column"}, {
+        "ok": True, "verified": True, "summary": "Added a column chart of Sales."})])
+    assert made == ["Added a column chart of Sales"]

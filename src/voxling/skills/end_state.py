@@ -534,7 +534,7 @@ def _made(steps: list[Step], charts: list[dict[str, Any]], open_: list[Step]) ->
                 or any(s is o for o in open_):
             continue
         family = _FAMILY.get(s.name, "")
-        if s.name in CHARTS:
+        if s.name in CHARTS and charts:  # told below, from the charts themselves; without them its own sentence tells it
             continue
         paths = _paths(s)
         if family == "words" and paths:

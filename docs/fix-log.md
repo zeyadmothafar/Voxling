@@ -35,9 +35,11 @@ hand-over, which made it worse.
 **Measured** with the real decision model. Screen jobs: 0 of 5 finished ones recognised before; now 15 of 15, and 9 of 9
 half-finished ones still open. Excel and PowerPoint: 9 of 9 and 12 of 12; before, a bold header was "not done" 3 of 3 times.
 Then with real Gemini on stand-ins, 18 of 18 right and every expense there once: `ledger_app` 4, `unknown_app` 4, the same in
-Arabic, Dutch and other words 6, and four other jobs. The bench now counts a second entry as a failure.
+Arabic, Dutch and other words 6, and four other jobs. The bench now counts a second entry as a failure. Excel, after its part of
+the fix: saving 2 of 2, sorting with a chart 2 of 2 and three charts, each told once and with no reminder.
 
-**Tests.** `test_hand_over.py`, `test_end_state.py`.
+**Tests.** `test_hand_over.py`, `test_end_state.py`. Full suite on this PC at the lock screen: 10,902 passed; the ten that need
+the real screen, pointer or keyboard failed, and two that ran out of time while other programs used the processor pass alone.
 
 ## 2026-12-22: GitHub's tests failed on the panel after the faster-clicks merge
 Status: Pushed (a change to one test only; Voxling itself did not change).
