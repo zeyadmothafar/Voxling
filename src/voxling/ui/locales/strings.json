@@ -1148,32 +1148,32 @@
   },
   {
     "text": "Saved to your preferences on this PC.",
-    "where": "src/voxling/brain/live/tools.py:1612",
+    "where": "src/voxling/brain/live/tools.py:1620",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Working in the background",
-    "where": "src/voxling/brain/live/tools.py:2412, src/voxling/brain/live/tools.py:2500, src/voxling/brain/live/tools.py:2382",
+    "where": "src/voxling/brain/live/tools.py:2420, src/voxling/brain/live/tools.py:2508, src/voxling/brain/live/tools.py:2390",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. what Voxling is doing now, beside the orb in a conversation"
   },
   {
     "text": "Reading the screen",
-    "where": "src/voxling/brain/live/tools.py:3627",
+    "where": "src/voxling/brain/live/tools.py:3635",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short."
   },
   {
     "text": "Looking for \"{what}\"",
-    "where": "src/voxling/brain/live/tools.py:3759",
+    "where": "src/voxling/brain/live/tools.py:3767",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. {what} is the user's or the model's words Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Checking the screen",
-    "where": "src/voxling/brain/live/tools.py:3824, src/voxling/brain/providers/open_models.py:80",
+    "where": "src/voxling/brain/live/tools.py:3832, src/voxling/brain/providers/open_models.py:80",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. heading in the open models guide: quick checks that a step worked"
   },
   {
     "text": "Working out the next step",
-    "where": "src/voxling/brain/live/tools.py:4211",
+    "where": "src/voxling/brain/live/tools.py:4222",
     "note": "beside the orb while Voxling's worker plans a job's next step"
   },
   {
@@ -4313,6 +4313,27 @@
     "note": "Placeholders {names}, {site} are filled in by Voxling: keep them, you may move them."
   },
   {
+    "text": "Which event should Voxling look for, and on which day?",
+    "where": "src/voxling/skills/calendar_check.py:56"
+  },
+  {
+    "text": "Voxling could not read that calendar.",
+    "where": "src/voxling/skills/calendar_check.py:57"
+  },
+  {
+    "text": "Settings > Apps does not let Voxling look at that calendar.",
+    "where": "src/voxling/skills/calendar_check.py:58"
+  },
+  {
+    "text": "Look for \"{title}\" on the calendar.",
+    "where": "src/voxling/skills/calendar_check.py:890",
+    "note": "Placeholders {title} are filled in by Voxling: keep them, you may move them."
+  },
+  {
+    "text": "Look for the event on the calendar.",
+    "where": "src/voxling/skills/calendar_check.py:890"
+  },
+  {
     "text": "Voxling could not find a file like that.",
     "where": "src/voxling/skills/chains.py:82",
     "note": "why a step did not work"
@@ -4659,47 +4680,47 @@
   },
   {
     "text": "Voxling could not tell the day and time of the event from those words. Nothing was opened.",
-    "where": "src/voxling/skills/events.py:62"
-  },
-  {
-    "text": "The calendar's new event form could not be opened.",
     "where": "src/voxling/skills/events.py:63"
   },
   {
-    "text": "Voxling can't open the Teams app on this PC. Open your Teams calendar on the web instead?",
-    "where": "src/voxling/skills/events.py:65"
+    "text": "The calendar's new event form could not be opened.",
+    "where": "src/voxling/skills/events.py:64"
   },
   {
-    "text": "Voxling can't reach your Teams calendar. Put the event in Outlook instead?",
+    "text": "Voxling can't open the Teams app on this PC. Open your Teams calendar on the web instead?",
     "where": "src/voxling/skills/events.py:66"
   },
   {
-    "text": "Voxling can't reach your Outlook calendar. Put the event in your Teams calendar instead?",
+    "text": "Voxling can't reach your Teams calendar. Put the event in Outlook instead?",
     "where": "src/voxling/skills/events.py:67"
   },
   {
-    "text": "Voxling can't reach Outlook on this PC. Open your Outlook calendar on the web instead?",
+    "text": "Voxling can't reach your Outlook calendar. Put the event in your Teams calendar instead?",
     "where": "src/voxling/skills/events.py:68"
   },
   {
-    "text": "Voxling found no calendar app on this PC. Put the event in Google Calendar instead?",
+    "text": "Voxling can't reach Outlook on this PC. Open your Outlook calendar on the web instead?",
     "where": "src/voxling/skills/events.py:69"
   },
   {
-    "text": "Voxling can't reach a calendar on this PC. Which calendar should the event go in?",
+    "text": "Voxling found no calendar app on this PC. Put the event in Google Calendar instead?",
     "where": "src/voxling/skills/events.py:70"
   },
   {
+    "text": "Voxling can't reach a calendar on this PC. Which calendar should the event go in?",
+    "where": "src/voxling/skills/events.py:71"
+  },
+  {
     "text": "That web address is too long.",
-    "where": "src/voxling/skills/events.py:579, src/voxling/skills/web.py:165, src/voxling/skills/web.py:602"
+    "where": "src/voxling/skills/events.py:594, src/voxling/skills/web.py:165, src/voxling/skills/web.py:602"
   },
   {
     "text": "the calendar",
-    "where": "src/voxling/skills/events.py:581"
+    "where": "src/voxling/skills/events.py:596"
   },
   {
     "text": "Could not open {what}: {detail}",
-    "where": "src/voxling/skills/events.py:591, src/voxling/skills/web.py:153, src/voxling/skills/web.py:397, src/voxling/skills/webmail.py:1628",
+    "where": "src/voxling/skills/events.py:606, src/voxling/skills/web.py:153, src/voxling/skills/web.py:397, src/voxling/skills/webmail.py:1628",
     "note": "Placeholders {detail}, {what} are filled in by Voxling: keep them, you may move them. {detail} is the service's own explanation, usually in English."
   },
   {

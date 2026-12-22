@@ -412,7 +412,7 @@ def groups() -> dict[str, list[Skill]]:
 # (PyInstaller, Nuitka) the modules sit in an archive, where pkgutil.iter_modules finds nothing and
 # every background skill would silently vanish. tests/test_packaging.py keeps it equal to the folder.
 SKILL_MODULES: tuple[str, ...] = (
-    "apps", "calendar_event", "chains", "clipboard", "command", "connect", "draw", "events", "files", "images",
+    "apps", "calendar_check", "calendar_event", "chains", "clipboard", "command", "connect", "draw", "events", "files", "images",
     "media", "office", "office_model", "system", "video", "web", "web_links", "web_read", "webmail", "winget",
     "word_rewrite",
 )

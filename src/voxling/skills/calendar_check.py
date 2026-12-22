@@ -1,0 +1,905 @@
+"""office.calendar_check: is an event on the calendar? One read-only step that looks the way a person would.
+
+On 22 Dec 2026 an event saved in Teams for 22:00 was "not confirmed", and "go to the calendar and verify" answered
+"it isn't showing up there", while it was there: the calendar opens on the working day and the event sat below the
+visible hours. A snapshot of a window (``UIAElements.snapshot``) lists only what is in view, so it could not tell
+"not there" from "further down", and nothing went to the calendar, to the day or to the hour.
+
+``look`` does, with the controls the window exposes (UI Automation), never the pointer or a key:
+
+1. opens the Calendar view with the app's own Calendar button when another view is showing;
+2. goes to the event's day with the calendar's "Go to next/previous day (week, month)" buttons, whose names say
+   which day they lead to ("Go to next day December 22, 2026"): that is also how it knows which day is showing;
+3. reads every entry of the page, in view or not (``UIAElements.page_items``), and looks for the title, the day and
+   the start time; when it isn't among them, scrolls the day from top to bottom, for a page that only makes the
+   entries it shows;
+4. brings the entry it found into view (the entry's ScrollItem pattern).
+
+It answers found, at another time, not there (only after the whole day was read) or unknown, with why. The only
+controls it ever presses are the Calendar button, next / previous and the Day view, each matched on its whole name,
+so an event called "Next week planning" is never one of them; an entry is only ever scrolled into view. While a new
+event's form is open it presses nothing.
+
+The same page is behind Teams, Teams on the web, the new Outlook and Outlook on the web. Google Calendar is left as it
+was (the user is happy with it), and classic Outlook draws its calendar itself, without these controls.
+
+The log gets structure only (the view, counts, the step that gave up): never a title or a name from the calendar.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import threading
+import time
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from typing import Any, Callable
+
+from voxling.core.text import N_, fmt
+
+from . import events
+from .base import SAFE, FunctionSkill, SkillContext, SkillResult, register
+from .when import _MONTHS, _WEEKDAYS, WhenError, long_day, normalize, parse_when
+
+log = logging.getLogger("voxling.skills.calendar_check")
+
+NAME = "office.calendar_check"
+LOOK_S = 16.0  # the whole look, at most
+OPEN_S = 5.0  # the Calendar view opening
+MOVE_S = 2.5  # the calendar showing the day after its buttons were pressed
+SETTLE_S = 1.2  # entries load a moment after the day: how long to wait for one before scrolling through the day
+FRESH_S = 5.0  # the same for an event saved a moment ago
+MAX_STEPS = 62  # presses of next / previous (two months a day at a time)
+READ_GAP_S = 0.25  # between two reads while something loads, and after a scroll
+
+NO_EVENT = N_("Which event should Voxling look for, and on which day?")
+NOT_READ = N_("Voxling could not read that calendar.")
+NOT_ALLOWED = N_("Settings > Apps does not let Voxling look at that calendar.")
+
+# --------------------------------------------------------------------------- dates, times and titles in names
+
+_MONTH_WORDS = {**{k: v for k, v in _MONTHS.items()},
+                "sept": 9, "ene": 1, "abr": 4, "ago": 8, "dic": 12, "janv": 1, "fevr": 2, "avr": 4, "juil": 7,
+                "mrt": 3, "okt": 10}
+_M = "|".join(sorted((re.escape(k) for k in _MONTH_WORDS), key=len, reverse=True))
+_Y = r"(?:\s*,?\s*(?:de |del )?(\d{4})(?!\d))?"
+_DATES = (
+    (rf"(?<!\w)({_M})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?(?:\s*-\s*(\d{{1,2}})(?![\d:]))?(?![\d:]){_Y}", "mdey"),
+    (rf"(?<![\w:])(\d{{1,2}})(?:er|\.)?(?:\s*-\s*(\d{{1,2}})\.?)?,?\s+(?:de |van )?({_M})(?!\w)\.?{_Y}", "demy"),
+    (r"(?<!\d)(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)", "ymd"),
+    (r"(?<!\d)(\d{1,2})[/.](\d{1,2})[/.](\d{4})(?!\d)", "dmy"),
+)
+
+
+def dates_of(text: str, near: date) -> tuple[list[date], str]:
+    """(the days a name gives, first to last, and the name without them), in the five languages. A day without a
+    year is the one nearest to ``near``; 22/12/2026 and 12/22/2026 are both read, a doubtful 3/4/2026 as the nearer."""
+    rest = normalize(text)
+    out: list[date] = []
+
+    def add(y: str | None, m: int, d: int) -> None:
+        found = []
+        for year in ([int(y)] if y else [near.year - 1, near.year, near.year + 1]):
+            try:
+                found.append(date(year, m, d))
+            except ValueError:
+                pass
+        if found:
+            out.append(min(found, key=lambda x: abs((x - near).days)))
+
+    for pattern, order in _DATES:
+        def one(m: re.Match, order: str = order) -> str:
+            g = dict(zip(order, m.groups()))
+            if order == "dmy":
+                a, b = int(g["d"]), int(g["m"])
+                ways = []
+                for mm, dd in {(b, a), (a, b)}:
+                    try:
+                        ways.append(date(int(g["y"]), mm, dd))
+                    except ValueError:
+                        pass
+                if ways:
+                    out.append(min(ways, key=lambda x: abs((x - near).days)))
+                return " "
+            month = int(g["m"]) if g["m"].isdigit() else _MONTH_WORDS[g["m"]]
+            add(g["y"], month, int(g["d"]))
+            if g.get("e"):
+                add(g["y"], month, int(g["e"]))
+            return " "
+
+        rest = re.sub(pattern, one, rest)
+    return sorted(set(out)), " ".join(rest.split())
+
+
+_PART = r"(?:am|pm|صباحا|مساءا|مساء|ص|م)"
+_CLOCK = re.compile(rf"(?<![\w:/.-])(\d{{1,2}})(?::(\d{{2}})(?::\d{{2}})?|\s*h\s*(\d{{2}})?|(?=\s*{_PART}(?!\w)))"
+                    rf"\s*({_PART})?(?![\w:])")
+
+
+def clocks_of(text: str) -> list[str]:
+    """Every clock time in a name (its dates removed first) as HH:MM; "10:00 - 11:30 PM" gives both the PM."""
+    rest = dates_of(text, date(2000, 1, 1))[1]
+    found = [(m, int(m[1]), int(m[2] or m[3] or 0), m[4] or "") for m in _CLOCK.finditer(rest)]
+    out: list[str] = []
+    for i, (m, h, mins, part) in enumerate(found):
+        if h > 23 or mins > 59:
+            continue
+        if not part and 1 <= h <= 12 and i + 1 < len(found) and found[i + 1][3]:
+            between = rest[m.end():found[i + 1][0].start()].strip()
+            if between in ("-", "to", "a", "tot", "الي", "until"):
+                part = found[i + 1][3]  # "10:00 - 11:30 pm": one part of the day for both
+                if h % 12 > found[i + 1][1] % 12:  # "11:00 - 1:00 pm": the start is before noon
+                    part = "am" if part in ("pm", "م", "مساء", "مساءا") else "pm"
+        if part and 1 <= h <= 12:
+            h = h % 12 + (12 if part in ("pm", "م", "مساء", "مساءا") else 0)
+        out.append(f"{h:02}:{mins:02}")
+    return out
+
+
+def _flat(text: str) -> str:
+    return normalize(text)
+
+
+# What may stand right beside the title in an entry's name without being part of a longer title.
+_JOINERS = r"(?:from|at|de|des|desde|a las|a|van|om|من|في|الساعه)"
+
+
+def title_in(name: str, title: str) -> str:
+    """"exact": the name holds the title as a whole ("Event icon, dummy event, 10:00 PM to ..."); "longer": inside
+    a longer title ("dummy event planning"); "" when it is not there."""
+    text, want = _flat(name), _flat(title)
+    if not want:
+        return ""
+    best = ""
+    for m in re.finditer(re.escape(want), text):
+        before, after = text[:m.start()], text[m.end():]
+        left = not before.strip() or before.rstrip()[-1] in ",;:|-–([\"'،" or bool(re.search(r"(?<!\w)icon $", before))
+        right = not after.strip() or after.lstrip()[0] in ",;:|-–)]\"'،"
+        if not right and after[0] == " ":  # "dummy event 10:00 PM to ...", but not "dummy event 2"
+            told = re.sub(rf"^{_JOINERS}\s+", "", after.strip())
+            right = bool(_CLOCK.match(told)) or any(re.match(p, told) for p, _order in _DATES)
+        if left and right:
+            return "exact"
+        best = "longer"
+    return best
+
+
+# --------------------------------------------------------------------------- the calendar's own controls
+
+_NEXT = r"next|siguiente|proxim[oa]|suivante?|prochaine?|volgende?|التالي|التاليه|القادم|القادمه|المقبل|المقبله"
+_PREV = r"previous|anterior|precedente?|vorige?|السابق|السابقه|الماضي|الماضيه"
+_UNITS = (  # the smallest first: a side panel's "next month" is not the day view's button
+    ("day", r"day|dia|jour|journee|dag|يوم|اليوم"),
+    ("work week", r"work ?week|semana laboral|semaine de travail|semaine ouvree|werkweek|اسبوع العمل|اسبوع عمل"),
+    ("week", r"week|semana|semaine|اسبوع|الاسبوع"),
+    ("month", r"month|mes|mois|maand|شهر|الشهر"))
+_FILL = (r"go|to|the|navigate|move|show|ir|al|a|el|la|los|aller|acceder|passer|au|le|ga|naar|de|het|del|du|"
+         r"الانتقال|انتقال|انتقل|اذهب|الي|starting|of")
+_WEEKDAY = "|".join(sorted((re.escape(k) for k in _WEEKDAYS), key=len, reverse=True)) + \
+    r"|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|lun|mar|mie|jue|vie|sab|dom|mer|jeu|ven|sam|dim|ma|di|wo|do|vr|za|zo"
+# The app's Calendar button (Teams' and Outlook's left bar), by its whole name; Teams gives it its app id.
+_CALENDAR = frozenset({"calendar", "calendario", "calendrier", "agenda", "kalender", "التقويم", "تقويم"})
+_CALENDAR_ID = "ef56c0de-36fc-4ef8-b417-3d82ba9d073c"
+_DAY_VIEW = frozenset({"day", "day view", "dia", "vista de dia", "jour", "vue jour", "dag", "dagweergave", "يوم",
+                       "عرض اليوم"})
+_FORM_TITLE = re.compile(r"title|subject|عنوان|titre|t[ií]tulo|titel|onderwerp|objet|asunto|الموضوع", re.I)
+_FORM_START = re.compile(r"start|begin|البدء|البداية|début|debut|inicio", re.I)
+_FORM_BUTTONS = frozenset({*events.SAVE_NAMES, "send", "ارسال", "enviar", "envoyer", "verzenden"})
+# "+3 more": a month's day that hides some of its entries.
+_MORE = re.compile(r"^\+?\s*\d+\s+(?:more|mas|autres?|meer|اخري|المزيد)\b|^(?:و|\+)\s*\d+\s*(?:المزيد|اخري)")
+
+
+def _cut(pattern: str, text: str) -> tuple[str, bool]:
+    out, n = re.subn(rf"(?<!\w)(?:{pattern})(?!\w)", " ", text)
+    return out, bool(n)
+
+
+@dataclass
+class View:
+    """Which days the calendar shows, and its buttons to other days. ``first`` None: it could not be told."""
+
+    unit: str = ""  # day | work week | week | month | ""
+    first: date | None = None
+    last: date | None = None
+    next: Any = None
+    prev: Any = None
+
+    def covers(self, day: date) -> bool:
+        return self.first is not None and self.last is not None and self.first <= day <= self.last
+
+
+def _nav(item: Any, near: date) -> tuple[str, str, list[date]] | None:
+    """("next" / "prev", unit, dates) of a button whose whole name says that and nothing else, else None."""
+    if item.role not in ("button", "link") or not item.enabled or len(item.name) > 120:
+        return None
+    days, rest = dates_of(item.name, near)
+    rest, forward = _cut(_NEXT, rest)
+    back = False
+    if not forward:
+        rest, back = _cut(_PREV, rest)
+    if not forward and not back:
+        return None
+    unit = ""
+    for name, words in _UNITS:
+        rest, hit = _cut(words, rest)
+        if hit:
+            unit = name
+            break
+    rest = _cut(_FILL, _cut(_WEEKDAY, rest)[0])[0]
+    if re.sub(r"[\W_]+", "", rest) or not (unit or days):
+        return None
+    return ("next" if forward else "prev"), unit, days
+
+
+def _month_start(d: date, months: int) -> date:
+    n = d.year * 12 + d.month - 1 + months
+    return date(n // 12, n % 12 + 1, 1)
+
+
+def only_dates(item: Any, near: date) -> list[date]:
+    """The days of a name that is a date and nothing else ("Tuesday, December 22, 2026"), else []."""
+    if item.role in ("field", "combobox") or len(item.name) > 80:
+        return []
+    days, rest = dates_of(item.name, near)
+    return days if days and not re.sub(r"[\W_]+", "", _cut(_WEEKDAY, rest)[0]) else []
+
+
+def view_of(page: Any, near: date) -> View | None:
+    """The calendar view a page shows, or None when it shows no calendar (no next / previous day buttons)."""
+    ranks = {name: i for i, (name, _w) in enumerate(_UNITS)}
+    found: dict[str, dict[str, tuple[Any, list[date]]]] = {}
+    for item in page.items:
+        nav = _nav(item, near)
+        if nav is not None:
+            way, unit, days = nav
+            known = found.setdefault(unit, {}).get(way)
+            if known is None or (days and not known[1]):
+                found[unit][way] = (item, days)
+    if not found:
+        return None
+    unit = min(found, key=lambda u: ranks.get(u, 9))
+    ways = found[unit]
+    (nxt, n_days), (prv, p_days) = ways.get("next", (None, [])), ways.get("prev", (None, []))
+    after, before = (n_days[0] if n_days else None), (p_days[0] if p_days else None)
+    if not unit and after and before:
+        gap = (after - before).days
+        unit = "day" if gap == 2 else "week" if gap == 14 else "month" if gap > 27 else ""
+    view = View(unit, next=nxt, prev=prv)
+    if after or before:
+        if unit == "month":
+            view.first = _month_start(after, -1) if after else _month_start(before, 1)
+            view.last = _month_start(view.first, 1) - timedelta(days=1)
+        elif unit:
+            length = 1 if unit == "day" else 7
+            view.first = after - timedelta(days=length) if after else before + timedelta(days=length)
+            days_shown = length if unit != "work week" else (n_days[-1] - n_days[0]).days + 1 if len(n_days) > 1 else 5
+            view.last = view.first + timedelta(days=days_shown - 1)
+        return view
+    # Buttons without a date: the dates written on the calendar itself (its heading, its columns).
+    shown = sorted({d for i in page.items if i.n not in page.offscreen for d in only_dates(i, near)})
+    if shown and ((unit == "day" and len(shown) == 1)
+                  or (unit in ("week", "work week") and 1 < len(shown) <= 7 and (shown[-1] - shown[0]).days < 7)):
+        view.first, view.last = shown[0], shown[-1]
+    return view
+
+
+def calendar_button(page: Any) -> Any:
+    """The app's own Calendar button (by its whole name, the leftmost one), or None."""
+    found = []
+    for i in page.items:
+        if i.role not in ("button", "tab", "link", "menuitem", "radio", "row") or not i.enabled:
+            continue
+        if _CALENDAR_ID in i.automation_id.casefold():
+            return i
+        name = re.sub(r"\s*\((?:ctrl|alt)[^)]*\)$", "", _flat(i.name))
+        if name in _CALENDAR and i.n not in page.offscreen:
+            found.append(i)
+    return min(found, key=lambda i: i.screen_rect[0]) if found else None
+
+
+def day_view_button(page: Any) -> Any:
+    found = [i for i in page.items if i.role in ("button", "tab", "radio", "menuitem") and i.enabled
+             and i.n not in page.offscreen and _flat(i.name) in _DAY_VIEW]
+    return found[0] if len(found) == 1 else None
+
+
+def form_open(page: Any) -> bool:
+    """A new event's form is on the page: leaving it could lose what the user typed."""
+    fields = [i for i in page.items if i.role in ("field", "combobox")]
+    return (any(i.role == "button" and _flat(i.name) in _FORM_BUTTONS for i in page.items)
+            and any(_FORM_TITLE.search(i.name) for i in fields)
+            and (any(_FORM_START.search(i.name) for i in fields)  # its start field, or the quick form's one button
+                 or any(i.role == "button" and dates_of(i.name, date(2000, 1, 1))[0] and len(clocks_of(i.name)) == 2
+                        and not is_entry(i) for i in page.items)))
+
+
+# --------------------------------------------------------------------------- the entry
+
+
+@dataclass
+class Match:
+    kind: str  # found | other_time | no_time | longer | day_unsure
+    item: Any
+    time: str = ""  # HH:MM the entry starts at
+    copies: int = 1  # how many separate entries match
+
+
+def is_entry(item: Any) -> bool:
+    """An event of the calendar (its name gives a clock time and more), not an hour of the day's scale."""
+    if item.role in ("field", "combobox"):
+        return False
+    if not clocks_of(item.name):
+        return False
+    rest = _cut(_WEEKDAY, dates_of(item.name, date(2000, 1, 1))[1])[0]
+    return bool(re.sub(r"[\W\d_]", "", re.sub(rf"(?<![^\W\d_])(?:{_PART}|to|h)(?!\w)", "", rest)))
+
+
+def _column_day(item: Any, page: Any, near: date) -> date | None:
+    """The day of the column an entry is in: the date heading above it."""
+    x, y, w, _h = item.screen_rect
+    mid = x + w / 2
+    days = {d[0] for i in page.items if i is not item and i.n not in page.offscreen
+            for d in [only_dates(i, near)] if len(d) == 1
+            and i.screen_rect[0] <= mid < i.screen_rect[0] + i.screen_rect[2]}
+    return next(iter(days)) if len(days) == 1 else None
+
+
+def find_entry(page: Any, view: View, title: str, day: date, at: str) -> Match | None:
+    """The best match on the page for ``title`` on ``day`` starting ``at`` (HH:MM, "" = any time)."""
+    rank = {"found": 0, "day_unsure": 1, "other_time": 2, "no_time": 3, "longer": 4}
+    matches: list[Match] = []
+    for item in page.items:
+        if item.role in ("field", "combobox", "document", "window"):
+            continue  # a form's field, or the page itself, holding the title is not the calendar's entry
+        how = title_in(item.name, title)
+        if not how:
+            continue
+        rest = _flat(item.name).replace(_flat(title), " ", 1)  # a time in the title ("4pm sync") is not the entry's
+        clocks = clocks_of(rest)
+        days = dates_of(rest, day)[0]
+        if days:
+            if not days[0] <= day <= days[-1]:
+                continue
+        elif not (view.first == view.last == day):
+            column = _column_day(item, page, day)
+            if column is not None and column != day:
+                continue
+            if column is None:
+                if clocks and (not at or clocks[0] == at) and how == "exact":
+                    matches.append(Match("day_unsure", item, clocks[0]))
+                continue
+        if not clocks:
+            if item.role in ("button", "row", "link"):  # not the entry's own text inside it
+                matches.append(Match("longer" if how == "longer" else "no_time", item))
+        elif at and clocks[0] != at:
+            if how == "exact":
+                matches.append(Match("other_time", item, clocks[0]))
+        else:
+            matches.append(Match("found" if how == "exact" else "longer", item, clocks[0]))
+    if not matches:
+        return None
+    best = min(matches, key=lambda m: rank[m.kind])
+    spots: list[tuple] = []
+    for m in matches:
+        r = m.item.screen_rect
+        if m.kind == best.kind and m.time == best.time and not any(_overlap(r, s) for s in spots):
+            spots.append(r)
+    best.copies = max(1, len(spots))
+    return best
+
+
+def _overlap(a: tuple, b: tuple) -> bool:
+    return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
+
+
+# --------------------------------------------------------------------------- looking
+
+
+@dataclass
+class Look:
+    """The answer. ``state``: found, other_time, absent (the whole day was read) or unknown (``why`` says)."""
+
+    state: str
+    why: str = ""  # for "unknown": what stopped it, for the model
+    match: Match | None = None
+    in_view: bool = False
+    entries: int = 0  # events read on the way
+    facts: dict[str, Any] = field(default_factory=dict)  # structure for the log
+
+
+class WindowReader:
+    """The window through UI Automation: read, press, scroll. Tests replace it."""
+
+    def __init__(self) -> None:
+        from voxling.win.uia import UIAElements
+
+        self.uia = UIAElements()
+
+    def page(self, hwnd: int, page_only: bool = False) -> Any:
+        return self.uia.page_items(hwnd, page_only=page_only)
+
+    def press(self, item: Any) -> bool:
+        return bool(self.uia.act(item, "invoke").ok)
+
+    def show(self, item: Any) -> bool:
+        return bool(self.uia.act(item, "scroll").ok)
+
+    def scroll(self, area: Any, percent: float | None = None) -> tuple[float, float] | None:
+        return self.uia.scroll_percent(area, percent)
+
+    def front(self, hwnd: int) -> bool:
+        from voxling.win.shell import WindowsShell
+
+        return bool(WindowsShell(warm_index=False).activate(hwnd))
+
+    def close(self) -> None:
+        self.uia.close()
+
+
+READER: Callable[[], Any] = WindowReader
+
+
+class _Stopped(Exception):
+    pass
+
+
+class _Looker:
+    def __init__(self, reader: Any, hwnd: int, title: str, day: date, at: str, *, page_only: bool, seconds: float,
+                 fresh: bool, today: date, stop: threading.Event | None) -> None:
+        self.r, self.hwnd, self.title, self.day, self.at = reader, hwnd, title, day, at
+        self.page_only, self.fresh, self.today = page_only, fresh, today
+        self.stop = stop
+        self.end = time.monotonic() + seconds
+        self.facts: dict[str, Any] = {"step": "read", "reads": 0, "moves": 0}
+        self.entries: set[tuple[str, str]] = set()
+        self.page: Any = None
+        self.view: View | None = None
+        self.pressed_day_view = False
+
+    # -- small steps
+
+    def left(self) -> float:
+        return self.end - time.monotonic()
+
+    def wait(self, seconds: float) -> None:
+        if self.stop is not None and self.stop.wait(seconds):
+            raise _Stopped
+        if self.stop is None:
+            time.sleep(seconds)
+
+    def read(self) -> bool:
+        self.page = self.r.page(self.hwnd, self.page_only)
+        self.view = view_of(self.page, self.today)
+        f = self.facts
+        f["reads"] += 1
+        f["items"], f["out_of_view"] = len(self.page.items), len(self.page.offscreen)
+        f["view"] = (self.view.unit or "?") if self.view else "none"
+        f["dated"] = bool(self.view and self.view.first)
+        f["cut"] = self.page.cut
+        ok = not self.page.error and bool(self.page.items)  # a page that is redrawing can come back empty
+        if not ok:
+            f["unread"] = f.get("unread", 0) + 1
+        return ok
+
+    def until(self, ready: Callable[[], bool], seconds: float) -> bool:
+        end = min(self.end, time.monotonic() + seconds)
+        while True:
+            if self.read() and ready():
+                return True
+            if time.monotonic() >= end:
+                return False
+            self.wait(READ_GAP_S)
+
+    def match(self) -> Match | None:
+        self.entries.update((i.name, "") for i in self.page.items if is_entry(i))
+        return find_entry(self.page, self.view, self.title, self.day, self.at) if self.view is not None else None
+
+    def out(self, state: str, why: str = "", match: Match | None = None, in_view: bool = False) -> Look:
+        self.facts["entries"] = len(self.entries)
+        return Look(state, why, match, in_view, len(self.entries), self.facts)
+
+    # -- the look
+
+    def run(self) -> Look:
+        f = self.facts
+        if not self.until(lambda: not (self.fresh and form_open(self.page)), 3.0) and self.page.error:
+            return self.out("unknown", "the calendar's window could not be read")
+        if form_open(self.page):
+            f["step"] = "form"
+            return self.out("unknown", "a new event's form is open there, and leaving it could lose what is in it")
+        if self.view is None:
+            f["step"] = "open"
+            button = calendar_button(self.page)
+            f["calendar_button"] = button is not None
+            if button is None or not self.r.press(button):
+                return self.out("unknown", "its Calendar view could not be opened")
+            if not self.until(lambda: self.view is not None, OPEN_S):
+                return self.out("unknown", "its Calendar view opened, but its day could not be told")
+        moved = self.go_to_day()
+        if moved:
+            return self.out("unknown", moved)
+        f["step"] = "entry"
+        best = self.settled_match()
+        if best is None or best.kind != "found":
+            scanned, seen = self.scan()
+            if seen is not None and (best is None or seen.kind == "found"):
+                best = seen
+            if best is None or best.kind != "found":
+                return self.not_found(best, scanned)
+        return self.show(best)
+
+    def go_to_day(self) -> str:
+        """To the event's day with the calendar's own buttons; "" when it shows, else why not."""
+        f = self.facts
+        f["step"] = "day"
+        while True:
+            view = self.view
+            if view is None:
+                return "the calendar went away while Voxling was looking"
+            if view.covers(self.day):
+                if view.unit == "month" and self.day_view():
+                    continue
+                return ""
+            if view.first is None:
+                # Its day can't be told; an entry that names its own day still counts.
+                best = self.settled_match()
+                return "" if best is not None and best.kind == "found" else \
+                    "the day the calendar shows could not be told"
+            if view.unit == "work week" and view.first <= self.day < view.first + timedelta(days=7):
+                if self.day_view():
+                    continue
+                return f"the calendar shows the work week, which leaves out {long_day(self.day).split()[0]}"
+            steps = self.steps(view)
+            button = view.next if steps > 0 else view.prev
+            if button is None or abs(steps) + f["moves"] > MAX_STEPS:
+                f["steps_away"] = steps
+                return f"{long_day(self.day)} is too far from the day the calendar shows"
+            pressed = 0
+            for _ in range(min(abs(steps), 10)):
+                if self.left() < 0.5 or not self.r.press(button):
+                    break  # out of time, or the page drew its buttons anew: read it and go on
+                pressed += 1
+                f["moves"] += 1
+                self.wait(0.05)
+            was, before = view.first, f["moves"] - pressed
+            if not self.until(lambda: self.view is not None and self.view.first not in (None, was), MOVE_S):
+                return f"the calendar did not go to {long_day(self.day)}"
+            if pressed > 1:  # the last presses may still be on their way
+                self.until(lambda: self.view is not None and self.view.first is not None
+                           and abs(self.steps(self.view)) <= abs(steps) - (f["moves"] - before), 0.6)
+            if self.left() < 0.5:
+                return f"the calendar did not get to {long_day(self.day)} in time"
+
+    def steps(self, view: View) -> int:
+        assert view.first is not None
+        if view.unit == "month":
+            return (self.day.year - view.first.year) * 12 + self.day.month - view.first.month
+        return (self.day - view.first).days // (1 if view.unit == "day" else 7)
+
+    def day_view(self) -> bool:
+        """The Day view, once, when the view showing leaves out the day or some of its entries. A month without a Day
+        button may be the small month picker beside another view (Outlook's side panel): the Calendar button then."""
+        if self.pressed_day_view:
+            return False
+        self.pressed_day_view = True
+        month = self.view is not None and self.view.unit == "month"
+        button = day_view_button(self.page)
+        if button is not None:
+            return self.r.press(button) and self.until(
+                lambda: self.view is not None and self.view.unit == "day", MOVE_S)
+        button = calendar_button(self.page) if month else None
+        return button is not None and self.r.press(button) and self.until(
+            lambda: self.view is not None and self.view.unit != "month", 1.5)
+
+    def settled_match(self) -> Match | None:
+        """The entry, waiting a moment for the day's entries to load."""
+        found: list[Match | None] = [None]
+
+        def ready() -> bool:
+            found[0] = self.match()
+            return found[0] is not None and found[0].kind == "found"
+
+        self.until(ready, FRESH_S if self.fresh else SETTLE_S)
+        return found[0]
+
+    def scan(self) -> tuple[str, Match | None]:
+        """Scroll the day from top to bottom, reading at each stop. ("" when all of it was read, else why not; the
+        entry when it turned up)."""
+        f = self.facts
+        f["step"] = "scroll"
+        areas = [a for a in self.page.scrollers if a.role != "document"] or list(self.page.scrollers)
+        f["scrollers"] = len(self.page.scrollers)
+        if self.page.cut:
+            return "the calendar has more on it than could be read", None
+        if not areas:
+            return "", None  # nothing scrolls: what was read is all there is
+        area = max(areas, key=lambda a: a.screen_rect[2] * a.screen_rect[3])
+        start = self.r.scroll(area)
+        if start is None:
+            return "the calendar could not be scrolled", None
+        view_size = start[1]
+        if view_size >= 99.5:
+            return "", None
+        best: Match | None = None
+        top, stops = 0.0, 0
+        while True:
+            if self.left() < 0.4:
+                return "there was no time to scroll through all of the day", best
+            want = min(100.0, top / (100.0 - view_size) * 100.0)
+            self.r.scroll(area, want)
+            self.wait(READ_GAP_S)
+            now = self.r.scroll(area)
+            if now is not None and abs(now[0] - want) > 5.0:  # a smooth scroll, still on its way
+                self.wait(READ_GAP_S)
+                now = self.r.scroll(area)
+            if now is None or abs(now[0] - want) > 5.0:
+                return "the calendar could not be scrolled through all of the day", best
+            if not self.until(lambda: self.view is not None, 2.0):  # an unread stop is never "nothing there"
+                return "part of the day could not be read", best
+            if self.page.cut:
+                return "the calendar has more on it than could be read", best
+            stops += 1
+            f["stops"] = stops
+            seen = self.match()
+            if seen is not None and (best is None or seen.kind == "found"):
+                best = seen
+            if seen is not None and seen.kind == "found":
+                return "", best
+            if top >= 100.0 - view_size:
+                break
+            top = min(100.0 - view_size, top + view_size * 0.8)
+        self.r.scroll(area, start[0])  # back where the user had it
+        return "", best
+
+    def not_found(self, best: Match | None, unread: str) -> Look:
+        f = self.facts
+        if best is not None:
+            f["near"] = best.kind
+            if best.kind == "other_time":
+                self.r.show(best.item)
+                return self.out("other_time", match=best)
+            if best.kind == "day_unsure":
+                return self.out("unknown", "an event with that title and time is in the days shown, but which day it "
+                                "is on could not be told", best)
+            if best.kind == "no_time":
+                return self.out("unknown", "an event with that title is on that day, but its time could not be read",
+                                best)
+            return self.out("unknown" if unread else "absent", unread, best)
+        if unread:
+            return self.out("unknown", unread)
+        assert self.view is not None
+        if self.view.unit == "month" or any(_MORE.match(_flat(i.name)) for i in self.page.items):
+            f["collapsed"] = True
+            return self.out("unknown", "the calendar hides some of that day's events in this view")
+        return self.out("absent")
+
+    def show(self, best: Match) -> Look:
+        f = self.facts
+        f["step"] = "show"
+        in_view = best.item.n not in self.page.offscreen
+        f["was_in_view"] = in_view
+        latest = [best]
+
+        def visible() -> bool:
+            again = self.match()
+            if again is not None and again.kind == "found":
+                latest[0] = again
+                return again.item.n not in self.page.offscreen
+            return False
+
+        for _ in range(4):  # a page that has just opened may draw its entries anew under the first tries
+            if in_view or self.left() < 0.5:
+                break
+            shown = self.r.show(latest[0].item)
+            self.wait(0.1)
+            in_view = self.until(visible, 0.7 if shown else 0.2)
+        f["step"] = "done"
+        return self.out("found", match=latest[0], in_view=in_view)
+
+
+def look(reader: Any, hwnd: int, title: str, day: date, at: str = "", *, page_only: bool = False,
+         seconds: float = LOOK_S, fresh: bool = False, today: date | None = None,
+         stop: threading.Event | None = None) -> Look:
+    """Look for ``title`` on ``day`` (starting ``at`` HH:MM, "" = any time) in the calendar of window ``hwnd``.
+    ``fresh``: it was saved a moment ago, so it may take a few seconds to show. Never raises."""
+    looker = _Looker(reader, hwnd, title, day, at, page_only=page_only, seconds=seconds, fresh=fresh,
+                     today=today or events.NOW().date(), stop=stop)
+    started = time.monotonic()
+    try:
+        out = looker.run()
+    except _Stopped:
+        out = looker.out("unknown", "the look was stopped")
+    except Exception as exc:  # noqa: BLE001 - a window that went away in the middle
+        log.info("calendar look failed (%s)", type(exc).__name__)
+        out = looker.out("unknown", "the calendar could not be read")
+    log.info("calendar look: %s in %.1f s (%s)", out.state, time.monotonic() - started,
+             ", ".join(f"{k} {v}" for k, v in out.facts.items()))
+    return out
+
+
+def seen_text(found: Look, title: str, day: date) -> str:
+    """What the look saw, for the model: the user's own event only, never another entry's name."""
+    m = found.match
+    if found.state == "found" and m is not None:
+        return (f"the calendar shows {title[:60]!r} on {long_day(day)} at {m.time}"
+                + (f", {m.copies} times" if m.copies > 1 else "")
+                + (", in view now" if found.in_view else ", further down than what is in view"))
+    if found.state == "other_time" and m is not None:
+        return f"the calendar shows {title[:60]!r} on {long_day(day)} at {m.time}"
+    if found.state == "absent":
+        longer = ", only one with a longer title around those words" if m is not None else ""
+        return (f"all of {long_day(day)} was read ({found.entries} "
+                f"{'entry' if found.entries == 1 else 'entries'}) and it is not there{longer}")
+    return found.why
+
+
+# --------------------------------------------------------------------------- which event, which window
+
+MADE_KEY = (NAME,)  # in SkillContext.opened_tabs: the event office.calendar_event made last in this conversation
+
+
+def remember(ctx: SkillContext, app: str, title: str, start: datetime) -> None:
+    if isinstance(ctx.opened_tabs, dict):
+        ctx.opened_tabs[MADE_KEY] = {"app": app, "title": title, "start": start}
+
+
+def _made(ctx: SkillContext) -> dict[str, Any]:
+    made = ctx.opened_tabs.get(MADE_KEY) if isinstance(ctx.opened_tabs, dict) else None
+    return made if isinstance(made, dict) else {}
+
+
+def _day_only(words: str, now: datetime) -> date | None:
+    """The day of words without a time ("tomorrow", "on Friday"), or None."""
+    try:
+        return parse_when(f"{words} at 23:59", now).start.date() if words.strip() else None
+    except (WhenError, ValueError):
+        return None
+
+
+def target(args: dict[str, Any], ctx: SkillContext) -> tuple[str, date, str] | None:
+    """(title, day, "HH:MM" or "") to look for: the call's, else the event this conversation made last."""
+    made = _made(ctx)
+    title = " ".join(str(args.get("title") or "").split())[:events.MAX_TITLE] or str(made.get("title") or "")
+    if not title:
+        return None
+    same = bool(made) and title_in(made["title"], title) != ""  # "dummy" for the "dummy event" just made
+    if same:
+        title = made["title"]
+    words = str(args.get("when") or "").strip()
+    now = events.NOW()
+    if words:
+        try:
+            when = parse_when(words, now)
+        except (WhenError, ValueError):
+            when = None
+        if when is not None:
+            # "at 10 pm" said after 10 pm reads as tomorrow: the event just made says which day was meant.
+            if same and f"{when.start:%H:%M}" == f"{made['start']:%H:%M}" and not when.sure:
+                return title, made["start"].date(), f"{made['start']:%H:%M}"
+            return title, when.start.date(), f"{when.start:%H:%M}"
+        day = _day_only(words, now)
+        if day is not None:
+            return title, day, ""
+    if same:
+        return title, made["start"].date(), f"{made['start']:%H:%M}"
+    return None
+
+
+def _allowed(window: Any) -> bool:
+    from voxling.core import access
+
+    a = access.current()
+    return a is None or (a.sees(window) and a.level(getattr(window, "app", "")) not in (access.BLOCK, access.HIDE))
+
+
+def _app(args: dict[str, Any], ctx: SkillContext, title: str) -> str:
+    asked = str(args.get("app") or "auto")
+    if asked in events.APPS and asked != "auto":
+        return asked
+    made = _made(ctx)
+    if made and made["title"] == title:
+        return str(made["app"])
+    named = events.named_in(ctx.request)
+    if named:
+        return named
+    try:
+        front = events._front_calendar(events.FRONT())[0]
+    except Exception:  # noqa: BLE001 - no window information
+        front = ""
+    return front or next(filter(None, (events._front_calendar(w)[0] for w in events.browsers.WINDOWS())), "")
+
+
+def _windows(app: str) -> list[Any]:
+    """The open windows of that calendar, front first."""
+    if app == "teams":
+        return events.new_teams_windows()
+    return [w for w in events.browsers.WINDOWS() if events._front_calendar(w)[0] == app]
+
+
+async def _check(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    want = target(args, ctx)
+    if want is None:
+        return SkillResult(False, "Which event? Give title and when (the user's own words for the day and time). "
+                           "Nothing was looked at.", {"reason": "event"}, error=NO_EVENT, read_only=True)
+    title, day, at = want
+    app = _app(args, ctx, title)
+    label = events.LABELS.get(app, "the calendar")
+    what = f'"{title}" on {long_day(day)}' + (f" at {at}" if at else "")
+    data: dict[str, Any] = {"app": app, "title": title, "date": day.isoformat(), "found": None}
+    if at:
+        data["start"] = at
+    if app in ("google", "outlook"):
+        return SkillResult(False, f"This does not read {label}. Look for {what} on the screen: open that day in "
+                           f"{label}, scroll to its time, then check. Never say it is not there from the visible part "
+                           "alone.", data, error=NOT_READ, read_only=True)
+    windows = await asyncio.to_thread(_windows, app) if app else []
+    if not windows:
+        which = f"{label} is not open" if app else "no calendar Voxling can read is open"
+        return SkillResult(False, f"Not looked: {which}. Open it, then call {NAME} again. Do not say whether {what} "
+                           "is there.", data, error=NOT_READ, read_only=True)
+    window = next((w for w in windows if _allowed(w)), None)
+    if window is None:
+        return SkillResult(False, f"Not looked: the user's settings do not let Voxling look at {label}.", data,
+                           error=NOT_ALLOWED, read_only=True)
+    stop = threading.Event()
+
+    def work() -> Look:
+        reader = READER()
+        try:
+            reader.front(window.hwnd)  # the user asked to see it; a covered page exposes nothing to read
+            return look(reader, window.hwnd, title, day, at, page_only=app in ("teams_web", "outlook_web")
+                        and str(getattr(window, "app", "")).lower() in events.browsers.WINDOW_APPS, stop=stop)
+        finally:
+            try:
+                reader.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+    try:
+        got = await asyncio.to_thread(work)
+    except asyncio.CancelledError:
+        stop.set()  # stopped by the user: nothing more is pressed or scrolled
+        raise
+    seen = seen_text(got, title, day)
+    if got.state == "found":
+        assert got.match is not None
+        data.update(found=True, start=got.match.time)
+        twice = (f" It is there {got.match.copies} times: tell the user." if got.match.copies > 1 else "")
+        return SkillResult(True, f"Yes, it is on the calendar in {label}: {what}{'' if at else ' at ' + got.match.time}."
+                           f" Voxling read it there{' and it is in view now' if got.in_view else ''}.{twice}", data,
+                           verified=True, seen=seen, read_only=True)
+    if got.state == "other_time":
+        assert got.match is not None
+        data.update(found=False, other_start=got.match.time)
+        return SkillResult(True, f'Not at that time: {label} shows "{title}" on {long_day(day)} at {got.match.time}, '
+                           f"not {at}. Tell the user the time it shows.", data, seen=seen, read_only=True)
+    if got.state == "absent":
+        data["found"] = False
+        return SkillResult(True, f"No, {what} is not on the calendar in {label}: {seen}. Tell the user that this day "
+                           "was read from start to end. Do not make it again unless they ask.", data, seen=seen,
+                           read_only=True)
+    data["why"] = got.why
+    return SkillResult(True, f"Not known whether {what} is on the calendar in {label}: {got.why}. Never say it is not "
+                       "there: tell the user what could not be read, or open that day on the screen, scroll to its "
+                       "time and look.", data, seen=seen, read_only=True)
+
+
+def _describe(args: dict[str, Any]) -> str:
+    title = " ".join(str(args.get("title") or "").split())
+    return fmt("Look for \"{title}\" on the calendar.", title=title) if title else N_("Look for the event on the calendar.")
+
+
+register(FunctionSkill(
+    NAME,
+    "Is an event on the calendar? Opens the Teams or Outlook calendar on its day, reads the whole day and brings the "
+    "event into view; changes nothing. For \"go to the calendar and verify\", \"is it there?\", \"double check it\".",
+    {"type": "object", "properties": {
+        "title": {"type": "string", "maxLength": events.MAX_TITLE,
+                  "description": "Left out: the event made last in this conversation."},
+        "when": {"type": "string", "maxLength": 200,
+                 "description": "The user's own words for its day and time; left out for the event just made."},
+        "app": {"type": "string", "enum": list(events.APPS), "description": "Only a calendar the user named."}},
+     "additionalProperties": False},
+    _check, _describe, lambda args, ctx: SAFE, read_only=True,
+))

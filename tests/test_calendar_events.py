@@ -428,7 +428,10 @@ def test_the_catalogue_grew_by_exactly_the_new_line():
                         budget=CATALOGUE_BUDGET - len(line.encode()) - 1)
     assert [l for l in text.splitlines() if l != line] == without.splitlines()
     # + 4: office.excel_chart's series and separate; + 60: office.word_rewrite's line (tests/test_word_rewrite.py)
-    assert CATALOGUE_BUDGET == 7_589 + 4 + 60 + len(line.encode()) + 1
+    # + the line of office.calendar_check, which only looks (22 Dec): 75
+    check, = [l for l in text.splitlines() if l.startswith("office.calendar_check(")]
+    assert check == "office.calendar_check(title?, when?, …): Is an event on the calendar?…"
+    assert CATALOGUE_BUDGET == 7_589 + 4 + 60 + len(line.encode()) + 1 + len(check.encode()) + 1
 
 
 def test_the_rules_send_every_new_event_to_the_skill():
