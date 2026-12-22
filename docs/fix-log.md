@@ -118,6 +118,67 @@ and opening several pages. A request that shares words with a wrong job still pa
 Excel and does more).
 
 ---
+
+---
+
+## 2026-12-22: An English speaker never hears Arabic: the cause is gone, and the net no longer runs out
+Status: Fixed (branch `claude/language-stays-9a95c6`; not merged yet).
+**Seen** (22 Dec 11:29, Gemini Live, language Auto, display English, web search on): a question in English about Bitcoin
+was answered in Arabic. It was corrected twice, then the third Arabic answer played in full. The second wrong turn also
+started a job nobody asked for, and with that the question was forgotten.
+**Why:**
+1. The slip came from Voxling's own instruction. After a Google search the model takes the language of its answer from
+   the languages the instruction names, not from the voice it heard. With Auto the instruction carried a paragraph about
+   Arabic dialects for everybody. Measured live with spoken questions, 28 runs of the old code: 15 of the 24 that
+   search (gold, a share, oil, an event) began in Arabic or, once, in Thai; Bitcoin without a search 0 of 4. With
+   that paragraph taken out 0 of 27; with web search off 2 of 16; with English chosen in Settings 0 of 16.
+   `languageCode` "en-US" alone did nothing (9 of 16). The old "if you can't tell, use English" did the same to the
+   others: without the dialects, Arabic, Spanish, French and Dutch speakers got English in 6 of 7.
+2. The net gave up: two corrections a request, and the next wrong answer was simply played.
+3. A tool call in a wrong turn counted as the answer, so the question was dropped.
+4. The net had holes: nothing was watched while the user's language was not known yet (a short first line), a script
+   Voxling has no name for (Thai) counted as fine, held words were let go after 2 seconds, a turn of one or two words
+   passed, and "don't speak Arabic to me" counted as a request for Arabic.
+**What changed** (`brain/live/prompt.py`, `session.py`, `keep_language.py`, `gemini.py`; no new setting):
+1. With Auto the instruction names no language and no dialect: speak the language of the words you hear, also after a
+   search. An Arabic speaker's dialect rule goes to the model as a quiet note once they are heard in Arabic.
+2. A turn in the wrong language is never played, however often it happens. Its audio waits for its first words, which
+   come in the same message (48 of 49 turns; once 16 ms later), so an ordinary answer does not wait. Words that look
+   wrong are never let go by the clock.
+3. What happens then: one note with the question; if that turn is wrong too, a new Gemini session (about 1 s) with the
+   language pinned in its instruction and its voice, without the words nobody heard, and the question asked there; if
+   that fails too, one line on the screen says so, and no more tries for that request. A correction that gets no answer
+   within 6 seconds goes to the next step.
+4. The question is kept until the answer to it was heard. A tool call in a wrong turn takes the correction and the
+   question along with its result.
+5. Real changes of language are followed. The first answer after one is checked against the line: an English answer to
+   a clearly Arabic question, or an Arabic answer to a line with Arabic letters but no Arabic words (accented English can
+   be written down that way; not seen in these runs), is not played. The model, which hears the voice, is asked once to speak the
+   language it heard, and its next answer is played. Without this the first Arabic question after an English answer
+   got an English one in 7 of 14 live runs; Arabic to English was right in 2 of 2.
+6. "Don't speak Arabic", "why did you answer in Arabic?" (five languages) are no longer requests for it.
+**Live, after** (`gemini-4-live`, real `LiveSession`, no real devices): English questions began in another language in 0
+of 40 (34 of them ones that search), Arabic ones 0 of 8, Spanish 0 of 1, French 1 of 3, Dutch 2 of 3 (into English, not
+heard). After a change from English to Arabic the question in point 5 was needed in 2 of 3 runs, and both then got the
+Arabic answer. With the slip forced (the instruction told to speak Arabic), 3 of 3 runs slipped twice, 0.0 s of
+Arabic was heard, and the whole English answer followed 6.6 to 6.8 s after the question.
+**First sound,** median, before and after: questions that search 1.73 s and 1.73 s, Bitcoin 0.91 s and 0.95 s.
+**Cost:** $1.99 on the Gemini key.
+**Tests:** `tests/test_live_language_never_wrong.py` replays this conversation over the real Gemini backend and a local
+stand-in for the service (three Arabic turns and a tool call; no Arabic heard, the English answer heard), and covers a
+model that never gets it right, Thai, one-word turns, halfway changes, no answer, a restart in the middle of a job, and
+real changes between English, Arabic, Spanish, French and Dutch. Tests that pinned the old behaviour follow the new
+one. `scripts/language_probe.py` measures the slips.
+**Still heard:** a title or a name in another script inside a sentence (up to 45 letters); an answer in the earlier
+language right after a real change, when the model gives it twice; an answer in Italian, Portuguese, Turkish or another
+language in Latin letters that Voxling has no word list for; audio whose words do not come at all within 1 second.
+**Not covered:** French and Dutch questions that search still often begin in English. It is not heard, but the right
+answer then comes some seconds later. OpenAI Realtime and the chat-model voice can't start again with the language
+pinned: two notes, then the line on the screen; both were checked with stand-ins only. What the user says during the 1
+second of a restart is lost, as in any reconnect. A real microphone was not used.
+
+---
+
 ## 2026-12-22: GitHub's test runs failed because of three tests
 Status: Pushed. Only tests changed; Voxling itself was never affected.
 **Seen:** the Tests run on GitHub ended without a result (heap corruption, 0xc0000374) in
