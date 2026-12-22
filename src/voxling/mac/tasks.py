@@ -10,9 +10,11 @@ class LocalTask(QThread):
     result = Signal(object)
     update = Signal(str, str)
 
-    def __init__(self, fn):
+    def __init__(self, fn, *, partial=False):
         super().__init__()
         self.fn = fn
+        # The operation watches Stop itself and then says how far it got, so its result still counts.
+        self.partial = partial
         self.stopped = False
 
     def stop(self):
@@ -24,7 +26,7 @@ class LocalTask(QThread):
         try:
             if not self.stopped:
                 value = self.fn()
-                if not self.stopped:
+                if self.partial or not self.stopped:
                     self.result.emit(value)
         except MacActionError as error:
             self.update.emit("error", str(error))

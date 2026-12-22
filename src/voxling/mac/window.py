@@ -513,6 +513,7 @@ class Window(QWidget, Features):
         job, self.job = self.job, None
         if job.stopped:
             self.status.setText("Stopped" if not self._local else "Stopped waiting. Check the destination app.")
+        partial = self._local and job.partial
         job.deleteLater()
         if self._local:
             self._local = False
@@ -521,7 +522,7 @@ class Window(QWidget, Features):
             self._busy(False)
             if self._closing:
                 self.close()
-            elif follow and not job.stopped and not self._error:
+            elif follow and (partial or not job.stopped) and not self._error:
                 callback, result = follow
                 callback(result)
             return

@@ -325,3 +325,29 @@ def test_safari_export_requires_explicit_approval_and_never_uses_ai(panel, monke
     submit(panel, "Safari to Word", "https://example.com")
     assert calls == [(("https://example.com/",), tmp_path, False)]
     assert panel.response.toPlainText() == "Saved 1 of 1"
+
+
+def test_stop_during_an_export_still_says_what_was_saved(panel, monkeypatch, tmp_path):
+    started = []
+
+    def export(urls, folder, cancelled):
+        started.append(urls)
+        end = time.monotonic() + 3
+        while not cancelled() and time.monotonic() < end:
+            time.sleep(.005)
+        return "Stopped. Saved 1 of 2"
+
+    monkeypatch.setattr(features, "export_pages", export)
+    monkeypatch.setattr(features.QFileDialog, "getExistingDirectory", lambda *args: str(tmp_path))
+    monkeypatch.setattr(QMessageBox, "exec", lambda *_: QMessageBox.Yes)
+    panel.mode.setCurrentText("Safari to Word")
+    panel.input.setText("https://example.com https://example.org")
+    panel.submit.click()
+    end = time.monotonic() + 3
+    while not started and time.monotonic() < end:
+        QApplication.processEvents()
+    panel.stop()
+    finish(panel)
+    QApplication.processEvents()
+    assert panel.response.toPlainText() == "Stopped. Saved 1 of 2"
+    assert panel.status.text() == "Export results"
