@@ -206,7 +206,7 @@ def test_the_retry_texts_carry_the_english_reminder():
     from voxling.brain.live import session as live
 
     source = inspect.getsource(live.LiveSession)
-    for name in ("REPLY_TEXT", "RETRY_TEXT", "UNFINISHED_TEXT", "NOT_DONE_TEXT", "UNCONFIRMED_TEXT", "ASK_TEXT",
+    for name in ("REPLY_TEXT", "RETRY_TEXT", "UNFINISHED_TEXT", "NOT_DONE_TEXT", "OUT_OF_VIEW_TEXT", "UNCONFIRMED_TEXT", "ASK_TEXT",
                  "NEXT_TEXT", "STRONG_TEXT"):
         # Sent at once (``_send_text_safe(NAME...``), or built first (``text = NAME.format(...)``) and sent below.
         sent = [line for line in source.splitlines()

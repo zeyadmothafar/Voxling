@@ -166,6 +166,14 @@ NOT_DONE_TEXT = ("(Voxling: you said it is done, but the screen does not show it
                  "sentence that it is not done yet, then do it another way: a skill if one fits (for example "
                  "office.excel_chart_update for a chart, office.do for anything else in Office), else look at the screen first. Never say it is done "
                  "until a result or a check shows it.)")
+# The same "no" about a window that scrolls (``tools.PART_IN_VIEW``): finished work that is scrolled away looks exactly
+# like work that was never done (22 Dec 2026: 4 of 4 finished changes out of view got a confident no, 16 of 16 in
+# view, small, blurry or without readable controls got a yes). So it is looked for first, and never just done again.
+OUT_OF_VIEW_TEXT = ("(Voxling: you said it is done, but the part of the window in view does not show it: \"{request}\". {why}"
+                    "The window scrolls, so it may be further up or down. First bring that place into view (or read it "
+                    "with a skill) and check it. If it is there, tell the user it is done; if the place is in view and "
+                    "it is not there, do it another way. Until then never say it is done, and never do it a second time "
+                    "without looking.)")
 UNCONFIRMED_TEXT = ("(Voxling: you said it is done, but nothing could confirm it: the screen does not show it clearly "
                     "and no result read the change back. Tell the user in one short sentence what you did and that "
                     "you could not confirm it worked. Do not repeat the steps.)")
@@ -3278,9 +3286,12 @@ class LiveSession:
         self._update_state()
         why = " ".join(str((result or {}).get("why") or "").split())[:200]
         self._timing_reminded()
-        await self._send_text_safe(NOT_DONE_TEXT.format(request=request[:300].replace('"', "'"),
-                                                        why=f"What the screen shows: {why} " if why else "")
-                                   + self._language_reminder())
+        quoted, why = request[:300].replace('"', "'"), f"What the screen shows: {why} " if why else ""
+        if (result or {}).get("hint"):
+            text = OUT_OF_VIEW_TEXT.format(request=quoted, why=why)
+        else:
+            text = NOT_DONE_TEXT.format(request=quoted, why=why)
+        await self._send_text_safe(text + self._language_reminder())
 
     async def _nudge_if_silent(self, progress: int) -> None:
         """Gemini Live sometimes takes a tool result and never answers: the orb then waits for

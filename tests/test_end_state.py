@@ -512,6 +512,63 @@ def test_part_of_the_work_may_be_told_but_never_as_all_of_it(text, claims):
     assert done_claim.claims_all(text) is claims
 
 
+@pytest.mark.parametrize("scrolls", [True, False])
+def test_a_no_about_a_window_that_scrolls_is_looked_for_before_it_is_done_again(scrolls):
+    """Finished work that is scrolled away looks like work never done: the model brings it into view first."""
+    from voxling.brain.live.tools import PART_IN_VIEW
+
+    async def main():
+        h = live.make()
+        judge = Judge(unfinished=0.1, claims_done=0.9)
+        h.deps.decider = lambda: judge
+        checks: list = []
+
+        async def act(name, args):
+            return {"ok": True, "status": "done"}
+
+        async def check(args):
+            checks.append(args)
+            return {"answer": "no", "why": "The row is not shown.", **({"hint": PART_IN_VIEW} if scrolls else {})}
+
+        h.session.tools.call, h.session.tools.check = act, check
+        await h.session.start()
+        await live.say_line(h, "Change the March rent to 1250")
+        await live.call_tool(h, "act", call_id="a1")
+        h.backend.push(LiveEvent("transcript_out", text="Done, the rent is changed.", final=True))
+        h.backend.push(LiveEvent("turn_complete"))
+        await live.until(lambda: any("The row is not shown." in t for t in h.backend.texts))
+        note = next(t for t in h.backend.texts if "The row is not shown." in t)
+        assert ("First bring that place into view" in note) is scrolls and ("they did not make the change" in note) is not scrolls
+        assert len(checks) == 1 and "ever say it is done" in note
+        await h.session.stop()
+
+    live.run(main())
+
+
+@pytest.mark.parametrize("seen, outcome", [("yes", "verified"), ("no", "not_verified"), ("unsure", "not_verified")])
+def test_a_change_nothing_can_read_back_is_looked_for_once(monkeypatch, seen, outcome):
+    model = ScriptModel([[fcall("office.do")], [fcall(job_worker.FINISH, ok=True, summary="The border is red.")]])
+    unread = SkillResult(True, "Ran it.", {"unconfirmed": "not read back"})
+
+    async def main():
+        h, _made = _brain(monkeypatch, model, {"office.do": _skill("office.do", unread)})
+        checks: list = []
+
+        async def check(args):
+            checks.append(args)
+            return {"answer": seen, "why": "x"}
+
+        h.session.tools.check = check
+        await h.session.start()
+        await _say(h, "Give the table a red border")
+        assert (await _hand(h, "Give the table a red border", "d1"))["started"] is True
+        await live.until(lambda: h.session.task_outcomes == [outcome])
+        assert len(checks) == 1 and checks[0]["strict"] is True
+        await h.session.stop()
+
+    live.run(main())
+
+
 # --------------------------------------------------------------------------- 8. a real, hidden Excel of its own
 
 
