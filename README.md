@@ -442,7 +442,7 @@ something that's labelled in an unusual way. Use it only while you watch.
 
 | What | Where |
 |---|---|
-| Settings | `%APPDATA%\Voxling\settings.json` |
+| Settings | `%APPDATA%\Voxling\settings.json` (its copy: `settings.json.bak`) |
 | History, memory, spending and logs | `%LOCALAPPDATA%\Voxling\` |
 | Keys and sign-ins | Windows Credential Manager, entries starting with `Voxling:` |
 

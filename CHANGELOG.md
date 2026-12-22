@@ -13,6 +13,15 @@ draft releases.
 
 ### Added
 
+- **A damaged file no longer resets Voxling.** Your settings, workflows,
+  personal memory and connections each have a copy beside them. When a file is
+  damaged (a power cut, a full disk) Voxling restores it from the copy, keeps
+  the damaged one, and tells you once. If there is no copy, your settings start
+  again but blocked apps, private mode and spending limits are kept where they
+  can still be read, and Voxling says what to check. A file another program is
+  using is waited for and never written over. Deleting a memory or your data
+  deletes the copies too.
+
 - **Voxling never says "done" before it is checked.** While a job runs, or when
   a step couldn't be checked, Voxling holds its voice for about a second until
   it knows what it is about to say, so a "done" that nothing verified is never
