@@ -594,11 +594,16 @@ class ScreenWorker:
     @staticmethod
     def _kind(a: Action, seen: Element | None) -> str:
         """The kind of risk a step the model wants allowed is about, as the safety gate names it."""
-        if seen is not None and label_risk(seen.name, seen.role):
-            return label_risk(seen.name, seen.role)
-        if a.name in _KEY_ACTIONS and "delete" in {_key_name(k) for k in _keys_arg(a.args)}:
+        kinds = [label_risk(seen.name, seen.role) if seen is not None else "", label_risk(a.intent),
+                 label_risk(a.confirm)]
+        found = [k for k in kinds if k]
+        others = [k for k in found if k != "delete"]
+        if others:  # a deletion that tells other people, or a payment: a yes to a deletion alone does not cover it
+            return others[0]
+        if found or _DELETING.search(f"{a.intent} {a.confirm}") or (
+                a.name in _KEY_ACTIONS and "delete" in {_key_name(k) for k in _keys_arg(a.args)}):
             return "delete"
-        return label_risk(a.intent) or label_risk(a.confirm) or consent.OTHER
+        return consent.OTHER
 
     async def _ask_risk(self, a: Action, shot: Shot, ids: dict[str, Element] | None = None
                         ) -> tuple[bool, ActionResult | None]:
@@ -912,7 +917,7 @@ class ScreenWorker:
         if mode in ("dry-run", "guide"):
             return WorkerOutcome(state="refused", summary=("Screen jobs act on the screen, and the current mode "
                                                              "does not act."))
-        first = await self.shoot()
+        first = await self._look()  # an app builds its list of controls when it is first asked for it
         shot = first
         title = (first.window.title if first.window is not None else "") or ""
         self.progress(f'Working on it in "{title[:60]}".' if title else "Working on it.",
@@ -1038,7 +1043,7 @@ class ScreenWorker:
                         return WorkerOutcome(state=state, turns=turn_no, summary=result.detail or result.error)
                     break
                 await self._settle(shot, acted_at)
-                new = await self.shoot()
+                new = await self._look() if _names(shot) else await self.shoot()
                 self._picked(a, seen, shot)
                 stray = self._stray_field(a, seen, shot, new)
                 if stray is not None:
@@ -1066,6 +1071,15 @@ class ScreenWorker:
                 shot = new
                 if stray is not None:
                     break  # whatever came after it was planned on something else
+                if a is turn.actions[-1] and self.consent.finished() and not _SEVERAL.search(job):
+                    # What the user said yes to is gone from the screen, and the job names one thing: look at once
+                    # whether that was it, without a reply of the model only to say so.
+                    answer, why = await self._check(job, first, shot)
+                    if answer == "yes":
+                        self.progress("Done, and checked on the screen.", force=True)
+                        return WorkerOutcome(state="done", turns=turn_no, checked="yes", summary=why or "Done.")
+                    history.append(f"{len(history) + 1}. (Voxling looked: that went through, and the job is not all "
+                                   f"done yet: {why})")
             if look_again or (shot is before and acted):
                 shot = await self.shoot()
             if any(a.name not in (FINISH, ZOOM) for a in turn.actions):
@@ -1076,6 +1090,14 @@ class ScreenWorker:
                                              "stopped without finishing the job.")
         return WorkerOutcome(state="failed", turns=self.max_turns, ended="gave_up",
                              summary="Voxling ran out of steps before the screen job was done.")
+
+    async def _look(self) -> Shot:
+        """The window now; once more when its controls could not be read (an app that is busy redrawing)."""
+        shot = await self.shoot()
+        if not _names(shot):
+            await asyncio.sleep(READ_AGAIN_S)
+            shot = await self.shoot()
+        return shot
 
     async def _settle(self, shot: Shot | None = None, since: float | None = None) -> None:
         """Let the window react to an action: until it changed and then held still for
@@ -1112,9 +1134,14 @@ class ScreenWorker:
             return "unsure", "the check did not answer"
 
 
+# A job with more than one part, in the languages Voxling speaks: only the model knows when all of it is done.
+_SEVERAL = re.compile(r"[;\n]|\b(?:and|then|both|all|each|every|also|two|three|y|luego|ambos|todos|cada|et|puis|tous|toutes|"
+                      r"chaque|en|dan|beide|alle|elke)\b|(?<!\w)(?:ثم|كل|جميع|وبعد\w*)(?!\w)|\sو\w", re.I)
+_DELETING = re.compile(r"\bdelet(?:e|es|ed|ing|ion)\b|\bremov(?:e|es|ed|ing|al)\b", re.I)  # in the model's own words
 _KEY_ACTIONS = frozenset({"press_key", "key_down", "key_up", "hotkey"})
 # Keys that leave what is picked as it is: what they do is done to that very thing.
 _KEEPS_PICK = frozenset({"escape", "delete", "enter", "f2", "apps", "menu", "contextmenu", "shift", "ctrl", "alt"})
+READ_AGAIN_S = 0.4
 LOOK_AGAIN = "The user used the mouse or keyboard and then said continue: look at the screen as it is now, then go on."
 _STRAY_LEFT = (" It opened a text box on the name (a second click on something selected renames it), which was not "
                "meant: Voxling pressed Escape and {kept}. Do not click it again: use its card, a toolbar button or "
