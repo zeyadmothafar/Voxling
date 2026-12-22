@@ -736,7 +736,9 @@ class SkillRunner:
         self.gate = gate
         self._registry = registry
         self.drafts = DraftTracker()
-        self._when_asked: tuple[DraftTracker, str] | None = None  # the request that led to a question about an event's time
+        # the request that led to a question about an event's time, the question, and the exact times it named
+        self._when_asked: tuple[DraftTracker, str, tuple] | None = None
+        self._when_heard: set = set()  # exact times the user was asked about and answered: not asked about again
         self._last_deck = ""
         self._deck_time = 0.0
         self.powerpoint_open = _powerpoint_open  # tests replace this
@@ -905,6 +907,9 @@ class SkillRunner:
         from .when import WhenAsk, WhenError, parse_when, question
 
         drafts = self.drafts
+        last = getattr(self, "_when_asked", None)
+        if last and last[0] is not drafts:
+            self._when_heard.update(last[2])
         heard = getattr(drafts, "request", "") or ""
         if heard and name == "office.calendar_event" and args.get("app") in (None, "", "auto"):
             named = events.named_in(heard)  # "my Gmail calendar" with Teams in front: Google Calendar
@@ -941,8 +946,10 @@ class SkillRunner:
         except Exception:  # noqa: BLE001 - the skill says what is wrong with it
             pass
         if mine is not None and said is not None and mine.start == said.start:
+            self._say_day_first(said if said.interpreted else mine)
             return args
         if plain and (mine is None or not said.interpreted):
+            self._say_day_first(said)
             log.info("skill office.calendar_event: the day and time %s from the user's words",
                      "were missing; taken" if not given else "differ from the call's; taken")
             args["when"] = f"{said.start:%Y-%m-%d %H:%M}"
@@ -971,14 +978,28 @@ class SkillRunner:
             ask = WhenAsk("The user has not answered yet.", "check", (mine.start,))  # the model answered itself
         if ask is not None:
             raise ask
+        if mine is not None:
+            self._say_day_first(mine)
         return args
+
+    def _say_day_first(self, w: Any) -> None:
+        """Words that had to be worked out ("next week Tuesday", "tonight at 12"): the user hears the exact day and time
+        and says yes before anything is saved. Plain words ("tomorrow at 4pm") are never asked about, nor is a time that
+        an answered question already named."""
+        from .when import WhenAsk
+
+        if not w.interpreted or w.start in self._when_heard:
+            return
+        lasts = f" It lasts {int((w.end - w.start).total_seconds() // 60)} minutes: give that duration again." \
+            if w.said_length else ""
+        raise WhenAsk(f"The day was worked out from the user's words ({w.interpreted}).{lasts}", "check", (w.start,))
 
     def _ask_when(self, name: str, ask: Any) -> dict:
         """Nothing is made: the user is asked for the day and time."""
         from .when import question
 
         text = question(ask)
-        self._when_asked = (self.drafts, text)
+        self._when_asked = (self.drafts, text, tuple(ask.options or ()))
         log.info("skill %s: the day or time was not sure (%s): asking", name, ask.kind)
         return self._result(name, "-", ASKING, SkillResult(
             False, f"Not done and nothing was opened. {ask} Ask the user exactly this one short question, in their "
