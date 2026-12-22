@@ -1,0 +1,1016 @@
+"""Delete, move or rename an event in Google Calendar, on its page in Chrome, Edge or Brave.
+
+The Google side of ``calendar_change`` (``office.calendar_event`` with action "delete" or "change"): the same rules, the
+same one question, the same look afterwards; UI Automation only, never the pointer or a key.
+
+What is known of the page, and from where (22 Dec 2026; the user's own calendar was never opened for this):
+
+* its addresses: ``/calendar/u/0/r/week/2026/12/22`` (day, week, month, agenda; ``eventedit/<id>``: an event's page). The
+  address of the page says which view and day it shows, in every language, and opens a day by itself;
+* an event is a button whose name is the line Google writes for screen readers: "10pm to 10:30pm, dummy event, Sam Lee,
+  No location, December 22, 2026" ("Van 22:00 tot 22:30, ...", "De 22:00 a 22:30, ..."). "Accepted" or "Needs RSVP" is in
+  it only when other people are in the event;
+* Google's help pages name "Delete event" (someone else's event: "Remove from this calendar", which tells the organiser),
+  "This event", "This and following events", "All events", "Save", and say that a deleted event stays 30 days in the
+  trash and leaves the other guests' calendars too.
+
+The names of the other controls (the pencil, the form's fields, "Don't send") are what Google Calendar is known to show;
+in some languages they are the likely translation. So nothing rests on one name: a control that is not found, a card
+that does not name the event, a radio button that does not say it is chosen or a field that does not read as asked ends
+the job with nothing changed, or with the form open and not saved, and the result says which.
+
+An email to other people is sent only when the user asked for it in their own words, and the question said so.
+
+The log gets structure only: never a title, a name or an address.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import threading
+import time
+import unicodedata
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from typing import Any, Callable
+
+from voxling.core.text import N_, marked
+
+from . import browsers, events
+from . import calendar_change as ch
+from . import calendar_check as cc
+from .base import SkillContext
+from .when import long_day, normalize
+
+log = logging.getLogger("voxling.skills.google_calendar")
+
+HOST = "calendar.google.com"  # tests have a page of their own
+HOME = "https://calendar.google.com/calendar"
+LABEL = events.LABELS["google"]
+
+LOOK_S = 45.0  # finding the event before the question, a page that has to load included
+ACT_S = 25.0  # opening the event, pressing Delete or filling its page, and Google's own questions, at most
+LOAD_S = 15.0  # a page that was opened by its address
+SETTLE_S = 1.2  # entries come a moment after the day
+FRESH_S = 6.0  # ... and later when the page has just loaded
+STILL_S = 1.2  # a page that has just loaded is read when it has not changed for so long
+OPEN_S = 2.5  # an event's card
+FORM_S = 8.0  # an event's page
+FILL_S = 1.5
+SAVED_S = 6.0  # the saved event showing on the calendar
+TURN_S = 2.5
+MAX_STEPS = 10  # presses of next / previous; a day further away is opened by its address
+
+SIGNED_OUT = "Google Calendar did not open on that day; the user may have to sign in there first"
+
+_w = ch._words
+_DELETE = ch._DELETE | _w("delete event", "حذف حدث|حذف الحدث", "eliminar el evento", "afspraak verwijderen|de afspraak verwijderen")
+# On someone else's event: it comes off the user's calendar only, and the organiser hears that they declined.
+_REMOVE = _w("remove|remove event|remove from this calendar|remove from calendar",
+             "إزالة|إزالة الحدث|إزالة من هذا التقويم|إزالة الحدث من هذا التقويم|إزالة حدث من هذا التقويم",
+             "quitar|eliminar de este calendario|quitar de este calendario", "retirer|retirer de cet agenda",
+             "uit deze agenda verwijderen")
+_EDIT = ch._EDIT | _w("edit event", "تعديل الحدث|تعديل حدث", "editar el evento", "modifier l'événement",
+                      "afspraak bewerken|de afspraak bewerken")
+_MORE = ch._MORE | _w("options|more actions", "خيارات|المزيد من الإجراءات|مزيد من الإجراءات", "opciones|más acciones",
+                      "options|autres actions", "opties|meer acties")
+_THIS = ch._THIS | _w("this event", "هذا الحدث", "este evento", "cet événement", "deze afspraak|alleen deze afspraak")
+_ALL = ch._ALL | _w("all events", "جميع الأحداث|كل الأحداث", "todos los eventos", "tous les événements", "alle afspraken")
+_AFTER = _w("this and following events", "هذا الحدث والأحداث التالية|هذا الحدث وجميع الأحداث اللاحقة|هذا الحدث وما يليه من أحداث",
+            "este evento y los siguientes|este y los siguientes eventos|este evento y los posteriores",
+            "cet événement et tous les suivants|cet événement et les suivants", "deze en volgende afspraken")
+_OK = _w("ok", "حسنا|موافق|تم", "aceptar|ok", "ok|valider", "ok|oké")
+_BACK = ch._KEEP | _w("back to editing|go back|dismiss|cancel", "الرجوع إلى التعديل|العودة إلى التعديل|متابعة التعديل|رجوع|إلغاء",
+                      "volver a editar|volver a la edición|seguir editando|cancelar",
+                      "revenir à la modification|retour à la modification|reprendre la modification|annuler",
+                      "terug naar bewerken|terug|annuleren")
+_CLOSE = _w("close", "إغلاق|اغلاق", "cerrar", "fermer", "sluiten")
+_CARD = _DELETE | _REMOVE | _EDIT  # one of these is on every card Voxling can use
+_SEND = _w("send", "إرسال", "enviar", "envoyer", "verzenden|sturen|versturen")
+_DONT_SEND = _w("don't send|do not send", "عدم الإرسال|لا ترسل|بدون إرسال", "no enviar", "ne pas envoyer",
+                "niet verzenden|niet sturen|niet versturen")
+
+_GUESTS = re.compile(r"\b(?:guests?|invitees?|attendees?|invitados?|asistentes?|invites?|participants?|gasten|gast|genodigden?|"
+                     r"deelnemers?)\b|المدعو|مدعو|ضيف|ضيوف|الحضور")
+# How the user answered, in an event's own line: there only when other people are in it.
+_ANSWERED = _w("accepted|declined|maybe|tentative|needs rsvp|awaiting|invited",
+               "تم القبول|مقبول|تم الرفض|ربما|بانتظار الرد|يلزم الرد", "aceptado|rechazado|quizás|pendiente de respuesta",
+               "accepté|refusé|peut-être|en attente de réponse", "geaccepteerd|afgewezen|misschien|rsvp nodig")
+_REPEATS = re.compile(
+    r"\b(?:(?:daily|weekly|monthly|annually|yearly|every (?:\d+ )?(?:other )?(?:days?|weeks?|weekdays?|months?|years?|mon|tue|wed|thu|"
+    r"fri|sat|sun)\w*|todos los (?:dias|meses|anos|lunes|martes|miercoles|jueves|viernes|sabados|domingos)|todas las semanas|"
+    r"cada (?:\d+ )?(?:dias?|semanas?|mes|meses|ano|anos)|semanalmente|diariamente|mensualmente|anualmente|"
+    r"(?:tous|toutes) les (?:\d+ )?(?:jours|semaines|mois|ans|lundis|mardis|mercredis|jeudis|vendredis|samedis|dimanches)|"
+    r"chaque (?:jour|semaine|mois|annee)|dagelijks|wekelijks|maandelijks|jaarlijks|"
+    r"(?:elke|iedere|om de) (?:\d+ )?(?:dag|dagen|week|weken|werkdag|maand|maanden|jaar))\b)|"
+    r"يوميا|اسبوعيا|شهريا|سنويا|كل (?:\d+ )?(?:يوم|ايام|اسبوع|اسابيع|شهر|اشهر|سنه)|يتكرر|متكرر")
+
+# "... and tell them", "send the guests a cancellation": only then does an email go to them.
+_TELL = re.compile(
+    r"\b(?:tell|notify|inform|email|e-mail|message)\s+(?:them|everyone|everybody|all|the|my|our|guests?|people|others?|attendees|"
+    r"invitees)\b|\blet\s+(?!me\b|us\b)(?:\w+\s+){1,3}know\b|"
+    r"\bsend\s+(?:(?:them|everyone|the guests|out|the|a|an)\s+)*(?:cancell?ations?|updates?|emails?|e-mails?|notifications?|invites?|"
+    r"notices?)\b|"
+    r"\b(?:avis(?:a|ale|ales|ar|arles)|notifica(?:r|les|rles)?|informa(?:les|r|rles)?|envia(?:les)?\s+(?:un|una|el|la)|diles|"
+    r"mandales)\b(?!\s+cuando)|"
+    r"\b(?:previens|prevenir|prevenez|avertis|avertir|avertissez|informe[rz]?|envoie|dis-leur)\b(?!-moi)|"
+    r"\b(?:laat\s+(?!me\b|mij\b|ons\b)(?:\w+\s+){1,3}weten|(?:informeer|verwittig|stuur|vertel)\s+(?:ze|hen|hun|iedereen|de|een))\b|"
+    r"(?:خبر|بلغ|اخبر|ابلغ|اعلم|راسل)(?:و|ي)?(?:هم|هن|\s+(?:ال|كل)\w+)|(?:ارسل|ابعت|ابعث)\s*(?:لهم|لهن|للكل|للجميع|للمدعو\w*|اشعار\w*|رساله)")
+_UNTOLD = re.compile(
+    r"\b(?:don'?t|do not|dont|without|never|no need to|not|no|sin|sans|ne|n'|pas|niet|zonder|geen)\b(?:\s+\w+){0,3}\s*$|"
+    r"(?<!\w)(?:لا|ما|بدون|من غير|من دون|بلا)(?:\s+\w+){0,2}\s*$")
+_NOTHING = re.compile(r"\s*(?:(?:them|guests|gasten|invites|invitados)\s+)?(?:no|nothing|nada|ningun|rien|pas|aucun|geen|niets?)\b")
+
+
+def wants_told(request: str) -> bool:
+    """Did the user ask, in their own words, that the other people in the event are told?"""
+    text = normalize(request)
+    for m in _TELL.finditer(text):
+        if not _UNTOLD.search(re.split(r"[,.;]| and | but | y | et | en | mais | maar ", text[:m.start()])[-1]) \
+                and not _NOTHING.match(text, m.end()):
+            return True
+    return False
+
+
+# "Delete the dummy event": the title that comes with the call is "dummy" as often as "dummy event".
+_KINDS = ("event", "meeting", "appointment", "evento", "reunion", "cita", "evenement", "rendez-vous", "afspraak", "vergadering",
+          "حدث", "الحدث", "اجتماع", "الاجتماع", "موعد", "الموعد")
+
+
+def same_names(title: str, request: str) -> list[str]:
+    """The names an event the user means by ``title`` can have, the likeliest first: as the user said it ("the budget
+    meeting"), the title as given, then the same but for a word like "event" or "meeting"."""
+    name, text = normalize(title), normalize(request)
+    words = name.split()
+    rest = " ".join(words[1:]) if words[:1] and words[0] in _KINDS else " ".join(words[:-1]) if words[-1:] and words[-1] in _KINDS else ""
+    if rest:
+        return [name, rest]
+    out = [n for k in _KINDS for n in (f"{name} {k}", f"{k} {name}")]
+    return [n for n in out if re.search(rf"(?<!\w){re.escape(n)}(?!\w)", text)] + [name] + out if name else []
+
+
+# --------------------------------------------------------------------------- the page's address
+
+
+_ADDRESS = re.compile(r"^https?://([^/]+)/calendar/(?:[ub]/(\d+)/)?r(?:/([a-z]+))?(?:/(\d{4})/(\d{1,2})/(\d{1,2}))?(?=[/?#]|$)", re.I)
+# "Google Calendar - Week of December 20, 2026", "Google Agenda - ...", "تقويم Google - ...": a tab's or a window's title.
+_TITLE = re.compile(r"^(?:\(\d+\) ?)?(?:google (?:calendar|agenda)|تقويم google)(?!\w)")
+
+
+def is_calendar_title(title: Any) -> bool:
+    return bool(_TITLE.match(normalize(title)))
+
+
+@dataclass(frozen=True)
+class Place:
+    """What the page's address says. ``kind``: day, week, month, agenda, ..., eventedit; "" = the calendar's own page."""
+
+    kind: str
+    day: date | None = None
+    account: str = ""
+
+
+def place_of(url: str) -> Place | None:
+    """The view and the day an address stands for; None when it is not Google Calendar's."""
+    m = _ADDRESS.match(str(url or ""))
+    if not m or m[1].casefold() != HOST:
+        return None
+    day = None
+    if m[4]:
+        try:
+            day = date(int(m[4]), int(m[5]), int(m[6]))
+        except ValueError:
+            pass
+    return Place((m[3] or "").casefold(), day, m[2] or "")
+
+
+def day_address(day: date, account: str = "") -> str:
+    return f"{HOME}/{'u/' + account + '/' if account else ''}r/day/{day.year}/{day.month}/{day.day}"
+
+
+# --------------------------------------------------------------------------- an event's line
+
+
+@dataclass
+class Entry:
+    item: Any
+    day: date | None  # the day it starts; None when its name gives none
+    at: str = ""  # HH:MM; "" for an all-day event
+    minutes: int = 0
+
+
+_ENTRY_ROLES = ("button", "row", "link", "cell", "checkbox")
+
+
+def read_entry(item: Any, title: str, near: date) -> Entry | None:
+    """The event an entry stands for when its name holds ``title`` as a whole, else None. The times stand before the
+    title, the date after it (both before it when it ends on another day); the title may come once more at the end."""
+    if item.role not in _ENTRY_ROLES or cc.title_in(item.name, title) != "exact":
+        return None
+    text, want = normalize(item.name), re.escape(normalize(title))
+    first = re.search(rf"(?:^|(?<=[,;:]))\s*{want}(?=\s*(?:$|[,;:]))", text) or re.search(want, text)
+    head = text[:first.start()]
+    tail = re.sub(rf"(?<!\w){want}(?!\w)", " ", text[first.end():])
+    said = re.sub(r"[\W_]+", "", head)
+    clocks = cc.clocks_of(head) if said else cc.clocks_of(tail)[:2]
+    days = cc.dates_of(head, near)[0] or cc.dates_of(tail, near)[0]
+    if not clocks and not days:
+        return None  # the event's name by itself, not its entry
+    several = len(days) > 1 and not cc.dates_of(head, near)[0]
+    minutes = 0
+    if len(clocks) > 1:
+        a, b = (int(c[:2]) * 60 + int(c[3:]) for c in clocks[:2])
+        minutes = (b - a) % 1440
+        if len(days) > 1 and not several:
+            minutes = (days[-1] - days[0]).days * 1440 + b - a
+    return Entry(item, days[0] if days and not several else None, clocks[0] if clocks else "", minutes)
+
+
+@dataclass
+class Found:
+    """What a look found. ``state``: found (``entries``: the ones that fit), other_time, absent, unknown (``why``)."""
+
+    state: str
+    entries: list[Entry]
+    why: str = ""
+    title: str = ""  # its name as the calendar spells it, when that is known
+
+    def look(self) -> cc.Look:
+        """The same as ``calendar_check`` tells it."""
+        e = self.entries[0] if self.entries else None
+        match = cc.Match(self.state, e.item, e.at, len(self.entries)) if e is not None else None
+        return cc.Look(self.state, self.why, match)
+
+
+class Hands(ch.Hands):
+    """``calendar_change``'s hands, and the browser's tabs."""
+
+    def tabs(self, hwnd: int) -> list[str]:
+        try:
+            return list(self.uia.browser_tabs(hwnd))
+        except Exception:  # noqa: BLE001 - a window that does not answer
+            return []
+
+    def to_tab(self, hwnd: int, fits: Callable[[str], bool]) -> bool:
+        tab = next((i for i in self.uia.page_items(hwnd).items if i.role == "tab" and fits(i.name)), None)
+        return tab is not None and bool(self.uia.act(tab, "select").ok)
+
+    def chosen(self, item: Any) -> bool | None:
+        return self.uia.is_selected(item)
+
+
+HANDS: Callable[[], Any] = Hands
+
+
+def _browser_windows() -> list[Any]:
+    """The browser windows the user's settings let Voxling look at, front first."""
+    return [w for w in browsers.WINDOWS() if str(getattr(w, "app", "")).lower() in browsers.WINDOW_APPS and cc._allowed(w)]
+
+
+class Page(ch._Window):
+    """One event on Google Calendar's page in one browser window."""
+
+    window: Any = None
+    names: tuple[str, ...] = ()  # ``same_names``, while the event is looked for
+    opened: str = ""  # the browser Voxling opened a page in, for the result
+    behind: bool = False  # its tab was behind another one, so the browser may be loading it again
+    still: frozenset[str] = frozenset()  # what was on the page beside the event, before its card opened
+
+    @property
+    def place(self) -> Place | None:
+        return place_of(self.page.url) if self.page is not None else None
+
+    # -- which window
+
+    def attach(self) -> bool:
+        """The window that shows Google Calendar: the page in front, else a tab that is open behind."""
+        windows = _browser_windows()
+        for behind in (False, True):
+            for w in windows[:4]:
+                if not behind and not is_calendar_title(w.title):
+                    continue
+                if behind:
+                    if is_calendar_title(w.title) or not any(is_calendar_title(t) for t in self.hands.tabs(w.hwnd)):
+                        continue
+                self.hands.front(w.hwnd)
+                if behind and not self.hands.to_tab(w.hwnd, is_calendar_title):
+                    continue
+                self.use(w)
+                if self.until(lambda _items: self.place is not None, TURN_S):
+                    self.behind = behind
+                    return True
+        return False
+
+    def use(self, window: Any) -> None:
+        self.window, self.hwnd, self.page = window, window.hwnd, None
+
+    # -- which events are there
+
+    def entry(self) -> Any:
+        fits = [e for e in self.entries(self.title, self.day) if e.at == self.at]
+        return fits[0].item if fits else None
+
+    def entries(self, title: str, day: date) -> list[Entry]:
+        """The events with exactly that name that start on ``day``, by time, each once."""
+        if self.page is None or self.place is None:
+            return []
+        shown = self.place.day if self.place.kind == "day" else None
+        out: list[Entry] = []
+        for item in self.page.items:
+            e = read_entry(item, title, day)
+            if e is None or (e.day or shown) != day:
+                continue
+            if not any(o.at == e.at and (o.item.screen_rect == item.screen_rect
+                                         or cc._overlap(o.item.screen_rect, item.screen_rect)) for o in out):
+                out.append(e)
+        return sorted(out, key=lambda e: e.at)
+
+    def judge(self, title: str, day: date, at: str) -> Found | None:
+        """What the page as last read says, or None when it takes another look or another view."""
+        if self.page is None or self.place is None:
+            return None
+        if not self.names:
+            return self._judge(title, day, at)
+        lines = [normalize(i.name) for i in self.page.items if i.role in _ENTRY_ROLES]
+        best = None
+        for name in dict.fromkeys(self.names):
+            if any(name in line for line in lines):
+                got = self._judge(name, day, at)
+                if got is not None and got.entries:  # as it is spelled there: a change that is undone puts it back so
+                    parts = re.split(r"[,،]", got.entries[0].item.name)
+                    got.title = next((p.strip() for p in parts if normalize(p) == name), "" if name == normalize(title) else name)
+                if got is not None and got.state == "found":
+                    return got
+                best = best or got
+        return best
+
+    def _judge(self, title: str, day: date, at: str) -> Found | None:
+        named = self.entries(title, day)
+        timed = [e for e in named if e.at]
+        fits = [e for e in timed if e.at == at] if at else timed
+        # A day and a week show every hour of a day; the other views can leave some of its events out.
+        whole = self.unit() in ("day", "week")
+        if fits and (at or whole):
+            return Found("found", fits)
+        if timed and whole:
+            return Found("other_time", timed)
+        if named and whole:
+            return Found("unknown", [], "it is an all-day event there, which Voxling does not change this way")
+        return None
+
+    def fits(self, title: str, day: date, at: str) -> Found | None:
+        """``judge``, when the event is there as asked; anything else may still be loading."""
+        got = self.judge(title, day, at)
+        return got if got is not None and got.state == "found" else None
+
+    def unit(self) -> str:
+        """day, week, month...: from the address, else from the names of next and previous."""
+        if self.place is None:
+            return ""
+        if self.place.kind:
+            return self.place.kind
+        view = cc.view_of(self.page, events.NOW().date())
+        return view.unit if view is not None else ""
+
+    def find(self, title: str, day: date, at: str, *, fresh: bool = False, seconds: float = SETTLE_S) -> Found:
+        """Look for the event: on the page as it is, then a few days or weeks on with the page's own buttons, then on
+        the day's own page. "Not there" is only said of a day's page that has finished loading."""
+        got = None
+        if not fresh:
+            got = self.until(lambda _items: self.fits(title, day, at), seconds) or self.judge(title, day, at)
+            if got is None and not self.on_day(day):
+                fresh = self.turn(title, day, at)
+        if got is None and not fresh and not self.on_day(day):
+            if not self.open_day(day):
+                return Found("unknown", [], SIGNED_OUT)
+            fresh = True
+        if got is None and fresh:
+            got = self.settled(title, day, at)
+        if got is not None:
+            return got
+        assert self.page is not None
+        if not self.on_day(day) or self.page.cut or any(cc._MORE.match(normalize(i.name)) for i in self.page.items):
+            return Found("unknown", [], "not all of that day's events could be read")
+        return Found("absent", [])
+
+    def on_day(self, day: date) -> bool:
+        p = self.place
+        return p is not None and self.unit() == "day" and (p.day or events.NOW().date()) == day
+
+    def settled(self, title: str, day: date, at: str) -> Found | None:
+        """The same on a page that has just loaded: its events come after the page, so it is read until nothing more
+        has come for a while. A day without any event looks like a slow one: that takes the whole time."""
+        start = since = time.monotonic()
+        count = -1
+        while True:
+            self.read()
+            got = self.judge(title, day, at)
+            now = time.monotonic()
+            if got is not None and got.state == "found" and (at or now - since >= STILL_S):
+                return got
+            seen = len(self.page.items) if self.page is not None else 0
+            if seen != count:
+                count, since = seen, now
+            quiet = now - since >= STILL_S and now - start >= 2 * STILL_S and self.any_event()
+            if quiet or now - start >= FRESH_S or now >= self.end:
+                return got
+            time.sleep(ch.GAP_S)
+
+    def any_event(self) -> bool:
+        return self.page is not None and any(i.role in _ENTRY_ROLES and len(cc.clocks_of(normalize(i.name))) > 1
+                                             for i in self.page.items)
+
+    # -- to another day
+
+    def turn(self, title: str, day: date, at: str) -> bool:
+        """Next / previous, when the day or the week of it is a few presses away. True once the page may show it."""
+        unit = self.unit()
+        length = {"day": 1, "week": 7}.get(unit)
+        if length is None or self.place is None:
+            return False
+        for _ in range(2):
+            now = self.place.day or events.NOW().date()
+            away = (day - now).days
+            # In a week the address names any of its days: what is left may be in the week beside it.
+            steps = int(away / length) or (1 if away > 0 else -1 if away < 0 else 0)
+            if not steps or abs(steps) > MAX_STEPS:
+                return False
+            goal = now + timedelta(days=steps * length)
+            for _i in range(abs(steps)):
+                button = self.button(steps > 0, unit)
+                if button is None or not self.hands.press(button):
+                    return False
+                time.sleep(0.05)
+            if not self.until(lambda _items: self.place is not None and self.place.day == goal, TURN_S):
+                return False
+            if unit == "day" or self.until(lambda _items: self.judge(title, day, at), SETTLE_S):
+                return True
+        return False
+
+    def button(self, forward: bool, unit: str) -> Any:
+        """The page's own next or previous button for this view, by its whole name; the small month beside the
+        calendar has such buttons too, lower on the page."""
+        found = []
+        for item in self.page.items:
+            nav = cc._nav(item, self.day)
+            if nav is not None and nav[0] == ("next" if forward else "prev") and nav[1] == unit:
+                found.append(item)
+        return min(found, key=lambda i: i.screen_rect[1]) if found else None
+
+    def open_day(self, day: date) -> bool:
+        """The day's own page, in a new tab of the same browser: what the user has open in the other one stays."""
+        key = str(getattr(self.window, "app", "")).lower()
+        browser = next((b for b in browsers.installed() if b.key == key), None)
+        if browser is None:
+            return False
+        ok, _detail = browsers.launch(browser, day_address(day, self.place.account if self.place else ""))
+        log.info("google calendar: the day's page was opened (%s)", "ok" if ok else "failed")
+        self.opened = browser.label
+        return ok and self.arrived(day)
+
+    def arrived(self, day: date) -> bool:
+        """Wait for a day's page that was opened by its address."""
+        end = min(self.end, time.monotonic() + LOAD_S)
+        while time.monotonic() < end:
+            for w in _browser_windows()[:4]:
+                if not is_calendar_title(w.title):
+                    continue
+                self.use(w)
+                self.read()
+                if self.place is not None and self.place.kind == "day" and self.place.day == day:
+                    return True
+            if self.stop is not None and self.stop.wait(0.25):
+                raise ch.Stuck("it was stopped")
+            if self.stop is None:
+                time.sleep(0.25)
+        return False
+
+    # -- the event's card
+
+    def open(self) -> list[Any]:
+        """Press the event once and return its card, when it names this very event. Nothing is changed."""
+        items = self.read()
+        entry = self.entry()
+        if entry is None:
+            raise ch.Stuck("the event could not be read on the calendar any more")
+        card = {tuple(c) for c in self.plan.get("card") or ()}
+        found = [i for i in items if self._mark(i, entry) in card]
+        self.still = frozenset(i.name for i in items if i not in found and not cc.title_in(i.name, self.title))
+        if card and len(found) >= len(card):
+            return found  # still open from the look before the question
+        for _ in range(2):
+            items = self.without_card(items)
+            entry = self.entry()
+            if entry is None:
+                raise ch.Stuck("the event could not be read on the calendar any more")
+            self.still = frozenset(i.name for i in items if not cc.title_in(i.name, self.title))
+            showed = ch._pick(items, _CARD) is not None
+            # The card of another event can give way to this one's in the same place, with the same buttons.
+            before = self.keys([i for i in items if ch._pick([i], _CARD) is None])
+            self.press(entry, "the event")
+
+            def opened(now: list[Any], before: set[tuple] = before, name: str = entry.name, showed: bool = showed) -> list[Any]:
+                fresh = [i for i in self.new(now, before) if i.name != name]
+                named = not showed or any(cc.title_in(i.name, self.title) == "exact" for i in fresh)
+                return fresh if named and ch._pick(fresh, _CARD) is not None else []
+
+            fresh = self.until(lambda now, showed=showed: opened(now) or (showed and ch._pick(now, _CARD) is None), OPEN_S)
+            if fresh is not True:  # True: its card was open, and this press closed it
+                break
+            items = self.read()
+        if not fresh or fresh is True:
+            raise ch.Stuck("pressing the event did not open it, or what opened shows nothing Voxling knows")
+        time.sleep(ch.GAP_S)  # the rest of the card (its guests, how it repeats) comes with it or a moment later
+        fresh = opened(self.read()) or fresh
+        if not any(cc.title_in(i.name, self.title) == "exact" for i in fresh):
+            raise ch.Stuck("what opened does not name the event")
+        texts = [normalize(i.name).replace(normalize(self.title), " ") for i in fresh]
+        clocks = {c for t in texts for c in cc.clocks_of(t)[:1]}
+        days = {d for t in texts for d in cc.dates_of(t, self.day)[0]}
+        if (clocks and self.at not in clocks) or (days and self.day not in days):
+            raise ch.Stuck("what opened is an event at another time")
+        if not clocks and not days:
+            raise ch.Stuck("what opened does not say when the event is")
+        self.plan["card"] = [list(self._mark(i, entry)) for i in fresh[:80]]
+        return fresh
+
+    def without_card(self, items: list[Any]) -> list[Any]:
+        """The page without a card that is open already, this event's from an earlier question or another one's: what a
+        press opens is told by what is new on the page."""
+        known = ch._pick(items, _CARD)
+        close = ch._named(items, _CLOSE) if known is not None else []
+        if not close:
+            return items
+        x, y = known.screen_rect[:2]
+        near = min(close, key=lambda i: abs(i.screen_rect[0] - x) + abs(i.screen_rect[1] - y))
+        if self.hands.press(near):
+            self.until(lambda now: ch._pick(now, _CARD) is None, OPEN_S / 2)
+        return self.read()
+
+    @staticmethod
+    def _mark(item: Any, entry: Any) -> tuple:
+        ex, ey = entry.screen_rect[:2]
+        return item.role, item.name, (item.screen_rect[0] - ex) // 8, (item.screen_rect[1] - ey) // 8
+
+    def facts(self, card: list[Any]) -> ch.Facts:
+        own = normalize(self.title)
+        texts = [normalize(i.name).replace(own, " ") for i in card if len(i.name) <= 120]
+        entry = self.entry()
+        line = [p.strip() for p in normalize(entry.name).replace(own, " ").split(",")] if entry is not None else []
+        invited = ch._pick(card, _DELETE) is None and ch._pick(card, _REMOVE) is not None
+        guests = invited or any(p in _ANSWERED for p in line) or any(_GUESTS.search(t) for t in texts)
+        return ch.Facts(guests=guests, invited=invited, series=any(_REPEATS.search(t) for t in texts))
+
+    # -- Google's own questions
+
+    def questions(self, before: set[tuple], done: Callable[[list[Any]], bool], *, deleting: bool) -> str:
+        """After Delete or Save was pressed: Google's dialogs, answered as the user said, until ``done`` twice in a
+        row with no dialog open. "" when it is through, "told" / "series" when one says something the user was not
+        asked about (it is closed again, nothing is changed)."""
+        ok_twice, last = 0, time.monotonic()
+        answered = set(self.pressed)
+        while time.monotonic() < min(self.end, last + ch.GONE_S):
+            items = self.read()
+            fresh = [i for i in self.new(items, before) if self._key(i) not in answered]
+            back = ch._pick(fresh, _BACK)
+            this, every, ok = ch._pick(fresh, _THIS), ch._pick(fresh, _ALL), ch._pick(fresh, _OK)
+            if ok is not None and (this is not None or every is not None or ch._pick(fresh, _AFTER) is not None):
+                which = self.plan.get("which")
+                if not which:
+                    self.leave_it(back)
+                    return "series"
+                time.sleep(ch.GAP_S)
+                fresh = [i for i in self.new(self.read(), before) if self._key(i) not in answered]  # all of it is there now
+                self.choose(_ALL if which == "all" else _THIS, fresh, before)
+            elif ch._pick(fresh, _SEND | _DONT_SEND) is not None and self.asks_to_send(fresh, back):
+                if deleting and not self.plan.get("guests"):
+                    self.leave_it(back)
+                    return "told"
+                button = ch._pick(fresh, _SEND if self.plan.get("tell") else _DONT_SEND)
+                if button is None:
+                    self.leave_it(back)
+                    raise ch.Stuck("Google Calendar asks about an email to the other people in it, in words Voxling does "
+                                   "not know, so it was closed again")
+                self.press(button, "the answer to Google's question about an email")
+            elif deleting and back is not None and ch._pick(fresh, _DELETE) is not None:
+                self.press(ch._pick(fresh, _DELETE), "Delete in Google's own question")
+            else:
+                ok_twice = ok_twice + 1 if done(items) else 0
+                if ok_twice >= 2:
+                    self.left = True
+                    return ""
+                time.sleep(ch.GAP_S)
+                continue
+            answered |= {self._key(i) for i in fresh}
+            ok_twice, last = 0, time.monotonic()
+            time.sleep(ch.GAP_S)
+        return ""
+
+    @staticmethod
+    def _key(item: Any) -> tuple:
+        return item.role, item.name
+
+    @staticmethod
+    def asks_to_send(fresh: list[Any], back: Any) -> bool:
+        """The dialog about the guests, not a "Send" of something else: it can be left, or offers not to send."""
+        return back is not None or ch._pick(fresh, _DONT_SEND) is not None
+
+    def leave_it(self, back: Any) -> None:
+        if back is None or not self.hands.press(back):
+            raise ch.Stuck("a question of Google Calendar is open that Voxling could not close; nothing was answered")
+
+    def choose(self, names: frozenset[str], fresh: list[Any], before: set[tuple]) -> None:
+        """This event or all of them: its radio button, and OK only once it says that it is the chosen one."""
+        choice, ok, back = ch._pick(fresh, names), ch._pick(fresh, _OK), ch._pick(fresh, _BACK)
+        if choice is None or ok is None:
+            self.leave_it(back)
+            raise ch.Stuck("Google Calendar does not offer that choice for this event, so its question was closed again")
+
+        def made(items: list[Any]) -> list[Any]:
+            now = self.new(items, before)  # read again: a page may have drawn the question anew
+            mine = ch._pick(now, names)
+            return now if mine is not None and self.hands.chosen(mine) else []
+
+        now = self.until(made, FILL_S) if self.hands.press(choice) else []
+        if not now or ch._pick(now, _OK) is None:
+            self.leave_it(ch._pick(self.new(self.read(), before), _BACK) or back)
+            raise ch.Stuck("the choice between this event and all of them could not be made for sure, so Google's "
+                           "question was closed again")
+        self.press(ch._pick(now, _OK), "OK in Google's question about the repeating event")
+
+    # -- delete
+
+    def delete(self) -> str:
+        card = self.open()
+        found = self.facts(card)
+        if found.guests and not self.plan.get("guests"):
+            return "told"
+        if found.series and not self.plan.get("which"):
+            return "series"
+        button = ch._pick(card, _DELETE) or ch._pick(card, _REMOVE)
+        where = self.place
+        if button is None:
+            button = self.page_delete(card)
+        before = self.keys(self.read())
+        self.pressed = {self._key(button)}  # a card that moves before it closes is no question of Google's
+        self.press(button, "Delete")
+        return self.questions(before, lambda _items: self.gone(where), deleting=True)
+
+    def gone(self, where: Place | None) -> bool:
+        """The same page without the event. What else was on it is there still: a page that is loading, or hidden
+        behind a dialog Voxling does not know, shows no events either."""
+        if self.place is None or self.place.kind == "eventedit" or (
+                where is not None and where.kind and self.place.kind not in ("", where.kind)):
+            return False
+        names = {i.name for i in self.page.items}
+        return self.entry() is None and len(self.still & names) >= 0.7 * len(self.still)
+
+    def page_delete(self, card: list[Any]) -> Any:
+        """Delete in the menu of the event's own page, for a card that has none."""
+        self.to_form(card)
+        before = self.keys(self.read())
+        more = ch._pick(self.page.items, _MORE)
+        if more is not None and self.hands.press(more):
+            button = self.until(lambda now: ch._pick(self.new(now, before), _DELETE | _REMOVE), OPEN_S)
+            if button is not None:
+                return button
+        raise ch.Stuck("the event shows no Delete that Voxling can press")
+
+    # -- change
+
+    def form(self) -> dict[str, Any]:
+        """The fields of the event's page. The browser's address bar is no title field, whatever it is called."""
+        titles = {normalize(self.title), normalize(self.plan.get("new_title") or self.title)}
+        return ch._form_fields([e for e in self.hands.fields(self.hwnd) if not cc._FORM_TITLE.search(str(e.name or ""))
+                                or normalize(e.value) in titles])
+
+    def to_form(self, card: list[Any]) -> dict[str, Any]:
+        """The event's own page, once it shows this event's name and start."""
+        way = ch._pick(card, _EDIT)
+        if way is None:
+            raise ch.Stuck("the event shows no Edit that Voxling can press")
+        self.press(way, "Edit")
+        end = min(self.end, time.monotonic() + FORM_S)
+        while time.monotonic() < end:
+            self.read()
+            form = self.form()
+            if "title" in form and "start time" in form and cc.clocks_of(form["start time"].value or "") == [self.at] \
+                    and self.dated(form.get("start date"), self.day):
+                return form
+            time.sleep(ch.GAP_S)
+        raise ch.Stuck("the event's page did not open, or does not show its name, day and time in a way Voxling can read; "
+                       "nothing was changed")
+
+    @staticmethod
+    def dated(item: Any, day: date) -> bool:
+        return item is not None and cc.dates_of(str(item.value or ""), day)[0] == [day]
+
+    def change(self, start: datetime, title: str) -> str:
+        """The new name and start in the event's own page: "saved" when Save was pressed and the page went back to the
+        calendar; "open" when it is filled and waits for the user, who wants the others to be told."""
+        card = self.open()
+        found = self.facts(card)
+        if found.series and not self.plan.get("which"):
+            return "series"
+        form = self.to_form(card)
+        if not self.plan.get("which") and any(
+                _REPEATS.search(normalize(f"{e.name} {e.value or ''}")) and len(e.name) <= 80
+                for e in self.hands.fields(self.hwnd) if e.role in ("combobox", "button")
+                and not cc.title_in(e.name, self.title)):
+            return "series"
+        old = datetime.combine(self.day, datetime.strptime(self.at, "%H:%M").time())
+        length = timedelta(minutes=int(self.plan.get("new_minutes") or 0) or int(self.plan.get("minutes") or 0))
+        if title != self.title:
+            self.fill("title", [title], lambda v: " ".join(v.split()) == title)
+        steps = [("start date", old, start), ("start time", old, start)]
+        if length and ("end date" in form or "end time" in form):
+            # Google moves the end with the start; what is right already is left alone.
+            was = old + timedelta(minutes=int(self.plan.get("minutes") or 0))
+            steps += [("end date", was, start + length), ("end time", was, start + length)]
+        for key, was, now in steps:
+            if key in form:
+                self.fill(key, None, self._right(key, now), now=now)
+            elif key.startswith("start"):
+                raise ch.Stuck(f"its page shows no {key} that Voxling can fill in; it is open and NOT saved")
+        read = self.form()
+        if normalize(str(read["title"].value or "") if "title" in read else "") != normalize(title) or not all(
+                self._right(key, now)(str(read[key].value or "")) for key, _was, now in steps if key in read):
+            raise ch.Stuck("its page is open and NOT saved: it does not read as asked")
+        if found.guests and self.plan.get("tell"):
+            return "open"
+        save = self.until(events.save_button, FILL_S)  # from the page alone: a browser can have a Save of its own
+        if save is None:
+            raise ch.Stuck("its page is open and NOT saved: it shows no Save that Voxling can press")
+        before = self.keys(self.read())
+        self.press(save, "Save")
+        try:
+            out = self.questions(before, lambda _items: self.place is not None and self.place.kind != "eventedit"
+                                 and "start time" not in self.form(), deleting=False)
+        except ch.Stuck as exc:
+            raise ch.Stuck(f"its page is open and NOT saved: {exc}") from None
+        if out == "" and not self.left:
+            raise ch.Stuck("its page is still open after Save was pressed: Google Calendar may be asking something")
+        return out or "saved"
+
+    @staticmethod
+    def _right(key: str, now: datetime) -> Callable[[str], bool]:
+        if key.endswith("date"):
+            return lambda v: cc.dates_of(v, now.date())[0] == [now.date()]
+        return lambda v: cc.clocks_of(v) == [f"{now:%H:%M}"]
+
+    def fill(self, key: str, ways: list[str] | None, right: Callable[[str], bool], *, now: datetime | None = None) -> None:
+        """Put the new value in a field and leave the field, which is when the page reads a day or a time, then read
+        it back. ``ways``: the ways to write it, tried in turn; None: worked out from how the field shows it now."""
+        item = self.form().get(key)
+        value = str(item.value or "") if item is not None else ""
+        if item is not None and right(value):
+            return
+        if ways is None and now is not None:
+            ways = date_ways(value, now.date(), self.day) if key.endswith("date") else clock_ways(value, now)
+        ways = (ways or [])[:4]
+        for text in ways + ways[:1]:  # once more: a page that draws its fields again drops what was just put in one
+            fields = self.form()
+            if key not in fields:
+                break
+            self.hands.fill(fields[key], text)
+            other = next((fields[k] for k in ("title", "start date", "start time") if k != key and k in fields), None)
+            if other is not None:
+                self.hands.leave(other)
+            end = time.monotonic() + FILL_S
+            while True:
+                item = self.form().get(key)
+                if item is not None and right(str(item.value or "")):
+                    return
+                if time.monotonic() >= end:
+                    break
+                time.sleep(ch.GAP_S)
+        raise ch.Stuck(f"its page is open and NOT saved: the {key} could not be filled in")
+
+
+# --------------------------------------------------------------------------- a day and a time as a field shows them
+
+
+_LANGUAGES = ("en", "es", "fr", "nl", "ar")
+
+
+def _month_words(word: str, was: int, now: int) -> list[str]:
+    """``now``'s month written like ``word`` is for ``was``: "Dec" -> "Jan", "déc." -> "janv."."""
+    from PySide6.QtCore import QLocale
+
+    out: list[tuple[bool, str]] = []
+    for lang in _LANGUAGES:
+        locale = QLocale(lang)
+        for form in (QLocale.FormatType.ShortFormat, QLocale.FormatType.LongFormat):
+            for name in (locale.monthName, locale.standaloneMonthName):
+                if normalize(name(was, form)).strip(".") == normalize(word).strip("."):
+                    out.append((name(was, form) != word, name(now, form)))  # the very same spelling first
+    return list(dict.fromkeys(text for _other, text in sorted(out, key=lambda x: x[0])))
+
+
+def _bare(text: Any) -> str:
+    """Without the direction marks a right-to-left page puts in, and with one kind of space."""
+    return " ".join("".join(c for c in str(text or "") if unicodedata.category(c) != "Cf").split())
+
+
+def date_ways(shown: str, now: date, near: date) -> list[str]:
+    """The ways to write ``now`` in a field that shows ``shown`` ("Dec 22, 2026", "22 déc. 2026", "22/12/2026"). []
+    when it is not read, or its day and month can't be told apart: never a guess."""
+    text = _bare(shown)
+    days = cc.dates_of(text, near)[0]
+    if len(days) != 1:
+        return []
+    was = days[0]
+    parts = re.findall(r"\d+|[^\W\d_]+\.?|[\W_]+", text)
+    numbers = [i for i, p in enumerate(parts) if p.isdigit()]
+    words = [i for i, p in enumerate(parts) if normalize(p).strip(".") in cc._MONTH_WORDS]
+    years = [i for i in numbers if int(parts[i]) == was.year]
+    rest = [i for i in numbers if i not in years]
+    if len(years) > 1 or (not years and now.year != was.year):
+        return []
+    put: dict[int, list[str]] = {i: [str(now.year)] for i in years}
+    if len(words) == 1 and len(rest) == 1:
+        put[rest[0]] = [str(now.day)]
+        put[words[0]] = [parts[words[0]]] if now.month == was.month else _month_words(parts[words[0]], was.month, now.month)
+    elif not words and len(rest) == 2 and was.day != was.month:
+        for i in rest:
+            put[i] = [str(now.day if int(parts[i]) == was.day else now.month).zfill(len(parts[i]))]
+    else:
+        return []
+    out = [""]
+    for i, part in enumerate(parts):
+        out = [o + p for o in out for p in put.get(i, [part])]
+    arabic = re.search("[٠-٩]", text)
+    return [o.translate(str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")) for o in out] if arabic else out
+
+
+_PARTS = (("am", "pm"), ("AM", "PM"), ("a.m.", "p.m."), ("a. m.", "p. m."), ("a.\u00a0m.", "p.\u00a0m."), ("ص", "م"),
+          ("صباحا", "مساء"), ("صباحًا", "مساءً"))
+
+
+def clock_ways(shown: str, now: datetime) -> list[str]:
+    """The ways to write ``now``'s time in a field that shows ``shown`` ("10:00pm", "22:00", "10:00 م")."""
+    text = "".join(c for c in str(shown or "") if unicodedata.category(c) != "Cf").strip()
+    m = re.fullmatch(r"(\d{1,2})([:.])(\d{2})(\s*)(\D*)", text)
+    if m is None or not cc.clocks_of(text):
+        return []
+    if not m[5]:
+        out = [f"{now.hour:02}{m[2]}{now.minute:02}"]
+    else:
+        half = next((pair for pair in _PARTS if m[5] in pair), None)
+        if half is None:
+            return []
+        out = [f"{(now.hour + 11) % 12 + 1}{m[2]}{now.minute:02}{m[4]}{half[now.hour >= 12]}"]
+    return [o.translate(str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")) for o in out] if re.search("[٠-٩]", text) else out
+
+
+# --------------------------------------------------------------------------- for ``calendar_change``
+
+
+async def _with_hands(work: Callable[[Any, threading.Event], Any]) -> Any:
+    return await ch._in_window(work, HANDS)
+
+
+def _may_open(key: str) -> bool:
+    """Do the user's settings let Voxling open a page in that browser?"""
+    from voxling.core import access
+
+    a = access.current()
+    return a is None or (a.shared is None and a.level(key) not in (access.BLOCK, access.HIDE))
+
+
+async def plan(base: dict[str, Any], args: dict[str, Any], ctx: SkillContext) -> dict[str, Any]:
+    """Find the event and open it once, for the question. Google Calendar is opened on that day when it is not open."""
+    from . import web
+
+    title, day, at = base["title"], date.fromisoformat(base["day"]), base["at"]
+    base["tell"] = bool(base.get("tell")) or wants_told(re.sub(re.escape(title), " ", ctx.request, flags=re.I))
+
+    def look(hands: Any, stop: threading.Event, browser: str = "") -> dict[str, Any] | None:
+        page = Page(hands, 0, {**base, "at": at or "00:00"}, True, stop, seconds=LOOK_S)
+        page.names = tuple(same_names(title, ctx.request))
+        if browser:
+            page.opened = browser
+            if not page.arrived(day):
+                return ch._error(f"Nothing was changed: {SIGNED_OUT}. Tell the user it is open in {browser}.", cc.NOT_READ,
+                                 app="google")
+        elif not page.attach():
+            return None
+        return _planned(page, base, title, day, at, fresh=bool(browser))
+
+    got = await _with_hands(look)
+    if got is not None:
+        return got
+    if not _browser_windows() and any(str(getattr(w, "app", "")).lower() in browsers.WINDOW_APPS for w in browsers.WINDOWS()):
+        return ch._error("Nothing was changed: the user's settings do not let Voxling look at the browser.", cc.NOT_ALLOWED,
+                         app="google")
+    address = day_address(day)
+    try:
+        choice = await asyncio.to_thread(web.pick_browser, args, ctx, address, ch.NAME)
+        if choice.browser is not None and not _may_open(choice.browser.key):
+            return ch._error("Nothing was changed: the user's settings do not let Voxling use that browser.", cc.NOT_ALLOWED,
+                             app="google")
+        await asyncio.to_thread(web._launch, address, marked(N_("the calendar")), choice)
+    except web.AskBrowser as exc:
+        return ch._error(exc.summary, exc.error, app="google", ask_browser=True, browsers=exc.options)
+    except web.Refused as exc:
+        return ch._error(f"{exc.message} Nothing was changed.", events.NOT_OPENED, app="google")
+    label = choice.browser.label if choice.browser is not None else "the default browser"
+    return await _with_hands(lambda hands, stop: look(hands, stop, label))
+
+
+def _planned(page: Page, base: dict[str, Any], title: str, day: date, at: str, *, fresh: bool) -> dict[str, Any]:
+    if page.behind:
+        page.settled(title, day, at)
+    got = page.find(title, day, at, fresh=fresh)
+    log.info("google calendar: look: %s, %d fit (%s%s)", got.state, len(got.entries), page.unit() or "?",
+             ", opened" if page.opened else "")
+    seen = got.look()
+    if got.title:
+        title = base["title"] = page.title = got.title
+    what = f'"{title}" on {long_day(day)}' + (f" at {at}" if at else "")
+    first = f"Voxling opened {LABEL} in {page.opened} on that day. " if page.opened else ""
+    if got.state == "absent":
+        return ch._error(f"{first}Not there, so nothing was changed: {what} is not in {LABEL} (all of that day was read). "
+                         "Tell the user.", ch.GONE, app="google", found=False)
+    if got.state == "unknown":
+        return ch._error(f"{first}Nothing was changed: {got.why}. {ch._by_screen(base, LABEL)}", cc.NOT_READ, app="google")
+    starts = sorted({e.at for e in got.entries})
+    if len(starts) > 1:
+        return ch._choose(base, starts, day)
+    if got.state == "other_time":
+        return ch._other_time(base, starts[0], day)
+    if len(got.entries) > 1:
+        return ch._error(f"{first}Nothing was changed: {len(got.entries)} events called \"{title}\" start at {starts[0]} on "
+                         f"{long_day(day)}, and Voxling can't tell them apart. Tell the user, and that they can delete or "
+                         "change the one they mean themselves.", ch.NOT_CHANGED, app="google", found=True)
+    entry = got.entries[0]
+    out = {**base, "at": entry.at, "copies": 1, "hwnd": page.hwnd, "page_only": True, "title": title,
+           "exe": str(getattr(page.window, "app", "") or ""), "minutes": entry.minutes, "opened": page.opened,
+           "guests": False, "invited": False, "series": False}
+    page.at, page.day, page.plan = entry.at, day, out
+    try:
+        facts = page.facts(page.open())
+        out.update(guests=facts.guests, invited=facts.invited, series=facts.series)
+    except ch.Stuck as exc:
+        log.info("google calendar: the event did not open for a look")
+        return ch._error(f"{first}Nothing was changed: {exc}. {ch._by_screen(out, LABEL)}", cc.NOT_READ, app="google")
+    return out
+
+
+def _page(hands: Any, plan_: dict[str, Any], stop: threading.Event) -> Page:
+    page = Page(hands, plan_["hwnd"], plan_, True, stop, seconds=ACT_S)
+    page.window = next((w for w in _browser_windows() if w.hwnd == plan_["hwnd"]), None)
+    if page.window is None:
+        raise ch.Stuck("the browser window is not open any more")
+    hands.front(page.hwnd)
+    return page
+
+
+async def delete(plan_: dict[str, Any]) -> tuple[str, Any]:
+    """(state, what the calendar shows afterwards) as ``calendar_change._delete`` reads it."""
+
+    def work(hands: Any, stop: threading.Event) -> tuple[str, Any]:
+        try:
+            page = _page(hands, plan_, stop)
+            state = page.delete()
+            if state:
+                return state, ""
+            if not page.left:
+                there = page.until(lambda _items: page.entry(), SETTLE_S)
+                if there is not None:
+                    return "unsure", Found("found", [Entry(there, page.day, page.at)]).look()
+                return "unsure", cc.Look("unknown", "a question of Google Calendar may be open")
+            time.sleep(4 * ch.GAP_S)  # a deletion Google could not do puts the event back
+            page.read()
+            back = page.entry()
+            if back is not None:
+                return "unsure", Found("found", [Entry(back, page.day, page.at)]).look()
+            return "pressed", cc.Look("absent")
+        except ch.Stuck as exc:
+            return "stuck", str(exc)
+
+    return await _with_hands(work)
+
+
+async def change(plan_: dict[str, Any], start: datetime, title: str) -> tuple[str, Any]:
+    """(state, what the calendar shows afterwards) as ``calendar_change._change`` reads it."""
+
+    def work(hands: Any, stop: threading.Event) -> tuple[str, Any]:
+        try:
+            page = _page(hands, plan_, stop)
+            state = page.change(start, title)
+            if state != "saved":
+                return state, ""
+            page.end = time.monotonic() + LOOK_S
+            got = page.find(title, start.date(), f"{start:%H:%M}", seconds=SAVED_S)
+            old = [e for e in page.entries(page.title, page.day) if e.at == page.at]
+            if got.state == "found" and old and (title, start.date(), f"{start:%H:%M}") != (page.title, page.day, page.at):
+                old = page.until(lambda _items: not [e for e in page.entries(page.title, page.day) if e.at == page.at], SETTLE_S)
+                if not old:
+                    return state, cc.Look("unknown", "the calendar shows it at the new time and at the old one too")
+            return state, got.look()
+        except ch.Stuck as exc:
+            return "stuck", str(exc)
+
+    return await _with_hands(work)

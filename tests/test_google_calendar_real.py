@@ -1,0 +1,268 @@
+"""Deleting, moving and renaming an event of the stand-in Google Calendar in a real Chrome, Edge and Brave, out of sight.
+
+Opt-in like ``test_calendar_change_real.py`` (``VOXLING_REAL_BROWSER_TESTS=1``): a throwaway profile on a hidden desktop,
+and a page served from 127.0.0.1 with the addresses, names, roles and questions of Google Calendar (``google_page.py``,
+``fixtures/google_calendar.html``). The whole skill runs as in the app: UI Automation, tabs, addresses, question and
+check. The real Google Calendar and the user's browser are not touched. The inner run is this file run as a script.
+"""
+from __future__ import annotations
+
+import asyncio
+import http.server
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from datetime import date, datetime
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from tests.google_page import WORDS, Event, GooglePage, event
+from tests.test_browser_tabs_real import ENABLED, HIDDEN_DESKTOP_FLAGS, _browsers
+
+HTML = Path(__file__).parent / "fixtures" / "google_calendar.html"
+TODAY, TOMORROW, NEXT = date(2026, 12, 22), date(2026, 12, 23), date(2026, 12, 29)
+TITLE = "dummy event"
+DELETE = ("Delete the dummy event today at 10 pm", {"action": "delete", "when": "today at 10 pm"})
+MOVE = ("Move the dummy event to tomorrow at 9 am", {"action": "change", "when": "today at 10 pm", "new_when": "tomorrow at 9 am"})
+RENAME = ("Rename it to Lunch with Sam", {"action": "change", "when": "today at 10 pm", "new_title": "Lunch with Sam"})
+BUDGET = "Budget 12-22 540"
+CASES = {  # how the page is, [(what the user says, the call)], questions asked, what is left
+    "delete": ({}, [DELETE], 1, [BUDGET]),
+    "delete, month": ({"view": "month"}, [DELETE], 1, [BUDGET]),
+    "delete, schedule": ({"view": "agenda"}, [DELETE], 1, [BUDGET]),
+    "delete, Arabic": ({"lang": "ar"}, [DELETE], 1, [BUDGET]),
+    "delete, guests": ({"guests": "mine", "lang": "fr"}, [DELETE], 1, [BUDGET]),
+    "delete, this one": ({"series": "s"}, [DELETE, ("just this one", DELETE[1])], 0, [BUDGET, "dummy event 12-29 1320"]),
+    "delete, all, Arabic": ({"series": "s", "lang": "ar"}, [DELETE, ("all of them", DELETE[1])], 0, [BUDGET]),
+    "delete, closed": ({"showing": "closed", "slow": 3}, [(DELETE[0] + " in my Google calendar", DELETE[1])], 1, [BUDGET]),
+    "delete, tab behind": ({"showing": "behind"}, [(DELETE[0] + " in my Google calendar", DELETE[1])], 1, [BUDGET]),
+    "delete, other name": ({"names": {"delete": "Bin it", "menu_delete": "Bin it"}}, [DELETE], 1, [BUDGET, "dummy event 12-22 1320"]),
+    "move": ({}, [MOVE], 0, [BUDGET, "dummy event 12-23 540"]),
+    "move, Arabic": ({"lang": "ar"}, [MOVE], 0, [BUDGET, "dummy event 12-23 540"]),
+    "move, Dutch, all": ({"lang": "nl", "series": "s"}, [MOVE, ("all of them", MOVE[1])], 0,
+                         [BUDGET, "dummy event 12-23 540", "dummy event 12-30 540"]),
+    "rename, Spanish": ({"lang": "es"}, [RENAME], 0, [BUDGET, "Lunch with Sam 12-22 1320"]),
+}
+FAILS = {"delete, other name"}
+
+
+@pytest.mark.skipif(not ENABLED, reason="starts real browsers: set VOXLING_REAL_BROWSER_TESTS=1")
+@pytest.mark.parametrize("key, exe", _browsers() or [pytest.param("", "", marks=pytest.mark.skip("no browser"))])
+def test_an_event_of_google_calendar_is_deleted_moved_and_renamed_in_a_real_page(tmp_path, key, exe):
+    from voxling.bench.desktop import HiddenDesktop
+
+    out = tmp_path / "result.json"
+    root = Path(__file__).resolve().parents[1]
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(root), str(root / "src")]),
+           "VOXLING_HOME": str(tmp_path / "home")}
+    with HiddenDesktop(f"VoxlingGoogle{os.getpid()}") as desk:
+        code = desk.run([sys.executable, __file__, str(out), key, exe], env=env, timeout_s=290)
+    result = json.loads(out.read_text(encoding="utf-8"))
+    print(f"\n[{key}] " + json.dumps(result, indent=1, ensure_ascii=False))
+    assert code == 0, result
+    for name, case in CASES.items():
+        got = result[name]
+        assert got["left"] == case[3] and got["asked"] == case[2] and got["emails"] == [], (name, got)
+        assert (got["verified"] is not True) if name in FAILS else (got["verified"] is True), (name, got)
+
+
+# --------------------------------------------------------------------------- the inner run (hidden desktop)
+
+
+class Tab(GooglePage):
+    """One tab of the browser; the events are the same in all of them."""
+
+    shop: "Shop"
+    events = property(lambda self: self.shop.events, lambda self, value: setattr(self.shop, "events", value))
+
+
+class Shop:
+    """The events, the emails and the tabs of one case, behind the page's own addresses."""
+
+    def __init__(self) -> None:
+        self.events: list[Event] = []
+        self.emails: list[str] = []
+        self.kw: dict = {}
+        self.open: list[Tab] = []
+        self.lock = threading.Lock()
+
+    def new_tab(self, path: str) -> int:
+        parts = path.split("/r/")[-1].split("/")
+        at = date(*map(int, parts[1:4])) if len(parts) > 3 else TODAY
+        Tab.shop = self
+        tab = Tab(self.events, view=parts[0], at=at, **self.kw)
+        tab.emails, tab.loading = self.emails, tab.slow
+        self.open.append(tab)
+        return len(self.open) - 1
+
+    def state(self, tab: Tab) -> dict:
+        loading = tab.loading > 0
+        items = tab.page().items
+        tab.last = {i.n: i for i in items}
+        out = []
+        for i in items:
+            out.append({"n": i.n, "role": i.role, "name": i.name, "rect": list(i.screen_rect), "on": tab.radio == i.ref,
+                        "dialog": i.role == "group", "event": isinstance(i.ref, Event), "icon": i.role == "button" and i.ref in (
+                            "next", "prev", "mini", "edit", "delete", "options", "close", "more", "leave", "mail")})
+            if isinstance(i.ref, Event):
+                out[-1]["box"] = i.ref.title
+        if tab.asking:  # the question is a dialog of its own
+            first = next(k for k, i in enumerate(items) if i.screen_rect[:2] == (500, 300))
+            out.insert(first, {"dialog": True, "name": items[first].name, "role": "group"})
+        for k, f in enumerate([f for f in tab.fields(0) if f.role in ("field", "combobox") and f.ref != "bar"]):
+            out.append({"n": 0, "role": f.role, "name": f.name, "rect": [100, 80 + 50 * k, 300, 30], "key": f.ref,
+                        "input": f.ref != "repeat", "value": f.value})
+        words = WORDS[tab.lang]
+        return {"items": out, "title": tab.title().rsplit(" - ", 1)[0], "lang": tab.lang, "dir": words["dir"],
+                "path": urlsplit(tab.address()).path, "loading": loading}
+
+    def do(self, tab: Tab, what: str, body: dict) -> dict:
+        if what == "press" and body["n"] in tab.last:
+            tab.press(tab.last[body["n"]])
+        elif what == "fill" and tab.form is not None:
+            tab.fill(next(f for f in tab.fields(0) if f.ref == body["key"]), body["value"])
+            tab._read_typed()
+        return self.state(tab)
+
+
+def _serve(shop: Shop) -> tuple[int, http.server.ThreadingHTTPServer]:
+    html = HTML.read_text(encoding="utf-8")
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a) -> None:
+            pass
+
+        def send(self, kind: str, text: str) -> None:
+            data = text.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", kind + "; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self) -> None:  # noqa: N802
+            if "/r/" not in self.path:
+                return self.send("text/html", "<title>Nothing here</title>")
+            with shop.lock:
+                n = shop.new_tab(urlsplit(self.path).path)
+            self.send("text/html", html.replace("TAB", str(n)))
+
+        def do_POST(self) -> None:  # noqa: N802
+            url = urlsplit(self.path)
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])) or b"{}")
+            with shop.lock:
+                got = shop.do(shop.open[int(parse_qs(url.query)["tab"][0])], url.path.rsplit("/", 1)[1], body)
+            self.send("application/json", json.dumps(got))
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server.server_address[1], server
+
+
+def _inner(out: Path, key: str, exe: str, only: list[str]) -> int:
+    from voxling.bench.desktop import on_hidden_desktop
+    from voxling.core.config import Settings
+    from voxling.skills import browsers, events, office, web
+    from voxling.skills import google_calendar as gc
+    from voxling.skills.base import load_all
+    from voxling.skills.runner import DraftTracker, SkillRunner
+
+    report: dict = {}
+    code = 2
+    tmp = Path(tempfile.mkdtemp(prefix="voxling-googletest-"))
+    base = [exe, f"--user-data-dir={tmp / 'profile'}", "--no-first-run", "--no-default-browser-check", "--disable-sync",
+            "--window-size=1280,860", "--window-position=0,0", *HIDDEN_DESKTOP_FLAGS] + (["--inprivate"] if key == "msedge" else [])
+    started: list[subprocess.Popen] = []
+    shop = Shop()
+    port, server = _serve(shop)
+    try:
+        if not on_hidden_desktop():
+            report["error"] = "not on the hidden desktop"
+            return code
+        load_all()
+
+        def launch(_browser: object, url: str) -> tuple[bool, str]:
+            if not url.startswith(gc.HOME):
+                raise AssertionError("another address than the stand-in page")
+            started.append(subprocess.Popen([*base, url]))
+            return True, "Opened"
+
+        gc.HOST, gc.HOME = f"127.0.0.1:{port}", f"http://127.0.0.1:{port}/calendar"
+        events.NOW = lambda: datetime(2026, 12, 22, 8, 27)
+        office.OUTLOOK_DESKTOP = lambda: False
+        browsers.INSTALLED = lambda: [browsers.Browser(key, browsers.label_of(key), exe)]
+        browsers.DEFAULT, browsers.LAUNCH, browsers.SAVE = (lambda: key), launch, (lambda s: None)
+        web.OPENER = lambda url: launch(None, url)
+        listed = browsers.WINDOWS
+        for name, (page, says, _asked, _left) in CASES.items():
+            if only and name not in only:
+                continue
+            page = dict(page)
+            series, guests, showing = page.pop("series", ""), page.pop("guests", ""), page.pop("showing", "front")
+            view = page.pop("view", "week")
+            days = [TODAY, NEXT] if series else [TODAY]
+            shop.events = [event("Budget", TODAY, "09:00", "10:00"),
+                           *(event(TITLE, d, "22:00", "22:30", series=series, guests=guests) for d in days)]
+            shop.emails, shop.open, shop.kw = [], [], page
+            known = {w.hwnd for w in listed()}
+            home, blank = f"{gc.HOME}/u/0/r/{view}/2026/12/22", f"http://127.0.0.1:{port}/nothing"
+            pages = {"front": [home], "behind": [home], "closed": [blank]}[showing]
+            started.append(subprocess.Popen([*base, "--new-window", *pages]))
+            mine: list = []
+            end = time.monotonic() + 25
+            while time.monotonic() < end and not (mine and (showing == "closed" or any(
+                    t.last and any(isinstance(i.ref, Event) for i in t.last.values()) for t in shop.open if hasattr(t, "last")))):
+                time.sleep(0.2)
+                mine = [w for w in listed() if w.hwnd not in known and w.app == key]
+            if showing == "behind":
+                started.append(subprocess.Popen([*base, blank]))
+                time.sleep(2.0)
+            while showing == "front" and time.monotonic() < end and not any(gc.is_calendar_title(w.title) for w in mine):
+                time.sleep(0.2)
+                mine = [w for w in listed() if w.hwnd not in known and w.app == key]
+            time.sleep(0.6)
+            browsers.WINDOWS = lambda known=known: [w for w in listed() if w.hwnd not in known and w.app == key]
+            events.FRONT = lambda: (browsers.WINDOWS() or [None])[0]
+            asked: list[str] = []
+
+            async def confirm(request, asked=asked):
+                asked.append(str(request["title"]))
+                return True
+
+            runner = SkillRunner(Settings())
+            times, got = [], {}
+            for words, call in says:
+                t = time.perf_counter()
+                runner.drafts = DraftTracker(words)
+                got = asyncio.run(runner.call(events.NAME, {"title": TITLE, **call}, mode="background", confirm=confirm))
+                times.append(round(time.perf_counter() - t, 1))
+            report[name] = {"status": got["status"], "verified": got.get("verified"), "s": times, "asked": len(asked),
+                            "left": [f"{e.title} {e.day:%m-%d} {e.a}" for e in shop.events], "emails": shop.emails,
+                            "summary": got["summary"][:400]}
+            out.write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
+        code = 0
+    except Exception as exc:  # noqa: BLE001 - told to the outer test
+        import traceback
+
+        report["error"] = traceback.format_exc()[-1500:] or repr(exc)
+    finally:
+        out.write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
+        server.shutdown()
+        for p in started:
+            p.kill()
+        # the browser's own processes, known by this test's throwaway profile
+        subprocess.run(["powershell", "-NoProfile", "-Command",
+                        "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*"
+                        + tmp.name + "*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force "
+                        "-ErrorAction SilentlyContinue }"], capture_output=True, timeout=30)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(_inner(Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4:]))

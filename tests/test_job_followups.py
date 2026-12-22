@@ -120,7 +120,7 @@ def test_an_event_voxling_made_is_corrected_in_its_own_calendar_never_as_a_secon
 
     rules = topics.RULES["calendar"]
     assert "Never call office.calendar_event without its action for a correction (it makes a second event)" in rules
-    assert "never use web.calendar unless the event is in Google Calendar" in rules
+    assert "in Teams, Outlook or Google Calendar: one office.calendar_event call" in rules and "and never web.calendar." in rules
     assert "one office.calendar_event call with action delete or change" in rules
     assert "Only when its result says so, go on with screen_job" in rules
     assert "For corrections use web.calendar" not in DOCUMENT_WORKFLOW
