@@ -1,0 +1,1267 @@
+"""Delete, move or rename an event that is on the calendar (``office.calendar_event`` with action "delete" or "change").
+
+On 22 Dec 2026 "delete the dummy event today at 10 pm" went to the screen worker: it clicked the event in Teams a
+second time, which renames it, right-clicked inside the text box that opened, asked several times, and did not finish.
+Here the event is found first, the user is asked once, and the calendar is looked at again afterwards.
+
+1. **Look** (``prepare``, before any question): the event is found by its name, day and time the way ``calendar_check``
+   does, and opened once with UI Automation (its card), which tells whether other people are in it and whether it
+   repeats. Several that fit, a repeating event, or one at another time: the user is asked which, and their answer to
+   that question, heard by Voxling itself, is their yes (``_answer``). An event that is not there is never asked about.
+2. **Ask**: one question that names what goes ('Delete "dummy event", today at 22:00'), and says when other people
+   would be told.
+3. **Do**: press the event's own Delete (from its card, its "More options" menu or its page), choose this one or the
+   series when the app asks, press Delete in the app's own dialog. A control that would tell other people is only
+   pressed when the question said so; else the dialog is left and the user is asked again.
+4. **Look again** (``calendar_check.look``): deleted is said only when the event is gone from its day.
+
+Classic Outlook goes through its object model: a deleted event or series is in Deleted Items; one of a series is an
+exception of it. A cancellation is sent only after the yes to the question that said so.
+
+Moving and renaming use the event's own form: the fields are read back before Save is pressed, and the calendar is
+looked at afterwards. With other people in the event the form stays open for the user to press Send.
+
+Never the pointer, never a key. When a control is not there, nothing is guessed: the result hands the job to the
+screen worker, with the yes the user already gave (``core.consent``).
+
+The log gets structure only: never a title or a name from the calendar.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import threading
+import time
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from typing import Any, Callable
+
+from voxling.core import consent
+from voxling.core.text import N_, fmt, join
+
+from . import calendar_check as cc
+from . import events
+from .base import SAFE, Risk, SkillContext, SkillResult
+from .when import WhenError, long_day, normalize, parse_when, shown
+
+log = logging.getLogger("voxling.skills.calendar_change")
+
+NAME = events.NAME
+PLAN = "_plan"  # in prepared arguments: what ``prepare`` found (plain values)
+ASKED = (NAME, "asked")  # in SkillContext.opened_tabs: the question the user was asked, until they answer it
+ACT_S = 12.0  # opening the event, pressing Delete and the app's own questions, at most
+OPEN_S = 2.5  # the event's card or page opening
+GONE_S = 5.0  # the event leaving the page, or the app's next question, after a press
+GAP_S = 0.15  # between two reads while something opens
+FORM_S = 6.0
+
+GONE = N_("Voxling did not find that event on the calendar.")
+NO_NEW_TIME = N_("Voxling could not tell the new day and time from those words. Nothing was changed.")
+NOT_DELETED = N_("Voxling could not delete that event.")
+NOT_CHANGED = N_("Voxling could not change that event.")
+OFF_CALENDAR = N_("It comes off your calendar.")  # tr: under the question "Delete "Lunch"?": what happens to an event
+IN_DELETED_ITEMS = N_("Outlook keeps it in Deleted Items.")
+ONLY_THIS = N_("Only this one goes; the others stay.")  # tr: about one event of a repeating series
+WHOLE_SERIES = N_("It repeats: every one of them goes.")  # tr: about a repeating event that is deleted whole
+GUESTS_TOLD = N_("Other people are in it: they are told that it is cancelled.")  # tr: about a meeting that is deleted
+MAYBE_TOLD = N_("Someone else made this meeting: they may be told that you took it off your calendar.")
+STAYS_THEIRS = N_("Someone else made this meeting: it only comes off your calendar.")
+
+# --------------------------------------------------------------------------- the calendar's words
+
+
+def _words(*texts: str) -> frozenset[str]:
+    return frozenset(normalize(w) for t in texts for w in t.split("|"))
+
+
+_DELETE = _words(
+    "delete|delete event|delete meeting|delete appointment|remove|remove event|remove from calendar",
+    "حذف|حذف الحدث|حذف الاجتماع|إزالة|إزالة من التقويم", "eliminar|eliminar evento|eliminar reunión|borrar|quitar del calendario",
+    "supprimer|supprimer l'événement|supprimer la réunion|retirer du calendrier",
+    "verwijderen|gebeurtenis verwijderen|vergadering verwijderen|uit agenda verwijderen")
+# These tell the people in the event.
+_CANCEL = _words(
+    "cancel event|cancel meeting|cancel the meeting|cancel the event|send cancellation|cancel and send|delete and send",
+    "إلغاء الحدث|إلغاء الاجتماع|إرسال الإلغاء", "cancelar evento|cancelar reunión|cancelar la reunión|enviar cancelación",
+    "annuler l'événement|annuler la réunion|envoyer l'annulation",
+    "gebeurtenis annuleren|vergadering annuleren|annulering verzenden")
+# On an event's card this is the same; in a dialog it only closes the dialog.
+_CANCEL_SHORT = _words("cancel|إلغاء|cancelar|annuler|annuleren")
+_MORE = _words("more options|more actions|more|more event options|...|…", "خيارات أخرى|المزيد من الخيارات|مزيد من الخيارات|المزيد",
+               "más opciones|más acciones|más", "plus d'options|autres options|plus d'actions|plus",
+               "meer opties|meer acties|meer")
+_EDIT = _words("edit|edit event|edit meeting", "تحرير|تعديل|تحرير الحدث", "editar|editar evento", "modifier|modifier l'événement",
+               "bewerken|gebeurtenis bewerken")
+_OPEN = _words("open|open event|view event|view details|expand|view meeting", "فتح|فتح الحدث|عرض الحدث|عرض التفاصيل",
+               "abrir|abrir evento|ver evento|ver detalles", "ouvrir|ouvrir l'événement|afficher l'événement|voir les détails",
+               "openen|gebeurtenis openen|gebeurtenis weergeven|details weergeven")
+_THIS = _words("this event|only this event|this occurrence|just this one|this one|delete this event|delete occurrence|"
+               "edit this event|the occurrence|one event|cancel occurrence|cancel this event",
+               "هذا الحدث|هذا الحدث فقط|هذا التكرار|حدث واحد", "este evento|solo este evento|esta repetición|un evento",
+               "cet événement|uniquement cet événement|cette occurrence|un événement",
+               "deze gebeurtenis|alleen deze gebeurtenis|dit exemplaar|één gebeurtenis")
+_ALL = _words("all events|all events in the series|the series|series|entire series|the entire series|the whole series|"
+              "delete series|edit series|delete the series|cancel series|cancel the series",
+              "كل الأحداث|جميع الأحداث|السلسلة|كل السلسلة|السلسلة بأكملها|جميع الأحداث في السلسلة",
+              "todos los eventos|todos los eventos de la serie|la serie|serie|toda la serie",
+              "tous les événements|tous les événements de la série|la série|série|toute la série",
+              "alle gebeurtenissen|alle gebeurtenissen in de reeks|de reeks|reeks|de hele reeks")
+_AGREE = _words("yes|ok|delete|remove|confirm|continue", "نعم|موافق|حذف|إزالة|تأكيد|متابعة", "sí|aceptar|eliminar|borrar|confirmar|continuar",
+                "oui|ok|supprimer|confirmer|continuer", "ja|ok|verwijderen|bevestigen|doorgaan") | _DELETE
+_KEEP = _words("no|cancel|don't delete|do not delete|keep|keep event|keep meeting|don't cancel|go back|close|dismiss",
+               "لا|إلغاء|عدم الحذف|إغلاق|الاحتفاظ بالاجتماع|رجوع", "no|cancelar|no eliminar|cerrar|conservar",
+               "non|annuler|ne pas supprimer|fermer|conserver", "nee|annuleren|niet verwijderen|sluiten|behouden")
+
+_GUESTS = re.compile(
+    r"\b(?:attendees?|participants?|invitees?|guests?|invited|accepted|declined|no response|didn'?t respond|"
+    r"rsvp|asistentes?|invitados?|participantes?|invites?|deelnemers?|genodigden|uitgenodigd)\b|"
+    r"الحضور|المدعو|المشارك|مدعو")
+_INVITED = re.compile(
+    r"^(?:accept|decline|rsvp|respond|propose new time|قبول|رفض|aceptar|rechazar|accepter|refuser|accepteren|weigeren)$")
+_SERIES = re.compile(
+    r"\b(?:recurring|recurrence|repeats?|repeating|occurs every|series|every (?:day|week|weekday|month|year)|"
+    r"periodic[oa]?|se repite|repeticion|recurrente?s?|serie|terugkerende?|herhaalt|reeks)\b|"
+    r"متكرر|يتكرر|سلسله")
+
+
+def _flat(name: str) -> str:
+    """A control's caption without its shortcut: "Delete (Del)", "Edit Ctrl+E"."""
+    text = re.sub(r"\s*\((?:[^()]{1,16})\)$", "", normalize(name))
+    return re.sub(r"\s+(?:ctrl|alt|shift)\+\S+$", "", text).strip(" .:") or text
+
+
+def _named(items: list[Any], names: frozenset[str]) -> list[Any]:
+    return [i for i in items if i.enabled and i.role in ("button", "menuitem", "link", "radio", "row", "tab", "text")
+            and _flat(i.name) in names]
+
+
+def _pick(items: list[Any], names: frozenset[str]) -> Any:
+    """The control with one of these whole names; a real button before the text inside it."""
+    found = sorted(_named(items, names), key=lambda i: (i.role == "text", i.role == "row"))
+    return found[0] if found else None
+
+
+# --------------------------------------------------------------------------- acting on the window
+
+
+class Hands(cc.WindowReader):
+    """The window through UI Automation: read and press as ``calendar_check`` does, and fill a form's fields."""
+
+    def fields(self, hwnd: int) -> list[Any]:
+        return list(self.uia.snapshot(None, hwnd, limit=400).elements)
+
+    def fill(self, item: Any, text: str) -> bool:
+        done = self.uia.act(item, "set_value", text).ok
+        self.uia.act(item, "focus")
+        return bool(done)
+
+    def leave(self, item: Any) -> None:
+        self.uia.act(item, "focus")
+
+
+HANDS: Callable[[], Any] = Hands
+
+
+class Stuck(Exception):
+    """The event could not be opened, deleted or changed this way: why, for the model."""
+
+
+@dataclass
+class Facts:
+    guests: bool = False
+    invited: bool = False
+    series: bool = False
+
+
+@dataclass
+class _Window:
+    """One event in one window."""
+
+    hands: Any
+    hwnd: int
+    plan: dict[str, Any]
+    page_only: bool = False
+    stop: threading.Event | None = None
+    seconds: float = 0.0  # 0 = ACT_S
+    page: Any = None
+    end: float = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.end = time.monotonic() + (self.seconds or ACT_S)
+        self.day = date.fromisoformat(self.plan["day"])
+        self.title, self.at = self.plan["title"], self.plan["at"]
+
+    # -- reading
+
+    def read(self) -> list[Any]:
+        if self.stop is not None and self.stop.is_set():
+            raise Stuck("it was stopped")
+        page = self.hands.page(self.hwnd, self.page_only)
+        if not page.error and page.items:
+            self.page = page
+        return list(self.page.items) if self.page is not None else []
+
+    def entry(self) -> Any:
+        """The event's own entry on the page as last read, or None."""
+        if self.page is None:
+            return None
+        view = cc.view_of(self.page, events.NOW().date())
+        found = cc.find_entry(self.page, view, self.title, self.day, self.at) if view is not None else None
+        return found.item if found is not None and found.kind == "found" else None
+
+    def until(self, ready: Callable[[list[Any]], Any], seconds: float) -> Any:
+        end = min(self.end, time.monotonic() + seconds)
+        while True:
+            got = ready(self.read())
+            if got or time.monotonic() >= end:
+                return got
+            time.sleep(GAP_S)
+
+    @staticmethod
+    def keys(items: list[Any]) -> set[tuple]:
+        return {(i.role, i.name, i.screen_rect[0] // 8, i.screen_rect[1] // 8) for i in items}
+
+    def new(self, items: list[Any], before: set[tuple]) -> list[Any]:
+        return [i for i in items if (i.role, i.name, i.screen_rect[0] // 8, i.screen_rect[1] // 8) not in before]
+
+    def press(self, item: Any, what: str) -> None:
+        if not self.hands.press(item):
+            raise Stuck(f"{what} could not be pressed")
+
+    # -- the event's card
+
+    def open(self) -> list[Any]:
+        """Open the event once and return what its card shows (nothing is changed). A card that is open already is
+        used as it is: pressing an event a second time opens its name for editing in Teams."""
+        for last in (False, True):
+            items = self.read()
+            entry = self.entry()
+            if entry is None:
+                raise Stuck("the event could not be read on the calendar any more")
+            still = self._still_open(items, entry)
+            if still:
+                return still
+            before = self.keys(items)
+            self.press(entry, "the event")
+            fresh = self.until(lambda now, b=before, e=entry: self._opened(now, b, e), OPEN_S)
+            if fresh and not self._renaming(fresh, entry):
+                if not any(cc.title_in(i.name, self.title) for i in fresh):
+                    raise Stuck("what opened does not name the event")
+                clocks = {c for i in fresh for c in cc.clocks_of(normalize(i.name).replace(normalize(self.title), " "))}
+                if clocks and self.at not in clocks:
+                    raise Stuck("what opened is an event at another time")
+                ex, ey = entry.screen_rect[:2]
+                self.plan["card"] = [[i.role, i.name, (i.screen_rect[0] - ex) // 8, (i.screen_rect[1] - ey) // 8]
+                                     for i in fresh[:80]]
+                return fresh
+            # It was selected already, so this press opened its name for editing (or nothing Voxling knows). The focus
+            # goes elsewhere: nothing was typed, so the name stays as it is. Then once more, now that it is not selected.
+            away = cc.calendar_button(self.page) or next((i for i in self.page.items if i.role == "button"), None)
+            if away is not None:
+                self.hands.leave(away)
+            if last or not self.until(lambda now, e=entry: not self._renaming(now, e), OPEN_S / 2):
+                raise Stuck("pressing the event did not open it; Voxling left it as it was" if not fresh else
+                            "pressing the event opens its name for editing, so Voxling left it as it was")
+        return []
+
+    def _opened(self, now: list[Any], before: set[tuple], entry: Any) -> list[Any]:
+        fresh = self.new(now, before)
+        known = self._renaming(fresh, entry) or self._controls(fresh) or _pick(fresh, _MORE | _EDIT | _OPEN)
+        return fresh if known else []
+
+    @staticmethod
+    def _renaming(items: list[Any], entry: Any) -> bool:
+        return any(i.role in ("field", "combobox") and _within(i.screen_rect, entry.screen_rect) for i in items)
+
+    def _still_open(self, items: list[Any], entry: Any) -> list[Any]:
+        """The event's card as this job saw it a moment ago, when all of it is still there."""
+        card = {tuple(c) for c in self.plan.get("card") or ()}
+        ex, ey = entry.screen_rect[:2]
+        found = [i for i in items if (i.role, i.name, (i.screen_rect[0] - ex) // 8, (i.screen_rect[1] - ey) // 8) in card]
+        return found if card and len(found) >= len(card) else []
+
+    def _controls(self, items: list[Any]) -> Any:
+        """The control that takes the event off the calendar, among what opened with it."""
+        found = _pick(items, _DELETE | _CANCEL)
+        if found is None and _pick(items, _EDIT | _MORE | _OPEN) is not None and not _invitation(items):
+            found = _pick(items, _CANCEL_SHORT)  # on the card of the user's own meeting "Cancel" cancels the meeting
+        return found
+
+    def facts(self, card: list[Any]) -> Facts:
+        out = Facts()
+        entry = self.entry()
+        texts = [normalize(i.name).replace(normalize(self.title), " ") for i in card + ([entry] if entry is not None else [])]
+        out.invited = _invitation(card)
+        out.guests = out.invited or any(_GUESTS.search(t) for t in texts) or (
+            _tells(self._controls(card)) and _pick(card, _DELETE) is None)
+        out.series = any(_SERIES.search(t) for t in texts)
+        return out
+
+    # -- delete
+
+    def delete(self) -> str:
+        """"" once Delete was pressed and the event left the page, "told" / "series" when the app said something the
+        user was not asked about (nothing is deleted then); raises ``Stuck``."""
+        card = self.open()
+        found = self.facts(card)
+        if found.guests and not self.plan.get("guests"):
+            return "told"
+        if found.series and not self.plan.get("which"):
+            return "series"
+        button = self._controls(card) or self._from_menu(card) or self._from_page(card)
+        if button is None:
+            raise Stuck("the event shows no Delete that Voxling can press")
+        if _tells(button) and not self.plan.get("guests"):
+            return "told"
+        items = self.read()
+        before = self.keys(items)
+        self.press(button, "Delete")
+        return self._answer(before)
+
+    def _from_menu(self, card: list[Any]) -> Any:
+        more = _pick(card, _MORE)
+        if more is None:
+            return None
+        before = self.keys(self.read())
+        if not self.hands.press(more):
+            return None
+        return self.until(lambda now: self._menu_delete(self.new(now, before)), OPEN_S / 2)
+
+    @staticmethod
+    def _menu_delete(fresh: list[Any]) -> Any:
+        return _pick(fresh, _DELETE | _CANCEL) or (_pick(fresh, _CANCEL_SHORT) if len(fresh) > 2 else None)
+
+    def _from_page(self, card: list[Any]) -> Any:
+        """The Delete of the event's own page. Its name is in a field there: it is read before anything is pressed."""
+        way = _pick(card, _EDIT) or _pick(card, _OPEN) or _pick(self.read(), _EDIT | _OPEN)
+        if way is None:
+            return None
+        before = self.keys(self.read())
+        if not self.hands.press(way):
+            return None
+        found = self.until(lambda now: _pick(self.new(now, before), _DELETE | _CANCEL), OPEN_S)
+        if found is None:
+            return None
+        values = [str(e.value or "") for e in self.hands.fields(self.hwnd) if e.role in ("field", "combobox")]
+        named = any(normalize(v) == normalize(self.title) for v in values) or any(
+            cc.title_in(i.name, self.title) for i in self.new(self.page.items, before))
+        return found if named else None
+
+    def _answer(self, before: set[tuple]) -> str:
+        """After Delete was pressed: the app's own questions (this one or the series, "Delete event?"), answered as
+        the user said, until the event is off the page."""
+        pressed: set[tuple] = set()
+        last = time.monotonic()
+        while time.monotonic() < min(self.end, last + GONE_S):
+            items = self.read()
+            fresh = [i for i in self.new(items, before) if (i.role, i.name) not in pressed]
+            keep = _pick(fresh, _KEEP)
+            texts = " ".join(normalize(i.name) for i in fresh)
+            if keep is not None and not self.plan.get("guests") and (
+                    _GUESTS.search(texts.replace(normalize(self.title), " ")) or _pick(fresh, _CANCEL) is not None):
+                self.hands.press(keep)
+                return "told"
+            this, every = _pick(fresh, _THIS), _pick(fresh, _ALL)
+            if this is not None and every is not None:
+                which = self.plan.get("which")
+                if not which:
+                    if keep is not None:
+                        self.hands.press(keep)
+                    return "series"
+                choice = every if which == "all" else this
+                self.press(choice, "the choice between this event and its series")
+                pressed |= {(i.role, i.name) for i in (this, every)}
+                last = time.monotonic()
+                if choice.role != "radio":
+                    before = self.keys(items)
+                    time.sleep(GAP_S)
+                    continue
+            agree = _pick([i for i in fresh if i is not keep], _AGREE | _CANCEL)
+            if agree is not None and (keep is not None or _tells(agree)):
+                self.press(agree, "Delete in the app's own question")
+                pressed.add((agree.role, agree.name))
+                last = time.monotonic()
+                time.sleep(GAP_S)
+                continue
+            view = cc.view_of(self.page, events.NOW().date())
+            if view is not None and self.entry() is None:
+                return ""
+            time.sleep(GAP_S)
+        return ""
+
+    # -- change
+
+    def change(self, start: datetime, title: str) -> str:
+        """Fill the event's form with the new name and start: "saved" when its Save was pressed and it closed, "open"
+        when it is filled and waits for the user (other people are in it). Raises ``Stuck``."""
+        card = self.open()
+        found = self.facts(card)
+        if found.series and not self.plan.get("which"):
+            return "series"
+        way = _pick(card, _EDIT) or _pick(card, _OPEN)
+        if way is None:
+            raise Stuck("the event shows no Edit that Voxling can press")
+        before = self.keys(self.read())
+        self.press(way, "Edit")
+        end = min(self.end, time.monotonic() + FORM_S)
+        fields: dict[str, Any] = {}
+        while time.monotonic() < end and "title" not in fields:
+            fresh = self.new(self.read(), before)
+            choice = _pick(fresh, _ALL if self.plan.get("which") == "all" else _THIS)
+            if choice is not None and _pick(fresh, _THIS) is not None and _pick(fresh, _ALL) is not None:
+                self.press(choice, "the choice between this event and its series")
+                before = self.keys(self.page.items)
+            fields = _form_fields(self.hands.fields(self.hwnd))
+            time.sleep(GAP_S)
+        if "title" not in fields or normalize(str(fields["title"].value or "")) != normalize(self.title):
+            raise Stuck("its form did not open, or does not show the event's name")
+        old = datetime.combine(self.day, datetime.strptime(self.at, "%H:%M").time())
+        length = timedelta(minutes=int(self.plan.get("minutes") or 0))
+        new_length = timedelta(minutes=int(self.plan.get("new_minutes") or 0)) or length
+        want: list[tuple[str, str]] = []
+        if title != self.title:
+            want.append(("title", title))
+        if start != old or new_length != length:
+            for key, was, now in (("start date", old, start), ("start time", old, start),
+                                  ("end date", old + length, start + new_length),
+                                  ("end time", old + length, start + new_length)):
+                if key.startswith("end") and not length:
+                    continue
+                if key not in fields:
+                    if key.startswith("start") and (was.date() != now.date() if key.endswith("date") else
+                                                    was.time() != now.time()):
+                        raise Stuck(f"its form shows no {key} that Voxling can fill in, so nothing was changed")
+                    continue
+                want.append((key, _like(str(fields[key].value or ""), was, now, key.endswith("date"))))
+        for key, text in want:
+            now = _form_fields(self.hands.fields(self.hwnd))  # filling one field can move the others
+            if key not in now or str(now[key].value or "") == text:
+                continue
+            if not text or not self.hands.fill(now[key], text):
+                raise Stuck(f"its form is open and NOT saved: the {key} could not be filled in")
+            time.sleep(GAP_S)
+        read = self.hands.fields(self.hwnd)
+        right, seen = events.read_form(read, title, start)
+        now = _form_fields(read)
+        if right is not True or any(key in now and normalize(str(now[key].value or "")) != normalize(text) for key, text in want):
+            raise Stuck(f"its form is open and NOT saved: it does not read as asked ({seen})")
+        save = events.save_button(read)
+        if found.guests or save is None:
+            return "open"
+        self.press(save, "Save")
+        gone = self.until(lambda _now: events.save_button(self.hands.fields(self.hwnd)) is None, FORM_S)
+        if not gone:
+            raise Stuck("its form is still open after Save was pressed")
+        return "saved"
+
+
+def _invitation(items: list[Any]) -> bool:
+    """Someone else's meeting: its card asks for an answer."""
+    return any(_INVITED.match(_flat(i.name)) for i in items if i.role in ("button", "menuitem"))
+
+
+def _tells(item: Any) -> bool:
+    """Pressing this tells the other people in the event."""
+    return item is not None and _flat(item.name) in _CANCEL | _CANCEL_SHORT
+
+
+def _within(inner: tuple, outer: tuple) -> bool:
+    x, y = inner[0] + inner[2] / 2, inner[1] + inner[3] / 2
+    return outer[0] - 4 <= x <= outer[0] + outer[2] + 4 and outer[1] - 4 <= y <= outer[1] + outer[3] + 4
+
+
+_END = re.compile(r"\bend\b|\bends\b|\bfin\b|\beinde?\b|\bhasta\b|\bfinalizacion\b|النهايه|الانتهاء")
+_TIME = re.compile(r"time|heure|hora|tijd|وقت")
+_DATE = re.compile(r"date|day|fecha|datum|تاريخ|jour|dia")
+
+
+def _form_fields(elements: list[Any]) -> dict[str, Any]:
+    """The event form's fields by what they hold: title, start date, start time, end date, end time."""
+    out: dict[str, Any] = {}
+    for e in elements:
+        if e.role not in ("field", "combobox") or getattr(e, "secure", False):
+            continue
+        name = normalize(e.name)
+        end, start = bool(_END.search(name)), bool(cc._FORM_START.search(str(e.name or "")))
+        if (end or start) and (_TIME.search(name) or _DATE.search(name)):
+            key = ("end" if end else "start") + (" time" if _TIME.search(name) else " date")
+        elif cc._FORM_TITLE.search(str(e.name or "")):
+            key = "title"
+        else:
+            continue
+        out.setdefault(key, e)
+    return out
+
+
+def _like(shown_text: str, was: datetime, now: datetime, is_date: bool) -> str:
+    """``now`` written the way the field shows ``was`` ("12/22/2026", "22-12-2026", "10:00 PM", "22:00"), or "" when
+    that way is not known, or could be read as another day."""
+    ways: list[Callable[[datetime], str]]
+    if is_date:
+        ways = [lambda d, a=a, s=s, z=z: a.format(d=f"{d.day:0{z}}", m=f"{d.month:0{z}}", y=d.year).replace("/", s)
+                for a in ("{m}/{d}/{y}", "{d}/{m}/{y}", "{y}/{m}/{d}") for s in "/-." for z in (1, 2)]
+        ways += [lambda d, f=f: _long(d, f) for f in ("{wd}, {mon} {d}, {y}", "{mon} {d}, {y}", "{w}, {mo} {d}, {y}",
+                                                      "{mo} {d}, {y}", "{w} {m}/{d}/{y}", "{w}, {m}/{d}/{y}")]
+    else:
+        ways = [lambda d, sep=sep, low=low, z=z: _twelve(d, sep, low, z) for sep in (" ", "\u202f", "") for low in (False, True)
+                for z in (1, 2)]
+        ways += [lambda d: f"{d:%H:%M}", lambda d: f"{d.hour}:{d.minute:02}"]
+    text = shown_text.strip()
+    fits = {way(now) for way in ways if way(was) == text}
+    days = {re.sub(r"\b0(\d)", r"\1", f) for f in fits}  # 01/02 and 1/2 are one day
+    return sorted(fits, key=len)[-1] if fits and len(days) == 1 else ""
+
+
+def _twelve(d: datetime, sep: str, low: bool, z: int) -> str:
+    part = "AM" if d.hour < 12 else "PM"
+    return f"{(d.hour + 11) % 12 + 1:0{z}}:{d.minute:02}{sep}{part.lower() if low else part}"
+
+
+def _long(d: datetime, form: str) -> str:
+    weekday, day, month, year = long_day(d.date()).split()
+    return form.format(wd=weekday, w=weekday[:3], mon=month, mo=month[:3], d=day, m=d.month, y=year)
+
+
+# --------------------------------------------------------------------------- which event
+
+
+def _ask(question: str, why: str, data: dict[str, Any]) -> dict[str, Any]:
+    return {"ask": question, "why": why, "data": data}
+
+
+def _error(summary: str, error: str, **data: Any) -> dict[str, Any]:
+    return {"error": error, "summary": summary, "data": data}
+
+
+def _times(starts: list[str]) -> str:
+    return ", ".join(starts)
+
+
+def _state(ctx: SkillContext) -> dict[str, Any]:
+    got = ctx.opened_tabs.get(ASKED) if isinstance(ctx.opened_tabs, dict) else None
+    return got if isinstance(got, dict) else {}
+
+
+def _remember_question(ctx: SkillContext, **state: Any) -> None:
+    if isinstance(ctx.opened_tabs, dict):
+        ctx.opened_tabs[ASKED] = {**state, "request": ctx.request}
+
+
+_ORDER = (_words("first|earlier|earliest", "الأول|الأولى", "primero|primera", "premier|première", "eerste"),
+          _words("second", "الثاني|الثانية", "segundo|segunda", "deuxième|second|seconde", "tweede"),
+          _words("third", "الثالث|الثالثة", "tercero|tercera", "troisième", "derde"))
+_LAST = _words("last|later|latest", "الأخير|الأخيرة", "último|última", "dernier|dernière", "laatste")
+_SAID_ALL = re.compile(r"\b(?:all|every|whole|entire|series|both|todos?|todas?|toda|serie|tous|toutes?|entiere?|alle(?:maal)?|"
+                       r"hele|reeks)\b|كل|جميع|السلسله|كامل")
+_SAID_THIS = re.compile(r"\b(?:this|that|only|just|one|single|today'?s?|tomorrow'?s?|solo|este|esta|ese|esa|hoy|ce|cet|cette|seulement|"
+                        r"juste|deze|die|dit|dat|alleen|slechts)\b|هذا|هذه|هاد|هالحدث|هيدا|بس|فقط|الواحد|واحد")
+
+
+def _answer(ctx: SkillContext, action: str, title: str) -> dict[str, Any]:
+    """The user's own answer to the question asked last ("the 10 pm one", "just this one", "yes"), read from the
+    line Voxling heard, never from the model's arguments. {} when this call is not that answer; ``yes`` True only when
+    the line names one choice and says no no."""
+    state = _state(ctx)
+    if not state:
+        return {}
+    if state.get("action") != action or not (cc.title_in(state["title"], title) or cc.title_in(title, state["title"])):
+        return {}
+    if ctx.request == state.get("request"):
+        return {}  # the user has not answered yet
+    if isinstance(ctx.opened_tabs, dict):
+        ctx.opened_tabs.pop(ASKED, None)
+    from voxling.brain.live.answers import CHANGED, NO, YES, answer_kind
+
+    said = normalize(ctx.request)
+    kind = answer_kind(ctx.request, state.get("question", ""))
+    out = {"options": state["options"], "chosen": None, "yes": False, "which": "", "guests": False}
+    if kind == NO and not cc.clocks_of(said):
+        return out
+    if state["kind"] == "series":
+        every, this = bool(_SAID_ALL.search(said)), bool(_SAID_THIS.search(said))
+        if every != this:
+            out.update(which="all" if every else "this", yes=True, chosen=state["options"][0],
+                       guests=bool(state.get("guests")))
+        return out
+    if state["kind"] == "other_time":
+        if kind == YES:
+            out.update(yes=True, chosen=state["options"][0], guests=bool(state.get("guests")))
+        return out
+    options = state["options"]
+    clocks = set(cc.clocks_of(said))
+    if not clocks:
+        try:
+            when = parse_when(ctx.request, events.NOW())
+            clocks = {f"{when.start:%H:%M}", f"{when.start + timedelta(hours=12):%H:%M}"} if not when.sure else {
+                f"{when.start:%H:%M}"}
+        except (WhenError, ValueError):
+            clocks = set()
+    fits = [o for o in options if o["at"] in clocks]
+    words = set(re.findall(r"[^\W\d_]+", said))
+    if not fits:
+        fits = [o for i, o in enumerate(options) if i < len(_ORDER) and words & _ORDER[i]]
+        if not fits and words & _LAST:
+            fits = [options[-1]]
+    if len(fits) == 1 and kind not in (NO, CHANGED):
+        out.update(yes=True, chosen=fits[0])
+    elif len(fits) == 1:
+        out.update(chosen=fits[0])
+    return out
+
+
+def _new_time(args: dict[str, Any], old: datetime) -> tuple[datetime, int]:
+    """The new start in the user's words (a day without a time keeps the time, a time without a day keeps the day),
+    and the new length in minutes when they gave an end (0 = as it was)."""
+    words = str(args.get("new_when") or "").strip()
+    if not words:
+        return old, 0
+    now = events.NOW()
+    try:
+        when = parse_when(words, now)
+    except (WhenError, ValueError):
+        day = cc._day_only(words, now)
+        if day is None:
+            raise
+        return datetime.combine(day, old.time()), 0
+    minutes = int((when.end - when.start).total_seconds() // 60) if when.said_length else 0
+    return datetime.combine(old.date(), when.start.time()) if _only_clock(words) else when.start, minutes
+
+
+def _only_clock(words: str) -> bool:
+    """Do the words say a time and no day ("at 5 pm")? Read just after midnight and just before the next one: such
+    words follow the day they are read on and keep their time ("tomorrow at 5" and "Friday" name a day, "in 2 hours"
+    changes its time)."""
+    try:
+        a = parse_when(words, datetime(2027, 3, 3, 0, 1)).start
+        b = parse_when(words, datetime(2027, 3, 3, 23, 58)).start
+    except (WhenError, ValueError):
+        return False
+    return a.date() != b.date() and a.time() == b.time()
+
+
+def _old_time(args: dict[str, Any], ctx: SkillContext, want: tuple[str, date, str]) -> tuple[str, list[date], str]:
+    """(title, days to look on, "HH:MM" or "") of the event as it is now. "Move it to tomorrow at 9": the words the
+    user said name the new time only, and the event's own time was filled in from them (``SkillRunner``); then the
+    event made last, today and the new day are looked at, at any time."""
+    title, day, at = want
+    words = str(args.get("new_when") or "").strip()
+    try:
+        new = parse_when(words, events.NOW()).start if words and at else None
+    except (WhenError, ValueError):
+        new = None
+    clock = new is not None and _only_clock(words)
+    if new is None or f"{new:%H:%M}" != at or not (clock or day == new.date()):
+        return title, [day], at
+    made = cc._made(ctx)
+    if made and cc.title_in(made["title"], title):
+        return made["title"], [made["start"].date()], f"{made['start']:%H:%M}"
+    today = events.NOW().date()
+    return title, list(dict.fromkeys([day, today] if clock else [today, day])), ""
+
+
+async def prepare(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any]:
+    """Before any question: find the event and what deleting or changing it means. ``args[PLAN]`` says what to do, what
+    to ask, or why it can't be done. Nothing is changed here."""
+    action = str(args.get("action") or "make")
+    if action not in ("delete", "change") or ctx.mode not in ("background", "drive"):
+        return args
+    try:
+        plan = await _plan(action, args, ctx)
+    except (WhenError, ValueError) as exc:
+        plan = _error(f"{exc} Nothing was changed. Give new_when with the user's own words for the new day and time.",
+                      NO_NEW_TIME, reason="when")
+    return {**args, PLAN: plan}
+
+
+async def _plan(action: str, args: dict[str, Any], ctx: SkillContext) -> dict[str, Any]:
+    title = " ".join(str(args.get("title") or "").split())[:events.MAX_TITLE]
+    told = _answer(ctx, action, title)
+    want = cc.target(args, ctx)
+    if want is None and not told:
+        return _error("Which event? Give title and when (the user's own words for its day and time). Nothing was "
+                      "changed.", cc.NO_EVENT, reason="event")
+    if told and told["chosen"]:
+        title, days, at = told["chosen"]["title"], [date.fromisoformat(told["chosen"]["day"])], told["chosen"]["at"]
+    elif want is not None:
+        title, days, at = _old_time(args, ctx, want) if action == "change" else (want[0], [want[1]], want[2])
+    else:
+        first = told["options"][0]
+        title, days, at = first["title"], [date.fromisoformat(first["day"])], ""
+    app = cc._app(args, ctx, title) or ("outlook" if events._outlook_desktop() else "")
+    which = told.get("which") or {"this": "this", "all": "all"}.get(str(args.get("series") or ""), "")
+    if action == "change" and which == "all" and not told.get("which") and not _SAID_ALL.search(normalize(ctx.request)):
+        which = ""  # changing asks no other question, so all of a series is the user's word, not the model's
+    base = {"action": action, "app": app, "title": title, "day": days[0].isoformat(), "at": at, "which": which,
+            "yes": bool(told.get("yes"))}
+    if action == "change" and not (args.get("new_when") or args.get("new_title")):
+        return _error("Say what changes: new_when (the new day and time in the user's own words) or new_title. "
+                      "Nothing was changed.", NOT_CHANGED, reason="nothing_to_change")
+    if app == "google":
+        return _error("This does not change Google Calendar. Its day or time: web.calendar with action=edit. To delete "
+                      f'or rename "{title}": screen_job on Google Calendar. Nothing was changed.', cc.NOT_READ, app=app)
+    plan: dict[str, Any] = {}
+    for day in days:
+        base["day"] = day.isoformat()
+        plan = await (_outlook_plan if app == "outlook" else _window_plan)(dict(base))
+        if not ("error" in plan and plan["data"].get("found") is False):
+            break
+    if "ask" in plan or "error" in plan:
+        return _keep(plan, base, ctx)
+    if plan["series"] and not plan["which"]:
+        question = fmt("\"{title}\" repeats. Only the one on {day}, or all of them?", title=plan["title"],
+                       day=shown(_start(plan)))
+        guests = plan["guests"] and action == "delete"
+        if guests:
+            question = join(_told(plan), question)
+        return _keep({**_ask(question, "it is a repeating event", {}), "kind": "series", "options": [_option(plan)],
+                      "guests": guests}, base, ctx)
+    if told.get("guests"):
+        plan["guests"] = True
+    elif plan["guests"]:
+        plan["yes"] = False  # the question they answered did not say that other people would be told
+    if action == "change":
+        start, minutes = _new_time(args, _start(plan))
+        if start < events.NOW() and args.get("new_when"):
+            return _error(f"{start:%Y-%m-%d %H:%M} has already passed. Nothing was changed: ask the user which day and "
+                          "time they mean.", NO_NEW_TIME, reason="when")
+        plan.update(new_start=start.isoformat(), new_minutes=minutes, new_title=" ".join(
+            str(args.get("new_title") or "").split())[:events.MAX_TITLE] or plan["title"])
+    return plan
+
+
+def _option(plan: dict[str, Any], at: str = "") -> dict[str, str]:
+    return {"title": plan["title"], "day": plan["day"], "at": at or plan["at"]}
+
+
+def _keep(plan: dict[str, Any], base: dict[str, Any], ctx: SkillContext) -> dict[str, Any]:
+    if "ask" in plan:
+        _remember_question(ctx, action=base["action"], title=base["title"], kind=plan["kind"], options=plan["options"],
+                           question=str(plan["ask"]), guests=bool(plan.get("guests")))
+        plan["data"] = {"app": base["app"], "title": base["title"], **plan["data"]}
+    return plan
+
+
+def _start(plan: dict[str, Any]) -> datetime:
+    return datetime.fromisoformat(f"{plan['day']} {plan['at']}")
+
+
+def _choose(base: dict[str, Any], starts: list[str], day: date) -> dict[str, Any]:
+    """Several events fit: ask which."""
+    question = fmt("There are {n} events called \"{title}\" on {day}, at {times}. Which one do you mean?",
+                   n=len(starts), title=base["title"], day=events.long_day(day), times=_times(starts))
+    return {**_ask(question, f"{len(starts)} events fit", {"times": starts}), "kind": "which",
+            "options": [_option(base, at) for at in starts]}
+
+
+def _other_time(base: dict[str, Any], start: str, day: date) -> dict[str, Any]:
+    question = fmt("\"{title}\" on {day} is at {time}, not {asked}. Is that the one?", title=base["title"],
+                   day=events.long_day(day), time=start, asked=base["at"])
+    return {**_ask(question, "the event is at another time", {"other_start": start}), "kind": "other_time",
+            "options": [_option(base, start)]}
+
+
+# --------------------------------------------------------------------------- Teams and Outlook windows
+
+
+def _page_only(app: str, window: Any) -> bool:
+    return app in ("teams_web", "outlook_web") and \
+        str(getattr(window, "app", "")).lower() in events.browsers.WINDOW_APPS
+
+
+async def _in_window(work: Callable[[Any, threading.Event], Any]) -> Any:
+    """Run ``work`` with the window's hands on a thread; the user's stop ends it."""
+    stop = threading.Event()
+
+    def run() -> Any:
+        hands = HANDS()
+        try:
+            return work(hands, stop)
+        finally:
+            try:
+                hands.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+    try:
+        return await asyncio.to_thread(run)
+    except asyncio.CancelledError:
+        stop.set()
+        raise
+
+
+async def _window_plan(base: dict[str, Any]) -> dict[str, Any]:
+    app, title, day, at = base["app"], base["title"], date.fromisoformat(base["day"]), base["at"]
+    label = events.LABELS.get(app, "the calendar")
+    windows = await asyncio.to_thread(cc._windows, app) if app else []
+    if not windows:
+        which = f"{label} is not open" if app else "no calendar Voxling can read is open"
+        return _error(f"Nothing was changed: {which}. Open it (apps.open), then call {NAME} again with the same "
+                      "arguments.", cc.NOT_READ, app=app)
+    window = next((w for w in windows if cc._allowed(w)), None)
+    if window is None:
+        return _error(f"Nothing was changed: the user's settings do not let Voxling look at {label}.", cc.NOT_ALLOWED,
+                      app=app)
+    page_only = _page_only(app, window)
+
+    def work(hands: Any, stop: threading.Event) -> dict[str, Any]:
+        hands.front(window.hwnd)
+        got = cc.look(hands, window.hwnd, title, day, at, page_only=page_only, stop=stop)
+        what = f'"{title}" on {long_day(day)}' + (f" at {at}" if at else "")
+        if got.state == "absent":
+            return _error(f"Not there, so nothing was changed: {what} is not on the calendar in {label} "
+                          f"({cc.seen_text(got, title, day)}). Tell the user.", GONE, app=app, found=False)
+        if got.state == "other_time" and got.match is not None:
+            starts = _starts(hands, window.hwnd, page_only, title, day)
+            return _choose(base, starts, day) if len(starts) > 1 else _other_time(base, got.match.time, day)
+        if got.state != "found" or got.match is None:
+            return _error(f"Nothing was changed: {got.why}. {_by_screen(base, label)}", cc.NOT_READ, app=app)
+        if not at:
+            starts = _starts(hands, window.hwnd, page_only, title, day)
+            if len(starts) > 1:
+                return _choose(base, starts, day)
+        name = got.match.item.name
+        plan = {**base, "at": got.match.time, "copies": got.match.copies, "hwnd": window.hwnd, "page_only": page_only,
+                "exe": str(getattr(window, "app", "") or ""),
+                "minutes": _minutes(name, title), "title": title, "guests": False, "invited": False, "series": False}
+        try:
+            event = _Window(hands, window.hwnd, plan, page_only, stop)
+            facts = event.facts(event.open())
+            plan.update(guests=facts.guests, invited=facts.invited, series=facts.series)
+        except Stuck as exc:
+            log.info("%s: the event did not open for a look (%s)", NAME, type(exc).__name__)
+            plan.update(series=bool(_SERIES.search(normalize(name).replace(normalize(title), " "))))
+        return plan
+
+    return await _in_window(work)
+
+
+def _starts(hands: Any, hwnd: int, page_only: bool, title: str, day: date) -> list[str]:
+    """The start times of every event with exactly that name on that day."""
+    page = hands.page(hwnd, page_only)
+    view = cc.view_of(page, events.NOW().date())
+    if view is None:
+        return []
+    out = set()
+    for item in page.items:
+        for at in cc.clocks_of(normalize(item.name).replace(normalize(title), " ", 1))[:1] if cc.title_in(
+                item.name, title) == "exact" else []:
+            found = cc.find_entry(cc_page(page, item), view, title, day, at)
+            if found is not None and found.kind == "found":
+                out.add(at)
+    return sorted(out)
+
+
+def cc_page(page: Any, item: Any) -> Any:
+    """The page with ``item`` as its only entry (its date headings stay)."""
+    from dataclasses import replace
+
+    keep = [i for i in page.items if i is item or not cc.is_entry(i)]
+    return replace(page, items=keep)
+
+
+def _minutes(name: str, title: str) -> int:
+    clocks = cc.clocks_of(normalize(name).replace(normalize(title), " ", 1))
+    if len(clocks) < 2:
+        return 0
+    a, b = (int(c[:2]) * 60 + int(c[3:]) for c in clocks[:2])
+    return (b - a) % 1440
+
+
+def _by_screen(plan: dict[str, Any], label: str, *, allowed: bool = False) -> str:
+    """How the job goes on with the screen worker, for the model."""
+    when = f"{long_day(date.fromisoformat(plan['day']))}" + (f" at {plan['at']}" if plan["at"] else "")
+    if plan["action"] == "delete":
+        job = f'Delete the event {plan["title"]} on {when} from the calendar in {label}.'
+    else:
+        job = f'Change the event {plan["title"]} on {when} in the calendar in {label}: ' + " and ".join(
+            p for p in (f"call it {plan['new_title']}" if plan.get("new_title", plan["title"]) != plan["title"] else "",
+                        f"move it to {shown(datetime.fromisoformat(plan['new_start']))}" if plan.get("new_start") else "")
+            if p) + "."
+    if plan["action"] == "delete" and plan.get("which"):
+        job += " Only this one, not the series." if plan["which"] == "this" else " The whole series."
+    yes = (" The user has said yes already: do not ask them again, and Voxling will not either." if allowed else "")
+    return f'Go on at once with screen_job, op start and this text: "{job}"{yes}'
+
+
+# --------------------------------------------------------------------------- classic Outlook
+
+
+OUTLOOK_CALENDAR = 9  # olFolderCalendar
+_ORGANIZER, _CANCELED = 1, 5  # olMeeting, olMeetingCanceled
+_RECEIVED = (3, 7)  # olMeetingReceived, olMeetingReceivedAndCanceled
+_MASTER, _OCCURRENCE, _EXCEPTION = 1, 2, 3  # OlRecurrenceState
+
+
+def _outlook_dates(moment: datetime) -> list[str]:
+    """A date and time as Outlook's filters read them: this PC's short date, then the US form."""
+    out = []
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class Time(ctypes.Structure):
+            _fields_ = [(n, wintypes.WORD) for n in ("y", "m", "wd", "d", "h", "mi", "s", "ms")]
+
+        t = Time(moment.year, moment.month, 0, moment.day, moment.hour, moment.minute, 0, 0)
+        buf = ctypes.create_unicode_buffer(80)
+        k = ctypes.WinDLL("kernel32")
+        if k.GetDateFormatW(0x400, 1, ctypes.byref(t), None, buf, 80):  # LOCALE_USER_DEFAULT, DATE_SHORTDATE
+            out.append(f"{buf.value} {_twelve(moment, ' ', False, 1)}")
+    except Exception:  # noqa: BLE001 - not Windows, or no such call
+        pass
+    return [*out, f"{moment.month}/{moment.day}/{moment.year} {_twelve(moment, ' ', False, 1)}"]
+
+
+def _outlook_events(app: Any, title: str, day: date) -> list[Any]:
+    """The events of ``day`` in the user's own calendar with exactly that name, each occurrence by itself."""
+    folder = app.GetNamespace("MAPI").GetDefaultFolder(OUTLOOK_CALENDAR)
+    start = datetime.combine(day, datetime.min.time())
+    first, last = _outlook_dates(start), _outlook_dates(start + timedelta(days=1))
+    want = normalize(title)
+    for a, b in zip(first, last):
+        items = folder.Items
+        items.Sort("[Start]")
+        items.IncludeRecurrences = True  # needs the sort first; without it a series shows its first day only
+        try:
+            some = items.Restrict(f"[Start] >= '{a}' AND [Start] < '{b}'")
+            out, item, n = [], some.GetFirst(), 0
+            while item is not None and n < 500:
+                if events._minute(item.Start).date() == day and normalize(str(item.Subject or "")) == want:
+                    out.append(item)
+                item, n = some.GetNext(), n + 1
+        except Exception as exc:  # noqa: BLE001 - a date form this Outlook does not read: the next one
+            log.info("%s: Outlook did not take the date filter (%s)", NAME, type(exc).__name__)
+            continue
+        if out or n:
+            return out
+    return []
+
+
+async def _outlook_plan(base: dict[str, Any]) -> dict[str, Any]:
+    from . import office
+
+    title, day, at = base["title"], date.fromisoformat(base["day"]), base["at"]
+    if not _outlook_allowed():
+        return _error("Nothing was changed: the user's settings do not let Voxling look at Outlook.", cc.NOT_ALLOWED,
+                      app="outlook")
+
+    def work(com: Any) -> dict[str, Any]:
+        app, _ = office._get_app(com, office.OUTLOOK, start=True)
+        found = _outlook_events(app, title, day)
+        starts = sorted({f"{events._minute(i.Start):%H:%M}" for i in found})
+        what = f'"{title}" on {long_day(day)}' + (f" at {at}" if at else "")
+        if not found:
+            return _error(f"Not there, so nothing was changed: {what} is not on the calendar in Outlook on this PC (all "
+                          "of that day was read). Tell the user.", GONE, app="outlook", found=False)
+        if at and at not in starts:
+            return _choose(base, starts, day) if len(starts) > 1 else _other_time(base, starts[0], day)
+        if not at and len(starts) > 1:
+            return _choose(base, starts, day)
+        start = at or starts[0]
+        same = [i for i in found if f"{events._minute(i.Start):%H:%M}" == start]
+        item = same[0]
+        status = int(getattr(item, "MeetingStatus", 0) or 0)
+        return {**base, "at": start, "copies": len(same), "title": str(item.Subject), "id": str(item.EntryID),
+                "exe": "outlook",
+                "minutes": int((events._minute(item.End) - events._minute(item.Start)).total_seconds() // 60),
+                "guests": status == _ORGANIZER, "invited": status in _RECEIVED,
+                "series": bool(getattr(item, "IsRecurring", False))}
+
+    try:
+        return await office._job("Outlook", work)
+    except office.OfficeError as exc:
+        return _error(f"Nothing was changed: Outlook could not be read ({exc.message}).", cc.NOT_READ, app="outlook")
+
+
+def _outlook_allowed() -> bool:
+    from voxling.core import access
+
+    a = access.current()
+    if a is None:
+        return True
+    return a.level("outlook") not in (access.BLOCK, access.HIDE) and (a.shared is None or a.shared.app == "outlook")
+
+
+def _outlook_item(app: Any, plan: dict[str, Any]) -> Any:
+    """The planned event again (its occurrence, for one of a series), or None when it is not there any more."""
+    found = [i for i in _outlook_events(app, plan["title"], date.fromisoformat(plan["day"]))
+             if f"{events._minute(i.Start):%H:%M}" == plan["at"]]
+    return next((i for i in found if str(i.EntryID) == plan["id"]), None)
+
+
+NOT_THERE_NOW = "the event is not on the calendar any more"
+
+
+def _outlook_delete(plan: dict[str, Any]) -> Callable[[Any], tuple[bool | None, str, str]]:
+    """Deletes it; (gone, seen, why it was not done)."""
+    from . import office
+
+    def work(com: Any) -> tuple[bool | None, str, str]:
+        app, _ = office._get_app(com, office.OUTLOOK, start=True)
+        item = _outlook_item(app, plan)
+        if item is None:
+            return None, "", NOT_THERE_NOW
+        target = item.Parent if plan["series"] and plan["which"] == "all" else item
+        if int(getattr(target, "MeetingStatus", 0) or 0) == _ORGANIZER:
+            if not plan["guests"]:
+                return None, "", "other people are in the event now, and the user was not asked about that"
+            target.MeetingStatus = _CANCELED  # the user said yes to telling them
+            target.Save()
+            target.Send()
+        target.Delete()
+        left = [i for i in _outlook_events(app, plan["title"], date.fromisoformat(plan["day"]))
+                if f"{events._minute(i.Start):%H:%M}" == plan["at"]]
+        gone = len(left) < int(plan.get("copies") or 1)
+        return gone, (f"{long_day(date.fromisoformat(plan['day']))} was read again and it is "
+                      + ("gone" if gone else "still there")), ""
+
+    return work
+
+
+def _outlook_change(plan: dict[str, Any]) -> Callable[[Any], tuple[bool | None, str, str]]:
+    """Changes it; (right, seen, why it was not done). Right None with nothing seen: open for the user to send."""
+    from . import office
+
+    start, title = datetime.fromisoformat(plan["new_start"]), plan["new_title"]
+
+    def work(com: Any) -> tuple[bool | None, str, str]:
+        app, _ = office._get_app(com, office.OUTLOOK, start=True)
+        item = _outlook_item(app, plan)
+        if item is None:
+            return None, "", NOT_THERE_NOW
+        minutes = int(plan.get("new_minutes") or plan["minutes"])
+        moved = start != _start(plan) or minutes != int(plan["minutes"])
+        if plan["series"] and plan["which"] == "all":
+            if moved:
+                return None, "", "Voxling does not move a whole series in Outlook, only one of its events"
+            item = item.Parent
+        if title != plan["title"]:
+            item.Subject = title
+        if moved:
+            item.Start = start
+            item.End = start + timedelta(minutes=minutes)
+        if plan["guests"]:
+            item.Display(False)  # the user presses Send Update
+            return None, "", ""
+        item.Save()
+        got, begins = str(item.Subject or ""), events._minute(item.Start)
+        ok = got == title and (not moved or begins == start)
+        return ok, f"Outlook's event reads {got[:60]!r}, {begins:%Y-%m-%d %H:%M}", ""
+
+    return work
+
+
+# --------------------------------------------------------------------------- the skill's parts
+
+
+def _short(title: Any) -> str:
+    text = " ".join(str(title or "").split())
+    return text if len(text) <= 60 else text[:59] + "…"
+
+
+def describe(args: dict[str, Any]) -> str:
+    """The one question, or the step in words: what goes, and when it is."""
+    plan = args.get(PLAN) or {}
+    title = _short(plan.get("title") or args.get("title"))
+    if args.get("action") == "change":
+        if plan.get("new_start"):
+            return fmt("Change \"{title}\" to \"{new}\", {when}", title=title, new=_short(plan["new_title"]),
+                       when=shown(datetime.fromisoformat(plan["new_start"])))
+        return fmt("Change \"{title}\" on the calendar", title=title)
+    if not plan.get("at"):
+        return fmt("Delete \"{title}\" from the calendar", title=title)
+    if plan.get("which") == "all":
+        return fmt("Delete all of \"{title}\"", title=title)  # tr: a question's title: a repeating event, every one of them
+    start, today = _start(plan), events.NOW().date()
+    if start.date() == today:
+        return fmt("Delete \"{title}\", today at {time}", title=title, time=plan["at"])
+    if start.date() == today + timedelta(days=1):
+        return fmt("Delete \"{title}\", tomorrow at {time}", title=title, time=plan["at"])
+    return fmt("Delete \"{title}\", {when}", title=title, when=shown(start))
+
+
+def risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
+    """Deleting asks, once, and says who would be told. Changing an event that has only the user in it does not ask:
+    it is what they asked for, and nothing is sent."""
+    if args.get("action") != "delete":
+        return SAFE
+    plan = args.get(PLAN) or {}
+    if "ask" in plan or "error" in plan or plan.get("yes"):
+        return SAFE  # nothing will be done; or the user's answer to the question before was their yes
+    parts = []
+    if plan.get("which") == "all":
+        parts.append(WHOLE_SERIES)
+    elif plan.get("series"):
+        parts.append(ONLY_THIS)
+    if plan.get("guests") or plan.get("invited"):
+        parts.append(_told(plan))
+    if not parts:
+        parts.append(IN_DELETED_ITEMS if plan.get("app") == "outlook" else OFF_CALENDAR)
+    return Risk("confirm", join(*parts), "delete")
+
+
+async def run(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    plan = args.get(PLAN)
+    if not plan:
+        plan = (await prepare(args, ctx)).get(PLAN) or _error("Nothing was changed.", NOT_CHANGED)
+    if "ask" in plan:
+        question = plan["ask"]
+        return SkillResult(
+            False, f"Nothing was changed yet: {plan['why']}. Ask the user exactly this question, once: \"{question}\" "
+            f"After their answer call {NAME} again with the same arguments (when: the one they chose; series: this or "
+            "all for a repeating event). Their answer is their yes: Voxling heard it.",
+            {**plan["data"], "ask_user": True, "question": question, "deleted": False}, error=question)
+    if "error" in plan:
+        return SkillResult(False, plan["summary"], plan["data"], error=plan["error"])
+    if plan["action"] == "delete":
+        return await _delete(plan, ctx)
+    return await _change(plan, ctx)
+
+
+def _what(plan: dict[str, Any]) -> str:
+    return f'"{plan["title"]}" on {long_day(date.fromisoformat(plan["day"]))} at {plan["at"]}'
+
+
+async def _delete(plan: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    label = events.LABELS.get(plan["app"], "the calendar")
+    what, series = _what(plan), plan["series"] and plan["which"] == "all"
+    data = {"app": plan["app"], "title": plan["title"], "date": plan["day"], "start": plan["at"], "deleted": False,
+            "sent": False}
+    started = time.monotonic()
+    if plan["app"] == "outlook":
+        from . import office
+
+        try:
+            gone, seen, why = await office._job("Outlook", _outlook_delete(plan))
+        except office.OfficeError as exc:
+            return SkillResult(False, f"Not deleted: Outlook did not do it ({exc.message}). Tell the user.", data,
+                               error=NOT_DELETED)
+        if why:
+            return SkillResult(False, f"Not deleted: {why}. Tell the user.", data, error=NOT_DELETED)
+        kept = " Outlook keeps it in Deleted Items." if gone and (series or not plan["series"]) else ""
+    else:
+        def work(hands: Any, stop: threading.Event) -> tuple[str, Any]:
+            hands.front(plan["hwnd"])
+            day = date.fromisoformat(plan["day"])
+            try:
+                state = _Window(hands, plan["hwnd"], plan, plan["page_only"], stop).delete()
+            except Stuck as exc:
+                return "stuck", str(exc)
+            if state:
+                return state, ""
+            return "pressed", cc.look(hands, plan["hwnd"], plan["title"], day, plan["at"], page_only=plan["page_only"],
+                                      stop=stop)
+
+        state, got = await _in_window(work)
+        log.info("%s: delete: %s in %.1f s", NAME, state, time.monotonic() - started)
+        if state == "stuck":
+            consent.hand_over("delete", plan["title"], plan["at"])
+            return SkillResult(False, f"Not deleted yet: {got}. {_by_screen(plan, label, allowed=True)}", data,
+                               error=NOT_DELETED)
+        if state in ("told", "series"):  # the app said something the user was not asked about: ask, with that said
+            question = _late_question(plan, state)
+            _remember_question(ctx, action="delete", title=plan["title"],
+                               kind="series" if state == "series" else "other_time", options=[_option(plan)],
+                               question=question, guests=state == "told" or bool(plan["guests"]))
+            return await run({PLAN: {**_ask(question, "other people are in it" if state == "told" else
+                                            "it is a repeating event", dict(data))}}, ctx)
+        kept = ""
+        copies = got.match.copies if got.match is not None and got.state == "found" else 0
+        gone = True if got.state in ("absent", "other_time") or 0 < copies < int(plan.get("copies") or 1) else \
+            False if got.state == "found" else None
+        seen = (f"{long_day(date.fromisoformat(plan['day']))} was read again and it is gone" if gone else
+                cc.seen_text(got, plan["title"], date.fromisoformat(plan["day"])))
+    if gone is False:
+        consent.hand_over("delete", plan["title"], plan["at"])
+        more = _by_screen(plan, label, allowed=True) if plan["app"] != "outlook" else "Tell the user."
+        return SkillResult(False, f"Not deleted: Voxling pressed Delete, but {seen}. {more}", data, verified=False,
+                           seen=seen, error=NOT_DELETED)
+    data["deleted"] = True
+    data["sent"] = bool(plan["guests"] and not plan["invited"])
+    cc.forget(ctx, plan["title"])
+    told = " The other people in it were told that it is cancelled." if data["sent"] else ""
+    if gone is None:
+        return SkillResult(True, f"Pressed Delete for {what} in {label} and the event left the page, but the calendar "
+                           f"could not be read again to be sure ({seen}).{told} Tell the user it should be gone and was "
+                           "not confirmed.", data, verified=None, seen=seen)
+    return SkillResult(True, f"Deleted {'the whole series ' if series else ''}{what} from the calendar in {label}: "
+                       f"Voxling looked again and it is gone.{kept}{told}", data, verified=True, seen=seen)
+
+
+def _told(plan: dict[str, Any]) -> str:
+    """What the other people in the event would be told, for the question."""
+    if plan.get("invited"):
+        return STAYS_THEIRS if plan.get("app") == "outlook" else MAYBE_TOLD
+    return GUESTS_TOLD
+
+
+def _late_question(plan: dict[str, Any], state: str) -> str:
+    if state == "series":
+        return fmt("\"{title}\" repeats. Only the one on {day}, or all of them?", title=plan["title"], day=shown(_start(plan)))
+    return join(GUESTS_TOLD, fmt("Delete \"{title}\" and tell them?", title=plan["title"]))
+
+
+async def _change(plan: dict[str, Any], ctx: SkillContext) -> SkillResult:
+    label = events.LABELS.get(plan["app"], "the calendar")
+    start, title = datetime.fromisoformat(plan["new_start"]), plan["new_title"]
+    new = f'"{title}" on {shown(start)}'
+    data = {"app": plan["app"], "title": title, "date": f"{start:%Y-%m-%d}", "start": f"{start:%H:%M}", "saved": False,
+            "sent": False}
+    longer = plan.get("new_minutes") and plan["new_minutes"] != plan["minutes"]
+    if start == _start(plan) and title == plan["title"] and not longer:
+        return SkillResult(True, f"Nothing to change: {_what(plan)} is like that already.", {**data, "saved": True},
+                           verified=True, seen=f"the calendar shows {_what(plan)}")
+    if plan["app"] == "outlook":
+        from . import office
+
+        try:
+            ok, seen, why = await office._job("Outlook", _outlook_change(plan))
+        except office.OfficeError as exc:
+            return SkillResult(False, f"Not changed: Outlook did not do it ({exc.message}). Tell the user.", data,
+                               error=NOT_CHANGED)
+        if why:
+            return SkillResult(False, f"Not changed: {why}. Tell the user.", data, error=NOT_CHANGED)
+        state = "saved" if seen else "open"
+    else:
+        def work(hands: Any, stop: threading.Event) -> tuple[str, Any]:
+            hands.front(plan["hwnd"])
+            try:
+                state = _Window(hands, plan["hwnd"], plan, plan["page_only"], stop, seconds=ACT_S + FORM_S).change(start, title)
+            except Stuck as exc:
+                return "stuck", str(exc)
+            if state != "saved":
+                return state, ""
+            return state, cc.look(hands, plan["hwnd"], title, start.date(), f"{start:%H:%M}", page_only=plan["page_only"],
+                                  fresh=True, stop=stop)
+
+        state, got = await _in_window(work)
+        log.info("%s: change: %s", NAME, state)
+        if state == "stuck":
+            return SkillResult(False, f"Not changed: {got}. {_by_screen(plan, label)}", data, error=NOT_CHANGED)
+        if state == "series":
+            question = _late_question(plan, state)
+            _remember_question(ctx, action="change", title=plan["title"], kind="series", options=[_option(plan)],
+                               question=question)
+            return await run({PLAN: _ask(question, "it is a repeating event", dict(data))}, ctx)
+        ok, seen = None, ""
+        if state == "saved":
+            ok = {"found": True, "absent": False, "other_time": False}.get(got.state)
+            seen = cc.seen_text(got, title, start.date())
+    if state == "open":
+        return SkillResult(True, f"Filled in the change to {_what(plan)} in {label}: it reads {new}. Other people are in "
+                           "it, so it is NOT saved and nothing was sent: the form is open, and the user presses Send. "
+                           "Never press Send for them.", data, verified=None)
+    data["saved"] = True
+    if ok is False:
+        return SkillResult(False, f"Saved the change to {_what(plan)} in {label}, but it does not show as asked: {seen}. "
+                           "Tell the user what the calendar shows.", data, verified=False, seen=seen, error=NOT_CHANGED)
+    cc.remember(ctx, plan["app"], title, start)
+    back = [{"skill": NAME, "args": {"action": "change", "app": plan["app"], "title": title, "when": f"{start:%Y-%m-%d %H:%M}",
+                                     "new_title": plan["title"], "new_when": f"{_start(plan):%Y-%m-%d %H:%M}"}}]
+    if ok is None:
+        return SkillResult(True, f"Saved the change to {_what(plan)} in {label}: {new}, but the calendar could not be read "
+                           f"again to be sure ({seen}). Tell the user it was not confirmed.", data, verified=None,
+                           seen=seen)
+    return SkillResult(True, f"Changed {_what(plan)} in {label}: it is now {new}, and Voxling looked at the calendar to "
+                       "check it. Nothing was sent.", data, verified=True, seen=seen, undo=back)

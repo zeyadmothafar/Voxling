@@ -46,7 +46,7 @@ from urllib.parse import quote
 from voxling.core.text import N_, fmt
 
 from . import browsers
-from .base import SAFE, FunctionSkill, SkillContext, SkillResult, register
+from .base import FunctionSkill, Risk, SkillContext, SkillResult, register
 from .when import When, WhenError, long_day, parse_when, spoken
 
 log = logging.getLogger("voxling.skills.events")
@@ -658,6 +658,10 @@ def _alternative(failed: str) -> tuple[str, str]:
 async def _event(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     from . import calendar_check, web
 
+    if args.get("action") in ("delete", "change"):  # an event that is there already
+        from . import calendar_change
+
+        return await calendar_change.run(args, ctx)
     title = " ".join(str(args.get("title") or "").split())[:MAX_TITLE]
     details = str(args.get("details") or "")[:MAX_DETAILS]
     location = " ".join(str(args.get("location") or "").split())[:300]
@@ -934,7 +938,24 @@ def saved_event(elements: list[Any], subject: str, start: datetime) -> str:
     return ""
 
 
+async def _prepare(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any]:
+    """Deleting or changing an event: it is found before the user is asked anything (``calendar_change``)."""
+    from . import calendar_change
+
+    return await calendar_change.prepare(args, ctx)
+
+
+def _risk(args: dict[str, Any], ctx: SkillContext) -> Risk:
+    from . import calendar_change
+
+    return calendar_change.risk(args, ctx)
+
+
 def _describe(args: dict[str, Any]) -> str:
+    if args.get("action") in ("delete", "change"):
+        from . import calendar_change
+
+        return calendar_change.describe(args)
     where = LABELS.get(str(args.get("app") or ""), "the calendar in front")
     return f"Make the calendar event \"{args.get('title') or ''}\" for {args.get('when') or '?'} in {where}, " \
            "without sending anything."
@@ -942,9 +963,9 @@ def _describe(args: dict[str, Any]) -> str:
 
 register(FunctionSkill(
     NAME,
-    "Make a calendar event or meeting (\"create an event tomorrow at 4pm called X\") in Teams, Outlook or Google "
-    "Calendar: the one in front or named. An event without attendees is saved and read back; with attendees the "
-    "user sends it. When it asks a question, ask the user. Never click through a calendar for this.",
+    "Make, change or delete a calendar event or meeting in Teams or Outlook (Google Calendar: make only), the one in "
+    "front or named. A new event without attendees is saved and read back; with attendees the user sends it. "
+    "Deleting asks the user itself. When it asks a question, ask the user. Never click through a calendar for this.",
     {"type": "object", "properties": {
         "title": {"type": "string", "maxLength": MAX_TITLE},
         "when": {"type": "string", "maxLength": 200,
@@ -957,7 +978,15 @@ register(FunctionSkill(
         "attendees": {"type": "array", "items": {"type": "string"}, "maxItems": 50,
                       "description": "Email addresses; they are invited only when the user presses Send."},
         "location": {"type": "string", "maxLength": 300},
-        "details": {"type": "string", "maxLength": MAX_DETAILS}},
+        "details": {"type": "string", "maxLength": MAX_DETAILS},
+        "action": {"type": "string", "enum": ["make", "delete", "change"],
+                   "description": "Default make. delete or change: an event that is there; title and when are its "
+                                  "name, day and time as they are now."},
+        "new_when": {"type": "string", "maxLength": 200,
+                     "description": "change: the user's own words for the new day and time."},
+        "new_title": {"type": "string", "maxLength": MAX_TITLE, "description": "change: the new name."},
+        "series": {"type": "string", "enum": ["this", "all"],
+                   "description": "A repeating event: this one or all, only as the user said."}},
      "required": ["title", "when"], "additionalProperties": False},
-    _event, _describe, lambda args, ctx: SAFE,
+    _event, _describe, _risk, prepare_fn=_prepare,
 ))
