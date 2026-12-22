@@ -217,7 +217,6 @@ class EventWindow(Calendar):
             self.values["end time"] = f"{at_ + (end - was):%I:%M %p}".lstrip("0")
         if item.ref == "start date":
             self.values["end date"] = text
-        return True
 
     def leave(self, item):
         if self.renaming:
@@ -255,6 +254,7 @@ def fast(monkeypatch):
     monkeypatch.setattr(ch, "GAP_S", 0.001)
     monkeypatch.setattr(ch, "OPEN_S", 0.1)
     monkeypatch.setattr(ch, "FORM_S", 0.3)
+    monkeypatch.setattr(ch, "FILL_S", 0.1)
     monkeypatch.setattr(ch, "ACT_S", 1.0)
     monkeypatch.setattr(ch, "GONE_S", 0.3)
     monkeypatch.setattr(office, "OUTLOOK_DESKTOP", lambda: False)
@@ -353,6 +353,13 @@ def test_which_one_can_be_said_by_its_place(monkeypatch, said, gone):
     desk.say("Delete the dummy event today", when="today", action="delete")
     desk.say(said, when="today", action="delete")
     assert cal.deleted == [both[gone]] and not desk.asked
+
+
+def test_a_line_that_lists_the_whole_day_is_no_second_event(monkeypatch):
+    cal = EventWindow([MORNING, LATE], extra=[("text", "Today: Budget 9:00 AM; dummy event 10:00 PM")])
+    desk = Desk(cal, monkeypatch)
+    assert desk.say("Delete the dummy event today", when="today", action="delete")["verified"] is True
+    assert cal.deleted == [LATE] and len(desk.asked) == 1
 
 
 def test_the_models_own_choice_is_no_answer(monkeypatch):
@@ -501,7 +508,7 @@ def test_renaming(monkeypatch):
 
 def test_a_form_that_does_not_take_the_time_is_not_saved(monkeypatch):
     cal = EventWindow([LATE])
-    cal.fill = lambda item, text: True  # says yes, changes nothing
+    cal.fill = lambda item, text: None  # changes nothing
     desk = Desk(cal, monkeypatch)
     out = desk.say("Move it to 11 pm", when="today at 10 pm", action="change", new_when="11 pm")
     assert not out["ok"] and "NOT saved" in out["summary"] and "Save" not in cal.pressed and cal.entries == [LATE]
@@ -534,7 +541,7 @@ def test_changing_a_series_asks_which(monkeypatch):
 ])
 def test_a_field_gets_the_new_time_in_its_own_form(shown, was, now, is_date, want):
     got = ch._like(shown, was, now, is_date)
-    assert got == want or (want and got.replace("/0", "/").lstrip("0") == want.replace("/0", "/").lstrip("0"))
+    assert ch._plain(got) == ch._plain(want) and (is_date or got == want)
 
 
 def test_google_calendar_is_never_changed_here(monkeypatch):

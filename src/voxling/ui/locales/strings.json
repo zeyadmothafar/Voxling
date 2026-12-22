@@ -58,7 +58,7 @@
   },
   {
     "text": "Google's screen control is not part of a free Google key, so Voxling could not finish this on the screen. Turn on billing for the key in Google AI Studio, or choose another service in Settings > Your key.",
-    "where": "src/voxling/brain/computer_use.py:166"
+    "where": "src/voxling/brain/computer_use.py:200"
   },
   {
     "text": "Check the model's name in Settings > Advanced > Decision model, or leave it empty.",
@@ -252,192 +252,197 @@
   },
   {
     "text": "Voxling could not bring that window to the front, so it did not click or type anything. Click the window once, then ask again.",
-    "where": "src/voxling/brain/executor.py:155",
-    "note": "why a step did not work, shown under the step"
-  },
-  {
-    "text": "Another window came to the front, so Voxling stopped before clicking or typing in the wrong place.",
-    "where": "src/voxling/brain/executor.py:157",
-    "note": "why a step did not work, shown under the step"
-  },
-  {
-    "text": "The window moved or closed while Voxling waited for your answer, so it did not click the old spot.",
-    "where": "src/voxling/brain/executor.py:159",
-    "note": "why a step did not work, shown under the step"
-  },
-  {
-    "text": "One of Voxling's own windows covers that spot, so Voxling did not click there.",
-    "where": "src/voxling/brain/executor.py:161",
-    "note": "why a step did not work, shown under the step"
-  },
-  {
-    "text": "A window that runs as administrator covers that spot, so Voxling did not click there.",
-    "where": "src/voxling/brain/executor.py:162",
-    "note": "why a step did not work, shown under the step"
-  },
-  {
-    "text": "This step needs your mouse or keyboard, and Voxling is set never to use them. You can change this in Settings > Safety.",
     "where": "src/voxling/brain/executor.py:164",
     "note": "why a step did not work, shown under the step"
   },
   {
-    "text": "Voxling could not check this step for safety, so it did not do it.",
+    "text": "Another window came to the front, so Voxling stopped before clicking or typing in the wrong place.",
     "where": "src/voxling/brain/executor.py:166",
     "note": "why a step did not work, shown under the step"
   },
   {
+    "text": "The window moved or closed while Voxling waited for your answer, so it did not click the old spot.",
+    "where": "src/voxling/brain/executor.py:168",
+    "note": "why a step did not work, shown under the step"
+  },
+  {
+    "text": "One of Voxling's own windows covers that spot, so Voxling did not click there.",
+    "where": "src/voxling/brain/executor.py:170",
+    "note": "why a step did not work, shown under the step"
+  },
+  {
+    "text": "A window that runs as administrator covers that spot, so Voxling did not click there.",
+    "where": "src/voxling/brain/executor.py:171",
+    "note": "why a step did not work, shown under the step"
+  },
+  {
+    "text": "This step needs your mouse or keyboard, and Voxling is set never to use them. You can change this in Settings > Safety.",
+    "where": "src/voxling/brain/executor.py:173",
+    "note": "why a step did not work, shown under the step"
+  },
+  {
+    "text": "Voxling could not check this step for safety, so it did not do it.",
+    "where": "src/voxling/brain/executor.py:175",
+    "note": "why a step did not work, shown under the step"
+  },
+  {
     "text": "Practice: this step was not carried out.",
-    "where": "src/voxling/brain/executor.py:167",
+    "where": "src/voxling/brain/executor.py:176",
     "note": "a practice run: nothing was clicked or typed"
   },
   {
     "text": "The stop shortcut (Esc twice) is not working, so Voxling will not use your mouse or keyboard. Restart Voxling, or let it work in the background.",
-    "where": "src/voxling/brain/executor.py:194",
+    "where": "src/voxling/brain/executor.py:203",
     "note": "why a step did not work, shown under the step"
   },
   {
     "text": "Windows blocked the input. The app may be running as administrator.",
-    "where": "src/voxling/brain/executor.py:303",
+    "where": "src/voxling/brain/executor.py:313",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did."
   },
   {
     "text": "Voxling does not do that.",
-    "where": "src/voxling/brain/executor.py:365, src/voxling/brain/executor.py:536, src/voxling/brain/executor.py:1072, src/voxling/brain/executor.py:564, src/voxling/skills/runner.py:1411, src/voxling/skills/runner.py:1426",
+    "where": "src/voxling/brain/executor.py:375, src/voxling/brain/executor.py:587, src/voxling/brain/executor.py:1133, src/voxling/brain/executor.py:618, src/voxling/skills/runner.py:1411, src/voxling/skills/runner.py:1426",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did."
   },
   {
     "text": "Locked the PC.",
-    "where": "src/voxling/brain/executor.py:407",
+    "where": "src/voxling/brain/executor.py:420",
     "note": "What a step did. Shown under a step in the panel's list of what Voxling did."
   },
   {
     "text": "Windows did not lock the PC.",
-    "where": "src/voxling/brain/executor.py:408, src/voxling/skills/system.py:730",
+    "where": "src/voxling/brain/executor.py:421, src/voxling/skills/system.py:730",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did."
   },
   {
+    "text": "Delete \"{what}\"",
+    "where": "src/voxling/brain/executor.py:478",
+    "note": "a question's title: may Voxling delete this? {what} is its name on the screen Placeholders {what} are filled in by Voxling: keep them, you may move them."
+  },
+  {
     "text": "The screen changed and that element is gone or has moved.",
-    "where": "src/voxling/brain/executor.py:553, src/voxling/brain/executor.py:966, src/voxling/brain/executor.py:463, src/voxling/brain/executor.py:873",
+    "where": "src/voxling/brain/executor.py:607, src/voxling/brain/executor.py:1027, src/voxling/brain/executor.py:514, src/voxling/brain/executor.py:927",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did."
   },
   {
     "text": "That did not work.",
-    "where": "src/voxling/brain/executor.py:646, src/voxling/brain/loop.py:572, src/voxling/brain/workflows.py:1097",
+    "where": "src/voxling/brain/executor.py:700, src/voxling/brain/loop.py:572, src/voxling/brain/workflows.py:1097",
     "note": "How a request ended, shown with the task in the panel and in History."
   },
   {
     "text": "This step needs your real mouse and keyboard. If you allow it, Voxling will not ask again until you close it.",
-    "where": "src/voxling/brain/executor.py:819",
+    "where": "src/voxling/brain/executor.py:873",
     "note": "Why Voxling asks: under the title of the confirmation that asks before a step."
   },
   {
     "text": "This step needs your real mouse and keyboard for a moment.",
-    "where": "src/voxling/brain/executor.py:821",
+    "where": "src/voxling/brain/executor.py:875",
     "note": "Why Voxling asks: under the title of the confirmation that asks before a step."
   },
   {
     "text": "You did not allow Voxling to use the mouse and keyboard.",
-    "where": "src/voxling/brain/executor.py:827",
+    "where": "src/voxling/brain/executor.py:881",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did."
   },
   {
     "text": "Could not find anything called \"{name}\" to open.",
-    "where": "src/voxling/brain/executor.py:845",
+    "where": "src/voxling/brain/executor.py:899",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did. Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Would open \"{name}\".",
-    "where": "src/voxling/brain/executor.py:847",
+    "where": "src/voxling/brain/executor.py:901",
     "note": "What a step did. Shown under a step in the panel's list of what Voxling did. a practice run: nothing is opened Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{n} mouse and keyboard actions planned, none carried out.",
-    "where": "src/voxling/brain/executor.py:855",
+    "where": "src/voxling/brain/executor.py:909",
     "note": "What a step did. Shown under a step in the panel's list of what Voxling did. a practice run; {n} is a number, almost always more than one Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "Accessibility is not available.",
-    "where": "src/voxling/brain/executor.py:862",
+    "where": "src/voxling/brain/executor.py:916",
     "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Voxling did."
   },
   {
     "text": "A right or middle click needs the mouse.",
-    "where": "src/voxling/brain/executor.py:867",
+    "where": "src/voxling/brain/executor.py:921",
     "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Voxling did."
   },
   {
     "text": "Nothing accessible is at that spot.",
-    "where": "src/voxling/brain/executor.py:869",
+    "where": "src/voxling/brain/executor.py:923",
     "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Voxling did."
   },
   {
     "text": "\"{name}\" is disabled.",
-    "where": "src/voxling/brain/executor.py:871, src/voxling/brain/executor.py:890",
+    "where": "src/voxling/brain/executor.py:925, src/voxling/brain/executor.py:944",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did. Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "That element cannot be pressed without the mouse.",
-    "where": "src/voxling/brain/executor.py:877",
+    "where": "src/voxling/brain/executor.py:931",
     "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Voxling did."
   },
   {
     "text": "No text field has focus.",
-    "where": "src/voxling/brain/executor.py:884",
+    "where": "src/voxling/brain/executor.py:938",
     "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Voxling did."
   },
   {
     "text": "That field only accepts typed keys.",
-    "where": "src/voxling/brain/executor.py:886",
+    "where": "src/voxling/brain/executor.py:940",
     "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Voxling did."
   },
   {
     "text": "Text with Enter or Tab has to be typed.",
-    "where": "src/voxling/brain/executor.py:888",
+    "where": "src/voxling/brain/executor.py:942",
     "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Voxling did."
   },
   {
     "text": "The screen changed and that field is gone or has moved.",
-    "where": "src/voxling/brain/executor.py:892",
+    "where": "src/voxling/brain/executor.py:946",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did."
   },
   {
     "text": "That element cannot take focus without a click.",
-    "where": "src/voxling/brain/executor.py:900",
+    "where": "src/voxling/brain/executor.py:954",
     "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Voxling did."
   },
   {
     "text": "Scrolling here needs the mouse wheel.",
-    "where": "src/voxling/brain/executor.py:905",
+    "where": "src/voxling/brain/executor.py:959",
     "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Voxling did."
   },
   {
     "text": "Key presses and pointer moves need the keyboard and mouse.",
-    "where": "src/voxling/brain/executor.py:911",
+    "where": "src/voxling/brain/executor.py:965",
     "note": "Why this step needs the real mouse or keyboard. Shown under a step in the panel's list of what Voxling did."
   },
   {
     "text": "Stopped.",
-    "where": "src/voxling/brain/executor.py:923, src/voxling/brain/executor.py:934, src/voxling/brain/executor.py:1040, src/voxling/brain/loop.py:392, src/voxling/brain/loop.py:541, src/voxling/brain/loop.py:574, src/voxling/brain/loop.py:686, src/voxling/brain/loop.py:764, src/voxling/brain/screen_worker.py:68, src/voxling/brain/workflows.py:1270, src/voxling/brain/workflows.py:1239, src/voxling/brain/workflows.py:1240, src/voxling/skills/draw.py:71",
+    "where": "src/voxling/brain/executor.py:977, src/voxling/brain/executor.py:995, src/voxling/brain/executor.py:1101, src/voxling/brain/loop.py:392, src/voxling/brain/loop.py:541, src/voxling/brain/loop.py:574, src/voxling/brain/loop.py:686, src/voxling/brain/loop.py:764, src/voxling/brain/screen_worker.py:80, src/voxling/brain/workflows.py:1270, src/voxling/brain/workflows.py:1239, src/voxling/brain/workflows.py:1240, src/voxling/skills/draw.py:71",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did. How a request ended, shown with the task in the panel and in History."
   },
   {
     "text": "Mouse and keyboard control is not available on this system.",
-    "where": "src/voxling/brain/executor.py:964",
+    "where": "src/voxling/brain/executor.py:1025",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did."
   },
   {
     "text": "Let go of the keys you are holding, then try again.",
-    "where": "src/voxling/brain/executor.py:980",
+    "where": "src/voxling/brain/executor.py:1041",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did."
   },
   {
     "text": "You did not allow this step.",
-    "where": "src/voxling/brain/executor.py:1081, src/voxling/brain/executor.py:389, src/voxling/brain/executor.py:546, src/voxling/skills/runner.py:83",
+    "where": "src/voxling/brain/executor.py:1142, src/voxling/brain/executor.py:400, src/voxling/brain/executor.py:598, src/voxling/skills/runner.py:83",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did. why a step did not work"
   },
   {
     "text": "There is no screenshot to point at.",
-    "where": "src/voxling/brain/executor.py:1189",
+    "where": "src/voxling/brain/executor.py:1250",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did."
   },
   {
@@ -952,252 +957,252 @@
   },
   {
     "text": "Clicking",
-    "where": "src/voxling/brain/live/tools.py:718",
+    "where": "src/voxling/brain/live/tools.py:731",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Clicking {what}",
-    "where": "src/voxling/brain/live/tools.py:718",
+    "where": "src/voxling/brain/live/tools.py:731",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Double-clicking",
-    "where": "src/voxling/brain/live/tools.py:719",
+    "where": "src/voxling/brain/live/tools.py:732",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Double-clicking {what}",
-    "where": "src/voxling/brain/live/tools.py:719",
+    "where": "src/voxling/brain/live/tools.py:732",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Right-clicking",
-    "where": "src/voxling/brain/live/tools.py:720",
+    "where": "src/voxling/brain/live/tools.py:733",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Right-clicking {what}",
-    "where": "src/voxling/brain/live/tools.py:720",
+    "where": "src/voxling/brain/live/tools.py:733",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Middle-clicking",
-    "where": "src/voxling/brain/live/tools.py:721",
+    "where": "src/voxling/brain/live/tools.py:734",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Middle-clicking {what}",
-    "where": "src/voxling/brain/live/tools.py:721",
+    "where": "src/voxling/brain/live/tools.py:734",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Triple-clicking",
-    "where": "src/voxling/brain/live/tools.py:722",
+    "where": "src/voxling/brain/live/tools.py:735",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Triple-clicking {what}",
-    "where": "src/voxling/brain/live/tools.py:722",
+    "where": "src/voxling/brain/live/tools.py:735",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Typing",
-    "where": "src/voxling/brain/live/tools.py:723",
+    "where": "src/voxling/brain/live/tools.py:736",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Typing {what}",
-    "where": "src/voxling/brain/live/tools.py:723",
+    "where": "src/voxling/brain/live/tools.py:736",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Pasting",
-    "where": "src/voxling/brain/live/tools.py:724",
+    "where": "src/voxling/brain/live/tools.py:737",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Pasting {what}",
-    "where": "src/voxling/brain/live/tools.py:724",
+    "where": "src/voxling/brain/live/tools.py:737",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Pressing",
-    "where": "src/voxling/brain/live/tools.py:725",
+    "where": "src/voxling/brain/live/tools.py:738",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Pressing {what}",
-    "where": "src/voxling/brain/live/tools.py:725",
+    "where": "src/voxling/brain/live/tools.py:738",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Scrolling",
-    "where": "src/voxling/brain/live/tools.py:726",
+    "where": "src/voxling/brain/live/tools.py:739",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Scrolling {what}",
-    "where": "src/voxling/brain/live/tools.py:726",
+    "where": "src/voxling/brain/live/tools.py:739",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Opening",
-    "where": "src/voxling/brain/live/tools.py:727",
+    "where": "src/voxling/brain/live/tools.py:740",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Opening {what}",
-    "where": "src/voxling/brain/live/tools.py:727",
+    "where": "src/voxling/brain/live/tools.py:740",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Moving",
-    "where": "src/voxling/brain/live/tools.py:728",
+    "where": "src/voxling/brain/live/tools.py:741",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Moving {what}",
-    "where": "src/voxling/brain/live/tools.py:728",
+    "where": "src/voxling/brain/live/tools.py:741",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Focusing",
-    "where": "src/voxling/brain/live/tools.py:729",
+    "where": "src/voxling/brain/live/tools.py:742",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Focusing {what}",
-    "where": "src/voxling/brain/live/tools.py:729",
+    "where": "src/voxling/brain/live/tools.py:742",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Dragging",
-    "where": "src/voxling/brain/live/tools.py:730",
+    "where": "src/voxling/brain/live/tools.py:743",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Dragging {what}",
-    "where": "src/voxling/brain/live/tools.py:730",
+    "where": "src/voxling/brain/live/tools.py:743",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Waiting",
-    "where": "src/voxling/brain/live/tools.py:731",
+    "where": "src/voxling/brain/live/tools.py:744",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Waiting {what}",
-    "where": "src/voxling/brain/live/tools.py:731",
+    "where": "src/voxling/brain/live/tools.py:744",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Showing",
-    "where": "src/voxling/brain/live/tools.py:732",
+    "where": "src/voxling/brain/live/tools.py:745",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Showing {what}",
-    "where": "src/voxling/brain/live/tools.py:732",
+    "where": "src/voxling/brain/live/tools.py:745",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Holding",
-    "where": "src/voxling/brain/live/tools.py:733",
+    "where": "src/voxling/brain/live/tools.py:746",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Holding {what}",
-    "where": "src/voxling/brain/live/tools.py:733",
+    "where": "src/voxling/brain/live/tools.py:746",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Releasing",
-    "where": "src/voxling/brain/live/tools.py:734",
+    "where": "src/voxling/brain/live/tools.py:747",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Releasing {what}",
-    "where": "src/voxling/brain/live/tools.py:734",
+    "where": "src/voxling/brain/live/tools.py:747",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Pointing",
-    "where": "src/voxling/brain/live/tools.py:735",
+    "where": "src/voxling/brain/live/tools.py:748",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Pointing {what}",
-    "where": "src/voxling/brain/live/tools.py:735",
+    "where": "src/voxling/brain/live/tools.py:748",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Circling",
-    "where": "src/voxling/brain/live/tools.py:736",
+    "where": "src/voxling/brain/live/tools.py:749",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Circling {what}",
-    "where": "src/voxling/brain/live/tools.py:736",
+    "where": "src/voxling/brain/live/tools.py:749",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Highlighting",
-    "where": "src/voxling/brain/live/tools.py:737",
+    "where": "src/voxling/brain/live/tools.py:750",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Highlighting {what}",
-    "where": "src/voxling/brain/live/tools.py:737",
+    "where": "src/voxling/brain/live/tools.py:750",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Drawing",
-    "where": "src/voxling/brain/live/tools.py:738",
+    "where": "src/voxling/brain/live/tools.py:751",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Drawing {what}",
-    "where": "src/voxling/brain/live/tools.py:738",
+    "where": "src/voxling/brain/live/tools.py:751",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Clearing",
-    "where": "src/voxling/brain/live/tools.py:739",
+    "where": "src/voxling/brain/live/tools.py:752",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\")"
   },
   {
     "text": "Clearing {what}",
-    "where": "src/voxling/brain/live/tools.py:739",
+    "where": "src/voxling/brain/live/tools.py:752",
     "note": "what Voxling is doing now, beside the orb in a conversation (alone, or with {what}: what it acts on, e.g. \"Send\") Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Saved to your preferences on this PC.",
-    "where": "src/voxling/brain/live/tools.py:1629",
+    "where": "src/voxling/brain/live/tools.py:1642",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Working in the background",
-    "where": "src/voxling/brain/live/tools.py:2436, src/voxling/brain/live/tools.py:2524, src/voxling/brain/live/tools.py:2406",
+    "where": "src/voxling/brain/live/tools.py:2449, src/voxling/brain/live/tools.py:2537, src/voxling/brain/live/tools.py:2419",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. what Voxling is doing now, beside the orb in a conversation"
   },
   {
     "text": "Reading the screen",
-    "where": "src/voxling/brain/live/tools.py:3652",
+    "where": "src/voxling/brain/live/tools.py:3664",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short."
   },
   {
     "text": "Looking for \"{what}\"",
-    "where": "src/voxling/brain/live/tools.py:3784",
+    "where": "src/voxling/brain/live/tools.py:3796",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. {what} is the user's or the model's words Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Checking the screen",
-    "where": "src/voxling/brain/live/tools.py:3849, src/voxling/brain/providers/open_models.py:80",
+    "where": "src/voxling/brain/live/tools.py:3861, src/voxling/brain/providers/open_models.py:80",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. heading in the open models guide: quick checks that a step worked"
   },
   {
     "text": "Working out the next step",
-    "where": "src/voxling/brain/live/tools.py:4249",
+    "where": "src/voxling/brain/live/tools.py:4261",
     "note": "beside the orb while Voxling's worker plans a job's next step"
   },
   {
@@ -2125,12 +2130,12 @@
   },
   {
     "text": "Use the mouse and keyboard for this job",
-    "where": "src/voxling/brain/screen_worker.py:69",
+    "where": "src/voxling/brain/screen_worker.py:81",
     "note": "a question's title: may Voxling use the real mouse and keyboard for a whole job on the screen"
   },
   {
     "text": "This job needs the real mouse and keyboard.",
-    "where": "src/voxling/brain/screen_worker.py:528",
+    "where": "src/voxling/brain/screen_worker.py:635",
     "note": "why a step did not work, shown under the step"
   },
   {
@@ -3284,62 +3289,72 @@
   },
   {
     "text": "Even with Allow everything on, Voxling asks before anything to do with money.",
-    "where": "src/voxling/core/allow_all.py:55",
+    "where": "src/voxling/core/allow_all.py:57",
     "note": "said under a question Voxling still asks; \"Allow everything\" is the name of a setting"
   },
   {
     "text": "Even with Allow everything on, Voxling asks before anything to do with passwords, codes or keys.",
-    "where": "src/voxling/core/allow_all.py:56",
-    "note": "said under a question Voxling still asks; \"Allow everything\" is the name of a setting"
-  },
-  {
-    "text": "Even with Allow everything on, Voxling asks before personal data or files leave this PC.",
     "where": "src/voxling/core/allow_all.py:58",
     "note": "said under a question Voxling still asks; \"Allow everything\" is the name of a setting"
   },
   {
-    "text": "Even with Allow everything on, Voxling asks before changes to security, accounts or drives.",
-    "where": "src/voxling/core/allow_all.py:59",
-    "note": "said under a question Voxling still asks; \"Allow everything\" is the name of a setting"
-  },
-  {
-    "text": "Even with Allow everything on, Voxling asks when it cannot tell how risky a step is.",
+    "text": "Even with Allow everything on, Voxling asks before personal data or files leave this PC.",
     "where": "src/voxling/core/allow_all.py:60",
     "note": "said under a question Voxling still asks; \"Allow everything\" is the name of a setting"
   },
   {
+    "text": "Even with Allow everything on, Voxling asks before changes to security, accounts or drives.",
+    "where": "src/voxling/core/allow_all.py:61",
+    "note": "said under a question Voxling still asks; \"Allow everything\" is the name of a setting"
+  },
+  {
+    "text": "Even with Allow everything on, Voxling asks before it deletes an event from your calendar.",
+    "where": "src/voxling/core/allow_all.py:62",
+    "note": "said under a question Voxling still asks; \"Allow everything\" is the name of a setting"
+  },
+  {
+    "text": "Even with Allow everything on, Voxling asks when it cannot tell how risky a step is.",
+    "where": "src/voxling/core/allow_all.py:63",
+    "note": "said under a question Voxling still asks; \"Allow everything\" is the name of a setting"
+  },
+  {
     "text": "Even with \"Ask before risky actions\" off, Voxling asks before anything to do with money.",
-    "where": "src/voxling/core/allow_all.py:65",
-    "note": "said under a question Voxling still asks; \"Ask before risky actions\" is the name of a setting"
-  },
-  {
-    "text": "Even with \"Ask before risky actions\" off, Voxling asks before anything to do with passwords, codes or keys.",
-    "where": "src/voxling/core/allow_all.py:66",
-    "note": "said under a question Voxling still asks; \"Ask before risky actions\" is the name of a setting"
-  },
-  {
-    "text": "Even with \"Ask before risky actions\" off, Voxling asks before personal data or files leave this PC.",
     "where": "src/voxling/core/allow_all.py:68",
     "note": "said under a question Voxling still asks; \"Ask before risky actions\" is the name of a setting"
   },
   {
+    "text": "Even with \"Ask before risky actions\" off, Voxling asks before anything to do with passwords, codes or keys.",
+    "where": "src/voxling/core/allow_all.py:69",
+    "note": "said under a question Voxling still asks; \"Ask before risky actions\" is the name of a setting"
+  },
+  {
+    "text": "Even with \"Ask before risky actions\" off, Voxling asks before personal data or files leave this PC.",
+    "where": "src/voxling/core/allow_all.py:71",
+    "note": "said under a question Voxling still asks; \"Ask before risky actions\" is the name of a setting"
+  },
+  {
     "text": "Even with \"Ask before risky actions\" off, Voxling asks before changes to security, accounts or drives.",
-    "where": "src/voxling/core/allow_all.py:70",
+    "where": "src/voxling/core/allow_all.py:73",
+    "note": "said under a question Voxling still asks; \"Ask before risky actions\" is the name of a setting"
+  },
+  {
+    "text": "Even with \"Ask before risky actions\" off, Voxling asks before it deletes an event from your calendar.",
+    "where": "src/voxling/core/allow_all.py:75",
     "note": "said under a question Voxling still asks; \"Ask before risky actions\" is the name of a setting"
   },
   {
     "text": "Even with \"Ask before risky actions\" off, Voxling asks when it cannot tell how risky a step is.",
-    "where": "src/voxling/core/allow_all.py:72",
+    "where": "src/voxling/core/allow_all.py:77",
     "note": "said under a question Voxling still asks; \"Ask before risky actions\" is the name of a setting"
   },
   {
     "text": "Done without asking (Allow everything)",
-    "where": "src/voxling/core/allow_all.py:75",
+    "where": "src/voxling/core/allow_all.py:80",
     "note": "beside a step in a receipt or History: Voxling did it without the usual question because the setting \"Allow everything\" was on"
   },
   {
     "text": "Allow everything (expert)",
-    "where": "src/voxling/core/allow_all.py:76",
+    "where": "src/voxling/core/allow_all.py:81",
     "note": "the name of a setting: Voxling stops asking before risky actions, except money, passwords, personal data and security"
   },
   {
@@ -3617,232 +3632,232 @@
   },
   {
     "text": "A file path does not go in an email's To, Cc, Bcc or Subject, so Voxling will not put it there. To attach the file, use web.mail_attach (or attachments in web.mail_draft).",
-    "where": "src/voxling/core/safety.py:125"
+    "where": "src/voxling/core/safety.py:129"
   },
   {
     "text": "it looks like a command that erases files or a whole drive",
-    "where": "src/voxling/core/safety.py:162",
-    "note": "the end of \"Voxling will not type this because {reason}.\""
-  },
-  {
-    "text": "it looks like a command that changes how Windows starts or is protected",
-    "where": "src/voxling/core/safety.py:163",
-    "note": "the end of \"Voxling will not type this because {reason}.\""
-  },
-  {
-    "text": "it looks like a command that shuts down or restarts the computer",
-    "where": "src/voxling/core/safety.py:164",
-    "note": "the end of \"Voxling will not type this because {reason}.\""
-  },
-  {
-    "text": "it looks like a command that adds a user account",
-    "where": "src/voxling/core/safety.py:165",
-    "note": "the end of \"Voxling will not type this because {reason}.\""
-  },
-  {
-    "text": "it looks like a command that downloads and runs a program",
     "where": "src/voxling/core/safety.py:166",
     "note": "the end of \"Voxling will not type this because {reason}.\""
   },
   {
-    "text": "it looks like a command that turns off Windows security",
+    "text": "it looks like a command that changes how Windows starts or is protected",
     "where": "src/voxling/core/safety.py:167",
     "note": "the end of \"Voxling will not type this because {reason}.\""
   },
   {
-    "text": "it is a kind of link that has been used to run harmful programs",
+    "text": "it looks like a command that shuts down or restarts the computer",
     "where": "src/voxling/core/safety.py:168",
+    "note": "the end of \"Voxling will not type this because {reason}.\""
+  },
+  {
+    "text": "it looks like a command that adds a user account",
+    "where": "src/voxling/core/safety.py:169",
+    "note": "the end of \"Voxling will not type this because {reason}.\""
+  },
+  {
+    "text": "it looks like a command that downloads and runs a program",
+    "where": "src/voxling/core/safety.py:170",
+    "note": "the end of \"Voxling will not type this because {reason}.\""
+  },
+  {
+    "text": "it looks like a command that turns off Windows security",
+    "where": "src/voxling/core/safety.py:171",
+    "note": "the end of \"Voxling will not type this because {reason}.\""
+  },
+  {
+    "text": "it is a kind of link that has been used to run harmful programs",
+    "where": "src/voxling/core/safety.py:172",
     "note": "the end of \"Voxling will not open this because {reason}.\""
   },
   {
     "text": "Voxling will not type this because {reason}.",
-    "where": "src/voxling/core/safety.py:172",
+    "where": "src/voxling/core/safety.py:176",
     "note": "why Voxling refuses a step; {reason} is a reason such as \"it looks like a command that adds a user account\" Placeholders {reason} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling will not open this because {reason}.",
-    "where": "src/voxling/core/safety.py:173",
+    "where": "src/voxling/core/safety.py:177",
     "note": "why Voxling refuses a step; {reason} is a reason such as \"it looks like a command that adds a user account\" Placeholders {reason} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling will not run this because {reason}.",
-    "where": "src/voxling/core/safety.py:174",
+    "where": "src/voxling/core/safety.py:178",
     "note": "why Voxling refuses a step; {reason} is a reason such as \"it looks like a command that adds a user account\" Placeholders {reason} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "To install a program, Voxling can use winget, the Windows Package Manager (say \"install it with winget\"), or you can run the command yourself.",
-    "where": "src/voxling/core/safety.py:263",
+    "where": "src/voxling/core/safety.py:267",
     "note": "said after Voxling refuses a command that downloads and runs a program"
   },
   {
     "text": "Voxling will not run this because it is a Linux or Mac command (bash), which does not work on Windows. Use the Windows (PowerShell) command from the same page, or let Voxling install the program with winget.",
-    "where": "src/voxling/core/safety.py:265",
+    "where": "src/voxling/core/safety.py:269",
     "note": "why Voxling does not run a command"
   },
   {
     "text": "Voxling will not run this because it downloads a script over a connection that is not secure (the address does not start with https://).",
-    "where": "src/voxling/core/safety.py:268",
+    "where": "src/voxling/core/safety.py:272",
     "note": "why Voxling refuses a command"
   },
   {
     "text": "Voxling will not run this because it downloads and runs a script from {domain}, which is not on Voxling's list of program publishers' own sites.",
-    "where": "src/voxling/core/safety.py:270",
+    "where": "src/voxling/core/safety.py:274",
     "note": "why Voxling refuses a command; {domain} is a web address such as example.com Placeholders {domain} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling will not run this because it runs other commands along with the install script from {domain}. Only the publisher's install line on its own can run, after your yes.",
-    "where": "src/voxling/core/safety.py:272",
+    "where": "src/voxling/core/safety.py:276",
     "note": "why Voxling refuses a command; {domain} is a web address such as x.ai Placeholders {domain} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling will type this into the command window, where it downloads an install script from {domain} and runs it: {command}",
-    "where": "src/voxling/core/safety.py:280",
+    "where": "src/voxling/core/safety.py:284",
     "note": "{domain} is a web address such as x.ai; {command} is the exact command Placeholders {command}, {domain} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling will download an install script from {domain} and run it in {shell}: {command}",
-    "where": "src/voxling/core/safety.py:283",
+    "where": "src/voxling/core/safety.py:287",
     "note": "{domain} is a web address such as x.ai; {shell} is PowerShell or Command Prompt; {command} is the exact command Placeholders {command}, {domain}, {shell} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Warning: this runs a program from the internet on your PC, with your permissions. Say yes only if you want this program and {domain} is its publisher's own site.",
-    "where": "src/voxling/core/safety.py:285",
+    "where": "src/voxling/core/safety.py:289",
     "note": "{domain} is a web address such as x.ai Placeholders {domain} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "This command deletes a folder and everything in it.",
-    "where": "src/voxling/core/safety.py:310"
+    "where": "src/voxling/core/safety.py:314"
   },
   {
     "text": "Shift+Delete deletes for good, without the Recycle Bin.",
-    "where": "src/voxling/core/safety.py:311"
+    "where": "src/voxling/core/safety.py:315"
   },
   {
     "text": "You asked only to copy it, so Voxling does not type or paste it anywhere. Ask again to paste or run it.",
-    "where": "src/voxling/core/safety.py:705",
+    "where": "src/voxling/core/safety.py:709",
     "note": "why Voxling stopped before typing after a request to copy"
   },
   {
     "text": "\"{name}\" opens a command shell or a system tool, so Voxling asks first.",
-    "where": "src/voxling/core/safety.py:801, src/voxling/core/safety.py:829, src/voxling/skills/apps.py:992",
+    "where": "src/voxling/core/safety.py:805, src/voxling/core/safety.py:833, src/voxling/skills/apps.py:992",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step. Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" is a program or script file, and opening it runs it.",
-    "where": "src/voxling/core/safety.py:804, src/voxling/core/safety.py:835, src/voxling/skills/apps.py:995, src/voxling/skills/apps.py:1071, src/voxling/skills/files.py:2494",
+    "where": "src/voxling/core/safety.py:808, src/voxling/core/safety.py:839, src/voxling/skills/apps.py:995, src/voxling/skills/apps.py:1071, src/voxling/skills/files.py:2494",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step. Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" is on another computer or a network share, so Voxling asks first.",
-    "where": "src/voxling/core/safety.py:807",
+    "where": "src/voxling/core/safety.py:811",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step. Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" is a link that another app opens, so Voxling asks first.",
-    "where": "src/voxling/core/safety.py:813",
+    "where": "src/voxling/core/safety.py:817",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step. Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{label}\" looks like it pays for or orders something.",
-    "where": "src/voxling/core/safety.py:842",
+    "where": "src/voxling/core/safety.py:846",
     "note": "why Voxling asks first; {label} is the caption of a button Placeholders {label} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "\"{label}\" looks like it deletes something.",
-    "where": "src/voxling/core/safety.py:843",
+    "where": "src/voxling/core/safety.py:847",
     "note": "why Voxling asks first; {label} is the caption of a button Placeholders {label} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "\"{label}\" looks like it sends or publishes something.",
-    "where": "src/voxling/core/safety.py:844",
+    "where": "src/voxling/core/safety.py:848",
     "note": "why Voxling asks first; {label} is the caption of a button Placeholders {label} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "\"{label}\" looks like it signs you in with what was just typed.",
-    "where": "src/voxling/core/safety.py:845",
+    "where": "src/voxling/core/safety.py:849",
     "note": "why Voxling asks first; {label} is the caption of a button Placeholders {label} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling does not know the mode \"{mode}\", so it will not act.",
-    "where": "src/voxling/core/safety.py:1073, src/voxling/skills/runner.py:1346",
+    "where": "src/voxling/core/safety.py:1077, src/voxling/skills/runner.py:1346",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step. Placeholders {mode} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "In \"Show me how\", Voxling only shows you where things are; it never clicks or types.",
-    "where": "src/voxling/core/safety.py:1076",
+    "where": "src/voxling/core/safety.py:1080",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Voxling does not act on its own windows.",
-    "where": "src/voxling/core/safety.py:1079, src/voxling/skills/apps.py:950",
+    "where": "src/voxling/core/safety.py:1083, src/voxling/skills/apps.py:950",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step. Why a step did not work. Shown under a step in the panel's list of what Voxling did."
   },
   {
     "text": "This window runs as administrator, so Voxling cannot and will not control it.",
-    "where": "src/voxling/core/safety.py:1081",
+    "where": "src/voxling/core/safety.py:1085",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "This is a password field, so Voxling asks before typing into it.",
-    "where": "src/voxling/core/safety.py:1148",
+    "where": "src/voxling/core/safety.py:1152",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "This text ends with a new line, which sends the message in a chat app.",
-    "where": "src/voxling/core/safety.py:1165",
+    "where": "src/voxling/core/safety.py:1169",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Win+R opens the Run dialog, which can start any program, so Voxling asks first.",
-    "where": "src/voxling/core/safety.py:1195",
+    "where": "src/voxling/core/safety.py:1199",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Win+X opens a menu that can start a command shell or a system tool, so Voxling asks first.",
-    "where": "src/voxling/core/safety.py:1198",
+    "where": "src/voxling/core/safety.py:1202",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "This deletes the selected files or folders.",
-    "where": "src/voxling/core/safety.py:1222",
+    "where": "src/voxling/core/safety.py:1226",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Pressing Enter here may send the message Voxling just typed.",
-    "where": "src/voxling/core/safety.py:1227",
+    "where": "src/voxling/core/safety.py:1231",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Alt+S sends the email in this app.",
-    "where": "src/voxling/core/safety.py:1229",
+    "where": "src/voxling/core/safety.py:1233",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Voxling will type this into a terminal, where it is a command: {text}",
-    "where": "src/voxling/core/safety.py:1239",
+    "where": "src/voxling/core/safety.py:1243",
     "note": "{text} is the exact text, shown as typed Placeholders {text} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling will paste this into a terminal, where it is a command: {text}",
-    "where": "src/voxling/core/safety.py:1240",
+    "where": "src/voxling/core/safety.py:1244",
     "note": "{text} is the exact text, shown as pasted Placeholders {text} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Pressing Enter in this terminal runs this command: {text}",
-    "where": "src/voxling/core/safety.py:1241",
+    "where": "src/voxling/core/safety.py:1245",
     "note": "{text} is the exact command line Placeholders {text} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Pressing Enter in this terminal runs whatever is on its command line, so Voxling asks first.",
-    "where": "src/voxling/core/safety.py:1242"
+    "where": "src/voxling/core/safety.py:1246"
   },
   {
     "text": "This pastes the clipboard into a terminal, where it is a command (a line break in it runs it), so Voxling asks first.",
-    "where": "src/voxling/core/safety.py:1244"
+    "where": "src/voxling/core/safety.py:1248"
   },
   {
     "text": "Pressing Enter would start a command shell or a system tool, so Voxling asks first.",
-    "where": "src/voxling/core/safety.py:1248",
+    "where": "src/voxling/core/safety.py:1252",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
@@ -4337,6 +4352,114 @@
     "note": "Placeholders {names}, {site} are filled in by Voxling: keep them, you may move them."
   },
   {
+    "text": "Voxling did not find that event on the calendar.",
+    "where": "src/voxling/skills/calendar_change.py:59"
+  },
+  {
+    "text": "Voxling could not tell the new day and time from those words. Nothing was changed.",
+    "where": "src/voxling/skills/calendar_change.py:60"
+  },
+  {
+    "text": "Voxling could not delete that event.",
+    "where": "src/voxling/skills/calendar_change.py:61"
+  },
+  {
+    "text": "Voxling could not change that event.",
+    "where": "src/voxling/skills/calendar_change.py:62"
+  },
+  {
+    "text": "It comes off your calendar.",
+    "where": "src/voxling/skills/calendar_change.py:63",
+    "note": "under the question \"Delete \"Lunch\"?\": what happens to an event"
+  },
+  {
+    "text": "Outlook keeps it in Deleted Items.",
+    "where": "src/voxling/skills/calendar_change.py:64"
+  },
+  {
+    "text": "Only this one goes; the others stay.",
+    "where": "src/voxling/skills/calendar_change.py:65",
+    "note": "about one event of a repeating series"
+  },
+  {
+    "text": "It repeats: every one of them goes.",
+    "where": "src/voxling/skills/calendar_change.py:66",
+    "note": "about a repeating event that is deleted whole"
+  },
+  {
+    "text": "Other people are in it: they are told that it is cancelled.",
+    "where": "src/voxling/skills/calendar_change.py:67",
+    "note": "about a meeting that is deleted"
+  },
+  {
+    "text": "Someone else made this meeting: they may be told that you took it off your calendar.",
+    "where": "src/voxling/skills/calendar_change.py:68"
+  },
+  {
+    "text": "Someone else made this meeting: it only comes off your calendar.",
+    "where": "src/voxling/skills/calendar_change.py:69"
+  },
+  {
+    "text": "\"{title}\" repeats. Only the one on {day}, or all of them?",
+    "where": "src/voxling/skills/calendar_change.py:708, src/voxling/skills/calendar_change.py:1204",
+    "note": "Placeholders {day}, {title} are filled in by Voxling: keep them, you may move them."
+  },
+  {
+    "text": "{weekday} {day} {month} {year}",
+    "where": "src/voxling/skills/calendar_change.py:748",
+    "note": "Placeholders {day}, {month}, {weekday}, {year} are filled in by Voxling: keep them, you may move them."
+  },
+  {
+    "text": "There are {n} events called \"{title}\" on {day}, at {times}. Which one do you mean?",
+    "where": "src/voxling/skills/calendar_change.py:754",
+    "note": "Placeholders {day}, {n}, {times}, {title} are filled in by Voxling: keep them, you may move them. {n} is a number."
+  },
+  {
+    "text": "\"{title}\" on {day} is at {time}, not {asked}. Is that the one?",
+    "where": "src/voxling/skills/calendar_change.py:761",
+    "note": "Placeholders {asked}, {day}, {time}, {title} are filled in by Voxling: keep them, you may move them."
+  },
+  {
+    "text": "Change \"{title}\" to \"{new}\", {when}",
+    "where": "src/voxling/skills/calendar_change.py:1072",
+    "note": "Placeholders {new}, {title}, {when} are filled in by Voxling: keep them, you may move them."
+  },
+  {
+    "text": "Change \"{title}\" on the calendar",
+    "where": "src/voxling/skills/calendar_change.py:1074",
+    "note": "Placeholders {title} are filled in by Voxling: keep them, you may move them."
+  },
+  {
+    "text": "Delete \"{title}\" from the calendar",
+    "where": "src/voxling/skills/calendar_change.py:1076",
+    "note": "Placeholders {title} are filled in by Voxling: keep them, you may move them."
+  },
+  {
+    "text": "Delete all of \"{title}\"",
+    "where": "src/voxling/skills/calendar_change.py:1078",
+    "note": "a question's title: a repeating event, every one of them Placeholders {title} are filled in by Voxling: keep them, you may move them."
+  },
+  {
+    "text": "Delete \"{title}\", today at {time}",
+    "where": "src/voxling/skills/calendar_change.py:1081",
+    "note": "Placeholders {time}, {title} are filled in by Voxling: keep them, you may move them."
+  },
+  {
+    "text": "Delete \"{title}\", tomorrow at {time}",
+    "where": "src/voxling/skills/calendar_change.py:1083",
+    "note": "Placeholders {time}, {title} are filled in by Voxling: keep them, you may move them."
+  },
+  {
+    "text": "Delete \"{title}\", {when}",
+    "where": "src/voxling/skills/calendar_change.py:1084",
+    "note": "Placeholders {title}, {when} are filled in by Voxling: keep them, you may move them."
+  },
+  {
+    "text": "Delete \"{title}\" and tell them?",
+    "where": "src/voxling/skills/calendar_change.py:1205",
+    "note": "A sentence shown on its own beside another one (a message and its hint). Placeholders {title} are filled in by Voxling: keep them, you may move them."
+  },
+  {
     "text": "Which event should Voxling look for, and on which day?",
     "where": "src/voxling/skills/calendar_check.py:56"
   },
@@ -4350,12 +4473,12 @@
   },
   {
     "text": "Look for \"{title}\" on the calendar.",
-    "where": "src/voxling/skills/calendar_check.py:890",
+    "where": "src/voxling/skills/calendar_check.py:896",
     "note": "Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Look for the event on the calendar.",
-    "where": "src/voxling/skills/calendar_check.py:890"
+    "where": "src/voxling/skills/calendar_check.py:896"
   },
   {
     "text": "Voxling could not find a file like that.",

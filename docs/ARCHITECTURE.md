@@ -247,7 +247,9 @@ screen_job start ──► ScreenWorker (brain/screen_worker.py)
 
 - **Model.** `computer_use.make_client`: Google's Interactions API with the
   `computer_use` tool (`environment: desktop`, Gemini 4 models take it
-  directly) for a Gemini key; OpenAI's Responses API with the `computer` tool
+  directly) for a Gemini key, always `GEMINI_MODEL` with little thinking,
+  whatever model the user picked for planning (`worker_model` overrides it);
+  OpenAI's Responses API with the `computer` tool
   (`gpt-6.2-sol`) for an OpenAI key; otherwise the planner model asked for JSON
   actions. Each request is stateless: the
   job, a text history of steps and what each changed, the controls, and the
@@ -264,6 +266,19 @@ screen_job start ──► ScreenWorker (brain/screen_worker.py)
   window check apply to every one. In "In the background" the user is asked
   once for the whole job (`drive_fallback`). The button is always let go when
   the job ends, fails or is stopped.
+- **One yes for one action** (`core/consent.py`). The model's own question, the
+  gate's, the app's "Delete event?" dialog and a retry of the same deletion are
+  one question, which names what goes. A yes lasts two minutes and covers that
+  kind of step on that thing only: another thing, sending, paying, or a dialog
+  that names another risk or another amount asks again. "Ask first" in Settings
+  > Apps still asks every step. The time the user takes to answer is not the
+  job's.
+- **Leaving a wrong state.** After each step the controls that came up are told
+  to the model and listed first. A text box that a second click opened on a
+  thing's name is left with Escape and its name checked; nothing is typed or
+  pressed into it. Later steps of one reply are only done while the screen is
+  the one they were planned on. After a pause and "continue" the job takes a new
+  picture first.
 - **Honest results.** After every action the model is told what changed in
   the window (or that nothing did). A finish with success is checked against
   the screen; only "yes" is reported as done. Five turns in a row that change
