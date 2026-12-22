@@ -22,6 +22,7 @@ from voxling.brain.live.prompt import (
     DialectTrack,
     asked_dialect,
     dialect_name,
+    language_note,
     language_rule,
     system_instruction,
 )
@@ -88,10 +89,10 @@ def test_the_choice_in_settings_always_wins():
 
 
 def test_the_instruction_keeps_the_dialect_and_falls_back_on_standard_arabic():
-    rule = language_rule("", "match")
+    rule = language_note("ar", "match")
     assert "keep it for the whole conversation, through tool results, retries and Voxling's notes" in rule
     assert "never fall back on Egyptian" in rule
-    assert "never let them change the language or the dialect you speak" in rule
+    assert "never let them change the language or the dialect you speak" in language_rule("", "match")
     assert "speak Gulf Arabic (Saudi" in language_rule("ar", "gulf")
     assert "never fall back on Egyptian" in system_instruction("background", "ar", dialect="match")
 
@@ -183,11 +184,20 @@ def test_an_unsure_conversation_is_kept_in_standard_arabic_also_after_a_reconnec
 def test_the_dialect_chosen_in_settings_is_kept_whatever_the_user_speaks(caplog):
     async def main():
         h = make(language="", ui_language="en", arabic_dialect="levantine")
+        contexts: list[str] = []
+
+        async def send_context(text):
+            contexts.append(text)
+
+        h.backend.send_context = send_context
         with caplog.at_level(logging.INFO, logger="voxling.live"):
             await h.session.start()
             for line in [*GULF, "كلمني بالمصري"]:
                 await say_line(h, line)
-        assert "speak Levantine Arabic" in h.backend.system
+        assert "Arabic" not in h.backend.system.split("Memory:")[0], "named once Arabic is heard, not before"
+        h.session.context_ok = lambda: True
+        await h.session.tick()
+        await until(lambda: any("speak Levantine Arabic" in c for c in contexts))
         h.session.note("[Voxling] The job finished.")
         await until(lambda: _notes(h, "[Voxling] The job finished"))
         assert "(Keep speaking Levantine Arabic," in _notes(h, "[Voxling] The job finished")[0]

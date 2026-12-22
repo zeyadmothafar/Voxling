@@ -158,6 +158,13 @@ draft releases.
 
 ### Fixed
 
+- **You only hear the language you speak.** An English speaker could still get
+  an Arabic answer, mostly after a web search. The cause was Voxling's own
+  instruction, which named Arabic to everybody; it no longer does. And an
+  answer in the wrong language is never played now, however often it happens:
+  Voxling asks again, then starts the voice again with your language set, and
+  you get the answer to your question. If even that fails it says so on the
+  screen. Changing language yourself, or asking for another, still works.
 - **A slip into another language no longer costs you the answer.** If Voxling
   starts in the wrong language it stops at once, usually before you hear it,
   and answers your question in yours, with no apology and without you asking

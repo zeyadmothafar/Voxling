@@ -467,6 +467,9 @@ class GeminiLiveBackend:
         self._last_frame: float | None = None
         self._in_open = False  # a user transcript line is open
         self._out_open = False  # an Voxling transcript line is open
+        self._out_unheard = False  # ... that the session cut off: not kept as something Voxling said
+        self._closer: asyncio.Task[None] | None = None  # closes the old connection of ``renew``
+        self._start_fresh = False  # ... whose session must not be resumed, whatever handle still comes in
 
     def __repr__(self) -> str:
         return f"GeminiLiveBackend(model={self.model!r}, state={self._state!r})"
@@ -576,6 +579,28 @@ class GeminiLiveBackend:
         message = {"clientContent": {"turns": [{"role": "user", "parts": [{"text": text}]}], "turnComplete": True}}
         self._out.append(_Out("text", _dumps(message)))
         self._kick()
+
+    def drop_reply(self) -> None:
+        """The session cut this answer off and the user did not hear it: a fresh session is not told it."""
+        if self._out_open:
+            self._out_unheard = True
+        elif self._history and self._history[-1][0] == "Voxling":
+            self._history.pop()
+
+    def renew(self, system: str, language: str = "") -> bool:
+        """Start a fresh session now with this instruction and speech language ("" keeps the one it has): the model
+        keeps answering in the wrong language, and setup, which holds both, is only read when a connection opens.
+        ``reconnecting`` and then ``ready`` (fresh) come, as after any reconnect. False: not connected now."""
+        ws = self._ws
+        if self._state != "open" or self._closing or ws is None:
+            return False
+        self._system = system or self._system
+        self.language = language_code(language) or self.language
+        self._start_fresh = True
+        self._state = "reconnecting"  # nothing more goes out on the old connection
+        self._go_away_at = self._clock()  # its close is ours, and planned (``_pump``)
+        self._closer = asyncio.create_task(self._drop(ws), name="gemini-live-renew")
+        return True
 
     async def send_context(self, text: str) -> None:
         """Add text to the conversation without starting a turn.
@@ -1108,8 +1133,9 @@ class GeminiLiveBackend:
         if self._out_open:
             self._out_open = False
             line, self._out_text = " ".join(self._out_text.split()), ""
-            if line:
+            if line and not self._out_unheard:
                 self._history.append(("Voxling", line))
+            self._out_unheard = False
             self._emit(LiveEvent("transcript_out", final=True))
 
     # -- reconnecting and ending
@@ -1129,6 +1155,8 @@ class GeminiLiveBackend:
         started = self._clock()
         failures = busy = 0
         resume = True
+        if self._start_fresh:
+            self._start_fresh, self._handle = False, ""
         while not self._closing:
             left = self.RECONNECT_BUDGET - (self._clock() - started)
             with_handle = resume and bool(self._handle)
