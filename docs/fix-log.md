@@ -14,8 +14,7 @@ updated.
 ---
 
 ## 2026-12-22: A damaged or locked file no longer resets settings, workflows, memory or connections (audit T6, G4)
-Status: Fixed on `claude/safe-files-225c6b` (not merged). 1,544 tests of the parts touched passed; the full suite is
-run after merging.
+Status: Pushed (merged into main; full suite on `ae71544`: 9,666 passed, 0 failed).
 **Seen** (audit of `9b1c59b`): a settings file cut short, saved in Notepad with a byte-order mark, or held for a moment
 by antivirus gave default settings without a word: blocked apps allowed, "always private" off, spending limits gone.
 The next save wrote over the old file. One refused read while saving a workflow deleted all the others. Memory and
@@ -48,8 +47,7 @@ damaged line.
 ---
 
 ## 2026-12-22: A wrong-language start no longer eats the answer, and screen notes no longer cause it
-Status: Fixed on branch `claude/language-keeps-answer-dbc742`, not merged. The 58 test files
-that use the conversation code: 2278 passed. The full suite runs on main after the merge.
+Status: Pushed (merged into main; full suite on `ae71544`: 9,666 passed, 0 failed).
 **Seen** (22 Dec 08:24, Gemini Live, language Auto, an English speaker): asked for its opinion on bitcoin in 2027,
 Voxling spoke Arabic for about 2 seconds, said sorry, it would continue in English, and stopped. The question was
 answered only when it was asked again.
@@ -89,7 +87,7 @@ voice comes just before its words.
 used.
 
 ## 2026-12-22: Asking and answering: a screen job's question froze, "yes, but…" counted as a yes, old questions, moved windows
-Status: Fixed on `claude/asks-and-answers-03c252`, not merged (22 Dec 2026).
+Status: Pushed (merged into main; full suite on `ae71544`: 9,666 passed, 0 failed).
 **Seen** (the audit of 22 Dec: T1, T2, T7, T18, T26, G3): a screen job in a conversation stayed at "Waiting for you"
 after a yes, a no or no answer, and blocked every later step; "yes but change the subject first" and "okay, one
 second" allowed the step; "Okay send the email to Sam", written out late, allowed its own step; a chat message filled
@@ -123,7 +121,7 @@ is on the screen starts a new request; that question is answered on the screen o
 ---
 
 ## 2026-12-22: A Teams event was saved, but Voxling could not find it on the calendar
-Status: Fixed on `claude/teams-verify-event-016e3a`, not merged yet. Not tried in real Teams.
+Status: Pushed (merged into main; full suite on `ae71544`: 9,666 passed, 0 failed). Not tried in real Teams.
 **Seen:** a Teams event at 22:00 was made correctly, then reported "not confirmed"; "go to the calendar and verify"
 answered that it wasn't showing. It was there, below the visible hours. Google Calendar's check was fine.
 **Why:**
@@ -153,7 +151,7 @@ and the step that gave up, never a title. Teams' real button names and layout ar
 ---
 
 ## 2026-12-22: Calendar events land on the day and hour that was said, or Voxling asks (audit T3)
-Status: Fixed on `claude/date-phrases-ebba75`, not merged yet. Tests for dates, events, the runner and translations pass; the full suite runs after the merge.
+Status: Pushed (merged into main; full suite on `ae71544`: 9,666 passed, 0 failed).
 **Seen** (audit of `9b1c59b`): the date reader got everyday phrases wrong and was sure of it: "next week Tuesday" gave
 this week's, "the Friday after next" the coming one, "vanavond om 8 uur" and "ce soir à 8h" 08:00, "tonight at 12"
 noon. An event without guests is then saved, and the runner could replace the model's right date with the wrong one.
@@ -183,7 +181,7 @@ a day and an hour. "Next" and "this" changed nothing; "8 uur" and "8h" always co
 ---
 
 ## 2026-12-22: The first minutes: a panel that fits, new and free Google keys, a refused key, "Muted"
-Status: Fixed, on `claude/first-start-and-panel-1797aa` (not merged). Findings U1 to U5 and U7 of the 22 Dec audit.
+Status: Pushed (merged into main; full suite on `ae71544`: 9,666 passed, 0 failed). Findings U1 to U5 and U7 of the 22 Dec audit.
 **Seen:** on 1080p at 125 % and 150 % and on 1366 x 768 the Ask panel cut off its own content: during a job the
 request box, Stop or the newest step was off the edge (113 of 192 rendered panels). Setup said "A Google key starts
 with AIza", but AI Studio now makes another kind, refused with 401 for up to a minute after it is made. Nothing said
