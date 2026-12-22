@@ -13,6 +13,38 @@ updated.
 
 ---
 
+## 2026-12-22: Asking and answering: a screen job's question froze, "yes, but…" counted as a yes, old questions, moved windows
+Status: Fixed on `claude/asks-and-answers-03c252`, not merged (22 Dec 2026).
+**Seen** (the audit of 22 Dec: T1, T2, T7, T18, T26, G3): a screen job in a conversation stayed at "Waiting for you"
+after a yes, a no or no answer, and blocked every later step; "yes but change the subject first" and "okay, one
+second" allowed the step; "Okay send the email to Sam", written out late, allowed its own step; a chat message filled
+in through its text box went out on Enter without a question; a typed request hours after a question was sent as its
+answer, and a job that had asked where to save took any request for ten minutes, even after Esc twice; a click
+allowed after the window had moved landed on the old spot.
+**What changed**:
+1. T1: a question raised inside a screen job is answered in place (`_ask_in_place`), like the job worker's. The
+   question names the request, and a "no" is reported with its real reason.
+2. T2: `brain/live/answers.py`. A yes needs a yes word (or the step's own verb) and nothing left that matters; words
+   that repeat the question's own step ("yes, send it to Sam") are fine. A change, a condition or a soft wait closes
+   the question, nothing runs, and the model gets the user's words so it can change the step and ask again. A line
+   spoken before the question went up answers nothing (the speech detector's times; words already being written out
+   when it went up are cut off the line).
+3. T7: the screen worker notes text it puts in a field (`set_value`) as typed text, so Enter in a chat asks.
+4. T18: a typed question waits 5 minutes (`QUESTION_OPEN_S`), a paused job 5 (`RESUME_S`, was 10). Esc twice and
+   "stop" clear both; a quick command is only itself; the planner and the worker are told that what the user said may
+   be a new request instead of an answer.
+5. T26: `Executor.ask` compares the window, the window under the spot and the control there before and after the
+   question. Changed: "the window moved", nothing is clicked, and the model gets a new picture (also the screen
+   worker). A bare click goes back to where the pointer was before the user clicked Allow.
+6. G3: `tests/test_ask_and_answer.py` (live step, skill, connected app, screen job, job worker, typed task; yes and no
+   by click and by voice, no answer, Esc twice, moved window) and `tests/test_answer_phrases.py` (yes, no, wait and
+   change in English, Arabic with its dialects, French, Spanish and Dutch).
+**Known limits**: "Yes" and "but change the subject" sent by the service as two finished lines is a yes at the first.
+Text pasted with Ctrl+V into a chat by a screen job is not noted as typed. Typing "yes" while a typed task's question
+is on the screen starts a new request; that question is answered on the screen only.
+
+---
+
 ## 2026-12-22: Job worker follow-ups: no "done" before the check, a task record, a second request joins, neon as an option
 Status: Fixed, merged and pushed (22 Dec 2026). Full suite after each commit passed; on merged main: 8633 passed, 25 skipped.
 **Seen** (21 Dec 21:41–21:52, `voxling.log` from line 5180): the voice said "I have scheduled it" before the request
