@@ -3,16 +3,24 @@ twice, and a window that moved while the question was open. Fakes only: no model
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 
+import voxling.controller as controller_module
 import voxling.brain.screen_worker as sw
 from voxling.brain.computer_use import Action
 from voxling.brain.executor import forget_session_approvals
 from voxling.brain.live import job_worker
 from voxling.brain.live.base import LiveEvent
+from voxling.brain.loop import Outcome
+from voxling.brain.prompt import system_prompt
 from voxling.core.types import WindowInfo
+from voxling.skills.base import SkillResult
 
+from .test_audit2_controller import make_controller
+from .test_live_job_worker import ScriptModel, _skill
+from .test_live_job_worker import call as worker_call
 from .test_live_session import call_tool, make as make_live, say_line, until
 from .test_live_tools import raise_send, started
 from .test_screen_worker import Screen, Script, Shell
@@ -288,6 +296,139 @@ def test_a_change_ends_a_screen_job_with_the_users_words(monkeypatch):
         await _answer(h, "yes but click the blue one instead")
         await until(lambda: not t.screen_running)
         assert not h.inp.events and "yes but click the blue one instead" in t.screen_last
+        await h.session.stop()
+
+    run(main())
+
+
+# --------------------------------------------------------------------------- an old question and a new request
+
+
+def _typed(monkeypatch, *, question="Which file should I delete?"):
+    c, _rec = make_controller(drive_allowed=True)
+    seen = []
+
+    class Asks:
+        d = SimpleNamespace(gate=None)
+
+        async def run(self, request, mode, **kw):
+            seen.append((request, kw.get("lines")))
+            return Outcome("waiting", question=question) if len(seen) == 1 else Outcome("done", "ok")
+
+        def stop(self):
+            pass
+
+        def user_took_over(self, kind=""):
+            return False
+
+    c.brain = Asks()
+    c.workflows.handle_typed = lambda *a: asyncio.sleep(0, False)
+    clock = SimpleNamespace(t=1000.0)
+    monkeypatch.setattr(controller_module.time, "monotonic", lambda: clock.t)
+
+    async def type_(text):
+        await c._handle_request(text)
+        await c._task
+
+    return c, seen, clock, type_
+
+
+@pytest.mark.parametrize("later, joined", [(60, True), (299, True), (301, False), (6 * 3600, False)])
+def test_a_typed_question_waits_five_minutes_for_its_answer(monkeypatch, later, joined):
+    async def main():
+        _c, seen, clock, type_ = _typed(monkeypatch)
+        await type_("delete the old report")
+        clock.t += later
+        await type_("the second one")
+        assert seen[1][0] == ('delete the old report\n(You asked: "Which file should I delete?" The user answered: '
+                              '"the second one")' if joined else "the second one")
+
+    run(main())
+
+
+def test_a_quick_command_after_a_question_is_only_that_command(monkeypatch):
+    async def main():
+        _c, seen, _clock, type_ = _typed(monkeypatch)
+        await type_("delete the old report")
+        await type_("volume up")
+        assert seen[1][0] == "volume up" and seen[1][1]
+        await type_("the second one")  # the question is behind them now
+        assert seen[2][0] == "the second one"
+
+    run(main())
+
+
+def test_esc_twice_forgets_a_typed_question(monkeypatch):
+    async def main():
+        c, seen, _clock, type_ = _typed(monkeypatch)
+        await type_("delete the old report")
+        c._emergency_stop()
+        await type_("translate this paragraph to French")
+        assert seen[1][0] == "translate this paragraph to French"
+
+    run(main())
+
+
+def test_the_planner_is_told_that_the_answer_may_be_a_new_request():
+    assert "is no answer but a new request, leave the earlier request alone" in system_prompt("background", "pixels", "")
+
+
+async def _asking_job(monkeypatch):
+    """A job on the worker that stopped at "Where should I save it?"."""
+    model = ScriptModel([[worker_call("office.excel_save", path="B.xlsx")],
+                         [worker_call(job_worker.FINISH, ok=True, summary="ok")],
+                         [worker_call(job_worker.FINISH, ok=True, summary="ok")]])
+    skill = _skill("office.excel_save", SkillResult(True, "x"))
+    h = make_live(skills={"office.excel_save": skill}, live_job_brain=True)
+    h.deps.secrets = {"gemini": "k"}
+    monkeypatch.setattr(job_worker, "GeminiWorkerModel", lambda key, name, **kw: model)
+    await h.session.start()
+
+    async def step(name, args):
+        return {"ok": False, "status": "asking", "data": {"question": "Where should I save it?"}}
+
+    h.session.run_step = step
+    t = h.session.tools
+    await call_tool(h, "task", call_id="a", op="delegate", text="save the workbook then mail it")
+    await until(lambda: not t.job_running)
+    assert t._paused is not None
+    return h, model
+
+
+@pytest.mark.parametrize("left", ["answered", "late", "esc", "stop"])
+def test_a_job_that_asked_goes_on_only_for_an_answer_in_time(monkeypatch, left):
+    async def main():
+        h, model = await _asking_job(monkeypatch)
+        t = h.session.tools
+        if left == "late":
+            h.clock.advance(301)
+        elif left == "esc":
+            t.halt()
+        elif left == "stop":
+            assert (await call_tool(h, "task", call_id="s", op="stop"))["stopped"]
+        await call_tool(h, "task", call_id="b", op="delegate", text="what is on my calendar tomorrow")
+        await until(lambda: len(model.seen) > 1 and not t.job_running)
+        said = [p.get("text", "") for c in model.seen[1] for p in c["parts"]]
+        if left == "answered":
+            assert "save the workbook" in said[0]
+            assert "You asked: Where should I save it? The user answered: what is on my calendar" in said[-1]
+            assert "do only what they ask now" in said[-1]  # it may be a new request: the model can tell
+        else:
+            assert not any("The user answered" in s for s in said) and "what is on my calendar" in said[0]
+        await h.session.stop()
+
+    run(main())
+
+
+def test_after_esc_twice_a_folder_name_is_no_answer_to_the_save_question():
+    async def main():
+        h = await started()
+        t = h.session.tools
+        t.on_user_line("save this as a workbook")
+        t.skills.drafts.save.asked = True
+        t.halt()
+        t.on_user_line("open the Downloads folder")
+        assert t.skills.drafts.save.heard is None and t.skills.drafts.save.request == "open the Downloads folder"
         await h.session.stop()
 
     run(main())
