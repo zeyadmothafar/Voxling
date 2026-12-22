@@ -590,6 +590,8 @@ def skill_targets(name: str, args: dict, known: Iterable[str] = ()) -> tuple[str
             apps.append("powerpnt")
         elif op.startswith("outlook"):
             apps.append("outlook")
+        elif op == "calendar_event" and isinstance(args.get("_plan"), dict) and args["_plan"].get("exe"):
+            apps.append(app_key(args["_plan"]["exe"]))  # deleting or changing: the window the event was found in
         elif op == "calendar_check" and args.get("app") in (None, "", "auto", "teams"):
             apps.append("ms-teams")  # it reads that window; another calendar is judged again when it is found
         else:

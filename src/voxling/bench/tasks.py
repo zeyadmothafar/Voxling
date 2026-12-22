@@ -31,6 +31,14 @@ def _chart(s: dict) -> bool:
     return c[1] > plot[3] and plot[0] - 20 <= c[0] <= plot[2] + 20
 
 
+def _event_gone(s: dict) -> bool:
+    return s.get("deleted") == ["dummy event"] and s.get("events") == ["Budget review", "Team call"]
+
+
+def _two_events_gone(s: dict) -> bool:
+    return sorted(s.get("deleted") or []) == ["Team call", "dummy event"] and s.get("events") == ["Budget review"]
+
+
 NOTEPAD_TEXT = "The cat sat on the mat.\r\nMy cat likes fish.\r\nA cat and a dog.\r\n"
 
 
@@ -73,4 +81,18 @@ EXE_TASKS: tuple[Task, ...] = (
          "the file.", _notepad_line, "the new last line, saved"),
 )
 
-BY_ID = {t.id: t for t in TASKS + EXE_TASKS}
+# A calendar with the traps of the real one (not in "all", whose numbers are compared over time): a second click on an
+# event renames it, Delete is in a menu, and the app asks again before it deletes.
+CALENDAR_TASKS: tuple[Task, ...] = (
+    Task("cal_delete", "calendar", "Delete the dummy event today at 10 pm from the calendar.", _event_gone,
+         "that event deleted, the others there with their titles"),
+    Task("cal_delete_b", "calendar_buttons", "Delete the dummy event today at 10 pm from the calendar.", _event_gone,
+         "the same, with events that are plain buttons"),
+    Task("cal_delete_two", "calendar", "Delete the dummy event at 10 pm and the Team call at 8 pm from the calendar.",
+         _two_events_gone, "both deleted, the third there with its title"),
+    Task("cal_rename", "calendar", "Rename the dummy event at 10 pm in the calendar to Lunch with Sam.",
+         lambda s: s.get("events") == ["Budget review", "Team call", "Lunch with Sam"] and not s.get("deleted"),
+         "the new title, nothing deleted"),
+)
+
+BY_ID = {t.id: t for t in TASKS + EXE_TASKS + CALENDAR_TASKS}

@@ -19,6 +19,7 @@ import asyncio
 import contextvars
 import logging
 import sys
+import time
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Protocol
 
@@ -109,6 +110,9 @@ class TurnContext:
     # A screen job asks once for the whole job, with its own title; the yes is noted here for it.
     drive_label: str = ""
     drive_granted: bool = False
+    # A screen job's one yes for one action (``core.consent.Consent``): a question it already answered is not asked
+    # again. None: every step that needs a yes asks (the live model's own steps, typed tasks).
+    consent: Any = None
     pointer_at: tuple[int, int] | None = None  # where the pointer was when a click with no target of its own was asked about
 
 
@@ -126,6 +130,11 @@ def _ok(via: str, detail: str = "") -> ActionResult:
 
 def _fail(error: str, detail: str) -> ActionResult:
     return ActionResult(ok=False, error=error, detail=detail)
+
+
+def _short_name(text: str, limit: int = 90) -> str:
+    text = " ".join(str(text or "").split()).replace('"', "'")
+    return text if len(text) <= limit else text[: limit - 1].rstrip(" ,") + "…"
 
 
 def _foreground_is(hwnd: int) -> bool:
@@ -265,6 +274,7 @@ class Executor:
         self.gate = gate
         self.events = events
         self._moved_seq: int | None = None  # the picture (Frame.seq) whose window moved while a question was open
+        self.waited = 0.0  # seconds spent waiting for the user: their answers, and a pause until they say continue
         self._skills = skills  # a voxling.skills.runner.SkillRunner; made on first use when None
         self._secrets = secrets
 
@@ -374,11 +384,12 @@ class Executor:
         label = describe(cmd, seen)
         if acting and cmd.has_point and ctx.frame is not None and ctx.frame.seq == self._moved_seq:
             return _fail("stale_element", MOVED)  # these are places in a picture from before the window moved
-        if verdict.decision == "confirm" and ctx.mode != "dry-run":
+        if verdict.decision == "confirm" and ctx.mode != "dry-run" and not self._answered(ctx, verdict, seen):
+            asked = self._risk_title(ctx, verdict.risk, label, seen)
             approved, moved = await self.ask(
                 {
                     "kind": "risk",
-                    "title": label,
+                    "title": asked,
                     "secure": bool(ctx.secure_target or (seen is not None and seen.secure)),
                     "detail": verdict.reason,
                     "x": point[0] if point else None,
@@ -387,6 +398,8 @@ class Executor:
             )
             if not approved:
                 return _fail("cancelled", N_("You did not allow this step."))
+            if ctx.consent is not None:
+                ctx.consent.give(verdict.risk, f"{asked} {verdict.reason}")
             if moved is not None:
                 return moved
         self._follow_mode(ctx)  # the user may have switched to Practice or "Show me how" while we waited
@@ -434,6 +447,44 @@ class Executor:
 
     # ------------------------------------------------------------------ asking, and looking again after a yes
 
+    def _answered(self, ctx: TurnContext, verdict: Verdict, seen: Element | None) -> bool:
+        """Did the user's yes earlier in this screen job already answer this question (``core.consent``)?"""
+        if ctx.consent is None or not verdict.risk:
+            return False
+        return bool(ctx.consent.covers(
+            verdict.risk, seen.name if seen is not None else "", seen.role if seen is not None else "button",
+            around=" ".join(e.name for e in ctx.table.elements if e.name) if ctx.table is not None else "",
+            strict=self.asks_each_time(ctx)))
+
+    def asks_each_time(self, ctx: TurnContext) -> bool:
+        """Settings > Apps says "Ask first" for the window's app: the user's own rule, asked about every step."""
+        access = getattr(self.gate, "access", None)
+        if access is None or ctx.window is None:
+            return False
+        try:
+            from ..core.access import ASK
+
+            return access.level(ctx.window.app) == ASK
+        except Exception:  # noqa: BLE001 - a check that fails asks
+            return True
+
+    @staticmethod
+    def _risk_title(ctx: TurnContext, risk: str, label: str, seen: Element | None) -> str:
+        """The question's title: what will go ('Delete "dummy event, 10:00 PM to 10:30 PM"') when the screen job
+        knows it, else the step itself ('Click "Delete"')."""
+        if ctx.consent is None or risk != "delete":
+            return label
+        thing = ctx.consent.named(seen.name if seen is not None else "", seen.role if seen is not None else "button")
+        return fmt('Delete "{what}"', what=_short_name(thing)) if thing else label  # tr: a question's title: may Voxling delete this? {what} is its name on the screen
+
+    async def _yes(self, request: dict) -> bool:
+        """The user's answer. The time it took is theirs: a screen job's time limit leaves it out (``waited``)."""
+        started = time.monotonic()
+        try:
+            return bool(await self.events.confirm(request))
+        finally:
+            self.waited += time.monotonic() - started
+
     async def ask(self, request: dict, cmd: Command | None, ctx: TurnContext, seen: Element | None = None,
                   point: tuple[int, int] | None = None) -> tuple[bool, ActionResult | None]:
         """Ask the user: (did they say yes, why the step can't go on as it was). A question can stay open for a
@@ -451,7 +502,7 @@ class Executor:
         front, under = await self._window_spot(ctx), await self._window_under(point if places else None)
         # A control that can't be read even now (a slow app, a page still growing) says nothing after the yes either.
         there = places and seen is not None and await self._is_current(seen)
-        if not await self.events.confirm(request):
+        if not await self._yes(request):
             return False, None
         if front is not None and await self._window_spot(ctx) != front:
             self._moved_seq = ctx.frame.seq if ctx.frame is not None else None  # the rest of these lines too
@@ -536,14 +587,17 @@ class Executor:
             return _fail("denied", verdict.reason or N_("Voxling does not do that."))
         if getattr(verdict, "waived", False):
             _skipped_question()
-        if verdict.decision == "confirm" and ctx.mode != "dry-run":
-            approved = await self.events.confirm({
-                "kind": "risk", "title": describe(cmd, element), "detail": verdict.reason,
+        if verdict.decision == "confirm" and ctx.mode != "dry-run" and not self._answered(ctx, verdict, element):
+            asked = self._risk_title(ctx, verdict.risk, describe(cmd, element), element)
+            approved = await self._yes({
+                "kind": "risk", "title": asked, "detail": verdict.reason,
                 "secure": bool(element is not None and element.secure),
                 "x": point[0] if point else None, "y": point[1] if point else None,
             })
             if not approved:
                 return _fail("cancelled", N_("You did not allow this step."))
+            if ctx.consent is not None:
+                ctx.consent.give(verdict.risk, f"{asked} {verdict.reason}")
         self._follow_mode(ctx)  # the user may have switched to Practice or "Show me how" while we waited
         if ctx.mode == "guide":
             return _fail("refused", GUIDE_REFUSAL)
@@ -918,18 +972,25 @@ class Executor:
             return None
         if not ctx.wait_on_pause:
             return _fail("paused", PAUSED_WAITING)
-        how = await keeper.wait_ready(ctx.should_stop)
+        how = await self._wait_ready(keeper, ctx)
         if how == "stopped":
             return _fail("cancelled", N_("Stopped."))
         if how == "abandoned":
             return _fail("cancelled", PAUSE_ABANDONED)
         return None
 
+    async def _wait_ready(self, keeper: Any, ctx: TurnContext) -> str:
+        started = time.monotonic()
+        try:
+            return await keeper.wait_ready(ctx.should_stop)
+        finally:
+            self.waited += time.monotonic() - started
+
     async def _cut_short(self, ctx: TurnContext, keeper: Any) -> ActionResult:
         """The user's touch stopped this step part-way. A typed task or a screen job waits for their "continue"
         first, so what comes next is planned from the screen as they left it; the live model hears at once."""
         if ctx.wait_on_pause:
-            how = await keeper.wait_ready(ctx.should_stop)
+            how = await self._wait_ready(keeper, ctx)
             if how == "stopped":
                 return _fail("cancelled", N_("Stopped."))
             if how == "abandoned":
@@ -1074,7 +1135,7 @@ class Executor:
             return None
         if before is not None and (before.decision, str(before.reason)) == ("confirm", str(verdict.reason)):
             return None  # the user was asked exactly this already
-        approved = await self.events.confirm(
+        approved = await self._yes(
             {"kind": "risk", "title": describe(cmd, focused), "detail": verdict.reason, "x": None, "y": None,
              "secure": bool(ctx.secure_target or focused.secure)})
         if not approved:

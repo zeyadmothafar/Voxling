@@ -583,7 +583,20 @@ def _fold_arabic(text: str) -> str:
 # What a parked step's result tells the model to do now: a question nobody says aloud leaves the user in silence
 # (the presentation request: the model talked about something else first and asked 14 s later).
 ASK_NOW = ("Ask the user aloud now, in one short sentence, before saying or doing anything else, then wait for "
-           "their answer.")
+           "their answer. Ask once: never say the question again while you wait.")
+
+
+def _screen_question(pc: "Pending") -> str:
+    """The note for a screen job's question: one fixed line to say, once. The job goes on by itself after the answer,
+    so nothing is left for the model to do but that one sentence (22 Dec 2026: told to ask "in a few words", it asked
+    the same thing in other words again and again)."""
+    line = " ".join(clip(pc.what, 160).split()).rstrip(".?!؟ ")
+    why = " ".join(clip(pc.why, 200).split())
+    return (f"[Voxling] The screen job needs the user's yes. Say exactly this one question, in the user's language, "
+            f"with nothing before or after it: \"{line}?\"" + (f" (Why it asks, only if they want to know: {why})"
+                                                              if why else "")
+            + " Then stop and stay silent: Voxling hears the answer itself and the job goes on. Never ask it again, "
+              "and call no tool for it.")
 
 
 # The user's request already gave permission ("you have my permission to run it"): the exact step is still shown
@@ -2895,8 +2908,7 @@ class LiveTools:
             pc.screen = screen
             if screen:
                 self._screen_asked = pc
-                self.h.note(f"[Voxling] The screen job is waiting for the user's yes to: {clip(what, 160)}. Ask them "
-                            "aloud in a few words; Voxling hears their answer itself.")
+                self.h.note(_screen_question(pc))
             return await self._ask_in_place(pc, None if screen else self._resuming)
         self.pending = pc
         pc.pill = asyncio.ensure_future(self._pill(pc))

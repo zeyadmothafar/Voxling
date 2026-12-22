@@ -119,9 +119,10 @@ def test_an_event_voxling_made_is_corrected_in_its_own_calendar_never_as_a_secon
     from voxling.brain.prompt import DOCUMENT_WORKFLOW
 
     rules = topics.RULES["calendar"]
-    assert "Never call office.calendar_event again for it" in rules
+    assert "Never call office.calendar_event without its action for a correction (it makes a second event)" in rules
     assert "never use web.calendar unless the event is in Google Calendar" in rules
-    assert "Teams or Outlook: screen_job on that calendar" in rules
+    assert "one office.calendar_event call with action delete or change" in rules
+    assert "Only when its result says so, go on with screen_job" in rules
     assert "For corrections use web.calendar" not in DOCUMENT_WORKFLOW
 
 

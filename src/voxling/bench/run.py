@@ -319,7 +319,7 @@ async def inner(args) -> int:
     from ..win.dpi import ensure_dpi_aware
     from ..win.uia import UIAElements
     from .desktop import on_hidden_desktop
-    from .sandbox import Pointer, Windows
+    from .sandbox import BenchElements, Pointer, Windows
     from .tasks import BY_ID, TASKS
 
     if not on_hidden_desktop():
@@ -348,7 +348,8 @@ async def inner(args) -> int:
                     began = time.monotonic()
                     try:
                         if args.agent == "worker":
-                            coro = run_worker(task, settings, secrets, world, elements, args.model)
+                            coro = run_worker(task, settings, secrets, world, BenchElements(elements, app.state),
+                                              args.model)
                         else:
                             coro = run_live(task, settings, secrets, world, elements,
                                             worker_tool=args.agent == "live+worker", limit=args.limit)

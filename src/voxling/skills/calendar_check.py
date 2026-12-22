@@ -744,6 +744,12 @@ def remember(ctx: SkillContext, app: str, title: str, start: datetime) -> None:
         ctx.opened_tabs[MADE_KEY] = {"app": app, "title": title, "start": start}
 
 
+def forget(ctx: SkillContext, title: str) -> None:
+    """The event made last was deleted: "it" is no event any more."""
+    if _made(ctx) and title_in(str(_made(ctx)["title"]), title):
+        ctx.opened_tabs.pop(MADE_KEY, None)
+
+
 def _made(ctx: SkillContext) -> dict[str, Any]:
     made = ctx.opened_tabs.get(MADE_KEY) if isinstance(ctx.opened_tabs, dict) else None
     return made if isinstance(made, dict) else {}

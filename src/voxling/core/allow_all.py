@@ -29,6 +29,7 @@ title that shows one; a whole path segment such as /checkout, /pay, /billing, /w
   message or a form, uploads and attachments, sharing, data sent to an online service);
 * ``security``: Windows Security, antivirus and the firewall, user accounts and administrator rights, erasing
   for good (beyond the Recycle Bin), formatting and encrypting drives;
+* ``events``: deleting an event from the user's calendar (other people may be told, and there is no Recycle Bin);
 * ``unclear``: anything Voxling cannot place; it asks.
 
 What always stands: every refusal of the gate, Settings > Apps (Blocked, Hidden and Ask first), sharing one
@@ -48,7 +49,8 @@ OFF, SESSION, ALWAYS = "off", "session", "always"
 CHOICES: tuple[str, ...] = (OFF, SESSION, ALWAYS)
 
 MONEY, CREDENTIALS, SENSITIVE, SECURITY, UNCLEAR = "money", "credentials", "sensitive", "security", "unclear"
-PROTECTED: tuple[str, ...] = (MONEY, CREDENTIALS, SENSITIVE, SECURITY, UNCLEAR)
+EVENTS = "events"
+PROTECTED: tuple[str, ...] = (MONEY, CREDENTIALS, SENSITIVE, SECURITY, EVENTS, UNCLEAR)
 
 # Added to the reason of a question Allow everything did not skip.
 NOTES: dict[str, str] = {
@@ -57,6 +59,7 @@ NOTES: dict[str, str] = {
                     "keys."),  # tr: said under a question Voxling still asks; "Allow everything" is the name of a setting
     SENSITIVE: N_("Even with Allow everything on, Voxling asks before personal data or files leave this PC."),  # tr: said under a question Voxling still asks; "Allow everything" is the name of a setting
     SECURITY: N_("Even with Allow everything on, Voxling asks before changes to security, accounts or drives."),  # tr: said under a question Voxling still asks; "Allow everything" is the name of a setting
+    EVENTS: N_("Even with Allow everything on, Voxling asks before it deletes an event from your calendar."),  # tr: said under a question Voxling still asks; "Allow everything" is the name of a setting
     UNCLEAR: N_("Even with Allow everything on, Voxling asks when it cannot tell how risky a step is."),  # tr: said under a question Voxling still asks; "Allow everything" is the name of a setting
 }
 # The same notes when "Ask before risky actions" is off (``Settings.confirmations``): that switch skips only
@@ -69,6 +72,8 @@ OFF_NOTES: dict[str, str] = {
                   "this PC."),  # tr: said under a question Voxling still asks; "Ask before risky actions" is the name of a setting
     SECURITY: N_("Even with \"Ask before risky actions\" off, Voxling asks before changes to security, accounts or "
                  "drives."),  # tr: said under a question Voxling still asks; "Ask before risky actions" is the name of a setting
+    EVENTS: N_("Even with \"Ask before risky actions\" off, Voxling asks before it deletes an event from your "
+               "calendar."),  # tr: said under a question Voxling still asks; "Ask before risky actions" is the name of a setting
     UNCLEAR: N_("Even with \"Ask before risky actions\" off, Voxling asks when it cannot tell how risky a step "
                 "is."),  # tr: said under a question Voxling still asks; "Ask before risky actions" is the name of a setting
 }
@@ -564,7 +569,7 @@ def skill_category(name: str, args: Any, kind: str, *, facts: Any = None) -> str
     if kind == "delete":
         if isinstance(args, dict) and any(args.get(k) for k in ("permanent", "permanently", "skip_recycle_bin")):
             return SECURITY
-        return ""
+        return EVENTS if name == "office.calendar_event" else ""  # a calendar has no Recycle Bin the user can count on
     if kind in ("files", "system", "install", "power", "quit"):
         return ""
     return UNCLEAR  # "app" (Settings > Apps), "", or a kind Voxling does not know
@@ -632,7 +637,7 @@ def stored(value: str) -> str:
 
 
 __all__ = [
-    "OFF", "SESSION", "ALWAYS", "CHOICES", "MONEY", "CREDENTIALS", "SENSITIVE", "SECURITY", "UNCLEAR", "PROTECTED",
+    "OFF", "SESSION", "ALWAYS", "CHOICES", "MONEY", "CREDENTIALS", "SENSITIVE", "SECURITY", "EVENTS", "UNCLEAR", "PROTECTED",
     "NOTES", "OFF_NOTES", "UNASKED", "NAME", "active", "note", "caption_category", "text_category", "window_category",
     "open_category", "url_category", "command_category", "skill_category", "match_phrase", "stored",
 ]
