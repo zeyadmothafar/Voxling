@@ -145,6 +145,8 @@ class Consent:
         was = {(e.role, fold(e.name)) for e in before}
         now = [e for e in after if e.name]
         names = frozenset((e.role, fold(e.name)) for e in now)
+        if not names:
+            return  # the controls could not be read just now: that says nothing about what is there
         y = self.yes
         if y is None or y.step != self.step:
             self.fresh = (self.fresh & names) | (names - was)  # a dialog stays new while it waits for its answer
@@ -155,6 +157,10 @@ class Consent:
             return  # nothing happened yet, or the app asks its own question about it
         if not y.thing or not any(self._same(e.name) for e in now):
             y.gone = True  # done: the next deletion is another one
+
+    def finished(self) -> bool:
+        """What the user said yes to has just been done: the thing went from the screen with this very step."""
+        return self.yes is not None and self.yes.gone and self.yes.step == self.step
 
     # ---- the yes
 
@@ -167,7 +173,7 @@ class Consent:
         or "" when what was picked last does not read like one."""
         if not self.thing or (name and not is_command(name, role)):
             return ""
-        words = re.findall(r"\w{3,}", fold(self.thing))
+        words = re.findall(r"\w+", fold(self.thing))
         known = set(re.findall(r"\w{3,}", self.job))
         return self.thing if len(words) > 2 or any(w in known for w in words) else ""
 
@@ -182,10 +188,13 @@ class Consent:
         if now - y.at > YES_S:
             self.yes = None
             return False
-        if (kind or OTHER) != y.kind:
+        kind = kind or OTHER
+        if y.step == self.step:  # the same step, asked about by the model and by the gate
+            return kind in (y.kind, "delete")  # (a yes to "cancel it and tell them" is one to pressing its Delete)
+        if kind == OTHER and self._apps_question(name, role, y):
+            kind = y.kind
+        if kind != y.kind:
             return False
-        if y.step == self.step:
-            return True  # the same step, asked about by the model and by the gate
         if strict or y.kind == OTHER or y.uses >= MAX_USES:
             return False
         same = bool(y.thing) and bool(self.thing) and self._same(self.thing)
@@ -206,6 +215,12 @@ class Consent:
             y.uses += 1
             y.step, y.touched, y.gone, y.acted_at = self.step, False, False, now
         return ok
+
+    def _apps_question(self, name: str, role: str, y: Yes) -> bool:
+        """Is this the "Yes" of the app's own dialog about the step the user said yes to, whose button names no risk?
+        Not when anything that came up with it names another one ("Send cancellation")."""
+        return (y.kind != OTHER and (role, fold(name)) in self.fresh and is_dialog_button(name)
+                and not any(label_risk(text) not in ("", None, y.kind) for _role, text in self.fresh))
 
     def _same(self, name: str) -> bool:
         y = self.yes
