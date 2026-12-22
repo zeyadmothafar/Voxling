@@ -59,6 +59,8 @@ class EventWindow(Calendar):
         self.renames = 0
         self.values: dict[str, str] = {}
         self.hidden = 0  # how often the card was closed by something else
+        self.glimpses = 0  # readings after Delete that show the day, no events, and no dialog yet
+        self.strange = False  # the dialog's buttons say something Voxling does not know
 
     def lose_focus(self):
         """Voxling's question came in front: the card closes, the event stays selected."""
@@ -71,6 +73,10 @@ class EventWindow(Calendar):
     def page(self, hwnd=0, page_only=False):
         out = super().page(hwnd, page_only)
         if out.error or not self.showing or self.form:
+            return out
+        if self.asking and self.glimpses:
+            self.glimpses -= 1
+            out.items = [i for i in out.items if not any(e[0] in i.name for e in self.entries)]
             return out
         if self.editing is not None or ((self.asking or self.choosing) and self.modal):
             out.items, out.scrollers = [], []
@@ -112,7 +118,10 @@ class EventWindow(Calendar):
         if self.choosing:
             add("menuitem", self.w(3), (400, 470, 200, 30))
             add("menuitem", self.w(4), (400, 500, 200, 30))
-        if self.asking:
+        if self.asking and self.strange:
+            add("text", "Hmm?", (400, 400, 300, 30))
+            add("button", "Do it", (400, 480, 80, 30))
+        elif self.asking:
             add("text", self.w(5), (400, 400, 300, 30))
             if self.guests in ("mine", "late"):
                 add("text", f"{self.w(7)}: 3", (400, 430, 300, 30))
@@ -355,6 +364,26 @@ def test_which_one_can_be_said_by_its_place(monkeypatch, said, gone):
     assert cal.deleted == [both[gone]] and not desk.asked
 
 
+@pytest.mark.parametrize("glimpses", [1, 2, 3])
+def test_a_page_read_while_the_dialog_opens_does_not_count_as_gone(monkeypatch, glimpses):
+    """Edge, once in a few runs: the day was there, its events were not, and the dialog was not there yet."""
+    cal = EventWindow([MORNING, LATE])
+    cal.glimpses = glimpses
+    desk = Desk(cal, monkeypatch)
+    out = desk.say(DELETE, when="today at 10 pm", action="delete")
+    assert out["verified"] is True and cal.deleted == [LATE] and not cal.asking and len(desk.asked) == 1
+
+
+def test_a_dialog_nobody_can_read_is_told_as_not_confirmed(monkeypatch):
+    cal = EventWindow([LATE])
+    cal.strange = True
+    desk = Desk(cal, monkeypatch)
+    out = desk.say(DELETE, when="today at 10 pm", action="delete")
+    assert out["status"] == "failed" and not cal.deleted and "Not confirmed" in out["summary"]
+    assert "left the page" not in out["summary"] and "should be gone" not in out["summary"]
+    assert "screen_job" in out["summary"] and consent.take(f"Delete the event {TITLE}") is not None
+
+
 def test_a_line_that_lists_the_whole_day_is_no_second_event(monkeypatch):
     cal = EventWindow([MORNING, LATE], extra=[("text", "Today: Budget 9:00 AM; dummy event 10:00 PM")])
     desk = Desk(cal, monkeypatch)
@@ -392,6 +421,15 @@ def test_a_repeating_event_asks_this_one_or_all(monkeypatch, answer, left):
     out = desk.say(answer, when="today at 10 pm", action="delete", series="all" if not left else "this")
     assert out["verified"] is True and len(cal.entries) == left and not desk.asked
     assert ("whole series" in out["summary"]) is (not left)
+
+
+def test_an_answer_that_comes_after_the_request_it_belongs_to_is_read_on_its_own(monkeypatch):
+    """The live conversation goes on with "<the request> <the answer>" as the user's words."""
+    cal = EventWindow([LATE, at(TOMORROW, "22:00", "22:30")], series=True)
+    desk = Desk(cal, monkeypatch)
+    desk.say(DELETE, when="today at 10 pm", action="delete")
+    out = desk.say(f"{DELETE} all of them", when="today at 10 pm", action="delete")
+    assert out["verified"] is True and not cal.entries and not desk.asked
 
 
 def test_a_series_only_the_app_knows_about_is_asked_then(monkeypatch):

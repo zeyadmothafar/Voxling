@@ -14,7 +14,8 @@ updated.
 ---
 
 ## 2026-12-22: "Delete the dummy event" took minutes, renamed instead, and asked four times
-Status: Fixed (branch `claude/calendar-delete-e4a388`; full suite there: @@SUITE@@).
+Status: Fixed (branch `claude/calendar-delete-e4a388`; full suite there, in parts: 10,194 passed,
+31 skipped).
 **Seen:** "delete the dummy event today at 10 pm" in Teams: the event was clicked a second time (which opens its name
 for editing), right-clicked inside that text box, asked about again and again, 10 to 17 s a step, and not finished.
 **Why:**
@@ -56,9 +57,16 @@ event; all runs passed):
 
 A step is the model's reply plus 0.6 s for the picture, the controls and the window settling. Under 3 s was not reached:
 the service itself takes 3 to 4 s for a reply with hardly any thinking, on lighter models too. The skill needs no
-replies: on the made-up Teams window it takes under a second of its own.
+replies: on the calendar page in a real browser (below) deleting took 4.3 to 6.3 s with its look at the calendar
+afterwards, a whole series with its question 9 to 10 s, and moving with a new name 8 to 10 s.
 **Tests:** `tests/test_calendar_change.py` (a made-up Teams window with cards, menus, an event page, a dialog, rename on a
-second click, series and guests, in five languages; a made-up classic Outlook), `tests/test_one_yes.py`.
+second click, series and guests, in five languages; a made-up classic Outlook), `tests/test_one_yes.py`. By hand
+(`VOXLING_REAL_BROWSER_TESTS=1`): `tests/test_calendar_change_real.py`, seven cases on a stand-in calendar page in a real
+Edge, Chrome and Brave on a hidden desktop. It found three faults the made-up window had not: a line listing the day's
+events was counted as a second event, a form field that had taken its text was reported as refusing it, and in Edge, now
+and then, a page read while the dialog opened (its day, no events, no dialog yet) was taken for "gone", so the dialog stayed
+open. Now two readings in a row have to agree with no question open, a late dialog is still answered, and what could not
+be read is told as not confirmed (37 more runs in Edge and Chrome, none wrong).
 **Not covered:** the real Teams and Outlook were not tried. Moving a whole series in classic Outlook, and changing an
 event in Google Calendar beyond its day and time.
 

@@ -188,6 +188,9 @@ class _Window:
     seconds: float = 0.0  # 0 = ACT_S
     page: Any = None
     end: float = field(init=False)
+    before: set[tuple] = field(default_factory=set)  # what was on the page when Delete was pressed
+    pressed: set[tuple] = field(default_factory=set)  # the app's own questions that were answered
+    left: bool = False  # the page showed the event's day without it, twice in a row and with no question open
 
     def __post_init__(self) -> None:
         self.end = time.monotonic() + (self.seconds or ACT_S)
@@ -352,12 +355,14 @@ class _Window:
 
     def _answer(self, before: set[tuple]) -> str:
         """After Delete was pressed: the app's own questions (this one or the series, "Delete event?"), answered as
-        the user said, until the event is off the page."""
-        pressed: set[tuple] = set()
+        the user said, until the event is off the page. One reading without the event proves nothing: while a dialog
+        opens, a web page can show its day, no events, and no dialog yet (Edge did). ``left`` says which it was."""
+        self.before = before
+        off = 0
         last = time.monotonic()
         while time.monotonic() < min(self.end, last + GONE_S):
             items = self.read()
-            fresh = [i for i in self.new(items, before) if (i.role, i.name) not in pressed]
+            fresh = [i for i in self.new(items, before) if (i.role, i.name) not in self.pressed]
             keep = _pick(fresh, _KEEP)
             texts = " ".join(normalize(i.name) for i in fresh)
             if keep is not None and not self.plan.get("guests") and (
@@ -373,24 +378,36 @@ class _Window:
                     return "series"
                 choice = every if which == "all" else this
                 self.press(choice, "the choice between this event and its series")
-                pressed |= {(i.role, i.name) for i in (this, every)}
-                last = time.monotonic()
+                self.pressed |= {(i.role, i.name) for i in (this, every)}
+                last, off = time.monotonic(), 0
                 if choice.role != "radio":
-                    before = self.keys(items)
+                    self.before = before = self.keys(items)
                     time.sleep(GAP_S)
                     continue
             agree = _pick([i for i in fresh if i is not keep], _AGREE | _CANCEL)
             if agree is not None and (keep is not None or _tells(agree)):
                 self.press(agree, "Delete in the app's own question")
-                pressed.add((agree.role, agree.name))
-                last = time.monotonic()
+                self.pressed.add((agree.role, agree.name))
+                last, off = time.monotonic(), 0
                 time.sleep(GAP_S)
                 continue
             view = cc.view_of(self.page, events.NOW().date())
-            if view is not None and self.entry() is None:
+            off = off + 1 if view is not None and self.entry() is None else 0
+            if off >= (2 if keep is None else 6):  # a Cancel or Close that is new: half a dialog, or only a notice
+                self.left = True
                 return ""
             time.sleep(GAP_S)
         return ""
+
+    def answer_late(self) -> str | None:
+        """A question of the app that came after ``delete`` was through, answered like the others (what ``delete``
+        returns); None when none is open."""
+        fresh = [i for i in self.new(self.read(), self.before) if (i.role, i.name) not in self.pressed]
+        keep = _pick(fresh, _KEEP)
+        if keep is None or _pick([i for i in fresh if i is not keep], _AGREE | _CANCEL) is None:
+            return None
+        self.left, self.end = False, time.monotonic() + GONE_S
+        return self._answer(self.before)
 
     # -- change
 
@@ -585,14 +602,17 @@ def _answer(ctx: SkillContext, action: str, title: str) -> dict[str, Any]:
         return {}
     if state.get("action") != action or not (cc.title_in(state["title"], title) or cc.title_in(title, state["title"])):
         return {}
-    if ctx.request == state.get("request"):
+    heard, before = " ".join(ctx.request.split()), " ".join(str(state.get("request") or "").split())
+    if heard == before:
         return {}  # the user has not answered yet
+    if before and heard.startswith(before + " "):
+        heard = heard[len(before):].strip()  # the live conversation puts the answer after the request it belongs to
     if isinstance(ctx.opened_tabs, dict):
         ctx.opened_tabs.pop(ASKED, None)
     from voxling.brain.live.answers import CHANGED, NO, YES, answer_kind
 
-    said = normalize(ctx.request)
-    kind = answer_kind(ctx.request, state.get("question", ""))
+    said = normalize(heard)
+    kind = answer_kind(heard, state.get("question", ""))
     out = {"options": state["options"], "chosen": None, "yes": False, "which": "", "guests": False}
     if kind == NO and not cc.clocks_of(said):
         return out
@@ -610,7 +630,7 @@ def _answer(ctx: SkillContext, action: str, title: str) -> dict[str, Any]:
     clocks = set(cc.clocks_of(said))
     if not clocks:
         try:
-            when = parse_when(ctx.request, events.NOW())
+            when = parse_when(heard, events.NOW())
             clocks = {f"{when.start:%H:%M}", f"{when.start + timedelta(hours=12):%H:%M}"} if not when.sure else {
                 f"{when.start:%H:%M}"}
         except (WhenError, ValueError):
@@ -1174,15 +1194,22 @@ async def _delete(plan: dict[str, Any], ctx: SkillContext) -> SkillResult:
     else:
         def work(hands: Any, stop: threading.Event) -> tuple[str, Any]:
             hands.front(plan["hwnd"])
-            day = date.fromisoformat(plan["day"])
+            window = _Window(hands, plan["hwnd"], plan, plan["page_only"], stop)
+
+            def look() -> Any:
+                return cc.look(hands, plan["hwnd"], plan["title"], window.day, plan["at"], page_only=plan["page_only"],
+                               stop=stop)
+
             try:
-                state = _Window(hands, plan["hwnd"], plan, plan["page_only"], stop).delete()
+                state = window.delete()
+                got = look() if not state else ""
+                if not state and got.state != "found":
+                    late = window.answer_late()
+                    if late is not None:
+                        state, got = late, look() if not late else ""
             except Stuck as exc:
                 return "stuck", str(exc)
-            if state:
-                return state, ""
-            return "pressed", cc.look(hands, plan["hwnd"], plan["title"], day, plan["at"], page_only=plan["page_only"],
-                                      stop=stop)
+            return state or ("pressed" if window.left else "unsure"), got
 
         state, got = await _in_window(work)
         log.info("%s: delete: %s in %.1f s", NAME, state, time.monotonic() - started)
@@ -1210,6 +1237,12 @@ async def _delete(plan: dict[str, Any], ctx: SkillContext) -> SkillResult:
             more = _by_screen(plan, label, allowed=True)
         return SkillResult(False, f"Not deleted: Voxling pressed Delete, but {seen}. {more}", data, verified=False,
                            seen=seen, error=NOT_DELETED)
+    if gone is None and plan["app"] != "outlook" and state == "unsure":
+        consent.hand_over("delete", plan["title"], plan["at"])
+        return SkillResult(False, f"Not confirmed: Voxling pressed Delete for {what} in {label}, but the calendar can't "
+                           f"be read now ({seen}); a question of the app may still be open. "
+                           f"{_by_screen(plan, label, allowed=True)}", {**data, "deleted": None}, seen=seen,
+                           error=NOT_DELETED)
     data["deleted"] = True if gone else None
     data["sent"] = bool(plan["guests"] and not plan["invited"])
     cc.forget(ctx, plan["title"])

@@ -4353,110 +4353,110 @@
   },
   {
     "text": "Voxling did not find that event on the calendar.",
-    "where": "src/voxling/skills/calendar_change.py:59"
-  },
-  {
-    "text": "Voxling could not tell the new day and time from those words. Nothing was changed.",
     "where": "src/voxling/skills/calendar_change.py:60"
   },
   {
-    "text": "Voxling could not delete that event.",
+    "text": "Voxling could not tell the new day and time from those words. Nothing was changed.",
     "where": "src/voxling/skills/calendar_change.py:61"
   },
   {
-    "text": "Voxling could not change that event.",
+    "text": "Voxling could not delete that event.",
     "where": "src/voxling/skills/calendar_change.py:62"
   },
   {
+    "text": "Voxling could not change that event.",
+    "where": "src/voxling/skills/calendar_change.py:63"
+  },
+  {
     "text": "It comes off your calendar.",
-    "where": "src/voxling/skills/calendar_change.py:63",
+    "where": "src/voxling/skills/calendar_change.py:64",
     "note": "under the question \"Delete \"Lunch\"?\": what happens to an event"
   },
   {
     "text": "Outlook keeps it in Deleted Items.",
-    "where": "src/voxling/skills/calendar_change.py:64"
+    "where": "src/voxling/skills/calendar_change.py:65"
   },
   {
     "text": "Only this one goes; the others stay.",
-    "where": "src/voxling/skills/calendar_change.py:65",
+    "where": "src/voxling/skills/calendar_change.py:66",
     "note": "about one event of a repeating series"
   },
   {
     "text": "It repeats: every one of them goes.",
-    "where": "src/voxling/skills/calendar_change.py:66",
+    "where": "src/voxling/skills/calendar_change.py:67",
     "note": "about a repeating event that is deleted whole"
   },
   {
     "text": "Other people are in it: they are told that it is cancelled.",
-    "where": "src/voxling/skills/calendar_change.py:67",
+    "where": "src/voxling/skills/calendar_change.py:68",
     "note": "about a meeting that is deleted"
   },
   {
     "text": "Someone else made this meeting: they may be told that you took it off your calendar.",
-    "where": "src/voxling/skills/calendar_change.py:68"
-  },
-  {
-    "text": "Someone else made this meeting: it only comes off your calendar.",
     "where": "src/voxling/skills/calendar_change.py:69"
   },
   {
+    "text": "Someone else made this meeting: it only comes off your calendar.",
+    "where": "src/voxling/skills/calendar_change.py:70"
+  },
+  {
     "text": "\"{title}\" repeats. Only the one on {day}, or all of them?",
-    "where": "src/voxling/skills/calendar_change.py:708, src/voxling/skills/calendar_change.py:1204",
+    "where": "src/voxling/skills/calendar_change.py:750, src/voxling/skills/calendar_change.py:1267",
     "note": "Placeholders {day}, {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{weekday} {day} {month} {year}",
-    "where": "src/voxling/skills/calendar_change.py:748",
+    "where": "src/voxling/skills/calendar_change.py:790",
     "note": "Placeholders {day}, {month}, {weekday}, {year} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "There are {n} events called \"{title}\" on {day}, at {times}. Which one do you mean?",
-    "where": "src/voxling/skills/calendar_change.py:754",
+    "where": "src/voxling/skills/calendar_change.py:796",
     "note": "Placeholders {day}, {n}, {times}, {title} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "\"{title}\" on {day} is at {time}, not {asked}. Is that the one?",
-    "where": "src/voxling/skills/calendar_change.py:761",
+    "where": "src/voxling/skills/calendar_change.py:803",
     "note": "Placeholders {asked}, {day}, {time}, {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Change \"{title}\" to \"{new}\", {when}",
-    "where": "src/voxling/skills/calendar_change.py:1072",
+    "where": "src/voxling/skills/calendar_change.py:1120",
     "note": "Placeholders {new}, {title}, {when} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Change \"{title}\" on the calendar",
-    "where": "src/voxling/skills/calendar_change.py:1074",
+    "where": "src/voxling/skills/calendar_change.py:1122",
     "note": "Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Delete \"{title}\" from the calendar",
-    "where": "src/voxling/skills/calendar_change.py:1076",
+    "where": "src/voxling/skills/calendar_change.py:1124",
     "note": "Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Delete all of \"{title}\"",
-    "where": "src/voxling/skills/calendar_change.py:1078",
+    "where": "src/voxling/skills/calendar_change.py:1126",
     "note": "a question's title: a repeating event, every one of them Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Delete \"{title}\", today at {time}",
-    "where": "src/voxling/skills/calendar_change.py:1081",
+    "where": "src/voxling/skills/calendar_change.py:1129",
     "note": "Placeholders {time}, {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Delete \"{title}\", tomorrow at {time}",
-    "where": "src/voxling/skills/calendar_change.py:1083",
+    "where": "src/voxling/skills/calendar_change.py:1131",
     "note": "Placeholders {time}, {title} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Delete \"{title}\", {when}",
-    "where": "src/voxling/skills/calendar_change.py:1084",
+    "where": "src/voxling/skills/calendar_change.py:1132",
     "note": "Placeholders {title}, {when} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Delete \"{title}\" and tell them?",
-    "where": "src/voxling/skills/calendar_change.py:1205",
+    "where": "src/voxling/skills/calendar_change.py:1268",
     "note": "A sentence shown on its own beside another one (a message and its hint). Placeholders {title} are filled in by Voxling: keep them, you may move them."
   },
   {
