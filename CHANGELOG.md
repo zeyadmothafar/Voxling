@@ -190,6 +190,10 @@ draft releases.
 
 ### Fixed
 
+- **Finished work is not done twice.** After clicking through an app, Voxling
+  could take the finished job for unfinished and do it again, such as adding an
+  expense a second time, or tell you twice about a workbook it had saved. It now
+  compares your request with what was really done.
 - **Forms and new entries in any app are filled in reliably, and "done" is only
   said once it shows.** "Add an expense of 42 dollars for Taxi and save it", in
   an app Voxling has no special skill for, now goes to the part of Voxling that

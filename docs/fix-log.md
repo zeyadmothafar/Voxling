@@ -13,6 +13,32 @@ updated.
 
 ---
 
+## 2026-12-23: An expense was added twice, and finished Excel work was called unfinished
+Status: Pushed.
+
+**Seen.** Trying the unknown-apps fix below with real Gemini before pushing it: in 1 of 4 runs the job was done and checked,
+Voxling said so, and then added the same expense again. In another trial it told the user twice that the workbook was saved,
+the second time with the whole path read out.
+
+**Why.** After a turn, "is the request finished?" compares the request with what the job left (`end_state.made`). A job of the
+screen worker stood there as the bare word "screen_job", and `office.do` as "Ran all 1 steps in Excel". So the answer was
+"unfinished", the voice was reminded, and its next clicks were handed over as the user's whole request. Older than the
+hand-over, which made it worse.
+
+**What changed**
+- A screen job is kept as what it was asked and what its own look at the screen saw; `office.do` as the settings it changed.
+- A screen job the voice starts by itself counts for the request too (`FinalLook.screen_job_done`). Asked for again although the
+  user said nothing new, it is answered with "done already", and nothing runs.
+- What is left of a request is handed over with what is there already.
+- The user's words are written down by ear. When they lack what the voice was about to type, that text goes along.
+
+**Measured** with the real decision model. Screen jobs: 0 of 5 finished ones recognised before; now 15 of 15, and 9 of 9
+half-finished ones still open. Excel and PowerPoint: 9 of 9 and 12 of 12; before, a bold header was "not done" 3 of 3 times.
+Then with real Gemini on stand-ins, 18 of 18 right and every expense there once: `ledger_app` 4, `unknown_app` 4, the same in
+Arabic, Dutch and other words 6, and four other jobs. The bench now counts a second entry as a failure.
+
+**Tests.** `test_hand_over.py`, `test_end_state.py`.
+
 ## 2026-12-22: GitHub's tests failed on the panel after the faster-clicks merge
 Status: Pushed (a change to one test only; Voxling itself did not change).
 
@@ -85,7 +111,7 @@ If the user's words are not written out within 2 s, `act` does the steps and the
 - "Tick Send me news" in a form is read as a request for the news with no site named, and Voxling asks which site
   (`asked.news_without_site`).
 - `xl_total_save`, old and new code: after a job that was verified, the check after the turn often answers "unfinished", and
-  the user hears "I couldn't finish confirming the save" (3 of 4 runs).
+  the user hears "I couldn't finish confirming the save" (3 of 4 runs). Fixed on 23 December, above.
 
 **Tests.** `test_hand_over.py`. Full suite on the branch: 10,913 passed, 2 failed. The two are
 `test_win_hooks.py::test_real_hooks_*`: the PC was at the lock screen, where Windows delivers no test key presses, and the old
