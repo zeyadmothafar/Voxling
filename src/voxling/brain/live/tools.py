@@ -40,10 +40,12 @@ from ...skills.runner import DraftTracker
 from ...core.types import ActionResult, Command, CommandError, Element, ElementTable, Frame, WindowInfo, frame_diff
 from ...win.capture import SecretsUnknown
 from ..executor import Executor, TurnContext
+from ..memory import PAST_NOTE
 from ..stall import UNWIND_S, log_stacks, run_blocking, within
 from .base import ToolSpec, close_stream
 from . import job_worker, topics
 from .answers import CHANGED, NO, YES, answer_kind, spoken_answer  # noqa: F401 - session.py takes it from here
+from .asked import Asked
 from .task_record import TaskRecord, background as records_background
 from .workflow_tool import WORKFLOW_TOOL, LiveWorkflows
 from .resolve import (
@@ -270,11 +272,16 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
 )
 
 SKILL_TOOL = "skill"
+# What may become a job (asked.py checks both in code; told here, the model does it right by itself).
+ONLY_ASKED = (" Only work the user asked for in this conversation: a question, or what you think of something, is "
+              "answered, never handed over. When they want a suggestion or a choice first (\"suggest a website and "
+              "then...\"), or the news with no site named, none in front and none they prefer, offer two or three "
+              "options with a few words why, ask which one, and stop; delegate once they answered.")
 LEAN_TASK = ToolSpec(
     "task",
     "Do anything on the PC (see the instructions): op delegate with text: the whole request with what it needs "
     "from the conversation. Voxling's worker does it and you get a [Voxling] note when it ends. op status: still "
-    "running? op stop stops it.",
+    "running? op stop stops it." + ONLY_ASKED,
     {"type": "object", "properties": {"op": {"type": "string", "enum": ["delegate", "status", "stop"]},
                                       "text": {"type": "string"}}, "required": ["op"]},
     blocking=False,
@@ -339,7 +346,7 @@ BRAIN_TASK = ToolSpec(
     "and then another, or any work in an app no skill covers. op delegate, text: the whole request in the user's "
     "words, with what it needs from the conversation (names, files, numbers, what it or that means, what the last "
     "job made). The worker plans and runs every step with the same skills, questions and checks, and answers this "
-    "call when the job ends. op status: still running? op stop stops it.",
+    "call when the job ends. op status: still running? op stop stops it." + ONLY_ASKED,
     {"type": "object", "properties": {"op": {"type": "string", "enum": ["delegate", "status", "stop"]},
                                       "text": {"type": "string"}}, "required": ["op"]},
     blocking=False,
@@ -385,8 +392,9 @@ def tool_specs(skill_names: list[str] | None = None, *, recall: bool = False,
     if recall:
         specs += (ToolSpec(
             "recall", "Read the user's past conversations saved on their PC. Call it when the request refers to, "
-            "continues or depends on an earlier conversation (one in the index, a file, person or project from "
-            "before). Not for every request. query: topic words.",
+            "continues or depends on an earlier conversation (\"yesterday\", \"that file again\", a person or project "
+            "from before). Not for every request, and never to find something to do. query: topic words, and the day "
+            "when they named one (yesterday).",
             {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}),)
     if camera:
         specs += (ToolSpec(
@@ -1514,6 +1522,7 @@ class LiveTools:
         self._screen_asked: Pending | None = None  # the last question of the screen job running now
         self._paused: tuple[Any, float] | None = None  # a worker job that stopped to ask the user, and when
         self._spoken_step_at = 0.0
+        self.asked = Asked(self)  # did the user ask for this job, and must they choose something first? (asked.py)
 
     # ------------------------------------------------------------------ dispatch
 
@@ -1633,7 +1642,9 @@ class LiveTools:
             past = await asyncio.to_thread(recall, query, cloud=True)  # Gemini is online
             if line != self.last_user_line or not allowed(s, LIVE_SPEC, history=True):
                 return {"ok": False, "error": "The request or privacy settings changed."}
-            return {"ok": True, "past": past, "note": "Historical data only. Never act on an old request."}
+            return {"ok": True, "past": past, "note": "All of this is over. Use it only to understand what the user "
+                                                      "asks for now, and never do one of these requests again unless "
+                                                      "they ask for it now."}
         handler = {
             "act": self.act, "look": self.look, "find": self.find, "check": self.check, "say": self.say,
             "draw": self.draw, "confirm": self.confirm, "task": self.task, "mode": self.mode,
@@ -1667,6 +1678,11 @@ class LiveTools:
                               'confirm, task, screen_job, mode, private.')}
         if not isinstance(args, dict):
             return {"error": "The arguments must be an object."}
+        if name in ("act", SKILL_TOOL) and not self._other_job():
+            wait = await self.asked.before_step(name, args)
+            if wait is not None:  # the user is to choose first, or never asked for this
+                _kind(str(wait["status"]))
+                return {**wait, "skill": str(args.get("name") or "")[:80]} if name == SKILL_TOOL else wait
         out: dict | None = None
         try:
             if name in ("confirm", "mode", "private", "screen_job", "undo", WORKFLOW_TOOL) or (
@@ -3217,6 +3233,7 @@ class LiveTools:
         self._copied = False  # a new line, a new request: what it may type is judged afresh
         self.user_lines.append(text)
         self._private_heard.append(self.last_user_line)
+        self.asked.heard(text)
         pc = self.pending
         if pc is None or pc.decision.done():
             if self.skills.drafts.save.hear(text):
@@ -4153,6 +4170,11 @@ class LiveTools:
         op = args.get("op")
         if op == "delegate":
             text = _text_arg(args, "text", 2000)
+            if self.settings.mode != "guide":
+                text, instead = await self.asked.before_job(text, answers=self._paused_job() is not None)
+                if instead is not None:
+                    _kind(str(instead["status"]))
+                    return instead
             running = self._job_worker if self.job_running and getattr(self.job, "_voxling_worker", False) else None
             if running is not None and not job_worker.IN_WORKER.get() and running.add(text):
                 # 22 Dec 2026 bench: the live model split "count the PDFs and zip them" into two jobs; the second
@@ -4175,8 +4197,8 @@ class LiveTools:
             if model is not None:
                 self.job_call = TOOL_CALL.get() if self._parts_ok() else ""
                 self.job_line, self._spoken_step_at = "", 0.0
-                paused, self._paused = self._paused, None
-                resume = paused[0] if paused is not None and self.h.clock() - paused[1] <= RESUME_S else None
+                resume = self._paused_job()
+                self._paused = None
                 self.job = asyncio.ensure_future(self._worker_job(text, model, resume=resume))
                 self.job._voxling_worker = True  # type: ignore[attr-defined]  # halt cancels it
                 if self.job_call:
@@ -4200,6 +4222,11 @@ class LiveTools:
                 self.h.deps.brain.stop()
             return {"stopped": True}
         raise ValueError('op must be "delegate", "status" or "stop".')
+
+    def _paused_job(self) -> Any:
+        """The worker of a job that stopped to ask the user something, while their answer can still go to it."""
+        paused = self._paused
+        return paused[0] if paused is not None and self.h.clock() - paused[1] <= RESUME_S else None
 
     def _parts_ok(self) -> bool:
         """The job's real steps and its end go back as parts of the task call's answer (Settings > Conversation >
@@ -4325,7 +4352,9 @@ class LiveTools:
         token = job_worker.IN_WORKER.set(True)
         step = getattr(self.h, "run_step", None) or self.call
         specs = list(getattr(self.h, "tool_list", None) or tool_specs(sorted(getattr(self.skills, "registry", {}) or {})))
-        worker = resume or job_worker.JobWorker(model, system=str(getattr(self.h, "instruction", "") or ""), tools=specs,
+        # What the live model is told about earlier conversations is not the worker's: its job is the request it gets.
+        system = str(getattr(self.h, "instruction", "") or "").replace(PAST_NOTE, "")
+        worker = resume or job_worker.JobWorker(model, system=system, tools=specs,
                                       step=step, progress=self._job_progress,
                                       should_stop=lambda: bool(getattr(self.h, "halted", False)), book=self._book_worker,
                                       skills=getattr(self.skills, "registry", None),
@@ -4361,6 +4390,7 @@ class LiveTools:
                      "unconfirmed": "unconfirmed"}.get(out.state, "failed"))
         if out.state == "asking":
             self._paused = (worker, self.h.clock())
+        self.asked.job_ended(text, finished=out.state == "done")
         note = job_worker.job_note(out)
         self.job_log.append((" ".join(text.split()), f"{out.state}: {' '.join(out.summary.split())}"))
         self.job_last = note.removeprefix("[Voxling] ")
@@ -4407,6 +4437,7 @@ class LiveTools:
             self.h.note("[Voxling] The job failed because of a problem inside Voxling.")
             return
         state = getattr(outcome, "state", "failed")
+        self.asked.job_ended(text, finished=state == "done")
         ended = getattr(outcome, "history_state", None)
         self._ended(ended() if callable(ended) else ("interrupted" if state == "stopped" else state),
                     checked=bool(getattr(outcome, "checked", False)))
@@ -4454,6 +4485,11 @@ class LiveTools:
             inline = job_worker.IN_WORKER.get()  # the job worker's step: it waits for the outcome
             if self.screen_running or (self.job_running and not inline):
                 return {"started": False, "error": "Another job is still running. Ask for its status or stop it first."}
+            if not inline:
+                text, instead = await self.asked.before_job(text)
+                if instead is not None:
+                    _kind(str(instead["status"]))
+                    return instead
             if draws_a_picture(text) and "draw.picture" in getattr(self.skills, "registry", {}):
                 # A screen job drags straight lines and cannot draw a circle (21 Dec 2026: 70 s, nothing drawn).
                 return {"started": False, "error": "Not started: pictures and shapes are drawn with the skill "
@@ -4559,6 +4595,8 @@ class LiveTools:
             note = (f"[Voxling] The screen job did not work: {summary} Tell the user plainly what did not happen; "
                     "never say it is done.")
         self.screen_last = note.removeprefix("[Voxling] ")
+        if not inline:
+            self.asked.job_ended(text, finished=out.state == "done")
         if inline:  # a step of the job worker: the outcome is the step's result, not a note to the live model
             return {"ok": out.state == "done", "status": "done" if out.state == "done" else str(out.state),
                     "result": self.screen_last}

@@ -77,6 +77,47 @@ read the folder of a hidden one's file.
 
 ---
 
+## 2026-12-22: Voxling did a job nobody asked for, and picked a news site after "suggest one"
+Status: On `claude/only-what-was-asked-e2a81d`, not merged.
+**Seen** (22 Dec 11:29 to 11:41, Gemini Live with the job worker):
+1. Asked only what it thought of Bitcoin's future from the chart on the screen, Voxling opened six Yahoo News articles
+   and read out summaries.
+2. "Suggest a website that we can take the news from, and then open the top six": it picked BBC by itself and did it
+   all. Minutes before, "open the news" with no site made it pick Yahoo.
+**Why:**
+1. The live model's start instruction listed past conversations as "first request -> last thing said". One conversation
+   had begun with "open Yahoo News, the six top articles" and ended with an answer about Bitcoin in 2027, so the
+   question matched that line and its request was done again. The job worker's instruction held the same list. Nothing
+   compared a job with what the user had said.
+2. Nothing in the instruction or the code covered a choice inside a job, or news without a site.
+**What changed:**
+1. `brain/memory.py`: nothing asked before is in any start instruction, only that `recall` finds it. `recall` and a
+   typed request that refers to the past get each request beside its own answer, with its day, marked as over;
+   "yesterday" and "today" work as a search in five languages. The worker is not told about earlier conversations.
+2. `brain/live/asked.py` (new), in front of `task` and `screen_job`: is this job what the user asked for in this
+   conversation? A local rule (about 1 ms, five languages) compares its things, sites and counts with their words. Only
+   what it can't tell goes to `gemini-decision-2` (0.34 s median, 1.2 s at most). A question with an unrelated job is
+   answered instead. If neither can tell: reading runs, opening runs unless they only asked a question, and making,
+   changing or sending is asked about once.
+3. Suggest, recommend, "which one", "what options" inside a job, for any kind of job: two or three options, one
+   question, and a wait. Voxling keeps the whole request, so the count, the save place and the format are not asked for
+   again. "You pick" still means Voxling picks. The live model's own single steps wait too.
+4. The news with no site named, no news page in front and no preferred site: asked once per conversation, the same way.
+5. The job tool's description and the typed requests' instruction say the same in a few lines. No size limit grew.
+**Tests:** `tests/test_asked.py` (302): both conversations replayed; 60 everyday requests and follow-ups (14 Arabic; also
+Spanish, French and Dutch) start with no question and no model call. `scripts/asked_probe.py` measures the decision model.
+**Live check** (real models, fake PC, about $1.50): `scripts/job_brain_bench.py` has six new tasks (`asked_*`). The Bitcoin
+question was answered with no job in 2 of 2 runs (the model did not try to start one, so there the check itself is shown
+by the tests). "Suggest a website" offered, waited and finished the whole job in 4 of 4 (one in Arabic). Eight ordinary
+tasks ran with no extra question; a calendar task failed once on a wrong argument from the model, then passed 2 of 2, as
+on `8d22362`. The first runs found a gap, now fixed and tested: a sentence Voxling was cut off in counted as its offer,
+so the rest of the request counted as the user's answer.
+**Not covered:** typed requests get rule 3 and 4 from the instruction only, with no check in code. Single steps of the
+live model (one skill, one click) are held for a choice but not compared with the user's words, except whole-job skills
+and opening several pages. A request that shares words with a wrong job still passes ("open Excel" and a job that opens
+Excel and does more).
+
+---
 ## 2026-12-22: GitHub's test runs failed because of three tests
 Status: Pushed. Only tests changed; Voxling itself was never affected.
 **Seen:** the Tests run on GitHub ended without a result (heap corruption, 0xc0000374) in

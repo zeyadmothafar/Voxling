@@ -126,7 +126,7 @@ def test_a_conversation_with_cloud_memory_off_gets_no_preferences_index_recall_o
         h = make_live(memory_enabled=True, memory_cloud=False, history_enabled=True)
         await h.session.start()
         try:
-            assert "mint" not in h.backend.system and "recent_conversations" not in h.backend.system
+            assert "mint" not in h.backend.system and "call recall first" not in h.backend.system
             assert not {"recall", "remember"} & {t.name for t in h.backend.tools}
             await say_line(h, "what did we discuss last time about the zebra")
             assert not (await call_tool(h, "recall", "r1", query="zebra"))["ok"]
@@ -144,7 +144,7 @@ def test_only_the_gated_places_read_what_voxling_keeps_about_the_user():
     readers = set()
     for path in root.rglob("*.py"):
         text = path.read_text(encoding="utf-8")
-        if re.search(r"\b(read_preferences|recent_index|model_context|memory\.recall)\b|import [^\n]*\brecall\b",
+        if re.search(r"\b(read_preferences|model_context|memory\.(?:recall|past))\b|import [^\n]*\b(?:recall|past)\b",
                      text):
             readers.add(path.relative_to(root).as_posix())
     readers -= {"brain/memory.py", "core/text.py", "ui/i18n.py", "ui/connections_page.py"}  # core.text.recall: a message
@@ -152,6 +152,7 @@ def test_only_the_gated_places_read_what_voxling_keeps_about_the_user():
         "brain/loop.py",  # through memory.allowed, for each turn's model
         "brain/live/session.py",  # through memory.allowed, at the start of a conversation
         "brain/live/tools.py",  # recall: through memory.allowed
+        "brain/live/asked.py",  # a preferred news site, through memory.allowed, used on this PC only
         "skills/runner.py",  # a deck theme from the preferences, used on this PC only
         "ui/settings.py",  # the Settings page shows them
     }, readers

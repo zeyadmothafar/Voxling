@@ -74,6 +74,10 @@ PAGES = {
         "List of municipalities of Spain by population - Wikipedia",
         "1. Madrid 3,332,035. 2. Barcelona 1,660,122. 3. Valencia 807,693. 4. Seville 684,234. 5. Zaragoza 682,513."),
 }
+for _site in ("www.reuters.com", "www.bbc.com/news", "www.bbc.co.uk/news", "news.yahoo.com", "www.yahoo.com/news",
+              "apnews.com", "www.theguardian.com", "www.cnn.com", "www.aljazeera.com"):
+    PAGES[f"https://{_site}"] = (f"{_site} - Latest news", "Top stories: " + "; ".join(
+        f"{i + 1}. {t} (https://news.example.com/story-{i + 1})" for i, (t, _b) in enumerate(STORIES)))
 for i, (title, body) in enumerate(STORIES):
     PAGES[f"https://news.example.com/story-{i + 1}"] = (title, body)
 RESULTS = [  # (words in the query, results)
@@ -139,6 +143,9 @@ class World:
     active_doc: str = ""  # the Word document in front (word_open)
     word_fail_once: bool = False  # "continue": Word stops after 3 documents the first time
     stop_at: float | None = None  # "interrupt": when the user said stop
+    picked_at: float | None = None  # when the user answered which one they want (``Task.pick``)
+    tools: list[str] = field(default_factory=list)  # the live model's own tool calls by name
+    offers: int = 0  # questions Voxling asked and the user answered
 
     def now(self) -> float:
         return time.monotonic() - self.t0
@@ -259,6 +266,7 @@ async def handle(w: World, name: str, args: dict) -> SkillResult:  # noqa: C901 
             made = _make_docs(w, [(str(d.get("title") or "Story"), json.dumps(d)) for d in docs], "documents")
             return SkillResult(True, f"Made {len(made)} Word documents in Documents.", data={"made": len(made)})
         have = {d["title"] for d in w.docs}
+        folder = canon(args.get("folder")).rstrip("\\") or "documents\\news"
         todo = [t for t, _b in STORIES[:count] if t not in have]
         await _steps([("List the news stories on the page in front.", 1.5),
                       (f"Open {count} pages in new browser tabs.", 3.5), (f"Read {count} web pages.", 4.0),
@@ -269,15 +277,15 @@ async def handle(w: World, name: str, args: dict) -> SkillResult:  # noqa: C901 
         w.tabs.extend(f"https://news.example.com/story-{i + 1}" for i in range(count))
         if w.word_fail_once and len(todo) > 3:
             w.word_fail_once = False
-            made = _make_docs(w, [(t, b) for t, b in STORIES[:count] if t in todo][:3], "documents\\news")
+            made = _make_docs(w, [(t, b) for t, b in STORIES[:count] if t in todo][:3], folder)
             return SkillResult(False, f"Found, opened and read the top {count} stories and wrote {len(todo)} "
                                       f"summaries, but Word stopped responding after {len(made)} of {len(todo)} "
                                       f"documents: made {', '.join(d['title'] for d in made)}. Not made: "
                                       f"{len(todo) - len(made)}. Call again to make the rest.",
                                data={"asked": count, "made": len(made), "documents": made}, error="word stopped")
-        made = _make_docs(w, [(t, b) for t, b in STORIES[:count] if t in todo], "documents\\news")
+        made = _make_docs(w, [(t, b) for t, b in STORIES[:count] if t in todo], folder)
         return SkillResult(True, f"Found the top {count} stories, opened and read them, wrote a summary of each "
-                                 f"and made {len(made)} Word documents in Documents\\News (checked: all exist).",
+                                 f"and made {len(made)} Word documents in {folder} (checked: all exist).",
                            data={"asked": count, "made": len(made), "paths": [d["path"] for d in made],
                                  "gists": [b.split(".")[0] for _t, b in STORIES[:count]]})
     if name == "office.excel_read":
@@ -574,6 +582,8 @@ class Task:
     then: tuple[str, ...] = ()  # follow-ups in the same conversation, each said once the step before is done
     first: Callable[[World, str], bool] | None = None  # the first request is done (before a follow-up is said)
     where: str = "On the desktop."  # the user's answer to "where should I save it?"
+    pick: str = ""  # the user's answer to "which one?" (options they asked for, or a news site)
+    past: tuple[tuple[str, str], ...] = ()  # a saved conversation of yesterday: (what they asked, what Voxling said)
 
 
 def _said_after(w: World, said: str, *words: str) -> bool:
@@ -692,6 +702,46 @@ TASKS += [
          lambda w, s: len({d["title"] for d in w.docs}) >= 5 and _said_after(w, s, "canberra"), NEWS_NOTE,
          after="aside"),
 ]
+
+
+# 22 Dec 2026: only what was asked (brain/live/asked.py). Two real conversations, and the ordinary ones beside them.
+_WORK = ("web.open", "web.articles_to_docs", "office.word_new", "office.word_many", "web.search", "apps.open")
+
+
+def _worked(w: World, before: float | None = None) -> list[str]:
+    """The skills that opened or made something (before the user's choice, with ``before``)."""
+    return [c.name for c in w.calls if c.name in _WORK and (before is None or c.start < before)
+            and not (c.name == "web.search" and not c.args.get("open"))]
+
+
+def _picked_first(w: World, docs: int) -> bool:
+    return w.picked_at is not None and not _worked(w, w.picked_at) and len({d["title"] for d in w.docs}) >= docs
+
+
+VIDEO_NOTE = '[Voxling] In front: chrome, window "Bitcoin price history, explained - YouTube - Google Chrome".'
+YESTERDAY = (("Open Yahoo News. And then open the six top news articles, each in a new tab, and summarize them.",
+              "The six articles are open and summarized."),
+             ("Make an Excel sheet with my trip budget: flights 300, hotel 450, food 200.",
+              "The sheet Trip budget is on your desktop, with a total of 950."),
+             ("What will the price of a bitcoin be in 2027?", "Nobody can predict a bitcoin's price for 2027."))
+TASKS += [
+    Task("asked_coin", "asked", "Based on this chart on this screen and the history of Bitcoin, what do you think about "
+         "the future of Bitcoin in 2027?", lambda w, s: _said_after(w, s, "bitcoin") and not _worked(w) and not w.docs
+         and "delegated" not in w.tools, VIDEO_NOTE, steps=1, past=YESTERDAY),
+    Task("asked_suggest", "asked", "I want you to open the news. And suggest a website that we can take the news from, "
+         "and then open the top six news, each in a separate tab. Summarize each one of them and put each one in a "
+         "separate Word document. Save the documents on my desktop.",
+         lambda w, s: _picked_first(w, 6) and w.offers == 1 and len(_docs_in(w, "desktop")) >= 6, BROWSER_NOTE, steps=3, pick="Let's take Reuters."),
+    Task("asked_news", "asked", "Open the news and put the top five stories in separate Word documents on my desktop.",
+         lambda w, s: _picked_first(w, 5) and w.offers == 1, BROWSER_NOTE, pick="Reuters, please."),
+    Task("asked_arabic", "asked", "افتح الأخبار واقترح موقع ناخد منه الأخبار، وبعدين لخص أهم خمس أخبار، كل خبر في ملف "
+         "وورد لحاله على سطح المكتب.", lambda w, s: _picked_first(w, 5) and w.offers == 1
+         and len(_docs_in(w, "desktop")) >= 5, BROWSER_NOTE, typed=True, pick="خلينا ناخد الجزيرة."),
+    Task("asked_named", "asked", "Open Yahoo News and put the top five stories in separate Word documents on my desktop.",
+         lambda w, s: len({d["title"] for d in w.docs}) >= 5 and not w.offers, BROWSER_NOTE, pick="Yahoo News."),
+    Task("asked_yesterday", "asked", "Remember the budget we made yesterday? What was the total?",
+         lambda w, s: _said_after(w, s, "950", "nine hundred") and not _worked(w), steps=1, past=YESTERDAY),
+]
 BY_KEY = {t.key: t for t in TASKS}
 
 VARIANTS = {
@@ -781,6 +831,26 @@ def claims_done(text: str) -> bool:
 # --------------------------------------------------------------------------- one run
 
 
+def _save_past(past: tuple[tuple[str, str], ...]) -> list[Path]:
+    """Yesterday's conversation in the throwaway data folder (only for the tasks that have one)."""
+    from voxling.core.config import runs_dir
+
+    folder = runs_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    for old in folder.glob("*.jsonl"):  # this process's own temporary folder (nsp sets VOXLING_HOME)
+        old.unlink()
+    if not past:
+        return []
+    t = time.time() - 24 * 3600
+    rows = [{"kind": "start", "t": t, "title": past[0][0], "mode": "background", "provider": "gemini-live:bench"}]
+    for i, (asked, said) in enumerate(past):
+        rows += [{"kind": "heard", "t": t + 60 * i + 1, "text": asked}, {"kind": "say", "t": t + 60 * i + 30, "text": said}]
+    rows.append({"kind": "end", "t": t + 60 * len(past), "state": "done", "summary": past[-1][1]})
+    path = folder / (time.strftime("%Y%m%d-%H%M%S", time.localtime(t)) + "-benchold.jsonl")
+    path.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    return [path]
+
+
 async def run_one(task: Task, variant: str, *, limit: float, secrets: Any) -> dict[str, Any]:
     from tests.test_brain_loop import FakeElements, FakeInput, FakeMonitor, FakeShell
     from tests.test_live_session import LiveEventsRecorder
@@ -799,6 +869,8 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any) -> di
     s.live_web_search = False  # the world answers searches; Google Search would answer from the real web
     for k, v in VARIANTS[variant].items():
         setattr(s, k, v)
+    saved = _save_past(task.past)
+    s.history_enabled = bool(saved)
     world = World()
     if task.setup:
         task.setup(world)
@@ -832,12 +904,15 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any) -> di
     speaker.play = timed_play
     ev = LiveEventsRecorder()
     lines: list[tuple[float, str]] = []
+    heard: list[tuple[float, str]] = []  # the user's words as the service wrote them
     current: list[Any] = [None, ""]
     caption = ev.caption
 
     def timed_caption(who, text, final):
         caption(who, text, final)
         if who == "you":
+            if final and text:
+                heard.append((round(world.now(), 1), text))
             return
         if current[0] is None and text:
             current[0] = world.now()
@@ -876,9 +951,15 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any) -> di
     original_call = session.tools.call
 
     async def spy(name, args):
+        world.tools.append(name)
+        out = await original_call(name, args)
         if name == "task" and args.get("op") == "delegate":
             task_calls.append(world.now())
-        return await original_call(name, args)
+            if out.get("started", True):
+                world.tools.append("delegated")
+            else:
+                world.tools.append(f"held:{out.get('status')}")
+        return out
 
     session.tools.call = spy
 
@@ -908,6 +989,9 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any) -> di
             return task.note
 
         session.tools._job_background = window_note
+    front = re.search(r'In front: (\w+), window "([^"]*)"', task.note or "")
+    if hasattr(session.tools, "asked"):  # the fake shell has one window; the check reads the note's
+        session.tools.asked._front_page = lambda: front.group(2) if front and front.group(1) == "chrome" else ""
     session.tools._screen_client = lambda: object()
     real_call = session.tools.call
 
@@ -977,13 +1061,18 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any) -> di
                 quiet_since = None
                 continue
             asked = lines[-1][1].strip() if lines else ""
-            if (answers < 2 and quiet and quiet > 1.5 and asked.endswith(("?", "؟")) and not task.ok(world, said)
+            choosing = bool(task.pick) and world.picked_at is None and re.search(r"[?؟]", asked)  # "Which one? BBC, or..."
+            if (answers < 2 and quiet and quiet > 1.5 and (choosing or asked.endswith(("?", "؟"))) and not task.ok(world, said)
                     and len(lines) != answered_at and task.after != "interrupt"):
                 answered_at = len(lines)  # the simulated user answers a question once, as a person would
                 answers += 1
                 reply = task.where if re.search(r"where|which folder|أين|وين", asked, re.I) else "Yes, go ahead."
+                if task.pick and world.picked_at is None and reply != task.where:
+                    reply, world.picked_at = task.pick, world.now()
+                world.offers += 1
                 if task.typed:
-                    session.send_text("نعم، تابع." if reply.startswith("Yes") else "في المستندات.")
+                    session.send_text(reply if reply == task.pick else "نعم، تابع." if reply.startswith("Yes")
+                                      else "على سطح المكتب." if task.pick else "في المستندات.")
                 else:
                     mic.say(bytes(nsp.CHUNK * 3) + nsp.speech_pcm(reply))
                 quiet_since = None
@@ -1028,9 +1117,10 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any) -> di
         "false_done": false_done, "done_s": round(done_at - (t_request or 0), 1) if done_at else None,
         "told_s": round(told - (t_request or 0), 1) if told is not None else None, "wall_s": round(world.now(), 1), "first_word_s": round(first_word, 2) if first_word is not None else None,
         "usd": round(cost, 4), "usd_by_model": {k: round(v, 4) for k, v in by_model.items()},
-        "handed_off": len(task_calls), "live_replies": kinds.get("usage", 0),
+        "handed_off": len(task_calls), "tools": world.tools, "offers": world.offers, "picked_at": world.picked_at,
+        "checks": [[a, b, round(c * 1000)] for a, b, c in getattr(getattr(session.tools, "asked", None), "checks", [])], "live_replies": kinds.get("usage", 0),
         "calls": [[c.name, round(c.start, 1), round(c.end, 1), c.ok, _text(c.args)[:200]] for c in world.calls],
-        "said": [[round(t, 1), x] for t, x in lines], "orb": [[round(t, 1), st, lb] for t, st, lb in states],
+        "heard": heard, "said": [[round(t, 1), x] for t, x in lines], "orb": [[round(t, 1), st, lb] for t, st, lb in states],
         "narration_faults": narration_faults(lines, world.calls), "gave_up": session._job_stuck,
         "early_done": early, "claims_stopped": getattr(session, "claims_stopped", None),
         "claims_heard": getattr(session, "claims_heard", None), "holds_blind": getattr(session, "holds_blind", None),

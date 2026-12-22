@@ -13,6 +13,15 @@ draft releases.
 
 ### Added
 
+- **Voxling only does what you asked for, and asks when you want a say.** A
+  question gets an answer, never a job left over from an earlier conversation.
+  Say "suggest a website and then open the top six stories" and Voxling offers
+  two or three, waits for your choice, then does the whole request without
+  asking again for anything you already said. This works for any job, not only
+  the news. "Open the news" with no site named asks once which one you want,
+  unless a news page is already in front or your preferences name one. Say "you
+  pick" and it picks.
+
 - **A damaged file no longer resets Voxling.** Your settings, workflows,
   personal memory and connections each have a copy beside them. When a file is
   damaged (a power cut, a full disk) Voxling restores it from the copy, keeps
