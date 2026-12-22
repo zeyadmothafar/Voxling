@@ -235,6 +235,8 @@ class FakeMail:
     chip_shows: bool = True
     menu_first: bool = False
     body_mentions: str = ""
+    page_body: str = "Attached."  # what the address put in the body
+    page_subject: str = "Deck"
     attach_buttons: int = 1
     # Which presses of the attach button open the dialog (or Outlook's menu), and from which press on: real
     # Gmail may ignore presses while it still loads its scripts, or (perhaps) take only some kinds of click.
@@ -267,7 +269,8 @@ class FakeMail:
                     Element(2, "button", "Open", automation_id="1"),
                     Element(3, "button", "Cancel", automation_id="2")]
         name = "Attach files" if self.service == "gmail" else "Attach file"
-        out = [Element(10, "button", "Send"), Element(11, "field", "Subject", value="Deck")]
+        out = [Element(10, "button", "Send"), Element(11, "field", "Subject", value=self.page_subject),
+               Element(9, "field", "Message Body", value=self.page_body)]
         rect = (480, 640, 24, 24) if self.on_screen else (0, 0, 0, 0)
         out += [Element(12 + i, "button", name, screen_rect=rect, automation_id=":r7" if i == 0 else "",
                         actions=frozenset({"invoke", "focus"})) for i in range(self.attach_buttons)]
