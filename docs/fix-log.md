@@ -13,6 +13,47 @@ updated.
 
 ---
 
+## 2026-12-22: Excel opened in a small window, and Voxling could not maximise it
+Status: Fixed (branch `claude/window-size-d9f1af`).
+**Seen:** asked for a new sheet, Voxling started Excel in a small window; "maximise it" did not work.
+**Why:**
+1. Office opens at the size and on the screen it was last closed at. Voxling never sized an app it started.
+2. The live model saw one shortened line about the window skill, "Minimise, maximise or…", and nothing in its
+   instruction. For "maximise it" it clicked the Maximize button in the list of controls, which belongs to the window in
+   front. With Chrome in front it maximised Chrome, and said it was Excel. When it did call the skill, its first word for
+   the state ("maximized") was refused.
+3. A maximised Word window that was minimised came back small: Voxling set it to "normal" itself. Excel and Word also
+   open a new document small next to a minimised, maximised one.
+4. Typed "minimise" sent Win+Down, which on a maximised window only makes it smaller.
+**What changed:**
+1. Excel, Word and PowerPoint that Voxling starts open maximised, on the screen of the window the user is in
+   (`_open_up` in `skills/office.py`). One the user has open is never resized. A new document in it is maximised only
+   when the window they had in front was. Private test instances and hidden ones are left alone.
+2. Any other app Voxling opens is followed until its window is there (`skills/new_window.py`, started from
+   `win/shell.py`), and maximised when the window itself says it is one to work in: it has a sizing border and a maximise
+   box, and opened at 600 x 400 or more (at 100% scale). No list of names. It stays on the screen the app chose.
+   Left alone: a window that is not in front (the user went on elsewhere), one a skill has placed in the meantime,
+   and every window of an app that was open already.
+3. `apps.window_state` understands "it", "this window", "the Excel you opened", an app's name or a document's, in five
+   languages; takes the words a model uses for a state; "put it back" also undoes a half or another screen. It answers
+   from the window as it then is, and says so when a window has a fixed size. "Full" in `apps.arrange` truly maximises.
+4. One line in the live instruction sends window words to that skill, paid for by shortening two others. Both budgets
+   are unchanged.
+5. Typed "minimise", "maximise" and the new "restore window" use the same skill (keys only when skills are off).
+**Tests:** `tests/test_window_size.py` (84). Real Excel, Word and PowerPoint on a hidden desktop of their own: opened
+maximised on the user's screen, restored, maximised, minimised, a second document beside it, another program's window
+untouched. Five copies of the code, each with one part taken out, fail them. `scripts/window_words_bench.py`: ten spoken
+phrases (three Arabic) with the real live model on a stand-in PC. Before: 8 of 10 right, three of the ten through
+title-bar clicks. After: 9 of 10, all nine through the skill. The tenth ("make this window fill the whole screen") was cut
+off by the bench while Voxling was reminding the model; with the bench waiting longer it was right in the old and in the
+new code, so only "the Excel you opened" is a real gain in the count. Seven of the phrases said a second time to the new
+code: 7 of 7.
+Full suite on the branch: 10,174 passed, 23 skipped, 1 failed: a time limit in `test_gpu_capture.py` (98 ms, 95 allowed)
+while seven parts ran at once. Alone it passes, six times of six.
+**Not covered:** who has the keyboard (a hidden desktop has no window in front); real Chrome, Teams, Store apps and
+Calculator; files in Protected View; apps run as administrator. No skill starts a slide show or a full-screen video:
+Voxling can only press the app's own keys for that (F5, F11, F).
+
 ## 2026-12-22: On a right-to-left sheet a chart could end up "in" the column next to the one asked for
 Status: Pushed (merged into main; full suite on `8b13f94`: 10,087 passed, 0 failed).
 **Seen:** `test_real_excel_chart_is_moved_resized_and_recolored` failed on this PC, before and after today's other
