@@ -15,7 +15,7 @@ from voxling.brain.live.base import LiveEvent
 from voxling.brain.live.gemini import GeminiLiveBackend
 from voxling.core.types import Usage
 from voxling.skills.base import FunctionSkill, Risk, SkillResult
-from tests.test_live_session import _AnnouncedDecider, make, run, say_line, until
+from tests.test_live_session import _AnnouncedDecider, make, nobody_for_jobs, run, say_line, until
 
 MAIL_STEP = ["skill: web.mail_with_files",
              "next: Call skill web.mail_with_files with the file Desktop\\Book1.xlsx attached and a short summary "
@@ -203,6 +203,7 @@ def test_parse_keeps_only_a_usable_step():
 def test_no_answer_gets_one_stronger_nudge_as_a_turn_of_its_own_then_the_user_is_told_honestly(caplog):
     async def main():
         h = make(live_silence_end_s=120, skills=_registry())
+        nobody_for_jobs(h)
         planner = Planner()
         await _start(h, planner)
         await _save_step(h)
@@ -240,6 +241,7 @@ def test_no_answer_gets_one_stronger_nudge_as_a_turn_of_its_own_then_the_user_is
 def test_the_stronger_nudge_ends_a_turn_the_room_holds_open_first():
     async def main():
         h = make(live_silence_end_s=120, skills=_registry())
+        nobody_for_jobs(h)
         await _start(h, Planner())
         await _save_step(h)
         await until(lambda: _named(h), timeout=2.0)
@@ -261,6 +263,7 @@ def test_a_nudge_after_a_tool_result_with_no_answer_plans_then_nudges():
     plans the step then (no request check ran) and sends it as a turn."""
     async def main():
         h = make(live_silence_end_s=120, skills=_registry())
+        nobody_for_jobs(h)
         h.session.nudge_s = 0.02
         planner = Planner()
         await _start(h, planner)
@@ -385,6 +388,7 @@ def test_a_call_spoken_instead_of_made_then_silence_still_gets_the_stronger_nudg
     reminder says the call was spoken, and the silence after it still gets the one stronger nudge."""
     async def main():
         h = make(live_silence_end_s=120, skills=_registry())
+        nobody_for_jobs(h)
         planner = Planner()
         await _start(h, planner)
         await _save_step(h)
@@ -410,6 +414,7 @@ def test_a_call_spoken_instead_of_made_then_silence_still_gets_the_stronger_nudg
 def test_a_step_that_works_after_the_stronger_nudge_earns_the_next_stall_its_own():
     async def main():
         h = make(live_silence_end_s=120, skills=_registry())
+        nobody_for_jobs(h)
         planner = Planner(MAIL_STEP, ["skill: none", "next: Tell the user the draft is ready to check and send.",
                                      "left: checking the draft"])
         await _start(h, planner)

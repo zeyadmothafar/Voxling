@@ -43,7 +43,7 @@ from ..executor import Executor, TurnContext
 from ..memory import PAST_NOTE
 from ..stall import UNWIND_S, log_stacks, run_blocking, within
 from .base import ToolSpec, close_stream
-from . import job_worker, topics
+from . import job_worker, silent, topics
 from .answers import CHANGED, NO, YES, answer_kind, spoken_answer  # noqa: F401 - session.py takes it from here
 from .asked import Asked
 from .task_record import TaskRecord, background as records_background
@@ -1535,6 +1535,7 @@ class LiveTools:
         self._screen_asked: Pending | None = None  # the last question of the screen job running now
         self._paused: tuple[Any, float] | None = None  # a worker job that stopped to ask the user, and when
         self._spoken_step_at = 0.0
+        self.own_job: silent.OwnJob | None = None  # a job Voxling started itself: the model answered nothing (silent.py)
         self.asked = Asked(self)  # did the user ask for this job, and must they choose something first? (asked.py)
 
     # ------------------------------------------------------------------ dispatch
@@ -1551,7 +1552,7 @@ class LiveTools:
         """Why the live model's own step was refused while a job runs. For the job worker's job it never suggests
         stopping it (21 Dec 2026 bench: told "or stop it first", the model stopped the worker after it had made the
         deck, then made the deck again itself)."""
-        if self.job_running and getattr(self.job, "_voxling_worker", False):
+        if self.job_running and (getattr(self.job, "_voxling_worker", False) or self._own_job_now() is not None):
             return ("Not done: Voxling's job worker is doing this request now. Do none of its steps yourself and do "
                     "not stop it unless the user asks you to; its result comes as task's answer.")
         return "A longer job is still working on the screen. Wait for it, or stop it first."
@@ -1559,6 +1560,51 @@ class LiveTools:
     def _other_job(self) -> bool:
         """A job or screen job is working, and this call is not one of the job worker's own steps."""
         return (self.job_running or self.screen_running) and not job_worker.IN_WORKER.get()
+
+    def _own_job_now(self) -> silent.OwnJob | None:
+        """The job Voxling started from the user's latest words because the live model answered nothing (``silent``);
+        None once the user has said something new: what comes then is a request of its own."""
+        own = self.own_job
+        return own if own is not None and own.heard == self.asked.heard_n else None
+
+    async def _late_call(self, name: str, args: Any) -> dict | None:
+        """The live model wakes up after Voxling carried on without it: its call joins the job that does the request
+        now, and nothing that job did is done again. None: the call has nothing to do with it."""
+        if self.own_job is None or silent.STARTING.get() or job_worker.IN_WORKER.get() or not silent.step_keys(name, args):
+            return None
+        own = self._own_job_now()
+        if own is None:
+            return None
+        if not own.started.is_set():  # it is being started right now (a moment: the check that it was asked for)
+            await own.started.wait()
+            own = self._own_job_now()
+            if own is None:
+                return None
+        if self.job_running:
+            _kind("job_running")
+            if name == "task":
+                return {"started": True, "late": True, "note": "Voxling's worker is doing this request already, so nothing was "
+                        "started twice. Say in a few words that you're on it; its end comes in a [Voxling] note."}
+            return {"ok": False, "late": True, "error": self._busy_error()}
+        if not own.outcome or not own.repeats(name, args):
+            return None
+        _kind("already_done")
+        log.info("live: a step was not run again: Voxling's own job did it (%s)", own.outcome)
+        note = ("Not run again: Voxling's worker already did this for the user's request while you were silent. "
+                f"{self.job_last[:700]} Do none of it a second time.")
+        return {"ok": own.outcome == "verified", "started": False, "status": "already_done", "late": True, "note": note}
+
+    def can_do_jobs(self) -> bool:
+        """``task`` has somebody to do the job: the job worker, or the planner of typed requests."""
+        return (self.lean or self.job_brain) and self._worker_model() is not None or (
+            getattr(self.h.deps, "brain", None) is not None)
+
+    def _report(self, note: str) -> None:
+        """A job's end, for the live model to tell the user (written above the orb when it says nothing)."""
+        owed = getattr(self.h, "report_owed", None)
+        if callable(owed):
+            owed(note)
+        self.h.note(note)
 
     def _rules_read(self) -> set[str]:
         """The topics whose rules the caller has: the job worker's own, or this conversation's. They shared one set,
@@ -1697,6 +1743,9 @@ class LiveTools:
                               'confirm, task, screen_job, mode, private.')}
         if not isinstance(args, dict):
             return {"error": "The arguments must be an object."}
+        late = await self._late_call(name, args)
+        if late is not None:
+            return late
         if name in ("act", SKILL_TOOL) and not self._other_job():
             wait = await self.asked.before_step(name, args)
             if wait is not None:  # the user is to choose first, or never asked for this
@@ -4196,7 +4245,8 @@ class LiveTools:
                 if instead is not None:
                     _kind(str(instead["status"]))
                     return instead
-            running = self._job_worker if self.job_running and getattr(self.job, "_voxling_worker", False) else None
+            own = self.own_job if silent.STARTING.get() else None  # Voxling's own start: the model answered nothing
+            running = None if own is not None else self._job_worker if self.job_running and getattr(self.job, "_voxling_worker", False) else None
             if running is not None and not job_worker.IN_WORKER.get() and running.add(text):
                 # 22 Dec 2026 bench: the live model split "count the PDFs and zip them" into two jobs; the second
                 # was refused while the first ran, and the zip was never made. Now it joins the running job.
@@ -4226,6 +4276,8 @@ class LiveTools:
                     return {"started": True, "continues": True, "note": PARTS_NOTE}
                 return {"started": True, "note": "Say in a few words that you're on it. Report the result only from "
                                                  "the [Voxling] note that comes when it ends."}
+            if own is not None and own.note:
+                text = f"{text}\n\n{own.note}"  # the planner has no background of its own to read it from
             self.job = asyncio.ensure_future(self._job(text))
             return {"started": True}
         if op == "status":
@@ -4387,7 +4439,9 @@ class LiveTools:
             if resume is not None:
                 out = await worker.resume(text)
             else:
-                background = "\n\n".join(x for x in (self._jobs_so_far(), await self._job_background()) if x)
+                own = self.own_job
+                background = "\n\n".join(x for x in (self._jobs_so_far(), await self._job_background(),
+                                                     own.note if own is not None and not own.outcome else "") if x)
                 out = await worker.run(text, background)
         except asyncio.CancelledError:
             self.job_last = "The job was stopped."
@@ -4415,15 +4469,22 @@ class LiveTools:
             self._paused = (worker, self.h.clock())
         self.asked.job_ended(text, finished=out.state == "done")
         note = job_worker.job_note(out)
+        if self.own_job is not None:
+            self.own_job.outcome = out.outcome
         self.job_log.append((" ".join(text.split()), f"{out.state}: {' '.join(out.summary.split())}"))
         self.job_last = note.removeprefix("[Voxling] ")
         call, self.job_call, self.job_line = self.job_call, "", ""
         update = getattr(self.h, "job_update", None)
-        if call and callable(update):
+        if out.state == "stopped":
+            self.h.note(note)
+        elif call and callable(update):
+            owed = getattr(self.h, "report_owed", None)
+            if callable(owed):
+                owed(note)
             # The task call's last part: its answer is the job's end (spoken when the conversation is idle).
             await update(call, {"result": self.job_last, "outcome": out.outcome}, final=True, speak=True)
         else:
-            self.h.note(note)
+            self._report(note)
 
     async def undo(self, args: dict) -> dict:
         """"Undo that": the last job's changes go back as a job of their own (``brain.undo``)."""
@@ -4481,7 +4542,13 @@ class LiveTools:
         else:
             note = f"[Voxling] The job failed: {summary or 'it did not work.'}"
         self.job_last = note.removeprefix("[Voxling] ")
-        self.h.note(note)
+        if self.own_job is not None and not undo:
+            self.own_job.outcome = ("not_verified" if getattr(outcome, "unconfirmed", False) else "verified") if (
+                state == "done") else state
+        if state == "stopped":
+            self.h.note(note)
+        else:
+            self._report(note)
 
     def _ended(self, state: str, *, checked: bool = False) -> None:
         """How a job of the latest request ended, for the run history (``history.END_STATES``); ``checked``:
@@ -4618,10 +4685,12 @@ class LiveTools:
             note = (f"[Voxling] The screen job did not work: {summary} Tell the user plainly what did not happen; "
                     "never say it is done.")
         self.screen_last = note.removeprefix("[Voxling] ")
+        if inline and self.own_job is not None and out.state == "done":
+            self.own_job.worked.add("screen_job")
         if not inline:
             self.asked.job_ended(text, finished=out.state == "done")
         if inline:  # a step of the job worker: the outcome is the step's result, not a note to the live model
             return {"ok": out.state == "done", "status": "done" if out.state == "done" else str(out.state),
                     "result": self.screen_last}
-        self.h.note(note)
+        (self.h.note if out.state == "stopped" else self._report)(note)
         return None

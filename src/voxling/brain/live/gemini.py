@@ -11,8 +11,8 @@ A thin client over the ``websockets`` package: no SDK.
 - The first message is ``setup``; nothing else is sent before the server's
   ``setupComplete``.
 - One writer task sends everything, so the ``send_*`` methods never wait on
-  the socket. Microphone audio keeps at most ~50 ms of backlog: when the socket
-  is slow the oldest audio is dropped, never queued without bound.
+  the socket. Microphone audio keeps at most 2 s of backlog: when the socket
+  is slower than that the oldest audio is dropped, never queued without bound.
 - A connection lasts about ten minutes. On ``goAway`` (or an unexpected close)
   the backend reconnects with the newest resumable session handle and the
   conversation carries on. While it is away, audio and frames are dropped and
@@ -386,12 +386,16 @@ class GeminiLiveBackend:
     """A ``LiveBackend`` over Gemini Live. One conversation per instance."""
 
     max_fps = MAX_FPS
+    quick_replies = True  # 240 requests of the user's log: 95 in 100 answered within 1.4 s, 99 within 2.2
     CONNECT_TIMEOUT = 10.0  # seconds for the socket plus setupComplete
     BACKOFF: tuple[float, ...] = (0.5, 1.0, 2.0, 4.0)  # between reconnect attempts
     BUSY_BACKOFF: tuple[float, ...] = (1.0, 2.0, 4.0)  # while Google still holds the old connection
     MAX_FAILURES = 5  # reconnect attempts in a row before giving up
     RECONNECT_BUDGET = 30.0  # seconds of trying before giving up
-    AUDIO_BACKLOG_BYTES = INPUT_RATE * 2 * 50 // 1000  # ~50 ms of 16-bit mono
+    # Microphone audio waiting for the socket, 2 s at most. It was 50 ms: whenever this program was held up for longer
+    # (a busy PC), the words said meanwhile were dropped. 22 Dec 2026, held up 0.25 s now and then: a third of the
+    # speech never went out, "Teams" was heard as "TeamViewer", and 4 of 7 requests came out right.
+    AUDIO_BACKLOG_BYTES = INPUT_RATE * 2 * 2
 
     def __init__(
         self,

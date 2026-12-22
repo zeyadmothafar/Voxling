@@ -30,7 +30,7 @@ PREFIX = "request timing:"
 FIELDS = (
     "id", "how", "end", "engine", "model", "total_s", "first_audio_s", "first_tool_s", "tools", "failed",
     "invalid", "retries", "retry_s", "asks", "answers", "early_stops", "reminders", "unanswered", "turn_ends",
-    "lang_fixes", "done_fixes", "reconnects", "stall_s", "remind_wait_s", "tool_s", "model_s", "audio_s", "user_s", "slowest", "slowest_s",
+    "empty_turns", "own_jobs", "lang_fixes", "done_fixes", "reconnects", "stall_s", "remind_wait_s", "tool_s", "model_s", "audio_s", "user_s", "slowest", "slowest_s",
 )
 # How a request ended. From the run history (``history.END_STATES``): done, unconfirmed (a change nothing
 # confirmed), gave_up (every reminder used), failed, interrupted, waiting; and from here: stopped (Esc
@@ -95,6 +95,8 @@ class RequestTiming:
         self._failed_at: float | None = None  # a failed or invalid result the next call retries
         self.early_stops = self.reminders = self.unanswered = 0
         self.turn_ends = 0  # Voxling ended the user's turn itself: the request was heard but noise held it open
+        self.empty_turns = 0  # turns the service ended with nothing in them, while an answer was owed (silent)
+        self.own_jobs = 0  # jobs Voxling started from the user's words because the model answered nothing
         self.reconnects = 0  # the live connection dropped and was restored while this request was open
         self.lang_fixes = 0  # Voxling caught the model speaking another language and corrected it (keep_language)
         self.done_fixes = 0  # the model said "done" after a step that failed or was unconfirmed; corrected (done_claim)
@@ -283,7 +285,8 @@ class RequestTiming:
             "tools": self.tools, "failed": self.failed, "invalid": self.invalid, "retries": self.retries,
             "retry_s": secs(self.retry_s), "asks": self.asks, "answers": self.answers,
             "early_stops": self.early_stops, "reminders": self.reminders, "unanswered": self.unanswered,
-            "turn_ends": self.turn_ends, "lang_fixes": self.lang_fixes, "done_fixes": self.done_fixes, "reconnects": self.reconnects,
+            "turn_ends": self.turn_ends, "empty_turns": self.empty_turns, "own_jobs": self.own_jobs,
+            "lang_fixes": self.lang_fixes, "done_fixes": self.done_fixes, "reconnects": self.reconnects,
             "stall_s": secs(self.stall_s), "remind_wait_s": secs(self.remind_wait_s),
             **{k: secs(v) for k, v in split.items()},
             "slowest": self.slowest, "slowest_s": secs(self.slowest_s) if self.slowest != "-" else "-",
