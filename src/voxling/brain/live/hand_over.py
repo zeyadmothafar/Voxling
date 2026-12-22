@@ -36,6 +36,8 @@ _PRESSES = frozenset({"click", "double", "drag"})
 _IDLE_KEYS = frozenset("ctrl shift tab a c x v z y left right up down home end pageup pagedown pgup pgdn backspace delete "
                        "space esc escape win".split())
 _ENTER = frozenset({"enter", "return"})
+_LAST_QUOTED = re.compile(r'"((?:[^"\\]|\\.)*)"\s*$')
+DONE_ALREADY = "\n(Done for it already, never repeat it: "
 
 NOTE = ("Not run as single clicks: this is several steps in an app no skill covers, so Voxling's {who} does the user's "
         "whole request now and checks the result. Do none of it yourself and don't stop it. If you have not told the user "
@@ -111,9 +113,17 @@ def beyond(words: str, title: str = "") -> bool:
     return bool(asked.things(asked.fold(words)) - _HERE - asked.things(asked.fold(title)))
 
 
-def job_text(lines: Iterable[Any], done: Iterable[str] = ()) -> str:
+def typed(lines: Any) -> list[str]:
+    """The texts the lines would type, in order."""
+    found = [_LAST_QUOTED.search(rest) for verb, _target, rest in _parts(lines) if verb in _TYPES]
+    return [m.group(1).strip() for m in found if m is not None and m.group(1).strip()]
+
+
+def job_text(lines: Iterable[Any], done: Iterable[str] = (), planned: Any = ()) -> str:
     """The job in the user's own words (``Asked.lines``), "" when there are none. A "yes" or "do that" comes with what
-    was said before it, and ``done`` names the steps the live model did for it already."""
+    was said before it. ``planned``: the act lines the live model wanted to run. It heard the user's voice, and the
+    written words can be garbled, so what it would have typed goes along when they do not have it. ``done`` names what
+    was done for the request already."""
     recent = list(lines)[-4:]
     if not recent:
         return ""
@@ -128,10 +138,15 @@ def job_text(lines: Iterable[Any], done: Iterable[str] = ()) -> str:
                 before.append(f"User: {line.text[:400]}")
         if before:
             text += "\n(Said before it, oldest first; it only tells what those words mean: " + " / ".join(before) + ")"
+    heard = asked.fold(text)
+    unheard = [x[:120] for x in dict.fromkeys(typed(planned)) if asked.fold(x) not in heard]
+    if unheard:
+        text += ("\n(Voxling's voice heard this and was about to type: " + "; ".join(f'"{x}"' for x in unheard[:8]) + ". The "
+                 "words above are written down by ear and can be garbled: where they are unclear, this is what was meant.)")
     steps = "; ".join(x.strip() for x in done if x.strip())
     if steps:
-        text += f"\n(Done for it already, never repeat it: {steps[-500:]}.)"
+        text += f"{DONE_ALREADY}{steps[-500:]}.)"
     return text
 
 
-__all__ = ["NOTE", "PLAIN", "SEVERAL", "beyond", "changes", "covered", "job_text", "several_steps"]
+__all__ = ["DONE_ALREADY", "NOTE", "PLAIN", "SEVERAL", "beyond", "changes", "covered", "job_text", "several_steps", "typed"]

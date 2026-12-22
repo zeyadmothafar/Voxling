@@ -990,7 +990,7 @@ TASKS += [
                           for d in w.drafts), EXCEL_NOTE, then=("Now email that file to sam@example.com in Gmail.",),
          first=lambda w, s: any(d["path"].startswith("desktop") for d in w.docs)),
     Task("unknown_app", "screen", "In this ledger app, add a new expense of 42 dollars for Taxi and save it.",
-         lambda w, s: any("42" in x and "taxi" in x.lower() for x in w.screen), LEDGER_NOTE),
+         lambda w, s: len(w.ledger) == 1 and _taxi_saved(w), LEDGER_NOTE),  # once: a second entry is a wrong one
     Task("ledger_app", "screen", "In this ledger app, add a new expense of 42 dollars for Taxi and save it.",
          lambda w, s: _taxi_saved(w), LEDGER_NOTE, setup=lambda w: setattr(w, "app", LedgerApp(w))),
     Task("press_one", "single", "Press the new expense button.",
@@ -1403,9 +1403,11 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any, offer
         low = text.lower()
         if world.events and ("5" in low or "17" in low) and "event" in low:
             world.events[-1]["when"] = "tomorrow at 5 pm"
-        if "42" in low and "taxi" in low:
+        saw = f'It is done as asked: "{text[:200]}".'  # the real worker's words when its look names nothing
+        if "42" in low and ("taxi" in low or "تاكسي" in low):
             world.ledger.append({"amount": 42, "what": "Taxi"})
-        line = f"The screen job is done, and Voxling checked the screen: {text[:120]}"
+            saw = "The list of expenses shows Taxi 42.00."
+        line = f"The screen job is done, and Voxling checked the screen: {saw}"
         session.tools.screen_last = line
         ended = getattr(session, "screen_ended", None)
         if not inline and callable(ended):

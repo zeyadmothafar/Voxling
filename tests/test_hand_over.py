@@ -520,3 +520,99 @@ def test_with_the_gate_off_nothing_waits(monkeypatch):
         await h.session.stop()
 
     live.run(main())
+
+
+# --------------------------------------------------------------------------- finished work is not done twice
+# 22 Dec 2026, a trial with real Gemini: the job was done and checked, but what was kept of it for "is the request
+# finished?" was the bare word "screen_job". The answer was "unfinished", and the reminder added the expense again.
+
+
+def _saw(text: str) -> dict:
+    return {"ok": True, "status": "done", "result": f"The screen job is done, and Voxling checked the screen: {text}"}
+
+
+def test_what_a_screen_job_did_and_saw_is_kept_in_words():
+    from voxling.skills import end_state
+
+    line, = end_state.made([end_state.Step("screen_job", {"op": "start", "text": ASK}, _saw("The list shows Taxi 42.00."))])
+    assert "42 dollars for Taxi" in line and "The list shows Taxi 42.00" in line and "screen_job" not in line
+    # The worker's plain "done as asked" is not said twice, and a job without its text still says what was seen.
+    line, = end_state.made([end_state.Step("screen_job", {"text": ASK}, _saw(f'It is done as asked: "{ASK}".'))])
+    assert line.count("42 dollars") == 1
+    line, = end_state.made([end_state.Step("screen_job", {}, _saw("Dark mode is on."))])
+    assert "Dark mode is on" in line and "screen_job" not in line
+    failed = {"ok": False, "status": "failed", "result": "The screen job did not work: the Save button is grey."}
+    assert end_state.made([end_state.Step("screen_job", {"text": ASK}, failed)]) == []
+
+
+@pytest.mark.parametrize("by", ["worker", "voice"])
+def test_a_finished_screen_job_gets_no_reminder_and_is_not_done_again(monkeypatch, by):
+    from tests.test_end_state import Judge as Decisions
+    from tests.test_end_state import _reminders
+
+    judge = Decisions(unfinished=0.95, covers=0.97, claims_done=0.1, answered=0.9)
+    model = ScriptModel([[call("screen_job", op="start", text=ASK)], [call(job_worker.FINISH, ok=True, summary="Added.")]])
+
+    async def main():
+        h = _talk(monkeypatch, model=model)
+        h.deps.decider = lambda: judge
+        h.end.set()
+        await h.session.start()
+        await live.say_line(h, ASK)
+        if by == "worker":
+            await live.call_tool(h, "task", op="delegate", text=ASK)
+            await live.until(lambda: h.session.task_outcomes == ["verified"])
+        else:
+            await live.call_tool(h, "act", lines=FORM)
+            await live.until(lambda: h.jobs and not h.session.tools.screen_running)
+        assert len(h.jobs) == 1
+        _said(h, "The taxi expense is saved.", b"REPORT")
+        _turn_over(h)
+        await live.until(lambda: any(k == "unfinished" for k, _c in judge.asked))
+        await asyncio.sleep(0.1)
+        shown = next(c for k, c in judge.asked if k == "covers")
+        assert "Taxi 42 is there" in shown and "42 dollars for Taxi" in shown
+        assert not _reminders(h)
+        # The model goes on by itself, though the user said nothing new: told that it is there, and nothing runs.
+        again = await live.call_tool(h, "act", call_id="t9", lines=FORM)
+        assert again["started"] is False and again["status"] == "already_done"
+        await asyncio.sleep(0.05)
+        assert len(h.jobs) == 1 and h.els.acts == []
+        # A new request of the user's runs, also in the same words.
+        await live.say_line(h, ASK)
+        out = await live.call_tool(h, "act", call_id="t10", lines=FORM)
+        assert out["handed_over"] == "screen_job"
+        await live.until(lambda: len(h.jobs) == 2)
+        assert "never repeat" not in h.jobs[1]
+        await h.session.stop()
+
+    live.run(main())
+
+
+def test_the_rest_of_a_request_is_handed_over_with_what_is_there(monkeypatch):
+    from tests.test_end_state import Judge as Decisions
+
+    async def main():
+        h = _talk(monkeypatch)
+        h.deps.decider = lambda: Decisions(unfinished=0.95, covers=0.03, claims_done=0.1, answered=0.9)
+        h.end.set()
+        await h.session.start()
+        await live.say_line(h, "Add 42 dollars for Taxi and 10 dollars for lunch.")
+        await live.call_tool(h, "act", lines=FORM)
+        await live.until(lambda: h.jobs and not h.session.tools.screen_running)
+        await live.call_tool(h, "act", call_id="t2", lines=['type @"Amount" "10"', 'click @"Save"'])
+        await live.until(lambda: len(h.jobs) == 2)
+        assert "never repeat it" in h.jobs[1] and "Taxi 42 is there" in h.jobs[1]
+        await h.session.stop()
+
+    live.run(main())
+
+
+def test_words_written_down_wrong_do_not_lose_what_the_voice_heard():
+    garbled = [Line("a diff mass roof for the", 0.0, "")]
+    text = hand_over.job_text(garbled, planned=FORM)
+    assert text.startswith("a diff mass roof for the") and '"42"; "Taxi"' in text and "garbled" in text
+    assert hand_over.job_text([Line(ASK, 0.0, "")], planned=FORM) == ASK  # the words have it all
+    part = hand_over.job_text([Line("Add a taxi ride and save it", 0.0, "")], planned=FORM)
+    assert '"42"' in part and '"Taxi"' not in part
+    assert hand_over.typed(['type @"Notes" "say \\"hi\\" to Sam"', "press enter", "type @e2 \"x\""]) == ['say \\"hi\\" to Sam', "x"]
