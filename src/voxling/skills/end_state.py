@@ -267,7 +267,9 @@ def _names_window(name: str, window: dict[str, Any]) -> bool:
 
 async def _read_windows(step: Step, call: Any, _since: float) -> bool | None:
     out = await call("apps.list", {})
-    windows = [w for w in (out.data if out is not None else {}).get("windows") or [] if isinstance(w, dict)]
+    if out is None or not out.ok or not isinstance(out.data.get("windows"), list):
+        return None  # the windows could not be read: "not in the list" says nothing
+    windows = [w for w in out.data["windows"] if isinstance(w, dict)]
     if step.name == "apps.close":
         app = _flat(step.data.get("app"))
         return None if not app else not any(_flat(w.get("app")) == app for w in windows)

@@ -84,6 +84,7 @@ def test_the_same_bar_charts_asked_again_are_there_not_refused(com):
         assert again.out["ok"] and again.out["status"] == "done" and again.out["already_there"] is True, again.out
         assert "Not added" not in again.out["summary"] and "this step is done" in again.out["summary"]
     assert len(ws.objects) == 3 and end.complete and not end.stumbles
+    assert len([c for c in _r.charts if c.get("request") is _r.drafts]) == 3, "a repeat is not one more chart"
 
 
 def test_a_missing_bar_chart_is_named_and_not_done(com):
@@ -165,6 +166,27 @@ def test_ordinary_requests_never_miss_a_chart_that_is_there(request_):
     assert chart_wishes.missing(chart_wishes.wishes(request_), [MIX]) == []
 
 
+def _c(kind: str, *names: str) -> dict:
+    return {"type": kind, "series": list(names)}
+
+
+@pytest.mark.parametrize("request_, there", [
+    ("Delete the pie chart and add a line chart of the sales", [_c("line", "Sales")]),
+    ("Turn the pie chart into a bar chart", [_c("bar", "Sales")]),
+    ("Replace the two bar charts with one line chart", [_c("line", "Sales", "Costs")]),
+    ("Don't make a pie chart, make a bar chart of sales", [_c("bar", "Sales")]),
+    ("Make a column chart of sales, not a pie", [_c("column", "Sales")]),
+    ("Make a graph with income and costs, one line for each", [_c("line", "Income", "Costs")]),
+    ("Make a chart for each region", [_c("column", "North"), _c("column", "South")]),
+    ("Make a bar chart that shows sales and costs for each quarter", [_c("bar", "Sales", "Costs")]),
+    ("Borra el gráfico circular y haz un gráfico de líneas de las ventas", [_c("line", "Ventas")]),
+    ("Fais un graphique en barres des ventes, pas un camembert", [_c("bar", "Ventes")]),
+    ("Maak een staafdiagram van de verkoop, geen taartdiagram", [_c("bar", "Verkoop")]),
+    ("امسح الرسم الدائري واعمل رسم خطي للمبيعات", [_c("line", "المبيعات")])])
+def test_a_chart_to_remove_change_or_leave_out_is_never_missing(request_, there):
+    assert chart_wishes.missing(chart_wishes.wishes(request_), there) == []
+
+
 # --------------------------------------------------------------------------- 3. the six documents of 15:12
 
 
@@ -226,6 +248,8 @@ def _look(steps, answers: dict[str, dict] | None = None, request: str = "", sinc
     (Step("apps.open", {"name": "Spotify"}, _unsure("apps.open", app="Spotify")),
      {"apps.list": {"windows": [{"id": "1", "app": "Spotify", "title": "Spotify Free"}]}},
      {"apps.list": {"windows": [{"id": "1", "app": "Notepad", "title": "Untitled"}]}}),
+    (Step("apps.close", {"name": "Spotify"}, _unsure("apps.close", app="Spotify")),
+     {"apps.list": {"windows": []}}, {"apps.list": {"windows": [{"id": "1", "app": "Spotify", "title": "Spotify Free"}]}}),
     (Step("media.pause", {}, _unsure("media.pause")),
      {"media.now_playing": {"status": "paused"}}, {"media.now_playing": {"status": "playing"}}),
     (Step("office.excel_fill", {"range": "B2", "values": [[5]]},
@@ -418,6 +442,31 @@ def test_finished_work_gets_no_reminder_and_no_second_job(monkeypatch):
     live.run(main())
 
 
+@pytest.mark.parametrize("covers, outcome", [(0.97, "verified"), (0.03, "failed"), (0.5, "failed")])
+def test_a_worker_that_gives_up_on_finished_work_is_not_believed(monkeypatch, covers, outcome):
+    """The opposite of a false "done": it says it failed, and everything asked for is there. Unsure: it failed."""
+    monkeypatch.setattr(end_state, "EXISTS", lambda p: True)
+    data = {"document": "Plan", "path": "C:\\Users\\T\\Desktop\\Plan.docx"}
+    model = ScriptModel([[fcall("office.word_new", path="Desktop")],
+                         [fcall(job_worker.FINISH, ok=False, summary="I couldn't save it, it exists already.")]])
+
+    async def main():
+        h, _made = _brain(monkeypatch, model, {"office.word_new": _skill(
+            "office.word_new", SkillResult(True, "Made Plan.docx.", data, verified=True))})
+        judge = Judge(covers=covers)
+        h.deps.decider = lambda: judge
+        await h.session.start()
+        await _say(h, "Write a plan for the week in a Word document on my desktop")
+        await _hand(h, "Write a plan for the week in a Word document on my desktop", "d1")
+        await live.until(lambda: any("[Voxling] Outcome" in t for t in h.backend.texts))
+        assert h.session.task_outcomes == [outcome]
+        note = next(t for t in h.backend.texts if "[Voxling] Outcome" in t)
+        assert ("exists already" in note) is (outcome == "failed") and "1 Word document in Desktop (Plan)" in note
+        await h.session.stop()
+
+    live.run(main())
+
+
 def test_work_that_is_not_there_is_reminded_and_runs(monkeypatch):
     """The opposite: what is there does not cover the request, so the rest is asked for and a job for it starts."""
     judge = Judge(unfinished=0.95, covers=0.03, claims_done=0.1, answered=0.9)
@@ -438,6 +487,55 @@ def test_work_that_is_not_there_is_reminded_and_runs(monkeypatch):
         await h.session.stop()
 
     live.run(main())
+
+
+def test_a_second_sentence_that_joined_the_job_is_compared_too(monkeypatch, com):
+    """The live model hands a request over in two halves: the charts of the second one count at the end, and what the
+    user adds during the look at the end is still done."""
+    _book(com)
+    pie, bars, one = fcall("office.excel_chart", **PIE), fcall("office.excel_chart", **BARS), {"series": ["Debts"]}
+    done = [fcall(job_worker.FINISH, ok=True, summary="All made.")]
+    model = ScriptModel([[pie], [fcall("office.excel_chart", type="bar", **one)], done, [bars], done])
+    real = _runner().registry
+
+    async def main():
+        h, _made = _brain(monkeypatch, model, {"office.excel_chart": real["office.excel_chart"],
+                                               "office.excel_read": real["office.excel_read"]})
+        await h.session.start()
+        await _say(h, "Look at my sheet of debts and assets.")
+        await _hand(h, "Read the sheet", "d1")
+        await _say(h, "Make a pie chart that compares both, and two bar charts, one for debts and one for assets.")
+        out = await _hand(h, "Make a pie chart of both and two bar charts", "d2")
+        assert out.get("added") is True or out["started"] is True
+        await live.until(lambda: any("[Voxling] Outcome" in t for t in h.backend.texts))
+        assert h.session.task_outcomes[-1] == "verified"
+        sent_back = [json.dumps(c[-1]) for c in model.seen if "Still missing" in json.dumps(c[-1])]
+        assert len(sent_back) == 1 and "a bar chart of Assets ($M) alone" in sent_back[0]
+        await h.session.stop()
+
+    live.run(main())
+
+
+def test_a_request_added_during_the_look_at_the_end_is_not_lost():
+    made = {"ok": True, "status": "done", "skill": "files.zip", "verified": True, "summary": "Zipped.", "data": {}}
+    model = ScriptModel([[fcall("files.zip")], [fcall(job_worker.FINISH, ok=True, summary="Zipped.")],
+                         [fcall(job_worker.FINISH, ok=True, summary="Zipped and moved.")]])
+
+    class Host:
+        def look_begin(self):
+            return {"request": "zip them", "job": "zip them", "steps": [], "since": 0.0}
+
+        async def step(self, name, args):
+            return made
+
+        async def final_look(self, begun, job, steps, *, said_done=True):
+            if len(model.seen) == 2:
+                assert worker.add("and move the zip to the desktop") is True
+            return await end_state.look(steps, request=job)
+
+    worker = job_worker.JobWorker(model, system="", tools=TOOL_SPECS, step=Host().step)
+    out = asyncio.run(worker.run("zip them"))
+    assert len(model.seen) == 3 and "move the zip" in json.dumps(model.seen[2][-1]) and out.summary == "Zipped and moved."
 
 
 def test_the_user_can_ask_for_the_same_again(monkeypatch):
@@ -510,6 +608,48 @@ def test_a_start_is_told_from_an_offer_in_five_languages(text, starts):
     ("I've saved all", False), ("I made the pie chart and one bar chart. The costs chart is missing.", False)])
 def test_part_of_the_work_may_be_told_but_never_as_all_of_it(text, claims):
     assert done_claim.claims_all(text) is claims
+
+
+@pytest.mark.parametrize("text, at_once, at_the_end", [
+    ("I've saved six summaries to your desktop.", True, True),  # six were asked, five are there
+    ("The summaries are saved on your desktop.", False, True), ("Los resúmenes están guardados. Falta uno.", False, False),
+    ("The summaries are saved. One of them is missing: the page was too slow.", False, False),
+    ("I've saved five summaries to your desktop.", False, False), ("He guardado seis documentos.", True, True)])
+def test_what_is_missing_has_to_be_said_before_the_turn_is_over(text, at_once, at_the_end):
+    what = "Missing: 1 of the 6 Word documents: The slow page (it took too long to answer)"
+    assert done_claim.claims_all(text, what) is at_once and done_claim.claims_all(text, what, ended=True) is at_the_end
+
+
+@pytest.mark.parametrize("said, corrected", [
+    ("I've saved five of the summaries. One is missing, its page was too slow.", False),
+    ("All six summaries are saved on your desktop.", True), ("The summaries are saved on your desktop now.", True)])
+def test_an_unfinished_job_is_told_as_it_is(monkeypatch, said, corrected):
+    monkeypatch.setattr(end_state, "EXISTS", lambda p: True)
+    finish = [fcall(job_worker.FINISH, ok=True, summary="Five saved.")]
+    model = ScriptModel([[fcall("web.articles_to_docs")], finish, finish])
+    five = SkillResult(True, "Made 5 documents.", dict(_articles(5).out["data"]), verified=False)
+    skill = _skill("web.articles_to_docs", five)
+    skill.read_only = True  # as the real one: its own steps are held to the read-back
+
+    async def main():
+        h, _made = _brain(monkeypatch, model, {"web.articles_to_docs": skill})
+        await h.session.start()
+        await _say(h, SIX)
+        await _hand(h, SIX, "d1")
+        await live.until(lambda: any("Outcome incomplete" in t for t in h.backend.texts))
+        assert h.session.task_outcomes == ["incomplete"]
+        note = next(t for t in h.backend.texts if "Outcome incomplete" in t)
+        assert "5 Word documents" in note and "Missing: 1 of the 6 Word documents: The slow page" in note
+        assert h.session._claim_state == done_claim.PARTIAL
+        h.backend.push(LiveEvent("transcript_out", text=said))
+        h.backend.push(LiveEvent("turn_complete"))
+        await asyncio.sleep(0.2)
+        fixes = [t for t in h.backend.texts if "Not all of it is done" in t]
+        assert bool(fixes) is corrected, h.backend.texts
+        assert not corrected or "The slow page" in fixes[0]
+        await h.session.stop()
+
+    live.run(main())
 
 
 @pytest.mark.parametrize("scrolls", [True, False])

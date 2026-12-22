@@ -502,6 +502,7 @@ class LiveSession:
         self.task_outcomes: list[str] = []  # how each worker job ended (JobOutcome.outcome)
         self.final = final_look.FinalLook(self)  # what is there at the end of a request, for all that ask it
         self._offer_fixes = 0  # corrections of an offer that was no question, in this request
+        self.offers_stopped = 0  # ... of them, those cut off because the model said it starts (the bench reads it)
         self._confirmed_unproven = False  # the next confirmed act finishes a worker job's step: not proof
         self._screen_black = False  # the last frame was all black (protected or exclusive full-screen)
         self._cancel_why = "stop"  # why running tools were cancelled: "stop" (Esc twice) or "takeover"
@@ -1503,6 +1504,8 @@ class LiveSession:
                 self._handoff_turn = self._handoff_spoke = False
             if self._claim_state == done_claim.OFFER:
                 self._watch_offer(ended=True)
+            elif self._claim_state == done_claim.PARTIAL:
+                self._watch_claim(ended=True)
             if self._claim_state in (done_claim.RUNNING, done_claim.OFFER):
                 self._claim_said, self._claim_fixed = "", False  # while a job runs every turn is checked again
             self._awaiting = self._reply_since is not None
@@ -2013,12 +2016,12 @@ class LiveSession:
     def task_outcome(self, outcome: str, note: str) -> None:
         """A worker job ended (``JobOutcome.outcome``), before its end goes to the model: verified lifts the done
         gate; not_verified, failed and stopped keep it up, so a "done" in the report is stopped and corrected."""
-        state = {"not_verified": done_claim.UNVERIFIED, "failed": done_claim.FAILED, "incomplete": done_claim.SHORT,
+        state = {"not_verified": done_claim.UNVERIFIED, "failed": done_claim.FAILED, "incomplete": done_claim.PARTIAL,
                  "stopped": done_claim.FAILED}.get(outcome, "")
         self._claim_state, self._claim_said, self._claim_fixed = state, "", False
         self._claim_what = " ".join(str(note or "").removeprefix("[Voxling] ").split())[:300] if state else ""
         gone = re.search(r"Missing: .+?(?=\. (?:The worker says|Record|Tell the user)|$)", str(note or ""))
-        if state == done_claim.SHORT and gone:
+        if state == done_claim.PARTIAL and gone:
             self._claim_what = gone.group(0)[:300]
         self._handoff_turn = self._handoff_spoke = False  # the report is a turn of its own
         # A job that stopped for the user's yes: the step they approve runs on confirm, and clicks and keys sent that
@@ -2098,7 +2101,7 @@ class LiveSession:
         self._claim_fixed = self._drift_fixed = True
         self._offer_fixes += 1
         if starts:
-            self.claims_heard += 1
+            self.offers_stopped += 1
             self.d.speaker.flush()
             self._hold, self._hold_at, self._hold_text = [], None, ""
             if not ended:
@@ -2147,14 +2150,15 @@ class LiveSession:
         for pcm in held:
             self.d.speaker.play(pcm)
 
-    def _watch_claim(self) -> None:
+    def _watch_claim(self, *, ended: bool = False) -> None:
         """The model tells the user it worked right after a step that failed, is unconfirmed or still runs:
         correct it once, at once (like the language-drift catch)."""
         if self._claim_state == done_claim.OFFER:
             self._watch_offer()
             return
-        claims = done_claim.claims_all if self._claim_state == done_claim.SHORT else done_claim.claims_done
-        if self._claim_fixed or not self._claim_state or not claims(self._claim_said):
+        if self._claim_fixed or not self._claim_state or not (
+                done_claim.claims_all(self._claim_said, self._claim_what, ended=ended)
+                if self._claim_state == done_claim.PARTIAL else done_claim.claims_done(self._claim_said)):
             return
         self._claim_fixed = self._drift_fixed = True  # one correction a turn: this one ends with the language to keep
         if self._timing is not None:

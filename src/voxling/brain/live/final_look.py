@@ -31,10 +31,10 @@ class FinalLook:
         self.s = session
         self.steps: list[end_state.Step] = []  # of the user's request now
         self.end: end_state.EndState | None = None  # how its last job was left
-        self.asked_again = False  # the one more look was taken
+        self.open: bool | None = None  # the one more look at that end: is something of the request still open?
 
     def new_request(self) -> None:
-        self.steps, self.end, self.asked_again = [], None, False
+        self.steps, self.end, self.open = [], None, None
 
     def note(self, name: str, args: Any, result: Any) -> None:
         """A finished step of the request, the live model's own or the worker's."""
@@ -75,6 +75,9 @@ class FinalLook:
         begun = begun if isinstance(begun, dict) else {}
         mine = begun.get("job") == self.s._job_request  # not after another question of the user's while it ran
         every = [*(begun.get("steps") or []), *steps]
+        if mine:  # what the live model did itself for this request while the job ran
+            known = {id(x.out) for x in every}
+            every = sorted([*every, *(x for x in self.steps if id(x.out) not in known)], key=lambda x: x.at)
         request = begun.get("request") or job
         end = await self._read(every, request, job, float(begun.get("since") or 0.0))
         if end is None:
@@ -92,7 +95,7 @@ class FinalLook:
         elif end.complete:
             end.covered = said_done
         if mine:
-            self.end, self.asked_again = end, False
+            self.end, self.open = end, None
             if end.complete and end.changed:
                 self.s.proven_at_end()
         return end
@@ -157,20 +160,16 @@ class FinalLook:
 
     async def still_open(self, request: str) -> bool:
         """The check said a request is unfinished whose job ended with everything there: one more look, compared part
-        by part. False: it is finished, and nothing reminds the model again."""
+        by part, and its answer stands. False: it is finished, and nothing reminds the model again."""
         end = self.end
         if end is None or not end.complete or not end.there:
             return True
-        if self.asked_again:
-            return False
-        self.asked_again = True
-        said = await self.covers(request, end)
-        if said == "no":
-            return True
-        if said == "yes" or end.matched:
-            log.info("live: the request is finished: all of it is there; no reminder")
-            return False
-        return True
+        if self.open is None:
+            said = await self.covers(request, end)
+            self.open = not (said == "yes" or (said == "" and end.matched))
+            if not self.open:
+                log.info("live: the request is finished: all of it is there; no reminder")
+        return self.open
 
     async def already_done(self, job: str) -> str:
         """The note for a job the live model starts again although the user said nothing new and all of it is there;

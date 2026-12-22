@@ -302,7 +302,7 @@
   },
   {
     "text": "Voxling does not do that.",
-    "where": "src/voxling/brain/executor.py:365, src/voxling/brain/executor.py:536, src/voxling/brain/executor.py:1072, src/voxling/brain/executor.py:564, src/voxling/skills/runner.py:1411, src/voxling/skills/runner.py:1426",
+    "where": "src/voxling/brain/executor.py:365, src/voxling/brain/executor.py:536, src/voxling/brain/executor.py:1072, src/voxling/brain/executor.py:564, src/voxling/skills/runner.py:1468, src/voxling/skills/runner.py:1483",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did."
   },
   {
@@ -432,7 +432,7 @@
   },
   {
     "text": "You did not allow this step.",
-    "where": "src/voxling/brain/executor.py:1081, src/voxling/brain/executor.py:389, src/voxling/brain/executor.py:546, src/voxling/skills/runner.py:83",
+    "where": "src/voxling/brain/executor.py:1081, src/voxling/brain/executor.py:389, src/voxling/brain/executor.py:546, src/voxling/skills/runner.py:84",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did. why a step did not work"
   },
   {
@@ -456,7 +456,7 @@
   },
   {
     "text": "The conversation hit a problem.",
-    "where": "src/voxling/brain/live/cascade.py:661, src/voxling/brain/live/session.py:1526, src/voxling/brain/live/session.py:1528",
+    "where": "src/voxling/brain/live/cascade.py:661, src/voxling/brain/live/session.py:1542, src/voxling/brain/live/session.py:1544",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
@@ -512,7 +512,7 @@
   },
   {
     "text": "Check your internet connection and try again.",
-    "where": "src/voxling/brain/live/gemini.py:96, src/voxling/brain/live/openai_realtime.py:167, src/voxling/brain/live/session.py:739, src/voxling/brain/live/session.py:735, src/voxling/controller.py:1371, src/voxling/core/branding.py:96, src/voxling/voice/stt.py:274",
+    "where": "src/voxling/brain/live/gemini.py:96, src/voxling/brain/live/openai_realtime.py:167, src/voxling/brain/live/session.py:751, src/voxling/brain/live/session.py:747, src/voxling/controller.py:1371, src/voxling/core/branding.py:96, src/voxling/voice/stt.py:274",
     "note": "hint under an error in a conversation Hint under a notice or an error: what the user can do about it."
   },
   {
@@ -802,152 +802,152 @@
   },
   {
     "text": "a minute",
-    "where": "src/voxling/brain/live/session.py:273",
+    "where": "src/voxling/brain/live/session.py:282",
     "note": "a length of time inside a sentence A count: one of two forms (one / many); {n} is the number. Singular: 'a minute'; plural: '{n} minutes'."
   },
   {
     "text": "{n} minutes",
-    "where": "src/voxling/brain/live/session.py:273",
+    "where": "src/voxling/brain/live/session.py:282",
     "note": "a length of time inside a sentence A count: one of two forms (one / many); {n} is the number. Singular: 'a minute'; plural: '{n} minutes'. Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "{n} second",
-    "where": "src/voxling/brain/live/session.py:276",
+    "where": "src/voxling/brain/live/session.py:285",
     "note": "a length of time inside a sentence A count: one of two forms (one / many); {n} is the number. Singular: '{n} second'; plural: '{n} seconds'. Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "{n} seconds",
-    "where": "src/voxling/brain/live/session.py:276, src/voxling/brain/live/session.py:275",
+    "where": "src/voxling/brain/live/session.py:285, src/voxling/brain/live/session.py:284",
     "note": "a length of time inside a sentence A count: one of two forms (one / many); {n} is the number. Singular: '{n} second'; plural: '{n} seconds'. Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "The conversation service did not answer in time.",
-    "where": "src/voxling/brain/live/session.py:734",
+    "where": "src/voxling/brain/live/session.py:746",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Voxling could not start the conversation.",
-    "where": "src/voxling/brain/live/session.py:739",
+    "where": "src/voxling/brain/live/session.py:751",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Voxling could not open the microphone or the speakers.",
-    "where": "src/voxling/brain/live/session.py:757",
+    "where": "src/voxling/brain/live/session.py:769",
     "note": "Error message, shown to the user in a notice."
   },
   {
     "text": "Check that a microphone is connected and that Windows lets apps use it.",
-    "where": "src/voxling/brain/live/session.py:758",
+    "where": "src/voxling/brain/live/session.py:770",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Something went wrong inside Voxling, so the conversation ended.",
-    "where": "src/voxling/brain/live/session.py:791, src/voxling/controller.py:1226",
+    "where": "src/voxling/brain/live/session.py:803, src/voxling/controller.py:1226",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Start a new one. The details are in the log file.",
-    "where": "src/voxling/brain/live/session.py:792, src/voxling/controller.py:1227",
+    "where": "src/voxling/brain/live/session.py:804, src/voxling/controller.py:1227",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation was cut off.",
-    "where": "src/voxling/brain/live/session.py:1354",
+    "where": "src/voxling/brain/live/session.py:1366",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Start it again in a moment.",
-    "where": "src/voxling/brain/live/session.py:1354",
+    "where": "src/voxling/brain/live/session.py:1366",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The camera is on. Voxling sees it instead of your screen.",
-    "where": "src/voxling/brain/live/session.py:1589",
+    "where": "src/voxling/brain/live/session.py:1605",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Say \"stop the camera\" when you're done.",
-    "where": "src/voxling/brain/live/session.py:1590",
+    "where": "src/voxling/brain/live/session.py:1606",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The camera stopped sending pictures. Voxling sees your screen again.",
-    "where": "src/voxling/brain/live/session.py:1593",
+    "where": "src/voxling/brain/live/session.py:1609",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "It may have been unplugged or taken by another app.",
-    "where": "src/voxling/brain/live/session.py:1594",
+    "where": "src/voxling/brain/live/session.py:1610",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The camera is off. Voxling sees your screen again.",
-    "where": "src/voxling/brain/live/session.py:1600",
+    "where": "src/voxling/brain/live/session.py:1616",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Voxling kept answering in the wrong language, so you didn't hear it.",
-    "where": "src/voxling/brain/live/session.py:1940",
+    "where": "src/voxling/brain/live/session.py:1956",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Ask again, or choose your language in Settings > Voice.",
-    "where": "src/voxling/brain/live/session.py:1941",
+    "where": "src/voxling/brain/live/session.py:1957",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The connection dropped for a moment. Voxling is back.",
-    "where": "src/voxling/brain/live/session.py:2167",
+    "where": "src/voxling/brain/live/session.py:2227",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Could not hear that",
-    "where": "src/voxling/brain/live/session.py:2587, src/voxling/controller.py:1676, src/voxling/controller.py:1683",
+    "where": "src/voxling/brain/live/session.py:2678, src/voxling/controller.py:1676, src/voxling/controller.py:1683",
     "note": "Notice in the panel (and a Windows notification): what happened. Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
     "text": "No answer yet. Check your internet connection and try again.",
-    "where": "src/voxling/brain/live/session.py:2607, src/voxling/ui/widgets.py:3641",
+    "where": "src/voxling/brain/live/session.py:2698, src/voxling/ui/widgets.py:3641",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Voxling couldn't finish this request.",
-    "where": "src/voxling/brain/live/session.py:2801",
+    "where": "src/voxling/brain/live/session.py:2892",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Still to do: {left}. Say \"try again\", or say what to change.",
-    "where": "src/voxling/brain/live/session.py:2802",
+    "where": "src/voxling/brain/live/session.py:2893",
     "note": "Hint under a notice or an error: what the user can do about it. Placeholders {left} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Say \"try again\", or say what to change.",
-    "where": "src/voxling/brain/live/session.py:2803",
+    "where": "src/voxling/brain/live/session.py:2894",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation ended after {span} of quiet.",
-    "where": "src/voxling/brain/live/session.py:3569",
+    "where": "src/voxling/brain/live/session.py:3691",
     "note": "Notice in the panel (and a Windows notification): what happened. {span} is a length of time, such as \"a minute\" Placeholders {span} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Start it again whenever you want to talk.",
-    "where": "src/voxling/brain/live/session.py:3570",
+    "where": "src/voxling/brain/live/session.py:3692",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "The conversation ended because it reached {span}.",
-    "where": "src/voxling/brain/live/session.py:3576",
+    "where": "src/voxling/brain/live/session.py:3698",
     "note": "Notice in the panel (and a Windows notification): what happened. {span} is the time limit, such as \"20 minutes\" Placeholders {span} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Start a new one whenever you want to keep going.",
-    "where": "src/voxling/brain/live/session.py:3577",
+    "where": "src/voxling/brain/live/session.py:3699",
     "note": "Hint under a notice or an error: what the user can do about it."
   },
   {
     "text": "Working",
-    "where": "src/voxling/brain/live/session.py:3834, src/voxling/ui/panel.py:93, src/voxling/ui/shell_live.py:54",
+    "where": "src/voxling/brain/live/session.py:3956, src/voxling/ui/panel.py:93, src/voxling/ui/shell_live.py:54",
     "note": "a one-word state beside the name Voxling at the top of the panel the live button while Voxling acts on the PC; best under ~22 characters"
   },
   {
@@ -3764,7 +3764,7 @@
   },
   {
     "text": "Voxling does not know the mode \"{mode}\", so it will not act.",
-    "where": "src/voxling/core/safety.py:1073, src/voxling/skills/runner.py:1346",
+    "where": "src/voxling/core/safety.py:1073, src/voxling/skills/runner.py:1403",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step. Placeholders {mode} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -4399,7 +4399,7 @@
   },
   {
     "text": "That did not work because of a problem inside Voxling.",
-    "where": "src/voxling/skills/chains.py:90, src/voxling/skills/runner.py:86",
+    "where": "src/voxling/skills/chains.py:90, src/voxling/skills/runner.py:87",
     "note": "why a step did not work"
   },
   {
@@ -4695,7 +4695,7 @@
   },
   {
     "text": "Voxling could not do that as it was asked.",
-    "where": "src/voxling/skills/draw.py:69, src/voxling/skills/runner.py:88",
+    "where": "src/voxling/skills/draw.py:69, src/voxling/skills/runner.py:89",
     "note": "why a step did not work"
   },
   {
@@ -4803,7 +4803,7 @@
   },
   {
     "text": "More than one file in the current File Explorer folder matches that name. Give a full path.",
-    "where": "src/voxling/skills/files.py:503, src/voxling/skills/office.py:1920, src/voxling/skills/office.py:7316"
+    "where": "src/voxling/skills/files.py:503, src/voxling/skills/office.py:1920, src/voxling/skills/office.py:7351"
   },
   {
     "text": "At least one path is needed.",
@@ -5634,7 +5634,7 @@
   },
   {
     "text": "This writes over cells that already have data; Excel cannot undo it.",
-    "where": "src/voxling/skills/office.py:2431, src/voxling/skills/office.py:4960, src/voxling/skills/office_model.py:1259"
+    "where": "src/voxling/skills/office.py:2431, src/voxling/skills/office.py:4995, src/voxling/skills/office_model.py:1259"
   },
   {
     "text": "Say which column to sort by: its header, its letter, or its place (2 for the second column).",
@@ -5916,7 +5916,7 @@
   },
   {
     "text": "There is no chart on {sheet}.",
-    "where": "src/voxling/skills/office.py:3967, src/voxling/skills/office.py:4711",
+    "where": "src/voxling/skills/office.py:3967, src/voxling/skills/office.py:4746",
     "note": "Placeholders {sheet} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -6242,311 +6242,311 @@
   },
   {
     "text": "{chart} is not where it was put",
-    "where": "src/voxling/skills/office.py:4773",
+    "where": "src/voxling/skills/office.py:4808",
     "note": "Placeholders {chart} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{a} and {b} overlap",
-    "where": "src/voxling/skills/office.py:4778",
+    "where": "src/voxling/skills/office.py:4813",
     "note": "Placeholders {a}, {b} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{chart} covers the data",
-    "where": "src/voxling/skills/office.py:4783",
+    "where": "src/voxling/skills/office.py:4818",
     "note": "Placeholders {chart} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "the charts' places could not be read back",
-    "where": "src/voxling/skills/office.py:4803"
+    "where": "src/voxling/skills/office.py:4838"
   },
   {
     "text": "side by side from {cell}",
-    "where": "src/voxling/skills/office.py:4811",
+    "where": "src/voxling/skills/office.py:4846",
     "note": "Placeholders {cell} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "one under another from {cell}",
-    "where": "src/voxling/skills/office.py:4813",
+    "where": "src/voxling/skills/office.py:4848",
     "note": "Placeholders {cell} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Tried to arrange the charts on {sheet} {how}, but the read-back from Excel shows: {problems}. Tell the user it is not done; don't say it is.",
-    "where": "src/voxling/skills/office.py:4816",
+    "where": "src/voxling/skills/office.py:4851",
     "note": "Placeholders {how}, {problems}, {sheet} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Arranged {n} chart on {sheet} {how}: {where}.",
-    "where": "src/voxling/skills/office.py:4820",
+    "where": "src/voxling/skills/office.py:4855",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: 'Arranged {n} chart on {sheet} {how}: {where}.'; plural: 'Arranged {n} charts on {sheet} {how}, {gap} points apart: {where}.'. Placeholders {how}, {n}, {sheet}, {where} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "Arranged {n} charts on {sheet} {how}, {gap} points apart: {where}.",
-    "where": "src/voxling/skills/office.py:4820",
+    "where": "src/voxling/skills/office.py:4855",
     "note": "A count: one of two forms (one / many); {n} is the number. Singular: 'Arranged {n} chart on {sheet} {how}: {where}.'; plural: 'Arranged {n} charts on {sheet} {how}, {gap} points apart: {where}.'. Placeholders {gap}, {how}, {n}, {sheet}, {where} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "Read back from Excel: side by side, their tops level, and no chart overlaps another or the data.",
-    "where": "src/voxling/skills/office.py:4824"
+    "where": "src/voxling/skills/office.py:4859"
   },
   {
     "text": "Read back from Excel: one under another, their left edges lined up, and no chart overlaps another or the data.",
-    "where": "src/voxling/skills/office.py:4826"
+    "where": "src/voxling/skills/office.py:4861"
   },
   {
     "text": "Read back from Excel: no chart overlaps another or the data.",
-    "where": "src/voxling/skills/office.py:4829"
+    "where": "src/voxling/skills/office.py:4864"
   },
   {
     "text": "{name} has never been saved. Give a path to save it to.",
-    "where": "src/voxling/skills/office.py:4849, src/voxling/skills/office.py:5614, src/voxling/skills/office.py:6359",
+    "where": "src/voxling/skills/office.py:4884, src/voxling/skills/office.py:5649, src/voxling/skills/office.py:6394",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "paragraphs is a list of {style, text}.",
-    "where": "src/voxling/skills/office.py:5268, src/voxling/skills/office.py:5273",
+    "where": "src/voxling/skills/office.py:5303, src/voxling/skills/office.py:5308",
     "note": "Placeholders {style, text} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Give the text to write.",
-    "where": "src/voxling/skills/office.py:5280, src/voxling/skills/word_rewrite.py:67"
+    "where": "src/voxling/skills/office.py:5315, src/voxling/skills/word_rewrite.py:67"
   },
   {
     "text": "At most {n} characters can be written at once.",
-    "where": "src/voxling/skills/office.py:5282",
+    "where": "src/voxling/skills/office.py:5317",
     "note": "Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "No open document is called {name}.",
-    "where": "src/voxling/skills/office.py:5373",
+    "where": "src/voxling/skills/office.py:5408",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "No document is open in Word.",
-    "where": "src/voxling/skills/office.py:5375"
+    "where": "src/voxling/skills/office.py:5410"
   },
   {
     "text": "office.word_replace only changes words already in an open document. To write new text, use office.word_new for a new document or office.word_append for the end of an open one.",
-    "where": "src/voxling/skills/office.py:5514"
+    "where": "src/voxling/skills/office.py:5549"
   },
   {
     "text": "Give the text to find on one line.",
-    "where": "src/voxling/skills/office.py:5530",
+    "where": "src/voxling/skills/office.py:5565",
     "note": "A sentence shown on its own beside another one (a message and its hint)."
   },
   {
     "text": "Word finds and replaces at most 255 characters at a time.",
-    "where": "src/voxling/skills/office.py:5532",
+    "where": "src/voxling/skills/office.py:5567",
     "note": "A sentence shown on its own beside another one (a message and its hint)."
   },
   {
     "text": "Give the slides as a list of slide descriptions.",
-    "where": "src/voxling/skills/office.py:5763"
+    "where": "src/voxling/skills/office.py:5798"
   },
   {
     "text": "At most {n} slides can be written at once.",
-    "where": "src/voxling/skills/office.py:5765",
+    "where": "src/voxling/skills/office.py:5800",
     "note": "Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "Slide {number} is listed more than once.",
-    "where": "src/voxling/skills/office.py:5770",
+    "where": "src/voxling/skills/office.py:5805",
     "note": "Placeholders {number} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{layout} is not a picture layout. Use full or auto.",
-    "where": "src/voxling/skills/office.py:5781",
+    "where": "src/voxling/skills/office.py:5816",
     "note": "Placeholders {layout} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Give the text to update on slide {number}.",
-    "where": "src/voxling/skills/office.py:5783",
+    "where": "src/voxling/skills/office.py:5818",
     "note": "Placeholders {number} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Use a six-digit hex color for {role}, such as #F57C00.",
-    "where": "src/voxling/skills/office.py:5805",
+    "where": "src/voxling/skills/office.py:5840",
     "note": "Placeholders {role} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "No open presentation is called {name}.",
-    "where": "src/voxling/skills/office.py:5817",
+    "where": "src/voxling/skills/office.py:5852",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "No presentation is open in PowerPoint.",
-    "where": "src/voxling/skills/office.py:5819"
+    "where": "src/voxling/skills/office.py:5854"
   },
   {
     "text": "A slide to update is beyond the requested slide count.",
-    "where": "src/voxling/skills/office.py:6240"
+    "where": "src/voxling/skills/office.py:6275"
   },
   {
     "text": "Give the slide text, slide count, colors, text direction or picture layout to update.",
-    "where": "src/voxling/skills/office.py:6242"
+    "where": "src/voxling/skills/office.py:6277"
   },
   {
     "text": "At most {n} slides can be added at once.",
-    "where": "src/voxling/skills/office.py:6255",
+    "where": "src/voxling/skills/office.py:6290",
     "note": "Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "Reducing this presentation to {count} slides requires approval to remove slides.",
-    "where": "src/voxling/skills/office.py:6257",
+    "where": "src/voxling/skills/office.py:6292",
     "note": "Placeholders {count} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "This can remove slides after slide {count} from the open presentation.",
-    "where": "src/voxling/skills/office.py:6338",
+    "where": "src/voxling/skills/office.py:6373",
     "note": "Placeholders {count} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{name} is not a readable image file.",
-    "where": "src/voxling/skills/office.py:6459",
+    "where": "src/voxling/skills/office.py:6494",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "The presentation has no slide {number}.",
-    "where": "src/voxling/skills/office.py:6465",
+    "where": "src/voxling/skills/office.py:6500",
     "note": "Placeholders {number} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Select one slide in PowerPoint or give its slide number.",
-    "where": "src/voxling/skills/office.py:6478"
+    "where": "src/voxling/skills/office.py:6513"
   },
   {
     "text": "Place the cursor where the picture should go in Word.",
-    "where": "src/voxling/skills/office.py:6517"
+    "where": "src/voxling/skills/office.py:6552"
   },
   {
     "text": "Slide and presentation apply to PowerPoint pictures.",
-    "where": "src/voxling/skills/office.py:6534"
+    "where": "src/voxling/skills/office.py:6569"
   },
   {
     "text": "Document applies to Word pictures.",
-    "where": "src/voxling/skills/office.py:6536"
+    "where": "src/voxling/skills/office.py:6571"
   },
   {
     "text": "Too many or too long recipients.",
-    "where": "src/voxling/skills/office.py:6790"
+    "where": "src/voxling/skills/office.py:6825"
   },
   {
     "text": "{name} is open and was never saved. Save it first, then attach the saved file.",
-    "where": "src/voxling/skills/office.py:6966",
+    "where": "src/voxling/skills/office.py:7001",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} is open and was never saved, and Voxling could not save it.",
-    "where": "src/voxling/skills/office.py:6974",
+    "where": "src/voxling/skills/office.py:7009",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" is open in {app}, which keeps it locked, and Voxling could not make a copy of it. Save and close it there, then ask Voxling to attach it again.",
-    "where": "src/voxling/skills/office.py:7211",
+    "where": "src/voxling/skills/office.py:7246",
     "note": "Placeholders {app}, {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "\"{name}\" is open in another program, which keeps it locked, and Voxling could not make a copy of it. Close it there, then ask Voxling to attach it again.",
-    "where": "src/voxling/skills/office.py:7213",
+    "where": "src/voxling/skills/office.py:7248",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Voxling did not find the draft it opened in Outlook, so it changed nothing and opened no new draft.",
-    "where": "src/voxling/skills/office.py:7261"
+    "where": "src/voxling/skills/office.py:7296"
   },
   {
     "text": "The subject or the message is too long.",
-    "where": "src/voxling/skills/office.py:7310"
+    "where": "src/voxling/skills/office.py:7345"
   },
   {
     "text": "An attachment path is empty.",
-    "where": "src/voxling/skills/office.py:7320, src/voxling/skills/office.py:7425"
+    "where": "src/voxling/skills/office.py:7355, src/voxling/skills/office.py:7460"
   },
   {
     "text": "There is no file to attach at {path}.",
-    "where": "src/voxling/skills/office.py:7322, src/voxling/skills/office.py:7427",
+    "where": "src/voxling/skills/office.py:7357, src/voxling/skills/office.py:7462",
     "note": "Placeholders {path} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Outlook may have opened the draft. Check the compose window before opening another.",
-    "where": "src/voxling/skills/office.py:7337"
+    "where": "src/voxling/skills/office.py:7372"
   },
   {
     "text": "Classic Outlook is unavailable. No compose window was opened.",
-    "where": "src/voxling/skills/office.py:7345"
+    "where": "src/voxling/skills/office.py:7380"
   },
   {
     "text": "{name} contains XML that Voxling does not read.",
-    "where": "src/voxling/skills/office.py:7588",
+    "where": "src/voxling/skills/office.py:7623",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} is damaged; its text could not be read.",
-    "where": "src/voxling/skills/office.py:7590, src/voxling/skills/office.py:7629",
+    "where": "src/voxling/skills/office.py:7625, src/voxling/skills/office.py:7664",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} is too large to read (over 300 MB).",
-    "where": "src/voxling/skills/office.py:7603",
+    "where": "src/voxling/skills/office.py:7638",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} could not be read: it is damaged, protected with a password, or not really this kind of file.",
-    "where": "src/voxling/skills/office.py:7608",
+    "where": "src/voxling/skills/office.py:7643",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} is not a presentation Voxling can read.",
-    "where": "src/voxling/skills/office.py:7725",
+    "where": "src/voxling/skills/office.py:7760",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} is not a document Voxling can read.",
-    "where": "src/voxling/skills/office.py:7884",
+    "where": "src/voxling/skills/office.py:7919",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} is too large to read.",
-    "where": "src/voxling/skills/office.py:7899, src/voxling/skills/office.py:7623, src/voxling/skills/office.py:7632",
+    "where": "src/voxling/skills/office.py:7934, src/voxling/skills/office.py:7658, src/voxling/skills/office.py:7667",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "{name} could not be read.",
-    "where": "src/voxling/skills/office.py:7912, src/voxling/skills/office.py:7601",
+    "where": "src/voxling/skills/office.py:7947, src/voxling/skills/office.py:7636",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "PowerPoint is not open. Give the path of the presentation to read.",
-    "where": "src/voxling/skills/office.py:8012"
+    "where": "src/voxling/skills/office.py:8047"
   },
   {
     "text": "Word is not open. Give the path of the document to read.",
-    "where": "src/voxling/skills/office.py:8079"
+    "where": "src/voxling/skills/office.py:8114"
   },
   {
     "text": "Reading .{suffix} files needs {app}, which is not installed here. Saved as .{modern}, the file can be read without it.",
-    "where": "src/voxling/skills/office.py:8129",
+    "where": "src/voxling/skills/office.py:8164",
     "note": "Placeholders {app}, {modern}, {suffix} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{name} came from the internet. Reading a .{suffix} file would open it in {app} outside Protected View, so Voxling does not. Saved as .{modern}, it can be read without {app}.",
-    "where": "src/voxling/skills/office.py:8137",
+    "where": "src/voxling/skills/office.py:8172",
     "note": "Placeholders {app}, {modern}, {name}, {suffix} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Give a file path or the name of an open presentation, not both.",
-    "where": "src/voxling/skills/office.py:8146"
+    "where": "src/voxling/skills/office.py:8181"
   },
   {
     "text": "Give the documents to read.",
-    "where": "src/voxling/skills/office.py:8223"
+    "where": "src/voxling/skills/office.py:8258"
   },
   {
     "text": "Give paths, or one path or document name, not both.",
-    "where": "src/voxling/skills/office.py:8250"
+    "where": "src/voxling/skills/office.py:8285"
   },
   {
     "text": "Give a file path or the name of an open document, not both.",
-    "where": "src/voxling/skills/office.py:8254"
+    "where": "src/voxling/skills/office.py:8289"
   },
   {
     "text": "Voxling cannot use those Office steps.",
@@ -6575,46 +6575,46 @@
   },
   {
     "text": "Background skills are turned off in Settings > Safety.",
-    "where": "src/voxling/skills/runner.py:81",
-    "note": "why a step did not work"
-  },
-  {
-    "text": "In “Show me how”, Voxling explains and points; it does not do the job itself.",
     "where": "src/voxling/skills/runner.py:82",
     "note": "why a step did not work"
   },
   {
-    "text": "Nobody answered in time, so Voxling did not do it.",
-    "where": "src/voxling/skills/runner.py:84",
+    "text": "In “Show me how”, Voxling explains and points; it does not do the job itself.",
+    "where": "src/voxling/skills/runner.py:83",
     "note": "why a step did not work"
   },
   {
-    "text": "This step needs your yes, and Voxling had no way to ask.",
+    "text": "Nobody answered in time, so Voxling did not do it.",
     "where": "src/voxling/skills/runner.py:85",
     "note": "why a step did not work"
   },
   {
+    "text": "This step needs your yes, and Voxling had no way to ask.",
+    "where": "src/voxling/skills/runner.py:86",
+    "note": "why a step did not work"
+  },
+  {
     "text": "That took too long, so Voxling stopped waiting for it.",
-    "where": "src/voxling/skills/runner.py:87",
+    "where": "src/voxling/skills/runner.py:88",
     "note": "why a step did not work"
   },
   {
     "text": "Voxling checked afterwards, and the change was not there.",
-    "where": "src/voxling/skills/runner.py:89",
+    "where": "src/voxling/skills/runner.py:90",
     "note": "why a step did not work: the skill said it worked, but reading the result back showed nothing changed"
   },
   {
     "text": "Voxling could not tell how risky this is, so it asks first.",
-    "where": "src/voxling/skills/runner.py:1929, src/voxling/skills/runner.py:1927"
+    "where": "src/voxling/skills/runner.py:2024, src/voxling/skills/runner.py:2022"
   },
   {
     "text": "Voxling could not check your app permissions, so it did not do this.",
-    "where": "src/voxling/skills/runner.py:1943",
+    "where": "src/voxling/skills/runner.py:2038",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Use {skill}",
-    "where": "src/voxling/skills/runner.py:2318",
+    "where": "src/voxling/skills/runner.py:2443",
     "note": "a step in the list of what Voxling did; {skill} is a skill name such as files.write Placeholders {skill} are filled in by Voxling: keep them, you may move them."
   },
   {

@@ -22,6 +22,7 @@ import re
 import unicodedata
 
 FAILED, UNVERIFIED, RUNNING, UNCONFIRMED, SHORT = "failed", "unverified", "running", "unconfirmed", "short"
+PARTIAL = "partial"  # a job made some of it, and what is missing is known (``JobOutcome.outcome`` incomplete)
 OFFER = "offer"  # the user is to choose first: nothing may start
 
 # Success words, as whole words (a few are short phrases), in the five interface languages.
@@ -89,20 +90,38 @@ _PART = re.compile(r"\b(?:but|except|only|missing|all but|out of|of the (?:two|t
 _PART_AR = re.compile(r"(?:^|\s)و?(?:لكن|بس|الا|ناقص\w*|باقي\w*|فقط|ما عدا)(?=\s|$|[.,!؟،])")
 
 
-def claims_all(text: str) -> bool:
-    """Does a whole sentence of ``text`` tell the user that all of it is done, though some is missing?
+_NUMBER_WORDS = {w: n for n, words in {
+    2: "two dos deux twee اثنين اتنين", 3: "three tres trois drie ثلاثه تلاته ثلاث تلات", 4: "four cuatro quatre vier اربعه اربع",
+    5: "five cinco cinq vijf خمسه خمس", 6: "six seis zes سته ست", 7: "seven siete sept zeven سبعه سبع",
+    8: "eight ocho huit acht ثمانيه تمانيه ثمان", 9: "nine nueve neuf negen تسعه تسع", 10: "ten diez dix tien عشره عشر"}.items()
+    for w in words.split()}
 
-    Only sentences that have ended are judged: "I've saved five of them, but ..." is still being said."""
+
+def _numbers(text: str) -> set[int]:
+    words = re.findall(r"\w+", _plain(text).casefold().replace("ة", "ه"))
+    return {int(w) if w.isdigit() else _NUMBER_WORDS[w] for w in words if (w.isdigit() and len(w) < 4) or w in _NUMBER_WORDS}
+
+
+def claims_all(text: str, what: str = "", *, ended: bool = False) -> bool:
+    """Does ``text`` tell the user that all of it is done, though ``what`` is missing ("1 of the 6 documents")?
+
+    Only sentences that have ended are judged ("I've saved five of them, but ..." is still being said), and what was
+    made may be told: "I've saved five summaries" passes, "all six are saved" and "I've saved six summaries" do not.
+    ``ended``: the turn is over; now a plain "they are saved" that never said a part is missing counts as well."""
     plain = _plain(text)
+    total = max(_numbers(" ".join(re.findall(r"of the \w+|\w+ [^.;]{0,40}? asked", what))), default=0)
+    told = False
     for sentence in _SENTENCES.split(plain):
         sentence = sentence.strip()
-        if not sentence or sentence[-1] not in ".!;:\u061f?":
+        if not sentence or not (ended or sentence[-1] in ".!;:\u061f?") or not claims_done(sentence):
             continue
-        if _PART.search(sentence) or _PART_AR.search(sentence) or not claims_done(sentence):
+        if _PART.search(sentence) or _PART_AR.search(sentence):
             continue
-        if _ALL.search(sentence) or _ALL_AR.search(sentence):
+        numbers = _numbers(sentence)
+        if _ALL.search(sentence) or _ALL_AR.search(sentence) or (total and total in numbers):
             return True
-    return False
+        told = told or not numbers
+    return ended and told and not (_PART.search(plain) or _PART_AR.search(plain))
 
 
 # "I'll open its top six stories", "Let me start with BBC News", "opening Reuters now": the work, announced.
@@ -167,6 +186,8 @@ _NOTES = {
     SHORT: ("[Voxling] Not all of it is done: {what} You just told the user it was all done. Correct it now in a "
             "few words: say how many were made and how many are missing, then make the missing ones or say why "
             "they could not be made."),
+    PARTIAL: ("[Voxling] Not all of it is done. {what} You just told the user it was. Correct it now in a few words: say "
+              "exactly what is missing, and doubt nothing that was made."),
     OFFER: ("[Voxling] Nothing has started: the user asked to choose first. Offer two or three options now, a few "
             "words on each, and end with one short question: which one do they want? {what} Never pick one yourself, and "
             "never say you'll open or start anything before they answer."),
