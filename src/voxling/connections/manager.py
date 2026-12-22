@@ -40,6 +40,7 @@ import concurrent.futures
 import contextlib
 import logging
 import re
+import sys
 import threading
 import time
 from dataclasses import dataclass, field, replace
@@ -166,7 +167,7 @@ class ConnectionManager:
         try:
             loop.run_forever()
         finally:
-            pending = asyncio.all_tasks(loop)
+            pending = asyncio.all_tasks(loop) if sys.platform == "darwin" else ()
             for task in pending:
                 task.cancel()
             if pending:
@@ -190,6 +191,22 @@ class ConnectionManager:
         self._loop = None
 
     async def _stop_all(self) -> None:
+        if sys.platform == "darwin":
+            await self._stop_all_mac()
+            return
+        tasks = []
+        for srv in list(self._servers.values()):
+            if srv.stop is not None:
+                srv.stop.set()
+            if srv.task is not None:
+                tasks.append(srv.task)
+        if tasks:
+            _done, pending = await asyncio.wait(tasks, timeout=STOP_WAIT_S)
+            for t in pending:
+                t.cancel()
+
+    async def _stop_all_mac(self) -> None:
+        """The Mac window closes while a browser sign-in may still wait: end that too, without the wait."""
         sessions = set()
         connecting = set(self._inflight.values())
         for sid, srv in list(self._servers.items()):
