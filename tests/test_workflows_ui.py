@@ -163,3 +163,19 @@ def test_the_question_pill_says_go_on():
     from voxling.ui.overlay_pill import primary_text
 
     assert primary_text("workflow") == "Go on" and primary_text("risk") == "Allow"
+
+
+def test_deleting_while_the_file_is_locked_says_so_and_keeps_the_workflow(app, window, monkeypatch):
+    page = window.workflows
+    added = page.add_template("workday")
+    page.edit(added.id)
+    told = []
+    monkeypatch.setattr(page, "show_message", lambda level, text, hint="": told.append((level, text)))
+
+    def locked(_wid):
+        raise WF.WorkflowError("Another program is using the file.")
+
+    monkeypatch.setattr(page.store, "delete", locked)
+    page.delete_current()
+    assert told == [("warn", "Another program is using the file.")]
+    assert page.editing is not None and page.store.get(added.id) is not None
