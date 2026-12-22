@@ -10,6 +10,7 @@ import voxling.brain.screen_worker as sw
 from voxling.brain.computer_use import Action
 from voxling.brain.executor import forget_session_approvals
 from voxling.brain.live import job_worker
+from voxling.brain.live.base import LiveEvent
 from voxling.core.types import WindowInfo
 
 from .test_live_session import call_tool, make as make_live, say_line, until
@@ -180,6 +181,113 @@ def test_esc_twice_ends_a_worker_jobs_screen_question(monkeypatch):
         h.session.stop_actions()
         await asyncio.wait({task}, timeout=5)
         assert task.done() and not h.inp.events and not h.session.tools.screen_running
+        await h.session.stop()
+
+    run(main())
+
+
+# --------------------------------------------------------------------------- "yes, but..." and words said too early
+
+
+async def _speech(h, active: bool) -> None:
+    h.backend.push(LiveEvent("activity", active=active))
+    await until(lambda: (h.session._speech_at if active else h.session._quiet_at) == h.clock.t)
+
+
+async def _answer(h, line: str, after: float = 1.0) -> None:
+    """The user speaks ``line`` ``after`` seconds after the question went up."""
+    h.clock.advance(after)
+    await _speech(h, True)
+    h.clock.advance(0.5)
+    await _speech(h, False)
+    await say_line(h, line)
+
+
+@pytest.mark.parametrize("line", ["yes but change the subject first", "ok one second", "do it later",
+                                  "send it to Bob instead", "oui attends", "sí pero cambia la fecha",
+                                  "ja maar wacht even", "طيب لحظة"])
+def test_a_change_or_a_wait_runs_nothing_and_the_model_hears_the_words(line):
+    async def main():
+        h = await started()
+        cid = await raise_send(h)
+        await _answer(h, line)
+        await until(lambda: any(f'"{line}"' in t and "not a plain yes" in t for t in h.backend.texts))
+        assert h.els.acts == [] and h.session.tools.pending is None and h.ev.pill_cancelled  # the pill is gone
+        await _answer(h, "yes")  # the answer to something the model said since: never to the old question
+        out = await call_tool(h, "confirm", call_id="k", id=cid, approved=True)
+        assert out["ok"] is False and line in out["error"] and h.els.acts == []
+        assert await raise_send(h, call_id="again")  # the changed step asks again, and a yes runs it
+        await _answer(h, "yes")
+        await until(lambda: h.els.acts == [(3, "invoke", "")])
+        await h.session.stop()
+
+    run(main())
+
+
+def test_the_request_itself_written_out_late_allows_nothing():
+    async def main():
+        for known in (True, False):
+            h = await started()
+            if known:
+                await _speech(h, True)
+                h.clock.advance(1)
+                await _speech(h, False)
+                h.clock.advance(0.2)
+            cid = await raise_send(h)
+            for late in ("Okay send the email to Sam",) + (("yes",) if known else ()):
+                await say_line(h, late)
+                await asyncio.sleep(0.02)
+                assert h.els.acts == [] and h.session.tools.pending is not None, (known, late)
+            if known:  # the model repeating the step now does not drop the question either
+                out = await call_tool(h, "act", call_id="b", lines=['click @"Send button"'])
+                assert out.get("waiting") and h.session.tools.pending.id == cid
+            await _answer(h, "yes")
+            await until(lambda: h.els.acts == [(3, "invoke", "")])
+            await h.session.stop()
+
+    run(main())
+
+
+def test_only_the_words_after_the_question_count_in_a_line_it_cut_in_two():
+    async def main():
+        h = await started()
+        await raise_send(h)
+        pc = h.session.tools.pending
+        pc.line_before = "send the email to Sam"
+        h.clock.advance(1)
+        await say_line(h, "send the email to Sam")
+        assert not pc.decision.done()
+        pc.line_before = "send the email to Sam"
+        await say_line(h, "send the email to Sam yes")
+        await until(lambda: h.els.acts == [(3, "invoke", "")])
+        await h.session.stop()
+
+    run(main())
+
+
+def test_a_typed_yes_counts_at_once():
+    async def main():
+        h = await started()
+        await _speech(h, True)
+        await _speech(h, False)
+        h.clock.advance(0.5)
+        await raise_send(h)
+        h.session.send_text("yes")
+        await until(lambda: h.els.acts == [(3, "invoke", "")])
+        await h.session.stop()
+
+    run(main())
+
+
+def test_a_change_ends_a_screen_job_with_the_users_words(monkeypatch):
+    async def main():
+        h = await screen_live(monkeypatch)
+        t = h.session.tools
+        await call_tool(h, "screen_job", op="start", text="click it")
+        await until(lambda: h.ev.confirms)
+        await _answer(h, "yes but click the blue one instead")
+        await until(lambda: not t.screen_running)
+        assert not h.inp.events and "yes but click the blue one instead" in t.screen_last
         await h.session.stop()
 
     run(main())
