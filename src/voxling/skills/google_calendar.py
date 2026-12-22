@@ -133,23 +133,6 @@ def wants_told(request: str) -> bool:
     return False
 
 
-# "Delete the dummy event": the title that comes with the call is "dummy" as often as "dummy event".
-_KINDS = ("event", "meeting", "appointment", "evento", "reunion", "cita", "evenement", "rendez-vous", "afspraak", "vergadering",
-          "حدث", "الحدث", "اجتماع", "الاجتماع", "موعد", "الموعد")
-
-
-def same_names(title: str, request: str) -> list[str]:
-    """The names an event the user means by ``title`` can have, the likeliest first: as the user said it ("the budget
-    meeting"), the title as given, then the same but for a word like "event" or "meeting"."""
-    name, text = normalize(title), normalize(request)
-    words = name.split()
-    rest = " ".join(words[1:]) if words[:1] and words[0] in _KINDS else " ".join(words[:-1]) if words[-1:] and words[-1] in _KINDS else ""
-    if rest:
-        return [name, rest]
-    out = [n for k in _KINDS for n in (f"{name} {k}", f"{k} {name}")]
-    return [n for n in out if re.search(rf"(?<!\w){re.escape(n)}(?!\w)", text)] + [name] + out if name else []
-
-
 # --------------------------------------------------------------------------- the page's address
 
 
@@ -888,7 +871,7 @@ async def plan(base: dict[str, Any], args: dict[str, Any], ctx: SkillContext) ->
 
     def look(hands: Any, stop: threading.Event, browser: str = "") -> dict[str, Any] | None:
         page = Page(hands, 0, {**base, "at": at or "00:00"}, True, stop, seconds=LOOK_S)
-        page.names = tuple(same_names(title, ctx.request))
+        page.names = tuple(cc.same_names(title, ctx.request))
         if browser:
             page.opened = browser
             if not page.arrived(day):

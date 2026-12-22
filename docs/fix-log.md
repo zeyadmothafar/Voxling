@@ -13,7 +13,6 @@ updated.
 
 ---
 
-<<<<<<< HEAD
 ## 2026-12-22: Gemini Live answers a request with nothing: Voxling now does it by itself
 Status: Fixed. Branch `claude/exciting-faraday-59b7f6` (full suite: 10,508 passed, 0 failed, 31 skipped).
 
@@ -152,7 +151,7 @@ windows. The two Notepad tasks of the benchmark were not run.
   and the screen model repeats the same click five times. Both benchmark jobs fail with and without this change.
 - Google's filter refuses the harmless "move my projects to the other drive" (error 400), and its raw message reaches
   the user.
-=======
+
 ## 2026-12-22: Deleting, moving or renaming an event in Google Calendar went to the slow screen worker
 Status: Fixed (full suite: 10,652 passed, 32 skipped). Branch `claude/google-calendar-4242b6`.
 
@@ -190,7 +189,6 @@ read or changed. `tests/conftest.py` now stops every test that would do so.
 
 **Tests.** `test_google_calendar.py` (page in memory), `test_google_calendar_real.py` (opt-in, real browsers), and the
 `google_` tasks of `scripts/job_brain_bench.py`.
->>>>>>> refs/heads/claude/google-calendar-4242b6
 
 ## 2026-12-22: Voxling read no text from the screen picture, and three more gaps between the day's fixes
 Status: Pushed (merged into main; full suite on `ff83a06`: 10,465 passed, 0 failed).

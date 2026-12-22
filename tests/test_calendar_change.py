@@ -757,3 +757,47 @@ def test_nothing_from_the_calendar_reaches_the_log(monkeypatch, caplog):
         desk = Desk(EventWindow([MORNING, LATE], where="menu"), monkeypatch)
         desk.say(DELETE, when="today at 10 pm", action="delete")
     assert "dummy" not in caplog.text and "Sam" not in caplog.text and "Budget" not in caplog.text
+
+
+# =========================================================================== "the dummy event", called "dummy"
+
+
+@pytest.mark.parametrize("said, title, want", [
+    (DELETE, "dummy", ["dummy event", "dummy"]), (DELETE, "dummy event", ["dummy event", "dummy"]),
+    (DELETE, "Dummy", ["Dummy event", "Dummy"]), ("Delete the budget meeting", "Budget", ["Budget meeting", "Budget"]),
+    ("Delete the standup today", "standup", ["standup"]), ("احذف اجتماع الميزانية اليوم", "الميزانية", ["اجتماع الميزانية", "الميزانية"]),
+    ("Delete the event", "event", ["event"]), ("", "dummy", ["dummy"])])
+def test_the_names_an_event_can_have(said, title, want):
+    assert cc.likely_names(title, said) == want
+
+
+@pytest.mark.parametrize("title", ["dummy", "Dummy", "dummy event", "Dummy Event"])
+def test_the_dummy_event_is_found_by_either_name(monkeypatch, title):
+    cal = EventWindow([MORNING, LATE])
+    desk = Desk(cal, monkeypatch)
+    out = desk.say(DELETE, title=title, when="today at 10 pm", action="delete")
+    assert out["ok"] and out["verified"] is True and cal.deleted == [LATE] and cal.entries == [MORNING], out
+    assert desk.asked == [('Delete "dummy event", today at 22:00', "It comes off your calendar.", "delete")]
+
+
+def test_a_name_that_is_nowhere_is_told_as_it_was_given(monkeypatch):
+    desk = Desk(EventWindow([MORNING]), monkeypatch)
+    out = desk.say(DELETE, title="dummy", when="today at 10 pm", action="delete")
+    assert not out["ok"] and not desk.asked and out["data"]["found"] is False and '"dummy" on' in out["summary"]
+
+
+def test_outlook_finds_the_dummy_event_by_either_name(outlook):
+    box, desk = outlook
+    keep, gone = Item(box, "Budget", TEN), Item(box, "Dummy event", TEN)
+    box.items += [keep, gone]
+    out = desk.say(DELETE, title="dummy", when="today at 10 pm", action="delete")
+    assert out["verified"] is True and box.deleted == [gone] and box.items == [keep] and len(desk.asked) == 1
+
+
+def test_a_look_finds_the_dummy_event_by_either_name(monkeypatch):
+    desk = Desk(EventWindow([MORNING, LATE]), monkeypatch)
+    desk.runner.drafts = DraftTracker("Is the dummy event on my calendar today at 10 pm?")
+    out = asyncio.run(desk.runner.call(cc.NAME, {"title": "dummy", "when": "today at 10 pm"}, mode="background"))
+    assert out["ok"] and out["data"]["found"] is True and out["data"]["title"] == "dummy event", out
+    out = asyncio.run(desk.runner.call(cc.NAME, {"title": "lunch", "when": "today at 10 pm"}, mode="background"))
+    assert out["data"]["found"] is False and out["data"]["title"] == "lunch"

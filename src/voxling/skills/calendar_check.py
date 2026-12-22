@@ -792,6 +792,39 @@ def target(args: dict[str, Any], ctx: SkillContext) -> tuple[str, date, str] | N
     return None
 
 
+# "Delete the dummy event": the title that comes with the call is "dummy" as often as "dummy event".
+_KINDS = ("event", "meeting", "appointment", "evento", "reunion", "cita", "evenement", "rendez-vous", "afspraak", "vergadering",
+          "حدث", "الحدث", "اجتماع", "الاجتماع", "موعد", "الموعد")
+
+
+def same_names(title: str, request: str) -> list[str]:
+    """The names an event the user means by ``title`` can have, the likeliest first: as the user said it ("the budget
+    meeting"), the title as given, then the same but for a word like "event" or "meeting"."""
+    name, text = normalize(title), normalize(request)
+    words = name.split()
+    rest = " ".join(words[1:]) if words[:1] and words[0] in _KINDS else " ".join(words[:-1]) if words[-1:] and words[-1] in _KINDS else ""
+    if rest:
+        return [name, rest]
+    out = [n for k in _KINDS for n in (f"{name} {k}", f"{k} {name}")]
+    return [n for n in out if re.search(rf"(?<!\w){re.escape(n)}(?!\w)", text)] + [name] + out if name else []
+
+
+def likely_names(title: str, request: str) -> list[str]:
+    """``same_names`` that are worth a look each, for a calendar that is read once per name: as the user said it, as it
+    was given, and without its "event" or "meeting"."""
+    name, text, words = normalize(title), normalize(request), title.split()
+    out = []
+    for n in same_names(title, request):
+        if n == name:
+            out.append(title)
+        elif name in n:
+            if re.search(rf"(?<!\w){re.escape(n)}(?!\w)", text):
+                out.append(n.replace(name, title, 1))
+        else:
+            out.append(next((w for w in (" ".join(words[1:]), " ".join(words[:-1])) if normalize(w) == n), n))
+    return list(dict.fromkeys(out)) or [title]
+
+
 def _allowed(window: Any) -> bool:
     from voxling.core import access
 
@@ -850,12 +883,17 @@ async def _check(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                            error=NOT_ALLOWED, read_only=True)
     stop = threading.Event()
 
-    def work() -> Look:
+    def work() -> tuple[str, Look]:
         reader = READER()
+        page_only = app in ("teams_web", "outlook_web") and str(getattr(window, "app", "")).lower() in events.browsers.WINDOW_APPS
+        seen: list[tuple[str, Look]] = []
         try:
             reader.front(window.hwnd)  # the user asked to see it; a covered page exposes nothing to read
-            return look(reader, window.hwnd, title, day, at, page_only=app in ("teams_web", "outlook_web")
-                        and str(getattr(window, "app", "")).lower() in events.browsers.WINDOW_APPS, stop=stop)
+            for name in likely_names(title, ctx.request):
+                seen.append((name, look(reader, window.hwnd, name, day, at, page_only=page_only, stop=stop)))
+                if seen[-1][1].state in ("found", "other_time") or stop.is_set():
+                    return seen[-1]
+            return next((s for s in seen if s[0] == title), seen[0])
         finally:
             try:
                 reader.close()
@@ -863,10 +901,13 @@ async def _check(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
                 pass
 
     try:
-        got = await asyncio.to_thread(work)
+        name, got = await asyncio.to_thread(work)
     except asyncio.CancelledError:
         stop.set()  # stopped by the user: nothing more is pressed or scrolled
         raise
+    if name != title:
+        what, data["title"] = f'"{name}"' + what[len(title) + 2:], name
+        title = name
     seen = seen_text(got, title, day)
     if got.state == "found":
         assert got.match is not None
