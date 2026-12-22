@@ -654,9 +654,12 @@ delegated job.
    of earlier requests belongs to one provider and is cleared when the provider
    or its address changes. The separate persistent profile in `brain/memory.py`
    is stored in Local AppData, excluded from Git and retrieved locally.
-   With `memory_cloud` (on by default) the model in use gets the notes and a
-   recent-conversation index (`recent_index`), and the live model gets `recall`
-   (keyword search over finished runs) and `remember` (saves a note only when
+   With `memory_cloud` (on by default) the model in use gets the notes. It is
+   never told at the start what was asked in earlier conversations (a request in
+   its instruction was once done again), only that they are saved: the live model
+   looks them up with `recall` (words or a day, each request beside its own
+   answer) when the user refers to one, and a typed request that does gets the
+   matches, marked as over. The live model also gets `remember` (saves a note only when
    most of its words come from the user's own lines in this conversation).
    With it off, only loopback planners receive saved notes. Clear history invalidates buffered live transcripts.
    Image generation uses a separate network confirmation per request.
