@@ -751,7 +751,7 @@ async def _plan(action: str, args: dict[str, Any], ctx: SkillContext) -> dict[st
 
             plan = await google_calendar.plan(dict(base), args, ctx)
         else:
-            plan = await (_outlook_plan if app == "outlook" else _window_plan)(dict(base))
+            plan = await _by_name(_outlook_plan if app == "outlook" else _window_plan, base, ctx.request)
         if not ("error" in plan and plan["data"].get("found") is False):
             break
     made = cc._made(ctx)
@@ -780,6 +780,19 @@ async def _plan(action: str, args: dict[str, Any], ctx: SkillContext) -> dict[st
         plan.update(new_start=start.isoformat(), new_minutes=minutes, new_title=" ".join(
             str(args.get("new_title") or "").split())[:events.MAX_TITLE] or plan["title"])
     return plan
+
+
+async def _by_name(find: Callable[[dict[str, Any]], Any], base: dict[str, Any], request: str) -> dict[str, Any]:
+    """The event under the names it can have (``cc.likely_names``): for "delete the dummy event", the call says "dummy"
+    as often as "dummy event". What is told when none is there is about the name the call gave."""
+    tried: list[tuple[str, dict[str, Any]]] = []
+    for name in cc.likely_names(base["title"], request):
+        plan = await find({**base, "title": name})
+        if "error" not in plan or plan["data"].get("found") is True:
+            return plan
+        tried.append((name, plan))
+    unread = [p for p in tried if p[1]["data"].get("found") is not False]  # "not there" is only true of every name
+    return next((p for name, p in unread or tried if name == base["title"]), (unread or tried)[0][1])
 
 
 def _calendar_of(args: dict[str, Any], ctx: SkillContext, title: str) -> str | tuple[str, ...]:
@@ -909,9 +922,11 @@ async def _window_plan(base: dict[str, Any]) -> dict[str, Any]:
             if len(starts) > 1:
                 return _choose(base, starts, day)
             start = starts[0] if starts else start
+        spelled = re.search(re.escape(title), name, re.I)
         plan = {**base, "at": start, "copies": got.match.copies, "hwnd": window.hwnd, "page_only": page_only,
                 "exe": str(getattr(window, "app", "") or ""),
-                "minutes": _minutes(name, title), "title": title, "guests": False, "invited": False, "series": False}
+                "minutes": _minutes(name, title), "title": spelled.group(0) if spelled else title,  # as it is there
+                "guests": False, "invited": False, "series": False}
         try:
             event = _Window(hands, window.hwnd, plan, page_only, stop)
             event.read()
