@@ -101,7 +101,8 @@ def pcm_to_wav(pcm: bytes, rate: int) -> bytes:
     return buf.getvalue()
 
 
-_KEY_SHAPES = re.compile(r"(sk-[A-Za-z0-9_\-*.]{6,}|gsk_[A-Za-z0-9*.]{6,}|AIza[0-9A-Za-z_\-*.]{8,}|Bearer\s+\S+)")
+_KEY_SHAPES = re.compile(r"(sk-[A-Za-z0-9_\-*.]{6,}|gsk_[A-Za-z0-9*.]{6,}|AIza[0-9A-Za-z_\-*.]{8,}"
+                         r"|\bAQ\.[0-9A-Za-z_\-*.]{8,}|Bearer\s+\S+)")
 
 
 def _scrub(text: str, *secrets: str | None) -> str:
