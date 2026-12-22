@@ -711,6 +711,7 @@ class Pending:
     outcome: dict | None = None
     skill: str = ""  # a background skill call waiting for the answer (run is the SkillRunner's call)
     nested: bool = False  # raised by a step that was already resuming: answered in place, never parked
+    screen: bool = False  # raised by a screen job: answered in place, and the job goes on or stops by itself
     args: Any = None  # the skill call's arguments (a skill step), to know the same step when it comes again
     narration: asyncio.Future | None = None  # the start note and "still working" notes of a long step
 
@@ -729,24 +730,9 @@ class _ConfirmingEvents:
         return await self._tools._raise_confirm(request)
 
 
-class _ScreenEvents:
-    """The screen worker's events: a question it raises goes through the same pill and spoken-yes handling
-    as a risky act line, and the model is told to ask the user."""
-
-    def __init__(self, tools: "LiveTools") -> None:
-        self._tools = tools
-        self._inner = tools.executor.events
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._inner, name)
-
-    async def confirm(self, request: dict) -> bool:
-        t = self._tools
-        t._cur_label = ""
-        what = str(request.get("title") or "a step")[:120]
-        t.h.note(f"[Voxling] The screen job is waiting for the user's yes to: {what}. Ask them aloud in a few words; "
-                 "Voxling hears their answer itself.")
-        return await self._inner.confirm(request)
+# Set in a screen job's own task (``LiveTools._screen_work``): whatever asks there (the executor for the real mouse
+# or a risky step, the worker for a step its model wants allowed) waits for its answer in place.
+IN_SCREEN: contextvars.ContextVar[bool] = contextvars.ContextVar("voxling_in_screen_job", default=False)
 
 
 _NO_REASONS = {
@@ -757,6 +743,15 @@ _NO_REASONS = {
     "moved_on": "you moved on to something else",
     "stopped": "the user stopped it",
 }
+
+
+def _no_reason(pc: Pending) -> str:
+    """Why a question's step was not done, for the model."""
+    return _NO_REASONS.get(pc.how, "it was not allowed")
+
+
+SCREEN_GOES_ON = ("The user said yes, and the screen job goes on with it. It is not done yet: its result comes when "
+                  "the job ends.")
 
 # --------------------------------------------------------------------------- helpers
 
@@ -1558,6 +1553,7 @@ class LiveTools:
         self.records: list[TaskRecord] = []  # what each worker job made, newest last (``task_record``)
         self.job_call = ""  # the live call (task) the running worker job answers, in parts when the backend can
         self.job_line = ""  # the worker job's real step now, above the orb
+        self._screen_asked: Pending | None = None  # the last question of the screen job running now
         self._paused: tuple[Any, float] | None = None  # a worker job that stopped to ask the user, and when
         self._spoken_step_at = 0.0
 
@@ -2894,16 +2890,21 @@ class LiveTools:
         """The executor wants the user's yes for the line it is running."""
         loop = asyncio.get_running_loop()
         self._seq += 1
+        screen = IN_SCREEN.get()
         request = dict(request)
         if request.get("secure"):
             # A password: the executor's own title never carries the text ("Type into the password
             # field"); the model's words for the line may.
             label = str(request.get("title") or "this step")
+        elif screen:
+            label = str(request.get("title") or "this step")  # never the words of the act line before the job
         else:
             label = self._cur_label or str(request.get("title") or "this step")
         label = _scrub(label)
         request["title"] = label  # the words the model used, never a position
-        if request.get("kind") == "drive":
+        if screen and request.get("kind") == "drive":
+            what, why = label, "This job needs the real mouse and keyboard."  # the title is the question already
+        elif request.get("kind") == "drive":
             what, why = f"Use your mouse and keyboard for: {label}", "This step needs the real mouse and keyboard."
         else:
             what, why = label, _clean(str(request.get("detail") or ""))
@@ -2911,12 +2912,16 @@ class LiveTools:
             id=f"c{self._seq}", what=what, why=why, request=request, raised_at=self.h.clock(),
             decision=loop.create_future(), go=loop.create_future(),
         )
-        outer = self._resuming
-        if self._raised is None and outer is not None:
-            # The step was parked once and is running again after a yes, and now asks a second
-            # question (the focus it could read only now is a "Send" button or a password field).
-            # Nothing would park it again, so it is answered right here.
-            return await self._ask_in_place(pc, outer)
+        if screen or self._raised is None:
+            # Nothing would park this step and hand the answer back, so it is answered right here: a screen job
+            # waits for its own answer, and so does a step that was parked once, runs again after a yes and now
+            # asks a second question (the focus it could read only now is a "Send" button or a password field).
+            pc.screen = screen
+            if screen:
+                self._screen_asked = pc
+                self.h.note(f"[Voxling] The screen job is waiting for the user's yes to: {clip(what, 160)}. Ask them "
+                            "aloud in a few words; Voxling hears their answer itself.")
+            return await self._ask_in_place(pc, None if screen else self._resuming)
         self.pending = pc
         pc.pill = asyncio.ensure_future(self._pill(pc))
         pc.timer = asyncio.ensure_future(self._timeout(pc))
@@ -2934,11 +2939,13 @@ class LiveTools:
                     self.pending = None
             raise
 
-    async def _ask_in_place(self, pc: Pending, outer: Pending) -> bool:
-        """A second question of a step that is resuming: wait for its answer here."""
+    async def _ask_in_place(self, pc: Pending, outer: Pending | None) -> bool:
+        """A question nobody parks (a screen job's, or a second one of ``outer``, a step that is resuming): wait for
+        its answer here."""
         pc.nested = True
-        pc.label = outer.label
-        pc.continuation = outer.continuation  # the model's confirm waits for the whole step
+        if outer is not None:
+            pc.label = outer.label
+            pc.continuation = outer.continuation  # the model's confirm waits for the whole step
         self.pending = pc
         pc.pill = asyncio.ensure_future(self._pill(pc))
         pc.timer = asyncio.ensure_future(self._timeout(pc))
@@ -3171,7 +3178,7 @@ class LiveTools:
         if run is not None:
             await asyncio.wait({run}, timeout=UNANSWERED_RUN_S)
             run.add_done_callback(_quiet_outcome)
-        reason = _NO_REASONS.get(pc.how, "it was not allowed")
+        reason = _no_reason(pc)
         if pc.skill:
             return {"ok": False, "skill": pc.skill, "error": f"Not done, because {reason}."}
         results = list(pc.results)
@@ -3234,7 +3241,7 @@ class LiveTools:
             extra = " Another step needs an answer: " + out["needs_confirmation"]["what"] + "." \
                 if "needs_confirmation" in out else ""
             return f"[Voxling] The user said yes {how} to: {pc.what}. {state}{extra}"
-        reason = _NO_REASONS.get(pc.how, "it was not allowed")
+        reason = _no_reason(pc)
         return f"[Voxling] Not done: {pc.what}, because {reason}."
 
     def _reply_language(self) -> str:
@@ -3586,6 +3593,10 @@ class LiveTools:
         that takes a minute) answers "approved, running" at once, and its outcome reaches the model as a note when
         it ends: the confirm call never waits for the whole step (20 Dec 2026, 23:11: confirm waited 10.5 s for a
         69 s install the user had already allowed on the screen, and came back as that install's failure)."""
+        if pc.screen:
+            if pc.decision.result():
+                return {"ok": True, "id": pc.id, "running": True, "status": "running", "note": SCREEN_GOES_ON}
+            return {"ok": False, "id": pc.id, "error": f"Not done, because {_no_reason(pc)}. The screen job stops here."}
         if pc.continuation is None:
             return {"ok": False, "error": "That step is no longer waiting."}
         self.h.set_acting(_ing(pc.label))
@@ -3617,7 +3628,7 @@ class LiveTools:
         out = dict(pc.outcome or {})
         if approved and not pc.decision.result():
             out["ok"] = False
-            out.setdefault("error", f"Not done, because {_NO_REASONS.get(pc.how, 'it was not allowed')}.")
+            out.setdefault("error", f"Not done, because {_no_reason(pc)}.")
         return out
 
     # ------------------------------------------------------------------ look / find / check / say
@@ -4495,11 +4506,13 @@ class LiveTools:
     async def _screen_work(self, text: str, client: Any, *, inline: bool = False) -> dict | None:
         from ..screen_worker import ScreenWorker, model_checker
 
+        IN_SCREEN.set(True)  # this task's own context: it ends with the job
+        self._screen_asked = None
         d = self.h.deps
         spec = self._check_spec()
         worker = ScreenWorker(
             executor=self.executor, capture=d.capture, elements=d.elements, shell=d.shell, settings=self.settings,
-            events=_ScreenEvents(self), client=client,
+            events=self.executor.events, client=client,
             checker=model_checker(d.make_provider, spec, CHECK_EFFORT if spec == CHECK_MODEL_GEMINI else "low"),
             progress=self._screen_progress, should_stop=lambda: bool(getattr(self.h, "halted", False)),
         )
@@ -4535,6 +4548,9 @@ class LiveTools:
         elif out.state == "stopped":
             note = "[Voxling] The screen job was stopped."
         elif out.state in ("declined", "refused"):
+            asked = self._screen_asked
+            if out.state == "declined" and asked is not None and asked.decision.done() and not asked.decision.result():
+                summary = f"{asked.what}: not done, because {_no_reason(asked)}."
             note = f"[Voxling] The screen job did not run to the end: {summary}"
         else:
             note = (f"[Voxling] The screen job did not work: {summary} Tell the user plainly what did not happen; "
