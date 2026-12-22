@@ -277,6 +277,7 @@ class ElementTable:
     window: WindowInfo | None = None
     frame_seq: int = 0
     truncated: bool = False
+    scrolls: bool = False  # something in the window scrolls: there may be more than what is listed
 
     def get(self, n: int) -> Element | None:
         for e in self.elements:
