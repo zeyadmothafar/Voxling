@@ -446,6 +446,29 @@ class StuckSocket:
         self.closed = True
 
 
+def test_words_said_while_the_program_is_held_up_all_reach_the_service():
+    """A busy PC holds this program up for a moment: the words said meanwhile go out late, not never (22 Dec 2026: with
+    50 ms kept, a third of the speech was dropped and "Teams" was heard as "TeamViewer")."""
+    async def main() -> None:
+        sock = StuckSocket()
+
+        async def fake_connect(url: str, **kw: Any) -> StuckSocket:
+            return sock
+
+        be = GeminiLiveBackend(api_key=KEY, connect=fake_connect)
+        await be.connect("", [])
+        chunks = [bytes([i]) * 1280 for i in range(25)]  # 1 s of speech in one go
+        for chunk in chunks:
+            await be.send_audio(chunk)
+        sock.release.set()
+        await asyncio.sleep(0.05)
+        audio = [base64.b64decode(m["realtimeInput"]["audio"]["data"]) for m in sock.sent[1:]]
+        assert b"".join(audio) == b"".join(chunks)
+        await be.close()
+
+    run(main())
+
+
 def test_audio_backlog_is_bounded_and_drops_the_oldest():
     async def main() -> None:
         sock = StuckSocket()
@@ -456,7 +479,7 @@ def test_audio_backlog_is_bounded_and_drops_the_oldest():
         be = GeminiLiveBackend(api_key=KEY, connect=fake_connect)
         await be.connect("", [])
         loop = asyncio.get_running_loop()
-        chunks = [bytes([i]) * 1280 for i in range(50)]  # 40 ms each
+        chunks = [bytes([i]) * 1280 for i in range(100)]  # 40 ms each: 4 s
         for chunk in chunks:
             started = loop.time()
             await be.send_audio(chunk)
@@ -467,7 +490,7 @@ def test_audio_backlog_is_bounded_and_drops_the_oldest():
         sock.release.set()
         await asyncio.sleep(0.05)
         audio = [base64.b64decode(m["realtimeInput"]["audio"]["data"]) for m in sock.sent[1:]]
-        assert len(audio) <= 4  # one in flight plus ~50 ms, not 2 seconds of backlog
+        assert len(audio) <= 53  # what was in flight plus 2 s, not all 4
         assert audio[-1] == chunks[-1]  # the newest audio survives
         await be.close()
         assert sock.closed

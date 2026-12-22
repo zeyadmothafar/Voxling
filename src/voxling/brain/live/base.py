@@ -157,6 +157,8 @@ class LiveBackend(Protocol):
 
     name: str  # e.g. "gemini-live:gemini-4-live"
     max_fps: float  # the most screen frames per second it accepts
+    # A backend may set ``quick_replies = True``: an answer begins within a second or two, so FIRST_REPLY_S without a
+    # sign of one means that none is coming (``session._first_reply_s``). A chat model on this PC may just be thinking.
 
     async def connect(self, system: str, tools: Sequence[ToolSpec]) -> None:
         """Open the conversation. Raises ``ProviderError`` (with a hint) when it cannot."""

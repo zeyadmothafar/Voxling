@@ -326,11 +326,21 @@ skills are off during a run. The live agents cost money on the saved key.
 
 ## Speed
 
-- **First reply.** Six seconds after a typed or transcribed request with no
-  output, the live session asks for an answer once. After another 12 seconds
-  it warns the user and resumes idle listening. Speech without a transcript
-  or response gets a local notice. The session duration limit still applies.
-  Stop logs include the reason, elapsed and idle times and activity flags.
+- **First reply.** When a request gets no answer, the live session asks for
+  one once: as soon as the service ends its turn with nothing in it, or after
+  3 seconds without a sign of an answer (6 on an engine without
+  `quick_replies`, such as a chat model on this PC). When that gets nothing
+  either, Voxling carries on without the voice (`brain/live/silent.py`). The
+  decision model says what the words were. Work goes to the job worker through
+  the same `task` tool, checks and questions as any job. A question gets a
+  short written answer above the orb. Words not meant for Voxling start
+  nothing. `OwnJob` keeps a voice that wakes up late from doing the same again.
+  A job's end that the voice does not tell is shown above the orb too.
+  With "Keep stalled jobs moving" off, in Show me how and at a spending limit
+  the user is warned instead, after up to 12 more seconds, and Voxling listens.
+  Speech without a transcript or response gets a local notice. The session
+  duration limit still applies. Stop logs include the reason, elapsed and idle
+  times and activity flags.
 
 - **Screen summary.** At the start of a conversation and whenever another
   window comes to the front, the live session sends the model a short list of

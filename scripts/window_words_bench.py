@@ -12,6 +12,12 @@ it (never printed). The PC is a stand-in (``PC``): six windows in memory with th
 clicks an ``act`` line sends (Win+Up, the title-bar buttons) work on them as they do on Windows. No window of this PC
 is listed, moved or shown. A phrase is right when the window it means, and only that one, ends the way it asks.
 Spending goes to a throwaway ledger.
+
+For each phrase it also prints how long the user waited for the first sign of work (from the end of their words to the
+first sound, step or line above the orb) and the silent turns: turns the service ended with nothing in them, and
+requests or notes it never answered (``Wire``). ``--out`` keeps what went over the connection around each phrase, as
+kinds and times only. Such turns come in spells, so three quiet runs say nothing about them: ``--silent`` makes one, by
+taking every answer of the voice model off the connection and ending its turns with nothing in them.
 """
 from __future__ import annotations
 
@@ -241,6 +247,174 @@ class Elements:
         return None
 
 
+# --------------------------------------------------------------------------- the connection
+
+
+_KNOWN = {"interrupted", "generationComplete", "turnComplete", "inputTranscription", "outputTranscription", "modelTurn"}
+_KNOWN_AROUND = {"serverContent", "toolCall", "usageMetadata", "voiceActivity", "sessionResumptionUpdate"}
+
+
+class Wire:
+    """What goes over the live connection, as (time, kind): the messages out and in, never their content."""
+
+    OUT = "words"  # what counts as an answer: sound, words or a tool call
+
+    def __init__(self) -> None:
+        self.rows: list[tuple[float, str]] = []
+        self.audio_gap = 0.0  # the longest time between two pieces of microphone audio
+        self._audio_at: float | None = None
+
+    def note(self, kind: str) -> None:
+        self.rows.append((time.monotonic(), kind))
+
+    def sent(self, raw: str) -> None:
+        msg = json.loads(raw)
+        live, content = msg.get("realtimeInput") or {}, msg.get("clientContent") or {}
+        if "audio" in live:
+            now = time.monotonic()
+            if self._audio_at is not None:
+                self.audio_gap = max(self.audio_gap, now - self._audio_at)
+            self._audio_at = now
+        elif "video" in live:
+            self.note("> frame")
+        elif "text" in live:
+            self.note("> note")
+        elif live.get("audioStreamEnd"):
+            self.note("> audio end")
+        elif content:
+            self.note("> turn" if content.get("turnComplete") else "> context")
+        elif "toolResponse" in msg:
+            self.note("> result")
+
+    def got(self, raw: Any) -> None:
+        msg = json.loads(raw)
+        content = msg.get("serverContent") or {}
+        kinds = [k for k in ("interrupted", "generationComplete", "turnComplete") if content.get(k)]
+        if (content.get("inputTranscription") or {}).get("text"):
+            kinds.insert(0, "heard")
+        if (content.get("outputTranscription") or {}).get("text") or any(
+                p.get("inlineData") or (p.get("text") and not p.get("thought"))
+                for p in (content.get("modelTurn") or {}).get("parts") or []):
+            kinds.insert(0, self.OUT)
+        elif content.get("modelTurn"):
+            kinds.insert(0, "turn with nothing said")
+        if msg.get("toolCall"):
+            kinds.append("call")
+        if msg.get("voiceActivity"):
+            kinds.append("voice " + str(msg["voiceActivity"].get("type") or msg["voiceActivity"].get("voiceActivityType")))
+        for extra in sorted(set(content) - _KNOWN):  # why a turn ended, when the service says so
+            kinds.append(f"{extra}={json.dumps(content[extra])[:80]}")
+        for extra in sorted(set(msg) - _KNOWN_AROUND):
+            kinds.append(extra)
+        use = msg.get("usageMetadata")
+        if use:  # what the service counted as generated: a turn with nothing in it may still have cost tokens
+            kinds.append("usage in={} out={} thought={} {}".format(
+                use.get("promptTokenCount"), use.get("responseTokenCount"), use.get("thoughtsTokenCount"),
+                " ".join(f"{d.get('modality')}:{d.get('tokenCount')}" for d in use.get("responseTokensDetails") or [])))
+        for kind in kinds:
+            if not (self.rows and self.rows[-1][1] == "< " + kind):  # a run of sound or words is one row
+                self.note("< " + kind)
+
+    def silent(self, since: float) -> tuple[int, int]:
+        """(turns that ended with nothing in them, notes and requests with no answer at all) after ``since``."""
+        empty = unanswered = 0
+        asked = False  # something waits for an answer
+        for _t, kind in (r for r in self.rows if r[0] >= since):
+            if kind in ("< heard", "> note", "> turn"):
+                unanswered += asked and kind != "< heard"
+                asked = True
+            elif kind in ("< " + self.OUT, "< call", "< interrupted"):
+                asked = False
+            elif kind == "< turnComplete" and asked:
+                empty += 1
+                asked = False
+        return empty, unanswered + asked
+
+    def attach(self, backend: Any, silent: bool = False) -> None:
+        wire, opened = self, backend._open
+
+        class Socket:
+            def __init__(self, ws: Any) -> None:
+                self._ws = ws
+
+            def __getattr__(self, name: str) -> Any:
+                return getattr(self._ws, name)
+
+            async def send(self, raw: str) -> None:
+                await self._ws.send(raw)
+                wire.sent(raw)
+
+            async def recv(self) -> Any:
+                raw = await self._ws.recv()
+                try:
+                    wire.got(raw)
+                except (TypeError, ValueError, AttributeError):
+                    pass
+                return raw
+
+        async def open_(**kw: Any) -> Any:
+            ws = await opened(**kw)
+            return Socket(Muted(ws) if silent else ws)
+
+        backend._open = open_
+
+
+class Muted:
+    """A connection whose voice model answers nothing (``--silent``): it hears and writes down what was said, but its
+    sound, words and calls are taken out, and SILENCE_S after the words or a note its turn ends with nothing in it."""
+
+    SILENCE_S = 2.5  # 22 Dec 2026: 1.8 to 3.4 s
+
+    def __init__(self, ws: Any) -> None:
+        self._ws = ws
+        self._next: asyncio.Future | None = None
+        self._end_at: float | None = None
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._ws, name)
+
+    async def send(self, raw: str) -> None:
+        await self._ws.send(raw)
+        msg = json.loads(raw)
+        if (msg.get("realtimeInput") or {}).get("text") or (msg.get("clientContent") or {}).get("turnComplete"):
+            self._end_at = time.monotonic() + self.SILENCE_S
+
+    async def recv(self) -> Any:
+        while True:
+            if self._next is None:
+                self._next = asyncio.ensure_future(self._ws.recv())
+            wait = None if self._end_at is None else max(0.0, self._end_at - time.monotonic())
+            await asyncio.wait({self._next}, timeout=wait)
+            if not self._next.done():
+                self._end_at = None
+                return json.dumps({"serverContent": {"generationComplete": True, "turnComplete": True}})
+            raw, self._next = self._next.result(), None
+            msg = json.loads(raw)
+            calls = (msg.pop("toolCall", None) or {}).get("functionCalls") or []
+            if calls:  # answered here, or the service waits for it
+                await self._ws.send(json.dumps({"toolResponse": {"functionResponses": [
+                    {"id": c.get("id"), "name": c.get("name"), "response": {"error": "not available"}} for c in calls]}}))
+            content = msg.get("serverContent")
+            if content is not None:
+                for key in ("modelTurn", "outputTranscription", "generationComplete", "turnComplete", "interrupted"):
+                    content.pop(key, None)
+                if (content.get("inputTranscription") or {}).get("text"):
+                    self._end_at = time.monotonic() + self.SILENCE_S
+                if not content:
+                    del msg["serverContent"]
+            if msg:
+                return json.dumps(msg)
+
+
+def words_end(pcm: bytes) -> float:
+    """Where the speech in this 16 kHz audio ends, in seconds (a synthesised phrase has silence after it)."""
+    import array
+
+    samples = array.array("h", pcm[: len(pcm) // 2 * 2])
+    last = next((i for i in range(len(samples) - 1, -1, -1) if abs(samples[i]) > 500), len(samples))
+    return last / 16000.0
+
+
 # --------------------------------------------------------------------------- the phrases
 
 
@@ -333,7 +507,7 @@ def stand_ins(pc: PC, calls: list[tuple[str, dict]]) -> dict[str, Any]:
 # --------------------------------------------------------------------------- one conversation
 
 
-async def run_talk(talk: Talk, *, limit: float, secrets: Any) -> dict[str, Any]:
+async def run_talk(talk: Talk, *, limit: float, secrets: Any, silent: bool = False) -> dict[str, Any]:
     from tests.test_brain_loop import FakeCapture, FakeInput, FakeMonitor
     from tests.test_live_session import LiveEventsRecorder
     from voxling.brain.decide import make_decider
@@ -374,7 +548,17 @@ async def run_talk(talk: Talk, *, limit: float, secrets: Any) -> dict[str, Any]:
 
     book = spending.Ledger(folder=Path(os.environ["VOXLING_HOME"]) / f"ledger-{talk.key}-{time.time_ns()}")
     backend = make_live_backend(s, secrets)
+    wire = Wire()
+    wire.attach(backend, silent)
     mic, speaker, ev = nsp.SilentMic(), nsp.TimedSpeaker(), LiveEventsRecorder()
+    signs: list[tuple[float, str]] = []  # what the user could hear or see: a sound, a step, a line above the orb
+    play, shown, told, wrote = speaker.play, ev.live_state, ev.notice, ev.say
+    speaker.play = lambda pcm: (signs.append((time.monotonic(), "sound")), play(pcm))[1]
+    ev.live_state = lambda state, label="": (
+        signs.append((time.monotonic(), "orb: " + label)) if state == "acting" else None, shown(state, label))[1]
+    ev.notice = lambda level, message, hint="": (signs.append((time.monotonic(), "notice")), told(level, message, hint))[1]
+    ev.say = lambda text: (signs.append((time.monotonic(), "text")), lines.append("SHOWN: " + text), wrote(text))[2]
+    ended = [0.0]  # when the user's last words ended
     lines: list[str] = []
     caption = ev.caption
     part = [""]
@@ -424,6 +608,7 @@ async def run_talk(talk: Talk, *, limit: float, secrets: Any) -> dict[str, Any]:
         """Say one line and wait until Voxling has answered and gone quiet; what was said meanwhile."""
         mark = len(lines)
         pcm = phrase_pcm(text, arabic)
+        ended[0] = time.monotonic() + nsp.CHUNK * 3 / 32000.0 + words_end(pcm)
         mic.say(bytes(nsp.CHUNK * 3) + pcm)
         await asyncio.sleep(len(pcm) / 32000.0 + 1.0)
         start, quiet = time.monotonic(), None
@@ -432,7 +617,7 @@ async def run_talk(talk: Talk, *, limit: float, secrets: Any) -> dict[str, Any]:
             busy = (session._model_turn_open or speaker.playing or session._tool_tasks_running()
                     or session.tools.job_running or session.tools.screen_running
                     or session._awaiting  # it reminded the model of an unfinished request
-                    or not any(x.startswith("VOXLING") for x in lines[mark:]))
+                    or not any(x.startswith(("VOXLING", "SHOWN")) for x in lines[mark:]))
             quiet = None if busy else (quiet or time.monotonic())
             if quiet and time.monotonic() - quiet > 5.0:  # its own check for a promise not kept comes 2.5 s later
                 break
@@ -458,10 +643,19 @@ async def run_talk(talk: Talk, *, limit: float, secrets: Any) -> dict[str, Any]:
             placed = pc.state[p.hwnd] == p.want or (  # "the whole display" of apps.arrange looks the same
                 p.want == "maximized" and pc.state[p.hwnd] == "normal" and pc.frames[p.hwnd] == WORK)
             right = placed and set(changed) <= {p.hwnd}
+            sign = next(((t, what) for t, what in signs if t >= ended[0]), None)
+            empty, unanswered = wire.silent(t0)
             results.append({"phrase": p.key, "text": p.text, "right": right, "changed": {
                 WINDOWS[h][1]: st for h, st in changed.items()}, "calls": calls[n:], "said": said,
-                            "seconds": round(time.monotonic() - t0, 1)})
-            print(f"{p.key:18} {'right' if right else 'WRONG'}  {json.dumps(calls[n:], ensure_ascii=False)[:230]}  "
+                            "seconds": round(time.monotonic() - t0, 1), "empty_turns": empty, "unanswered": unanswered,
+                            "first_sign_s": round(sign[0] - ended[0], 2) if sign else None,
+                            "first_sign": sign[1] if sign else "", "audio_gap_s": round(wire.audio_gap, 3),
+                            "notices": [m for _l, m, _h in ev.notices],
+                            "wire": [[round(t - ended[0], 2), k] for t, k in wire.rows if t >= t0]})
+            wire.audio_gap = 0.0
+            ev.notices.clear()
+            print(f"{p.key:18} {'right' if right else 'WRONG'}  first sign "
+                  f"{results[-1]['first_sign_s']} s, silent {empty}+{unanswered}  {json.dumps(calls[n:], ensure_ascii=False)[:230]}  "
                   f"-> {said[-1][:110] if said else ''}", flush=True)
             if not right:  # the next phrase starts from where this one should have ended
                 pc.state.update(before)
@@ -489,7 +683,7 @@ async def main_async(args: argparse.Namespace) -> int:
                 print(f"stopping: ${spent:.2f} spent")
                 break
             try:
-                r = await run_talk(talk, limit=args.limit, secrets=secrets)
+                r = await run_talk(talk, limit=args.limit, secrets=secrets, silent=args.silent)
             except Exception as exc:  # noqa: BLE001 - the other conversations still run
                 print(f"{talk.key}: {type(exc).__name__}: {str(exc)[:200]}")
                 continue
@@ -498,7 +692,10 @@ async def main_async(args: argparse.Namespace) -> int:
             if args.out:
                 Path(args.out).write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
     rows = [p for r in out for p in r["phrases"]]
-    print(f"right {sum(p['right'] for p in rows)}/{len(rows)}   ${spent:.3f}")
+    waits = sorted(p["first_sign_s"] for p in rows if p["first_sign_s"] is not None)
+    print(f"right {sum(p['right'] for p in rows)}/{len(rows)}   ${spent:.3f}   turns with nothing in them "
+          f"{sum(p['empty_turns'] for p in rows)}, unanswered {sum(p['unanswered'] for p in rows)}, first sign of work: "
+          f"median {waits[len(waits) // 2] if waits else '-'} s, longest {waits[-1] if waits else '-'} s")
     return 0
 
 
@@ -509,6 +706,7 @@ def main() -> int:
     p.add_argument("--reps", type=int, default=1)
     p.add_argument("--limit", type=float, default=45.0, help="seconds to wait for each answer")
     p.add_argument("--max-usd", type=float, default=0.4)
+    p.add_argument("--silent", action="store_true", help="the voice model answers nothing: see Muted")
     p.add_argument("--out", default="")
     p.add_argument("--log", default="", help="Voxling's own log of the run, for looking into a miss")
     args = p.parse_args()

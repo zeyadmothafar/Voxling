@@ -537,7 +537,10 @@ class OpenAIRealtimeBackend:
     BACKOFF: tuple[float, ...] = (0.5, 1.0, 2.0, 4.0)  # between reconnect attempts
     MAX_FAILURES = 5  # reconnect attempts in a row before giving up
     RECONNECT_BUDGET = 30.0  # seconds of trying before giving up
-    AUDIO_BACKLOG_BYTES = WIRE_RATE * 2 * 50 // 1000  # ~50 ms of 24 kHz 16-bit mono
+    # Microphone audio waiting for the socket, 2 s at most. It was 50 ms: whenever this program was held up for longer
+    # (a busy PC), the words said meanwhile were dropped. 22 Dec 2026, held up 0.25 s now and then: a third of the
+    # speech never went out, "Teams" was heard as "TeamViewer", and 4 of 7 requests came out right.
+    AUDIO_BACKLOG_BYTES = WIRE_RATE * 2 * 2
     FRAME_INTERVAL_S = FRAME_INTERVAL_S
     FRAME_ASK_GAP_S = FRAME_ASK_GAP_S
     IMAGES_KEEP = IMAGES_KEEP
