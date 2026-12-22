@@ -801,3 +801,45 @@ def test_a_look_finds_the_dummy_event_by_either_name(monkeypatch):
     assert out["ok"] and out["data"]["found"] is True and out["data"]["title"] == "dummy event", out
     out = asyncio.run(desk.runner.call(cc.NAME, {"title": "lunch", "when": "today at 10 pm"}, mode="background"))
     assert out["data"]["found"] is False and out["data"]["title"] == "lunch"
+
+
+# =========================================================================== a call that does not say what to do
+
+
+@pytest.mark.parametrize("said, args, want", [
+    (DELETE, {}, "delete"), ("Cancel my dummy event tonight", {}, "delete"), ("Take the dummy event off my calendar", {}, "delete"),
+    ("Remove the dummy event from my schedule", {}, "delete"), ("Borra el evento dummy event de hoy", {}, "delete"),
+    ("Supprime l'événement dummy event", {}, "delete"), ("Verwijder dummy event van vanavond", {}, "delete"),
+    ("احذف dummy event اليوم", {}, "delete"), ("Delete the dummy event you made", {}, "delete"),
+    ("Move the dummy event to 4 pm", {"new_when": "4 pm"}, "change"), ("Call it Lunch", {"new_title": "Lunch"}, "change"),
+    ("Move the dummy event to 4 pm", {}, "?"), ("انقل dummy event للساعة 4", {}, "?"),
+    ("Delete the budget meeting and make a dummy event at 4 pm", {}, "?"),
+    ("Create an event called dummy event today at 10 pm", {}, ""), ("dummy event tonight at 10", {}, ""), ("", {}, ""),
+    ("Schedule dummy event for tomorrow", {}, ""), ("Pon dummy event mañana a las 4", {}, ""),
+    (DELETE, {"action": "make"}, "make"), ("Make a dummy event", {"action": "delete"}, "delete")])
+def test_what_a_call_without_an_action_means(said, args, want):
+    got, unsaid = ch.settle_action({"title": TITLE, "when": "today at 10 pm", **args}, said, {})
+    assert (got.get("action", ""), unsaid) == (("", ch.UNSAID) if want == "?" else (want, ""))
+
+
+@pytest.mark.parametrize("name", ["Cancel subscription", "Move house", "Delete old files"])
+def test_the_events_own_name_says_nothing_about_what_to_do(name):
+    got, unsaid = ch.settle_action({"title": name, "when": "tomorrow"}, f"I have {name} tomorrow at 5", {})
+    assert "action" not in got and not unsaid
+
+
+def test_a_deletion_without_its_action_never_makes_an_event(monkeypatch):
+    cal = EventWindow([MORNING, LATE])
+    desk = Desk(cal, monkeypatch)
+    launched = []
+    monkeypatch.setattr(events.browsers, "LAUNCH", lambda *a: launched.append(a) or (True, "Opened"))
+    out = desk.say(DELETE, when="today at 10 pm")
+    assert out["ok"] and out["verified"] is True and cal.deleted == [LATE] and len(desk.asked) == 1 and not launched
+    out = desk.say("Move the dummy event to 4 pm", when="today at 10 pm")
+    assert not out["ok"] and "action=change" in out["summary"] and not launched
+
+
+def test_the_answer_to_its_question_needs_no_action():
+    state = {ch.ASKED: {"title": TITLE, "action": "delete"}}
+    assert ch.settle_action({"title": "dummy", "when": "today"}, "the 10 pm one", state)[0]["action"] == "delete"
+    assert "action" not in ch.settle_action({"title": "Lunch", "when": "today"}, "the 10 pm one", state)[0]
