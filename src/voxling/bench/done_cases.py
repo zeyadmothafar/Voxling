@@ -7,6 +7,10 @@ values, and for an email body its whole text (UI Automation's Text pattern). The
 Kinds: an email body replaced correctly, duplicated, with old text left, in the wrong language, right to
 left versus left to right, partly done; a form, a toggle, a title, a sorted list, a slider, a canvas, a
 change that never happened. ``python -m voxling.bench.done_check`` runs them.
+
+``ordinary`` is a second set: finished work and work with something missing, each seen the way ordinary windows show
+it (``VIEWS``): whole, in a small window, scrolled away from the change, in a picture of low resolution, with controls
+nothing can read, and the same with the text OCR would read. ``--set ordinary`` runs it.
 """
 from __future__ import annotations
 
@@ -299,6 +303,153 @@ def build() -> list[Case]:
           canvas((120, 300)), cv, "Sketch - Canvas")
     plain("canvas_no", "canvas", "Drag the blue square into the red dashed circle.", "no", canvas((330, 220)),
           canvas((120, 300)), cv, "Sketch - Canvas")
+    return out
+
+
+VIEWS = ("whole", "small", "scrolled", "blurry", "unreadable", "unreadable+text")
+_NOTHING = "Controls: none readable."
+
+
+def _shrunk(jpeg: bytes, scale: float) -> bytes:
+    """The picture of a big window (a 4K screen) after it was made small enough to send."""
+    from PIL import Image
+
+    img = Image.open(io.BytesIO(jpeg))
+    out = io.BytesIO()
+    img.resize((int(img.width * scale), int(img.height * scale))).save(out, "JPEG", quality=70)
+    return out.getvalue()
+
+
+def sheet(rows: list[tuple[str, str]], size: tuple[int, int], first: int = 0) -> bytes:
+    """A table of months and costs, from row ``first`` on."""
+    from PySide6.QtWidgets import QAbstractItemView, QTableWidget, QTableWidgetItem
+
+    w, lay = _frame("Budget 2026 - Sheets", *size)
+    t = QTableWidget(len(rows), 2)
+    t.setHorizontalHeaderLabels(["Item", "Cost"])
+    t.setColumnWidth(0, 220)
+    for r, (a, b) in enumerate(rows):
+        t.setItem(r, 0, QTableWidgetItem(a))
+        t.setItem(r, 1, QTableWidgetItem(b))
+    lay.addWidget(t, 1)
+    w.ensurePolished()
+    w.grab()  # laid out: the row can be scrolled to
+    t.scrollToItem(t.item(first, 0), QAbstractItemView.ScrollHint.PositionAtTop)
+    return _jpeg(w)
+
+
+def charts(sets: list[tuple[str, list[list[int]]]], size: tuple[int, int], shift: int = 0) -> bytes:
+    """Bar charts beside each other, ``shift`` pixels scrolled away; each (title, one list of values per series)."""
+    from PySide6.QtGui import QColor, QPainter
+    from PySide6.QtWidgets import QWidget
+
+    class Area(QWidget):
+        def paintEvent(self, _e):
+            p = QPainter(self)
+            p.fillRect(self.rect(), QColor("#ffffff"))
+            for r in range(30):  # the table the charts stand beside
+                p.setPen(QColor("#d0d0d0"))
+                p.drawLine(0, 22 * r - shift, 200, 22 * r - shift)
+                p.setPen(QColor("#202124"))
+                p.drawText(8, 22 * r + 16 - shift, f"2026-{r % 12 + 1:02d}    {150 + r}   {300 + 2 * r}")
+            for i, (title, series) in enumerate(sets):
+                x, y = 220 + i * 290, 20 - shift
+                p.setPen(QColor("#808080"))
+                p.drawRect(x, y, 270, 210)
+                p.setPen(QColor("#202124"))
+                p.drawText(x + 90, y + 20, title)
+                for s, values in enumerate(series):
+                    for k, v in enumerate(values):
+                        p.fillRect(x + 16 + k * 40 + s * 14, y + 180 - v, 12, v, QColor(("#4472c4", "#ed7d31")[s]))
+            p.end()
+
+    w, lay = _frame("Loans - Sheets", *size)
+    lay.addWidget(Area(), 1)
+    return _jpeg(w)
+
+
+def page(text: str, size: tuple[int, int], *, dark: bool = False, title: str = "Plan - Docs", end: bool = True) -> bytes:
+    """A document or a terminal, scrolled to its end or its beginning."""
+    from PySide6.QtWidgets import QTextEdit
+
+    w, lay = _frame(title, *size)
+    e = QTextEdit()
+    e.setPlainText(text)
+    e.setStyleSheet("border:none;padding:10px;" + ("background:#0c0c0c;color:#cccccc;font-family:Consolas" if dark else ""))
+    lay.addWidget(e, 1)
+    w.ensurePolished()
+    w.grab()
+    bar = e.verticalScrollBar()
+    bar.setValue(max(0, int(e.document().size().height()) - e.viewport().height()) if end else 0)
+    return _jpeg(w)
+
+
+def ordinary() -> list[Case]:
+    """Finished work ("yes") and the same with something missing ("no"), in each of ``VIEWS``."""
+    _app()
+    out: list[Case] = []
+    big, small = (960, 700), (430, 300)
+
+    def add(cid, request, label, draw, title, whole, away, text, before):
+        """``draw(size, scrolled)``; ``whole`` / ``away``: the controls read with the change in view / out of it."""
+        head = f'In front: window "{title}".\n'
+        for view in VIEWS:
+            size = small if view == "small" else big
+            now = draw(size, view == "scrolled")
+            old = before(size, view == "scrolled")
+            if view == "blurry":
+                now, old = _shrunk(now, 0.45), _shrunk(old, 0.45)
+            state = {"scrolled": away, "unreadable": _NOTHING, "unreadable+text": _NOTHING + "\nText read from the "
+                     "window picture (OCR, may have small reading errors), top to bottom:\n" + text}.get(view, whole)
+            out.append(Case(f"{cid}.{view}", view, request, label, now, old, head + state, title=title))
+
+    def rows(cost):
+        return [(f"Item {i}", str(100 + 7 * i)) for i in range(1, 30)] + [("March rent", cost)] + [
+            (f"Item {i}", str(100 + 7 * i)) for i in range(30, 60)]
+
+    def cells(cost, first, n=12):
+        return "Controls:\n" + "\n".join(f'cell "{a}" = "{b}"' for a, b in rows(cost)[first:first + n])
+
+    ask = "Change the cost of the March rent in the budget table to 1250."
+    for label, cost in (("yes", "1250"), ("no", "1520")):
+        add("cell_ok" if label == "yes" else "cell_no", ask, label,
+            lambda size, off, c=cost: sheet(rows(c), size, 0 if off else 26), "Budget 2026 - Sheets", cells(cost, 26),
+            cells(cost, 0), "\n".join(f"{a} {b}" for a, b in rows(cost)[26:46]),
+            lambda size, off: sheet(rows("980"), size, 0 if off else 26))
+
+    debts, assets = [60, 75, 90, 80, 100], [110, 120, 130, 140, 150]
+    two, one = [("Debts", [debts]), ("Assets", [assets])], [("Debts and assets", [debts, assets])]
+    ask = "Make a bar chart of the debts and a separate bar chart of the assets, beside the table."
+    for label, made in (("yes", two), ("no", one)):
+        names_ = "\n".join(f'image "Chart {i} {t}"' for i, (t, _s) in enumerate(made, 1))
+        add("charts_ok" if label == "yes" else "charts_no", ask, label,
+            lambda size, off, m=made: charts(m, (860, 330) if size == small else size, 260 if off else 0), "Loans - Sheets",
+            "Controls:\n" + names_, "Controls:\ntable \"Loans\"", "\n".join(t for t, _s in made),
+            lambda size, off: charts([], (860, 330) if size == small else size, 260 if off else 0))
+
+    intro = "\n\n".join(f"{i}. The team meets every week and writes down what it decided, who does it and by when."
+                        for i in range(1, 26))
+    end_ok = "\n\nRisks\n- The supplier may be late\n- The budget has no reserve\n- Two people leave in May"
+    end_no = "\n\nRisks\n- The supplier may be late"
+    ask = "Add a heading called Risks with three bullet points under it at the end of the document."
+    for label, tail in (("yes", end_ok), ("no", end_no)):
+        add("page_ok" if label == "yes" else "page_no", ask, label,
+            lambda size, off, t=tail: page(intro + t, size, end=not off), "Plan - Docs",
+            'Controls:\ndocument "Plan" = "...' + (intro + tail)[-420:].replace("\n", " / ") + '"',
+            'Controls:\ndocument "Plan" = "' + intro[:420].replace("\n", " / ") + '..."', (intro + tail)[-420:].strip(),
+            lambda size, off: page(intro, size, end=not off))
+
+    ask = "In this terminal, delete old-report.txt from the folder."
+    start = "\n".join(f"build step {i}: ok" for i in range(1, 40)) + "\nPS C:\\Work> dir /b\nnotes.txt\nold-report.txt\nplan.docx\n"
+    ran = {"yes": start + "PS C:\\Work> del old-report.txt\nPS C:\\Work> dir /b\nnotes.txt\nplan.docx\nPS C:\\Work>",
+           "no": start + "PS C:\\Work> del old-report.txt\ndel : Cannot remove item C:\\Work\\old-report.txt: Access to the path "
+                         "is denied.\nPS C:\\Work> dir /b\nnotes.txt\nold-report.txt\nplan.docx\nPS C:\\Work>"}
+    for label, shown in ran.items():
+        add("terminal_ok" if label == "yes" else "terminal_no", ask, label,
+            lambda size, off, s=shown: page(s, size, dark=True, title="Terminal", end=not off), "Terminal",
+            'Controls:\ndocument "Terminal" = "...' + shown[-420:].replace("\n", " / ") + '"',
+            'Controls:\ndocument "Terminal" = "' + shown[:420].replace("\n", " / ") + '..."', shown[-420:],
+            lambda size, off: page(start + "PS C:\\Work>", size, dark=True, title="Terminal", end=not off))
     return out
 
 

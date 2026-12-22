@@ -62,6 +62,7 @@ from ...win.capture import CaptureError
 from ..stall import run_blocking, within
 from .base import LiveBackend, LiveEvent, LiveUsage, Microphone, Speaker
 from . import done_claim
+from . import final_look
 from . import job_worker
 from . import next_step
 from . import keep_language as keep
@@ -165,6 +166,14 @@ NOT_DONE_TEXT = ("(Voxling: you said it is done, but the screen does not show it
                  "sentence that it is not done yet, then do it another way: a skill if one fits (for example "
                  "office.excel_chart_update for a chart, office.do for anything else in Office), else look at the screen first. Never say it is done "
                  "until a result or a check shows it.)")
+# The same "no" about a window that scrolls (``tools.PART_IN_VIEW``): finished work that is scrolled away looks exactly
+# like work that was never done (22 Dec 2026: 4 of 4 finished changes out of view got a confident no, 20 of 20 in
+# view, also small, blurry or without readable controls, got a yes). So it is looked for first, and never just done again.
+OUT_OF_VIEW_TEXT = ("(Voxling: you said it is done, but the part of the window in view does not show it: \"{request}\". {why}"
+                    "The window scrolls, so it may be further up or down. First bring that place into view (or read it "
+                    "with a skill) and check it. If it is there, tell the user it is done; if the place is in view and "
+                    "it is not there, do it another way. Until then never say it is done, and never do it a second time "
+                    "without looking.)")
 UNCONFIRMED_TEXT = ("(Voxling: you said it is done, but nothing could confirm it: the screen does not show it clearly "
                     "and no result read the change back. Tell the user in one short sentence what you did and that "
                     "you could not confirm it worked. Do not repeat the steps.)")
@@ -491,6 +500,9 @@ class LiveSession:
         self.holds_blind = 0
         self.hold_waits: list[float] = []
         self.task_outcomes: list[str] = []  # how each worker job ended (JobOutcome.outcome)
+        self.final = final_look.FinalLook(self)  # what is there at the end of a request, for all that ask it
+        self._offer_fixes = 0  # corrections of an offer that was no question, in this request
+        self.offers_stopped = 0  # ... of them, those cut off because the model said it starts (the bench reads it)
         self._confirmed_unproven = False  # the next confirmed act finishes a worker job's step: not proof
         self._screen_black = False  # the last frame was all black (protected or exclusive full-screen)
         self._cancel_why = "stop"  # why running tools were cancelled: "stop" (Esc twice) or "takeover"
@@ -1490,7 +1502,11 @@ class LiveSession:
             self._turn_line_n = self._line_n
             if self._handoff_spoke:  # the hand-off was said: from the next turn on, hold
                 self._handoff_turn = self._handoff_spoke = False
-            if self._claim_state == done_claim.RUNNING:
+            if self._claim_state == done_claim.OFFER:
+                self._watch_offer(ended=True)
+            elif self._claim_state == done_claim.PARTIAL:
+                self._watch_claim(ended=True)
+            if self._claim_state in (done_claim.RUNNING, done_claim.OFFER):
                 self._claim_said, self._claim_fixed = "", False  # while a job runs every turn is checked again
             self._awaiting = self._reply_since is not None
             self._turn_ended()
@@ -2000,10 +2016,13 @@ class LiveSession:
     def task_outcome(self, outcome: str, note: str) -> None:
         """A worker job ended (``JobOutcome.outcome``), before its end goes to the model: verified lifts the done
         gate; not_verified, failed and stopped keep it up, so a "done" in the report is stopped and corrected."""
-        state = {"not_verified": done_claim.UNVERIFIED, "failed": done_claim.FAILED,
+        state = {"not_verified": done_claim.UNVERIFIED, "failed": done_claim.FAILED, "incomplete": done_claim.PARTIAL,
                  "stopped": done_claim.FAILED}.get(outcome, "")
         self._claim_state, self._claim_said, self._claim_fixed = state, "", False
         self._claim_what = " ".join(str(note or "").removeprefix("[Voxling] ").split())[:300] if state else ""
+        gone = re.search(r"Missing: .+?(?=\. (?:The worker says|Record|Tell the user)|$)", str(note or ""))
+        if state == done_claim.PARTIAL and gone:
+            self._claim_what = gone.group(0)[:300]
         self._handoff_turn = self._handoff_spoke = False  # the report is a turn of its own
         # A job that stopped for the user's yes: the step they approve runs on confirm, and clicks and keys sent that
         # way are not proof (22 Dec bench: "I have successfully recorded the expense" after a confirmed act).
@@ -2014,6 +2033,9 @@ class LiveSession:
         """After an acting step: is it one the model must not call done (failed, unconfirmed, still running)?"""
         if job_worker.IN_WORKER.get():
             return  # a step of the worker's job: the job's outcome decides (``task_outcome``)
+        if self._choosing():
+            self._expect_offer()  # the user is to choose first: whatever this step was, what comes now is an offer
+            return
         if name == "task":
             if isinstance(result, dict) and result.get("started") is True and self._worker_running():
                 self._claim_state, self._claim_said, self._claim_fixed = done_claim.RUNNING, "", False
@@ -2059,12 +2081,48 @@ class LiveSession:
         self._claim_state, self._claim_said, self._claim_fixed = done_claim.UNCONFIRMED, "", False
         self._claim_what = f"The check of the screen said: {why}" if why else ""
 
+    def _choosing(self) -> bool:
+        """The user is to choose before the work starts, and has not (``Asked.choosing``)."""
+        choosing = getattr(getattr(self.tools, "asked", None), "choosing", None)
+        return bool(choosing()) if callable(choosing) else False
+
+    def _expect_offer(self) -> None:
+        self._claim_state, self._claim_said, self._claim_fixed = done_claim.OFFER, "", False
+        self._claim_what = self.tools.asked.options_note()
+
+    def _watch_offer(self, *, ended: bool = False) -> None:
+        """While a request waits for the user's choice, Voxling's words must offer it and ask. A sentence that says it
+        starts, or takes one by itself, is cut off at once, and a turn that ended with no question gets one (22 Dec
+        2026: "I suggest ...; I'll open its top six stories", and the user had to interrupt). Nothing is held back
+        before it is heard, so an offer that is right sounds as soon as any other answer."""
+        said = " ".join(self._claim_said.split())
+        if self._claim_fixed or not said or self._offer_fixes >= 2 or not self._gate_on():
+            return
+        starts = done_claim.announces(said, ended=ended)
+        if not starts and not (ended and not done_claim.offers(said)):
+            return
+        self._claim_fixed = self._drift_fixed = True
+        self._offer_fixes += 1
+        if starts:
+            self.offers_stopped += 1
+            self.d.speaker.flush()
+            self._hold, self._hold_at, self._hold_text = [], None, ""
+            if not ended:
+                self._drop_audio = self._claim_muted = True
+        log.info("live: the user was to choose, and the model %s; corrected it",
+                 "said it starts" if starts else "asked nothing")
+        text = done_claim.correction(done_claim.OFFER, self._claim_what) + self._language_reminder()
+        if self._tool_tasks:
+            self._lang_pending = (self._lang_pending + " " + text).strip()
+        else:
+            self._spawn(self._send_text_safe(text))
+
     def _gate_on(self) -> bool:
         return bool(getattr(self.d.settings, "live_done_gate", True))
 
     def _claim_guarded(self) -> bool:
-        return (bool(self._claim_state) and not self._claim_fixed and not self._handoff_turn
-                and self._gate_on())
+        return (bool(self._claim_state) and self._claim_state != done_claim.OFFER and not self._claim_fixed
+                and not self._handoff_turn and self._gate_on())
 
     def _hold_audio(self, pcm: bytes, now: float) -> bool:
         """Hold this piece of the model's audio (True) while its words may still claim done (the done gate) or be in
@@ -2095,10 +2153,15 @@ class LiveSession:
         for pcm in held:
             self.d.speaker.play(pcm)
 
-    def _watch_claim(self) -> None:
+    def _watch_claim(self, *, ended: bool = False) -> None:
         """The model tells the user it worked right after a step that failed, is unconfirmed or still runs:
         correct it once, at once (like the language-drift catch)."""
-        if self._claim_fixed or not self._claim_state or not done_claim.claims_done(self._claim_said):
+        if self._claim_state == done_claim.OFFER:
+            self._watch_offer()
+            return
+        if self._claim_fixed or not self._claim_state or not (
+                done_claim.claims_all(self._claim_said, self._claim_what, ended=ended)
+                if self._claim_state == done_claim.PARTIAL else done_claim.claims_done(self._claim_said)):
             return
         self._claim_fixed = self._drift_fixed = True  # one correction a turn: this one ends with the language to keep
         if self._timing is not None:
@@ -2453,6 +2516,7 @@ class LiveSession:
                 self._note_step_state(kind, result)
             steps.append(_step_line(ev, result))
             if steps is self._job_steps:
+                self.final.note(str(ev.name or ""), ev.args, result)
                 self._note_evidence()
             if self._reconnecting:
                 self._away_results += 1  # it goes out once the connection is back and carries the job on
@@ -2526,11 +2590,39 @@ class LiveSession:
         if steps is self._job_steps:
             self._note_step_state(kind, result)
             steps.append(_step_line(ev, result))
+            self.final.note(name, ev.args, result)
             self._note_evidence()
             self._progress += 1
         if isinstance(result.get("needs_confirmation"), dict):
             self._update_state()  # the question shows on the orb at once
         return result
+
+    def look_begin(self) -> dict[str, Any]:
+        """A worker's job starts: what the look at its end compares with (``final_look``)."""
+        return self.final.begin()
+
+    async def final_look(self, begun: Any, job: str, steps: list, *, said_done: bool = True) -> Any:
+        """A worker's job is over: what is there now (``skills.end_state.EndState``)."""
+        return await self.final.look(begun, job, steps, said_done=said_done)
+
+    def proven_at_end(self) -> None:
+        """Everything the request's job changed was read back at its end: no look at the screen is needed after it."""
+        if unverified_change(self._job_steps):
+            self._job_steps.append("check: ok. answered yes: read back at the end of the job")
+            self._note_evidence()
+
+    async def look_for(self, changes: list[str], job: str) -> str:
+        """One look at the window in front for changes nothing can read back: the check's answer, "" for none."""
+        if self._job_screen_checked or self.d.settings.mode not in ("background", "drive"):
+            return ""
+        self._job_screen_checked = True
+        what = "; ".join(x for x in changes if x not in ("act", "screen_job")) or job
+        answer = await self._screen_answer(what)
+        return str((answer or {}).get("answer") or "")
+
+    async def already_done(self, job: str) -> str:
+        """``FinalLook.already_done``, for ``Asked``: a job started again for work that is there."""
+        return await self.final.already_done(job)
 
     def _new_job(self, request: str, *, how: str = "voice", answer: bool = False) -> None:
         self._timing_begin(how, answer)  # before the outcome is reset: the last request's line uses it
@@ -2546,9 +2638,13 @@ class LiveSession:
         self._owed = self._drift_note = ""
         self._drift_notes, self._drift_renewed, self._drift_told, self._drift_due = 0, False, False, None
         self._claim_state, self._claim_said, self._claim_fixed = "", "", False
+        self.final.new_request()
+        self._offer_fixes = 0
         if self._worker_running():  # the user asked something else while a job runs: it is still not done
             self._claim_state = done_claim.RUNNING
             self._claim_what = "Voxling's worker is still doing the job; its result comes when it ends."
+        elif self._choosing():
+            self._expect_offer()  # from their words on: a pick can be announced before any tool call
         self._job_gave_up_checked = False
         self._next_plan, self._strong_mark = None, None
         self.record_outcome("done")  # a new request: how the last one ended is no longer the end
@@ -2942,6 +3038,8 @@ class LiveSession:
                                 tools: int, out_before: int) -> None:
         from ..decide import Question, ask_or_none, yes_no_verdict
 
+        if request == self._job_request and self._choosing():
+            return  # it waits for the user's choice: nothing is left to do now, and no reminder may start it
         try:
             decider = self.d.decider()
         except Exception:
@@ -3010,8 +3108,9 @@ class LiveSession:
                            "what they asked for is done, or asks for a detail it needs for it"),
                 no_means=("it only says which language it will speak, acknowledges or apologises, asks the user "
                           "to repeat the question, or talks about something else")))
-        done = "\n".join(f"- {line}" for line in steps[-12:]) or "- (no tool calls)"
-        context = (f"User's request: {request[:600]}\nSteps done so far:\n{done}\n"
+        now = self.final.state(steps) if request == self._job_request else "Steps done so far:\n" + (
+            "\n".join(f"- {line}" for line in steps[-12:]) or "- (no tool calls)")
+        context = (f"User's request: {request[:600]}\n{now}\n"
                    f"Assistant's words while working: {said_all[-600:]}\nAssistant's last words: {said[:400]}")
         try:
             answers = await within(ask_or_none(decider, None, context, questions), 8.0)
@@ -3031,6 +3130,13 @@ class LiveSession:
                 elif proven:
                     self._show_end(True)  # every change read itself back: no screen check needed
             return
+        if request == self._job_request and not await self.final.still_open(request):
+            self._show_end(True)  # what the job left is all there: nothing to remind the model of
+            return
+        if unverified and request == self._job_request and yes_no_verdict((answers or {}).get("claims_done")) == "yes":
+            # It called an unproven click done ("the email has been sent") and the request is not finished: said again
+            # before a new step, it is cut off (``done_claim``).
+            self.evidence_unconfirmed("the request is not finished, and nothing shows that the last step worked")
         if request == self._job_request and self._timing is not None:
             self._timing.early_stop()
         if self._job_reminders >= JOB_REMINDERS:
@@ -3081,6 +3187,9 @@ class LiveSession:
             text = NEXT_TEXT.format(request=quoted, missing=missing, step=next_step.spoken(step, _TOOL_NAMES))
         else:
             text = UNFINISHED_TEXT.format(request=quoted, missing=missing)
+        end = self.final.end
+        if end is not None and end.there:  # a job already ended: only the rest is left
+            text += f" (There already, read back: {next_step.plain('; '.join(end.there))[:400]}. Never do that again.)"
         await self._send_text_safe(text + self._language_reminder())
 
     async def _ask_for_answer(self, question: str, out_before: int) -> None:
@@ -3107,6 +3216,26 @@ class LiveSession:
         if self._job_screen_checked or request != self._job_request or not self._can_remind(out_before):
             return
         self._job_screen_checked = True
+        # First what can be read back now (an app's window, a file, a setting): it needs no picture, and a picture of
+        # one window says nothing about them (22 Dec: "the workbook is saved" can't be seen in the workbook).
+        try:
+            end = await within(self.final.read_own(), 10.0)
+        except Exception:
+            end = None
+        if self.halted or request != self._job_request:
+            return
+        if end is not None and end.changed and end.complete:
+            log.info("live: an unconfirmed done was read back: all of it is there")
+            self.proven_at_end()
+            self._show_end(True)
+            return
+        result = await self._screen_answer(request)
+        if self.halted:
+            return
+        await self._after_screen_check(request, result, out_before)
+
+    async def _screen_answer(self, request: str) -> dict[str, Any] | None:
+        """The strict check of the window in front: does it show ``request`` done? None: no answer."""
         front = getattr(getattr(getattr(self.tools, "_cache", None), "window", None), "title", "") or ""
         question = {"question": done_question(request, str(front), _layout_asked(request, self._job_steps)),
                     "compare": True, "strict": True}
@@ -3130,11 +3259,12 @@ class LiveSession:
             if self._screen_look is look:
                 self._screen_look = None
             self.tool_ended()
-        if self.halted:
-            return
-        answer = (result or {}).get("answer")
-        log.info("live: screen check after an unconfirmed done: %s in %.2f s", answer or "no answer",
+        log.info("live: screen check after an unconfirmed done: %s in %.2f s", (result or {}).get("answer") or "no answer",
                  time.perf_counter() - started)
+        return result
+
+    async def _after_screen_check(self, request: str, result: dict[str, Any] | None, out_before: int) -> None:
+        answer = (result or {}).get("answer")
         if request != self._job_request:
             return
         if answer != "yes":
@@ -3171,9 +3301,12 @@ class LiveSession:
         self._update_state()
         why = " ".join(str((result or {}).get("why") or "").split())[:200]
         self._timing_reminded()
-        await self._send_text_safe(NOT_DONE_TEXT.format(request=request[:300].replace('"', "'"),
-                                                        why=f"What the screen shows: {why} " if why else "")
-                                   + self._language_reminder())
+        quoted, why = request[:300].replace('"', "'"), f"What the screen shows: {why} " if why else ""
+        if (result or {}).get("hint"):
+            text = OUT_OF_VIEW_TEXT.format(request=quoted, why=why)
+        else:
+            text = NOT_DONE_TEXT.format(request=quoted, why=why)
+        await self._send_text_safe(text + self._language_reminder())
 
     async def _nudge_if_silent(self, progress: int) -> None:
         """Gemini Live sometimes takes a tool result and never answers: the orb then waits for

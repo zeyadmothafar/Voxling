@@ -765,6 +765,12 @@ class Asked:
         held = await self._choice(job)
         if held is not None:
             return (self._whole(held, job), None) if held.answers else (job, self._waiting(held, first=True))
+        if self.lines[-1].used:  # nothing new was said: the same work again, or the rest of it?
+            again = getattr(self.tools.h, "already_done", None)
+            note = await again(job) if callable(again) else ""
+            if note:
+                self.checks.append(("already done", "", time.perf_counter() - started))
+                return job, {"started": False, "status": "already_done", "note": note}
         verdict = Verdict(RUN, "the rest of the job that just ended") if self._carries_on(job) else judge(job, self.lines)
         if verdict.what != RUN and await self._more_words():
             verdict = judge(job, self.lines)
@@ -899,6 +905,22 @@ class Asked:
         return any(sites(line) and (_NEWS_NAMES.search(fold(line)) or "news" in things(fold(line)))
                    for line in read_preferences().splitlines())
 
+    def options_note(self) -> str:
+        """Good options for the request that waits, when Voxling knows some; for a correction (``done_claim``)."""
+        request = self.held.request if self.held is not None else self.lines[-1].text if self.lines else ""
+        if "news" not in things(fold(request)):
+            return ""
+        return f"Good ones: {OFFERS.get(spoken_language(request) or 'en', OFFERS['en'])}."
+
+    def choosing(self) -> bool:
+        """The user is to choose first and has not: their latest words ask for suggestions, or a request is held for
+        them. True from those words on, before any tool call: the live model may announce a pick without one."""
+        if self.held is not None:
+            return not self.held.answers
+        line = self.lines[-1] if self.lines else None
+        return (line is not None and not line.used and self.tools.h.clock() - line.at <= KEEP_S
+                and asks_choice(line.text))
+
     def _waiting(self, held: Held, *, first: bool = False) -> dict:
         lang = spoken_language(held.request) or "en"
         some = f" Good ones: {OFFERS.get(lang, OFFERS['en'])}." if held.news else ""
@@ -907,7 +929,8 @@ class Asked:
                     "ask in one short sentence which option they want, and wait. Do no step of it before that.")
         elif not held.site:
             note = ("Nothing has started: the user asked you to suggest first. Now offer two or three options that fit, "
-                    "each with a reason of a few words, ask which one they want, and stop there. Do no step of the job "
+                    "each with a reason of a few words, ask which one they want, and stop there. Your answer ends with "
+                    "that question: never pick one yourself or say you'll open or start anything. Do no step of the job "
                     "before they answer.")
         else:
             note = ("Nothing has started: the user named no news site. Ask which one they want, offering two or three "

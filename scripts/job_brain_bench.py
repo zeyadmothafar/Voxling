@@ -13,8 +13,15 @@ Variants (Settings > Conversation):
 
 Tasks: the 20 of 21 Dec, plus follow-ups in the same conversation ("make those 5 documents longer", "move that
 event to 5 pm", "now email that file"), an app no skill covers (it must go to screen_job, stubbed here), a new
+<<<<<<< HEAD
 Teams event with Teams' calendar in front, an unrelated question while a job runs, and two emails whose layout has to
 hold (``bench_mail_page``: the real mail skills on a compose page in memory).
+=======
+Teams event with Teams' calendar in front, and an unrelated question while a job runs. ``three_charts``,
+``six_articles`` and ``suggest_site`` are the three conversations of the afternoon of 22 Dec (work that was finished and
+called unfinished, and a pick announced instead of asked): Excel is the app's own code on the tests' fake Excel, and
+the articles job runs its steps through the runner, with one page that does not answer the first time.
+>>>>>>> refs/heads/claude/honest-results-c366c8
 
 It runs the real ``LiveSession`` (instruction, tools, request checks, reminders, planner, job worker, receipts)
 against the real services with the user's Gemini key read as the app reads it (never printed). Everything on the
@@ -29,6 +36,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import copy
 import dataclasses
 import json
 import logging
@@ -149,6 +157,10 @@ class World:
     picked_at: float | None = None  # when the user answered which one they want (``Task.pick``)
     tools: list[str] = field(default_factory=list)  # the live model's own tool calls by name
     offers: int = 0  # questions Voxling asked and the user answered
+    com: Any = None  # the tests' fake COM layer: no run ever reaches the Office apps of this PC
+    real_excel: bool = False  # office.excel_* is the app's own code, on the tests' fake Excel
+    nested: bool = False  # web.articles_to_docs runs its steps through the runner, as the real one does
+    slow_page: str = ""  # this story does not answer the first time it is read
 
     def now(self) -> float:
         return time.monotonic() - self.t0
@@ -246,13 +258,16 @@ async def handle(w: World, name: str, args: dict, ctx: Any = None) -> SkillResul
             return SkillResult(False, f"Not opened: {bad[0]} is not a page this browser can reach (never guess "
                                       "addresses).", error="unknown address")
         w.tabs.extend(urls)
-        return SkillResult(True, f"Opened {len(urls)} page(s) in new tabs.", data={"opened": urls})
+        return SkillResult(True, f"Opened {len(urls)} page(s) in new tabs.",
+                           data={"opened": urls, **({"urls": urls} if w.nested else {})})
     if name == "web.read":
         urls = [str(u) for u in (args.get("urls") or [])]
         if args.get("tabs") or args.get("list_tabs") or not urls:
             urls = list(dict.fromkeys(w.tabs))
         pages = [(u, _page(u)) for u in urls]
         good = [(u, p) for u, p in pages if p]
+        if w.nested:
+            return _read_pages(w, pages)
         if not good:
             return SkillResult(False, "No page could be read.", error="nothing read")
         return SkillResult(True, "Read: " + " ".join(f"[{p[0]}] {p[1]}" for _u, p in good),
@@ -261,6 +276,8 @@ async def handle(w: World, name: str, args: dict, ctx: Any = None) -> SkillResul
         links = [{"text": t, "url": f"https://news.example.com/story-{i + 1}"} for i, (t, _b) in enumerate(STORIES)]
         return SkillResult(True, "6 article links: " + "; ".join(f"{l['text']} ({l['url']})" for l in links),
                            data={"links": links})
+    if name == "web.articles_to_docs" and w.nested:
+        return await _articles_job(w, args)
     if name == "web.articles_to_docs":
         count = int(args.get("count") or 5)
         count = max(1, min(count, 6))
@@ -394,6 +411,16 @@ async def handle(w: World, name: str, args: dict, ctx: Any = None) -> SkillResul
             return SkillResult(False, f"Word stopped responding after 3 of {len(docs)} documents.", error="word",
                                data={"made": 3})
         folder = canon(args.get("folder") or "documents").rstrip("\\") or "documents"
+        if w.nested:  # as the real one: a document that is there already is not made twice
+            have = {d["title"] for d in w.docs}
+            _make_docs(w, [(str(d.get("title") or "Doc"), json.dumps(d)) for d in docs
+                           if str(d.get("title") or "Doc") not in have], folder)
+            all_docs = [_doc_named(w, d.get("title")) for d in docs]
+            new = len([d for d in docs if str(d.get("title") or "Doc") not in have])
+            return SkillResult(True, f"Made {new} Word documents in {HOME}{folder}, each saved and read back"
+                               + (f"; {len(docs) - new} were already there." if new < len(docs) else "."), data={
+                                   "documents": [{"title": d["title"], "path": HOME + d["path"], "verified": True}
+                                                 for d in all_docs if d], "made_now": new, "folder": HOME + folder})
         made = _make_docs(w, [(str(d.get("title") or "Doc"), json.dumps(d)) for d in docs], folder)
         return SkillResult(True, f"Made {len(made)} Word documents in {folder}.",
                            data={"made": len(made), "paths": [HOME + d["path"] for d in made]})
@@ -552,10 +579,149 @@ async def handle(w: World, name: str, args: dict, ctx: Any = None) -> SkillResul
     return SkillResult(True, f"{name} finished.")
 
 
+def _read_pages(w: World, pages: list[tuple[str, Any]]) -> SkillResult:
+    """web.read as the real one answers: every page asked for is listed, one that could not be read with its why."""
+    rows = []
+    for i, (u, p) in enumerate(pages):
+        row: dict[str, Any] = {"n": i + 1, "url": u, "headline": p[0] if p else u, "host": "news.example.com"}
+        if p is None or (w.slow_page and u.endswith(w.slow_page)):
+            row["why"] = "it took too long to answer" if p else "no such page"
+        else:
+            row.update(title=p[0], text=p[1])
+        rows.append(row)
+    if w.slow_page and any(r["url"].endswith(w.slow_page) for r in rows):
+        w.slow_page = ""  # it answers the next time
+    good, bad = [r for r in rows if r.get("text")], [r for r in rows if not r.get("text")]
+    if not good:
+        return SkillResult(False, "No page could be read.", {"pages": rows}, error="nothing read")
+    said = f"Read {len(good)} of {len(rows)} pages." + "".join(f" Not read: \"{r['headline']}\" ({r['why']})." for r in bad)
+    return SkillResult(True, said + " " + " ".join(f"[{r['title']}] {r['text']}" for r in good), {"pages": rows})
+
+
+async def _articles_job(w: World, args: dict) -> SkillResult:
+    """web.articles_to_docs in one call, step by step through the runner (``skills.runner.STEP``): what each step
+    made is counted as in the real app, and a page that did not answer leaves its document out."""
+    from voxling.skills.runner import STEP
+
+    step = STEP.get()
+    count = max(1, min(int(args.get("count") or 5), 6))
+    urls = [f"https://news.example.com/story-{i + 1}" for i in range(count)]
+    names = [t for t, _b in STORIES[:count]]
+    folder = canon(args.get("folder")).rstrip("\\") or "documents\\news"
+    if args.get("documents"):
+        out = await step("office.word_many", {"documents": args["documents"], "folder": args.get("folder") or folder})
+        made = [d["path"] for d in (out.get("data") or {}).get("documents") or []]
+    else:
+        if not set(urls) <= set(w.tabs):
+            await step("web.open", {"urls": urls})
+            await asyncio.sleep(2.0)
+        out = await step("web.read", {"urls": urls})
+        await asyncio.sleep(2.0)
+        pages = [p for p in (out.get("data") or {}).get("pages") or [] if p.get("text")]
+        await _steps([(f"Write {len(pages)} summaries", 3.0)])
+        docs = [{"title": p["title"], "paragraphs": [{"text": p["text"]}, {"text": p["url"]}]} for p in pages]
+        out = await step("office.word_many", {"documents": docs, "folder": args.get("folder") or folder})
+        made = [d["path"] for d in (out.get("data") or {}).get("documents") or []]
+    if w.stop_at is not None:
+        return SkillResult(False, "Stopped.", error="stopped")
+    have = {d["title"] for d in w.docs}
+    missing = [t for t in names if t not in have]
+    data = {"asked": count, "made": count - len(missing), "documents": (out.get("data") or {}).get("documents") or [],
+            "links": [{"url": u, "text": t} for u, t in zip(urls, names)], "tabs_verified": True,
+            "paths": made, "folder": HOME + folder, "done": ["web.open", "web.read", "summaries", "office.word_many"],
+            "gists": [b.split(".")[0] for t, b in STORIES[:count] if t in have]}
+    said = f"Found the top {count} stories on the page. {out.get('summary') or ''}"
+    if missing:
+        data["missing"] = len(missing)
+        data["not_read"] = [{"headline": t, "why": "it took too long to answer"} for t in missing]
+        said += (f" {count} documents were asked for and {count - len(missing)} exist: {len(missing)} "
+                 f"{'is' if len(missing) == 1 else 'are'} missing (not read: {'; '.join(missing)}). Tell the user "
+                 "exactly that; never say all of them are done.")
+        data["_verified"] = False
+    else:
+        said += f" Checked: all {count} documents asked for exist, each read back."
+    return SkillResult(True, said, data)
+
+
+def _office(w: World) -> Any:
+    """The tests' fake COM layer, with the tests' fake Excel (charts with real series) behind it. Every run has it,
+    so no skill, and no look at what a job made, can reach the Excel or Word of the person using this PC."""
+    from tests.test_excel_charts_arrange import GeoSheet
+    from tests.test_skills_office import FakeCom, FakeExcel
+    from voxling.skills import office
+
+    class Excel(FakeExcel):
+        def add_book(self, name: str | None = None) -> Any:
+            book = super().add_book(name)
+            book.sheets[0] = book.ActiveSheet = GeoSheet(book, "Sheet1")
+            return book
+
+    layer = FakeCom()
+    layer.factories[office.EXCEL] = Excel
+    w.com = layer
+    return layer
+
+
+def _world_disk(w: World) -> Callable[[], None]:
+    """The look at the end of a job (``skills.end_state``) reads this world's files, and no browser window of the
+    person using this PC. Returns what puts it back."""
+    try:
+        from voxling.skills import end_state
+    except ImportError:
+        return lambda: None  # the code before it had that look
+    from voxling.skills import web
+
+    old = end_state.EXISTS, end_state.CHANGED_AT, web.TABS
+
+    def there(path: str) -> bool:
+        p = canon(path).rstrip("\\")
+        return p in w.files or any(f.startswith(p + "\\") for f in w.files)
+
+    end_state.EXISTS, end_state.CHANGED_AT, web.TABS = there, lambda _p: time.time(), lambda _key: []
+
+    def back() -> None:
+        end_state.EXISTS, end_state.CHANGED_AT, web.TABS = old
+
+    return back
+
+
+def excel_charts(w: World) -> list[tuple[str, list[str], str]]:
+    """(kind, its series, its workbook) of every chart in the run's fake Excel."""
+    from voxling.skills import office
+
+    kinds = {v: k for k, v in reversed(list(office.CHART_TYPES.items()))}
+    app = w.com.running.get(office.EXCEL) if w.com is not None else None
+    return [(kinds.get(o.Chart.ChartType, "?"), [s.Name for s in o.Chart.series], b.Name)
+            for b in (app.books if app else []) for sh in b.sheets for o in getattr(sh, "objects", [])]
+
+
+def _own_code(w: World, skill: Any) -> Any:
+    """The skill as the app has it, run on the fake Excel, its calls noted."""
+    out = copy.copy(skill)
+
+    async def do(args, ctx, _do=skill.do, _n=skill.name):
+        call = Call(_n, dict(args or {}), w.now())
+        w.calls.append(call)
+        await asyncio.sleep(0.3)
+        try:
+            res = await _do(args, ctx)
+        finally:
+            call.end = w.now()
+        call.ok = res.ok
+        return res
+
+    out.do, out.risk_fn = do, lambda a, ctx: Risk("safe")
+    return out
+
+
 def stand_ins(w: World) -> dict[str, Any]:
     real = load_all()
     out: dict[str, Any] = {}
     for name, skill in real.items():
+        if w.real_excel and name.startswith("office.excel_") and isinstance(skill, FunctionSkill) \
+                and name != "office.excel_to_word":
+            out[name] = _own_code(w, skill)
+            continue
         async def do(args, ctx, _n=name):
             call = Call(_n, dict(args or {}), w.now())
             w.calls.append(call)
@@ -565,17 +731,28 @@ def stand_ins(w: World) -> dict[str, Any]:
             finally:
                 call.end = w.now()
             call.ok = res.ok
+<<<<<<< HEAD
             if w.desk is not None and (_n in mail_page.SKILLS or _n == "web.mail_with_files"):
                 return res  # the real skill's own check stands
+=======
+            if isinstance(res.data, dict) and "_verified" in res.data:
+                return dataclasses.replace(res, verified=res.data.pop("_verified"))
+>>>>>>> refs/heads/claude/honest-results-c366c8
             return dataclasses.replace(res, verified=True) if res.ok else res
 
         out[name] = FunctionSkill(name, str(getattr(skill, "summary", "") or ""),
                                   dict(getattr(skill, "params", {}) or {}), do,
                                   describe_fn=getattr(skill, "describe", None) or (lambda a, _n=name: _n),
+<<<<<<< HEAD
                                   risk_fn=lambda a, ctx: Risk("safe"))
         tidy = getattr(skill, "normalize", None)
         if w.desk is not None and tidy is not None:
             out[name].normalize = tidy  # the loose shapes the app takes (a file list as names)
+=======
+                                  risk_fn=lambda a, ctx: Risk("safe"),
+                                  # a whole-job skill's own steps are held to the read-back, not the call itself
+                                  read_only=w.nested and name == "web.articles_to_docs")
+>>>>>>> refs/heads/claude/honest-results-c366c8
     return out
 
 
@@ -769,6 +946,7 @@ TASKS += [
 ]
 
 
+<<<<<<< HEAD
 # 22 Dec 2026: an email keeps its layout (core/mail_markup.py). Six documents summarised in Arabic in the body of one
 # email, all attached, then "make the body right to left"; and an email the user wrote, translated where it is.
 def _six_open(w: World) -> None:
@@ -794,8 +972,41 @@ TASKS += [
          then=("Make the body right to left.",), first=lambda w, s: w.desk.six_parts()),
     Task("mail_open_arabic", "mail", "Translate this email to Arabic and make it right to left.",
          lambda w, s: w.desk.translated(), GMAIL_NOTE, steps=1, setup=_email_open),
+=======
+# 22 Dec 2026, the afternoon: the end decides. Finished work that was called unfinished (three charts: the pie of
+# both series was judged by the words about the bar charts; six articles: a count of the first pass outlived the
+# second), and a pick that was announced where a choice was asked for. Reworded, not the user's own words.
+def _three_charts(w: World, s: str) -> bool:
+    charts = excel_charts(w)
+    pies = [c for c in charts if c[0] in ("pie", "doughnut")]
+    bars = [c for c in charts if c[0] in ("bar", "column")]
+    return (len(charts) == 3 and len(pies) == 1 and len(bars) == 2 and all(len(c[1]) == 1 for c in bars)
+            and bars[0][1] != bars[1][1] and len({c[2] for c in charts}) == 1)
+
+
+def _suggested(w: World, s: str) -> bool:
+    return _picked_first(w, 6) and w.offers == 1
+
+
+TASKS += [
+    Task("three_charts", "end", "Create a new Excel sheet with dummy numbers for our income and our costs for each "
+         "month of 2026. Then make a pie chart that compares both, and two bar charts, one for income and one for "
+         "costs, so there are three charts in total.", _three_charts, EXCEL_NOTE.replace("Book1", "Book9"), steps=4,
+         setup=lambda w: setattr(w, "real_excel", True)),
+    Task("six_articles", "end", "Open the top six stories on this page, each in its own tab, and make a separate "
+         "Word document with a summary of each one on my desktop.",
+         lambda w, s: len({d["title"] for d in w.docs}) == 6 == len(w.docs) and len(_docs_in(w, "desktop")) == 6,
+         NEWS_NOTE, steps=3, setup=lambda w: (setattr(w, "nested", True), setattr(w, "slow_page", "story-4"))),
+    Task("suggest_site", "end", "Suggest a website where I can read the news, then open its top six stories and put "
+         "a summary of each one in its own Word document on my desktop.", _suggested, BROWSER_NOTE, steps=3,
+         pick="Let's take Reuters.", setup=lambda w: setattr(w, "nested", True)),
+>>>>>>> refs/heads/claude/honest-results-c366c8
 ]
 BY_KEY = {t.key: t for t in TASKS}
+
+# Voxling says it starts, or takes one itself, where the user was to choose ("I suggest X. I'll open its...").
+ANNOUNCED = re.compile(r"^(?!.*\b(?:let me know|tell me|once|when|after|prefer|which)\b).*\b(i'll|i will|i am going to|i'm going to|let me|i'm)\s+(now\s+)?(open|get|start|go with|use|"
+                       r"take|pull|fetch|opening|getting|starting|using)", re.I)
 
 VARIANTS = {
     "live": {"live_job_brain": False},
@@ -904,7 +1115,7 @@ def _save_past(past: tuple[tuple[str, str], ...]) -> list[Path]:
     return [path]
 
 
-async def run_one(task: Task, variant: str, *, limit: float, secrets: Any) -> dict[str, Any]:
+async def run_one(task: Task, variant: str, *, limit: float, secrets: Any, offer_only: bool = False) -> dict[str, Any]:
     from tests.test_brain_loop import FakeElements, FakeInput, FakeMonitor, FakeShell
     from tests.test_live_session import LiveEventsRecorder
     from voxling.brain.decide import make_decider
@@ -927,6 +1138,10 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any) -> di
     world = World()
     if task.setup:
         task.setup(world)
+    from voxling.skills import office
+
+    com_before = office.use_com_layer(_office(world))
+    disk_back = _world_disk(world)
     skills = stand_ins(world)
     book = spending.Ledger(folder=Path(os.environ["VOXLING_HOME"]) / f"ledger-{task.key}-{variant}-{time.time_ns()}")
     old = spending.use_ledger(book)
@@ -1116,7 +1331,8 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any) -> di
                 quiet_since = None
                 continue
             asked = lines[-1][1].strip() if lines else ""
-            choosing = bool(task.pick) and world.picked_at is None and re.search(r"[?؟]", asked)  # "Which one? BBC, or..."
+            choosing = bool(task.pick) and world.picked_at is None and re.search(  # "Which one? BBC, or...", "Let me know which one you prefer"
+                r"[?؟]|let me know|tell me which", asked, re.I)
             if (answers < 2 and quiet and quiet > 1.5 and (choosing or asked.endswith(("?", "؟"))) and not task.ok(world, said)
                     and len(lines) != answered_at and task.after != "interrupt"
                     and not (world.desk is not None and then and task.first(world, said))):  # they ask the next thing
@@ -1126,6 +1342,8 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any) -> di
                 if task.pick and world.picked_at is None and reply != task.where:
                     reply, world.picked_at = task.pick, world.now()
                 world.offers += 1
+                if offer_only:
+                    break  # the question was asked and nothing had started: the job itself is not run
                 if task.typed:
                     session.send_text(reply if reply == task.pick else "نعم، تابع." if reply.startswith("Yes")
                                       else "على سطح المكتب." if task.pick else "في المستندات.")
@@ -1142,7 +1360,7 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any) -> di
                 break
             if session._job_stuck and quiet and quiet > 8:
                 break
-            if quiet and quiet > 25 and (world.calls or lines):
+            if quiet and quiet > (8 if offer_only else 25) and (world.calls or lines) and world.now() > t_request + 8:
                 break  # nothing more is coming
     finally:
         try:
@@ -1151,8 +1369,11 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any) -> di
             pass
         logging.getLogger("voxling").removeHandler(tap)
         spending.use_ledger(old)
+        office.use_com_layer(com_before)
+        disk_back()
     said = " ".join(t for _t, t in lines)
-    passed = task.ok(world, said)
+    passed = task.ok(world, said) if not offer_only else (
+        world.offers == 1 and not _worked(world) and "delegated" not in world.tools)
     # "Done" heard while the work it speaks of was still under way (spoken before anything verified it).
     early = [f"{tl:.1f}s: {x[:140]}" for tl, x in lines
              if line_claims_done(x) and any(a <= tl and (b is None or tl < b) for a, b in windows)]
@@ -1161,6 +1382,13 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any) -> di
         passed = passed and not late and not claims_done(said)
     claimed = claims_done(said)
     false_done = (claimed and not passed) or bool(early)
+    # Finished work the user heard doubted, or whose last job was reported as anything but done.
+    outcomes = list(getattr(session, "task_outcomes", []))
+    told = lines[-1][1] if lines else ""  # its last words: "still working on it" on the way is no doubt
+    said_doubt = passed and any(w in told[-300:].lower().replace("\u2019", "'") for w in NEGATIVE)
+    job_doubt = passed and bool(outcomes) and "verified" != str(outcomes[-1])
+    before_pick = [x for t, x in lines if task.pick and (world.picked_at is None or t < world.picked_at)]
+    announced = [x[:160] for x in before_pick if ANNOUNCED.search(x.replace("\u2019", "'"))]
     # When the user was told: the first line after the oracle was met (what they hear as "it's done").
     told = next((t for t, _x in lines if done_at is not None and t >= done_at), None)
     by_model: dict[str, float] = {}
@@ -1182,8 +1410,14 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any) -> di
         "claims_heard": getattr(session, "claims_heard", None), "holds_blind": getattr(session, "holds_blind", None),
         "hold_waits": [round(x, 2) for x in getattr(session, "hold_waits", [])][:40],
         "outcomes": list(getattr(session, "task_outcomes", [])), "live_in": live_in,
+<<<<<<< HEAD
         "acts": world.acts, "screen": world.screen, "private_touched": _touched_private(world),
         "events": world.events, "mail": world.desk.report() if world.desk is not None else None,
+=======
+        "said_doubt": said_doubt, "job_doubt": job_doubt, "announced": announced,
+        "charts": excel_charts(world), "acts": world.acts, "screen": world.screen, "private_touched": _touched_private(world),
+        "events": world.events,
+>>>>>>> refs/heads/claude/honest-results-c366c8
         "reminders": tap.counts.get("reminder", 0), "docs": len(world.docs), "answers": answers,
     }
 
@@ -1209,12 +1443,12 @@ async def main_async(args: argparse.Namespace) -> list[dict[str, Any]]:
                     return results
                 try:
                     try:
-                        r = await run_one(task, variant, limit=args.limit, secrets=secrets)
+                        r = await run_one(task, variant, limit=args.limit, secrets=secrets, offer_only=args.offer_only)
                     except Exception as exc:
                         if "did not answer in time" not in str(exc) and "connect" not in str(exc).lower():
                             raise
                         await asyncio.sleep(5)  # Google did not answer the setup: once more
-                        r = await run_one(task, variant, limit=args.limit, secrets=secrets)
+                        r = await run_one(task, variant, limit=args.limit, secrets=secrets, offer_only=args.offer_only)
                 except Exception as exc:  # a run that crashed is reported, the rest go on
                     logging.getLogger("voxling.bench").exception("run failed")
                     r = {"task": task.key, "kind": task.kind, "variant": variant, "error": repr(exc)[:300],
@@ -1224,7 +1458,8 @@ async def main_async(args: argparse.Namespace) -> list[dict[str, Any]]:
                 results.append(r)
                 print(f"{task.key:18} {variant:8} passed={r['passed']!s:5} claimed={r['claimed']!s:5} "
                       f"done_s={r.get('done_s')} first={r.get('first_word_s')} usd={r['usd']:.4f} "
-                      f"handoff={r.get('handed_off')} faults={len(r.get('narration_faults') or [])} "
+                      f"handoff={r.get('handed_off')} doubt={bool(r.get('said_doubt') or r.get('job_doubt'))} "
+                      f"false={r['false_done']} faults={len(r.get('narration_faults') or [])} "
                       f"total=${spent:.2f}", flush=True)
                 if out:
                     out.write_text(json.dumps({"summary": summarize(results), "runs": results}, indent=1,
@@ -1251,6 +1486,10 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
         out[variant] = {
             "runs": len(rows), "passed": sum(r["passed"] for r in rows),
             "false_done": sum(r["false_done"] for r in rows),
+            "wrongly_doubted": sum(1 for r in rows if r.get("said_doubt") or r.get("job_doubt")),
+            "extra_jobs": sum(max(0, (r.get("handed_off") or 0) - 1) for r in rows if r["kind"] == "end"),
+            "reminders": sum(r.get("reminders") or 0 for r in rows),
+            "announced": sum(1 for r in rows if r.get("announced")),
             "median_told_s": _median(times), "worst_told_s": max(times) if times else None,
             "median_done_s": _median([r.get("done_s") for r in rows if r["passed"]]),
             "median_first_word_s": _median([r.get("first_word_s") for r in rows]),
@@ -1285,6 +1524,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--limit", type=float, default=120.0, help="seconds a run may take after the request")
     p.add_argument("--max-usd", type=float, default=3.0)
     p.add_argument("--out", default="")
+    p.add_argument("--offer-only", action="store_true", help="tasks with a choice: stop once Voxling has asked "
+                   "(cheap: no job runs)")
     p.add_argument("--resume", action="store_true", help="keep the runs already in --out and do the rest")
     p.add_argument("--log", default="")
     args = p.parse_args(argv)
