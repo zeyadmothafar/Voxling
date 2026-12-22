@@ -190,6 +190,13 @@ draft releases.
 
 ### Fixed
 
+- **Forms and new entries in any app are filled in reliably, and "done" is only
+  said once it shows.** "Add an expense of 42 dollars for Taxi and save it", in
+  an app Voxling has no special skill for, now goes to the part of Voxling that
+  sees the window and checks its own work. In about half of the tries it used to
+  click by itself and say "I've added it" too early. After its own clicks and
+  typing, Voxling now looks before you hear "done". Single steps ("press OK",
+  "scroll down") start as fast as before.
 - **A request is no longer lost when the voice says nothing.** Now and then
   Google's voice model answers a request with nothing at all. Voxling used to
   wait about 20 to 40 seconds and then say that nothing had changed. Now it asks once

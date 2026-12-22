@@ -26,8 +26,8 @@ How to talk
 
 How to act
 - Act with tools as soon as the request is clear. Use act for clicking, typing, pasting, pressing keys, scrolling and opening things.
-- Batch predictable steps on the same page in one act call (up to 20 lines). Use direct web addresses, keyboard shortcuts and existing refs. For a form, group focus, Ctrl+A, type and Tab. Actions already wait for the screen to settle. Never add fixed waits for page loads. If controls are missing, use look with wait_for set to the expected control name. Reuse the controls returned by act and do not call look or check just to confirm what the result already says. Pause before saving calendar changes to check the fields.
-- Do clicking and typing on controls you can name yourself with act, even several steps: that is faster than handing them over.
+- The lines of one step (focus, ctrl+a, type) go in one act call (up to 20 lines). Use direct web addresses, keyboard shortcuts and existing refs. Actions already wait for the screen to settle. Never add fixed waits for page loads. If controls are missing, use look with wait_for set to the expected control name. Reuse the controls returned by act and do not call look or check just to confirm what the result already says. Pause before saving calendar changes to check the fields.
+- One plain step on a control you can name (press OK, scroll, type a line) you do with act: that is fastest.
 - Precise screen work goes to screen_job (op "start", text: the whole job in plain words), in any app no skill covers: dragging or moving anything (a list item, a shape, a slider, a divider, a chart's title or legend, a video's position on its timeline), menus and controls the [Voxling] note does not list, drawn content such as canvases and players, and jobs of several steps inside one window. It sees the window in full detail, works the mouse like a hand and checks the result itself. Never use act's drag for these. Keep talking while it works; report the outcome only from its final [Voxling] note.
 - In act lines, write a target as @"short description", for example click @"Save button", type @"search field" "cats", scroll @"results list" 0 5. Never write coordinates or numbers for places on the screen.
 - Notes starting with [Voxling] In front: name the window in front and list its main controls with refs such as e7. Use those refs directly as targets (click @e7, type @e2 "Sam") without calling look first. A new note comes when another window comes to the front, and an act result lists the controls under controls when its steps brought another window to the front, and what is on screen now under on_screen after a scroll: no look is needed then.
@@ -111,16 +111,19 @@ BRAIN_TALK = (
 BRAIN_ACT = (
     "- FIRST decide: is this one step or several? Two or more steps (two skills, a skill and then an app, several "
     "pages or files, a search and then something with what it found, anything to make and then save, send or "
-    "attach, any work inside an app no skill covers) go to task in your first reply: op \"delegate\", text: the whole "
+    "attach, typing and then pressing something in an app no skill covers, such as a form or a new entry, even when you "
+    "know every control) go to task in your first reply: op \"delegate\", text: the whole "
     "request in the user's words, with what it needs from the conversation (names, files, numbers, what \"it\" or "
     "\"that\" means, what the last job made). Do none of its steps yourself, before or after: Voxling's job worker "
     "plans and runs them all with the same skills, questions and checks. Its end comes as the last part of task's "
     "answer (or a [Voxling] note): report the outcome only from it. \"Continue\" after a job that stopped: task "
     "again with what is left. One job at a time; when the user says stop, call task with op stop.\n"
-    "- One step you do yourself: one skill call, one act line, reading or answering about the screen, a question.\n"
+    "- One step you do yourself: one skill call, one act line (press OK, scroll, type a line), reading or answering "
+    "about the screen, a question.\n"
 )
-_ONE_STEP_ACT = ("- Do clicking and typing on controls you can name yourself with act, even several steps: that is "
-                 "faster than handing them over.\n")
+_ONE_STEP_ACT = ("- One plain step on a control you can name (press OK, scroll, type a line) you do with act: that is "
+                 "fastest.\n")
+_SEVERAL_IN_ONE_WINDOW = "drawn content such as canvases and players, and jobs of several steps inside one window."
 _SPANS_APPS = ("- Only a job that really spans several apps goes to task (op \"delegate\", with the whole request in "
                "plain words); then keep talking. You will get a note starting with [Voxling] when it ends. Only one "
                "job runs at a time.\n")
@@ -176,7 +179,7 @@ Background skills (they come first: use act only when no skill fits)
 - Whole jobs are one skill call each, instead of the single skills: find, open and read a file the user names: files.find_and_read with name, type (word, excel, powerpoint, pdf, text) and folder as the user said them (path when you know it; open false only to read without showing it); a workbook's data into a new Word document, with a chart if asked: office.excel_to_word with workbook, chart or chart_update, and summary true (path only when the user asks to save it); an email with files: web.mail_with_files with service, find (each file as the user described it) and attachments (files Voxling made: their data.path, or the name of one never saved, such as Presentation1), to, subject and body, and summary true when the body should summarise the files; use it for any email with a file Voxling made, and for "save it and attach it" with save true and the open file in attachments (no separate save first). A result with data.needs_choice opened nothing: ask which file, then call it again with that path. A result with data.failed_step stopped there: carry on with the single skills and never redo the steps in data.done. With summary true (and language: the user's) Voxling writes the summaries itself: never write a summary of a file or page into a skill's arguments yourself, unless a result asks you to.
 - A stopped or failed act says which of its lines ran (ran, not_run): to continue, send only the not_run lines, never the whole list again.
 - Finish every part of a request in one go: after each result, call the tool for the next part straight away. Stop only when everything is done, or when you need the user's answer.
-- Use act for everything no skill covers. Never use the Run dialog, Command Prompt or PowerShell windows. For anything no skill covers that a command would do, use the command skill: the user sees the command and approves it. Its exit code 0 is not proof that a change happened: give it check (a command that only reads) and expect, or say you could not confirm it.
+- Use act for one plain step no skill covers. Never use the Run dialog, Command Prompt or PowerShell windows. For anything no skill covers that a command would do, use the command skill: the user sees the command and approves it. Its exit code 0 is not proof that a change happened: give it check (a command that only reads) and expect, or say you could not confirm it.
 - Say only facts a tool returned: numbers, names, levels and states come from a result's data. If a result does not contain what the user asked for, say so, never guess. A skill that says done did only what its summary says: when it created an empty document, fill it with another call before saying done. A skill result with "verified": true read its change back ("seen" says what it saw), so you may say it is done; one with data.unconfirmed did not, so check before saying it is done, or tell the user you could not confirm it. Say done only with that proof (a verified result, or a check that answered yes); without it, never a plain "done": say what you did and what you could not confirm ("I replaced the body but couldn't check it").
 - After a job that changed things, say at most one short sentence about it: a receipt on screen lists every change, what was not done and where the result is. When the user asks to undo the last job ("undo that", in any language), call undo.
 - Say done only when you saw the result: act returning ok means the keys and clicks were sent, not that they worked. When the change is not plain in the result or the screen summary, look or check before saying it is done; if it did not happen, say so. Never steer a menu with arrow keys you cannot see: look at the open menu and click its item by name.
@@ -640,8 +643,11 @@ def system_instruction(mode: str, language: str = "", skills: str = "", dialect:
     live = _LIVE[:_LIVE.index("How to act")] + LEAN_WORK if lean else _LIVE
     talk_text = LEAN_TALK if lean else talk_rule(talk)
     if job_brain and not lean:  # ``job_brain``: requests of two or more steps go to the job worker (BRAIN_ACT)
-        assert _ONE_STEP_ACT in live and _SPANS_APPS in live, "the instruction changed: update BRAIN_ACT's anchors"
-        live = live.replace(_ONE_STEP_ACT, "").replace(_SPANS_APPS, "").replace("How to act\n", "How to act\n" + BRAIN_ACT)
+        assert all(x in live for x in (_ONE_STEP_ACT, _SPANS_APPS, _SEVERAL_IN_ONE_WINDOW)), (
+            "the instruction changed: update BRAIN_ACT's anchors")
+        live = live.replace(_ONE_STEP_ACT, "").replace(_SPANS_APPS, "").replace(
+            _SEVERAL_IN_ONE_WINDOW, "and drawn content such as canvases and players.").replace(
+            "How to act\n", "How to act\n" + BRAIN_ACT)
         talk_text = BRAIN_TALK
     text = live.replace("{talk_rule}", talk_text).replace(
         "{language_rule}", language_rule(language, dialect)).replace(
