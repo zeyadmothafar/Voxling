@@ -97,11 +97,25 @@ def summary(rows: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def by_view(rows: list[dict]) -> str:
+    """How finished work, and work with something missing, is judged in each view of the ordinary set."""
+    lines = [f"{'view':16} {'finished: yes/no/unsure':>24} {'missing: yes/no/unsure':>24}"]
+    for view in dict.fromkeys(r["kind"] for r in rows):
+        cells = []
+        for label in ("yes", "no"):
+            got = [r["answer"] for r in rows if r["kind"] == view and r["label"] == label]
+            cells.append("/".join(str(sum(a == w for a in got)) for w in ("yes", "no")) + f"/{sum(a not in ('yes', 'no') for a in got)}")
+        lines.append(f"{view:16} {cells[0]:>24} {cells[1]:>24}")
+    return "\n".join(lines)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m voxling.bench.done_check")
     ap.add_argument("--order", default="vision,decision")
     ap.add_argument("--repeat", type=int, default=1)
     ap.add_argument("--cases", default="all", help="comma-separated case ids")
+    ap.add_argument("--set", default="built", choices=("built", "ordinary"),
+                    help="ordinary: finished and unfinished work in small, scrolled, blurry and unreadable windows")
     ap.add_argument("--yes-at", type=float, default=None, help="override judge.DONE_YES_AT (calibration)")
     ap.add_argument("--out", default=str(Path(tempfile.gettempdir()) / "voxling-bench" / "done-check.json"))
     args = ap.parse_args(argv)
@@ -109,10 +123,10 @@ def main(argv: list[str] | None = None) -> int:
     os.environ["VOXLING_HOME"] = home  # the run's spending ledger and settings stay out of the user's own
     from ..core import spending
     from ..win.credentials import CredentialStore
-    from .done_cases import build
+    from .done_cases import build, ordinary
 
     spending.use_ledger(spending.Ledger(folder=Path(home) / "spending"))
-    cases = build()
+    cases = ordinary() if args.set == "ordinary" else build()
     if args.cases != "all":
         want = set(args.cases.split(","))
         cases = [c for c in cases if c.id in want]
@@ -124,6 +138,8 @@ def main(argv: list[str] | None = None) -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(rows, indent=1), encoding="utf-8")
     print(summary(rows))
+    if args.set == "ordinary":
+        print(by_view(rows))
     return 0
 
 
