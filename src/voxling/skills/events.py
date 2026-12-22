@@ -981,7 +981,7 @@ register(FunctionSkill(
         "location": {"type": "string", "maxLength": 300},
         "details": {"type": "string", "maxLength": MAX_DETAILS},
         "action": {"type": "string", "enum": ["make", "delete", "change"],
-                   "description": "Default make. delete or change: an event that is there; title and when are its "
+                   "description": "Always say which. delete or change: an event that is there; title and when are its "
                                   "name, day and time as they are now."},
         "new_when": {"type": "string", "maxLength": 200,
                      "description": "change: the user's own words for the new day and time."},

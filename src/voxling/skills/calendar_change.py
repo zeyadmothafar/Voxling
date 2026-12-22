@@ -652,6 +652,53 @@ def _answer(ctx: SkillContext, action: str, title: str) -> dict[str, Any]:
     return out
 
 
+# What the user wants done with the event, in the words of the request (``normalize``d, without the event's name).
+_SAY_DELETE = re.compile(
+    r"\b(?:delet(?:e|ing)|remov(?:e|ing)|cancel(?:l?ing)?|eras(?:e|ing)|get rid of|take (?:it|that|this|the [\w ,]{1,40}?) off|"
+    r"borr(?:a|ar|e|alo|ala)|elimin(?:a|ar|e|alo|ala)|cancel(?:a|ar|e|alo|ala)|quit(?:a|ar|e|alo|ala)|"
+    r"supprim(?:e|er|ez)|efface(?:r|z)?|annul(?:e|er|ez)|enleve(?:r|z)?|retire(?:r|z)?|"
+    r"verwijder(?:en)?|wis(?:sen)?|annule(?:er|ren)|schrap(?:pen)?)\b|"
+    r"(?<!\w)(?:احذف|تحذف|امسح|تمسح|الغ|الغي|تلغي|شيل|تشيل|ازل|تزيل)(?:ه|ها|ي|لي)?(?!\w)")
+_SAY_CHANGE = re.compile(
+    r"\b(?:mov(?:e|ing)|reschedul(?:e|ing)|renam(?:e|ing)|postpon(?:e|ing)|chang(?:e|ing)|shift|push|bring forward|"
+    r"muev(?:e|elo|ela)|mover(?:lo|la)?|cambi(?:a|ar|e|alo|ala)|renombr(?:a|ar|e|alo|ala)|aplaz(?:a|ar)|pospon(?:er)?|"
+    r"deplace(?:r|z)?|renomme(?:r|z)?|reporte(?:r|z)?|decale(?:r|z)?|change(?:r|z)|modifie(?:r|z)?|"
+    r"verplaats(?:en)?|verzet(?:ten)?|hernoem(?:en)?|wijzig(?:en)?|verander(?:en)?)\b|"
+    r"(?<!\w)(?:انقل|تنقل|غير|تغير|اجل|تاجل|سمي|عدل|تعدل)(?:ه|ها|ي|لي)?(?!\w)")
+_SAY_MAKE = re.compile(
+    r"\b(?:make|making|create|creating|add|put|book|set|new|another|remind|invite|arrange|organi[sz]e|plan|block|"
+    r"(?<!my )(?<!the )(?<!your )schedule|"
+    r"crea(?:r|me|lo)?|anad(?:e|ir)|agreg(?:a|ar)|pon(?:er|me)?|nuev[oa]|program(?:a|ar)|"
+    r"creer|creez|cree|ajoute(?:r|z)?|met(?:s|tre|tez)|nouve(?:au|l|lle)|planifie(?:r|z)?|"
+    r"maak|maken|voeg|zet|nieuwe?|inplannen|boek)\b|"
+    r"(?<!\w)(?:اعمل|سوي|انشئ|انشا|اضف|ضيف|حط|ضع|جديد|جديده|احجز|سجل)(?:ه|ها|ي|لي)?(?!\w)")
+UNSAID = ("Nothing was done: the user's words are about deleting or changing an event, and this call does not say which. Call "
+          f"{NAME} again with action=delete, action=change (with new_when or new_title), or action=make for a new event.")
+
+
+def settle_action(args: dict[str, Any], request: str, opened: Any = None) -> tuple[dict[str, Any], str]:
+    """A call without ``action`` means a new event only when the user's words don't say otherwise: "Delete the dummy
+    event" came without it and would have made a second one (22 Dec). The call with its action, and what to tell the
+    model when the words leave it open. A deletion still asks the user."""
+    if args.get("action"):
+        return args, ""
+    if args.get("new_when") or args.get("new_title"):
+        return {**args, "action": "change"}, ""
+    title = " ".join(str(args.get("title") or "").split())
+    asked = opened.get(ASKED) if isinstance(opened, dict) else None
+    if isinstance(asked, dict) and title and (cc.title_in(asked["title"], title) or cc.title_in(title, asked["title"])):
+        return {**args, "action": asked["action"]}, ""  # the answer to its own question
+    words, name = normalize(request), normalize(title)
+    if name:
+        words = re.sub(rf"(?<!\w){re.escape(name)}(?!\w)", " , ", words)
+    delete, change = bool(_SAY_DELETE.search(words)), bool(_SAY_CHANGE.search(words))
+    if not delete and not change:
+        return args, ""
+    if delete and not change and not _SAY_MAKE.search(words):
+        return {**args, "action": "delete"}, ""
+    return args, UNSAID
+
+
 def _new_time(args: dict[str, Any], old: datetime) -> tuple[datetime, int]:
     """The new start in the user's words (a day without a time keeps the time, a time without a day keeps the day),
     and the new length in minutes when they gave an end (0 = as it was)."""
