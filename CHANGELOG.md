@@ -167,6 +167,13 @@ draft releases.
 
 ### Fixed
 
+- **Apps open at a size you can work in, and window commands work.** Excel,
+  Word, PowerPoint and other apps you work in now open maximised when Voxling
+  starts them, on the screen you are using. Small tools such as Calculator keep
+  their size, and so does anything you already had open. "Maximise it", "make
+  Excel full screen", "minimise that" and "put it back" act on the window you
+  mean, by voice or typed, also in Arabic, and Voxling tells you what really
+  happened.
 - **Long lists are readable.** In a list taller than the screen, such as the
   Gemini voices, the last names were drawn on top of the first ones. Every
   dropdown, and the tray menu on a small screen, is now one column that scrolls
