@@ -158,6 +158,11 @@ draft releases.
 
 ### Fixed
 
+- **A new Excel sheet opens alone.** When another program was using Excel in the
+  background, Voxling could join that hidden Excel and bring its workbooks onto
+  your screen. It now only uses an Excel, Word or PowerPoint that you have open
+  yourself, or starts a fresh one. PowerPoint can only run once, so if another
+  program is using it, Voxling leaves it alone and tells you.
 - **A slip into another language no longer costs you the answer.** If Voxling
   starts in the wrong language it stops at once, usually before you hear it,
   and answers your question in yours, with no apology and without you asking
