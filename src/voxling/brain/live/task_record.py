@@ -93,10 +93,12 @@ class TaskRecord:
             _add(self.unverified, what)
         data = res.get("data") if isinstance(res.get("data"), dict) else {}
         title = " ".join(str(data.get("title") or args.get("title") or "").split()).casefold()
+        action = str(args.get("action") or "")
         if name == "office.calendar_event" and verdict is False and title:
-            self.unseen_events[title] = what
-        elif name == "office.calendar_check" and data.get("found") is True:
-            line = self.unseen_events.pop(title, "")  # saved but not confirmed then, seen on the calendar now
+            self.unseen_events[f"-{title}" if action == "delete" else title] = what
+        elif name == "office.calendar_check" and isinstance(data.get("found"), bool):
+            # Saved but not confirmed then, seen on the calendar now; or deleted but not confirmed, and gone now.
+            line = self.unseen_events.pop(title if data["found"] else f"-{title}", "")
             if line in self.unverified:
                 self.unverified.remove(line)
                 _add(self.verified, line)
@@ -113,9 +115,15 @@ class TaskRecord:
         for url in found[1]:
             _add(self.links, url)
         if name in _EVENT:
-            title = _clip(args.get("title") or args.get("subject") or args.get("text"), 60)
-            when = _clip(args.get("when") or args.get("date") or args.get("start"), 60)
-            data = res.get("data") if isinstance(res.get("data"), dict) else {}
+            old = _clip(args.get("title") or args.get("subject") or args.get("text"), 60)
+            title = _clip(args.get("new_title"), 60) or old
+            when = _clip(args.get("new_when") or args.get("when") or args.get("date") or args.get("start"), 60)
+            if action in ("delete", "change") and old:  # what was listed before is no longer so
+                self.events = [e for e in self.events if not e.casefold().startswith(f"'{old}'".casefold())]
+            if action == "delete":
+                if verdict is True:
+                    _add(self.events, f"'{old}' was deleted" if old else "an event was deleted")
+                return
             app = _clip(args.get("app") or data.get("app"), 30)
             _add(self.events, " ".join(x for x in (f"'{title}'" if title else "event", f"at {when}" if when else "",
                                                    f"in {app}" if app else "") if x))

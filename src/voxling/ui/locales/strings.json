@@ -302,7 +302,7 @@
   },
   {
     "text": "Voxling does not do that.",
-    "where": "src/voxling/brain/executor.py:375, src/voxling/brain/executor.py:587, src/voxling/brain/executor.py:1133, src/voxling/brain/executor.py:618, src/voxling/skills/runner.py:1468, src/voxling/skills/runner.py:1483",
+    "where": "src/voxling/brain/executor.py:375, src/voxling/brain/executor.py:587, src/voxling/brain/executor.py:1133, src/voxling/brain/executor.py:618, src/voxling/skills/runner.py:1470, src/voxling/skills/runner.py:1485",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did."
   },
   {
@@ -1177,32 +1177,32 @@
   },
   {
     "text": "Saved to your preferences on this PC.",
-    "where": "src/voxling/brain/live/tools.py:1642",
+    "where": "src/voxling/brain/live/tools.py:1648",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
     "text": "Working in the background",
-    "where": "src/voxling/brain/live/tools.py:2449, src/voxling/brain/live/tools.py:2537, src/voxling/brain/live/tools.py:2419",
+    "where": "src/voxling/brain/live/tools.py:2455, src/voxling/brain/live/tools.py:2543, src/voxling/brain/live/tools.py:2425",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. what Voxling is doing now, beside the orb in a conversation"
   },
   {
     "text": "Reading the screen",
-    "where": "src/voxling/brain/live/tools.py:3664",
+    "where": "src/voxling/brain/live/tools.py:3670",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short."
   },
   {
     "text": "Looking for \"{what}\"",
-    "where": "src/voxling/brain/live/tools.py:3796",
+    "where": "src/voxling/brain/live/tools.py:3802",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. {what} is the user's or the model's words Placeholders {what} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Checking the screen",
-    "where": "src/voxling/brain/live/tools.py:3861, src/voxling/brain/providers/open_models.py:80",
+    "where": "src/voxling/brain/live/tools.py:3867, src/voxling/brain/providers/open_models.py:80",
     "note": "What Voxling is doing right now in a live conversation, beside the orb: keep it short. heading in the open models guide: quick checks that a step worked"
   },
   {
     "text": "Working out the next step",
-    "where": "src/voxling/brain/live/tools.py:4261",
+    "where": "src/voxling/brain/live/tools.py:4270",
     "note": "beside the orb while Voxling's worker plans a job's next step"
   },
   {
@@ -3783,7 +3783,7 @@
   },
   {
     "text": "Voxling does not know the mode \"{mode}\", so it will not act.",
-    "where": "src/voxling/core/safety.py:1077, src/voxling/skills/runner.py:1403",
+    "where": "src/voxling/core/safety.py:1077, src/voxling/skills/runner.py:1405",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step. Placeholders {mode} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -6737,16 +6737,16 @@
   },
   {
     "text": "Voxling could not tell how risky this is, so it asks first.",
-    "where": "src/voxling/skills/runner.py:2024, src/voxling/skills/runner.py:2022"
+    "where": "src/voxling/skills/runner.py:2026, src/voxling/skills/runner.py:2024"
   },
   {
     "text": "Voxling could not check your app permissions, so it did not do this.",
-    "where": "src/voxling/skills/runner.py:2038",
+    "where": "src/voxling/skills/runner.py:2040",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Use {skill}",
-    "where": "src/voxling/skills/runner.py:2443",
+    "where": "src/voxling/skills/runner.py:2445",
     "note": "a step in the list of what Voxling did; {skill} is a skill name such as files.write Placeholders {skill} are filled in by Voxling: keep them, you may move them."
   },
   {

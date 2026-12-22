@@ -1560,6 +1560,12 @@ class LiveTools:
         """A job or screen job is working, and this call is not one of the job worker's own steps."""
         return (self.job_running or self.screen_running) and not job_worker.IN_WORKER.get()
 
+    def _rules_read(self) -> set[str]:
+        """The topics whose rules the caller has: the job worker's own, or this conversation's. They shared one set,
+        so only the first job of a conversation got the rules for emails (22 Dec 2026)."""
+        mine = job_worker.RULES_READ.get() if job_worker.IN_WORKER.get() else None
+        return self.rules_sent if mine is None else mine
+
     async def call(self, name: str, args: dict) -> dict:
         """Run one tool call. Never raises except ``CancelledError``.
 
@@ -1577,7 +1583,7 @@ class LiveTools:
             # Answered at once, before the tools' lock: the step it repeats may hold it for minutes.
             out = again if again is not None else await self._call(name, args)
             if out is not None and "skill" in out:
-                out = topics.with_rules(out, self.rules_sent)  # the first result of a kind brings its rules
+                out = topics.with_rules(out, self._rules_read())  # the first result of a kind brings its rules
             return out
         except asyncio.CancelledError:
             stats.kind = stats.kind or "cancelled"
@@ -1614,7 +1620,7 @@ class LiveTools:
 
     async def _call(self, name: str, args: dict) -> dict:
         if name == topics.RULES_TOOL:
-            return topics.rules_result(args, self.rules_sent)
+            return topics.rules_result(args, self._rules_read())
         if name == "camera":
             return await self.camera(args if isinstance(args, dict) else {})
         if name == "share":
@@ -4071,7 +4077,10 @@ class LiveTools:
         if self._ocr is not _UNSET:
             return self._ocr
         engine = None
-        if type(self.h.deps.capture).__module__ == "voxling.win.capture":
+        # The app's capture is wrapped (``win.scoped``: what the user shares). Asked of the wrapper, this was never
+        # true, and look, find and check read no text in the real app from 18 to 22 Dec 2026.
+        capture = self.h.deps.capture
+        if type(getattr(capture, "unscoped", capture)).__module__ == "voxling.win.capture":
             try:
                 engine = await run_blocking(_load_ocr, limit_s=3.0, name="ocr-start")
             except Exception:
@@ -4372,6 +4381,7 @@ class LiveTools:
                                       skills=getattr(self.skills, "registry", None),
                                       describe=self._step_sentence, brain=not self.lean, records=self.records)
         self._job_worker = worker
+        rules = job_worker.RULES_READ.set(worker.rules_read)
         out: job_worker.JobOutcome | None = None
         try:
             if resume is not None:
@@ -4390,6 +4400,7 @@ class LiveTools:
             log.warning("job worker failed: %s", type(exc).__name__)
             out = job_worker.JobOutcome("failed", "Voxling's worker could not reach its model.")
         finally:
+            job_worker.RULES_READ.reset(rules)
             job_worker.IN_WORKER.reset(token)
             self._release_pointer()
         log.info("job worker: %s (%s), %d steps, %d calls, %.1f s, ~$%.4f (%d of %d input tokens cached)", out.state,

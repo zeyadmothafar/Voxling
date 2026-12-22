@@ -1343,7 +1343,9 @@ class SkillRunner:
                 titles = " ".join(str(s.get("title", "")) for s in args["slides"] if isinstance(s, dict))
                 if re.search(r"[\u0621-\u064a]", titles) and not re.search("[a-zA-Z]", titles):
                     args["rtl"] = True
-        if name in ("office.calendar_event", "web.calendar") and isinstance(args, dict):
+        # (deleting or changing an event: the words tell which one, or its new time; ``calendar_change`` reads them)
+        if name in ("office.calendar_event", "web.calendar") and isinstance(args, dict) \
+                and args.get("action") not in ("delete", "change"):
             from .when import WhenAsk
 
             try:

@@ -197,3 +197,19 @@ def test_another_event_later_is_asked_about_again(runner):
     assert ask_for(runner, "yes", "2026-12-29 15:00")["ok"]
     out = ask_for(runner, "and one next week Wednesday at 3pm called Plan", "next week Wednesday at 3pm", title="Plan")
     assert out["status"] == "asking" and "30 December" in out["data"]["question"] and len(runner.given) == 1
+
+
+@pytest.mark.parametrize("action,request_, extra", [
+    ("delete", "delete the review today at 10 am", {}),  # 10:00 has passed: no question which day a NEW event is for
+    ("change", "move the review to tomorrow at 9", {"new_when": "tomorrow 9:00"}),
+])
+def test_the_words_about_an_event_that_is_there_are_not_the_time_of_a_new_one(runner, action, request_, extra):
+    runner.drafts = DraftTracker(request_)
+    args = {"title": "Review", "action": action, "when": "today 10:00", **extra}
+
+    async def yes(_request):  # deleting an event always asks
+        return True
+
+    out = asyncio.run(runner.call(EVENT, dict(args), mode="background", confirm=yes))
+    assert out.get("status") != "asking", out
+    assert runner.given and runner.given[0].get("when") == "today 10:00"
