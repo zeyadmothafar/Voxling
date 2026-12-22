@@ -231,13 +231,13 @@ class Features:
                                Qt.KeepAspectRatio, Qt.SmoothTransformation).toImage()
         self.response.textCursor().insertImage(image)
 
-    def _local_task(self, operation, then, status):
+    def _local_task(self, operation, then, status, *, partial=False):
         self._live = self._error = False
         self._local = True
         self._next = None
         self._result = then
         self._review = self._proposal = None
-        self.job = LocalTask(operation)
+        self.job = LocalTask(operation, partial=partial)
         self.job.result.connect(self._local_result)
         self.job.update.connect(self._event)
         self.job.finished.connect(self._finished)
@@ -246,7 +246,7 @@ class Features:
         self.job.start()
 
     def _local_result(self, result):
-        if self.job and not self.job.stopped:
+        if self.job and (self.job.partial or not self.job.stopped):
             self._next = (self._result, result)
 
     def _review_browser(self, request, *, practice):
@@ -331,7 +331,7 @@ class Features:
             self.response.setPlainText(report)
 
         self._local_task(lambda: export_pages(urls, Path(folder), self._cancel.is_set), finished,
-                         "Reading Safari pages.")
+                         "Reading Safari pages.", partial=True)
 
     def _generate(self, prompt):
         name, code, ratio = self.provider.currentText(), self.provider.currentData(), self.ratio.currentText()

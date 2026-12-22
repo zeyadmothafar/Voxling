@@ -6,6 +6,7 @@ import json
 import os
 import re
 import subprocess
+import time
 import zipfile
 from pathlib import Path
 from xml.sax.saxutils import escape
@@ -15,6 +16,7 @@ from .browser import BrowserError, _web_url
 
 MAX_PAGES = 10
 MAX_CHARS = 48_000
+READ_S = 8.0
 
 # Run in the macOS automation process, never inside a web page. Pass the URL
 # as data. Recheck the tab after reading in case it navigated or was closed.
@@ -35,6 +37,14 @@ function run(args) {
 """
 
 
+class _NoAccess(MacActionError):
+    """macOS refused Safari itself, so no other page can be read either."""
+
+
+class _Stopped(Exception):
+    """The user pressed Stop while a page was being read."""
+
+
 def page_urls(text: str) -> tuple[str, ...]:
     items = text.split()
     if not 1 <= len(items) <= MAX_PAGES:
@@ -50,17 +60,35 @@ def page_urls(text: str) -> tuple[str, ...]:
     return urls
 
 
-def _read(url):
+def _ask_safari(url, cancelled) -> str:
+    """The fixed script's answer. Stop, or a slow page, ends the script at once: it only reads."""
+    proc = subprocess.Popen(
+        ["/usr/bin/osascript", "-l", "JavaScript", "-e", _READ, url],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8",
+    )
+    deadline = time.monotonic() + READ_S
     try:
-        proc = subprocess.run(
-            ["/usr/bin/osascript", "-l", "JavaScript", "-e", _READ, url],
-            capture_output=True, timeout=8, encoding="utf-8", check=False,
-        )
-        if proc.returncode:
-            raise MacActionError("Check Safari access under Privacy & Security → Automation.")
-        data = json.loads(proc.stdout)
-    except subprocess.TimeoutExpired:
-        raise MacActionError("Safari timed out.") from None
+        while True:
+            try:
+                out, _ = proc.communicate(timeout=0.1)
+                break
+            except subprocess.TimeoutExpired:
+                if cancelled():
+                    raise _Stopped from None
+                if time.monotonic() >= deadline:
+                    raise MacActionError("Safari timed out.") from None
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.communicate()
+    if proc.returncode:
+        raise _NoAccess("Check Safari access under Privacy & Security → Automation.")
+    return out
+
+
+def _read(url, cancelled=lambda: False):
+    try:
+        data = json.loads(_ask_safari(url, cancelled))
     except (ValueError, OSError):
         raise MacActionError("Could not read Safari.") from None
     if (not isinstance(data, dict) or data.get("url") != url
@@ -110,6 +138,8 @@ def _write_new(path: Path, data: bytes) -> None:
         with stream:
             identity = os.fstat(stream.fileno())
             stream.write(data)
+        if path.read_bytes() != data:  # saved means read back
+            raise OSError("The saved document differs.")
     except OSError:
         # Remove an incomplete document only if it is still the one we created.
         try:
@@ -124,25 +154,38 @@ def export_pages(urls: tuple[str, ...], folder: Path, cancelled) -> str:
     _check_urls(urls)
     results = []
     saved = 0
+    stopped = False
     for number, url in enumerate(urls, 1):
         if cancelled():
+            stopped = True
             break
         name = f"Voxling page {number:02d}.docx"
         path = folder / name
         try:
             if path.exists() or path.is_symlink():
                 raise FileExistsError
-            title, text, cut = _read(url)
+            title, text, cut = _read(url, cancelled)
             data = _document(title, url, text)
             if cancelled():
-                break
+                raise _Stopped
             _write_new(path, data)
             saved += 1
             results.append(name + (" (shortened)" if cut else ""))
+        except _Stopped:
+            stopped = True
+            break
         except FileExistsError:
             results.append(f"{number}. Skipped. {name} already exists.")
+        except _NoAccess as exc:
+            results.append(f"{number}. {exc}")
+            break
         except MacActionError as exc:
             results.append(f"{number}. {exc}")
         except OSError:
             results.append(f"{number}. Could not save. Check folder access and free space.")
-    return f"Saved {saved} of {len(urls)} in {folder}\n\n" + "\n".join(results)
+    heading = f"Saved {saved} of {len(urls)} in {folder}"
+    if stopped:
+        heading = "Stopped. " + heading
+    if number_left := len(urls) - len(results):
+        results.append(f"{number_left} not started or not finished. Nothing was saved for them.")
+    return heading + "\n\n" + "\n".join(results)
