@@ -1168,6 +1168,7 @@ class PageItems:
     scrollers: list[Element] = field(default_factory=list)  # containers that scroll up and down
     cut: bool = False  # there was more than the limit: some of it was not read
     error: str = ""  # why nothing could be read ("" when it could)
+    url: str = ""  # the page's own address, in a browser window (never logged)
 
     def __repr__(self) -> str:  # counts only: never anything the window says
         return f"PageItems({len(self.items)} items, {len(self.offscreen)} out of view, {len(self.scrollers)} scroll)"
@@ -1267,6 +1268,21 @@ class UIAElements:
             return bool(self._submit(lambda ctx: self._is_current(ctx, element, ref), 3.0))
         except Exception:  # noqa: BLE001 - "cannot tell" is "not current"
             return False
+
+    def is_selected(self, element: Element) -> bool | None:
+        """Is this radio button (or tab, or row) the chosen one now? None when it does not say."""
+        ref = getattr(element, "ref", None)
+        if not isinstance(ref, _Ref):
+            return None
+
+        def read(ctx: _Ctx) -> bool | None:
+            pattern = ctx.pattern(ref.el, "SelectionItem")
+            return None if pattern is None else bool(pattern.CurrentIsSelected)
+
+        try:
+            return self._submit(read, 3.0)
+        except Exception:  # noqa: BLE001 - "cannot tell"
+            return None
 
     def text_direction(self, element: Element) -> str:
         """Which side an element's text lines sit on: "rtl" (against the right edge, as right-to-left or right
@@ -1587,6 +1603,11 @@ class UIAElements:
         found = root.FindAllBuildCache(U.TreeScope_Descendants, auto.CreateOrCondition(named, scrolls), req)
         total = int(found.Length if found else 0)
         out = PageItems(cut=total > limit)
+        if doc:
+            try:
+                out.url = str(doc.GetCurrentPropertyValue(ctx.pid["ValueValue"]) or "")[:2048]
+            except (ctx.COMError, OSError, ValueError):
+                pass
         for i in range(min(total, limit)):
             try:
                 el = found.GetElement(i)

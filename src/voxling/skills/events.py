@@ -47,6 +47,7 @@ from voxling.core.text import N_, fmt
 
 from . import browsers
 from .base import FunctionSkill, Risk, SkillContext, SkillResult, register
+from .web import BROWSER_PARAMS
 from .when import When, WhenError, long_day, parse_when, spoken
 
 log = logging.getLogger("voxling.skills.events")
@@ -474,7 +475,7 @@ def _front_calendar(window: Any) -> tuple[str, bool]:
     if app == "olk":  # the new Outlook has no automation: its web calendar is the same calendar
         return "outlook_web", "outlook.com" in title or "hotmail" in title or "live.com" in title
     if app in browsers.WINDOW_APPS:
-        if "google calendar" in title or "gmail" in title or "تقويم google" in title:
+        if "google calendar" in title or "google agenda" in title or "gmail" in title or "تقويم google" in title:
             return "google", False  # Gmail in front: the user's Google account, whose calendar is Google Calendar
         if "outlook" in title:
             return "outlook_web", "outlook.com" in title or "hotmail" in title
@@ -963,8 +964,8 @@ def _describe(args: dict[str, Any]) -> str:
 
 register(FunctionSkill(
     NAME,
-    "Make, change or delete a calendar event or meeting in Teams or Outlook (Google Calendar: make only), the one in "
-    "front or named. A new event without attendees is saved and read back; with attendees the user sends it. "
+    "Make, change or delete a calendar event or meeting in Teams, Outlook or Google Calendar, the one in front or "
+    "named. A new event without attendees is saved and read back; with attendees the user sends it. "
     "Deleting asks the user itself. When it asks a question, ask the user. Never click through a calendar for this.",
     {"type": "object", "properties": {
         "title": {"type": "string", "maxLength": MAX_TITLE},
@@ -986,7 +987,8 @@ register(FunctionSkill(
                      "description": "change: the user's own words for the new day and time."},
         "new_title": {"type": "string", "maxLength": MAX_TITLE, "description": "change: the new name."},
         "series": {"type": "string", "enum": ["this", "all"],
-                   "description": "A repeating event: this one or all, only as the user said."}},
+                   "description": "A repeating event: this one or all, only as the user said."},
+        **BROWSER_PARAMS},
      "required": ["title", "when"], "additionalProperties": False},
     _event, _describe, _risk, prepare_fn=_prepare,
 ))

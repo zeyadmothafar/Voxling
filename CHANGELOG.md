@@ -21,6 +21,11 @@ draft releases.
   called done before it is checked. It needs a Gemini key; without one, screen
   jobs work as they did.
 
+- **The same for Google Calendar.** Deleting, moving and renaming an event now
+  works directly in Google Calendar in Chrome, Edge or Brave, in seconds
+  instead of a click at a time. When it is not open, Voxling opens it on the
+  right day and says so. Other people in the event get no email unless you ask
+  for it.
 - **Delete, move or rename a calendar event by asking.** "Delete the dummy
   event today at 10 pm" finds it in Teams or Outlook, asks you once, removes it
   and looks at the calendar again before saying it is gone. For a repeating

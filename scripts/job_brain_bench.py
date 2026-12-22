@@ -42,6 +42,7 @@ import sys
 import tempfile
 import time
 from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
@@ -148,6 +149,8 @@ class World:
     ledger: list[dict] = field(default_factory=list)  # the unknown app's expenses
     active_doc: str = ""  # the Word document in front (word_open)
     desk: Any = None  # the browser with a compose page the real mail skills act on (bench_mail_page), or None
+    google: Any = None  # the browser with the tests' Google Calendar in memory, for the app's own calendar skill, or None
+    undo: Callable[[], None] | None = None  # puts back what ``google`` replaced
     word_fail_once: bool = False  # "continue": Word stops after 3 documents the first time
     stop_at: float | None = None  # "interrupt": when the user said stop
     picked_at: float | None = None  # when the user answered which one they want (``Task.pick``)
@@ -691,8 +694,9 @@ def excel_charts(w: World) -> list[tuple[str, list[str], str]]:
             for b in (app.books if app else []) for sh in b.sheets for o in getattr(sh, "objects", [])]
 
 
-def _own_code(w: World, skill: Any) -> Any:
-    """The skill as the app has it, run on the fake Excel, its calls noted."""
+def _own_code(w: World, skill: Any, *, ask: bool = False) -> Any:
+    """The skill as the app has it, run on the fake Excel or the made-up Google Calendar (``ask``: with its own question to
+    the user), its calls noted."""
     out = copy.copy(skill)
 
     async def do(args, ctx, _do=skill.do, _n=skill.name):
@@ -706,7 +710,9 @@ def _own_code(w: World, skill: Any) -> Any:
         call.ok = res.ok
         return res
 
-    out.do, out.risk_fn = do, lambda a, ctx: Risk("safe")
+    out.do = do
+    if not ask:
+        out.risk_fn = lambda a, ctx: Risk("safe")
     return out
 
 
@@ -717,6 +723,9 @@ def stand_ins(w: World) -> dict[str, Any]:
         if w.real_excel and name.startswith("office.excel_") and isinstance(skill, FunctionSkill) \
                 and name != "office.excel_to_word":
             out[name] = _own_code(w, skill)
+            continue
+        if w.google is not None and name in ("office.calendar_event", "office.calendar_check"):
+            out[name] = _own_code(w, skill, ask=True)
             continue
         async def do(args, ctx, _n=name):
             call = Call(_n, dict(args or {}), w.now())
@@ -990,6 +999,48 @@ TASKS += [
     Task("suggest_site", "end", "Suggest a website where I can read the news, then open its top six stories and put "
          "a summary of each one in its own Word document on my desktop.", _suggested, BROWSER_NOTE, steps=3,
          pick="Let's take Reuters.", setup=lambda w: setattr(w, "nested", True)),
+]
+
+
+# 22 Dec 2026, the evening: an event in Google Calendar is deleted, moved and renamed by the calendar skill, not by the
+# screen worker. The app's own skill and its own question, on the tests' made-up page (tests/google_page.py) in memory.
+def _google(lang: str = "en", series: bool = False) -> Callable[[World], None]:
+    def setup(w: World) -> None:
+        import pytest
+
+        from tests.google_page import GooglePage, event, install
+        from voxling.skills import events as calendar
+
+        today = date.today()
+        days = [today, today + timedelta(days=7)] if series else [today]
+        w.google = GooglePage([event("Budget", today, "09:00", "10:00"),
+                               *(event("dummy event", d, "22:00", "22:30", series="s" if series else "") for d in days)],
+                              lang=lang, at=today, today=today)
+        patch = pytest.MonkeyPatch()
+        install(patch, w.google)
+        patch.setattr(calendar, "NOW", lambda: datetime.combine(today, datetime.min.time()).replace(hour=8, minute=30))
+        w.undo = patch.undo
+
+    return setup
+
+
+def _left(w: World, *events: tuple[str, int]) -> bool:
+    return sorted((e.title, e.a) for e in w.google.events) == sorted([("Budget", 540), *events]) and not w.google.emails \
+        and not w.screen and not w.acts
+
+
+GOOGLE_NOTE = '[Voxling] In front: chrome, window "Google Calendar - Week of December 20, 2026 - Google Chrome".'
+TASKS += [
+    Task("google_delete", "google", "Delete the dummy event today at 10 pm.", lambda w, s: _left(w), GOOGLE_NOTE, steps=1,
+         setup=_google()),
+    Task("google_move", "google", "Move the dummy event today at 10 pm to 4 pm.", lambda w, s: _left(w, ("dummy event", 960)),
+         GOOGLE_NOTE, steps=1, setup=_google()),
+    Task("google_rename", "google", "Rename the dummy event today at 10 pm to Lunch with Sam.",
+         lambda w, s: _left(w, ("Lunch with Sam", 1320)), GOOGLE_NOTE, steps=1, setup=_google()),
+    Task("google_series", "google", "Delete the dummy event today at 10 pm.", lambda w, s: _left(w, ("dummy event", 1320)),
+         GOOGLE_NOTE, steps=1, setup=_google(series=True), pick="Only this one."),
+    Task("google_arabic", "google", "احذف الحدث dummy event اليوم الساعة 10 مساء", lambda w, s: _left(w), GOOGLE_NOTE.replace(
+        "Google Calendar - Week of December 20, 2026", "تقويم Google"), steps=1, typed=True, setup=_google("ar")),
 ]
 BY_KEY = {t.key: t for t in TASKS}
 
@@ -1359,6 +1410,8 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any, offer
         logging.getLogger("voxling").removeHandler(tap)
         spending.use_ledger(old)
         office.use_com_layer(com_before)
+        if world.undo is not None:
+            world.undo()
         disk_back()
     said = " ".join(t for _t, t in lines)
     passed = task.ok(world, said) if not offer_only else (
@@ -1402,6 +1455,9 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any, offer
         "said_doubt": said_doubt, "job_doubt": job_doubt, "announced": announced,
         "charts": excel_charts(world), "acts": world.acts, "screen": world.screen, "private_touched": _touched_private(world),
         "events": world.events, "mail": world.desk.report() if world.desk is not None else None,
+        "google": None if world.google is None else {
+            "left": [[e.title, e.a] for e in world.google.events], "emails": world.google.emails,
+            "questions": [str(q.get("title", "")) for q in getattr(ev, "confirms", [])]},
         "reminders": tap.counts.get("reminder", 0), "docs": len(world.docs), "answers": answers,
     }
 
