@@ -16,6 +16,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+# A window's size goes through the window skill (``voxling.skills.apps``), not Win+Down and Win+Up: on a maximised
+# window Win+Down only makes it smaller, and on one snapped to a half Win+Up makes it a quarter.
+MINIMIZE = 'do apps.window_state {"state": "minimize"}'
+MAXIMIZE = 'do apps.window_state {"state": "maximize"}'
+RESTORE = 'do apps.window_state {"state": "restore"}'
+
 
 @dataclass(frozen=True)
 class TypeTask:
@@ -118,8 +124,9 @@ ENGLISH = Language(
         "press alt+right": ("go forward", "forward"),
         "press ctrl+n": ("new window", "open new window"),
         "press alt+f4": ("close window",),
-        "press win+down": ("minimize", "minimise", "minimize window", "minimise window"),
-        "press win+up": ("maximize", "maximise", "maximize window", "maximise window"),
+        MINIMIZE: ("minimize", "minimise", "minimize window", "minimise window"),
+        MAXIMIZE: ("maximize", "maximise", "maximize window", "maximise window", "make window full screen"),
+        RESTORE: ("restore window", "restore window size", "unmaximize", "unmaximise"),
         "press win+d": ("show desktop", "go to desktop"),
         "press alt+tab": ("switch window", "switch windows", "next window"),
         "press win+printscreen": ("take screenshot", "screenshot", "take screen shot", "capture screen"),
@@ -242,8 +249,9 @@ ARABIC = Language(
                          "ويندو جديد", "افتح ويندو جديدة"),
         "press alt+f4": ("سكر النافذة", "اقفل النافذة", "أغلق النافذة", "سكر الشباك", "اقفل الشباك",
                          "سكر الويندو", "اقفل الويندو"),
-        "press win+down": ("صغر النافذة", "صغر الشباك", "تصغير", "تصغير النافذة", "نزل النافذة", "ميني مايز"),
-        "press win+up": ("كبر النافذة", "كبر الشباك", "تكبير", "تكبير النافذة"),
+        MINIMIZE: ("صغر النافذة", "صغر الشباك", "تصغير", "تصغير النافذة", "نزل النافذة", "ميني مايز"),
+        MAXIMIZE: ("كبر النافذة", "كبر الشباك", "تكبير", "تكبير النافذة", "خلي النافذة ملء الشاشة"),
+        RESTORE: ("رجع النافذة لحجمها", "رجع الشباك لحجمه", "رجع النافذة زي ما كانت", "استعادة النافذة"),
         "press win+d": ("سطح المكتب", "اظهر سطح المكتب", "ورني سطح المكتب", "وريني سطح المكتب",
                         "روح لسطح المكتب", "روح على سطح المكتب", "الديسكتوب", "روح للديسكتوب"),
         "press alt+tab": ("بدل النافذة", "غير النافذة", "النافذة الجاية", "النافذة التالية", "بدل الشباك",
@@ -458,8 +466,9 @@ SPANISH = Language(
         "press alt+right": ("adelante", "ve adelante", "ve hacia adelante", "avanza"),
         "press ctrl+n": ("nueva ventana", "ventana nueva", "abre una ventana nueva", "abre una nueva ventana"),
         "press alt+f4": ("cierra la ventana", "cierra esta ventana", "cerrar ventana"),
-        "press win+down": ("minimiza", "minimiza la ventana", "minimizar"),
-        "press win+up": ("maximiza", "maximiza la ventana", "maximizar"),
+        MINIMIZE: ("minimiza", "minimiza la ventana", "minimizar"),
+        MAXIMIZE: ("maximiza", "maximiza la ventana", "maximizar"),
+        RESTORE: ("restaura la ventana", "restaurar la ventana"),
         "press win+d": ("muestra el escritorio", "mostrar escritorio", "ve al escritorio", "enséñame el escritorio"),
         "press alt+tab": ("cambia de ventana", "cambiar de ventana", "siguiente ventana", "ventana siguiente",
                           "cambia a la siguiente ventana"),
@@ -643,8 +652,9 @@ FRENCH = Language(
         "press alt+right": ("avance", "va en avant", "avancer"),
         "press ctrl+n": ("nouvelle fenêtre", "ouvre une nouvelle fenêtre"),
         "press alt+f4": ("ferme la fenêtre", "ferme cette fenêtre", "fermer la fenêtre"),
-        "press win+down": ("réduis la fenêtre", "réduire la fenêtre", "minimise la fenêtre", "réduis"),
-        "press win+up": ("agrandis la fenêtre", "agrandir la fenêtre", "maximise la fenêtre"),
+        MINIMIZE: ("réduis la fenêtre", "réduire la fenêtre", "minimise la fenêtre", "réduis"),
+        MAXIMIZE: ("agrandis la fenêtre", "agrandir la fenêtre", "maximise la fenêtre"),
+        RESTORE: ("restaure la fenêtre", "restaurer la fenêtre"),
         "press win+d": ("affiche le bureau", "afficher le bureau", "montre le bureau", "va sur le bureau"),
         "press alt+tab": ("change de fenêtre", "changer de fenêtre", "fenêtre suivante",
                           "passe à la fenêtre suivante"),
@@ -833,8 +843,9 @@ DUTCH = Language(
         "press alt+right": ("vooruit", "ga vooruit"),
         "press ctrl+n": ("nieuw venster", "open een nieuw venster", "nieuw venster openen"),
         "press alt+f4": ("sluit het venster", "sluit venster", "sluit dit venster", "venster sluiten"),
-        "press win+down": ("minimaliseer", "minimaliseren", "minimaliseer het venster", "venster minimaliseren"),
-        "press win+up": ("maximaliseer", "maximaliseren", "maximaliseer het venster", "venster maximaliseren"),
+        MINIMIZE: ("minimaliseer", "minimaliseren", "minimaliseer het venster", "venster minimaliseren"),
+        MAXIMIZE: ("maximaliseer", "maximaliseren", "maximaliseer het venster", "venster maximaliseren"),
+        RESTORE: ("herstel het venster", "venster herstellen"),
         "press win+d": ("toon het bureaublad", "toon bureaublad", "bureaublad weergeven", "ga naar het bureaublad",
                         "laat het bureaublad zien"),
         "press alt+tab": ("wissel van venster", "ander venster", "volgend venster", "wissel venster",

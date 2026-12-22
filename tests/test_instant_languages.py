@@ -13,6 +13,7 @@ from voxling.core.commands import parse_line
 from voxling.core.instant import (
     LANGUAGES, LINE_REPEATS, InstantState, _LINE_TEXT, describe_instant, match_instant, normalise,
 )
+from voxling.core.instant_phrases import MAXIMIZE, MINIMIZE, RESTORE
 from voxling.core.safety import SafetyGate
 
 from .test_brain_loop import make, run
@@ -97,8 +98,9 @@ def test_every_command_has_translatable_step_text():
     ("افتح تاب جديد", ["press ctrl+t"]),
     ("رجع التاب اللي سكرته", ["press ctrl+shift+t"]),
     ("نافذة جديدة", ["press ctrl+n"]),
-    ("صغر النافذة", ["press win+down"]),
-    ("تكبير", ["press win+up"]),
+    ("صغر النافذة", [MINIMIZE]),
+    ("تكبير", [MAXIMIZE]),
+    ("رجع النافذة لحجمها", [RESTORE]),
     ("وريني سطح المكتب", ["press win+d"]),
     ("بدل النافذة", ["press alt+tab"]),
     ("افتح قائمة ابدأ", ["press win"]),
@@ -211,7 +213,7 @@ def test_arabic_requests_that_go_to_the_model(said):
     ("ve a la pestaña anterior", ["press ctrl+shift+tab"]),
     ("abre una pestaña nueva", ["press ctrl+t"]),
     ("cierra la ventana", ["press alt+f4"]),
-    ("minimiza la ventana", ["press win+down"]),
+    ("minimiza la ventana", [MINIMIZE]),
     ("muestra el escritorio", ["press win+d"]),
     ("sube el volumen", VOL_UP),
     ("baja el volumen", VOL_DOWN),
@@ -279,7 +281,7 @@ def test_spanish_requests_that_go_to_the_model(said):
     ("nouvel onglet", ["press ctrl+t"]),
     ("rouvre l'onglet fermé", ["press ctrl+shift+t"]),
     ("ferme la fenêtre", ["press alt+f4"]),
-    ("réduis la fenêtre", ["press win+down"]),
+    ("réduis la fenêtre", [MINIMIZE]),
     ("affiche le bureau", ["press win+d"]),
     ("monte le son", VOL_UP),
     ("baisse le volume", VOL_DOWN),
@@ -342,7 +344,7 @@ def test_french_requests_that_go_to_the_model(said):
     ("volgend tabblad", ["press ctrl+tab"]),
     ("open een nieuw tabblad", ["press ctrl+t"]),
     ("sluit het venster", ["press alt+f4"]),
-    ("minimaliseer het venster", ["press win+down"]),
+    ("minimaliseer het venster", [MINIMIZE]),
     ("toon het bureaublad", ["press win+d"]),
     ("zet het geluid harder", VOL_UP),
     ("zachter", VOL_DOWN),
