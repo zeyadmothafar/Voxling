@@ -302,7 +302,7 @@
   },
   {
     "text": "Voxling does not do that.",
-    "where": "src/voxling/brain/executor.py:365, src/voxling/brain/executor.py:536, src/voxling/brain/executor.py:1072, src/voxling/brain/executor.py:564, src/voxling/skills/runner.py:1390, src/voxling/skills/runner.py:1405",
+    "where": "src/voxling/brain/executor.py:365, src/voxling/brain/executor.py:536, src/voxling/brain/executor.py:1072, src/voxling/brain/executor.py:564, src/voxling/skills/runner.py:1411, src/voxling/skills/runner.py:1426",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did."
   },
   {
@@ -887,7 +887,7 @@
   },
   {
     "text": "No answer yet. Check your internet connection and try again.",
-    "where": "src/voxling/brain/live/session.py:2368, src/voxling/ui/widgets.py:3635",
+    "where": "src/voxling/brain/live/session.py:2368, src/voxling/ui/widgets.py:3641",
     "note": "Notice in the panel (and a Windows notification): what happened."
   },
   {
@@ -3461,7 +3461,7 @@
   },
   {
     "text": "Save",
-    "where": "src/voxling/core/instant.py:666, src/voxling/ui/connections_page.py:294, src/voxling/ui/connections_page.py:692, src/voxling/ui/widgets.py:3378, src/voxling/ui/workflows_page.py:105",
+    "where": "src/voxling/core/instant.py:666, src/voxling/ui/connections_page.py:294, src/voxling/ui/connections_page.py:692, src/voxling/ui/widgets.py:3384, src/voxling/ui/workflows_page.py:105",
     "note": "Button label: keep it short. button that saves a connection of the user's own saves a workflow"
   },
   {
@@ -3744,7 +3744,7 @@
   },
   {
     "text": "Voxling does not know the mode \"{mode}\", so it will not act.",
-    "where": "src/voxling/core/safety.py:1073, src/voxling/skills/runner.py:1325",
+    "where": "src/voxling/core/safety.py:1073, src/voxling/skills/runner.py:1346",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step. Placeholders {mode} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -6581,16 +6581,16 @@
   },
   {
     "text": "Voxling could not tell how risky this is, so it asks first.",
-    "where": "src/voxling/skills/runner.py:1908, src/voxling/skills/runner.py:1906"
+    "where": "src/voxling/skills/runner.py:1929, src/voxling/skills/runner.py:1927"
   },
   {
     "text": "Voxling could not check your app permissions, so it did not do this.",
-    "where": "src/voxling/skills/runner.py:1922",
+    "where": "src/voxling/skills/runner.py:1943",
     "note": "Why Voxling asks first or will not do a step: under the confirmation, or under the step."
   },
   {
     "text": "Use {skill}",
-    "where": "src/voxling/skills/runner.py:2297",
+    "where": "src/voxling/skills/runner.py:2318",
     "note": "a step in the list of what Voxling did; {skill} is a skill name such as files.write Placeholders {skill} are filled in by Voxling: keep them, you may move them."
   },
   {
@@ -7534,7 +7534,7 @@
   },
   {
     "text": "Cancel",
-    "where": "src/voxling/ui/allow_all_dialog.py:111, src/voxling/ui/open_models_guide.py:165, src/voxling/ui/settings.py:2510, src/voxling/ui/widgets.py:3379, src/voxling/ui/workflows_page.py:106",
+    "where": "src/voxling/ui/allow_all_dialog.py:111, src/voxling/ui/open_models_guide.py:165, src/voxling/ui/settings.py:2510, src/voxling/ui/widgets.py:3385, src/voxling/ui/workflows_page.py:106",
     "note": "Button label: keep it short. stops a download Inline question with two buttons: keep the buttons short."
   },
   {
@@ -8039,7 +8039,7 @@
   },
   {
     "text": "Test",
-    "where": "src/voxling/ui/connections_page.py:293, src/voxling/ui/settings.py:2568, src/voxling/ui/widgets.py:3418, src/voxling/ui/widgets.py:3482, src/voxling/ui/widgets.py:3690, src/voxling/ui/widgets.py:3626",
+    "where": "src/voxling/ui/connections_page.py:293, src/voxling/ui/settings.py:2568, src/voxling/ui/widgets.py:3424, src/voxling/ui/widgets.py:3488, src/voxling/ui/widgets.py:3696, src/voxling/ui/widgets.py:3632",
     "note": "Button label: keep it short. button that checks a connection before it is saved button that asks the decision model one question button that checks a key works shown on the Test button while a key is being checked"
   },
   {
@@ -8124,7 +8124,7 @@
   },
   {
     "text": "Keep",
-    "where": "src/voxling/ui/connections_page.py:555, src/voxling/ui/connections_page.py:645, src/voxling/ui/connections_page.py:998, src/voxling/ui/history.py:372, src/voxling/ui/history.py:431, src/voxling/ui/settings.py:2052, src/voxling/ui/widgets.py:3399, src/voxling/ui/widgets.py:2703, src/voxling/ui/workflows_page.py:109",
+    "where": "src/voxling/ui/connections_page.py:555, src/voxling/ui/connections_page.py:645, src/voxling/ui/connections_page.py:998, src/voxling/ui/history.py:372, src/voxling/ui/history.py:431, src/voxling/ui/settings.py:2052, src/voxling/ui/widgets.py:3405, src/voxling/ui/widgets.py:2709, src/voxling/ui/workflows_page.py:109",
     "note": "Inline question with two buttons: keep the buttons short. button / question / confirm button for removing a server of the user's own deletes every past request after asking Keep = do not delete Button label: keep it short. button that cancels a deletion: keep it as it is"
   },
   {
@@ -8154,7 +8154,7 @@
   },
   {
     "text": "Remove",
-    "where": "src/voxling/ui/connections_page.py:645, src/voxling/ui/connections_page.py:645, src/voxling/ui/connections_page.py:998, src/voxling/ui/connections_page.py:998, src/voxling/ui/widgets.py:3399, src/voxling/ui/widgets.py:3399",
+    "where": "src/voxling/ui/connections_page.py:645, src/voxling/ui/connections_page.py:645, src/voxling/ui/connections_page.py:998, src/voxling/ui/connections_page.py:998, src/voxling/ui/widgets.py:3405, src/voxling/ui/widgets.py:3405",
     "note": "Inline question with two buttons: keep the buttons short. button / question / confirm button for removing a server of the user's own"
   },
   {
@@ -8838,7 +8838,7 @@
   },
   {
     "text": "Delete",
-    "where": "src/voxling/ui/history.py:431, src/voxling/ui/history.py:431, src/voxling/ui/widgets.py:2702, src/voxling/ui/workflows_page.py:109, src/voxling/ui/workflows_page.py:109",
+    "where": "src/voxling/ui/history.py:431, src/voxling/ui/history.py:431, src/voxling/ui/widgets.py:2708, src/voxling/ui/workflows_page.py:109, src/voxling/ui/workflows_page.py:109",
     "note": "Inline question with two buttons: keep the buttons short. Button label: keep it short. button that confirms deleting something"
   },
   {
@@ -9126,7 +9126,7 @@
   },
   {
     "text": "Model",
-    "where": "src/voxling/ui/onboarding.py:436, src/voxling/ui/settings.py:963, src/voxling/ui/settings.py:2550, src/voxling/ui/spending_window.py:65, src/voxling/ui/widgets.py:3257",
+    "where": "src/voxling/ui/onboarding.py:436, src/voxling/ui/settings.py:963, src/voxling/ui/settings.py:2550, src/voxling/ui/spending_window.py:65, src/voxling/ui/widgets.py:3263",
     "note": "field label: the AI model Settings row: a title or its one-line description. a column of the exported spending record Accessible name, read aloud by screen readers. the AI model a service uses (the field holds its name)"
   },
   {
@@ -9146,7 +9146,7 @@
   },
   {
     "text": "Key",
-    "where": "src/voxling/ui/onboarding.py:458, src/voxling/ui/onboarding.py:871, src/voxling/ui/settings.py:938, src/voxling/ui/settings.py:1123, src/voxling/ui/widgets.py:3371",
+    "where": "src/voxling/ui/onboarding.py:458, src/voxling/ui/onboarding.py:871, src/voxling/ui/settings.py:938, src/voxling/ui/settings.py:1123, src/voxling/ui/widgets.py:3377",
     "note": "field label: an API key Settings row: a title or its one-line description. Accessible name, read aloud by screen readers. the secret code from the AI service (an API key), not a keyboard key"
   },
   {
@@ -9945,7 +9945,7 @@
   },
   {
     "text": "Close (Esc)",
-    "where": "src/voxling/ui/panel.py:1051, src/voxling/ui/widgets.py:4473",
+    "where": "src/voxling/ui/panel.py:1051, src/voxling/ui/widgets.py:4479",
     "note": "Tooltip and accessible name of an icon button. Tooltip of a window caption button. closes the window; the Esc key also closes it (write Esc as on keyboards in your language)"
   },
   {
@@ -12365,12 +12365,12 @@
   },
   {
     "text": "Less",
-    "where": "src/voxling/ui/spending_page.py:94, src/voxling/ui/widgets.py:2583",
+    "where": "src/voxling/ui/spending_page.py:94, src/voxling/ui/widgets.py:2589",
     "note": "Tooltip and accessible name of an icon button. lowers a number by one step"
   },
   {
     "text": "More",
-    "where": "src/voxling/ui/spending_page.py:95, src/voxling/ui/widgets.py:2584",
+    "where": "src/voxling/ui/spending_page.py:95, src/voxling/ui/widgets.py:2590",
     "note": "Tooltip and accessible name of an icon button. raises a number by one step"
   },
   {
@@ -13333,317 +13333,317 @@
   },
   {
     "text": "Dismiss",
-    "where": "src/voxling/ui/widgets.py:2765",
+    "where": "src/voxling/ui/widgets.py:2771",
     "note": "Tooltip and accessible name of an icon button. closes a notice"
   },
   {
     "text": "{value}. Expanded",
-    "where": "src/voxling/ui/widgets.py:3132",
+    "where": "src/voxling/ui/widgets.py:3138",
     "note": "read aloud by screen readers: {value} is the current choice, and the section below is showing Placeholders {value} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{value}. Collapsed",
-    "where": "src/voxling/ui/widgets.py:3134",
+    "where": "src/voxling/ui/widgets.py:3140",
     "note": "read aloud by screen readers: {value} is the current choice, and the section below is hidden Placeholders {value} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Expanded",
-    "where": "src/voxling/ui/widgets.py:3136",
+    "where": "src/voxling/ui/widgets.py:3142",
     "note": "read aloud by screen readers: the section below is showing / hidden"
   },
   {
     "text": "Collapsed",
-    "where": "src/voxling/ui/widgets.py:3136",
+    "where": "src/voxling/ui/widgets.py:3142",
     "note": "read aloud by screen readers: the section below is showing / hidden"
   },
   {
     "text": "{title}: {value}",
-    "where": "src/voxling/ui/widgets.py:3154",
+    "where": "src/voxling/ui/widgets.py:3160",
     "note": "Tooltip. tooltip of a section: its name and its current choice Placeholders {title}, {value} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Model name",
-    "where": "src/voxling/ui/widgets.py:3258",
+    "where": "src/voxling/ui/widgets.py:3264",
     "note": "Placeholder text in an empty field. the AI model a service uses"
   },
   {
     "text": "Get the current list from the provider",
-    "where": "src/voxling/ui/widgets.py:3262",
+    "where": "src/voxling/ui/widgets.py:3268",
     "note": "Tooltip and accessible name of an icon button. the provider is the AI service, such as Google"
   },
   {
     "text": "Paste your key here",
-    "where": "src/voxling/ui/widgets.py:3370, src/voxling/ui/widgets.py:3531",
+    "where": "src/voxling/ui/widgets.py:3376, src/voxling/ui/widgets.py:3537",
     "note": "Placeholder text in an empty field. the key is a secret code from the AI service (an API key)"
   },
   {
     "text": "Show the key",
-    "where": "src/voxling/ui/widgets.py:3376, src/voxling/ui/widgets.py:3555",
+    "where": "src/voxling/ui/widgets.py:3382, src/voxling/ui/widgets.py:3561",
     "note": "Tooltip and accessible name of an icon button."
   },
   {
     "text": "Saved",
-    "where": "src/voxling/ui/widgets.py:3393",
+    "where": "src/voxling/ui/widgets.py:3399",
     "note": "a key has been saved"
   },
   {
     "text": "Kept in Windows Credential Manager.",
-    "where": "src/voxling/ui/widgets.py:3396"
+    "where": "src/voxling/ui/widgets.py:3402"
   },
   {
     "text": "Replace",
-    "where": "src/voxling/ui/widgets.py:3398",
+    "where": "src/voxling/ui/widgets.py:3404",
     "note": "Button label: keep it short. replace the saved key with a new one"
   },
   {
     "text": "Remove this key?",
-    "where": "src/voxling/ui/widgets.py:3399",
+    "where": "src/voxling/ui/widgets.py:3405",
     "note": "Inline question with two buttons: keep the buttons short."
   },
   {
     "text": "No key needed. This runs on your PC and nothing leaves it.",
-    "where": "src/voxling/ui/widgets.py:3410, src/voxling/ui/widgets.py:3492"
+    "where": "src/voxling/ui/widgets.py:3416, src/voxling/ui/widgets.py:3498"
   },
   {
     "text": "Check that this key works",
-    "where": "src/voxling/ui/widgets.py:3419",
+    "where": "src/voxling/ui/widgets.py:3425",
     "note": "Tooltip."
   },
   {
     "text": "Get a key",
-    "where": "src/voxling/ui/widgets.py:3424",
+    "where": "src/voxling/ui/widgets.py:3430",
     "note": "Link. link to the service's page where you make a key"
   },
   {
     "text": "No key needed. The demo is scripted and nothing leaves this PC.",
-    "where": "src/voxling/ui/widgets.py:3490"
+    "where": "src/voxling/ui/widgets.py:3496"
   },
   {
     "text": "Paste the new key here",
-    "where": "src/voxling/ui/widgets.py:3529",
+    "where": "src/voxling/ui/widgets.py:3535",
     "note": "Placeholder text in an empty field."
   },
   {
     "text": "Paste a key if your server needs one",
-    "where": "src/voxling/ui/widgets.py:3533",
+    "where": "src/voxling/ui/widgets.py:3539",
     "note": "Placeholder text in an empty field."
   },
   {
     "text": "Hide the key",
-    "where": "src/voxling/ui/widgets.py:3555"
+    "where": "src/voxling/ui/widgets.py:3561"
   },
   {
     "text": "Windows did not let Voxling save the key. Try again.",
-    "where": "src/voxling/ui/widgets.py:3585"
+    "where": "src/voxling/ui/widgets.py:3591"
   },
   {
     "text": "Paste a key first.",
-    "where": "src/voxling/ui/widgets.py:3614"
+    "where": "src/voxling/ui/widgets.py:3620"
   },
   {
     "text": "Checking",
-    "where": "src/voxling/ui/widgets.py:3626",
+    "where": "src/voxling/ui/widgets.py:3632",
     "note": "shown on the Test button while a key is being checked"
   },
   {
     "text": "It works.",
-    "where": "src/voxling/ui/widgets.py:3691"
+    "where": "src/voxling/ui/widgets.py:3697"
   },
   {
     "text": "That did not work. Check the key and try again.",
-    "where": "src/voxling/ui/widgets.py:3691"
+    "where": "src/voxling/ui/widgets.py:3697"
   },
   {
     "text": "Windows already uses {keys}: it locks the PC.",
-    "where": "src/voxling/ui/widgets.py:3773",
-    "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
-  },
-  {
-    "text": "Windows already uses {keys}: it opens the security screen.",
-    "where": "src/voxling/ui/widgets.py:3774",
-    "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
-  },
-  {
-    "text": "Windows already uses {keys}: it switches windows.",
-    "where": "src/voxling/ui/widgets.py:3775",
-    "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
-  },
-  {
-    "text": "Windows already uses {keys}: it closes the window.",
-    "where": "src/voxling/ui/widgets.py:3776",
-    "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
-  },
-  {
-    "text": "Windows already uses {keys}: it shows the desktop.",
-    "where": "src/voxling/ui/widgets.py:3777",
-    "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
-  },
-  {
-    "text": "Windows already uses {keys}: it opens File Explorer.",
-    "where": "src/voxling/ui/widgets.py:3778",
-    "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
-  },
-  {
-    "text": "Windows already uses {keys}: it opens Run.",
     "where": "src/voxling/ui/widgets.py:3779",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
-    "text": "Windows already uses {keys}: it opens Task View.",
+    "text": "Windows already uses {keys}: it opens the security screen.",
     "where": "src/voxling/ui/widgets.py:3780",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
-    "text": "Windows already uses {keys}: it opens Task Manager.",
+    "text": "Windows already uses {keys}: it switches windows.",
     "where": "src/voxling/ui/widgets.py:3781",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
-    "text": "Windows already uses {keys}: it opens Start.",
+    "text": "Windows already uses {keys}: it closes the window.",
     "where": "src/voxling/ui/widgets.py:3782",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
-    "text": "Windows already uses {keys}: it switches keyboard language.",
-    "where": "src/voxling/ui/widgets.py:3783, src/voxling/ui/widgets.py:3784",
+    "text": "Windows already uses {keys}: it shows the desktop.",
+    "where": "src/voxling/ui/widgets.py:3783",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
-    "text": "Windows already uses {keys}: it switches keyboard layout.",
+    "text": "Windows already uses {keys}: it opens File Explorer.",
+    "where": "src/voxling/ui/widgets.py:3784",
+    "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
+  },
+  {
+    "text": "Windows already uses {keys}: it opens Run.",
     "where": "src/voxling/ui/widgets.py:3785",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
-    "text": "Windows already uses {keys}: it opens clipboard history.",
+    "text": "Windows already uses {keys}: it opens Task View.",
     "where": "src/voxling/ui/widgets.py:3786",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
-    "text": "Windows already uses {keys}: it takes a screenshot.",
-    "where": "src/voxling/ui/widgets.py:3787, src/voxling/ui/widgets.py:3800",
+    "text": "Windows already uses {keys}: it opens Task Manager.",
+    "where": "src/voxling/ui/widgets.py:3787",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
-    "text": "Windows already uses {keys}: it copies.",
+    "text": "Windows already uses {keys}: it opens Start.",
     "where": "src/voxling/ui/widgets.py:3788",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
-    "text": "Windows already uses {keys}: it pastes.",
-    "where": "src/voxling/ui/widgets.py:3789",
+    "text": "Windows already uses {keys}: it switches keyboard language.",
+    "where": "src/voxling/ui/widgets.py:3789, src/voxling/ui/widgets.py:3790",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
-    "text": "Windows already uses {keys}: it cuts.",
-    "where": "src/voxling/ui/widgets.py:3790",
-    "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
-  },
-  {
-    "text": "Windows already uses {keys}: it undoes.",
+    "text": "Windows already uses {keys}: it switches keyboard layout.",
     "where": "src/voxling/ui/widgets.py:3791",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
-    "text": "Windows already uses {keys}: it selects everything.",
+    "text": "Windows already uses {keys}: it opens clipboard history.",
     "where": "src/voxling/ui/widgets.py:3792",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
-    "text": "Windows already uses {keys}: it saves.",
-    "where": "src/voxling/ui/widgets.py:3793",
+    "text": "Windows already uses {keys}: it takes a screenshot.",
+    "where": "src/voxling/ui/widgets.py:3793, src/voxling/ui/widgets.py:3806",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
-    "text": "Windows already uses {keys}: it opens the window menu.",
+    "text": "Windows already uses {keys}: it copies.",
     "where": "src/voxling/ui/widgets.py:3794",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
-    "text": "Windows already uses {keys}: it opens quick settings.",
+    "text": "Windows already uses {keys}: it pastes.",
     "where": "src/voxling/ui/widgets.py:3795",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
-    "text": "Windows already uses {keys}: it opens Settings.",
+    "text": "Windows already uses {keys}: it cuts.",
     "where": "src/voxling/ui/widgets.py:3796",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
-    "text": "Windows already uses {keys}: it opens Search.",
+    "text": "Windows already uses {keys}: it undoes.",
     "where": "src/voxling/ui/widgets.py:3797",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
-    "text": "Windows already uses {keys}: it opens the power menu.",
+    "text": "Windows already uses {keys}: it selects everything.",
     "where": "src/voxling/ui/widgets.py:3798",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
-    "text": "Windows already uses {keys}: it minimises windows.",
+    "text": "Windows already uses {keys}: it saves.",
     "where": "src/voxling/ui/widgets.py:3799",
     "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
   },
   {
+    "text": "Windows already uses {keys}: it opens the window menu.",
+    "where": "src/voxling/ui/widgets.py:3800",
+    "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
+  },
+  {
+    "text": "Windows already uses {keys}: it opens quick settings.",
+    "where": "src/voxling/ui/widgets.py:3801",
+    "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
+  },
+  {
+    "text": "Windows already uses {keys}: it opens Settings.",
+    "where": "src/voxling/ui/widgets.py:3802",
+    "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
+  },
+  {
+    "text": "Windows already uses {keys}: it opens Search.",
+    "where": "src/voxling/ui/widgets.py:3803",
+    "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
+  },
+  {
+    "text": "Windows already uses {keys}: it opens the power menu.",
+    "where": "src/voxling/ui/widgets.py:3804",
+    "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
+  },
+  {
+    "text": "Windows already uses {keys}: it minimises windows.",
+    "where": "src/voxling/ui/widgets.py:3805",
+    "note": "{keys} is a keyboard shortcut, such as Win+L Placeholders {keys} are filled in by Voxling: keep them, you may move them."
+  },
+  {
     "text": "Press the keys you want to use.",
-    "where": "src/voxling/ui/widgets.py:3834"
+    "where": "src/voxling/ui/widgets.py:3840"
   },
   {
     "text": "{esc} is kept for stopping Voxling.",
-    "where": "src/voxling/ui/widgets.py:3836",
+    "where": "src/voxling/ui/widgets.py:3842",
     "note": "{esc} is the Esc key Placeholders {esc} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Use one key with {ctrl}, {alt}, {shift} or {win}.",
-    "where": "src/voxling/ui/widgets.py:3838",
+    "where": "src/voxling/ui/widgets.py:3844",
     "note": "{ctrl}, {alt}, {shift} and {win} are the names of those keyboard keys Placeholders {alt}, {ctrl}, {shift}, {win} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "One key alone would get in the way. Hold two, such as {ctrl} and {win}.",
-    "where": "src/voxling/ui/widgets.py:3842",
+    "where": "src/voxling/ui/widgets.py:3848",
     "note": "{ctrl} and {win} are the names of those keyboard keys Placeholders {ctrl}, {win} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Add {ctrl}, {alt} or {win} so normal typing does not trigger it.",
-    "where": "src/voxling/ui/widgets.py:3848",
+    "where": "src/voxling/ui/widgets.py:3854",
     "note": "{ctrl}, {alt} and {win} are the names of those keyboard keys Placeholders {alt}, {ctrl}, {win} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{shift} with a key is normal typing. Add {ctrl}, {alt} or {win}.",
-    "where": "src/voxling/ui/widgets.py:3851",
+    "where": "src/voxling/ui/widgets.py:3857",
     "note": "{shift}, {ctrl}, {alt} and {win} are the names of those keyboard keys Placeholders {alt}, {ctrl}, {shift}, {win} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Press the new shortcut. {esc} cancels.",
-    "where": "src/voxling/ui/widgets.py:3912",
+    "where": "src/voxling/ui/widgets.py:3918",
     "note": "{esc} is the Esc key Placeholders {esc} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling cannot use that key. Try another.",
-    "where": "src/voxling/ui/widgets.py:3940"
+    "where": "src/voxling/ui/widgets.py:3946"
   },
   {
     "text": "Click, then press the new shortcut",
-    "where": "src/voxling/ui/widgets.py:3994",
+    "where": "src/voxling/ui/widgets.py:4000",
     "note": "Tooltip."
   },
   {
     "text": "Press the new shortcut",
-    "where": "src/voxling/ui/widgets.py:4002",
+    "where": "src/voxling/ui/widgets.py:4008",
     "note": "Accessible description, read aloud by screen readers."
   },
   {
     "text": "Press keys",
-    "where": "src/voxling/ui/widgets.py:4079",
+    "where": "src/voxling/ui/widgets.py:4085",
     "note": "in the shortcut field while it waits for keys; keep it short"
   },
   {
     "text": "Not set",
-    "where": "src/voxling/ui/widgets.py:4080, src/voxling/ui/widgets.py:4003",
+    "where": "src/voxling/ui/widgets.py:4086, src/voxling/ui/widgets.py:4009",
     "note": "no shortcut has been chosen Accessible description, read aloud by screen readers."
   },
   {
     "text": "Minimise",
-    "where": "src/voxling/ui/widgets.py:4471",
+    "where": "src/voxling/ui/widgets.py:4477",
     "note": "Tooltip of a window caption button. shrinks the window to the taskbar"
   },
   {
@@ -13823,78 +13823,78 @@
   },
   {
     "text": "Deleted \"{name}\".",
-    "where": "src/voxling/ui/workflows_page.py:408",
+    "where": "src/voxling/ui/workflows_page.py:412",
     "note": "after a workflow was deleted Placeholders {name} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Added \"{name}\". Fill in what it should open, then save.",
-    "where": "src/voxling/ui/workflows_page.py:424",
+    "where": "src/voxling/ui/workflows_page.py:428",
     "note": "after a starter that needs the user's apps was added Placeholders {name} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Added \"{name}\".",
-    "where": "src/voxling/ui/workflows_page.py:426",
+    "where": "src/voxling/ui/workflows_page.py:430",
     "note": "after a starter workflow was added Placeholders {name} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Export workflows",
-    "where": "src/voxling/ui/workflows_page.py:432",
+    "where": "src/voxling/ui/workflows_page.py:436",
     "note": "title of the file dialog"
   },
   {
     "text": "Import workflows",
-    "where": "src/voxling/ui/workflows_page.py:432",
+    "where": "src/voxling/ui/workflows_page.py:436",
     "note": "title of the file dialog"
   },
   {
     "text": "Voxling workflows (*.voxling-workflow.json *.json)",
-    "where": "src/voxling/ui/workflows_page.py:433",
+    "where": "src/voxling/ui/workflows_page.py:437",
     "note": "file type in the file dialog; keep the patterns"
   },
   {
     "text": "There are no workflows to export yet.",
-    "where": "src/voxling/ui/workflows_page.py:462"
+    "where": "src/voxling/ui/workflows_page.py:466"
   },
   {
     "text": "Voxling could not write that file.",
-    "where": "src/voxling/ui/workflows_page.py:468"
+    "where": "src/voxling/ui/workflows_page.py:472"
   },
   {
     "text": "Pick another folder.",
-    "where": "src/voxling/ui/workflows_page.py:468"
+    "where": "src/voxling/ui/workflows_page.py:472"
   },
   {
     "text": "Exported {n} workflow.",
-    "where": "src/voxling/ui/workflows_page.py:470",
+    "where": "src/voxling/ui/workflows_page.py:474",
     "note": "after exporting workflows to a file A count: one of two forms (one / many); {n} is the number. Singular: 'Exported {n} workflow.'; plural: 'Exported {n} workflows.'. Placeholders {n} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Exported {n} workflows.",
-    "where": "src/voxling/ui/workflows_page.py:470",
+    "where": "src/voxling/ui/workflows_page.py:474",
     "note": "after exporting workflows to a file A count: one of two forms (one / many); {n} is the number. Singular: 'Exported {n} workflow.'; plural: 'Exported {n} workflows.'. Placeholders {n} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Voxling could not read that file.",
-    "where": "src/voxling/ui/workflows_page.py:477"
+    "where": "src/voxling/ui/workflows_page.py:481"
   },
   {
     "text": "That file was not imported.",
-    "where": "src/voxling/ui/workflows_page.py:485",
+    "where": "src/voxling/ui/workflows_page.py:489",
     "note": "an import was refused; the reason follows"
   },
   {
     "text": "Imported {n} workflow.",
-    "where": "src/voxling/ui/workflows_page.py:489",
+    "where": "src/voxling/ui/workflows_page.py:493",
     "note": "after importing workflows A count: one of two forms (one / many); {n} is the number. Singular: 'Imported {n} workflow.'; plural: 'Imported {n} workflows.'. Placeholders {n} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Imported {n} workflows.",
-    "where": "src/voxling/ui/workflows_page.py:489",
+    "where": "src/voxling/ui/workflows_page.py:493",
     "note": "after importing workflows A count: one of two forms (one / many); {n} is the number. Singular: 'Imported {n} workflow.'; plural: 'Imported {n} workflows.'. Placeholders {n} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Check its steps before you run it: it still asks before anything risky.",
-    "where": "src/voxling/ui/workflows_page.py:490",
+    "where": "src/voxling/ui/workflows_page.py:494",
     "note": "hint after an import"
   },
   {
