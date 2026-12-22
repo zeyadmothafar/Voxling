@@ -13,6 +13,16 @@ updated.
 
 ---
 
+## 2026-12-22: GitHub's test run sometimes stopped at the Arabic font test
+Status: Pushed. Only a test changed; Voxling itself was never affected.
+**Seen:** the Tests run on GitHub ended without a result (heap corruption, 0xc0000374) in
+`test_without_the_font_files_arabic_falls_back_cleanly`, which also sent failure emails.
+**Why:** the test removed the loaded fonts from a process where widgets of earlier tests could still hold them. The app
+never removes its fonts.
+**What changed:** the check runs in a process of its own, where the fonts were never loaded.
+
+---
+
 ## 2026-12-22: A damaged or locked file no longer resets settings, workflows, memory or connections (audit T6, G4)
 Status: Pushed (merged into main; full suite on `ae71544`: 9,666 passed, 0 failed).
 **Seen** (audit of `9b1c59b`): a settings file cut short, saved in Notepad with a byte-order mark, or held for a moment
