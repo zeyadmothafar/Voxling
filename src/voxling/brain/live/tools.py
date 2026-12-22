@@ -592,7 +592,7 @@ def _screen_question(pc: "Pending") -> str:
     the same thing in other words again and again)."""
     line = " ".join(clip(pc.what, 160).split()).rstrip(".?!؟ ")
     why = " ".join(clip(pc.why, 200).split())
-    return (f"[Voxling] The screen job needs the user's yes. Say exactly this one question, in the user's language, "
+    return (f"[Voxling] The screen job is waiting for the user's yes. Say exactly this one question, in the user's language, "
             f"with nothing before or after it: \"{line}?\"" + (f" (Why it asks, only if they want to know: {why})"
                                                               if why else "")
             + " Then stop and stay silent: Voxling hears the answer itself and the job goes on. Never ask it again, "
