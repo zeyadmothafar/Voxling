@@ -14,7 +14,7 @@ updated.
 ---
 
 ## 2026-12-22: Voxling read no text from the screen picture, and three more gaps between the day's fixes
-Status: Merged into main; full suite on `91229b6`: 10,448 passed, 0 failed.
+Status: Pushed (merged into main; full suite on `ff83a06`: 10,465 passed, 0 failed).
 
 **Seen.** The user: "it lacks the capability of recognizing everything on the screen maybe". The other gaps were named in
 the sessions' hand-over notes.
@@ -47,8 +47,14 @@ the sessions' hand-over notes.
 
 **Not covered.** How much better `check` gets with the text in real apps was not measured.
 
+**Seen in the replays, not fixed.** Now and then Gemini Live answers nothing at all: no words, no tool call, also not to
+two reminders. In one quiet run of ten window phrases it was silent for 40 s after "make this window fill the screen",
+although the next step was already planned (`apps.window_state`), and the user was told that nothing had changed. In the
+logs since 16 December, 16 of 240 requests had at least one unanswered reminder. With the full test suite running at the
+same time it was much worse: 4 of 9 phrases right, against 16 of 17 on a quiet PC.
+
 ## 2026-12-22: Excel opened in a small window, and Voxling could not maximise it
-Status: Merged into main; full suite on `91229b6`: 10,448 passed, 0 failed. Branch `claude/window-size-d9f1af`.
+Status: Pushed (merged into main; full suite on `ff83a06`: 10,465 passed, 0 failed). Branch `claude/window-size-d9f1af`.
 **Seen:** asked for a new sheet, Voxling started Excel in a small window; "maximise it" did not work.
 **Why:**
 1. Office opens at the size and on the screen it was last closed at. Voxling never sized an app it started.
@@ -91,7 +97,7 @@ Voxling can only press the app's own keys for that (F5, F11, F).
 ---
 
 ## 2026-12-22: An email lost its headings, paragraphs and lists, and "right to left" failed
-Status: Merged into main; full suite on `91229b6`: 10,448 passed, 0 failed. Branch `claude/email-layout-bf679b`.
+Status: Pushed (merged into main; full suite on `ff83a06`: 10,465 passed, 0 failed). Branch `claude/email-layout-bf679b`.
 **Seen:** the user asked for Arabic summaries of six documents in one Gmail email with the six files attached, then "make
 the body right to left". The summaries came out short and flat, right to left failed, and Voxling pointed at a Gmail
 setting.
@@ -153,7 +159,7 @@ still carries its body in an address.
 ---
 
 ## 2026-12-22: Finished work was told as not finished, and a suggestion was announced instead of asked
-Status: Merged into main; full suite on `91229b6`: 10,448 passed, 0 failed. Branch `claude/honest-results-c366c8`.
+Status: Pushed (merged into main; full suite on `ff83a06`: 10,465 passed, 0 failed). Branch `claude/honest-results-c366c8`.
 **Seen,** three conversations of one afternoon:
 1. A new sheet with monthly numbers, a pie of both and a bar chart each. All three charts were there after 10 s. The user
    heard "couldn't verify", then "I couldn't add the two bar charts because Excel indicated that a chart already exists".
@@ -213,7 +219,7 @@ pie of two series over many rows; that is how Excel draws it.
 ---
 
 ## 2026-12-22: "Delete the dummy event" took minutes, renamed instead, and asked four times
-Status: Merged into main; full suite on `91229b6`: 10,448 passed, 0 failed. Branch `claude/calendar-delete-e4a388`.
+Status: Pushed (merged into main; full suite on `ff83a06`: 10,465 passed, 0 failed). Branch `claude/calendar-delete-e4a388`.
 **Seen:** "delete the dummy event today at 10 pm" in Teams: the event was clicked a second time (which opens its name
 for editing), right-clicked inside that text box, asked about again and again, 10 to 17 s a step, and not finished.
 **Why:**
