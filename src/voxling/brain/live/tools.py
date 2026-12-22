@@ -352,7 +352,7 @@ PARTS_NOTE = ("Say in a few words that you're on it, without naming any step. Mo
               "its own, and never describe a step no part has told you about. The last part, with result, says how "
               "the job ended: report from it only, and never say it is done before it.")
 LATE_LINE_S = 3.0  # words said before a question went up can be written out this long after it
-RESUME_S = 600.0  # a worker job that stopped to ask the user goes on with their answer within this time
+RESUME_S = 300.0  # a worker job that stopped to ask the user goes on with their answer within this time
 # Real steps of a job the live model may say aloud: not before the job has run this long, and then at most one
 # every SPOKEN_STEP_GAP_S; the others only join its context (SILENT). Measured 21 Dec 2026: a step spoken 5 s into a
 # short job ("Add a column chart") made the model announce the whole job done before its end, then again at the
@@ -3464,8 +3464,16 @@ class LiveTools:
         return {"ok": True, "camera": "on",
                 "note": "The video now shows the user's camera, not the screen. Turn it off when done."}
 
+    def _drop_asked(self) -> bool:
+        """Stopped: a job that waits for the user's answer won't go on, and what they say next answers nothing."""
+        paused, self._paused = self._paused, None
+        if self.skills.drafts.save.waiting:
+            self.skills.drafts = DraftTracker("")
+        return paused is not None
+
     def halt(self) -> None:
         """Esc twice: a waiting step becomes a no, the job is told to stop."""
+        self._drop_asked()
         pc = self.pending
         if pc is not None:
             self._decide(pc, False, "stopped")
@@ -4171,6 +4179,8 @@ class LiveTools:
             return {"running": False, "last": self.job_last or "No job has run in this conversation."}
         if op == "stop":
             if not self.job_running:
+                if self._drop_asked():
+                    return {"stopped": True}  # it had stopped to ask the user something
                 return {"stopped": False, "error": "No job is running."}
             if getattr(self.job, "_voxling_worker", False):
                 self.job.cancel()
