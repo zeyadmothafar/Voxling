@@ -1904,6 +1904,7 @@
   "The window for choosing a file did not open.": "Het venster om een bestand te kiezen ging niet open.",
   "The window for choosing a file did not take the file, so Voxling closed it.": "Het venster om een bestand te kiezen nam het bestand niet aan, dus Voxling heeft het gesloten.",
   "The window for choosing a file said the file is in use by another program, and Voxling could not make a copy of it to attach instead. Close it in that program, then ask Voxling to attach it again.": "Het venster voor het kiezen van een bestand meldde dat het bestand in gebruik is door een ander programma, en Voxling kon er geen kopie van maken om in plaats daarvan bij te voegen. Sluit het in dat programma en vraag Voxling dan opnieuw om het bij te voegen.",
+  "The window moved or closed while Voxling waited for your answer, so it did not click the old spot.": "Het venster is verplaatst of gesloten terwijl Voxling op je antwoord wachtte, dus het heeft niet op de oude plek geklikt.",
   "The workflow has something Voxling does not know ({fields}), so it was not loaded.": "De routine bevat iets wat Voxling niet kent ({fields}) en is daarom niet geladen.",
   "The workflow names a starter template Voxling does not know.": "De routine verwijst naar een sjabloon dat Voxling niet kent.",
   "The workflow's other names could not be read.": "De andere namen van de routine konden niet worden gelezen.",

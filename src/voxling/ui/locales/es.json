@@ -1904,6 +1904,7 @@
   "The window for choosing a file did not open.": "No se abrió la ventana para elegir un archivo.",
   "The window for choosing a file did not take the file, so Voxling closed it.": "La ventana para elegir un archivo no aceptó el archivo, así que Voxling la cerró.",
   "The window for choosing a file said the file is in use by another program, and Voxling could not make a copy of it to attach instead. Close it in that program, then ask Voxling to attach it again.": "La ventana para elegir un archivo indicó que el archivo está en uso por otro programa, y Voxling no pudo hacer una copia para adjuntarla en su lugar. Ciérralo en ese programa y vuelve a pedirle a Voxling que lo adjunte.",
+  "The window moved or closed while Voxling waited for your answer, so it did not click the old spot.": "La ventana se movió o se cerró mientras Voxling esperaba tu respuesta, así que no hizo clic en el lugar anterior.",
   "The workflow has something Voxling does not know ({fields}), so it was not loaded.": "La rutina tiene algo que Voxling no conoce ({fields}), así que no se cargó.",
   "The workflow names a starter template Voxling does not know.": "La rutina menciona una rutina de ejemplo que Voxling no conoce.",
   "The workflow's other names could not be read.": "No se pudieron leer los otros nombres de la rutina.",
