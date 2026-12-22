@@ -855,3 +855,23 @@ def test_a_deleted_event_is_settled_by_being_gone_never_by_being_found():
     assert not _look([gone_for, unclear]).complete and not _look([made, away]).complete
     again = Step(name, {"title": "Dentist", "when": "today 5 pm"}, _out(name, verified=True, data={"title": "Dentist"}))
     assert not _look([gone_for, again]).complete, "making one of that name deletes nothing"
+
+
+def test_what_office_do_changed_is_kept_in_words_not_only_counted():
+    """22 Dec 2026, a trial: "make the header row bold" was done and read back, but the check of whether the request is
+    finished read "Ran all 1 steps in Excel", said no, and the user heard about the saved file twice."""
+    count = "Ran all 2 steps in Excel: 2 of 2 settings held when read back."
+    ran = [{"step": 1, "set": "ActiveSheet.Rows(1).Font.Bold", "to": True, "now": True, "held": True},
+           {"step": 2, "did": 'ActiveSheet.Range("A1:C9").AutoFilter()'}]
+    out = {"ok": True, "verified": True, "summary": count, "data": {"app": "excel", "steps": ran}}
+    line, = end_state.made([Step("office.do", {"app": "excel", "steps": ["x", "y"]}, out)])
+    assert line == 'changed in Excel: ActiveSheet.Rows(1).Font.Bold = True; ActiveSheet.Range("A1:C9").AutoFilter()'
+    # A result without its steps: what was asked for, since all of it ran.
+    line, = end_state.made([Step("office.do", {"app": "powerpoint", "steps": ["ActivePresentation.Slides(1).Name = 'x'"]},
+                                 {"ok": True, "verified": True, "summary": count})])
+    assert line == "changed in PowerPoint: ActivePresentation.Slides(1).Name = 'x'"
+    # Only read: its own sentence stays.
+    out = {"ok": True, "verified": True, "summary": "Ran all 1 steps in Excel: 1 value read.",
+           "data": {"steps": [{"step": 1, "value": 7}]}}
+    line, = end_state.made([Step("office.do", {"app": "excel", "steps": ["ActiveSheet.Name"]}, out)])
+    assert line.startswith("Ran all 1 steps in Excel")
