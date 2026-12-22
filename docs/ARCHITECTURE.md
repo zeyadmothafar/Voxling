@@ -538,6 +538,9 @@ for both paths:
   open the requested day. Both require further interaction to save. The live
   tool checks labelled time fields before Save and can ask the decision model
   about an unreadable start field. A mismatched time blocks that action.
+  An event that is there already is deleted, moved or renamed by
+  `office.calendar_event` (`skills/google_calendar.py`), on Google Calendar's
+  page through UI Automation.
 
 - *Live conversation:* one tool `skill {name, args}`, `name` an enum of the
   registered skills and `args` the arguments as JSON text (the Gemini schema

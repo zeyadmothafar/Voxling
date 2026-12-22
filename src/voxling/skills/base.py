@@ -417,8 +417,8 @@ SKILL_MODULES: tuple[str, ...] = (
     "word_rewrite",
 )
 NOT_SKILL_MODULES: tuple[str, ...] = ("base", "browsers", "calendar_change", "chart_layout", "chart_wishes",
-                                     "end_state", "mail_translate", "new_window", "progress", "runner", "summarize",
-                                     "undo", "web_results", "when", "xlsx_text")  # the machinery, not skills
+                                     "end_state", "google_calendar", "mail_translate", "new_window", "progress",
+                                     "runner", "summarize", "undo", "web_results", "when", "xlsx_text")  # the machinery, not skills
 
 _loaded = False
 _load_lock = threading.Lock()
