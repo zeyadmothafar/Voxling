@@ -23,7 +23,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QColor,
     QCursor,
@@ -2477,11 +2477,15 @@ class Combo(QComboBox):
         menu = SG.GlassMenu("", self)
         menu.min_pane_width = max(self.width() - 2 * int(SG.FOCUS_PAD), 160)
         menu.setProperty("voxlingGlass", True)
+        # A field that can be typed in keeps its index while its words change: go by the words.
+        now = self.findText(self.currentText()) if self.isEditable() else self.currentIndex()
         for i in range(self.count()):
             act = menu.addAction(self.itemText(i))
             act.setCheckable(True)
-            act.setChecked(i == self.currentIndex())
+            act.setChecked(i == now)
             act.triggered.connect(lambda _=False, i=i: self._pick(i))
+            if i == now:
+                menu.current = act
         self.menu = menu
         menu.aboutToHide.connect(lambda: setattr(self, "menu", None))
         # A new menu per opening: let it go once closed (a chosen row has
@@ -2496,7 +2500,7 @@ class Combo(QComboBox):
             # wider than the control is mirrored twice and hangs off to the left.
             x -= int(menu.min_pane_width) - pane_w
         top_left = self.mapToGlobal(QPoint(x, self.height() - pad + 4))
-        menu.popup_at(top_left)
+        menu.popup_at(top_left, QRect(self.mapToGlobal(QPoint(0, pad)), QSize(self.width(), self.height() - 2 * pad)))
 
     def hidePopup(self) -> None:  # noqa: N802
         if self.menu is not None:
@@ -2505,6 +2509,8 @@ class Combo(QComboBox):
     def _pick(self, i: int) -> None:
         if i != self.currentIndex():
             self.setCurrentIndex(i)
+        elif self.isEditable():
+            self.setEditText(self.itemText(i))  # other words were typed over it
         self.activated.emit(i)
         self.textActivated.emit(self.itemText(i))
 
