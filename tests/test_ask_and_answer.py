@@ -667,3 +667,14 @@ def test_a_screen_job_takes_a_new_picture_when_the_window_moved(monkeypatch, ris
         await h.session.stop()
 
     run(main())
+
+
+def test_a_control_that_could_never_be_read_does_not_stop_the_click():
+    async def main():
+        brain, _cap, _shell, els, inp, ev, _planner, _ = make_loop(
+            [["right click 220 110"], ['done "ok"']], mode_settings={"drive_allowed": True, "drive_fallback": "ask"})
+        els.current = False
+        await brain.run("press the thing", "background")
+        assert len(ev.confirms) == 1 and any(e.kind == "mouse_down" for e in inp.events)
+
+    run(main())
