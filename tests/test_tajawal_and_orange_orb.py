@@ -14,7 +14,10 @@ Offscreen only: no window reaches the user's screen.
 from __future__ import annotations
 
 import colorsys
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -127,33 +130,34 @@ def test_painted_text_widgets_pick_tajawal_for_arabic(app):
     button.deleteLater()
 
 
-def test_without_the_font_files_arabic_falls_back_cleanly(app, tmp_path):
-    from PySide6.QtCore import QCoreApplication, QEvent
-    from PySide6.QtWidgets import QApplication
-    from voxling.ui import shell_glass as SG
+NO_FONTS = """
+import sys
+from pathlib import Path
+from PySide6.QtWidgets import QApplication
+from voxling.ui import i18n, shell_glass as SG, theme
 
-    # Widgets left by earlier tests still hold Tajawal fonts. Removing the font files under them made Qt crash
-    # (an access violation in setLayoutDirection) about every other run, so close and delete them first. The
-    # app itself never removes its fonts; this is only how the test makes them missing.
-    for w in QApplication.topLevelWidgets():
-        w.close()
-        w.deleteLater()
-    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-    QCoreApplication.processEvents()
-    QFontDatabase.removeAllApplicationFonts()
-    try:
-        assert theme.load_fonts(tmp_path) is False, "an empty folder loads nothing"
-        assert not theme.tajawal_ready()
-        i18n.set_language("ar")
-        assert theme.TAJAWAL not in theme.ui_families()
-        assert theme.ui_families()[0] in ("Segoe UI", "Tahoma", "Arial")
-        f = theme.font(10)
-        assert theme.for_text(f, ARABIC) is f
-        assert theme.arabic_rule() == ""
-        assert "Tajawal" not in SG.shell_stylesheet(theme.LIGHT)
-    finally:
-        assert theme.load_fonts(theme.FONT_DIR), "the bundled files load again"
-        i18n.set_language("en")
+app = QApplication(["voxling-tests", "-platform", "offscreen"])
+assert theme.load_fonts(Path(sys.argv[1])) is False, "an empty folder loads nothing"
+assert not theme.tajawal_ready()
+i18n.set_language("ar")
+assert theme.TAJAWAL not in theme.ui_families()
+assert theme.ui_families()[0] in ("Segoe UI", "Tahoma", "Arial")
+f = theme.font(10)
+assert theme.for_text(f, sys.argv[2]) is f
+assert theme.arabic_rule() == ""
+assert "Tajawal" not in SG.shell_stylesheet(theme.LIGHT)
+assert theme.load_fonts(theme.FONT_DIR), "the bundled files load once they are there"
+print("fell back cleanly")
+"""
+
+
+def test_without_the_font_files_arabic_falls_back_cleanly(tmp_path):
+    """In a process of its own, where the fonts were never loaded. Removing them from this one, with widgets of earlier
+    tests still around, corrupted Qt's memory now and then and ended the whole run. The app never removes its fonts."""
+    env = dict(os.environ, PYTHONPATH=str(ROOT / "src"), PYTHONIOENCODING="utf-8", QT_QPA_PLATFORM="offscreen")
+    run = subprocess.run([sys.executable, "-c", NO_FONTS, str(tmp_path), ARABIC], env=env, capture_output=True,
+                         text=True, encoding="utf-8", errors="replace", timeout=120, stdin=subprocess.DEVNULL)
+    assert run.returncode == 0 and "fell back cleanly" in run.stdout, run.stderr
 
 
 def test_the_app_loads_the_fonts_before_any_window():
