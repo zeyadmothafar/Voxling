@@ -12,7 +12,21 @@ from voxling.brain.fast_press import leave_to_model, press_for
 
 @pytest.fixture(scope="module")
 def cases():
-    return build()
+    """The labelled windows, without what the bench changes for its whole process: with its fonts loaded, the
+    window tests that run later in the same process measure other heights and fail."""
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from PySide6.QtWidgets import QApplication
+
+    from voxling.bench import done_cases
+
+    app = QApplication.instance() or QApplication(["voxling-tests", "-platform", "offscreen"])
+    before = app.font()
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(done_cases, "_app", lambda: app)
+        made = build()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)  # the closed windows, not only at the end
+    assert app.font() == before
+    return made
 
 
 def test_every_press_task_has_a_window_and_fails_untouched_unless_it_is_a_trap():

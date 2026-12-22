@@ -13,6 +13,22 @@ updated.
 
 ---
 
+## 2026-12-22: GitHub's tests failed on the panel after the faster-clicks merge
+Status: Pushed (a change to one test only; Voxling itself did not change).
+
+**Seen.** On `293d90b` GitHub reported 7 failures in `tests/test_first_minutes.py`: the box to type in was measured outside the
+panel on a low screen. The same tests passed on this PC.
+
+**Why.** `tests/test_bench_press.py`, new with the faster clicks, builds the benchmark's windows. The benchmark loads the real
+Windows fonts for its whole process and left some 170 closed windows waiting to be deleted. GitHub runs the test files in one
+process, so the panel tests after it measured other text heights. On this PC the two files run in different processes.
+
+**What changed.** The bench test uses the application as it is and clears its windows away.
+
+**Checked.** The seven failures came back here with the two files in one process, and are gone with the change. The panel was
+also measured while really shown, with the Windows fonts, on a 672 px high screen: the box, Send, Stop and the newest step are
+all in view (English, Spanish and Dutch, with and without a conversation). Only a panel that is still hidden measures wrong.
+
 ## 2026-12-22: "Delete the dummy event" could make a second one, and Teams and Outlook did not find "dummy"
 Status: Pushed (merged into main; full suite on `2ddfe76`: 10,855 passed, 0 failed).
 
