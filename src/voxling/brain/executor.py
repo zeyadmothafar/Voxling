@@ -449,6 +449,8 @@ class Executor:
             ctx.pointer_at = point  # the user's own click on "Allow" moves it
         places = cmd is not None and (cmd.has_point or at_pointer)
         front, under = await self._window_spot(ctx), await self._window_under(point if places else None)
+        # A control that can't be read even now (a slow app, a page still growing) says nothing after the yes either.
+        there = places and seen is not None and await self._is_current(seen)
         if not await self.events.confirm(request):
             return False, None
         if front is not None and await self._window_spot(ctx) != front:
@@ -457,7 +459,7 @@ class Executor:
                 return True, _fail("stale_element", MOVED)
         if places and await self._window_under(point) != under:
             return True, _fail("stale_element", MOVED)
-        if places and seen is not None and not await self._is_current(seen):
+        if there and not await self._is_current(seen):
             return True, _fail("stale_element", N_("The screen changed and that element is gone or has moved."))
         return True, None
 
