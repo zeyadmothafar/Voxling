@@ -19,6 +19,7 @@ import json
 import logging
 import math
 import sys
+import time
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
@@ -98,6 +99,7 @@ MODE_HELP: dict[str, str] = {
 DISCLOSURE_TEXT = N_(
     "While Voxling is working, it sends pictures of your screen, the text of the app you are "
     "using and, if you talk to it, your voice to the service whose key you add (Google, unless you pick another). "
+    "With a free Google key, Google may use what Voxling sends to improve its products. With a paid key, it does not. "
     "Nothing goes to us. Password fields are never read."
 )
 
@@ -116,11 +118,12 @@ def mode_help(mode: str) -> str:
     return tr(MODE_HELP[mode]) if mode in MODE_HELP else ""
 
 
-# The same words as three points, for setup (each its own catalogue entry, so a
+# The same words as four points, for setup (each its own catalogue entry, so a
 # translation is never cut at a full stop). Joined with spaces they are DISCLOSURE_TEXT.
 DISCLOSURE_POINTS: tuple[str, ...] = (
     N_("While Voxling is working, it sends pictures of your screen, the text of the app you are "
        "using and, if you talk to it, your voice to the service whose key you add (Google, unless you pick another)."),
+    N_("With a free Google key, Google may use what Voxling sends to improve its products. With a paid key, it does not."),
     N_("Nothing goes to us."),
     N_("Password fields are never read."),
 )
@@ -3346,6 +3349,8 @@ class KeyField(QWidget):
         self.info: ProviderInfo | None = None
         self._replacing = False
         self._testing = False
+        self._saved_at = 0.0  # when a key was saved here (monotonic): it may still be a new one
+        self._waiting_since = 0.0  # a new Google key that is not switched on yet: since the first refusal
         self.show_get_key = True  # setup turns it off where it has its own, bigger way to the key page
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -3442,6 +3447,9 @@ class KeyField(QWidget):
         self._timeout.setSingleShot(True)
         self._timeout.setInterval(KEY_TEST_TIMEOUT_MS)
         self._timeout.timeout.connect(self._timed_out)
+        self._again = QTimer(self)  # the next quiet try of a new key
+        self._again.setSingleShot(True)
+        self._again.timeout.connect(self._try_again)
         # A key left showing is one glance (or one screen share) from leaking.
         self._rehide = QTimer(self)
         self._rehide.setSingleShot(True)
@@ -3469,7 +3477,9 @@ class KeyField(QWidget):
         self.result.set("", "")
         self._testing = False
         self._timeout.stop()
+        self._stop_waiting()
         self.test.set_busy(False)
+        self.test.setText(tr("Test"))
         url = info.key_url if info else ""
         self.get_key.set_url(url)
         self.get_key.setVisible(bool(url) and self.needs_key() and self.show_get_key)
@@ -3526,6 +3536,10 @@ class KeyField(QWidget):
     # actions ----------------------------------------------------------
     def _on_text(self, _text: str) -> None:
         self.save.setEnabled(bool(self.typed_key()))
+        if self.waiting_for_key():  # another key is being typed: the wait was for the old one
+            self._stop_waiting()
+            self.set_testing(False)
+            self.result.set("", "")
         if self.result.state in ("ok", "error", "warn"):
             self.result.set("", "")
             self.edit.set_error(False)
@@ -3572,6 +3586,7 @@ class KeyField(QWidget):
             return False
         remember_secret_safe(value)
         value = ""
+        self._saved_at = time.monotonic()
         self._replacing = False
         self._clear_typed()
         self._refresh()
@@ -3605,6 +3620,8 @@ class KeyField(QWidget):
 
     def set_testing(self, on: bool) -> None:
         self._testing = on
+        if not on:
+            self._stop_waiting()
         self.test.set_busy(on)
         self.test.setText(tr("Checking") if on else tr("Test"))  # tr: shown on the Test button while a key is being checked
         if on:
@@ -3620,11 +3637,54 @@ class KeyField(QWidget):
     def is_testing(self) -> bool:
         return self._testing
 
+    # a new Google key, not switched on yet --------------------------------
+    def waiting_for_key(self) -> bool:
+        return self._waiting_since > 0.0
+
+    def _new_key(self) -> str:
+        """The key a test uses, when it may be new: typed here, or saved here in the last two minutes."""
+        typed = self.typed_key() if self.stack.currentIndex() == 0 else ""
+        if typed or not self._saved_at or time.monotonic() - self._saved_at > 120:
+            return typed
+        try:
+            return (self.ctx.secrets.get(self.info.key_name) or "") if self.info is not None else ""
+        except Exception:
+            return ""
+
+    def wait_for_new_key(self, message: str) -> bool:
+        """A test was refused with ``message`` (English, from ``keyCheckResult``). When the key may be a new
+        one that Google is still switching on, say so, try again in a few seconds and return True: the
+        test is not over. False: the refusal stands (also once about a minute has passed)."""
+        from . import first_run as FR
+
+        if not self._testing or self.info is None or \
+                not FR.may_be_switching_on(self.info.id, self._new_key(), message):
+            return False
+        now = time.monotonic()
+        if not self._waiting_since:
+            self._waiting_since = now
+        if now - self._waiting_since >= FR.SWITCH_ON_S:
+            return False
+        self._timeout.stop()  # nothing is being asked between two tries
+        self.result.set("busy", tr(FR.SWITCH_ON_LINE))
+        self._again.start(FR.SWITCH_ON_EVERY_MS)
+        return True
+
+    def _try_again(self) -> None:
+        if self._testing and self._waiting_since:
+            self._timeout.start()
+            self.testRequested.emit(self.typed_key() if self.stack.currentIndex() == 0 else "")
+
+    def _stop_waiting(self) -> None:
+        self._waiting_since = 0.0
+        self._again.stop()
+
     def set_result(self, ok: bool, message: str) -> None:
         """Show the outcome of a test. ``message`` is the sentence from
         ``keyCheckResult``, already in the interface language (callers pass it
         through ``tr``); an empty one gets a sentence of our own."""
         self._timeout.stop()
+        self._stop_waiting()
         self._testing = False
         self.test.set_busy(False)
         self.test.setText(tr("Test"))

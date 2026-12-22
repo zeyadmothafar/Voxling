@@ -1209,6 +1209,8 @@ class SettingsWindow(W.Window):
 
     def _on_key_result(self, vendor: str, ok: bool, message: str) -> None:
         if vendor == self._vendor and self.key.is_testing():
+            if not ok and self.key.wait_for_new_key(message):
+                return  # a new Google key that is still being switched on: it is tested again
             # The sentence comes from the key check outside the UI (English): a catalogue entry is used if one exists.
             self.key.set_result(ok, tr(message))
 

@@ -36,8 +36,9 @@ _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"([?&](?:key|token|secret|sig|signature|password)=)[^&\s\"'<>#]+", re.I), r"\1" + MARK),
     # OpenAI, Anthropic, OpenRouter style: sk-..., sk-ant-..., sk-proj-..., sk-or-v1-...
     (re.compile(r"\bsk-[A-Za-z0-9_\-]{8,}"), MARK),
-    # Google
+    # Google: standard keys, and the authorization keys AI Studio makes since 28 May 2026
     (re.compile(r"\bAIza[0-9A-Za-z_\-]{20,}"), MARK),
+    (re.compile(r"\bAQ\.[0-9A-Za-z_\-]{16,}(?:\.[0-9A-Za-z_\-]+)*"), MARK),
     # Groq, xAI
     (re.compile(r"\b(?:gsk_|xai-)[A-Za-z0-9]{12,}"), MARK),
     # api_key=value written as an assignment (no spaces): a value even when it is all letters
