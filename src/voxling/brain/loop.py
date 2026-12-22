@@ -1117,7 +1117,8 @@ class Brain:
         """``last`` again when the same window is in front and the screen has not moved since."""
         try:
             window = await asyncio.to_thread(self.d.shell.foreground)
-            if window is None or last.window is None or window.hwnd != last.window.hwnd or window.title != last.window.title:
+            if window is None or last.window is None or (window.hwnd, window.title, tuple(window.rect)) != (
+                    last.window.hwnd, last.window.title, tuple(last.window.rect)):
                 return None
             fresh = await asyncio.to_thread(self._grab_small, last.frame)
         except Exception:

@@ -1945,6 +1945,7 @@
   "The window for choosing a file did not open.": "لم تُفتح نافذة اختيار الملف.",
   "The window for choosing a file did not take the file, so Voxling closed it.": "لم تقبل نافذة اختيار الملف الملف، لذلك أغلقها فوكسلينغ.",
   "The window for choosing a file said the file is in use by another program, and Voxling could not make a copy of it to attach instead. Close it in that program, then ask Voxling to attach it again.": "قالت نافذة اختيار الملف إن الملف قيد الاستخدام في برنامج آخر، ولم يتمكن فوكسلينغ من عمل نسخة منه لإرفاقها بدلًا منه. أغلقه في ذلك البرنامج، ثم اطلب من فوكسلينغ إرفاقه مرة أخرى.",
+  "The window moved or closed while Voxling waited for your answer, so it did not click the old spot.": "تحركت النافذة أو أُغلقت بينما كان فوكسلينغ ينتظر إجابتك، لذلك لم يضغط على المكان القديم.",
   "The workflow has something Voxling does not know ({fields}), so it was not loaded.": "يحتوي الروتين على شيء لا يعرفه فوكسلينغ ({fields})، لذلك لم يُحمَّل.",
   "The workflow names a starter template Voxling does not know.": "يشير الروتين إلى قالب جاهز لا يعرفه فوكسلينغ.",
   "The workflow's other names could not be read.": "تعذّرت قراءة الأسماء الأخرى للروتين.",
