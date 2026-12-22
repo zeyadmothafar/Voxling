@@ -29,6 +29,68 @@ process, so the panel tests after it measured other text heights. On this PC the
 also measured while really shown, with the Windows fonts, on a 672 px high screen: the box, Send, Stop and the newest step are
 all in view (English, Spanish and Dutch, with and without a conversation). Only a panel that is still hidden measures wrong.
 
+---
+
+## 2026-12-22: A form in an app without a skill: the voice clicked by itself in half the runs, and said "I've added it" too early
+Status: Fixed (branch `claude/gracious-hawking-4cb1c2`, not merged yet).
+
+**Seen.** "In this ledger app, add a new expense of 42 dollars for Taxi and save it" went to the screen worker in 4 of 9 runs.
+In the others the live model sent one `act` with every step in it, asked for the mouse, said "I've added the $42 taxi
+expense", and took it back seconds later.
+
+**Why**
+1. **The rules for the voice did not agree.** With the job worker on, "even several steps: that is faster" was already left
+   out. What still pulled the other way: "Batch predictable steps ... for a form, group focus, Ctrl+A, type and Tab", "use act
+   for everything no skill covers", and "any work inside an app no skill covers goes to task", which single steps contradict.
+2. **A "done" after its own clicks was never held.** An `act` or an approved `confirm` that came back ok cleared the state the
+   done gate works from. The screen was looked at only after the turn, when the sentence had been heard.
+3. **After a spoken "yes" the check asked about the "yes".** That line had become the request.
+
+**What changed**
+- The instruction says one thing: one plain step is `act`; typing and then pressing something in an app no skill covers goes
+  to `task`. Sentences were replaced, not added: 25,143 bytes, 25,190 with the job worker (limit 25,200).
+- **The same rule in code** (`brain/live/hand_over.py`, `LiveTools._hand_over`): such an `act` runs none of its lines. The
+  user's own words go straight to the screen worker, or to the job worker when they name more than this window. Office, mail,
+  calendars, files, code editors and browsers are left out; they have skills. Single steps, and a search box with Enter, stay
+  with `act` and cost no extra round trip.
+- **"Done" after `act` or `confirm` rests on the screen** (`done_claim.UNSEEN`). One plain step: a change in the window, read
+  on this PC, is enough. Several steps, a step the user was asked about, or no change: the sentence waits for one look and is
+  played on a yes. Otherwise it is dropped, and the model hears what the screen shows.
+- A `screen_job` started by the voice counts as running, failed or done for the done gate, as a `task` does. A "yes" keeps the
+  request it belongs to.
+
+**Measured** with real Gemini on stand-ins (`scripts/job_brain_bench.py`; new tasks `ledger_app` and `press_one`):
+
+| | before | after |
+|---|---|---|
+| `unknown_app`: handed over | 6 of 10 | 12 of 12 (10 by the model, 2 by the code) |
+| `unknown_app`: right | 6 of 10 | 12 of 12 |
+| `unknown_app`: false "done" heard | 4 of 10 | 0 of 12 |
+| One step, first action (`one_step`, middle value) | 0.8 s | 0.7 s |
+| One press, first action (`press_one`, middle value) | 0.2 s | 0.2 s |
+
+`two_quick`, `question`, `teams_event`, `xl_total_save`, `web_answer` and the screen worker's `form`, `set_lock` and
+`cal_delete`: every run right before and after (2 or 3 each). A "done" that waited for a look waited 0.3 and 1.7 s.
+
+**Slower in one case.** When every control is in view and the voice happens to get all of it right, its own clicks were
+quicker: 3.5 s until the user heard it in the small ledger, against 11 to 12 s now. About 4 s of that is the job worker's
+planning before the screen worker starts; the two jobs the code handed straight to the screen worker had none of it. On a
+real form (hidden desktop) its own clicks took 15 to 24 s and were right in 2 of 3 runs; handed over, the one run took 25 s and
+was right.
+
+**Not covered.** Several steps on a web page are not handed over by the code; the instruction and the done check still apply.
+If the user's words are not written out within 2 s, `act` does the steps and the done check decides.
+
+**Found, not fixed**
+- "Tick Send me news" in a form is read as a request for the news with no site named, and Voxling asks which site
+  (`asked.news_without_site`).
+- `xl_total_save`, old and new code: after a job that was verified, the check after the turn often answers "unfinished", and
+  the user hears "I couldn't finish confirming the save" (3 of 4 runs).
+
+**Tests.** `test_hand_over.py`. Full suite on the branch: 10,913 passed, 2 failed. The two are
+`test_win_hooks.py::test_real_hooks_*`: the PC was at the lock screen, where Windows delivers no test key presses, and the old
+code fails them there too. Run them again on an unlocked PC.
+
 ## 2026-12-22: "Delete the dummy event" could make a second one, and Teams and Outlook did not find "dummy"
 Status: Pushed (merged into main; full suite on `2ddfe76`: 10,855 passed, 0 failed).
 
@@ -63,7 +125,8 @@ all right.
 
 **Found, not fixed.** "In this ledger app, add a new expense of 42 dollars for Taxi and save it": in about half the runs the
 live model clicks by itself (`act`) where it should hand the job to the screen worker, and once it said "I've added it" before
-it saw that nothing had happened. The same before today's merges: 3 of 8 runs handed over, against 4 of 8 now.
+it saw that nothing had happened. The same before today's merges: 3 of 8 runs handed over, against 4 of 8 now. Fixed since: see
+the entry above.
 
 ## 2026-12-22: Gemini Live answers a request with nothing: Voxling now does it by itself
 Status: Pushed (merged into main; full suite on `2ddfe76`: 10,855 passed, 0 failed).

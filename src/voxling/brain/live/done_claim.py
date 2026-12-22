@@ -14,6 +14,10 @@ runner's count check, ``count_short``) is not done either: "done" then gets "6 a
 While a request waits for the user's choice (``OFFER``; 22 Dec 2026), the same watch keeps an offer a question: a
 sentence that says Voxling starts, or takes one by itself ("I suggest ...; I'll open its top stories"), is cut off.
 
+Clicks and keys that went through are not done either (``UNSEEN``; 22 Dec 2026: "I've added the expense" after a click
+that changed nothing). For one plain step the window must show that something changed. After several steps, or one the user
+is asked about, the words "it's done" wait until a look at the screen has confirmed them (``LiveSession._look_at_claim``).
+
 Only text helpers live here; the session keeps the state.
 """
 from __future__ import annotations
@@ -24,6 +28,7 @@ import unicodedata
 FAILED, UNVERIFIED, RUNNING, UNCONFIRMED, SHORT = "failed", "unverified", "running", "unconfirmed", "short"
 PARTIAL = "partial"  # a job made some of it, and what is missing is known (``JobOutcome.outcome`` incomplete)
 OFFER = "offer"  # the user is to choose first: nothing may start
+UNSEEN = "unseen"  # clicks and keys were sent, and nobody has looked yet at what came of them
 
 # Success words, as whole words (a few are short phrases), in the five interface languages.
 _SUCCESS = re.compile(
