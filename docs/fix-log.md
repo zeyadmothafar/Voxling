@@ -32,7 +32,7 @@ all in view (English, Spanish and Dutch, with and without a conversation). Only 
 ---
 
 ## 2026-12-22: A form in an app without a skill: the voice clicked by itself in half the runs, and said "I've added it" too early
-Status: Fixed (branch `claude/gracious-hawking-4cb1c2`, not merged yet).
+Status: Pushed (merged into main in `687e1fa`).
 
 **Seen.** "In this ledger app, add a new expense of 42 dollars for Taxi and save it" went to the screen worker in 4 of 9 runs.
 In the others the live model sent one `act` with every step in it, asked for the mouse, said "I've added the $42 taxi
@@ -90,6 +90,13 @@ If the user's words are not written out within 2 s, `act` does the steps and the
 **Tests.** `test_hand_over.py`. Full suite on the branch: 10,913 passed, 2 failed. The two are
 `test_win_hooks.py::test_real_hooks_*`: the PC was at the lock screen, where Windows delivers no test key presses, and the old
 code fails them there too. Run them again on an unlocked PC.
+
+**After the merge.** Full suite on this PC, still at the lock screen: 10,896 passed, 11 failed. Ten need the real screen,
+pointer or keyboard (`test_win_capture.py`, `test_win_shell.py`, `test_win_hooks.py`); the same ten fail there on `d813608`,
+which passes on GitHub, and no code they test has changed since. The eleventh,
+`test_a_different_program_first_on_path_asks_again`, was a race in the test: the connection manager connects by itself at its
+start, on a busy PC only after the test's "yes", and then rightly starts the approved program. With that start held back on
+purpose, only the approved program ever started, and the other one always asked again. The test now waits for it.
 
 ## 2026-12-22: "Delete the dummy event" could make a second one, and Teams and Outlook did not find "dummy"
 Status: Pushed (merged into main; full suite on `2ddfe76`: 10,855 passed, 0 failed).
