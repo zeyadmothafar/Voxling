@@ -152,6 +152,12 @@ draft releases.
 
 ### Fixed
 
+- **A slip into another language no longer costs you the answer.** If Voxling
+  starts in the wrong language it stops at once, usually before you hear it,
+  and answers your question in yours, with no apology and without you asking
+  again. It also slips less: an Arabic page in front no longer pulls an English
+  conversation into Arabic. "You didn't answer my question" now gets the answer
+  to your earlier question.
 - **Teams events open in the right Teams and are saved.** On a PC where an old
   Teams still answered Teams links, the event opened in the old app and was
   never made. Voxling now opens the new Teams, checks the form, and saves an

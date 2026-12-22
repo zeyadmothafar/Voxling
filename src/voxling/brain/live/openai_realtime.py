@@ -1340,6 +1340,19 @@ class OpenAIRealtimeBackend:
             self._emit(LiveEvent("interrupted"))
         self._play_item, self._play_ms = "", 0.0
 
+    def cut_reply(self) -> None:
+        """The session stopped this answer (it was in the wrong language) and sends a correction next: stop it being
+        made, or the correction waits for its end, and take its audio out of the conversation, since the user is to
+        hear a new answer from the start."""
+        if self._response_active and self._response_id:
+            self._muted_response = self._response_id
+            self._out.append(_Out("cancel", self._event("response.cancel", response_id=self._response_id)))
+        if self._play_item:
+            self._out.append(_Out("truncate", self._event(
+                "conversation.item.truncate", item_id=self._play_item, content_index=0, audio_end_ms=0)))
+        self._play_item, self._play_ms = "", 0.0
+        self._kick()
+
     # tool calls
 
     def _on_call(self, call_id: str, name: str, arguments: Any, *, cut: bool = False) -> None:

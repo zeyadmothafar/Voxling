@@ -462,6 +462,12 @@ class CascadeBackend:
         self._want = False
         self._interrupt("Esc twice")
 
+    def cut_reply(self) -> None:
+        """The session stopped this answer (it was in the wrong language) and sends a correction next."""
+        if self._voicing or (self._reply is not None and not self._reply.done()):
+            self._interrupt("wrong language")
+            self._emit(LiveEvent("turn_complete"))
+
     @property
     def busy(self) -> bool:
         return self._busy()

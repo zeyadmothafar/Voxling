@@ -2266,7 +2266,8 @@ class LiveTools:
             obs, text = queued[0], queued[1]
             topic, rules = ("", "") if self.lean else topics.app_rules(obs.window.app if obs.window is not None else "",
                                                                        self.rules_sent)
-            if await self.h.write_context(text + rules) and self._queued is queued and self._gen == queued[3]:
+            keep = self.h.screen_language()  # the window's words may be in another language than the user's
+            if await self.h.write_context(text + rules + keep) and self._queued is queued and self._gen == queued[3]:
                 self.rules_sent.update({topic} - {""})
                 self._tell(obs)
                 n = len(summary_controls(obs.table, obs.frame)[0])
