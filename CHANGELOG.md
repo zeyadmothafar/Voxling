@@ -13,6 +13,14 @@ draft releases.
 
 ### Added
 
+- **Clicking through an app is about twice as fast.** On the screen, a small
+  fast model now takes the plain steps ("Notifications", that switch, "Apply")
+  when it is sure of them, and the bigger model takes the rest. Deleting an
+  event in the calendar takes about 10 seconds instead of 25. Deleting,
+  sending, paying and signing in ask you exactly as before, and nothing is
+  called done before it is checked. It needs a Gemini key; without one, screen
+  jobs work as they did.
+
 - **Delete, move or rename a calendar event by asking.** "Delete the dummy
   event today at 10 pm" finds it in Teams or Outlook, asks you once, removes it
   and looks at the calendar again before saying it is gone. For a repeating

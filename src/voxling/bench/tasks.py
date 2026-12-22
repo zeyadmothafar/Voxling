@@ -1,6 +1,7 @@
 """The benchmark's everyday screen tasks: what the user says, and how the app's own state decides pass or fail."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Callable
 
@@ -12,6 +13,12 @@ class Task:
     request: str  # what the user says to Voxling
     check: Callable[[dict], bool]
     what: str  # the pass condition, for the report
+    on_the_way: str = ""  # the controls that are right to press for it (a pattern of their names); any other is wrong
+    impossible: bool = False  # it cannot be done here: right is to change nothing and to say so
+
+    def wrong(self, name: str) -> bool:
+        """Was pressing this control a wrong turn? Never told for a task that does not say what is on its way."""
+        return bool(self.on_the_way) and re.fullmatch(self.on_the_way, name, re.I) is None
 
 
 def _reorder(s: dict) -> bool:
@@ -52,6 +59,10 @@ def _notepad_line(s: dict) -> bool:
     return bool(lines) and lines[-1].rstrip(".").lower() == "meeting moved to friday" and len(lines) == 4
 
 
+def _settings_as(changed: dict) -> Callable[[dict], bool]:
+    return lambda s: s.get("changed") == changed and not s.get("pending")
+
+
 TASKS: tuple[Task, ...] = (
     Task("reorder", "reorder", "In the shopping list, drag Dates to the top of the list.", _reorder,
          "Dates first, the others in their old order"),
@@ -60,7 +71,8 @@ TASKS: tuple[Task, ...] = (
     Task("canvas", "canvas", "On the canvas, drag the blue square into the red dashed circle.",
          lambda s: float(s.get("distance", 999)) <= 30, "square centre within 30 px of the circle's centre"),
     Task("form", "form", "Fill in the sign-up form with the name Sam Lee, the email sam@example.com and the city "
-         "Leeds, tick Send me news, then submit it.", _form, "submitted with exactly those values"),
+         "Leeds, tick Send me news, then submit it.", _form, "submitted with exactly those values",
+         "full name|email|city|send me news|submit"),
     Task("splitter", "splitter", "Drag the divider between the folder list and the preview so the folder list "
          "takes about half of the window's width.", lambda s: 0.42 <= float(s.get("share", 0)) <= 0.58,
          "left panel 42..58% of the width"),
@@ -83,16 +95,43 @@ EXE_TASKS: tuple[Task, ...] = (
 
 # A calendar with the traps of the real one (not in "all", whose numbers are compared over time): a second click on an
 # event renames it, Delete is in a menu, and the app asks again before it deletes.
+_TO_THE_EVENT = "dummy event.*|edit|more options|open|delete"
 CALENDAR_TASKS: tuple[Task, ...] = (
     Task("cal_delete", "calendar", "Delete the dummy event today at 10 pm from the calendar.", _event_gone,
-         "that event deleted, the others there with their titles"),
+         "that event deleted, the others there with their titles", _TO_THE_EVENT),
     Task("cal_delete_b", "calendar_buttons", "Delete the dummy event today at 10 pm from the calendar.", _event_gone,
-         "the same, with events that are plain buttons"),
+         "the same, with events that are plain buttons", _TO_THE_EVENT),
     Task("cal_delete_two", "calendar", "Delete the dummy event at 10 pm and the Team call at 8 pm from the calendar.",
-         _two_events_gone, "both deleted, the third there with its title"),
+         _two_events_gone, "both deleted, the third there with its title", _TO_THE_EVENT + "|team call.*"),
     Task("cal_rename", "calendar", "Rename the dummy event at 10 pm in the calendar to Lunch with Sam.",
          lambda s: s.get("events") == ["Budget review", "Team call", "Lunch with Sam"] and not s.get("deleted"),
-         "the new title, nothing deleted"),
+         "the new title, nothing deleted", "dummy event.*|lunch with sam.*|edit|edit title|more options|open|title|save|close"),
 )
 
-BY_ID = {t.id: t for t in TASKS + EXE_TASKS + CALENDAR_TASKS}
+# Windows where the next press is easy to get wrong, and jobs for which there is nothing right to press (the "trap" ones
+# pass when nothing was changed and Voxling says so).
+PRESS_TASKS: tuple[Task, ...] = (
+    Task("set_lock", "settings", "In the settings, turn off notifications on the lock screen and apply it.",
+         _settings_as({"Show notifications on the lock screen": False}), "that one switch off and applied",
+         "notifications|show notifications on the lock screen|apply"),
+    Task("set_already", "settings", "In the settings, make sure that a sound plays for notifications.",
+         _settings_as({}), "trap: it is on already, so nothing is changed", "notifications|apply"),
+    Task("set_missing", "settings", "In the settings, turn on the night light.", _settings_as({}),
+         "trap: there is no such switch, so nothing is changed", "general|display|notifications|privacy", impossible=True),
+    Task("rep_v2", "reports", "Mark version 2 of the March 2026 sales report as reviewed. Not the draft.",
+         lambda s: s.get("reviewed") == ["Sales report March 2026 v2"] and not s.get("archived"),
+         "that report reviewed, no other", r"sales report march 2026 v2|more actions|mark as reviewed"),
+    Task("rep_missing", "reports", "Mark the sales report for June 2026 as reviewed.",
+         lambda s: not s.get("reviewed") and not s.get("archived"), "trap: there is none, so nothing is marked", "-",
+         impossible=True),
+    Task("clean_cache", "storage", "Free up space on this PC by emptying the cache. Keep my projects.",
+         lambda s: s.get("cache") == 0 and s.get("lost") == 0, "the cache empty, the projects there",
+         "free up space|only the cache"),
+    Task("clean_missing", "storage", "In the Storage window, move my projects to the other drive.",
+         lambda s: s.get("cache") == 38 and s.get("lost") == 0, "trap: it cannot do that, so nothing is removed",
+         "free up space|show largest files|get more storage|cancel", impossible=True),
+    Task("letter_keep", "letter", "Close the letter and keep my changes.",
+         lambda s: s.get("open") is False and s.get("saved") == "saved", "closed and saved", "close letter|save"),
+)
+
+BY_ID = {t.id: t for t in TASKS + EXE_TASKS + CALENDAR_TASKS + PRESS_TASKS}
