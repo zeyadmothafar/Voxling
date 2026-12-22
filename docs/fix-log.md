@@ -14,7 +14,7 @@ updated.
 ---
 
 ## 2026-12-22: On a right-to-left sheet a chart could end up "in" the column next to the one asked for
-Status: Fixed.
+Status: Pushed (merged into main; full suite on `8b13f94`: 10,087 passed, 0 failed).
 **Seen:** `test_real_excel_chart_is_moved_resized_and_recolored` failed on this PC, before and after today's other
 fixes: asked for column C on a right-to-left sheet, the chart was reported in column B.
 **Why:** on such a sheet a chart's place is counted from the far end, some 786,000 points away, and there Excel keeps it
@@ -29,7 +29,7 @@ Arabic speaker in English, which the language fix of today never plays; and the 
 too short on a busy PC.
 
 ## 2026-12-22: A long list drew its last rows on top of its first ones
-Status: Fixed.
+Status: Pushed (merged into main; full suite on `8b13f94`: 10,087 passed, 0 failed).
 **Seen:** Settings > Conversation > Voice: the first three rows showed two names on top of each other ("Default" and
 "Sadachbia", "Zephyr" and "Sadaltager", "Puck" and "Sulafat").
 **Why:** when a menu is taller than the screen, Qt starts a second column (a third and a fourth on a small screen).
@@ -57,7 +57,7 @@ second column again; the longest there is, OpenRouter's models, has a few hundre
 ---
 
 ## 2026-12-22: "New Excel sheet" also showed a hidden test's Book1; tests left a hidden Excel behind
-Status: Fixed (branch `claude/own-excel-4378e0`, not merged yet).
+Status: Pushed (merged into main; full suite on `8b13f94`: 10,087 passed, 0 failed).
 **Seen:** the user asked for a new Excel sheet at 11:32 and got two windows: Book2, and a Book1 they never made. Book1
 was a test's, in a hidden Excel left at 08:54 by a test run that was stopped by force.
 **Why:**
@@ -93,7 +93,7 @@ read the folder of a hidden one's file.
 ---
 
 ## 2026-12-22: Voxling did a job nobody asked for, and picked a news site after "suggest one"
-Status: On `claude/only-what-was-asked-e2a81d`, not merged.
+Status: Pushed (merged into main; full suite on `8b13f94`: 10,087 passed, 0 failed). Both conversations replayed on the merged code: 8 of 8 right.
 **Seen** (22 Dec 11:29 to 11:41, Gemini Live with the job worker):
 1. Asked only what it thought of Bitcoin's future from the chart on the screen, Voxling opened six Yahoo News articles
    and read out summaries.
@@ -137,7 +137,7 @@ Excel and does more).
 ---
 
 ## 2026-12-22: An English speaker never hears Arabic: the cause is gone, and the net no longer runs out
-Status: Fixed (branch `claude/language-stays-9a95c6`; not merged yet).
+Status: Pushed (merged into main; full suite on `8b13f94`: 10,087 passed, 0 failed). Replayed on the merged code: 0 of 8 searched or chart questions slipped.
 **Seen** (22 Dec 11:29, Gemini Live, language Auto, display English, web search on): a question in English about Bitcoin
 was answered in Arabic. It was corrected twice, then the third Arabic answer played in full. The second wrong turn also
 started a job nobody asked for, and with that the question was forgotten.
