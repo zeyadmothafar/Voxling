@@ -13,6 +13,26 @@ updated.
 
 ---
 
+## 2026-12-22: The Mac preview left by another agent is on today's code, and its loose ends are connected
+Status: Fixed on `claude/mac-version-08bfcf` (not merged). Tested on Windows with stand-ins; not tried on a Mac yet.
+**Seen:** a handover with a Mac app built on older code. The voice conversation called three functions that did not exist,
+and calendar drafts, Safari links, jobs and Office documents had no way in from the window.
+**Why:** the work stopped halfway. Two of the handover's claims about failing tests did not come back here: the text-only
+test passes and the event loop starts.
+**What changed:**
+1. The Mac files on today's code. Shared files were changed again by hand, and what is for the Mac runs only there.
+2. Voice: interrupting, the end of a turn, reconnecting, and answers in the language spoken.
+3. Safari to Word: one matching tab only, and the page is checked again after reading.
+4. Jobs, calendar drafts, Safari links and documents each have a way in, through the same approval dialog. The AI rewrite
+   of a document was removed: it would have sent a whole document without showing its cost.
+5. From Windows: jobs planned by the stronger model with a yes for every step, "done" only after a check, only a plain
+   yes counts, both kinds of Google key, damaged settings restored, and the interface in five languages.
+**Checked:** all `test_mac_*` files, and the Windows tests of every shared file that changed.
+**Not done:** anything only a Mac can show (docs/macos-preview.md has the list): permissions, sound, Safari, calendar
+import, Keychain, and the look of the window.
+
+---
+
 ## 2026-12-22: A damaged or locked file no longer resets settings, workflows, memory or connections (audit T6, G4)
 Status: Fixed on `claude/safe-files-225c6b` (not merged). 1,544 tests of the parts touched passed; the full suite is
 run after merging.

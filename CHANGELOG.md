@@ -13,6 +13,12 @@ draft releases.
 
 ### Added
 
+- **A Mac preview, for developers.** Voxling opens on Apple Silicon Macs with its
+  own window: voice and typed questions, opening apps, jobs of several steps
+  with a yes for each one, calendar drafts, Safari tabs and pages to Word, in
+  five languages. It does less than the Windows version, and nobody has tried
+  this version on a real Mac yet. `docs/macos-preview.md` lists what works.
+
 - **A damaged file no longer resets Voxling.** Your settings, workflows,
   personal memory and connections each have a copy beside them. When a file is
   damaged (a power cut, a full disk) Voxling restores it from the copy, keeps
