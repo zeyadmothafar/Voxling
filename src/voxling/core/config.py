@@ -7,6 +7,9 @@ Set VOXLING_HOME to redirect everything to one folder (tests, portable use).
 Voxling was called Vayke up to 0.4.0, and Amrak before that. The first time a
 folder is asked for, the old one is moved to the new name (``core.rename``),
 and VAYKE_HOME is still read when VOXLING_HOME is not set.
+
+The file is loaded and saved through ``core.safe_file``: a copy is kept beside it
+(``settings.json.bak``), and a damaged file is set aside, never written over.
 """
 from __future__ import annotations
 
@@ -17,6 +20,8 @@ import re
 import threading
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
+
+from . import safe_file
 
 APP_NAME = "Voxling"
 # What the app was called before, newest first: their folders are moved to the new name on first
@@ -297,9 +302,6 @@ class Settings:
         return self.provider.split(":", 1)[1] if ":" in self.provider else ""
 
 
-_lock = threading.Lock()
-
-
 def settings_path() -> Path:
     return config_dir() / "settings.json"
 
@@ -356,15 +358,62 @@ BOUNDS: dict[str, tuple[float, float]] = {
 }
 
 
-def load_settings(path: Path | None = None) -> Settings:
-    """Load settings; unknown keys are ignored and bad types fall back to defaults."""
+SETTINGS_WAIT_S = 2.0  # how long a start waits for a settings file another program holds (antivirus, backup)
+# What a damaged file with no good copy may still say, and the only value then taken from it: the one that
+# protects. Everything else goes back to its default ("ask before risky actions" is on by default).
+_PROTECTIVE: dict[str, str] = {
+    "private_always": "true", "private_local": "true",
+    "history_enabled": "false", "memory_enabled": "false", "memory_cloud": "false",
+    "drive_fallback": r'"(?:ask|never)"',
+}
+_PROTECTED_LEVELS = ("ask", "block", "hide")
+_JSON_STRING = r'"(?:[^"\\]|\\.)*"'
+
+
+def _rescue_protections(raw: bytes) -> dict:
+    """The protections that can still be read in a damaged settings file: blocked apps, private mode, spending
+    limits and the questions before risky steps (and the language, for the notice about it)."""
+    text = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8", "replace")
+    out: dict = {"settings_version": SETTINGS_VERSION}
+    for name, wanted in _PROTECTIVE.items():
+        m = re.search(rf'"{name}"\s*:\s*({wanted})', text)
+        if m:
+            out[name] = json.loads(m.group(1))
+    for name in ("spend_limit_conversation", "spend_limit_day", "spend_limit_month"):
+        m = re.search(rf'"{name}"\s*:\s*(\d+(?:\.\d+)?)', text)
+        if m and float(m.group(1)) > 0:  # 0 is no limit: the default is never looser
+            out[name] = float(m.group(1))
+    m = re.search(r'"ui_language"\s*:\s*"([A-Za-z-]{2,10})"', text)
+    if m:
+        out["ui_language"] = m.group(1)
+    m = re.search(r'"app_permissions"\s*:\s*\{', text)
+    apps: dict[str, str] = {}
+    if m:
+        pair = re.compile(rf'\s*({_JSON_STRING})\s*:\s*({_JSON_STRING}|[^,{{}}"]*)\s*,?')
+        at = m.end()
+        while (found := pair.match(text, at)) is not None:
+            at = found.end()
+            try:
+                app, level = json.loads(found.group(1)), json.loads(found.group(2))
+            except ValueError:
+                continue
+            if level in _PROTECTED_LEVELS:
+                apps[app] = level
+    if apps:
+        out["app_permissions"] = apps
+    return out
+
+
+def load_settings(path: Path | None = None, *, repair: bool = True) -> Settings:
+    """Load settings; unknown keys are ignored and bad types fall back to defaults.
+
+    A damaged file is replaced by its copy, or by what ``_rescue_protections`` can still read in it, and a
+    file that stays locked is left alone (``core.safe_file``, which also tells the user). ``repair`` False
+    only reads: nothing on disk changes."""
     p = path or settings_path()  # the first call moves an old Vayke or Amrak folder here (_move_old_folders)
     s = Settings()
-    try:
-        raw = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return s
-    if not isinstance(raw, dict):
+    raw = safe_file.load(p, "settings", rescue=_rescue_protections, wait=SETTINGS_WAIT_S, repair=repair).data
+    if raw is None:
         return s
     for old_key, new_key in RENAMED_KEYS.items():
         if old_key in raw and new_key not in raw:
@@ -392,7 +441,9 @@ def load_settings(path: Path | None = None) -> Settings:
                 low, high = BOUNDS[f.name]
                 value = float(min(max(value, low), high))
         elif isinstance(default, dict):
-            ok = isinstance(value, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in value.items())
+            ok = isinstance(value, dict)
+            if ok:  # one damaged entry does not lose the others
+                value = {k: v for k, v in value.items() if isinstance(k, str) and isinstance(v, str)}
         else:
             ok = isinstance(value, str)
         if ok:
@@ -422,13 +473,15 @@ def load_settings(path: Path | None = None) -> Settings:
     return s
 
 
+_save_lock = threading.Lock()
+
+
 def save_settings(s: Settings, path: Path | None = None) -> None:
+    """Write the settings and their copy. Raises ``OSError`` when they could not be saved."""
     p = path or settings_path()
     s.settings_version = SETTINGS_VERSION
-    with _lock:
-        tmp = p.with_suffix(".tmp")
+    with _save_lock:  # held while the settings are read too: the newest state is the one written last
         data = asdict(s)
         if data.get("allow_all") != "always":
             data["allow_all"] = "off"  # Allow everything "until Voxling closes" is never written down
-        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, p)
+        safe_file.save(p, data)

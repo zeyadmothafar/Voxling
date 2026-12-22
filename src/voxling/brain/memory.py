@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import threading
 import time
@@ -9,11 +10,13 @@ from collections import deque
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from ..core import private
+from ..core import private, safe_file
 from ..core.config import data_dir, runs_dir
 from ..core.redact import MARK, scrub
 from ..core.text import N_
 from . import history
+
+log = logging.getLogger("voxling.brain.memory")
 
 _lock = threading.RLock()
 _sensitive = re.compile(
@@ -38,22 +41,55 @@ def _safe(text: str) -> bool:
     return not _sensitive.search(text) and MARK not in text and scrub(text) == text
 
 
+def _is_memory(data: dict) -> bool:
+    return isinstance(data.get("preferences", ""), str)
+
+
+def check_file() -> None:
+    """Read the memory file once at start, only to repair a damaged one (``core.safe_file``)."""
+    with _lock:
+        _load()
+
+
+def _load() -> str:
+    """What the file holds. A memory the user deleted never comes back: with no file, its copy goes too."""
+    got = safe_file.load(_file(), "memory", valid=_is_memory)
+    if got.state == "missing":
+        try:
+            safe_file.forget_copy(_file())
+        except OSError:
+            log.warning("the copy of a removed memory file could not be deleted")
+    return str((got.data or {}).get("preferences", ""))
+
+
+def _usable(text: str) -> str:
+    """``text`` without the lines memory never holds (a password or key written in by hand), up to 2,000
+    characters: one such line does not lose the others."""
+    if len(text) <= 2000 and _safe(text):
+        return text
+    kept: list[str] = []
+    for line in text.splitlines():
+        if _safe(line) and len("\n".join([*kept, line])) <= 2000:
+            kept.append(line)
+    out = "\n".join(kept)
+    return out if _safe(out) else ""
+
+
 def read_preferences(*, user: bool = False) -> str:
     """The saved preferences. In a private conversation nothing is read, except by the user themselves
     in Settings (``user``)."""
     if private.active() and not user:
         return ""
     with _lock:
-        try:
-            content = json.loads(_file().read_text(encoding="utf-8"))
-            text = content.get("preferences", "") if isinstance(content, dict) else ""
-            return text if isinstance(text, str) and len(text) <= 2000 and _safe(text) else ""
-        except (OSError, ValueError):
-            return ""
+        return _usable(_load())
 
 
 def save_preferences(text: str, *, user: bool = False) -> bool:
-    """``user``: the user edits them in Settings. Otherwise nothing is saved in a private conversation."""
+    """``user``: the user edits them in Settings. Otherwise nothing is saved in a private conversation.
+
+    What ``text`` leaves out is gone everywhere: the copy always holds the same as the file, clearing them
+    deletes everything kept beside the file, and a damaged file kept there goes when it holds a line the user
+    removed. False while another program holds the file: saving then would lose what is in it."""
     if private.active() and not user:
         return False
     text = text.strip()
@@ -62,13 +98,15 @@ def save_preferences(text: str, *, user: bool = False) -> bool:
     with _lock:
         try:
             path = _file()
-            tmp = path.with_suffix(".json.tmp")
             if not text:
-                tmp.unlink(missing_ok=True)
-                path.unlink(missing_ok=True)
+                safe_file.delete(path)
                 return True
-            tmp.write_text(json.dumps({"preferences": text}, ensure_ascii=False), encoding="utf-8")
-            tmp.replace(path)
+            if safe_file.unread(path):
+                return False  # ``text`` was made without having seen what is in the file
+            kept = set(text.splitlines())
+            removed = [line for line in _load().splitlines() if line not in kept]
+            safe_file.save(path, {"preferences": text}, valid=_is_memory)
+            safe_file.forget_in_damaged(path, removed)
             return True
         except OSError:
             return False

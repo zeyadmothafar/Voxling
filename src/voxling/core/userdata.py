@@ -11,6 +11,8 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
+from .safe_file import family
+
 
 def user_data_paths() -> list[Path]:
     """The folders (or, with VOXLING_HOME, the files and folder) that hold the user's data. Not created.
@@ -22,7 +24,9 @@ def user_data_paths() -> list[Path]:
     override = home_env()
     if override:
         home = Path(override)
-        return [home / "settings.json", home / "ui_state.json", home / "data"]
+        files = [home / "settings.json", home / "ui_state.json", home / "connections.json"]
+        # with the copies and damaged files kept beside them (core.safe_file)
+        return files + [p for f in files for p in family(f) if p != f] + [home / "data"]
     names = (APP_NAME, *LEGACY_APP_NAMES)
     return [roaming_root() / n for n in names] + [local_root() / n for n in names]
 
