@@ -500,13 +500,13 @@ class JobWorker:
                             ended = None
                             continue
                         left = list(getattr(ended.end, "missing", None) or [])
-                        if ok and left and not self._sent_back and out.calls < self.max_steps - 1:
+                        if left and (ok or ended.end.there) and not self._sent_back and out.calls < self.max_steps - 1:
                             self._sent_back = True
                             log.info("job worker: finish was called with %d thing(s) missing; sent back once", len(left))
                             resp = {"name": FINISH, "response": {"ok": False, "error": (
                                 f"Not finished. Voxling looked at what is there: {'; '.join(ended.end.there)[:500]}. "
-                                f"Still missing: {'; '.join(left)[:500]}. Make only what is missing, then finish. If it "
-                                "can't be made, call finish with ok false and say why.")}}
+                                f"Still missing: {'; '.join(left)[:500]}. Try once more to make only what is missing, "
+                                "then finish. If it can't be made, call finish with ok false and say why.")}}
                             if call.get("id"):
                                 resp["id"] = call["id"]
                             responses.append({"functionResponse": resp})

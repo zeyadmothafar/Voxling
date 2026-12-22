@@ -13,6 +13,64 @@ updated.
 
 ---
 
+## 2026-12-22: Finished work was told as not finished, and a suggestion was announced instead of asked
+Status: Fixed (branch `claude/honest-results-c366c8`; not merged).
+**Seen,** three conversations of one afternoon:
+1. A new sheet with monthly numbers, a pie of both and a bar chart each. All three charts were there after 10 s. The user
+   heard "couldn't verify", then "I couldn't add the two bar charts because Excel indicated that a chart already exists".
+2. Six articles into six Word documents. The sixth came in a second pass (6 of 6), and the user heard that one was missing.
+3. "Suggest a website and then...": "I suggest BBC News; I'll open its top six stories", with no question.
+**Why:**
+1. A doubt outlived what settled it. The outcome added up every step's doubt; the first pass's "5 of 6" and the pie, which
+   was judged by the words about the bar charts, stayed in it.
+2. The check of whether a request is finished saw step lines cut at 160 characters, said "unfinished", and its reminder
+   started a second job. There every step was refused, because its result existed, and a refusal counted as a failure.
+3. The rule for "a chart for each" looked at one call at a time, never at the whole request.
+4. A request waiting for a choice held the tools, not the words. The pick was announced before any tool was called.
+**What changed:**
+1. **The end decides** (`skills/end_state.py`, new). When a job ends, what is there is read again (charts with type and
+   series, files on the disk, windows, tabs, volume, cells, a mail draft, an event found in the calendar) and compared with
+   the whole request. A later step of the same kind about the same thing, or a reading now, drops an earlier doubt. No
+   reading leaves it. A change that a reading shows did not take is never done.
+2. **The set of charts** (`skills/chart_wishes.py`, new): how many, which kind, one series each or mixed, in five
+   languages. Also "don't make a pie", "replace the two bar charts with a line chart", "one line for each".
+3. **Already there is done:** the same call again in one request returns done after a look that its result still is there.
+   A file from before the request is no proof.
+4. **No reminder and no second job** for work that is there (`brain/live/final_look.py`, new): the request check sees the
+   end state, looks once more at most, and a job started again without a new word from the user is answered "done already".
+5. **A missing part is named.** New outcome "incomplete": what was made, and exactly what is not. The worker is sent back
+   once for the missing part. "All six are saved" is cut off; "I saved five, one is missing" is not.
+6. **An offer is a question:** from the user's words on, "I'll open..." is cut off at once and two or three options are
+   asked for; a turn that asked nothing is corrected. No sound is held back for it.
+7. **The screen check:** a "no" about a window that scrolls now means "bring that place into view and look", not "do it
+   again".
+8. A filled email draft counts as finished in these checks, and is still told as not sent.
+**Measured** in real conversations (`scripts/job_brain_bench.py`, three new tasks; Excel and Word are stand-ins):
+
+| | before (hydrogen) | after (hydrogen) | after (neon) |
+|---|---|---|---|
+| Three charts: made and told as done | 0 of 3 (made 3 of 3) | 4 of 5 | 2 of 2 |
+| ... jobs, cost of a run | 2 to 4 jobs, $0.23 | 1 job, $0.06 | 1 job, $0.20 |
+| Six documents: made and told as done | 0 of 3 (made 3 of 3) | 4 of 5 | 2 of 2 |
+| ... cost of a run | $0.07 | $0.05 | $0.17 |
+| False "done" | 0 | 0 | 0 |
+
+The two others were told as they were: once the planning model called no tool at all, once it gave up after five of six
+documents, and the user heard which one is missing and why (it now tries that one once more). Six older tasks: 6 of 6
+right. The final look takes 30 to 50 ms on a real Excel with three charts.
+**The screen check on ordinary windows** (`python -m voxling.bench.done_check --set ordinary`, 48 pictures): never a false
+yes; 20 of 20 finished changes seen in a whole, small, blurry or unreadable window; 0 of 4 when scrolled out of view.
+**Tests:** `tests/test_end_state.py`: each case and its opposite (a missing bar chart, one mixed chart where single ones
+were asked, five of six documents, a cell that did not take), and a real hidden Excel. Full suite: 10,182 passed, 1
+failed (`test_with_motion_on_panes_grow_in_and_controls_ease`, an animation that took over 10 s with seven test runs side by
+side; it passes alone). After the last change every test file that uses the changed modules ran again:
+one failed (`test_m7_a_live_look_that_cannot_check_the_window_tells_the_model_why`, a 3 s wait on a busy PC) and passed 4
+of 4 times alone.
+**Not covered:** the last changes (the offer watched from the user's words on, the draft rule, the second try of a worker
+that gives up) are tested with stand-ins, not in a paid conversation. Nothing can read back a command, an install, an
+Outlook draft or `office.do`: those get one look at the screen, or stay "not confirmed". Only the first series shows in a
+pie of two series over many rows; that is how Excel draws it.
+
 ## 2026-12-22: On a right-to-left sheet a chart could end up "in" the column next to the one asked for
 Status: Pushed (merged into main; full suite on `8b13f94`: 10,087 passed, 0 failed).
 **Seen:** `test_real_excel_chart_is_moved_resized_and_recolored` failed on this PC, before and after today's other

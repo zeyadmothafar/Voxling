@@ -288,6 +288,7 @@ def test_a_check_that_saw_it_settles_what_came_before_and_nothing_after():
     act, yes = Step("act", {"lines": ["click"]}, {"ok": True}), Step("check", {}, {"answer": "yes"})
     assert _look([act, yes]).complete and not _look([yes, act]).complete
     assert not _look([act, Step("check", {}, {"answer": "unsure"})]).complete
+    assert not _look([Step("confirm", {}, {"ok": True})]).complete, "an approved click is a click"
 
 
 def test_an_event_found_in_the_calendar_settles_it_and_another_does_not():
@@ -304,6 +305,8 @@ def test_a_call_put_right_after_a_refusal_leaves_nothing_open():
     good = Step("office.word_new", {"title": "A", "text": "x"}, _out("office.word_new", verified=True, data={"document": "A"}))
     assert _look([bad, good]).complete and not _look([bad, good]).stumbles
     assert _look([bad]).stumbles
+    other = Step("office.word_new", {"title": "B", "text": "x"}, _out("office.word_new", verified=True, data={"document": "B"}))
+    assert _look([bad, other]).stumbles, "another document says nothing about the refused one"
 
 
 # --------------------------------------------------------------------------- 5. the runner: the same call again
@@ -378,6 +381,16 @@ def test_finish_with_a_document_missing_is_sent_back_once_then_told_exactly(monk
     out, _m = _work([[job], [fcall(job_worker.FINISH, ok=True, summary="Five.")], [job],
                      [fcall(job_worker.FINISH, ok=True, summary="All six are saved.")]], [five, _articles(6).out], SIX)
     assert out.outcome == "verified" and "say nothing about doubts" in job_worker.job_note(out)
+
+
+def test_a_worker_that_gives_up_with_part_of_it_made_tries_the_rest_once(monkeypatch):
+    monkeypatch.setattr(end_state, "EXISTS", lambda p: True)
+    job, no = fcall("web.articles_to_docs", count=6), fcall(job_worker.FINISH, ok=False, summary="One page was too slow.")
+    out, model = _work([[job], [no], [job], [fcall(job_worker.FINISH, ok=True, summary="All six.")]],
+                       [_articles(5).out, _articles(6).out], SIX)
+    assert out.outcome == "verified" and len(model.seen) == 4
+    out, model = _work([[job], [no], [no]], [_articles(5).out], SIX)
+    assert out.outcome == "incomplete" and len(model.seen) == 3 and "One page was too slow." in job_worker.job_note(out)
 
 
 def test_a_step_that_did_not_take_keeps_the_job_from_done():
@@ -634,6 +647,51 @@ def test_an_offer_is_a_question(monkeypatch, said, wrong, cut):
         await asyncio.sleep(0.15)
         fixes = [t for t in h.backend.texts if "Offer two or three options now" in t]
         assert len(fixes) == (1 if wrong else 0), h.backend.texts
+        await h.session.stop()
+
+    live.run(main())
+
+
+@pytest.mark.parametrize("said, cut", [
+    ("I suggest BBC News. I'll open its top six stories and put a summary of each in its own Word document.", True),
+    ("I suggest BBC News, or Reuters for short facts. Which one do you prefer?", False)])
+def test_a_pick_announced_before_any_tool_call_is_cut_off(monkeypatch, said, cut):
+    """How it was that afternoon, and once more in the bench: no tool was called, so nothing had held the request."""
+    judge = Judge(unfinished=0.99)
+
+    async def main():
+        h, _made = _brain(monkeypatch, ScriptModel([]), {"web.open": _skill("web.open", SkillResult(True, "x"))})
+        h.deps.decider = lambda: judge
+        await h.session.start()
+        await _say(h, SUGGEST)
+        assert h.session._claim_state == done_claim.OFFER
+        for piece in said.split(" "):
+            h.backend.push(LiveEvent("transcript_out", text=piece + " "))
+        await asyncio.sleep(0.05)
+        h.backend.push(LiveEvent("audio", audio=b"LATER"))
+        await asyncio.sleep(0.05)
+        assert (b"LATER" in h.speaker.played) is not cut
+        h.backend.push(LiveEvent("turn_complete"))
+        await asyncio.sleep(0.2)
+        fixes = [t for t in h.backend.texts if "Offer two or three options now" in t]
+        assert len(fixes) == int(cut) and (not cut or "BBC" in fixes[0])
+        assert not _reminders(h) and not judge.asked, "it waits for the user: nobody pushes the model to start"
+        # Their answer lifts it: the work may be announced now.
+        await _say(h, "Reuters.", voxling="BBC News, Reuters or Yahoo News. Which one would you like?")
+        assert h.session._claim_state == ""
+        await h.session.stop()
+
+    live.run(main())
+
+
+@pytest.mark.parametrize("line", ["Open BBC News and read me the top story", "Write an email to Sam and suggest Thursday",
+                                  "Suggest a news site, pick one yourself and open its top six stories"])
+def test_an_ordinary_request_expects_no_offer(monkeypatch, line):
+    async def main():
+        h, _made = _brain(monkeypatch, ScriptModel([]), {"web.open": _skill("web.open", SkillResult(True, "x"))})
+        await h.session.start()
+        await _say(h, line)
+        assert h.session._claim_state == ""
         await h.session.stop()
 
     live.run(main())
