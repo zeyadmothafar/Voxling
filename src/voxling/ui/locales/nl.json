@@ -207,6 +207,7 @@
   "An item already exists at the image path. Choose a different filename.": "Er staat al iets op het opgegeven pad. Kies een andere bestandsnaam.",
   "Animation": "Animatie",
   "Another app is using the clipboard; try again in a moment.": "Een andere app gebruikt het klembord; probeer het zo opnieuw.",
+  "Another program is using PowerPoint in the background, and PowerPoint can only run once, so Voxling left it alone. Wait until that program is done, or open PowerPoint yourself, then ask again.": "Een ander programma gebruikt PowerPoint op de achtergrond, en PowerPoint kan maar één keer draaien, dus Voxling heeft het met rust gelaten. Wacht tot dat programma klaar is, of open PowerPoint zelf, en vraag het dan opnieuw.",
   "Another program is using the file with your connected apps, so they are off for now.": "Een ander programma gebruikt het bestand met je gekoppelde apps, dus ze staan voorlopig uit.",
   "Another program is using your settings file, so Voxling started with new settings for now.": "Een ander programma gebruikt je instellingenbestand, dus Voxling is voorlopig met nieuwe instellingen gestart.",
   "Another service, or a model that runs on this PC": "Een andere dienst, of een model dat op deze pc draait",
