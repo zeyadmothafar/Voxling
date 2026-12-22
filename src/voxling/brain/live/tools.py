@@ -43,7 +43,7 @@ from ..executor import Executor, TurnContext
 from ..memory import PAST_NOTE
 from ..stall import UNWIND_S, log_stacks, run_blocking, within
 from .base import ToolSpec, close_stream
-from . import job_worker, silent, topics
+from . import hand_over, job_worker, silent, topics
 from .answers import CHANGED, NO, YES, answer_kind, spoken_answer  # noqa: F401 - session.py takes it from here
 from .asked import Asked
 from .task_record import TaskRecord, background as records_background
@@ -101,6 +101,7 @@ CONFIRM_RESULT_OTHER_S = 20.0  # ... and for any other step (a click, a save), w
 LONG_STEP_FIRST_S = 3.0  # a command not known to be long: the first word only if it is still running by then
 PROGRESS_EVERY_S = 25.0
 PROGRESS_TICK_S = 0.5
+WORDS_S = 2.0  # how long an act that is handed over waits for the user's words to be written out
 NOTE_RETRY_S = 10.0  # a note that found the conversation busy is tried again for this long
 LONG_SKILLS = frozenset({"command.run", "apps.install"})
 RUNNING_NOTE = ("It is running now and can take a while. If you have not told the user yet, say so in one short "
@@ -296,10 +297,16 @@ OFFICE_HINT = (" Office objects here (charts and their titles, fonts, fills, sha
                "office.do; never drag them or click through the ribbon for them.")
 
 
+_ONE_STEP = {
+    SKILL_TOOL: " Only for a request that is one step; a request of two or more steps goes to task.",
+    "act": " Only for one plain step: typing and then pressing something in an app no skill covers (a form, a new "
+           "entry, saving it) goes to task.",
+}
+
+
 def _one_step(spec: ToolSpec) -> ToolSpec:
-    """The skill tool when requests of two or more steps go to the job worker: for one step only."""
-    return ToolSpec(spec.name, spec.description + " Only for a request that is one step; a request of two or more "
-                    "steps goes to task.", spec.parameters, blocking=spec.blocking)
+    """The skill and act tools when requests of two or more steps go to the job worker: for one step only."""
+    return ToolSpec(spec.name, spec.description + _ONE_STEP[spec.name], spec.parameters, blocking=spec.blocking)
 
 
 def skill_spec(names: list[str]) -> ToolSpec:
@@ -343,7 +350,7 @@ SHARE_SPEC = ToolSpec(
 BRAIN_TASK = ToolSpec(
     "task",
     "Hand a request that needs two or more steps to Voxling's job worker: several skills, apps or pages, one step "
-    "and then another, or any work in an app no skill covers. op delegate, text: the whole request in the user's "
+    "and then another, or typing and pressing things in an app no skill covers (a form, a new entry). op delegate, text: the whole request in the user's "
     "words, with what it needs from the conversation (names, files, numbers, what it or that means, what the last "
     "job made). The worker plans and runs every step with the same skills, questions and checks, and answers this "
     "call when the job ends. op status: still running? op stop stops it." + ONLY_ASKED,
@@ -388,7 +395,7 @@ def tool_specs(skill_names: list[str] | None = None, *, recall: bool = False,
     if lean:
         specs = tuple(LEAN_TASK if t.name == "task" else t for t in specs if t.name not in LEAN_LEFT_OUT)
     elif job_brain:
-        specs = tuple(BRAIN_TASK if t.name == "task" else _one_step(t) if t.name == SKILL_TOOL else t for t in specs)
+        specs = tuple(BRAIN_TASK if t.name == "task" else _one_step(t) if t.name in _ONE_STEP else t for t in specs)
     if recall:
         specs += (ToolSpec(
             "recall", "Read the user's past conversations saved on their PC. Call it when the request refers to, "
@@ -1537,6 +1544,11 @@ class LiveTools:
         self._spoken_step_at = 0.0
         self.own_job: silent.OwnJob | None = None  # a job Voxling started itself: the model answered nothing (silent.py)
         self.asked = Asked(self)  # did the user ask for this job, and must they choose something first? (asked.py)
+        # The act lines done for the user's request now, (line, what the user would call it), and where the last act
+        # call's begin (hand_over.py: is it several steps, and what must be seen before anybody says it is done?)
+        self.act_done: list[tuple[str, str]] = []
+        self._act_from = 0
+        self._act_risky = False  # a line of it was one the user is asked about (send, delete, pay...)
 
     # ------------------------------------------------------------------ dispatch
 
@@ -1555,6 +1567,9 @@ class LiveTools:
         if self.job_running and (getattr(self.job, "_voxling_worker", False) or self._own_job_now() is not None):
             return ("Not done: Voxling's job worker is doing this request now. Do none of its steps yourself and do "
                     "not stop it unless the user asks you to; its result comes as task's answer.")
+        if self.screen_running:
+            return ("Not done: Voxling's screen worker is still working in the window. Do none of its steps yourself and do "
+                    "not stop it unless the user asks you to; its result comes in a [Voxling] note.")
         return "A longer job is still working on the screen. Wait for it, or stop it first."
 
     def _other_job(self) -> bool:
@@ -1746,6 +1761,10 @@ class LiveTools:
         late = await self._late_call(name, args)
         if late is not None:
             return late
+        if name == "act" and not self._other_job():
+            handed = await self._hand_over(args)
+            if handed is not None:
+                return handed
         if name in ("act", SKILL_TOOL) and not self._other_job():
             wait = await self.asked.before_step(name, args)
             if wait is not None:  # the user is to choose first, or never asked for this
@@ -2313,6 +2332,83 @@ class LiveTools:
 
     # ------------------------------------------------------------------ act / draw
 
+    async def _hand_over(self, args: dict) -> dict | None:
+        """An act of several steps in an app no skill covers goes to the screen worker, with the user's own words
+        (``hand_over``); to the job worker when the words name more than this window. None: act does it."""
+        lines = args.get("lines")
+        if (not self.job_brain or job_worker.IN_WORKER.get() or self.settings.mode not in ("background", "drive")
+                or not hand_over.several_steps(lines) or self._still_waiting() is not None
+                or self._worker_model() is None):
+            return None
+        try:
+            window = await asyncio.to_thread(self.h.deps.shell.foreground)
+        except Exception:  # noqa: BLE001 - act says what is wrong with the window
+            return None
+        if window is None or window.own or window.elevated or hand_over.covered(window.app):
+            return None
+        if not await self._words_heard():
+            return None  # nothing to hand over in the user's words
+        text = hand_over.job_text(self.asked.lines, [label for _line, label in self.act_done])
+        far = hand_over.beyond(self.asked.lines[-1].text, window.title)
+        token = TOOL_CALL.set("")  # this call is answered now; the job's end comes as a note
+        try:
+            if far:
+                out = await self._locked(lambda: self.task({"op": "delegate", "text": text}), fresh=True)
+            else:
+                out = await self._locked(lambda: self.screen_job({"op": "start", "text": text}), fresh=True)
+        finally:
+            TOOL_CALL.reset(token)
+        if out.get("started") is not True:
+            return None if "error" in out else out  # nobody can do it: act tries; or the user is to answer first
+        log.info("live: an act of several steps went to the %s", "job worker" if far else "screen worker")
+        return {"started": True, "handed_over": "task" if far else "screen_job",
+                "note": hand_over.NOTE.format(who="job worker" if far else "screen worker")}
+
+    async def _words_heard(self) -> bool:
+        """The words of the request being acted on are written out (the service calls a tool a moment before they are)."""
+        until = time.monotonic() + WORDS_S
+        while self._hearing_user(self.asked.lines[-1].at if self.asked.lines else 0.0):
+            if time.monotonic() >= until:
+                return False
+            await asyncio.sleep(0.05)
+        return bool(self.asked.lines)
+
+    def new_request(self) -> None:
+        """The user asked for something new: what act did before belongs to the last request."""
+        self.act_done, self._act_from, self._act_risky = [], 0, False
+
+    def act_left(self) -> str:
+        """What the act that just ended leaves to be seen: "" (it changed nothing), one plain step, or several that
+        belong together (or one the user is asked about): those are done only when the screen shows it."""
+        mine = [line for line, _label in self.act_done[self._act_from:]]
+        if self.settings.mode not in ("background", "drive") or not hand_over.changes(mine):
+            return ""
+        every = [line for line, _label in self.act_done]
+        together = self._act_risky or hand_over.several_steps(every, opened=True)
+        return hand_over.SEVERAL if together else hand_over.PLAIN
+
+    async def seen_after_act(self) -> bool:
+        """One plain step: does the window show that something came of it (another window or title, a control that
+        came, went or changed)? Read on this PC, with no model."""
+        before = self._before
+        if before is None or self.h.halted:
+            return False
+        try:
+            obs = await self._background_observe()
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - not read (password fields unknown, a slow window): not seen
+            return False
+        window = obs.window
+        if window is None:
+            return False
+        if (window.hwnd, window.title) != (before.window.hwnd, before.window.title):
+            return True
+        if before.table is not None and before.table.elements and obs.table is not None:
+            if _control_changes(before, obs.table, obs.frame):
+                return True
+        return obs.frame is not None and frame_diff(before.frame, obs.frame) > STALE_DIFF
+
     async def act(self, args: dict) -> dict:
         lines = _lines_arg(args)
         if self._other_job():
@@ -2324,6 +2420,7 @@ class LiveTools:
         self._before_open = True
         self._act_input = False
         self._body_aimed = False
+        self._act_from, self._act_risky = len(self.act_done), False
         self.act_results, self._act_lines, self._act_next, self._act_started_line = [], list(lines), 0, False
         try:
             return await self._run_lines(lines, [], 0, ink_only=False)
@@ -2860,7 +2957,10 @@ class LiveTools:
                 return await self._outcome(False, results)
             if getattr(res, "unasked", False):
                 self.unasked_lines.add(label)  # done without its question (Allow everything): the receipt says so
+                self._act_risky = True
         results.append(f"{label}: done.")
+        if not ink_only:
+            self.act_done.append((lines[i] if i < len(lines) else label, _scrub(label)))
         return None
 
     async def _exec(self, cmd: Command, obs: Observation) -> tuple[ActionResult | None, Pending | None]:
@@ -3257,6 +3357,7 @@ class LiveTools:
         self._release(pc, True)
         assert pc.run is not None and pc.ctx is not None and pc.obs is not None
         self._running_cmd = pc.run
+        self._act_risky = self._act_risky or pc.request.get("kind") != "drive"
         res = await pc.run
         self._absorb(pc.ctx)
         results = pc.results
@@ -4652,6 +4753,9 @@ class LiveTools:
         except asyncio.CancelledError:
             self.screen_last = "The screen job was stopped."
             self._ended("interrupted")
+            ended = getattr(self.h, "screen_ended", None)
+            if not inline and callable(ended):
+                ended("stopped", self.screen_last)
             self.screen_steps = list(getattr(worker, "history", []))
             from ..computer_use import cost_usd
 
@@ -4691,6 +4795,9 @@ class LiveTools:
             self.own_job.worked.add("screen_job")
         if not inline:
             self.asked.job_ended(text, finished=out.state == "done")
+            ended = getattr(self.h, "screen_ended", None)
+            if callable(ended):  # before the model hears the end: the done gate follows it
+                ended(out.state, self.screen_last)
         if inline:  # a step of the job worker: the outcome is the step's result, not a note to the live model
             return {"ok": out.state == "done", "status": "done" if out.state == "done" else str(out.state),
                     "result": self.screen_last}

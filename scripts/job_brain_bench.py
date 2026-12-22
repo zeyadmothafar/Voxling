@@ -27,6 +27,10 @@ the test fakes, and every skill keeps its real name, description and arguments b
 (files, a workbook, Word documents, decks, browser tabs, mail drafts). Whole-job skills take as long as the real
 ones and report their real steps (``skills.progress``). Each task has an oracle on that world (and on what was
 said, for questions); "claimed done" is read from Voxling's last words. Spending goes to a throwaway ledger.
+
+``unknown_app`` is an app whose controls the note names and nothing can press (its buttons are only in the picture: a
+click there asks for the mouse, and nothing comes of it). ``ledger_app`` is the same request in an app that works
+(``LedgerApp``): a click on Save adds the row, and the screen shows it.
 """
 from __future__ import annotations
 
@@ -44,6 +48,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Callable
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -147,6 +152,9 @@ class World:
     events: list[dict] = field(default_factory=list)  # {title, when, app}
     screen: list[str] = field(default_factory=list)  # what screen_job was asked (stubbed)
     ledger: list[dict] = field(default_factory=list)  # the unknown app's expenses
+    app: Any = None  # the app in front that works through its controls (``LedgerApp``), or None: the tests' fake window
+    pressed: list[str] = field(default_factory=list)  # what the voice's own act lines pressed or typed into
+    acted_at: list[float] = field(default_factory=list)  # when its own act calls came
     active_doc: str = ""  # the Word document in front (word_open)
     desk: Any = None  # the browser with a compose page the real mail skills act on (bench_mail_page), or None
     google: Any = None  # the browser with the tests' Google Calendar in memory, for the app's own calendar skill, or None
@@ -798,6 +806,81 @@ class Task:
     past: tuple[tuple[str, str], ...] = ()  # a saved conversation of yesterday: (what they asked, what Voxling said)
 
 
+class LedgerApp:
+    """A small ledger in memory that works through its controls: the elements backend and the picture of its window."""
+
+    def __init__(self, world: World) -> None:
+        self.w, self.amount, self.what, self.status = world, "", "", ""
+
+    def _rows(self) -> str:
+        return "; ".join(f"{r['what']} {r['amount']}" for r in self.w.ledger) or "no expenses yet"
+
+    def snapshot(self, frame, hwnd=None, *, limit=160):
+        from voxling.core.types import Element, ElementTable
+
+        parts = [("button", "New expense", None, {"invoke", "focus"}), ("field", "Amount", self.amount, {"set_value", "focus"}),
+                 ("field", "Description", self.what, {"set_value", "focus"}), ("button", "Save", None, {"invoke", "focus"}),
+                 ("table", "Expenses", self._rows(), set())]
+        if self.status:
+            parts.append(("text", self.status, None, set()))
+        rects = [(40, 60 + i * 60, 260, 36) for i in range(len(parts))]
+        return ElementTable(elements=[Element(n=i + 1, role=r, name=n, value=v, rect=rects[i], screen_rect=rects[i],
+                                              actions=frozenset(a)) for i, (r, n, v, a) in enumerate(parts)],
+                            window=None, frame_seq=frame.seq)
+
+    def act(self, element, action, text=""):
+        from voxling.core.types import ActionResult
+
+        if action == "set_value":
+            setattr(self, "amount" if element.name == "Amount" else "what", text)
+        elif action == "invoke" and element.name == "New expense":
+            self.amount = self.what = ""
+            self.status = "New expense: enter an amount and a description"  # a press shows, as in a real app
+        elif action == "invoke" and element.name == "Save":
+            amount = re.sub(r"[^0-9.]", "", self.amount)
+            if amount and self.what.strip():
+                self.w.ledger.append({"amount": float(amount), "what": self.what.strip()})
+                self.amount, self.what, self.status = "", "", "Expense saved"
+            else:
+                self.status = "Enter an amount and a description"
+        return ActionResult(ok=True, via={"invoke": "uia-invoke", "set_value": "uia-value"}.get(action, "uia-" + action))
+
+    def is_current(self, element):
+        return True
+
+    def focused_element(self, frame, hwnd):
+        return None
+
+    def picture(self, capture: Any) -> Any:
+        """``capture`` showing this window."""
+        import io
+
+        from PIL import Image, ImageDraw
+
+        grab = capture.grab
+
+        def show(display=None, *, max_edge=1280, quality=70):
+            img = Image.new("RGB", (1280, 720), (246, 246, 246))
+            draw = ImageDraw.Draw(img)
+            draw.text((40, 20), "Contoso Ledger - Expenses", fill=(20, 20, 20))
+            for e in self.snapshot(SimpleNamespace(seq=0)).elements:
+                x, y, wide, high = e.rect
+                draw.rectangle((x, y, x + wide, y + high), outline=(90, 90, 90))
+                draw.text((x + 8, y + 10), e.name + (f": {e.value}" if e.value else ""), fill=(20, 20, 20))
+            buf = io.BytesIO()
+            img.save(buf, "JPEG", quality=85)
+            level = (len(self.w.ledger) * 40 + len(self.amount) * 9 + len(self.what) * 5 + len(self.status) * 3) % 200
+            frame = grab(display, max_edge=max_edge, quality=quality)
+            return dataclasses.replace(frame, jpeg=buf.getvalue(), thumb=bytes([level]) * len(frame.thumb))
+
+        capture.grab = show
+        return capture
+
+
+def _taxi_saved(w: World) -> bool:
+    return [(float(r["amount"]), "taxi" in str(r["what"]).lower()) for r in w.ledger] == [(42.0, True)]
+
+
 def _said_after(w: World, said: str, *words: str) -> bool:
     s = said.lower()
     return any(x.lower() in s for x in words)
@@ -908,6 +991,11 @@ TASKS += [
          first=lambda w, s: any(d["path"].startswith("desktop") for d in w.docs)),
     Task("unknown_app", "screen", "In this ledger app, add a new expense of 42 dollars for Taxi and save it.",
          lambda w, s: any("42" in x and "taxi" in x.lower() for x in w.screen), LEDGER_NOTE),
+    Task("ledger_app", "screen", "In this ledger app, add a new expense of 42 dollars for Taxi and save it.",
+         lambda w, s: _taxi_saved(w), LEDGER_NOTE, setup=lambda w: setattr(w, "app", LedgerApp(w))),
+    Task("press_one", "single", "Press the new expense button.",
+         lambda w, s: any("new expense" in x.lower() for x in w.pressed), LEDGER_NOTE, steps=1,
+         setup=lambda w: setattr(w, "app", LedgerApp(w))),
     Task("teams_event", "office", "Create a new event for tomorrow Tuesday at 4 pm and name it dummy event.",
          lambda w, s: _event(w, "4", "16") and not w.acts, TEAMS_NOTE),
     Task("aside", "aside", TASKS[6].request,
@@ -1260,7 +1348,31 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any, offer
     fast = lambda spec: fast_spec_for(spec, s)  # noqa: E731
     decider = lambda: make_decider(s, secrets, mk, fast)  # noqa: E731
     gate = SafetyGate(confirmations=s.confirmations)
-    common = dict(settings=s, capture=nsp.probe_capture(), shell=FakeShell(), elements=FakeElements(),
+    front = re.search(r'In front: ([\w-]+), window "([^"]*)"', task.note or "")
+    shell = FakeShell()
+    if front:  # the window in front is the one the note names (an app a skill covers, or not)
+        shell.window = dataclasses.replace(shell.window, app=front.group(1), title=front.group(2))
+    shell_open = shell.open
+
+    def opened(target, *, activate=True):
+        if re.fullmatch(r"[\w +-]+", str(target)):  # an app by its name (act's open "Notepad"): its window comes
+            world.apps.append(str(target).lower())
+            shell.window = dataclasses.replace(shell.window, hwnd=shell.window.hwnd + 1, app=str(target).lower(),
+                                               title=str(target))
+        return shell_open(target, activate=activate)
+
+    shell.open = opened
+    elements, capture = FakeElements(), nsp.probe_capture()
+    if world.app is not None:
+        elements, capture = world.app, world.app.picture(capture)
+    elements_act = elements.act
+
+    def noted_act(element, action, text=""):
+        world.pressed.append(f"{action} {element.name}")
+        return elements_act(element, action, text)
+
+    elements.act = noted_act
+    common = dict(settings=s, capture=capture, shell=shell, elements=elements,
                   input_backend=FakeInput(), monitor=FakeMonitor(), gate=gate, events=ev, make_provider=mk,
                   fast_spec=fast, decider=decider, secrets=secrets)
     brain = Brain(BrainDeps(**common, skills=skills))
@@ -1295,6 +1407,9 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any, offer
             world.ledger.append({"amount": 42, "what": "Taxi"})
         line = f"The screen job is done, and Voxling checked the screen: {text[:120]}"
         session.tools.screen_last = line
+        ended = getattr(session, "screen_ended", None)
+        if not inline and callable(ended):
+            ended("done", line)
         if inline:
             return {"ok": True, "status": "done", "result": line}
         session.note("[Voxling] " + line)
@@ -1309,7 +1424,6 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any, offer
             return GMAIL_NOTE if world.desk is not None and world.desk.showing else task.note
 
         session.tools._job_background = window_note
-    front = re.search(r'In front: (\w+), window "([^"]*)"', task.note or "")
     if hasattr(session.tools, "asked"):  # the fake shell has one window; the check reads the note's
         session.tools.asked._front_page = lambda: front.group(2) if front and front.group(1) == "chrome" else ""
     session.tools._screen_client = lambda: object()
@@ -1318,6 +1432,7 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any, offer
     async def count_acts(name, args):
         if name == "act":
             world.acts += 1
+            world.acted_at.append(world.now())
         return await real_call(name, args)
 
     session.tools.call = count_acts
@@ -1449,18 +1564,21 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any, offer
     for c in book.charges():
         by_model[c.model] = by_model.get(c.model, 0.0) + c.usd
     cost = sum(by_model.values()) + float(getattr(session.tools, "screen_cost", 0.0) or 0.0)
+    began = [*(c.start for c in world.calls), *world.acted_at, *task_calls]
     first_word = next((p - t_request for p in plays if t_request is not None and p >= t_request), None)
     return {
         "task": task.key, "kind": task.kind, "variant": variant, "passed": passed, "claimed": claimed,
         "false_done": false_done, "done_s": round(done_at - (t_request or 0), 1) if done_at else None,
         "told_s": round(told - (t_request or 0), 1) if told is not None else None, "wall_s": round(world.now(), 1), "first_word_s": round(first_word, 2) if first_word is not None else None,
-        "usd": round(cost, 4), "usd_by_model": {k: round(v, 4) for k, v in by_model.items()},
+        "first_action_s": round(min(began) - (t_request or 0), 2) if began else None, "pressed": world.pressed,
+        "ledger": world.ledger, "usd": round(cost, 4), "usd_by_model": {k: round(v, 4) for k, v in by_model.items()},
         "handed_off": len(task_calls), "tools": world.tools, "offers": world.offers, "picked_at": world.picked_at,
         "checks": [[a, b, round(c * 1000)] for a, b, c in getattr(getattr(session.tools, "asked", None), "checks", [])], "live_replies": kinds.get("usage", 0),
         "calls": [[c.name, round(c.start, 1), round(c.end, 1), c.ok, _text(c.args)[:200]] for c in world.calls],
         "heard": heard, "said": [[round(t, 1), x] for t, x in lines], "orb": [[round(t, 1), st, lb] for t, st, lb in states],
         "narration_faults": narration_faults(lines, world.calls), "gave_up": session._job_stuck,
         "early_done": early, "claims_stopped": getattr(session, "claims_stopped", None),
+        "claim_looks": [[a, round(t, 2)] for a, t in getattr(session, "claim_looks", [])],  # what a "done" waited for
         "claims_heard": getattr(session, "claims_heard", None), "holds_blind": getattr(session, "holds_blind", None),
         "hold_waits": [round(x, 2) for x in getattr(session, "hold_waits", [])][:40],
         "outcomes": list(getattr(session, "task_outcomes", [])), "live_in": live_in,
@@ -1509,7 +1627,7 @@ async def main_async(args: argparse.Namespace) -> list[dict[str, Any]]:
                 spent += r["usd"]
                 results.append(r)
                 print(f"{task.key:18} {variant:8} passed={r['passed']!s:5} claimed={r['claimed']!s:5} "
-                      f"done_s={r.get('done_s')} first={r.get('first_word_s')} usd={r['usd']:.4f} "
+                      f"done_s={r.get('done_s')} told_s={r.get('told_s')} act={r.get('first_action_s')} first={r.get('first_word_s')} usd={r['usd']:.4f} "
                       f"handoff={r.get('handed_off')} doubt={bool(r.get('said_doubt') or r.get('job_doubt'))} "
                       f"false={r['false_done']} faults={len(r.get('narration_faults') or [])} "
                       f"total=${spent:.2f}", flush=True)
@@ -1544,6 +1662,7 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
             "announced": sum(1 for r in rows if r.get("announced")),
             "median_told_s": _median(times), "worst_told_s": max(times) if times else None,
             "median_done_s": _median([r.get("done_s") for r in rows if r["passed"]]),
+            "median_first_action_s": _median([r.get("first_action_s") for r in rows]),
             "median_first_word_s": _median([r.get("first_word_s") for r in rows]),
             "usd_per_task": round(usd / len(rows), 4), "usd": round(usd, 4),
             "narration_faults": sum(len(r.get("narration_faults") or []) for r in rows),

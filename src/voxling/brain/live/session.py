@@ -63,6 +63,7 @@ from ..stall import run_blocking, within
 from .base import LiveBackend, LiveEvent, LiveUsage, Microphone, Speaker
 from . import done_claim
 from . import final_look
+from . import hand_over
 from . import job_worker
 from . import next_step
 from . import silent
@@ -170,7 +171,8 @@ STRONG_TEXT = ("(Voxling: there was no answer to the last note. The user's reque
 NOT_DONE_TEXT = ("(Voxling: you said it is done, but the screen does not show it: \"{request}\". {why}"
                  "Your clicks and keys were sent, but they did not make the change. Tell the user in one short "
                  "sentence that it is not done yet, then do it another way: a skill if one fits (for example "
-                 "office.excel_chart_update for a chart, office.do for anything else in Office), else look at the screen first. Never say it is done "
+                 "office.excel_chart_update for a chart, office.do for anything else in Office), else screen_job with the "
+                 "request and what is there already: it sees the window and checks. Never say it is done "
                  "until a result or a check shows it.)")
 # The same "no" about a window that scrolls (``tools.PART_IN_VIEW``): finished work that is scrolled away looks exactly
 # like work that was never done (22 Dec 2026: 4 of 4 finished changes out of view got a confident no, 20 of 20 in
@@ -330,6 +332,9 @@ def _tidy_caption(text: str) -> str:
 # or after HOLD_MAX_S (a transcript that lags); a claim drops what is held and the rest of the turn, so the user never
 # hears it, and the model is corrected. Measured 22 Dec 2026 on gemini-4-live: the words come ~1 s after the audio.
 HOLD_MAX_S = 2.0
+# The longest "it's done" waits for the look at the screen after clicks and keys (``_look_at_claim``); then it counts as
+# not confirmed. The look takes 0.4 to 1.5 s, and up to 7 s when the decision model is not sure.
+CLAIM_LOOK_S = 9.0
 # After a turn in the wrong language is cut off, its correction waits this long for a tool call of the same turn: on
 # 21 Dec 2026 the call came 2 ms after the words, and the correction made the service withdraw it half done.
 DRIFT_GRACE_S = 0.3
@@ -494,11 +499,19 @@ class LiveSession:
         self._hold_at: float | None = None  # when the oldest held piece came
         self._hold_text = ""  # the words that came since the held audio was last let go
         self._claim_muted = False  # a claim was caught in this turn: its audio and captions are dropped
+        # A claim after clicks and keys nobody has looked at (``done_claim.UNSEEN``): its words wait for this look.
+        self._claim_look: asyncio.Future | None = None
+        self._late_turn: LiveEvent | None = None  # the end of that turn, handled once the look has answered
+        self._claim_wrong: dict[str, Any] | None = None  # the look did not see it done: the model is told at the turn's end
+        self.claim_looks: list[tuple[str, float]] = []  # (answer, seconds the words waited), for tests and the bench
+        self._asked_for = ""  # the user's request in their words; a "yes" to a step's question does not replace it
+        self._screen_steps: list[str] | None = None  # the steps of the request a screen job was started for
         # The hand-off ("I'm on it") is not held: its words come ~1 s after its audio, and holding it put the first
         # word at ~2 s. Gemini ends the turn at the tool call and speaks in the next one, so the exemption lasts
         # until the end of the first turn after task that spoke. It is still read: a claim in it is cut off at once.
         self._handoff_turn = False
         self._handoff_spoke = False
+        self._handoff_said = ""  # ... and only for its first sentence
         # What the done gate did in this conversation (the bench reads these): claims dropped before a word of them
         # was played, claims caught after some audio had been played, holds let go by HOLD_MAX_S, the waits (s).
         self.claims_stopped = 0
@@ -1385,6 +1398,12 @@ class LiveSession:
         k = ev.kind
         now = self.clock()
         empty = k == "turn_complete" and not self._model_turn_open and not self._interrupted
+        if self._claim_look is not None:
+            if k == "turn_complete":
+                self._late_turn = ev  # its words wait for the look at the screen: the turn ends after it
+                return
+            if k in ("interrupted", "tool_call"):
+                self._stop_claim_look()
         if k in ("audio", "transcript_out", "tool_call"):
             self._model_turn_open = True
         if k in ("audio", "transcript_out", "tool_call", "turn_complete", "interrupted",
@@ -1436,15 +1455,21 @@ class LiveSession:
             if self._claim_state and not self._drift_muted:
                 self._claim_said += piece
                 self._watch_claim()  # first: its correction names the language too
+            if self._handoff_turn:
+                self._handoff_said += piece
+                if _SENTENCE_STOP.search(self._handoff_said):
+                    self._handoff_turn = self._handoff_spoke = False  # "I'm on it." was said: what follows is held
             self._drift_said += piece
             self._watch_drift(ended=ev.final)
-            if self._hold and not self._claim_muted and not self._language_unsure():
+            if self._hold and self._claim_look is None and not self._claim_muted and not self._language_unsure():
                 self._hold_text += piece
                 if not self._claim_guarded() or _SENTENCE_STOP.search(self._hold_text):
                     self._release_hold(now)  # a whole new sentence and no claim in it: let it be heard
             self._awaiting = False
             self._last_activity = now
-            if ev.final:
+            if self._claim_look is not None:
+                pass  # neither heard nor shown before the look at the screen has answered
+            elif ev.final:
                 self._finish_out()
             elif self._claim_muted or self._drift_muted or self._language_unsure():
                 pass  # a caught claim, or words in the wrong language, are not shown either
@@ -1527,6 +1552,9 @@ class LiveSession:
             if empty:
                 self._empty_turn(now)
             self._turn_ended()
+            wrong, self._claim_wrong = self._claim_wrong, None
+            if wrong:
+                self._spawn(self._after_screen_check(self._job_request, wrong, self._progress))
         elif k == "usage":
             if ev.usage is not None:
                 self._turns_billed += 1
@@ -2058,11 +2086,13 @@ class LiveSession:
         if self._choosing():
             self._expect_offer()  # the user is to choose first: whatever this step was, what comes now is an offer
             return
-        if name == "task":
-            if isinstance(result, dict) and result.get("started") is True and self._worker_running():
+        if name in ("task", "screen_job"):
+            if isinstance(result, dict) and result.get("started") is True and (
+                    self._worker_running() if name == "task" else self.tools.screen_running):
                 self._claim_state, self._claim_said, self._claim_fixed = done_claim.RUNNING, "", False
                 self._claim_what = "Voxling's worker is still doing the job; its result comes when it ends."
-                self._handoff_turn, self._handoff_spoke = True, False
+                self._handoff_turn, self._handoff_spoke, self._handoff_said = True, False, ""
+                self._screen_steps = self._job_steps if name == "screen_job" else None
             return
         if name == "check" and isinstance(result, dict):
             # The model's own look at whether it worked: "no" or unsure is the request's latest evidence.
@@ -2089,6 +2119,8 @@ class LiveSession:
         elif (name == "confirm" and self._confirmed_unproven and not result.get("skill")
               and result.get("verified") is not True):
             state = done_claim.UNVERIFIED  # the approved step of a worker job: keys and clicks sent, nothing checked
+        elif name in ("act", "confirm") and not skill and self.tools.act_left():
+            state = done_claim.UNSEEN  # clicks and keys were sent: what came of them is not known yet
         else:
             state = ""
         if name == "confirm":
@@ -2096,6 +2128,8 @@ class LiveSession:
         self._claim_state, self._claim_said, self._claim_fixed = state, "", False
         self._claim_what = str(result.get("count_check") if state == done_claim.SHORT else
                                result.get("error") or result.get("summary") or result.get("note") or "")[:300]
+        if state == done_claim.UNSEEN and self.tools.act_left() == hand_over.PLAIN:
+            self._spawn(self._see_plain_step())
 
     def evidence_unconfirmed(self, why: str = "") -> None:
         """A check of the screen answered no or was unsure: until a new step, "done" is corrected at once."""
@@ -2149,6 +2183,10 @@ class LiveSession:
     def _hold_audio(self, pcm: bytes, now: float) -> bool:
         """Hold this piece of the model's audio (True) while its words may still claim done (the done gate) or be in
         the wrong language (``_language_unsure``)."""
+        if self._claim_look is not None:  # they do, and the screen is being looked at: the answer decides
+            self._hold.append(pcm)
+            self._hold_at = now if self._hold_at is None else self._hold_at
+            return True
         if not self._claim_guarded() and not self._language_unsure():
             if self._hold:
                 self._release_hold(now)
@@ -2181,6 +2219,11 @@ class LiveSession:
         if self._claim_state == done_claim.OFFER:
             self._watch_offer()
             return
+        if self._claim_state == done_claim.UNSEEN:  # without the gate, the screen is looked at after the turn, as before
+            if (self._gate_on() and self._claim_look is None and not self._claim_fixed
+                    and done_claim.claims_done(self._claim_said)):
+                self._claim_look = self._spawn(self._look_at_claim())
+            return
         if self._claim_fixed or not self._claim_state or not (
                 done_claim.claims_all(self._claim_said, self._claim_what, ended=ended)
                 if self._claim_state == done_claim.PARTIAL else done_claim.claims_done(self._claim_said)):
@@ -2208,6 +2251,91 @@ class LiveSession:
             self._lang_pending = (self._lang_pending + " " + text).strip()
         else:
             self._spawn(self._send_text_safe(text))
+
+    async def _see_plain_step(self) -> None:
+        """One plain act step: a change seen in the window is what "done" rests on. It is read at once on this PC, while
+        the model still makes its answer, so the answer waits for nothing."""
+        steps, said = self._job_steps, self._claim_state
+        n = len(steps)
+        seen = await self.tools.seen_after_act()
+        if seen and said == self._claim_state == done_claim.UNSEEN and steps is self._job_steps and len(steps) <= n + 1 \
+                and self._claim_look is None:
+            self._claim_state = ""
+
+    async def _look_at_claim(self) -> None:
+        """The model says it is done after clicks and keys nobody has looked at: its words wait while the screen is
+        looked at. Seen: they are played. Not seen: they are dropped, and the model is told what the screen shows."""
+        me, job, began = asyncio.current_task(), self._job_request, self.clock()
+        result: dict[str, Any] | None = None
+        try:
+            result = await within(self._evidence_now(self._asked_for or job), CLAIM_LOOK_S)
+        except TimeoutError:
+            log.info("live: the look at the screen took too long; the words that waited for it are not played")
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - no answer: not confirmed
+            log.warning("live: the look at the screen failed", exc_info=True)
+        if self._claim_look is not me or job != self._job_request:
+            return  # the user went on, or the next step runs: these words were dropped
+        self._claim_look = None
+        turn, self._late_turn = self._late_turn, None
+        answer = str((result or {}).get("answer") or "")
+        self.claim_looks.append((answer or "no answer", self.clock() - (began if self._hold_at is None else self._hold_at)))
+        self._job_screen_checked = True  # one look for these words: no second one after the turn
+        if answer == "yes" and not self.halted:
+            self._claim_state, self._claim_said = "", ""
+            await self._after_screen_check(job, result, self._progress)
+            if not self._drift_muted:
+                self._release_hold(self.clock())
+        else:
+            if not self._drift_muted:
+                self.claims_stopped += 1
+                if self._timing is not None:
+                    self._timing.done_fixes += 1
+                log.info("live: the model said it was done, but the screen did not show it (%s); not played", answer or "no answer")
+                if self._speaker_has_audio():
+                    self.d.speaker.flush()  # the start of that sentence was let go before its words came
+            self.evidence_unconfirmed(str((result or {}).get("why") or ""))
+            self._claim_fixed = self._drift_fixed = True
+            self._claim_wrong = {} if self.halted else dict(result or {"answer": "unsure"})
+            self._drop_claim(self._model_turn_open)
+        if turn is not None:
+            self._handle(turn)
+
+    def _drop_claim(self, open_turn: bool) -> None:
+        """The words that waited are not played, and neither is the rest of their turn."""
+        self._hold, self._hold_at, self._hold_text = [], None, ""
+        if open_turn:
+            self._drop_audio = self._claim_muted = self._turn_cut = True
+
+    def _stop_claim_look(self) -> None:
+        """The user went on, or the model takes the next step: the words that waited for a look are not played."""
+        look, self._claim_look = self._claim_look, None
+        if look is None:
+            return
+        look.cancel()
+        turn, self._late_turn = self._late_turn, None
+        self._claim_said = ""
+        self._hold, self._hold_at, self._hold_text = [], None, ""
+        if turn is not None:
+            self._claim_muted = self._turn_cut = True
+            self._handle(turn)
+        else:
+            self._out_line = ""  # neither heard nor shown
+
+    def screen_ended(self, state: str, note: str) -> None:
+        """A screen job the live model started ended, before its end goes to the model (``task_outcome`` for a worker's
+        job): only one its own check confirmed may be called done."""
+        done = state == "done"
+        note = " ".join(str(note or "").split())
+        self._claim_state, self._claim_said, self._claim_fixed = "" if done else done_claim.FAILED, "", False
+        self._claim_what = "" if done else note[:300]
+        self._handoff_turn = self._handoff_spoke = False  # the report is a turn of its own
+        steps = self._screen_steps if self._screen_steps is not None else self._job_steps
+        self._screen_steps = None
+        steps.append(f"screen_job: {'ok, verified' if done else 'failed'}. {note}"[:220])
+        if steps is self._job_steps:
+            self._note_evidence()
 
     def quiet_now(self) -> bool:
         """Nobody is speaking and no tool call of the model's is open: a short note can go out now without cutting
@@ -2535,14 +2663,18 @@ class LiveSession:
                 self._note_screen_steps(ledger, kind, result, before)
             except Exception:  # noqa: BLE001
                 log.debug("live: noting screen steps failed", exc_info=True)
+        handed = str(result.get("handed_over") or "") if isinstance(result, dict) and ev.name == "act" else ""
+        call = ev  # what the step counts as: an act that was handed over (``LiveTools._hand_over``) is that job
+        if handed:
+            kind, call = handed, LiveEvent("tool_call", call_id=ev.call_id, name=handed, args={"op": "start"})
         late = isinstance(result, dict) and result.pop("late", None) is True  # refused: Voxling's own job did it
         if self._running and result is not None:
             if steps is self._job_steps and not late:
                 self._note_step_state(kind, result)
             if not late:
-                steps.append(_step_line(ev, result))
+                steps.append(_step_line(call, result))
             if steps is self._job_steps and not late:
-                self.final.note(str(ev.name or ""), ev.args, result)
+                self.final.note(str(call.name or ""), call.args, result)
                 self._note_evidence()
             if self._reconnecting:
                 self._away_results += 1  # it goes out once the connection is back and carries the job on
@@ -2664,12 +2796,18 @@ class LiveSession:
         self._job_steps, self._job_said, self._job_reminders = [], "", 0
         self._job_fruitless, self._job_mark, self._job_stuck = 0, None, False
         self._back_at = None  # a new request: that the connection came back is old news
+        self._stop_claim_look()
+        self._claim_wrong = None
+        if not answer or not self._asked_for:
+            heard = self.tools.asked.lines  # a request heard in two pieces is one there
+            self._asked_for = heard[-1].text if heard and self._job_request in heard[-1].text else self._job_request
+            self.tools.new_request()
         self._owed = self._drift_note = ""
         self._drift_notes, self._drift_renewed, self._drift_told, self._drift_due = 0, False, False, None
         self._claim_state, self._claim_said, self._claim_fixed = "", "", False
         self.final.new_request()
         self._offer_fixes = 0
-        if self._worker_running():  # the user asked something else while a job runs: it is still not done
+        if self._worker_running() or self.tools.screen_running:  # they asked something else while a job runs: not done yet
             self._claim_state = done_claim.RUNNING
             self._claim_what = "Voxling's worker is still doing the job; its result comes when it ends."
         elif self._choosing():
@@ -3462,23 +3600,26 @@ class LiveSession:
         if self._job_screen_checked or request != self._job_request or not self._can_remind(out_before):
             return
         self._job_screen_checked = True
-        # First what can be read back now (an app's window, a file, a setting): it needs no picture, and a picture of
-        # one window says nothing about them (22 Dec: "the workbook is saved" can't be seen in the workbook).
+        result = await self._evidence_now(self._asked_for or request)
+        if self.halted or request != self._job_request:
+            return
+        await self._after_screen_check(request, result, out_before)
+
+    async def _evidence_now(self, request: str) -> dict[str, Any] | None:
+        """Is ``request`` done, by what is there now? First what can be read back (an app's window, a file, a setting):
+        it needs no picture, and a picture of one window says nothing about them (22 Dec: "the workbook is saved" can't
+        be seen in the workbook). Then one look at the screen."""
+        job = self._job_request
         try:
             end = await within(self.final.read_own(), 10.0)
         except Exception:
             end = None
-        if self.halted or request != self._job_request:
-            return
+        if self.halted or job != self._job_request:
+            return None
         if end is not None and end.changed and end.complete:
             log.info("live: an unconfirmed done was read back: all of it is there")
-            self.proven_at_end()
-            self._show_end(True)
-            return
-        result = await self._screen_answer(request)
-        if self.halted:
-            return
-        await self._after_screen_check(request, result, out_before)
+            return {"answer": "yes", "why": "read back"}
+        return await self._screen_answer(request)
 
     async def _screen_answer(self, request: str) -> dict[str, Any] | None:
         """The strict check of the window in front: does it show ``request`` done? None: no answer."""
@@ -3548,7 +3689,7 @@ class LiveSession:
         self._update_state()
         why = " ".join(str((result or {}).get("why") or "").split())[:200]
         self._timing_reminded()
-        quoted, why = request[:300].replace('"', "'"), f"What the screen shows: {why} " if why else ""
+        quoted, why = (self._asked_for or request)[:300].replace('"', "'"), f"What the screen shows: {why} " if why else ""
         if (result or {}).get("hint"):
             text = OUT_OF_VIEW_TEXT.format(request=quoted, why=why)
         else:

@@ -884,7 +884,8 @@ def test_the_live_instruction_teaches_fast_spreadsheet_filling_and_doing_jobs_it
     text = system_instruction("background")
     assert "paste" in text and "never fill cells one call" in text and "ctrl+home" in text
     assert 'paste "Name\\tAge\\nAda' in text
-    assert "yourself with act, even several steps" in text and "really spans several apps" in text
+    assert "One plain step on a control you can name" in text and "really spans several apps" in text
+    assert "even several steps" not in text and "jobs of several steps inside one window" in text  # the screen worker's
     assert "screen_job" in text and "Never use act's drag for these" in text
     assert "do not call look or check just to confirm" in text
 
