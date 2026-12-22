@@ -84,7 +84,7 @@ def test_read_only_voice_turn_and_interruption(monkeypatch):
         await h.listening()
         assert h.config == {"api_key": KEY, "language": "fr-FR", "web_search": False}
         assert h.backend.tools == []
-        assert "Speak in French." in h.backend.system
+        assert "Speak French for the whole conversation" in h.backend.system
         h.mic.feed(PCM)
         await until(lambda: h.backend.audio == [PCM])
 
@@ -117,9 +117,9 @@ def test_read_only_voice_turn_and_interruption(monkeypatch):
 @pytest.mark.parametrize(
     ("language", "dialect", "api_language", "instruction"),
     [
-        ("Arabic", "egyptian", "ar-XA", "Use Egyptian Arabic in your spoken replies."),
-        ("ar", "match", "ar-XA", "Match the user's Arabic dialect."),
-        ("fr", "egyptian", "fr-FR", "Speak in French."),
+        ("Arabic", "egyptian", "ar-XA", "In Arabic, speak Egyptian Arabic every time"),
+        ("ar", "match", "ar-XA", "speak the same Arabic dialect the user speaks"),
+        ("fr", "egyptian", "fr-FR", "Speak French for the whole conversation"),
     ],
 )
 def test_voice_dialect_is_applied_only_to_arabic(monkeypatch, language, dialect, api_language, instruction):
@@ -134,7 +134,7 @@ def test_voice_dialect_is_applied_only_to_arabic(monkeypatch, language, dialect,
         assert h.config["language"] == api_language
         assert instruction in h.backend.system
         if api_language == "fr-FR":
-            assert "Arabic" not in h.backend.system
+            assert "Egyptian" not in h.backend.system
 
     asyncio.run(main())
 
@@ -288,7 +288,7 @@ def test_arabic_has_a_provider_tag_and_spoken_language_instruction(monkeypatch):
         task = asyncio.create_task(guide.run())
         await h.listening()
         assert h.config["language"] == "ar-XA"
-        assert "Speak in Arabic." in h.backend.system
+        assert "Speak Arabic for the whole conversation" in h.backend.system
         guide.stop()
         await asyncio.wait_for(task, timeout=1)
 
