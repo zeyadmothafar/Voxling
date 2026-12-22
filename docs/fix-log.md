@@ -13,6 +13,42 @@ updated.
 
 ---
 
+## 2026-12-22: "New Excel sheet" also showed a hidden test's Book1; tests left a hidden Excel behind
+Status: Fixed (branch `claude/own-excel-4378e0`, not merged yet).
+**Seen:** the user asked for a new Excel sheet at 11:32 and got two windows: Book2, and a Book1 they never made. Book1
+was a test's, in a hidden Excel left at 08:54 by a test run that was stopped by force.
+**Why:**
+1. Voxling asked Windows for "the running Excel" (`GetActiveObject`). Windows gives the first one registered, also a
+   hidden one that another program runs, and also when the user has a visible Excel open (repeated on a separate
+   desktop). Voxling added Book2 to it and made it visible, which showed everything in it.
+2. Private test instances were closed by the test's own clean-up only, which a force-stop skips.
+**What changed:**
+1. `RealCom.active` (`skills/office.py`), the one way in for every Office skill: open means it shows a window,
+   minimised or not. A hidden app is never joined, shown, written into or listed. With a hidden one beside the user's,
+   the app is reached through the user's own window. `UserControl` cannot tell them apart: it stays false in an Excel
+   that Voxling itself started and showed.
+2. Per app. **Excel, Word:** the user's visible one, else a fresh one (each program gets its own process).
+   **PowerPoint** runs once: with another program's presentations in it, Voxling leaves it alone and says so, in five
+   languages; hidden and empty, it is used. **Outlook** also runs once and normally sits in the tray without a window:
+   joined as before, and only the draft's window opens.
+3. Private test instances are put in a Job Object of the test process about 30 ms after they begin, found by a mark in
+   their environment. Windows ends them when the test process ends, whatever ends it.
+**Speed:** finding the app takes 1.0-1.3 ms (was 1.1), about 2 ms with a hidden one beside it. A new sheet takes as long
+as before: 1.4-1.8 s when Excel has to start (was 1.5-1.9), about 0.5 s in an open one (was 0.6).
+**Tests:** `test_skills_office_own_app.py`, 22 tests, 5 with real Office on a Windows desktop of their own, where nothing
+shows on the user's screen and the user's Office cannot be reached: a hidden Excel, Word and PowerPoint with a file
+open stay unchanged while Voxling's file opens apart (PowerPoint: is refused); a visible Excel gets the new workbook;
+a test run stopped by force, while the apps start or later, leaves none. On the old code four of the five fail; the fifth, the
+stop while they start, was not tried there. All Office test files: 598 passed without Office; with real Office 32 of
+33. The one that fails (`test_real_excel_chart_is_moved_resized_and_recolored`, one column off on a right-to-left
+sheet) fails the same way on the old code.
+**Not covered:** the user's Excel on its start screen, with no workbook, beside a hidden one that registered first: the
+new sheet opens in a second Excel. A test stopped in the first 30 ms of an app's start can still leave it. Real Outlook
+and Protected View were not tried. `core/save_place.py` (`_office_folder`) still asks Windows for the running app and can
+read the folder of a hidden one's file.
+
+---
+
 ## 2026-12-22: GitHub's test runs failed because of three tests
 Status: Pushed. Only tests changed; Voxling itself was never affected.
 **Seen:** the Tests run on GitHub ended without a result (heap corruption, 0xc0000374) in

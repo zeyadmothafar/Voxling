@@ -211,6 +211,7 @@
   "An item already exists at the image path. Choose a different filename.": "يوجد عنصر بهذا المسار بالفعل. اختر اسم ملف آخر.",
   "Animation": "الحركة",
   "Another app is using the clipboard; try again in a moment.": "يستخدم تطبيق آخر الحافظة؛ حاول مرة أخرى بعد لحظة.",
+  "Another program is using PowerPoint in the background, and PowerPoint can only run once, so Voxling left it alone. Wait until that program is done, or open PowerPoint yourself, then ask again.": "يستخدم برنامج آخر PowerPoint في الخلفية، ولا يمكن تشغيل PowerPoint إلا مرة واحدة، لذلك تركه Voxling كما هو. انتظر حتى ينتهي ذلك البرنامج، أو افتح PowerPoint بنفسك، ثم اطلب مرة أخرى.",
   "Another program is using the file with your connected apps, so they are off for now.": "يستخدم برنامج آخر الملف الذي يحفظ تطبيقاتك المتصلة، لذلك هي متوقفة الآن.",
   "Another program is using your settings file, so Voxling started with new settings for now.": "يستخدم برنامج آخر ملف إعداداتك، لذلك بدأ فوكسلينغ بإعدادات جديدة مؤقتًا.",
   "Another service, or a model that runs on this PC": "خدمة أخرى، أو نموذج يعمل على هذا الحاسوب",

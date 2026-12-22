@@ -207,6 +207,7 @@
   "An item already exists at the image path. Choose a different filename.": "Ya hay un elemento en la ruta de la imagen. Elige otro nombre de archivo.",
   "Animation": "Animación",
   "Another app is using the clipboard; try again in a moment.": "Otra aplicación está usando el Portapapeles; vuelve a intentarlo en un momento.",
+  "Another program is using PowerPoint in the background, and PowerPoint can only run once, so Voxling left it alone. Wait until that program is done, or open PowerPoint yourself, then ask again.": "Otro programa está usando PowerPoint en segundo plano, y PowerPoint solo puede ejecutarse una vez, así que Voxling no lo ha tocado. Espera a que ese programa termine o abre PowerPoint por tu cuenta, y vuelve a pedirlo.",
   "Another program is using the file with your connected apps, so they are off for now.": "Otro programa está usando el archivo con tus aplicaciones conectadas, así que por ahora están desactivadas.",
   "Another program is using your settings file, so Voxling started with new settings for now.": "Otro programa está usando tu archivo de ajustes, así que Voxling se inició con ajustes nuevos por ahora.",
   "Another service, or a model that runs on this PC": "Otro servicio, o un modelo que funciona en este PC",

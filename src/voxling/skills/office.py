@@ -15,9 +15,17 @@ How the apps are reached
 * Dynamic dispatch (``comtypes.client`` with ``dynamic=True``), so no type
   library wrappers are generated.
 * An app the user already has open is used as it is (``GetActiveObject``, then
-  the front-most Excel or PowerPoint window). Its active workbook or document
-  is the target unless one is named. An app the skill starts is made visible
-  and left to the user. These skills never quit an app and never close the user's files.
+  the front-most window). Its active workbook or document is the target unless
+  one is named. An app the skill starts is made visible and left to the user.
+  These skills never quit an app and never close the user's files.
+* Open means it shows a window, minimised or not. Other programs run Office
+  apps hidden (accounting tools, add-ins, scripts); such an app is not the
+  user's: it is never joined, shown, written into or listed (``RealCom.active``).
+  Excel and Word start a separate process for every program that asks, so the
+  user gets a fresh one. PowerPoint runs once: with another program's files in
+  it, the skill says so and leaves it alone. Outlook also runs once and is
+  normally windowless (in the tray): it is always joined, and only the draft's
+  own window is opened.
 * Excel values go in with ONE ``Range.Value2`` assignment of a 2-D array.
 * Busy apps (a dialog box open, a cell being edited) are retried for a few
   seconds, then reported in a plain sentence. Macros never run: files are
@@ -26,7 +34,8 @@ How the apps are reached
 
 Tests swap the COM layer (``use_com_layer``): a fake object model for the unit
 tests, or ``RealCom(private=True)``, which starts its own invisible instances,
-never attaches to the user's, and quits them on ``shutdown()``.
+never attaches to the user's, and quits them on ``shutdown()``. Windows ends them
+when the test's process ends any other way (a Job Object).
 
 Nothing here logs cell values, document text, file names or window titles:
 counts, kinds and timings only.
@@ -53,6 +62,7 @@ import time
 import zipfile
 from xml.etree import ElementTree as ET
 from pathlib import Path, PureWindowsPath
+from types import SimpleNamespace
 from typing import Any, Callable
 
 from ..core.text import N_, fmt, fmt_n, join, marked
@@ -70,6 +80,11 @@ POWERPOINT = "PowerPoint.Application"
 OUTLOOK = "Outlook.Application"
 _LABELS = {EXCEL: "Excel", WORD: "Word", POWERPOINT: "PowerPoint", OUTLOOK: "Outlook"}
 _IMAGES = {EXCEL: "EXCEL.EXE", WORD: "WINWORD.EXE", POWERPOINT: "POWERPNT.EXE", OUTLOOK: "OUTLOOK.EXE"}
+# The classes of each app's own top-level windows (PowerPoint: also a running slide show), and of the child window
+# that holds an open file, which hands out the app's object model.
+_APP_WINDOWS = {EXCEL: ("XLMAIN",), WORD: ("OpusApp",), POWERPOINT: ("PPTFrameClass", "screenClass")}
+_FILE_WINDOWS = {EXCEL: "EXCEL7", WORD: "_WwG", POWERPOINT: "paneClassDC"}
+_PRIVATE_MARK = "VOXLING_PRIVATE_OFFICE"  # tests: set in the environment while a private instance starts
 
 CALL_TIMEOUT_S = 45.0  # one skill's work inside the app
 FILE_TIMEOUT_S = 120.0  # opening and saving files
@@ -605,12 +620,17 @@ class ComLayer:
         raise NotImplementedError
 
     def active(self, progid: str) -> Any | None:
-        """The running app the user has (never started here), or None."""
+        """The running app the user has (never started here), or None. One that another program runs hidden is
+        not the user's."""
         raise NotImplementedError
 
     def create(self, progid: str) -> Any:
         """Start the app (or, for single-instance apps, get the running one)."""
         raise NotImplementedError
+
+    def in_background(self, progid: str) -> bool:
+        """Would ``create`` hand back an app that already runs hidden (PowerPoint), instead of starting one?"""
+        return False
 
     def array2d(self, rows: list[list[Any]]) -> Any:
         """A value for ``Range.Value2`` holding all the rows at once."""
@@ -660,6 +680,8 @@ def _w32() -> Any:
         u.FindWindowExW.restype = W.HWND
         u.GetClassNameW.argtypes = [W.HWND, W.LPWSTR, ctypes.c_int]
         u.GetClassNameW.restype = ctypes.c_int
+        u.EnumWindows.argtypes = [ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM), W.LPARAM]
+        u.EnumWindows.restype = W.BOOL
         u.EnumChildWindows.argtypes = [W.HWND, ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM), W.LPARAM]
         u.EnumChildWindows.restype = W.BOOL
         u.IsWindowVisible.argtypes = [W.HWND]
@@ -883,16 +905,19 @@ class RealCom(ComLayer):
 
     ``private=True`` (tests): instances are created here, kept invisible
     (Excel: ``Visible``/``ScreenUpdating``/``DisplayAlerts`` off), never looked
-    up among the user's running apps, and quit by ``shutdown()``. Word and
-    PowerPoint are refused when they are already running, because Windows would
-    hand back the user's own instance; Outlook is always refused.
+    up among the user's running apps, and quit by ``shutdown()``. Each one is put
+    in a Job Object of this process while it still starts, so it also ends when the
+    tests are stopped by force. PowerPoint is refused when it is already
+    running, because Windows would hand back the user's own instance, and Word
+    because it would share the user's Normal template; Outlook is always refused.
     """
 
     def __init__(self, *, private: bool = False) -> None:
         self.private = private
         self._thread = _ComThread()
         self._owned: dict[str, Any] = {}  # private mode only; touched on the COM thread only
-        self.pids: list[int] = []  # private Excel processes started here (tests wait for them to exit)
+        self.pids: list[int] = []  # private Office processes started here (tests wait for them to exit)
+        self._tied: Any = None  # private mode: the Job Object that ends them with this process
 
     def call(self, fn: Callable[[], Any], timeout: float) -> Any:
         return self._thread.call(fn, timeout)
@@ -906,64 +931,114 @@ class RealCom(ComLayer):
     def active(self, progid: str) -> Any | None:
         if self.private:
             return self._owned.get(progid)
-        import comtypes.client
+        import comtypes
 
-        try:
-            return comtypes.client.GetActiveObject(progid, dynamic=True)
-        except Exception as exc:  # noqa: BLE001
-            if _hresult(exc) in _NOT_INSTALLED:
-                raise
-        if progid == EXCEL:
-            return _excel_from_windows()
-        if progid == POWERPOINT:
-            return _ppt_from_windows()
-        return None
+        comtypes.GUID.from_progid(progid)  # raises when the app is not installed
+        if progid not in _APP_WINDOWS:
+            return _registered(progid)  # Outlook: normally runs without a window, in the tray
+        shown, background = _app_windows(progid)
+        if not shown:
+            return None  # not open, or only running hidden for another program: not even asked
+        if not background:
+            app = _registered(progid)
+            return app if app is not None else _app_from_windows(progid, shown)
+        # Another program runs one hidden beside the user's. Windows' list gives out the first one registered,
+        # which may be the hidden one (and one that is busy would keep the call waiting): ask the window instead.
+        app = _app_from_windows(progid, shown)
+        if app is None:  # the user's has no file open, so no window to ask
+            app = _registered(progid)
+            if app is not None and not _is_visible(app):
+                app = None
+        return app
+
+    def in_background(self, progid: str) -> bool:
+        return (progid == POWERPOINT and not self.private and process_running(_IMAGES[progid])
+                and not _app_windows(progid)[0])
 
     def create(self, progid: str) -> Any:
         import comtypes.client
 
         if self.private:
-            if progid in self._owned:
-                return self._owned[progid]
-            if progid == OUTLOOK:
-                raise OfficeError(N_("Outlook is not used in private test mode."))
-            if progid != EXCEL and process_running(_IMAGES[progid]):
-                # Word and PowerPoint hand every caller the one running instance: it would be the user's.
-                raise OfficeError(fmt("{app} is already open, so a private test copy cannot be started.",
-                                      app=_LABELS[progid]))
+            if progid not in self._owned:
+                self._owned[progid] = self._start_private(progid)
+            return self._owned[progid]
+        hidden_already = self.in_background(progid)
         app = comtypes.client.CreateObject(progid, clsctx=_CLSCTX_LOCAL_SERVER, dynamic=True)
-        if self.private:
-            self._make_private(progid, app)
-            self._owned[progid] = app
+        if hidden_already and _when_ready(self, lambda: app.Presentations.Count):
+            # PowerPoint runs once, and this one holds another program's files: showing it would show them. (An
+            # empty one, such as the user's own after its last window closed, is what opening PowerPoint gives.)
+            raise OfficeError(N_("Another program is using PowerPoint in the background, and PowerPoint can only run "
+                                 "once, so Voxling left it alone. Wait until that program is done, or open PowerPoint "
+                                 "yourself, then ask again."))
         return app
+
+    def _start_private(self, progid: str) -> Any:
+        import comtypes.client
+
+        if progid == OUTLOOK:
+            raise OfficeError(N_("Outlook is not used in private test mode."))
+        before = set(process_ids(_IMAGES[progid]))
+        if progid != EXCEL and before:
+            raise OfficeError(fmt("{app} is already open, so a private test copy cannot be started.",
+                                  app=_LABELS[progid]))
+        # Windows gives an app it starts for COM the environment of the process that asked. The mark in it tells
+        # this one from an app that the user or another program starts in the same second.
+        mark, returned = f"{os.getpid()}-{os.urandom(8).hex()}", threading.Event()
+        tie = threading.Thread(target=self._tie_while_it_starts, args=(progid, before, mark, returned), daemon=True)
+        os.environ[_PRIVATE_MARK] = mark
+        tie.start()
+        try:
+            app = comtypes.client.CreateObject(progid, clsctx=_CLSCTX_LOCAL_SERVER, dynamic=True)
+        finally:
+            returned.set()
+            tie.join(10.0)
+            os.environ.pop(_PRIVATE_MARK, None)
+        self._make_private(progid, app)
+        return app
+
+    def _tie_while_it_starts(self, progid: str, before: set[int], mark: str, returned: threading.Event) -> None:
+        """Find the process with the mark and tie it, some 30 ms after it begins: ``CreateObject`` returns after a
+        second or more, and tests stopped in between would leave the app behind."""
+        while True:
+            last = returned.is_set()
+            for pid in process_ids(_IMAGES[progid]):
+                if pid not in before and mark in _environment(pid):
+                    self.pids.append(pid)
+                    self._tie(pid)
+                    return
+            if last:
+                log.warning("the process of a private %s is not known", _LABELS[progid])
+                return
+            returned.wait(0.005)
 
     def _make_private(self, progid: str, app: Any) -> None:
         if progid == EXCEL:
             if app.Visible or app.Workbooks.Count:
                 raise OfficeError(N_("Windows returned an Excel that is already in use; the test stops here."))
-            app.Visible = False
-            app.ScreenUpdating = False
-            app.DisplayAlerts = False
-            try:
-                u, _k, W = _w32()
-                pid = W.DWORD()
-                u.GetWindowThreadProcessId(int(app.Hwnd), ctypes.byref(pid))
-                if pid.value:
-                    self.pids.append(int(pid.value))
-            except Exception:  # noqa: BLE001
-                pass
         elif progid == WORD:
             if app.Visible or app.Documents.Count:
                 raise OfficeError(N_("Windows returned a Word that is already in use; the test stops here."))
+        elif progid == POWERPOINT:
+            if app.Visible or app.Presentations.Count:
+                raise OfficeError(N_("Windows returned a PowerPoint that is already in use; the test stops here."))
+        if progid == EXCEL:
+            app.Visible = False
+            app.ScreenUpdating = False
+            app.DisplayAlerts = False
+        elif progid == WORD:
             app.DisplayAlerts = _WD_ALERTS_NONE
         elif progid == POWERPOINT:
-            if app.Presentations.Count:
-                raise OfficeError(N_("Windows returned a PowerPoint that is already in use; the test stops here."))
             app.DisplayAlerts = _PP_ALERTS_NONE
-        if progid in (WORD, POWERPOINT):  # it was not running before ``create``, so a single one is ours
-            pids = process_ids(_IMAGES[progid])
-            if len(pids) == 1 and pids[0] not in self.pids:
-                self.pids.append(pids[0])
+
+    def _tie(self, pid: int) -> None:
+        """Windows ends this private instance when this process ends, whatever ends it: Windows then closes the
+        job's only handle. On 22 Dec a force-stopped test run left its hidden Excel behind for hours."""
+        from ..win.jobs import Job
+
+        if self._tied is None:
+            self._tied = Job.create()
+        if self._tied is None or not self._tied.assign(SimpleNamespace(pid=pid)):
+            log.warning("a private Office instance could not be tied to this process")
 
     def array2d(self, rows: list[list[Any]]) -> Any:
         """A 2-D ``SAFEARRAY`` of ``VARIANT`` (rows x columns) inside one ``VARIANT``."""
@@ -1013,6 +1088,8 @@ class RealCom(ComLayer):
             # four, whatever was done in it): it is ours, so it is ended rather than left behind.
             for pid in self.pids:
                 _end_private_process(pid, 8.0)
+            if self._tied is not None:
+                self._tied.close()
 
     def _quit_owned(self) -> None:
         owned, self._owned = self._owned, {}
@@ -1098,6 +1175,42 @@ def _end_private_process(pid: int, wait_s: float = 15.0) -> None:
         k.CloseHandle(handle)
 
 
+def _environment(pid: int) -> str:
+    """The environment a process was started with ("" when it cannot be read, or not yet). Used on processes that
+    start while a private test instance does, to find that one."""
+    if ctypes.sizeof(ctypes.c_void_p) != 8:
+        return ""  # the offsets below are the 64-bit ones
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+    k.OpenProcess.restype = ctypes.c_void_p
+    k.ReadProcessMemory.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t,
+                                    ctypes.POINTER(ctypes.c_size_t)]
+    k.CloseHandle.argtypes = [ctypes.c_void_p]
+    query = ctypes.WinDLL("ntdll").NtQueryInformationProcess
+    query.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_ulong, ctypes.c_void_p]
+    handle = k.OpenProcess(0x1000 | 0x0010, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ
+    if not handle:
+        return ""
+
+    def read(address: int, size: int) -> bytes:
+        data, got = ctypes.create_string_buffer(size), ctypes.c_size_t()
+        return data.raw[:got.value] if address and k.ReadProcessMemory(handle, address, data, size,
+                                                                       ctypes.byref(got)) else b""
+
+    def number(address: int) -> int:
+        return int.from_bytes(read(address, 8), "little")
+
+    try:
+        basic = (ctypes.c_size_t * 6)()  # PROCESS_BASIC_INFORMATION; the second is the address of the PEB
+        if query(handle, 0, basic, ctypes.sizeof(basic), None) != 0:
+            return ""
+        parameters = number(basic[1] + 0x20)
+        size = number(parameters + 0x3F0) if parameters else 0
+        return read(number(parameters + 0x80), min(size, 1 << 20)).decode("utf-16-le", "replace") if size else ""
+    finally:
+        k.CloseHandle(handle)
+
+
 def _native_window_app(hwnd: int) -> Any | None:
     """Get the application from an Office document window's native object model."""
     import comtypes.client
@@ -1116,44 +1229,80 @@ def _native_window_app(hwnd: int) -> Any | None:
     return None
 
 
-def _excel_from_windows() -> Any | None:
-    """The Excel behind the front-most visible Excel window (one not in the running-object table)."""
-    u, _k, _W = _w32()
-    hwnd = u.FindWindowExW(None, None, "XLMAIN", None)
-    while hwnd:
-        if u.IsWindowVisible(hwnd):
-            desk = u.FindWindowExW(hwnd, None, "XLDESK", None)
-            child = u.FindWindowExW(desk, None, "EXCEL7", None) if desk else None
-            if child:
-                app = _native_window_app(child)
-                if app is not None:
-                    return app
-        hwnd = u.FindWindowExW(None, hwnd, "XLMAIN", None)
-    return None
+def _registered(progid: str) -> Any | None:
+    """The app in Windows' list of running apps (the first one registered), or None."""
+    import comtypes.client
+
+    try:
+        return comtypes.client.GetActiveObject(progid, dynamic=True)
+    except Exception as exc:  # noqa: BLE001
+        if _hresult(exc) in _NOT_INSTALLED:
+            raise
+        return None
 
 
-def _ppt_from_windows() -> Any | None:
-    """Find the running PowerPoint before its first window loses focus and registers for COM."""
+def _is_visible(app: Any) -> bool:
+    try:
+        return bool(app.Visible)
+    except Exception:  # noqa: BLE001 - busy or gone: it cannot be told to be the user's
+        return False
+
+
+def _app_windows(progid: str) -> tuple[list[tuple[int, int]], set[int]]:
+    """``(shown, background)``: the app's visible windows as ``(window, process id)``, front-most first (a
+    minimised one is visible), and the ids of its processes that show none, which other programs run hidden.
+
+    Asks Windows only, never the app. Its own ``UserControl`` cannot tell: it stays false in an Excel that a
+    program started and then showed to the user."""
     u, _k, W = _w32()
-    pane_handles: list[int] = []
     class_name = ctypes.create_unicode_buffer(32)
+    found: list[tuple[int, int, bool]] = []
+
+    @ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+    def visit(hwnd, _param):
+        if u.GetClassNameW(hwnd, class_name, len(class_name)) and class_name.value in _APP_WINDOWS[progid]:
+            found.append((hwnd, _window_pid(hwnd), bool(u.IsWindowVisible(hwnd))))
+        return True
+
+    u.EnumWindows(visit, 0)
+    shown = [(hwnd, pid) for hwnd, pid, visible in found if visible]
+    return shown, {pid for _hwnd, pid, _visible in found} - {pid for _hwnd, pid in shown}
+
+
+def _window_pid(hwnd: int) -> int:
+    u, _k, W = _w32()
+    pid = W.DWORD()
+    u.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    return int(pid.value)
+
+
+def _app_from_windows(progid: str, shown: list[tuple[int, int]]) -> Any | None:
+    """The app behind the front-most of these windows that has a file open: one not registered yet (PowerPoint and
+    Word register when their first window loses focus), or one that is not first in Windows' list."""
+    u, _k, W = _w32()
+    class_name = ctypes.create_unicode_buffer(32)
+    children: list[int] = []
 
     @ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
     def visit(child, _param):
-        if u.GetClassNameW(child, class_name, len(class_name)) and class_name.value == "paneClassDC":
-            pane_handles.append(child)
+        if u.GetClassNameW(child, class_name, len(class_name)) and class_name.value == _FILE_WINDOWS[progid]:
+            children.append(child)
         return True
 
-    hwnd = u.FindWindowExW(None, None, "PPTFrameClass", None)
-    while hwnd:
-        if u.IsWindowVisible(hwnd):
-            u.EnumChildWindows(hwnd, visit, 0)
-            for child in pane_handles:
+    for hwnd, pid in shown:
+        children.clear()
+        u.EnumChildWindows(hwnd, visit, 0)
+        for child in children:
+            if _window_pid(child) != pid:
+                continue  # Protected View: the file is in a sandbox process of its own
+            try:
                 app = _native_window_app(child)
-                if app is not None:
-                    return app
-            pane_handles.clear()
-        hwnd = u.FindWindowExW(None, hwnd, "PPTFrameClass", None)
+            except Exception as exc:  # noqa: BLE001
+                if _hresult(exc) in _BUSY:
+                    raise  # a dialog box or a cell being edited: the caller waits (``_when_ready``)
+                continue  # closing just now
+            if app is not None:
+                return app
     return None
 
 
@@ -1205,18 +1354,29 @@ def _explain(com: ComLayer, exc: BaseException, label: str) -> str:
     return fmt("{app} could not do that.", app=label)
 
 
-def _ready(com: ComLayer, app: Any, label: str) -> None:
-    """Wait briefly while the app rejects calls (a dialog box, a cell being edited)."""
+def _when_ready(com: ComLayer, ask: Callable[[], Any]) -> Any:
+    """``ask()``, tried again briefly while the app rejects calls (a dialog box, a cell being edited)."""
     deadline = time.monotonic() + BUSY_WAIT_S
     while True:
         try:
-            app.Name
-            return
+            return ask()
         except Exception as exc:  # noqa: BLE001
             if com.hresult(exc) in _BUSY and time.monotonic() < deadline:
                 time.sleep(0.25)
                 continue
             raise
+
+
+def _ready(com: ComLayer, app: Any, label: str) -> None:
+    _when_ready(com, lambda: app.Name)
+
+
+def _open_app(com: ComLayer, progid: str) -> Any | None:
+    """The app the user has open, ready for calls, or None."""
+    app = _when_ready(com, lambda: com.active(progid))
+    if app is not None:
+        _ready(com, app, _LABELS[progid])
+    return app
 
 
 # What to call instead when a skill needs an open document and there is none: the model's next step, named, so a
@@ -1237,14 +1397,13 @@ def _nothing_open(message: str, progid: str) -> OfficeError:
 def _get_app(com: ComLayer, progid: str, *, start: bool) -> tuple[Any, bool]:
     """``(app, started_here)``; ``start=False`` -> an error when the app is not open."""
     label = _LABELS[progid]
-    app = com.active(progid)
-    started = False
-    if app is None:
+    app = _open_app(com, progid)
+    started = app is None
+    if started:
         if not start:
             raise _nothing_open(fmt("{app} is not open.", app=label), progid)
         app = com.create(progid)
-        started = True
-    _ready(com, app, label)
+        _ready(com, app, label)
     if started and not com.private:
         if progid == EXCEL:
             app.Visible = True
@@ -4764,10 +4923,9 @@ def _is_url(name: str) -> bool:
 
 async def _excel_list(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     def work(com: ComLayer) -> dict[str, Any]:
-        app = com.active(EXCEL)
+        app = _open_app(com, EXCEL)
         if app is None:
             return {"running": False, "workbooks": []}
-        _ready(com, app, "Excel")
         active = app.ActiveWorkbook
         active_name = active.Name if active is not None else None
         books = []
@@ -7846,12 +8004,11 @@ def _app_running(progid: str) -> bool:
 
 def _ppt_copy_of_open(com: ComLayer, name: str | None, path: Path | None, copy: Path) -> dict[str, Any] | None:
     """A presentation the user has open, as a temporary .pptx copy. None when ``path`` is not open."""
-    app = com.active(POWERPOINT)
+    app = _open_app(com, POWERPOINT)
     if app is None:
         if path is not None:
             return None
         raise OfficeError(N_("PowerPoint is not open. Give the path of the presentation to read."))
-    _ready(com, app, "PowerPoint")
     if path is not None:
         pres = next((p for p in app.Presentations if _same_file(p.FullName, path)), None)
         if pres is None:
@@ -7864,9 +8021,10 @@ def _ppt_copy_of_open(com: ComLayer, name: str | None, path: Path | None, copy: 
 
 def _ppt_copy_of_file(com: ComLayer, path: Path, copy: Path) -> dict[str, Any]:
     """An old-format presentation opened read-only without a window, copied to .pptx, then closed."""
-    app = com.active(POWERPOINT)
-    started = app is None
-    if started:
+    app = _open_app(com, POWERPOINT)
+    # Not started here when it already runs hidden, with nothing open: it is used, but not quit.
+    started = app is None and not com.in_background(POWERPOINT)
+    if app is None:
         app = com.create(POWERPOINT)
     try:
         _ready(com, app, "PowerPoint")
@@ -7913,12 +8071,11 @@ def _quit_unused(app: Any, progid: str) -> None:
 
 
 def _word_xml_of_open(com: ComLayer, name: str | None, path: Path | None) -> dict[str, Any] | None:
-    app = com.active(WORD)
+    app = _open_app(com, WORD)
     if app is None:
         if path is not None:
             return None
         raise OfficeError(N_("Word is not open. Give the path of the document to read."))
-    _ready(com, app, "Word")
     if path is not None:
         doc = next((d for d in app.Documents if _same_file(d.FullName, path)), None)
         if doc is None:
@@ -7930,7 +8087,7 @@ def _word_xml_of_open(com: ComLayer, name: str | None, path: Path | None) -> dic
 
 def _word_xml_of_file(com: ComLayer, path: Path) -> dict[str, Any]:
     """An old-format document opened read-only and invisible, read as XML, then closed."""
-    app = com.active(WORD)
+    app = _open_app(com, WORD)
     started = app is None
     if started:
         app = com.create(WORD)  # stays invisible: nothing here makes it visible
