@@ -47,6 +47,8 @@ class _StartTimedOut(Exception):
 # A private conversation held by typing or holding the shortcut ends this long after its last request
 # (the same window in which earlier requests are kept as context).
 PRIVATE_IDLE_S = 600.0
+# A question a typed request ended with ("Which file?") takes the next request as its answer for this long.
+QUESTION_OPEN_S = 300.0
 # Right after a question pill closes, the click or key that answered it (and a second click that lands
 # where the pill was) is not taken as the user taking over, nor as a press to start or end a conversation.
 CONFIRM_GRACE_S = 1.5
@@ -254,6 +256,7 @@ class Controller(QObject):
         self._private_setting_seen = (bool(settings.private_always), bool(settings.private_local))
         self._allow_all_seen = settings.allow_all  # Allow everything as the last save had it (core.allow_all)
         self._pending_question: tuple[str, str] | None = None  # (original request, question)
+        self._question_t = 0.0  # time.monotonic() when it was asked
         self._question_owner: tuple[str, str] | None = None  # the provider that asked it
         self._memory: list[tuple[str, str]] = []  # recent (request, outcome)
         self._memory_t = 0.0
@@ -895,15 +898,15 @@ class Controller(QObject):
             if not self.live_running():
                 self.speak(message)
             return
+        waiting, self._pending_question = self._pending_question, None  # answered now, or left behind by a new request
         if self.live_running():
             self.live.send_text(text)  # typed while talking: part of the same conversation
             return
         if await self.workflows.handle_typed(text, gen):
             return  # saved or started a workflow (brain/workflows.py)
         request = text
-        if self._pending_question is not None:
-            original, question = self._pending_question
-            self._pending_question = None
+        if waiting is not None and time.monotonic() - self._question_t <= QUESTION_OPEN_S:
+            original, question = waiting
             if self._question_owner == self._provider_owner(None):  # never hand it to another provider
                 request = f'{original}\n(You asked: "{question}" The user answered: "{text}")'
 
@@ -917,6 +920,8 @@ class Controller(QObject):
         except Exception:
             log.exception("instant matcher failed")
             lines = None
+        if lines is not None:
+            request = text  # "open Notepad", "volume up": complete by itself, whatever was asked before
 
         if lines is None:
             vendor = s.vendor()
@@ -995,6 +1000,7 @@ class Controller(QObject):
         self.workflows.note_finished(request, outcome)
         if outcome.state == "waiting":
             self._pending_question = (request, outcome.question)
+            self._question_t = time.monotonic()
             self._question_owner = owner
         elif lines is None and not undo and remembering and gen == run_history.history_generation \
                 and self._memory_on(owner[0]):

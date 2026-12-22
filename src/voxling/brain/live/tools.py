@@ -43,6 +43,7 @@ from ..executor import Executor, TurnContext
 from ..stall import UNWIND_S, log_stacks, run_blocking, within
 from .base import ToolSpec, close_stream
 from . import job_worker, topics
+from .answers import CHANGED, NO, YES, answer_kind, spoken_answer  # noqa: F401 - session.py takes it from here
 from .task_record import TaskRecord, background as records_background
 from .workflow_tool import WORKFLOW_TOOL, LiveWorkflows
 from .resolve import (
@@ -350,7 +351,8 @@ PARTS_NOTE = ("Say in a few words that you're on it, without naming any step. Mo
               "runs: a part with step says what is happening now; say it in a few words when it comes as a reply of "
               "its own, and never describe a step no part has told you about. The last part, with result, says how "
               "the job ended: report from it only, and never say it is done before it.")
-RESUME_S = 600.0  # a worker job that stopped to ask the user goes on with their answer within this time
+LATE_LINE_S = 3.0  # words said before a question went up can be written out this long after it
+RESUME_S = 300.0  # a worker job that stopped to ask the user goes on with their answer within this time
 # Real steps of a job the live model may say aloud: not before the job has run this long, and then at most one
 # every SPOKEN_STEP_GAP_S; the others only join its context (SILENT). Measured 21 Dec 2026: a step spoken 5 s into a
 # short job ("Add a column chart") made the model announce the whole job done before its end, then again at the
@@ -560,72 +562,11 @@ def asks_for_mode(text: str, target: str | None = None) -> bool:
 
 # --------------------------------------------------------------------------- spoken yes / no
 
-_YES_WORDS = frozenset(
-    "yes yeah yep yup ok okay sure confirm confirmed approve approved".split()
-    + "sí si claro vale oui ja prima".split()
-    + ["نعم", "ايوه", "ايوة", "اه", "تمام", "اكيد", "موافق", "ماشي", "طيب", "يلا"]
-)
-_YES_WORDS = _YES_WORDS | frozenset(
-    "proceed alright absolutely definitely yalla adelante hazlo hágalo graag oké oke".split()
-    + ["كمل", "اتفضل", "نفذ", "شغله", "ثبته", "ايوا"])
-# Matched on the words joined by single spaces: "allez-y" is "allez y" there.
-_YES_PHRASES = ("go ahead", "do it", "send it", "go for it", "of course", "d'accord", "allez y", "ga je gang",
-                "run it", "install it", "paste it", "please do", "sounds good", "all right", "let's go", "vas y",
-                "c'est bon", "fais le", "doe maar", "ga maar", "ga door", "por supuesto", "ya puedes")
-_NO_WORDS = frozenset(
-    ("no nope nah don't dont stop cancel wait not never didn't didnt won't wont can't cant shouldn't "
-     "abort decline declined deny denied refuse reject non nee niet").split()
-    + ["لا", "لاء", "لأ", "استنى", "استني", "الغي", "الغاء", "مش", "بلاش", "وقف", "ارفض", "رافض"]
-)
-_NO_PHRASES = ("do not", "hold on", "not yet", "pas encore", "todavía no")
-
-
 def _fold_arabic(text: str) -> str:
     text = unicodedata.normalize("NFKC", text).lower().replace("’", "'")
     for a in "أإآ":  # alef with hamza or madda -> bare alef
         text = text.replace(a, "ا")
     return re.sub(r"[ً-ْـ]", "", text)  # harakat and tatweel
-
-
-_QUESTION_WORDS = frozenset("what why how which who whom whose when where هل ماذا ليه ليش ازاي كيف".split())
-_ASKING_VERBS = frozenset("are is am was were do does did can could will would shall should may might have has "
-                          "est".split())
-_ASKED_ABOUT = frozenset("you u it that this we i he she they there ce".split())
-
-
-def _asks(words: list[str]) -> bool:
-    """The line opens like a question: a question word, or "are you", "is it", "can you", "est-ce"."""
-    first = words[0]
-    if first in _QUESTION_WORDS:
-        return True
-    if first == "est" and len(words) > 1 and words[1] in ("ce", "ce'"):
-        return True
-    if len(words) < 2 or first not in _ASKING_VERBS:
-        return False
-    if first in ("do", "does", "did"):
-        return words[1] in ("you", "u", "we", "i", "he", "she", "they")  # "do it" tells, "do you" asks
-    return words[1] in _ASKED_ABOUT
-
-
-def spoken_answer(text: str) -> str | None:
-    """``"yes"`` when a line clearly means yes, ``"no"`` when it says no, else None.
-
-    A line holding both (``"yes, no wait"``) is a no: when in doubt, nothing runs.
-    """
-    if (text or "").strip().endswith(("?", "؟", "¿")) or (text or "").strip().startswith("¿"):
-        return None  # "Are you sure?" asks; it doesn't answer
-    folded = _fold_arabic(text or "")
-    words = [w for w in re.split(r"[^\w']+", folded) if w]
-    if not words or len(words) > 12:
-        return None
-    if _asks(words):
-        return None  # "Are you sure" asks too, even without its question mark
-    joined = " " + " ".join(words) + " "
-    said_no = any(w in _NO_WORDS for w in words) or any(f" {p} " in joined for p in _NO_PHRASES)
-    if said_no:
-        return "no"
-    said_yes = any(w in _YES_WORDS for w in words) or any(f" {p} " in joined for p in _YES_PHRASES)
-    return "yes" if said_yes else None
 
 
 # --------------------------------------------------------------------------- confirmations
@@ -694,7 +635,9 @@ class Pending:
     raised_at: float
     decision: asyncio.Future  # bool: the user's answer
     go: asyncio.Future  # bool: handed back to the executor's confirm()
-    how: str = ""  # click | voice | model | timeout | moved_on | stopped
+    how: str = ""  # click | voice | changed | model | timeout | moved_on | stopped
+    said: str = ""  # what the user answered instead of a plain yes, in their words
+    line_before: str = ""  # the user's line still being written out when the question went up: no answer to it
     run: asyncio.Future | None = None  # the executor running the line
     ctx: TurnContext | None = None
     lines: list[str] = field(default_factory=list)
@@ -711,6 +654,7 @@ class Pending:
     outcome: dict | None = None
     skill: str = ""  # a background skill call waiting for the answer (run is the SkillRunner's call)
     nested: bool = False  # raised by a step that was already resuming: answered in place, never parked
+    screen: bool = False  # raised by a screen job: answered in place, and the job goes on or stops by itself
     args: Any = None  # the skill call's arguments (a skill step), to know the same step when it comes again
     narration: asyncio.Future | None = None  # the start note and "still working" notes of a long step
 
@@ -729,24 +673,9 @@ class _ConfirmingEvents:
         return await self._tools._raise_confirm(request)
 
 
-class _ScreenEvents:
-    """The screen worker's events: a question it raises goes through the same pill and spoken-yes handling
-    as a risky act line, and the model is told to ask the user."""
-
-    def __init__(self, tools: "LiveTools") -> None:
-        self._tools = tools
-        self._inner = tools.executor.events
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._inner, name)
-
-    async def confirm(self, request: dict) -> bool:
-        t = self._tools
-        t._cur_label = ""
-        what = str(request.get("title") or "a step")[:120]
-        t.h.note(f"[Voxling] The screen job is waiting for the user's yes to: {what}. Ask them aloud in a few words; "
-                 "Voxling hears their answer itself.")
-        return await self._inner.confirm(request)
+# Set in a screen job's own task (``LiveTools._screen_work``): whatever asks there (the executor for the real mouse
+# or a risky step, the worker for a step its model wants allowed) waits for its answer in place.
+IN_SCREEN: contextvars.ContextVar[bool] = contextvars.ContextVar("voxling_in_screen_job", default=False)
 
 
 _NO_REASONS = {
@@ -757,6 +686,21 @@ _NO_REASONS = {
     "moved_on": "you moved on to something else",
     "stopped": "the user stopped it",
 }
+
+
+def _no_reason(pc: Pending) -> str:
+    """Why a question's step was not done, for the model."""
+    said = clip(pc.said, 300).replace('"', "'")
+    if pc.how == "changed":
+        return (f'the user answered "{said}", which is not a plain yes. Do what they said (change it, or wait until '
+                "they are ready), then do the step again so Voxling asks them again")
+    if pc.how == "voice" and len(said.split()) > 3:
+        return f'the user said no: "{said}"'
+    return _NO_REASONS.get(pc.how, "it was not allowed")
+
+
+SCREEN_GOES_ON = ("The user said yes, and the screen job goes on with it. It is not done yet: its result comes when "
+                  "the job ends.")
 
 # --------------------------------------------------------------------------- helpers
 
@@ -1558,6 +1502,8 @@ class LiveTools:
         self.records: list[TaskRecord] = []  # what each worker job made, newest last (``task_record``)
         self.job_call = ""  # the live call (task) the running worker job answers, in parts when the backend can
         self.job_line = ""  # the worker job's real step now, above the orb
+        self._old_line: tuple[str, float] | None = None  # a line said before the open question, written out after it
+        self._screen_asked: Pending | None = None  # the last question of the screen job running now
         self._paused: tuple[Any, float] | None = None  # a worker job that stopped to ask the user, and when
         self._spoken_step_at = 0.0
 
@@ -2300,7 +2246,7 @@ class LiveTools:
         if pc is None or pc.decision.done():
             return None
         heard = self.last_user_line
-        if heard is not None and heard[1] >= pc.raised_at:
+        if heard is not None and heard[1] >= pc.raised_at and heard is not self._old_line:
             return None
         return {"ok": False, "waiting": True,
                 "error": f"Still waiting for the user's answer to: {pc.what}. Do not act on anything else "
@@ -2895,29 +2841,39 @@ class LiveTools:
         """The executor wants the user's yes for the line it is running."""
         loop = asyncio.get_running_loop()
         self._seq += 1
+        screen = IN_SCREEN.get()
         request = dict(request)
         if request.get("secure"):
             # A password: the executor's own title never carries the text ("Type into the password
             # field"); the model's words for the line may.
             label = str(request.get("title") or "this step")
+        elif screen:
+            label = str(request.get("title") or "this step")  # never the words of the act line before the job
         else:
             label = self._cur_label or str(request.get("title") or "this step")
         label = _scrub(label)
         request["title"] = label  # the words the model used, never a position
-        if request.get("kind") == "drive":
+        if screen and request.get("kind") == "drive":
+            what, why = label, "This job needs the real mouse and keyboard."  # the title is the question already
+        elif request.get("kind") == "drive":
             what, why = f"Use your mouse and keyboard for: {label}", "This step needs the real mouse and keyboard."
         else:
             what, why = label, _clean(str(request.get("detail") or ""))
         pc = Pending(
             id=f"c{self._seq}", what=what, why=why, request=request, raised_at=self.h.clock(),
             decision=loop.create_future(), go=loop.create_future(),
+            line_before=" ".join(str(getattr(self.h, "_in_line", "") or "").split()),
         )
-        outer = self._resuming
-        if self._raised is None and outer is not None:
-            # The step was parked once and is running again after a yes, and now asks a second
-            # question (the focus it could read only now is a "Send" button or a password field).
-            # Nothing would park it again, so it is answered right here.
-            return await self._ask_in_place(pc, outer)
+        if screen or self._raised is None:
+            # Nothing would park this step and hand the answer back, so it is answered right here: a screen job
+            # waits for its own answer, and so does a step that was parked once, runs again after a yes and now
+            # asks a second question (the focus it could read only now is a "Send" button or a password field).
+            pc.screen = screen
+            if screen:
+                self._screen_asked = pc
+                self.h.note(f"[Voxling] The screen job is waiting for the user's yes to: {clip(what, 160)}. Ask them "
+                            "aloud in a few words; Voxling hears their answer itself.")
+            return await self._ask_in_place(pc, None if screen else self._resuming)
         self.pending = pc
         pc.pill = asyncio.ensure_future(self._pill(pc))
         pc.timer = asyncio.ensure_future(self._timeout(pc))
@@ -2935,11 +2891,13 @@ class LiveTools:
                     self.pending = None
             raise
 
-    async def _ask_in_place(self, pc: Pending, outer: Pending) -> bool:
-        """A second question of a step that is resuming: wait for its answer here."""
+    async def _ask_in_place(self, pc: Pending, outer: Pending | None) -> bool:
+        """A question nobody parks (a screen job's, or a second one of ``outer``, a step that is resuming): wait for
+        its answer here."""
         pc.nested = True
-        pc.label = outer.label
-        pc.continuation = outer.continuation  # the model's confirm waits for the whole step
+        if outer is not None:
+            pc.label = outer.label
+            pc.continuation = outer.continuation  # the model's confirm waits for the whole step
         self.pending = pc
         pc.pill = asyncio.ensure_future(self._pill(pc))
         pc.timer = asyncio.ensure_future(self._timeout(pc))
@@ -3172,7 +3130,7 @@ class LiveTools:
         if run is not None:
             await asyncio.wait({run}, timeout=UNANSWERED_RUN_S)
             run.add_done_callback(_quiet_outcome)
-        reason = _NO_REASONS.get(pc.how, "it was not allowed")
+        reason = _no_reason(pc)
         if pc.skill:
             return {"ok": False, "skill": pc.skill, "error": f"Not done, because {reason}."}
         results = list(pc.results)
@@ -3235,7 +3193,7 @@ class LiveTools:
             extra = " Another step needs an answer: " + out["needs_confirmation"]["what"] + "." \
                 if "needs_confirmation" in out else ""
             return f"[Voxling] The user said yes {how} to: {pc.what}. {state}{extra}"
-        reason = _NO_REASONS.get(pc.how, "it was not allowed")
+        reason = _no_reason(pc)
         return f"[Voxling] Not done: {pc.what}, because {reason}."
 
     def _reply_language(self) -> str:
@@ -3278,11 +3236,41 @@ class LiveTools:
             else:
                 self._calendar = {}
             return
-        answer = spoken_answer(text)
-        if answer == "yes":
+        words, when = self._said_since(pc, text)
+        if when == "before":
+            self._old_line = self.last_user_line  # no answer, and no sign that they moved on either
+            return
+        answer = answer_kind(words, f"{pc.what} {pc.why}", fresh=when == "after")
+        if answer == YES:
             self._decide(pc, True, "voice")
-        elif answer == "no":
+        elif answer == NO:
+            pc.said = words
             self._decide(pc, False, "voice")
+        elif answer == CHANGED and when == "after":
+            # "Yes, but change the subject first": nothing runs, and the question goes, or the next yes ("to
+            # 'Budget'?" "yes") would allow the step as it was.
+            pc.said = words
+            self._decide(pc, False, "changed")
+
+    def _said_since(self, pc: Pending, text: str) -> tuple[str, str]:
+        """(the part of a finished line that can answer ``pc``, "after" | "before" | "unknown"): whether the user
+        said it after the question went up. The words of a request can be written out after the model already
+        acted on it, and "okay, send the email to Sam" must not allow its own step."""
+        line = " ".join(text.split())
+        begun, pc.line_before = pc.line_before, ""
+        if begun and line.startswith(begun):
+            line = line[len(begun):].strip(" ,.;:!،")
+            if not line:
+                return "", "before"
+        h, now = self.h, self.h.clock()
+        if float(getattr(h, "_heard_at", 0.0) or 0.0) < pc.raised_at or now - pc.raised_at > LATE_LINE_S:
+            return line, "after"  # typed (no spoken word since the question), or long after it
+        spoke, quiet = float(getattr(h, "_speech_at", 0.0) or 0.0), float(getattr(h, "_quiet_at", 0.0) or 0.0)
+        if spoke >= pc.raised_at:
+            return line, "after"
+        if 0 < spoke <= quiet < pc.raised_at:
+            return line, "before"  # they had stopped speaking when the question went up
+        return line, "unknown"
 
     async def mode(self, args: dict) -> dict:
         """Switch mode, only as the user just asked: their own last line must be about the mode."""
@@ -3477,8 +3465,16 @@ class LiveTools:
         return {"ok": True, "camera": "on",
                 "note": "The video now shows the user's camera, not the screen. Turn it off when done."}
 
+    def _drop_asked(self) -> bool:
+        """Stopped: a job that waits for the user's answer won't go on, and what they say next answers nothing."""
+        paused, self._paused = self._paused, None
+        if self.skills.drafts.save.waiting:
+            self.skills.drafts = DraftTracker("")
+        return paused is not None
+
     def halt(self) -> None:
         """Esc twice: a waiting step becomes a no, the job is told to stop."""
+        self._drop_asked()
         pc = self.pending
         if pc is not None:
             self._decide(pc, False, "stopped")
@@ -3587,6 +3583,10 @@ class LiveTools:
         that takes a minute) answers "approved, running" at once, and its outcome reaches the model as a note when
         it ends: the confirm call never waits for the whole step (20 Dec 2026, 23:11: confirm waited 10.5 s for a
         69 s install the user had already allowed on the screen, and came back as that install's failure)."""
+        if pc.screen:
+            if pc.decision.result():
+                return {"ok": True, "id": pc.id, "running": True, "status": "running", "note": SCREEN_GOES_ON}
+            return {"ok": False, "id": pc.id, "error": f"Not done, because {_no_reason(pc)}. The screen job stops here."}
         if pc.continuation is None:
             return {"ok": False, "error": "That step is no longer waiting."}
         self.h.set_acting(_ing(pc.label))
@@ -3618,7 +3618,7 @@ class LiveTools:
         out = dict(pc.outcome or {})
         if approved and not pc.decision.result():
             out["ok"] = False
-            out.setdefault("error", f"Not done, because {_NO_REASONS.get(pc.how, 'it was not allowed')}.")
+            out.setdefault("error", f"Not done, because {_no_reason(pc)}.")
         return out
 
     # ------------------------------------------------------------------ look / find / check / say
@@ -4180,6 +4180,8 @@ class LiveTools:
             return {"running": False, "last": self.job_last or "No job has run in this conversation."}
         if op == "stop":
             if not self.job_running:
+                if self._drop_asked():
+                    return {"stopped": True}  # it had stopped to ask the user something
                 return {"stopped": False, "error": "No job is running."}
             if getattr(self.job, "_voxling_worker", False):
                 self.job.cancel()
@@ -4496,11 +4498,13 @@ class LiveTools:
     async def _screen_work(self, text: str, client: Any, *, inline: bool = False) -> dict | None:
         from ..screen_worker import ScreenWorker, model_checker
 
+        IN_SCREEN.set(True)  # this task's own context: it ends with the job
+        self._screen_asked = None
         d = self.h.deps
         spec = self._check_spec()
         worker = ScreenWorker(
             executor=self.executor, capture=d.capture, elements=d.elements, shell=d.shell, settings=self.settings,
-            events=_ScreenEvents(self), client=client,
+            events=self.executor.events, client=client,
             checker=model_checker(d.make_provider, spec, CHECK_EFFORT if spec == CHECK_MODEL_GEMINI else "low"),
             progress=self._screen_progress, should_stop=lambda: bool(getattr(self.h, "halted", False)),
         )
@@ -4536,6 +4540,9 @@ class LiveTools:
         elif out.state == "stopped":
             note = "[Voxling] The screen job was stopped."
         elif out.state in ("declined", "refused"):
+            asked = self._screen_asked
+            if out.state == "declined" and asked is not None and asked.decision.done() and not asked.decision.result():
+                summary = f"{asked.what}: not done, because {_no_reason(asked)}."
             note = f"[Voxling] The screen job did not run to the end: {summary}"
         else:
             note = (f"[Voxling] The screen job did not work: {summary} Tell the user plainly what did not happen; "

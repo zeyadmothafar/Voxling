@@ -109,6 +109,7 @@ class TurnContext:
     # A screen job asks once for the whole job, with its own title; the yes is noted here for it.
     drive_label: str = ""
     drive_granted: bool = False
+    pointer_at: tuple[int, int] | None = None  # where the pointer was when a click with no target of its own was asked about
 
 
 def _lock_workstation() -> bool:
@@ -155,6 +156,8 @@ NOT_IN_FRONT = N_("Voxling could not bring that window to the front, so it did n
                    "Click the window once, then ask again.")  # tr: why a step did not work, shown under the step
 FRONT_CHANGED = N_("Another window came to the front, so Voxling stopped before clicking or typing in the wrong "
                    "place.")  # tr: why a step did not work, shown under the step
+MOVED = N_("The window moved or closed while Voxling waited for your answer, so it did not click the old "
+           "spot.")  # tr: why a step did not work, shown under the step
 OWN_WINDOW_IN_THE_WAY = N_("One of Voxling's own windows covers that spot, so Voxling did not click there.")  # tr: why a step did not work, shown under the step
 ADMIN_WINDOW_IN_THE_WAY = N_("A window that runs as administrator covers that spot, so Voxling did not click "
                              "there.")  # tr: why a step did not work, shown under the step
@@ -261,6 +264,7 @@ class Executor:
         self.monitor = monitor
         self.gate = gate
         self.events = events
+        self._moved_seq: int | None = None  # the picture (Frame.seq) whose window moved while a question was open
         self._skills = skills  # a voxling.skills.runner.SkillRunner; made on first use when None
         self._secrets = secrets
 
@@ -310,6 +314,7 @@ class Executor:
         from ..core.plan import target_point
 
         verb = cmd.verb
+        ctx.pointer_at = None
         element = await self._resolve_element(cmd, ctx)
         ctx.secure_target = bool(element is not None and element.secure)
         if verb == "type" and ctx.secure_target:
@@ -367,8 +372,10 @@ class Executor:
         if getattr(verdict, "waived", False):
             _skipped_question()
         label = describe(cmd, seen)
+        if acting and cmd.has_point and ctx.frame is not None and ctx.frame.seq == self._moved_seq:
+            return _fail("stale_element", MOVED)  # these are places in a picture from before the window moved
         if verdict.decision == "confirm" and ctx.mode != "dry-run":
-            approved = await self.events.confirm(
+            approved, moved = await self.ask(
                 {
                     "kind": "risk",
                     "title": label,
@@ -376,10 +383,12 @@ class Executor:
                     "detail": verdict.reason,
                     "x": point[0] if point else None,
                     "y": point[1] if point else None,
-                }
+                }, cmd, ctx, seen, point,
             )
             if not approved:
                 return _fail("cancelled", N_("You did not allow this step."))
+            if moved is not None:
+                return moved
         self._follow_mode(ctx)  # the user may have switched to Practice or "Show me how" while we waited
         if point is not None:
             self.events.target(point[0], point[1], label)
@@ -411,7 +420,7 @@ class Executor:
                 return result
             if result.error != "needs_drive":
                 return result
-            allowed = await self._allow_drive(cmd, ctx, label, point, result.detail)
+            allowed = await self._allow_drive(cmd, ctx, label, point, result.detail, seen)
             if allowed is not True:
                 return allowed
         elif ctx.mode == "drive" and self._uia_first(cmd, element):
@@ -422,6 +431,72 @@ class Executor:
                 ctx.acted = True
                 return result
         return await self._drive(cmd, ctx, element, seen=seen, verdict=verdict)
+
+    # ------------------------------------------------------------------ asking, and looking again after a yes
+
+    async def ask(self, request: dict, cmd: Command | None, ctx: TurnContext, seen: Element | None = None,
+                  point: tuple[int, int] | None = None) -> tuple[bool, ActionResult | None]:
+        """Ask the user: (did they say yes, why the step can't go on as it was). A question can stay open for a
+        minute, and what the step points at may have moved or closed meanwhile: a place on the screen is only
+        used again when the window there is the same one, in the same spot."""
+        at_pointer = cmd is not None and self._at_pointer(cmd)
+        if at_pointer and point is None and self.capture is not None:
+            try:
+                pos = await asyncio.to_thread(self.capture.cursor_pos)
+                point = (int(pos[0]), int(pos[1])) if pos else None
+            except Exception:  # noqa: BLE001
+                point = None
+            ctx.pointer_at = point  # the user's own click on "Allow" moves it
+        places = cmd is not None and (cmd.has_point or at_pointer)
+        front, under = await self._window_spot(ctx), await self._window_under(point if places else None)
+        # A control that can't be read even now (a slow app, a page still growing) says nothing after the yes either.
+        there = places and seen is not None and await self._is_current(seen)
+        if not await self.events.confirm(request):
+            return False, None
+        if front is not None and await self._window_spot(ctx) != front:
+            self._moved_seq = ctx.frame.seq if ctx.frame is not None else None  # the rest of these lines too
+            if places:
+                return True, _fail("stale_element", MOVED)
+        if places and await self._window_under(point) != under:
+            return True, _fail("stale_element", MOVED)
+        if there and not await self._is_current(seen):
+            return True, _fail("stale_element", N_("The screen changed and that element is gone or has moved."))
+        return True, None
+
+    @staticmethod
+    def _at_pointer(cmd: Command) -> bool:
+        """A pointer command that names no place: it lands wherever the pointer is."""
+        if cmd.n is not None or cmd.has_point:
+            return False
+        return cmd.verb in ("click", "double", "scroll") or (
+            cmd.verb in ("hold", "release") and tuple(cmd.keys or ()) == (MOUSE,))
+
+    async def _window_spot(self, ctx: TurnContext) -> tuple | None:
+        """Where the window Voxling looked at is now: (handle, rect); (0, ()) when it closed; None when unknown."""
+        if ctx.window is None or not ctx.window.hwnd:
+            return None
+        look = getattr(self.shell, "window_info", None)
+        try:
+            if look is not None:
+                now = await asyncio.to_thread(look, ctx.window.hwnd)
+            else:
+                now = await asyncio.to_thread(self.shell.foreground)
+                if now is None or now.hwnd != ctx.window.hwnd:
+                    return None  # another window is in front: this one may be where it was
+        except Exception:  # noqa: BLE001
+            return None
+        return (now.hwnd, tuple(now.rect)) if now is not None else (0, ())
+
+    async def _window_under(self, point: tuple[int, int] | None) -> tuple | None:
+        """The window under a screen point (never one of Voxling's own): (handle, rect), or None."""
+        look = getattr(self.shell, "window_at", None)
+        if point is None or look is None:
+            return None
+        try:
+            now = await asyncio.to_thread(look, int(point[0]), int(point[1]))
+        except Exception:  # noqa: BLE001
+            return None
+        return (now.hwnd, tuple(now.rect)) if now is not None else None
 
     async def guard(self, cmd: Command, ctx: TurnContext, element: Element | None) -> ActionResult | None:
         """The safety half of ``_run`` for a step that another path carries out itself (the screen worker's
@@ -710,7 +785,8 @@ class Executor:
             ctx.mode = self.settings.mode
 
     async def _allow_drive(
-        self, cmd: Command, ctx: TurnContext, label: str, point: tuple[int, int] | None, why: str
+        self, cmd: Command, ctx: TurnContext, label: str, point: tuple[int, int] | None, why: str,
+        seen: Element | None = None,
     ) -> ActionResult | bool:
         """A Background step needs the real pointer or keyboard. True = go ahead.
 
@@ -736,7 +812,7 @@ class Executor:
             _skipped_question()  # Allow everything: no "may Voxling use your mouse?" question
             ctx.drive_granted = True
             return True
-        approved = await self.events.confirm(
+        approved, moved = await self.ask(
             {
                 "kind": "drive",
                 "title": ctx.drive_label or label,
@@ -745,14 +821,14 @@ class Executor:
                 else N_("This step needs your real mouse and keyboard for a moment."),
                 "x": point[0] if point else None,
                 "y": point[1] if point else None,
-            }
+            }, cmd, ctx, seen, point,
         )
         if not approved:
             return _fail("cancelled", N_("You did not allow Voxling to use the mouse and keyboard."))
         if policy == "session":
             SESSION.mouse_ok = True
         ctx.drive_granted = True
-        return True
+        return True if moved is None else moved
 
     # ------------------------------------------------------------------ dry run
 
@@ -945,7 +1021,10 @@ class Executor:
         if is_paste(cmd) and (ctx.secure_target or any(e is not None and e.secure for e in (element, seen))):
             cmd = replace(cmd, keys=())  # a password is typed, never put on the clipboard
         cursor = await asyncio.to_thread(self.capture.cursor_pos)
-        events: list[InputEvent] = plan_events(cmd, ctx.frame, ctx.table, cursor=cursor)
+        back = ctx.pointer_at if ctx.pointer_at is not None and ctx.pointer_at != cursor else None
+        events: list[InputEvent] = plan_events(cmd, ctx.frame, ctx.table, cursor=back or cursor)
+        if back is not None:  # the yes was for a click where the pointer was then
+            events = [InputEvent("mouse_move", back[0], back[1]), InputEvent("sleep", ms=30), *events]
         if cmd.verb == "type" and self._address_bar(element if element is not None else seen, ctx):
             from ..win.input import select_all_first
 

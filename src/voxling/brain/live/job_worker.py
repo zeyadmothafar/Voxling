@@ -371,11 +371,13 @@ class JobWorker:
         contents, self.paused = self.paused or [], None
         if not contents:
             return await self.run(answer)
-        self.record.question = ""
+        asked, self.record.question = self.record.question, ""
         last = contents[-1]
         last["parts"] = list(last.get("parts") or []) + [{"text": (
-            f"The user answered: {answer.strip()[:600]}. Go on with the job from where it stopped (call the step "
-            "that asked again now that it is answered); never redo a step that already worked.")}]
+            (f"You asked: {asked} " if asked else "") + f"The user answered: {answer.strip()[:600]}. If that answers "
+            "it, go on with the job from where it stopped (call the step that asked again now that it is answered); "
+            "never redo a step that already worked. If it asks for something else instead, leave this job as it is "
+            "and do only what they ask now.")}]
         return await self._go(contents)
 
     def add(self, text: str) -> bool:
