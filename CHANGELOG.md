@@ -13,6 +13,12 @@ draft releases.
 
 ### Added
 
+- **Voxling finds your event on the calendar itself.** After saving a Teams
+  event it goes to the calendar, to the event's day and time, and shows it to
+  you before saying it is there. "Go to the calendar and verify" does the same
+  for Teams and Outlook, only looks, and says "not there" only after reading
+  that whole day. When a check sees only part of a window, Voxling now knows
+  there is more below.
 - **Voxling never says "done" before it is checked.** While a job runs, or when
   a step couldn't be checked, Voxling holds its voice for about a second until
   it knows what it is about to say, so a "done" that nothing verified is never

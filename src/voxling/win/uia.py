@@ -72,6 +72,7 @@ import re
 import sys
 import threading
 import time
+from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from voxling.core.types import ELEMENT_ACTIONS, ActionResult, Element, ElementTable, Frame, Rect, WindowInfo
@@ -1154,6 +1155,24 @@ def _scan_tops(ctx: _Ctx, w32: Any, tops: list[int]) -> tuple[list[Rect], int, i
 # --------------------------------------------------------------------------- the backend
 
 
+PAGE_NAME_MAX = 400  # characters of a name ``page_items`` keeps (an entry's title, times, day and place)
+_INVISIBLE_MARKS = frozenset("\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")  # direction marks
+
+
+@dataclass
+class PageItems:
+    """What ``UIAElements.page_items`` read: every named element, in view or not."""
+
+    items: list[Element] = field(default_factory=list)
+    offscreen: set[int] = field(default_factory=set)  # ``n`` of the items that are not in view
+    scrollers: list[Element] = field(default_factory=list)  # containers that scroll up and down
+    cut: bool = False  # there was more than the limit: some of it was not read
+    error: str = ""  # why nothing could be read ("" when it could)
+
+    def __repr__(self) -> str:  # counts only: never anything the window says
+        return f"PageItems({len(self.items)} items, {len(self.offscreen)} out of view, {len(self.scrollers)} scroll)"
+
+
 class UIAElements:
     """``ElementsBackend`` on Windows UI Automation. Thread-safe; call ``close()`` at exit."""
 
@@ -1528,6 +1547,93 @@ class UIAElements:
             except (ctx.COMError, OSError, ValueError):
                 continue
         return {"url": page, "links": links}
+
+    def page_items(self, hwnd: int, *, page_only: bool = False, limit: int = 4000) -> "PageItems":
+        """Everything window ``hwnd`` names, **whether or not it is in view**: a snapshot leaves out whatever is
+        scrolled out of its container (and cuts names to ``NAME_MAX``), so it can never tell "not here" from "further
+        down". Names only, whole (up to ``PAGE_NAME_MAX``): never a value, and nothing of a password field.
+        ``page_only``: only the web page of a browser window, not the browser's own tabs and buttons.
+        Nothing is clicked, focused or scrolled. The elements work with ``act``."""
+        try:
+            return self._submit(lambda ctx: self._page_items(ctx, int(hwnd), page_only, int(limit)),
+                                HARD_BUDGET_S * 3 + 3.0)
+        except UIAError as exc:
+            self.last_error = str(exc)
+            log.info("page items: %s", exc)
+            return PageItems(error=str(exc))
+        except Exception as exc:  # noqa: BLE001 - a window that went away, no UI Automation
+            log.info("page items failed (%s)", type(exc).__name__)
+            return PageItems(error="Reading the window failed.")
+
+    @staticmethod
+    def _page_items(ctx: _Ctx, hwnd: int, page_only: bool, limit: int) -> "PageItems":
+        U, auto = ctx.U, ctx.auto
+        w32 = _w32()
+        if not w32.is_window(hwnd) or w32.is_iconic(hwnd) or not w32.is_visible(hwnd):
+            return PageItems(error="The window is closed or minimised.")
+        if not w32.responsive(hwnd):
+            return PageItems(error="The app is not responding.")
+        doc = UIAElements._find_document(ctx, hwnd)  # also wakes a Chromium page's tree
+        if page_only and not doc:
+            return PageItems(error="The window shows no page that can be read.")
+        root = doc if page_only else auto.ElementFromHandle(hwnd)
+        req = getattr(ctx, "_req_items", None)
+        if req is None:
+            req = ctx._request(("ControlType", "Name", "AutomationId", "BoundingRectangle", "IsEnabled", "IsOffscreen",
+                                "IsPassword", "ScrollVerticallyScrollable"), U.TreeScope_Element)
+            ctx._req_items = req  # type: ignore[attr-defined]
+        named = auto.CreateNotCondition(auto.CreatePropertyCondition(ctx.pid["Name"], ""))
+        scrolls = auto.CreatePropertyCondition(ctx.pid["ScrollVerticallyScrollable"], True)
+        found = root.FindAllBuildCache(U.TreeScope_Descendants, auto.CreateOrCondition(named, scrolls), req)
+        total = int(found.Length if found else 0)
+        out = PageItems(cut=total > limit)
+        for i in range(min(total, limit)):
+            try:
+                el = found.GetElement(i)
+                ct = el.CachedControlType
+                if el.CachedIsPassword or ct in _SKIP_TYPES:
+                    continue
+                r = el.CachedBoundingRectangle
+                rect = (int(r.left), int(r.top), int(r.right - r.left), int(r.bottom - r.top))
+                name = _WS.sub(" ", "".join(c for c in str(el.CachedName or "")
+                                            if c not in _INVISIBLE_MARKS)).strip()[:PAGE_NAME_MAX]
+                role = _ROLE_BY_TYPE.get(ct, "group")
+                can_scroll = bool(el.GetCachedPropertyValue(ctx.pid["ScrollVerticallyScrollable"]))
+                enabled, offscreen = bool(el.CachedIsEnabled), bool(el.CachedIsOffscreen)
+                aid = str(el.CachedAutomationId or "")
+            except (ctx.COMError, OSError, ValueError):
+                continue
+            item = Element(len(out.items) + 1, role, name, enabled=enabled, rect=rect, screen_rect=rect,
+                           automation_id=aid,
+                           ref=_Ref(el, hwnd, rect, F_SCROLL if can_scroll else 0, role, name[:NAME_MAX], False))
+            if can_scroll:
+                out.scrollers.append(item)
+            if name:
+                out.items.append(item)
+                if offscreen:
+                    out.offscreen.add(item.n)
+        return out
+
+    def scroll_percent(self, element: Element, percent: float | None = None) -> tuple[float, float] | None:
+        """Scroll a container (``PageItems.scrollers``) so its view starts at ``percent`` of the way down (None: leave
+        it), through its Scroll pattern: no wheel, no key, no pointer. (where it is now in percent, how much of the
+        content shows in percent), or None when it can't be scrolled this way."""
+        ref = getattr(element, "ref", None)
+        if not isinstance(ref, _Ref):
+            return None
+        try:
+            return self._submit(lambda ctx: self._scroll_percent(ctx, ref, percent), 3.0)
+        except Exception:  # noqa: BLE001 - "cannot"
+            return None
+
+    @staticmethod
+    def _scroll_percent(ctx: _Ctx, ref: _Ref, percent: float | None) -> tuple[float, float] | None:
+        pattern = ctx.pattern(ref.el, "Scroll")
+        if pattern is None or not pattern.CurrentVerticallyScrollable:
+            return None
+        if percent is not None:
+            pattern.SetScrollPercent(-1.0, max(0.0, min(100.0, float(percent))))
+        return float(pattern.CurrentVerticalScrollPercent), float(pattern.CurrentVerticalViewSize)
 
     def document_headings(self, hwnd: int, limit: int = 300) -> list[tuple[str, int]]:
         """The headings of the page window ``hwnd`` shows, in page order: ``[(text, level 1-9), ...]`` (the
@@ -2350,7 +2456,8 @@ class UIAElements:
                 )
             )
         return ElementTable(
-            elements=elements, window=info, frame_seq=frame.seq if frame is not None else 0, truncated=truncated
+            elements=elements, window=info, frame_seq=frame.seq if frame is not None else 0, truncated=truncated,
+            scrolls=any(c.flags & F_SCROLL for c in cands),
         )
 
     def _describe_box(self, ctx: _Ctx, cand: _Cand, deadline: float) -> bool:

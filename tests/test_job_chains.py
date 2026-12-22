@@ -127,7 +127,8 @@ def test_the_catalogue_lists_the_chains_within_its_budget():
     # connections.setup, with their two group lines: 126 bytes; web.read and office.word_many: 127 bytes; and
     # web.links and web.articles_to_docs: 136 bytes; office.calendar_event: 69 bytes; office.word_rewrite: 60 bytes)
     later = ("apps.install", "voxling.settings", "connections.setup", "web.read", "office.word_many", "web.links",
-             "web.articles_to_docs", "office.calendar_event", "office.word_rewrite")
+             "web.articles_to_docs", "office.calendar_event", "office.word_rewrite",
+             "office.calendar_check")
     without = {k: v for k, v in base.REGISTRY.items() if k not in CHAINS and k not in later}
     others = [line for line in text.splitlines() if not any(c in line for c in (*CHAINS, *(f"{n}(" for n in later)))
               and line not in ("[voxling]", "[connections]")]

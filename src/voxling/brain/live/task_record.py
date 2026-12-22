@@ -31,7 +31,7 @@ _MAIL = ("web.mail_with_files", "web.mail_draft", "web.email", "web.mail_attach"
 _EVENT = ("office.calendar_event", "web.calendar")
 _WINDOW = ("apps.open", "apps.switch_to", "apps.front", "office.word_open", "office.excel_open", "files.open")
 # A skill that only reads: a path it names was read, not made or changed.
-_READS = re.compile(r"\.(read|find|list|properties|links|search|now_playing|excel_read|ppt_read|word_read|"
+_READS = re.compile(r"\.(calendar_check|read|find|list|properties|links|search|now_playing|excel_read|ppt_read|word_read|"
                     r"find_and_read|mail_read|battery|datetime|info|network|storage|volume_get|theme_get|"
                     r"brightness_get|wifi_status|wifi_networks|displays|power_plans)$")
 
@@ -61,6 +61,7 @@ class TaskRecord:
     unverified: list[str] = field(default_factory=list)  # changes nothing confirmed
     failed: list[str] = field(default_factory=list)
     question: str = ""  # what the task is waiting for the user to answer
+    unseen_events: dict[str, str] = field(default_factory=dict)  # title -> its line in ``unverified``
 
     def add_step(self, name: str, args: dict, result: Any, said: str = "", verdict: bool | None = None) -> None:
         """One step of the worker (``name``: a skill, screen_job, act...) and its result. ``said``: the step's own
@@ -80,6 +81,15 @@ class TaskRecord:
             _add(self.verified, what)
         elif verdict is False:
             _add(self.unverified, what)
+        data = res.get("data") if isinstance(res.get("data"), dict) else {}
+        title = " ".join(str(data.get("title") or args.get("title") or "").split()).casefold()
+        if name == "office.calendar_event" and verdict is False and title:
+            self.unseen_events[title] = what
+        elif name == "office.calendar_check" and data.get("found") is True:
+            line = self.unseen_events.pop(title, "")  # saved but not confirmed then, seen on the calendar now
+            if line in self.unverified:
+                self.unverified.remove(line)
+                _add(self.verified, line)
         reads = bool(_READS.search(name))
         found: tuple[list[str], list[str]] = ([], [])
         _walk(res.get("data"), found, 0)

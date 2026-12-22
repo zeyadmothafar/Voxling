@@ -278,6 +278,37 @@ def test_unsure_answers_carry_a_hint_and_unclear_replies_are_unsure():
     assert parse_check("no: it says 1:00")[0] == "no"
 
 
+def test_a_no_about_a_window_that_scrolls_is_only_about_the_part_in_view():
+    """22 Dec 2026: an event at 22:00, below the visible hours, was "not there"."""
+    from voxling.brain.live.tools import PART_IN_VIEW
+
+    async def main():
+        hints = []
+        for reply, scrolls in (("no: no such event", True), ("yes: it is there", True), ("unsure: too small", True),
+                               ("no: no such event", False)):
+            SCROLLS[0] = scrolls
+            h = await started([reply])
+            out = await call_tool(h, "check", question="Is dummy event on the calendar?")
+            hints.append((out["answer"], out.get("hint", "")))
+            await h.session.stop()
+        assert hints[0] == ("no", PART_IN_VIEW) and hints[1] == ("yes", "") and hints[3] == ("no", "")
+        assert hints[2][0] == "unsure" and "Do not say it is done" in hints[2][1]
+
+    SCROLLS = [True]
+    real = FakeElements.snapshot
+
+    def snapshot(self, frame, hwnd=None, *, limit=160):
+        table = real(self, frame, hwnd, limit=limit)
+        table.scrolls = SCROLLS[0]
+        return table
+
+    FakeElements.snapshot = snapshot
+    try:
+        run(main())
+    finally:
+        FakeElements.snapshot = real
+
+
 def test_a_stalled_answer_is_asked_again_side_by_side(monkeypatch):
     monkeypatch.setattr(tools_mod, "CHECK_HEDGE_S", 0.05)
     monkeypatch.setattr(tools_mod, "CHECK_MODEL_S", 2.0)

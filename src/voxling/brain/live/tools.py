@@ -1125,6 +1125,14 @@ class _Evidence:
     sources: list[str]
     frame: Frame | None  # the picture NOW as a Frame, for the decision model
     editor: str = ""  # the whole text of the box being edited, exactly as read ("" when none)
+    scrolls: bool = False  # something in the window scrolls: what is read and pictured is only the part in view
+
+
+# On 22 Dec 2026 "is the event on the calendar?" was answered no, and the user was told it isn't there: it was further
+# down. A no about a window that scrolls is only about the part in view. (No extra read: the controls say it.)
+PART_IN_VIEW = ("This saw only the part of the window that is in view, and the window scrolls: no means it does not show "
+                "there now, not that it does not exist. Before saying something is not there, scroll through the rest "
+                "or search for it, or use a skill that reads all of it.")
 
 
 def _intersect(a: tuple, b: tuple) -> tuple[int, int, int, int] | None:
@@ -3876,6 +3884,8 @@ class LiveTools:
         if out.get("answer") == "unsure":
             out["hint"] = ("The screen does not show it clearly. Do not say it is done: look, or bring it into "
                            "view, then check again.")
+        elif out.get("answer") == "no" and ev.scrolls:
+            out["hint"] = PART_IN_VIEW
         return out
 
     async def _check_evidence(self, question: str, compare: bool | None) -> "_Evidence":
@@ -3964,7 +3974,8 @@ class LiveTools:
         pic = None
         if now is not None and now.jpeg:
             pic = Frame(jpeg=now.jpeg, width=now.width, height=now.height, region=now.region)
-        return _Evidence(window=window, now=now, before=old, state=state, sources=sources, frame=pic, editor=raw)
+        return _Evidence(window=window, now=now, before=old, state=state, sources=sources, frame=pic, editor=raw,
+                         scrolls=bool(table is not None and table.scrolls))
 
     async def _editor_text(self, table: ElementTable | None) -> str | None:
         """The whole text of the text box being edited (the focused one, else a web email's body), read through
