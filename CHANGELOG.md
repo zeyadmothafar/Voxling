@@ -158,6 +158,12 @@ draft releases.
 
 ### Fixed
 
+- **Long lists are readable.** In a list taller than the screen, such as the
+  Gemini voices, the last names were drawn on top of the first ones. Every
+  dropdown, and the tray menu on a small screen, is now one column that scrolls
+  with the wheel, the touchpad, the keyboard or its scroll bar, opens with your
+  current choice in view, and jumps to a name as you type it. The list of
+  models marks the model you use, and picking the first one works.
 - **A slip into another language no longer costs you the answer.** If Voxling
   starts in the wrong language it stops at once, usually before you hear it,
   and answers your question in yours, with no apology and without you asking
