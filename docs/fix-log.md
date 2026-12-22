@@ -33,6 +33,19 @@ import, Keychain, and the look of the window.
 
 ---
 
+## 2026-12-22: GitHub's test runs failed because of three tests
+Status: Pushed. Only tests changed; Voxling itself was never affected.
+**Seen:** the Tests run on GitHub ended without a result (heap corruption, 0xc0000374) in
+`test_without_the_font_files_arabic_falls_back_cleanly`, which also sent failure emails.
+**Why:** the test removed the loaded fonts from a process where widgets of earlier tests could still hold them. The app
+never removes its fonts.
+**What changed:** the check runs in a process of its own, where the fonts were never loaded.
+**Also:** two tests in `test_gpu_capture.py` failed on GitHub for reasons of their own. The one that Voxling's window is
+never in its own picture compared red and blue only, so a grey desktop counted as that pink window; it compares all three
+colours now. The one that a wait lasts its whole time allows for Windows' 15.6 ms clock.
+
+---
+
 ## 2026-12-22: A damaged or locked file no longer resets settings, workflows, memory or connections (audit T6, G4)
 Status: Pushed (merged into main; full suite on `ae71544`: 9,666 passed, 0 failed).
 **Seen** (audit of `9b1c59b`): a settings file cut short, saved in Notepad with a byte-order mark, or held for a moment
