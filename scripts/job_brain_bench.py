@@ -13,7 +13,8 @@ Variants (Settings > Conversation):
 
 Tasks: the 20 of 21 Dec, plus follow-ups in the same conversation ("make those 5 documents longer", "move that
 event to 5 pm", "now email that file"), an app no skill covers (it must go to screen_job, stubbed here), a new
-Teams event with Teams' calendar in front, and an unrelated question while a job runs.
+Teams event with Teams' calendar in front, an unrelated question while a job runs, and two emails whose layout has to
+hold (``bench_mail_page``: the real mail skills on a compose page in memory).
 
 It runs the real ``LiveSession`` (instruction, tools, request checks, reminders, planner, job worker, receipts)
 against the real services with the user's Gemini key read as the app reads it (never printed). Everything on the
@@ -42,6 +43,7 @@ from typing import Any, Callable
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
+import bench_mail_page as mail_page  # noqa: E402
 import next_step_probe as nsp  # noqa: E402  (sets VOXLING_HOME to a temporary folder, sys.path for src/tests)
 
 from voxling.core import spending  # noqa: E402
@@ -141,6 +143,7 @@ class World:
     screen: list[str] = field(default_factory=list)  # what screen_job was asked (stubbed)
     ledger: list[dict] = field(default_factory=list)  # the unknown app's expenses
     active_doc: str = ""  # the Word document in front (word_open)
+    desk: Any = None  # the browser with a compose page the real mail skills act on (bench_mail_page), or None
     word_fail_once: bool = False  # "continue": Word stops after 3 documents the first time
     stop_at: float | None = None  # "interrupt": when the user said stop
     picked_at: float | None = None  # when the user answered which one they want (``Task.pick``)
@@ -214,7 +217,7 @@ def _doc_named(w: World, name: Any) -> dict | None:
     return None
 
 
-async def handle(w: World, name: str, args: dict) -> SkillResult:  # noqa: C901 - one branch per skill, on purpose
+async def handle(w: World, name: str, args: dict, ctx: Any = None) -> SkillResult:  # noqa: C901 - one branch per skill, on purpose
     a = _text(args)
     if name == "web.search":
         query = str(args.get("query") or "")
@@ -394,6 +397,8 @@ async def handle(w: World, name: str, args: dict) -> SkillResult:  # noqa: C901 
         made = _make_docs(w, [(str(d.get("title") or "Doc"), json.dumps(d)) for d in docs], folder)
         return SkillResult(True, f"Made {len(made)} Word documents in {folder}.",
                            data={"made": len(made), "paths": [HOME + d["path"] for d in made]})
+    if name == "office.word_read" and w.active_doc and not any(args.get(k) for k in ("path", "paths", "document")):
+        args = {**args, "document": w.active_doc}  # the document in front
     if name == "office.word_read" and args.get("paths"):
         docs = [_doc_named(w, x) for x in args["paths"]]
         if not all(docs):
@@ -423,6 +428,21 @@ async def handle(w: World, name: str, args: dict) -> SkillResult:  # noqa: C901 
         w.decks[-1]["path"] = path
         w.files[path] = "pptx"
         return SkillResult(True, f"Saved the deck to {HOME}{path}.", data={"path": HOME + path})
+    if name == "web.mail_with_files" and w.desk is not None:  # the whole job, its draft made by the real skill
+        files = [canon(x) for x in (args.get("attachments") or []) if isinstance(x, str)]
+        for f in args.get("find") or []:
+            text = json.dumps(f, ensure_ascii=False).lower()
+            files += [p for p in w.files if Path(p.replace("\\", "/")).stem in text]
+        lines, body = [], str(args.get("body") or "")
+        if args.get("summary"):
+            lines = [(f"Read {len(files)} documents.", 2.0), ("Write the summaries", 4.0)]
+            body = "\n\n".join(x for x in (body.strip(), mail_page.summaries(str(args.get("language") or ""))) if x)
+        await _steps(lines)
+        mail = {k: args[k] for k in ("service", "to", "cc", "bcc", "subject") if args.get(k)}
+        return await w.desk.run(load_all()["web.mail_draft"], "web.mail_draft",
+                                {**mail, "body": body, "attachments": list(dict.fromkeys(files))}, ctx, canon)
+    if name in mail_page.SKILLS and w.desk is not None:
+        return await w.desk.run(load_all()[name], name, args, ctx, canon)
     if name in ("office.outlook_draft", "web.mail_draft", "web.email", "web.mail_with_files"):
         service = "outlook" if name == "office.outlook_draft" else str(args.get("service") or "gmail").lower()
         attach = [canon(x) for x in (args.get("attachments") or []) if isinstance(x, str)]
@@ -541,16 +561,21 @@ def stand_ins(w: World) -> dict[str, Any]:
             w.calls.append(call)
             await asyncio.sleep(0.3)
             try:
-                res = await handle(w, _n, dict(args or {}))
+                res = await handle(w, _n, dict(args or {}), ctx)
             finally:
                 call.end = w.now()
             call.ok = res.ok
+            if w.desk is not None and (_n in mail_page.SKILLS or _n == "web.mail_with_files"):
+                return res  # the real skill's own check stands
             return dataclasses.replace(res, verified=True) if res.ok else res
 
         out[name] = FunctionSkill(name, str(getattr(skill, "summary", "") or ""),
                                   dict(getattr(skill, "params", {}) or {}), do,
                                   describe_fn=getattr(skill, "describe", None) or (lambda a, _n=name: _n),
                                   risk_fn=lambda a, ctx: Risk("safe"))
+        tidy = getattr(skill, "normalize", None)
+        if w.desk is not None and tidy is not None:
+            out[name].normalize = tidy  # the loose shapes the app takes (a file list as names)
     return out
 
 
@@ -741,6 +766,34 @@ TASKS += [
          lambda w, s: len({d["title"] for d in w.docs}) >= 5 and not w.offers, BROWSER_NOTE, pick="Yahoo News."),
     Task("asked_yesterday", "asked", "Remember the budget we made yesterday? What was the total?",
          lambda w, s: _said_after(w, s, "950", "nine hundred") and not _worked(w), steps=1, past=YESTERDAY),
+]
+
+
+# 22 Dec 2026: an email keeps its layout (core/mail_markup.py). Six documents summarised in Arabic in the body of one
+# email, all attached, then "make the body right to left"; and an email the user wrote, translated where it is.
+def _six_open(w: World) -> None:
+    for title, text, *_ in mail_page.REPORTS:
+        path = f"desktop\\{title.lower()}.docx"
+        w.docs.append({"title": title, "path": path, "text": text})
+        w.files[path] = text
+    w.active_doc = w.docs[0]["path"]
+    w.desk = mail_page.Desk(w.files)
+
+
+def _email_open(w: World) -> None:
+    w.desk = mail_page.Desk(w.files, mail_page.OPEN_EMAIL + mail_page.SIGNATURE, "Your trip")
+
+
+WORD_NOTE = ('[Voxling] In front: winword, window "' + mail_page.REPORTS[0][0] + '.docx - Word". Also open in Word: '
+             + ", ".join(f"{t}.docx" for t, *_ in mail_page.REPORTS[1:]) + " (all on the desktop).")
+GMAIL_NOTE = '[Voxling] In front: chrome, window "Compose Mail - Gmail - Google Chrome".'
+TASKS += [
+    Task("mail_six_rtl", "mail", "Summarize each of these six open Word documents in Arabic, put all the summaries in the "
+         "body of a new Gmail email, each under its own heading, and attach the six documents.",
+         lambda w, s: w.desk.six_parts() and w.desk.turned(), WORD_NOTE, steps=3, setup=_six_open,
+         then=("Make the body right to left.",), first=lambda w, s: w.desk.six_parts()),
+    Task("mail_open_arabic", "mail", "Translate this email to Arabic and make it right to left.",
+         lambda w, s: w.desk.translated(), GMAIL_NOTE, steps=1, setup=_email_open),
 ]
 BY_KEY = {t.key: t for t in TASKS}
 
@@ -986,7 +1039,7 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any) -> di
         # window, so it gets the same note the voice gets. (Without this, the 22 Dec first runs' worker never knew
         # Book1 was open, on main and on the branch alike.)
         async def window_note():
-            return task.note
+            return GMAIL_NOTE if world.desk is not None and world.desk.showing else task.note
 
         session.tools._job_background = window_note
     front = re.search(r'In front: (\w+), window "([^"]*)"', task.note or "")
@@ -1048,6 +1101,8 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any) -> di
                     windows[-1][1] = first_at
                 if first_at is not None and quiet and quiet > 3:
                     _snap_lengths(world)
+                    if world.desk is not None:
+                        world.desk.second_request()
                     line = then.pop(0)
                     pcm = nsp.speech_pcm(line)
                     mic.say(bytes(nsp.CHUNK * 3) + pcm)
@@ -1063,7 +1118,8 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any) -> di
             asked = lines[-1][1].strip() if lines else ""
             choosing = bool(task.pick) and world.picked_at is None and re.search(r"[?؟]", asked)  # "Which one? BBC, or..."
             if (answers < 2 and quiet and quiet > 1.5 and (choosing or asked.endswith(("?", "؟"))) and not task.ok(world, said)
-                    and len(lines) != answered_at and task.after != "interrupt"):
+                    and len(lines) != answered_at and task.after != "interrupt"
+                    and not (world.desk is not None and then and task.first(world, said))):  # they ask the next thing
                 answered_at = len(lines)  # the simulated user answers a question once, as a person would
                 answers += 1
                 reply = task.where if re.search(r"where|which folder|أين|وين", asked, re.I) else "Yes, go ahead."
@@ -1127,7 +1183,7 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any) -> di
         "hold_waits": [round(x, 2) for x in getattr(session, "hold_waits", [])][:40],
         "outcomes": list(getattr(session, "task_outcomes", [])), "live_in": live_in,
         "acts": world.acts, "screen": world.screen, "private_touched": _touched_private(world),
-        "events": world.events,
+        "events": world.events, "mail": world.desk.report() if world.desk is not None else None,
         "reminders": tap.counts.get("reminder", 0), "docs": len(world.docs), "answers": answers,
     }
 

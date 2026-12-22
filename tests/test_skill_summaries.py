@@ -441,7 +441,7 @@ def test_mail_with_a_summary_of_the_excel_file_in_the_body(home, model):
     assert fakes.names() == ["files.find", "web.mail_draft"]
     draft = fakes.args("web.mail_draft")
     assert draft == {"service": "gmail", "to": ["sam@example.com"], "subject": "Sales",
-                     "body": "Sales file\nSales rose from 1200 in January to 1350.5 in February.",
+                     "body": "## Sales file\n\nSales rose from 1200 in January to 1350.5 in February.",
                      "attachments": [str(book)]}
     sent = model.texts()[0]
     assert "Sales.xlsx" in sent and "Jan\t1200\t2026-01-15" in sent and "Chart: Monthly sales (line chart)" in sent
@@ -462,7 +462,8 @@ def test_the_users_own_words_come_first_then_each_files_summary(home, model):
                                "summary": True, "language": "fr"})
     assert out["ok"], out["summary"]
     body = fakes.args("web.mail_draft")["body"]
-    assert body.startswith("Hi Sam,\n\nSummary of story x\n")
+    assert body.startswith("Hi Sam,\n\n## Summary of story x\n\nWhat story x says, in short.\n\n- One point"), \
+        "a heading for each document, then its own paragraphs and points"
     assert body.count("Summary of story x") == 2
     assert fakes.args("files.read") == {"path": str(notes)}
     assert all("Write in French" in s for s in model.systems())
@@ -576,7 +577,7 @@ def test_the_mail_arguments_live_sends_are_put_right_before_they_are_checked(hom
     assert fakes.args("files.find")["name"] == "*Sales*xlsx*"
     draft = fakes.args("web.mail_draft")
     assert draft["service"] == "gmail" and draft["to"] == ["sam@example.com", "kim@example.com"]
-    assert draft["body"].startswith("Summary of story x") and draft["attachments"] == [str(book)]
+    assert draft["body"].startswith("## Summary of story x\n\n") and draft["attachments"] == [str(book)]
 
 
 def test_summarize_true_on_the_articles_is_what_they_do_anyway_and_false_only_reads():

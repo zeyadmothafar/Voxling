@@ -54,6 +54,68 @@ while seven parts ran at once. Alone it passes, six times of six.
 Calculator; files in Protected View; apps run as administrator. No skill starts a slide show or a full-screen video:
 Voxling can only press the app's own keys for that (F5, F11, F).
 
+---
+
+## 2026-12-22: An email lost its headings, paragraphs and lists, and "right to left" failed
+Status: Fixed on branch `claude/email-layout-bf679b` (full suite: 10,127 passed, 0 failed). Not merged.
+**Seen:** the user asked for Arabic summaries of six documents in one Gmail email with the six files attached, then "make
+the body right to left". The summaries came out short and flat, right to left failed, and Voxling pointed at a Gmail
+setting.
+**Why:**
+1. The body travelled in the new email's address, which holds 2,048 characters. One Arabic letter takes six of them, so
+   some 300 letters fit, and the skill took 1,500 at most. The model cut the text and dropped its layout.
+2. "Right to left" pasted back the text it had read from the page. Chrome and Edge read a body as one string, with the
+   paragraphs joined and the numbers moved in right-to-left lines. The check compared words, so two joined Arabic
+   paragraphs with numbers never matched: a good paste was undone, twice, and the last way of writing then put the joined
+   text in the body. Repeated in Chrome and Edge. It was **not** checked too early: a paste lands in one step, in 0.1 s.
+3. Gmail's right-to-left setting is not needed: pasted HTML with a direction, and the browser's own direction keys, both
+   work without it.
+4. A paste over a body that starts with a heading lands inside that heading. A body that starts with a list could not be
+   selected at all through Windows.
+5. The job worker gets each skill's fields as a fixed list, and `edit` and `rtl` were left off it to save room. So for
+   every change to an open email it went to the mouse. Found by the bench, with both planning models.
+**What changed:**
+1. A body is light Markdown (headings, lists, bold, links, empty lines) and becomes clean HTML and plain text
+   (`core/mail_markup.py`). Only a short plain text still goes in the address; everything else is pasted, up to 60,000
+   letters. Longer text gets one message: put it in a document. `web.mail_with_files` gives every document its heading.
+2. An open email, whoever wrote it, is read with its layout: the page's own HTML through the clipboard, which is put back
+   (`core/mail_html.py`). `translate_to` translates it line by line where it stands (`skills/mail_translate.py`). Right to
+   left, and back, changes only the direction. Headings, lists, links, bold, signature and quoted messages stay.
+3. Right to left has three ways, each checked by where the lines sit on the screen: the HTML, the browser's direction
+   keys (they need a right-to-left keyboard language in Windows), and Gmail's button last. The setting is named only when
+   all three failed.
+4. The body is read line by line (`win/uia_text.py`) and compared heading by heading, paragraph by paragraph, point by
+   point, once it has stopped changing. The old body is cleared before a paste. A wrong paste is undone; one that may be
+   there is never repeated, and Voxling says in one sentence what it saw.
+5. The worker is shown `edit`, `rtl` and `translate_to`. Shorter words in the mail skills pay for it: no size limit grew.
+6. The draft in Outlook on this PC keeps headings and lists too.
+**Measured** (a local page like Gmail's, throwaway profiles, out of sight; the result read from the page itself):
+| | Chrome | Edge | Brave |
+|---|---|---|---|
+| Before: turned right to left | 0 of 1, text damaged | 0 of 1, text damaged | not tried |
+| New Arabic body pasted over another | 5 of 5 | 10 of 10 | 10 of 10 |
+| Open email turned by its HTML | 5 of 5 | 10 of 10 | 10 of 10 |
+| Open email turned by the direction keys | 5 of 5 | 5 of 5 | 5 of 5 |
+
+A six-part Arabic body takes about 4 s to replace, the keys about 5 s.
+**Live check** (real models, page in memory, about $1.30): `scripts/job_brain_bench.py` has two new tasks. `mail_six_rtl`
+is the user's two requests, `mail_open_arabic` an email of the user's own translated where it is. Before point 5 the first
+request came out right, but `gemini-4-neon` sent "right to left" to the mouse, and `gemini-4-hydrogen` the translation.
+After it: `mail_six_rtl` right 1 of 1 on each, `mail_open_arabic` right 1 of 1 on hydrogen. Two other runs failed because
+of the bench itself, now corrected: its pretend user said yes to "shall I send it?", and it refused a loosely written
+file list that the app takes.
+**Tests:** `test_mail_markup.py`, `test_mail_layout.py` (a page that behaves as the browsers were measured to),
+`test_webmail_layout_real.py` (Chrome, Edge and Brave; English and Arabic, new and open, about 3,000 letters),
+`test_bench_mail_page.py`. The edit tests of `test_webmail_real_dialog.py` have a clipboard of their own now
+(`HiddenDesktop(own_clipboard=True)`), no longer the user's.
+**Not covered:** the real Gmail and the real Outlook on the web were not opened. Outlook on the web differs most: its
+body's name was made to match from what is known of it, not seen. Reading an open email copies it for a moment, so it can
+stay in Windows' clipboard history (Win+V) when that is on. The email rules reach only the first job of a conversation
+(`rules_sent` in `brain/live/tools.py` counts the voice and every worker as one). `web.email` (the PC's own mail app)
+still carries its body in an address.
+
+---
+
 ## 2026-12-22: On a right-to-left sheet a chart could end up "in" the column next to the one asked for
 Status: Pushed (merged into main; full suite on `8b13f94`: 10,087 passed, 0 failed).
 **Seen:** `test_real_excel_chart_is_moved_resized_and_recolored` failed on this PC, before and after today's other

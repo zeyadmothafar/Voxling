@@ -323,7 +323,7 @@ def test_an_unsaved_document_is_saved_then_attached_to_gmail(monkeypatch, fast, 
     ctx = ctx_for(tmp_path)
     name = _new_unsaved_document(ctx)
     pc(monkeypatch, installed=(CHROME,))
-    fake = FakeMail()
+    fake = FakeMail(page_subject="Summary")
     monkeypatch.setattr(webmail, "MAIL_UI", lambda: fake)
     caplog.set_level("INFO")
     result = run("web.mail_draft", {"service": "gmail", "subject": "Summary", "attachments": [f"{name}.docx"]},
