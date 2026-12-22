@@ -5,6 +5,58 @@
     "note": "keep both names as they are"
   },
   {
+    "text": "Check your blocked apps, private mode and spending limits, and \"Ask before risky actions\" in Settings > Safety. Voxling kept what it could still read of them.",
+    "where": "src/voxling/app.py:139"
+  },
+  {
+    "text": "The damaged file is kept in Voxling's data folder.",
+    "where": "src/voxling/app.py:141"
+  },
+  {
+    "text": "Nothing is lost. Quit Voxling (right-click its icon in the system tray) and start it again.",
+    "where": "src/voxling/app.py:142"
+  },
+  {
+    "text": "Your settings file was damaged, so Voxling reset it.",
+    "where": "src/voxling/app.py:144"
+  },
+  {
+    "text": "Another program is using your settings file, so Voxling started with new settings for now.",
+    "where": "src/voxling/app.py:145"
+  },
+  {
+    "text": "Another program is using the file with your connected apps, so they are off for now.",
+    "where": "src/voxling/app.py:147"
+  },
+  {
+    "text": "Your settings file was damaged. Voxling restored your settings from its copy.",
+    "where": "src/voxling/app.py:149"
+  },
+  {
+    "text": "The file with your workflows was damaged and there was no copy to restore, so your list of workflows is empty.",
+    "where": "src/voxling/app.py:150"
+  },
+  {
+    "text": "The file with your workflows was damaged. Voxling restored them from its copy.",
+    "where": "src/voxling/app.py:152"
+  },
+  {
+    "text": "The file with your saved preferences was damaged and there was no copy to restore, so Voxling's memory is empty.",
+    "where": "src/voxling/app.py:154"
+  },
+  {
+    "text": "The file with your saved preferences was damaged. Voxling restored them from its copy.",
+    "where": "src/voxling/app.py:156"
+  },
+  {
+    "text": "The file with your connected apps was damaged and there was no copy to restore, so they are off. Turn them on again in Settings > Connections.",
+    "where": "src/voxling/app.py:158"
+  },
+  {
+    "text": "The file with your connected apps was damaged. Voxling restored them from its copy.",
+    "where": "src/voxling/app.py:160"
+  },
+  {
     "text": "Check the model's name in Settings > Advanced > Decision model, or leave it empty.",
     "where": "src/voxling/brain/decide.py:210"
   },
@@ -261,7 +313,7 @@
   },
   {
     "text": "That did not work.",
-    "where": "src/voxling/brain/executor.py:571, src/voxling/brain/loop.py:572, src/voxling/brain/workflows.py:1080",
+    "where": "src/voxling/brain/executor.py:571, src/voxling/brain/loop.py:572, src/voxling/brain/workflows.py:1097",
     "note": "How a request ended, shown with the task in the panel and in History."
   },
   {
@@ -356,7 +408,7 @@
   },
   {
     "text": "Stopped.",
-    "where": "src/voxling/brain/executor.py:847, src/voxling/brain/executor.py:858, src/voxling/brain/executor.py:961, src/voxling/brain/loop.py:392, src/voxling/brain/loop.py:541, src/voxling/brain/loop.py:574, src/voxling/brain/loop.py:686, src/voxling/brain/loop.py:764, src/voxling/brain/screen_worker.py:68, src/voxling/brain/workflows.py:1253, src/voxling/brain/workflows.py:1222, src/voxling/brain/workflows.py:1223, src/voxling/skills/draw.py:71",
+    "where": "src/voxling/brain/executor.py:847, src/voxling/brain/executor.py:858, src/voxling/brain/executor.py:961, src/voxling/brain/loop.py:392, src/voxling/brain/loop.py:541, src/voxling/brain/loop.py:574, src/voxling/brain/loop.py:686, src/voxling/brain/loop.py:764, src/voxling/brain/screen_worker.py:68, src/voxling/brain/workflows.py:1270, src/voxling/brain/workflows.py:1239, src/voxling/brain/workflows.py:1240, src/voxling/skills/draw.py:71",
     "note": "Why a step did not work. Shown under a step in the panel's list of what Voxling did. How a request ended, shown with the task in the panel and in History."
   },
   {
@@ -1246,7 +1298,7 @@
   },
   {
     "text": "Stopped",
-    "where": "src/voxling/brain/loop.py:456, src/voxling/brain/workflows.py:1240, src/voxling/controller.py:1063",
+    "where": "src/voxling/brain/loop.py:456, src/voxling/brain/workflows.py:1257, src/voxling/controller.py:1063",
     "note": "Short status beside the orb while a request runs: keep it short (about 30 characters)."
   },
   {
@@ -1306,31 +1358,31 @@
   },
   {
     "text": "This conversation is private: Voxling does not use or save your memory.",
-    "where": "src/voxling/brain/memory.py:77"
+    "where": "src/voxling/brain/memory.py:115"
   },
   {
     "text": "Personal memory is off in Settings > Privacy.",
-    "where": "src/voxling/brain/memory.py:96"
+    "where": "src/voxling/brain/memory.py:134"
   },
   {
     "text": "No preferences saved yet.",
-    "where": "src/voxling/brain/memory.py:98"
+    "where": "src/voxling/brain/memory.py:136"
   },
   {
     "text": "No matching conversations in local history.",
-    "where": "src/voxling/brain/memory.py:101"
+    "where": "src/voxling/brain/memory.py:139"
   },
   {
     "text": "Practice: Voxling would have saved that preference. Nothing was saved.",
-    "where": "src/voxling/brain/memory.py:103"
+    "where": "src/voxling/brain/memory.py:141"
   },
   {
     "text": "Preference saved on this PC.",
-    "where": "src/voxling/brain/memory.py:108"
+    "where": "src/voxling/brain/memory.py:146"
   },
   {
     "text": "Could not save that preference. Check for sensitive details or the 2,000 character limit.",
-    "where": "src/voxling/brain/memory.py:109"
+    "where": "src/voxling/brain/memory.py:147"
   },
   {
     "text": "No Anthropic key is saved and no sign-in was found.",
@@ -2074,244 +2126,248 @@
   },
   {
     "text": "{where} looks like it holds a password or a key. Workflows never keep those.",
-    "where": "src/voxling/brain/workflows.py:163, src/voxling/brain/workflows.py:196",
+    "where": "src/voxling/brain/workflows.py:165, src/voxling/brain/workflows.py:198",
     "note": "{where} is a part of a workflow, such as \"Step 2\" Placeholders {where} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "A workflow needs a name.",
-    "where": "src/voxling/brain/workflows.py:171"
+    "where": "src/voxling/brain/workflows.py:173"
   },
   {
     "text": "A workflow's name can be at most {n} characters.",
-    "where": "src/voxling/brain/workflows.py:173",
+    "where": "src/voxling/brain/workflows.py:175",
     "note": "Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "The name",
-    "where": "src/voxling/brain/workflows.py:174"
+    "where": "src/voxling/brain/workflows.py:176"
   },
   {
     "text": "{where}: the arguments for {skill} do not fit ({problem}).",
-    "where": "src/voxling/brain/workflows.py:188",
+    "where": "src/voxling/brain/workflows.py:190",
     "note": "{where} is \"Step 2\"; {skill} a skill name; {problem} a technical reason Placeholders {problem}, {skill}, {where} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Step {n}",
-    "where": "src/voxling/brain/workflows.py:206",
+    "where": "src/voxling/brain/workflows.py:208",
     "note": "Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "{where} is not a step.",
-    "where": "src/voxling/brain/workflows.py:208",
+    "where": "src/voxling/brain/workflows.py:210",
     "note": "Placeholders {where} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{where} is neither a request nor a skill call.",
-    "where": "src/voxling/brain/workflows.py:213",
+    "where": "src/voxling/brain/workflows.py:215",
     "note": "Placeholders {where} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{where} has something Voxling does not know ({fields}), so it was not loaded.",
-    "where": "src/voxling/brain/workflows.py:215",
+    "where": "src/voxling/brain/workflows.py:217",
     "note": "{fields} are technical field names Placeholders {fields}, {where} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{where} has a condition Voxling does not know.",
-    "where": "src/voxling/brain/workflows.py:219",
+    "where": "src/voxling/brain/workflows.py:221",
     "note": "Placeholders {where} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{where} is empty.",
-    "where": "src/voxling/brain/workflows.py:223",
+    "where": "src/voxling/brain/workflows.py:225",
     "note": "Placeholders {where} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{where} names a skill Voxling does not know.",
-    "where": "src/voxling/brain/workflows.py:231",
-    "note": "Placeholders {where} are filled in by Voxling: keep them, you may move them."
-  },
-  {
-    "text": "{where}: a skill's arguments must be an object.",
     "where": "src/voxling/brain/workflows.py:233",
     "note": "Placeholders {where} are filled in by Voxling: keep them, you may move them."
   },
   {
+    "text": "{where}: a skill's arguments must be an object.",
+    "where": "src/voxling/brain/workflows.py:235",
+    "note": "Placeholders {where} are filled in by Voxling: keep them, you may move them."
+  },
+  {
     "text": "{where} is too long: a step is one short request.",
-    "where": "src/voxling/brain/workflows.py:236, src/voxling/brain/workflows.py:226",
+    "where": "src/voxling/brain/workflows.py:238, src/voxling/brain/workflows.py:228",
     "note": "Placeholders {where} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "This is not a workflow.",
-    "where": "src/voxling/brain/workflows.py:248"
+    "where": "src/voxling/brain/workflows.py:250"
   },
   {
     "text": "The workflow has something Voxling does not know ({fields}), so it was not loaded.",
-    "where": "src/voxling/brain/workflows.py:251",
+    "where": "src/voxling/brain/workflows.py:253",
     "note": "Placeholders {fields} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "A workflow needs at least one step.",
-    "where": "src/voxling/brain/workflows.py:256, src/voxling/brain/workflows.py:847"
+    "where": "src/voxling/brain/workflows.py:258, src/voxling/brain/workflows.py:864"
   },
   {
     "text": "A workflow can have at most {n} steps.",
-    "where": "src/voxling/brain/workflows.py:258",
+    "where": "src/voxling/brain/workflows.py:260",
     "note": "Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "The workflow's variables could not be read.",
-    "where": "src/voxling/brain/workflows.py:262, src/voxling/brain/workflows.py:266, src/voxling/brain/workflows.py:268"
+    "where": "src/voxling/brain/workflows.py:264, src/voxling/brain/workflows.py:268, src/voxling/brain/workflows.py:270"
   },
   {
     "text": "The value of {name}",
-    "where": "src/voxling/brain/workflows.py:269",
+    "where": "src/voxling/brain/workflows.py:271",
     "note": "{name} is a workflow's value such as {file} Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "The workflow's other names could not be read.",
-    "where": "src/voxling/brain/workflows.py:272"
+    "where": "src/voxling/brain/workflows.py:274"
   },
   {
     "text": "The workflow names a starter template Voxling does not know.",
-    "where": "src/voxling/brain/workflows.py:276"
+    "where": "src/voxling/brain/workflows.py:278"
+  },
+  {
+    "text": "Your saved workflows can't be opened right now because another program is using the file. Nothing was changed. Try again in a moment.",
+    "where": "src/voxling/brain/workflows.py:301"
   },
   {
     "text": "There is already a workflow called \"{name}\".",
-    "where": "src/voxling/brain/workflows.py:361",
+    "where": "src/voxling/brain/workflows.py:378",
     "note": "Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "You can keep at most {n} workflows.",
-    "where": "src/voxling/brain/workflows.py:372",
+    "where": "src/voxling/brain/workflows.py:389",
     "note": "Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "That workflow is not there any more.",
-    "where": "src/voxling/brain/workflows.py:384, src/voxling/brain/workflows.py:400, src/voxling/workflow_control.py:134"
+    "where": "src/voxling/brain/workflows.py:401, src/voxling/brain/workflows.py:417, src/voxling/workflow_control.py:134"
   },
   {
     "text": "This file is too big to be a workflow.",
-    "where": "src/voxling/brain/workflows.py:453"
+    "where": "src/voxling/brain/workflows.py:470"
   },
   {
     "text": "This file is not a Voxling workflow.",
-    "where": "src/voxling/brain/workflows.py:463, src/voxling/brain/workflows.py:470, src/voxling/brain/workflows.py:461, src/voxling/brain/workflows.py:457"
+    "where": "src/voxling/brain/workflows.py:480, src/voxling/brain/workflows.py:487, src/voxling/brain/workflows.py:478, src/voxling/brain/workflows.py:474"
   },
   {
     "text": "This file was changed after it was exported, so Voxling did not load it.",
-    "where": "src/voxling/brain/workflows.py:465, src/voxling/brain/workflows.py:472, src/voxling/brain/workflows.py:476"
+    "where": "src/voxling/brain/workflows.py:482, src/voxling/brain/workflows.py:489, src/voxling/brain/workflows.py:493"
   },
   {
     "text": "This workflow file comes from another version of Voxling.",
-    "where": "src/voxling/brain/workflows.py:467"
+    "where": "src/voxling/brain/workflows.py:484"
   },
   {
     "text": "Step {n}: the arguments are not valid.",
-    "where": "src/voxling/brain/workflows.py:836",
+    "where": "src/voxling/brain/workflows.py:853",
     "note": "Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "Start my workday",
-    "where": "src/voxling/brain/workflows.py:933",
+    "where": "src/voxling/brain/workflows.py:950",
     "note": "name of a starter workflow"
   },
   {
     "text": "Opens the apps and files you name, and shows today's Todoist tasks when Todoist is connected.",
-    "where": "src/voxling/brain/workflows.py:934",
+    "where": "src/voxling/brain/workflows.py:951",
     "note": "what a starter workflow does"
   },
   {
     "text": "Open {apps}",
-    "where": "src/voxling/brain/workflows.py:936",
+    "where": "src/voxling/brain/workflows.py:953",
     "note": "A step in the panel's list of what Voxling did. a workflow step; keep {apps}: the apps and files the user names Placeholders {apps} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Show my Todoist tasks for today",
-    "where": "src/voxling/brain/workflows.py:937",
+    "where": "src/voxling/brain/workflows.py:954",
     "note": "A step in the panel's list of what Voxling did. a workflow step"
   },
   {
     "text": "Tidy my desktop",
-    "where": "src/voxling/brain/workflows.py:942",
+    "where": "src/voxling/brain/workflows.py:959",
     "note": "name of a starter workflow"
   },
   {
     "text": "Sorts the icons on your desktop by type.",
-    "where": "src/voxling/brain/workflows.py:943",
+    "where": "src/voxling/brain/workflows.py:960",
     "note": "what a starter workflow does"
   },
   {
     "text": "End of day",
-    "where": "src/voxling/brain/workflows.py:948",
+    "where": "src/voxling/brain/workflows.py:965",
     "note": "name of a starter workflow"
   },
   {
     "text": "Saves your open Word, Excel and PowerPoint files, then closes your apps. It asks first.",
-    "where": "src/voxling/brain/workflows.py:949",
+    "where": "src/voxling/brain/workflows.py:966",
     "note": "what a starter workflow does"
   },
   {
     "text": "Save every open Word, Excel and PowerPoint file",
-    "where": "src/voxling/brain/workflows.py:951",
+    "where": "src/voxling/brain/workflows.py:968",
     "note": "A step in the panel's list of what Voxling did. a workflow step"
   },
   {
     "text": "Close my open apps, except Voxling",
-    "where": "src/voxling/brain/workflows.py:952",
+    "where": "src/voxling/brain/workflows.py:969",
     "note": "A step in the panel's list of what Voxling did. a workflow step"
   },
   {
     "text": "It needs your answer: {question}",
-    "where": "src/voxling/brain/workflows.py:1074",
+    "where": "src/voxling/brain/workflows.py:1091",
     "note": "why a workflow step stopped; {question} is what Voxling asked Placeholders {question} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "{name} (Practice)",
-    "where": "src/voxling/brain/workflows.py:1116",
+    "where": "src/voxling/brain/workflows.py:1133",
     "note": "a workflow's name while it is rehearsed in Practice Placeholders {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Step {n} of {total}",
-    "where": "src/voxling/brain/workflows.py:1128, src/voxling/ui/onboarding.py:1229",
+    "where": "src/voxling/brain/workflows.py:1145, src/voxling/ui/onboarding.py:1229",
     "note": "Short status beside the orb while a request runs: keep it short (about 30 characters). progress of a workflow beside the orb; keep it short Placeholders {n}, {total} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "Workflow with {n} steps",
-    "where": "src/voxling/brain/workflows.py:1165",
+    "where": "src/voxling/brain/workflows.py:1182",
     "note": "a line in History for a workflow run Placeholders {n} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "Done before",
-    "where": "src/voxling/brain/workflows.py:1170",
+    "where": "src/voxling/brain/workflows.py:1187",
     "note": "a workflow step that was done in an earlier try"
   },
   {
     "text": "Skipped: {app} is not connected.",
-    "where": "src/voxling/brain/workflows.py:1185",
+    "where": "src/voxling/brain/workflows.py:1202",
     "note": "why a workflow step was skipped; {app} is an app such as Todoist Placeholders {app} are filled in by Voxling: keep them, you may move them."
   },
   {
     "text": "Continue",
-    "where": "src/voxling/brain/workflows.py:1214"
+    "where": "src/voxling/brain/workflows.py:1231"
   },
   {
     "text": "Practice: rehearsed \"{name}\", {n} steps. Nothing was changed.",
-    "where": "src/voxling/brain/workflows.py:1229",
+    "where": "src/voxling/brain/workflows.py:1246",
     "note": "the end of a rehearsed workflow Placeholders {n}, {name} are filled in by Voxling: keep them, you may move them. {n} is a number. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Finished \"{name}\": {n} steps.",
-    "where": "src/voxling/brain/workflows.py:1231",
+    "where": "src/voxling/brain/workflows.py:1248",
     "note": "the end of a workflow Placeholders {n}, {name} are filled in by Voxling: keep them, you may move them. {n} is a number. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Stopped at step {n} of {total}: {why}",
-    "where": "src/voxling/brain/workflows.py:1250",
+    "where": "src/voxling/brain/workflows.py:1267",
     "note": "a workflow was stopped before or during a step; {why} is the reason Placeholders {n}, {total}, {why} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
     "text": "Stopped at step {n} of {total} ({step}): {why}",
-    "where": "src/voxling/brain/workflows.py:1257",
+    "where": "src/voxling/brain/workflows.py:1274",
     "note": "a workflow stopped at a step that failed; {step} is that step, {why} the reason Placeholders {n}, {step}, {total}, {why} are filled in by Voxling: keep them, you may move them. {n} is a number."
   },
   {
@@ -2816,12 +2872,12 @@
   },
   {
     "text": "Your connection {name} started a command-line app as if it were an MCP server, so it could not work. Voxling now uses its ready-made {app} entry instead: press Try it to check it.",
-    "where": "src/voxling/connections/store.py:153",
+    "where": "src/voxling/connections/store.py:154",
     "note": "a one-time note on the Connections page; {name} is the user's name for it, {app} an app such as Grok Placeholders {app}, {name} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {
     "text": "Your connection {name} is a command-line app, not an MCP server, so Voxling now runs it as one, with the question as {question}. Press Try it to check it.",
-    "where": "src/voxling/connections/store.py:154",
+    "where": "src/voxling/connections/store.py:155",
     "note": "a one-time note on the Connections page; {name} is the user's name for it; keep {question} as is Placeholders {name}, {question} are filled in by Voxling: keep them, you may move them. {name} is a name as it is written on the screen or in a file."
   },
   {

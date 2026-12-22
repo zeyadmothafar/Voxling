@@ -13,6 +13,38 @@ updated.
 
 ---
 
+## 2026-12-22: A damaged or locked file no longer resets settings, workflows, memory or connections (audit T6, G4)
+Status: Fixed on `claude/safe-files-225c6b` (not merged). 1,544 tests of the parts touched passed; the full suite is
+run after merging.
+**Seen** (audit of `9b1c59b`): a settings file cut short, saved in Notepad with a byte-order mark, or held for a moment
+by antivirus gave default settings without a word: blocked apps allowed, "always private" off, spending limits gone.
+The next save wrote over the old file. One refused read while saving a workflow deleted all the others. Memory and
+connections had the same code.
+**Why:** each file had its own `read_text` with "any error means empty", and saving never looked at what it replaced.
+One bad entry in `app_permissions` also dropped the whole list.
+**What changed:**
+1. `core/safe_file.py`, the one way the four files are loaded and saved. Loading takes a byte-order mark, retries a
+   locked file (0.6 s; settings 2 s) and tells ok, missing, damaged and locked apart. Saving writes a temporary file,
+   flushes it, swaps it in, then updates the copy `<name>.bak`. The copy always equals the file as last read or saved,
+   never an older state: a protection just set is in it, a memory just deleted is not.
+2. Damaged: kept as `<name>.damaged-<time>`, and the copy takes its place. No good copy: defaults, but settings keep
+   what can still be read of blocked/hidden/ask apps, always private, spending limits, "never/ask" for the mouse, and
+   memory or history turned off. Never anything that loosens (`allow`, Allow everything, questions off).
+3. Locked and staying so: the copy is used and the file left alone. Nothing is saved over a file this run never read
+   (`NotRead`); a workflow change says "Nothing was changed. Try again in a moment."
+4. One notice about 4 s after the start (`app.py`), in five languages: what was restored, or that settings were reset
+   and which protections to check, with a button to Settings > Safety. Nothing on a first run.
+5. One bad entry no longer loses the others (apps, workflows, connections, memory lines); a workflow or connection
+   that has to be left out is first kept in a `.damaged-` file.
+6. Deleting: "Clear" memory removes the file, its copy, damaged files and leftovers; a line removed later also takes a
+   damaged file that holds it. A memory cleared by 0.5.4 (which knows of no copy) does not return. "Remove my data"
+   takes everything, now also `connections.json` in a portable (VOXLING_HOME) folder, which it used to leave.
+**Checked:** both audit scripts; a folder written in turns by the real 0.5.4 code and this one; the move from a Vayke
+folder, also with a damaged file; real Windows locks; a process killed while saving. A settings save takes about 12 ms
+instead of 1 ms (the flush to disk), and nothing when nothing changed.
+**Not done:** `ui_state.json` (tips, last page) and the spending ledger keep their own code; the ledger already skips a
+damaged line.
+
 ## 2026-12-22: Job worker follow-ups: no "done" before the check, a task record, a second request joins, neon as an option
 Status: Fixed, merged and pushed (22 Dec 2026). Full suite after each commit passed; on merged main: 8633 passed, 25 skipped.
 **Seen** (21 Dec 21:41–21:52, `voxling.log` from line 5180): the voice said "I have scheduled it" before the request

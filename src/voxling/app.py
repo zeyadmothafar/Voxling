@@ -100,7 +100,7 @@ def _tell_legacy_running() -> None:
         for name in (APP_NAME, *LEGACY_APP_NAMES):  # read in place: nothing is moved while Vayke runs
             path = roaming_root() / name / "settings.json"
             if path.is_file():
-                language = load_settings(path).ui_language
+                language = load_settings(path, repair=False).ui_language
                 break
         i18n.set_language(i18n.resolve(language))
         text = i18n.tr(LEGACY_RUNNING)
@@ -133,6 +133,74 @@ def _after_rename() -> None:
             log.info("rename: replaced the Vayke start-with-Windows entry with Voxling's")
     except Exception:
         log.warning("could not replace the old start-with-Windows entry", exc_info=True)
+
+
+# What the user reads when a file of theirs was damaged (core.safe_file): what happened, then what to do.
+_PROTECTIONS_HINT = N_("Check your blocked apps, private mode and spending limits, and \"Ask before risky actions\" "
+                       "in Settings > Safety. Voxling kept what it could still read of them.")
+_KEPT_HINT = N_("The damaged file is kept in Voxling's data folder.")
+_RESTART_HINT = N_("Nothing is lost. Quit Voxling (right-click its icon in the system tray) and start it again.")
+SAVED_FILE_NOTICES: dict[tuple[str, str], tuple[str, str]] = {
+    ("settings", "reset"): (N_("Your settings file was damaged, so Voxling reset it."), _PROTECTIONS_HINT),
+    ("settings", "locked"): (N_("Another program is using your settings file, so Voxling started with new settings "
+                                "for now."), _RESTART_HINT),
+    ("connections", "locked"): (N_("Another program is using the file with your connected apps, so they are off for "
+                                   "now."), _RESTART_HINT),
+    ("settings", "restored"): (N_("Your settings file was damaged. Voxling restored your settings from its copy."), ""),
+    ("workflows", "reset"): (N_("The file with your workflows was damaged and there was no copy to restore, so your "
+                                "list of workflows is empty."), _KEPT_HINT),
+    ("workflows", "restored"): (N_("The file with your workflows was damaged. Voxling restored them from its copy."),
+                                ""),
+    ("memory", "reset"): (N_("The file with your saved preferences was damaged and there was no copy to restore, so "
+                             "Voxling's memory is empty."), _KEPT_HINT),
+    ("memory", "restored"): (N_("The file with your saved preferences was damaged. Voxling restored them from its "
+                                "copy."), ""),
+    ("connections", "reset"): (N_("The file with your connected apps was damaged and there was no copy to restore, so "
+                                  "they are off. Turn them on again in Settings > Connections."), ""),
+    ("connections", "restored"): (N_("The file with your connected apps was damaged. Voxling restored them from its "
+                                     "copy."), ""),
+}
+SAVED_FILE_NOTICE_MS = 4000  # after the start's own notices: Windows shows one notification every few seconds
+
+
+def _check_saved_files() -> None:
+    """Read the workflows and the memory once at start (settings and connections are read anyway), so a damaged
+    file is repaired and told about now, not in the middle of a request."""
+    try:
+        from .brain import memory, workflows
+
+        workflows.WorkflowStore().all()
+        memory.check_file()
+    except Exception:
+        log.warning("could not check the saved files", exc_info=True)
+
+
+def saved_files_notice(events: list[tuple[str, str]]) -> tuple[str, str] | None:
+    """One notice (message, hint) for everything found: Windows shows only one notification at a time.
+    What needs the user first (the order of ``SAVED_FILE_NOTICES``), and its hint."""
+    from .core.text import join
+
+    found = [SAVED_FILE_NOTICES[e] for e in SAVED_FILE_NOTICES if e in events]
+    if not found:
+        return None
+    messages = [message for message, _hint in found]
+    return (messages[0] if len(messages) == 1 else join(*messages)), next((hint for _m, hint in found if hint), "")
+
+
+def _tell_saved_files(bridge) -> None:
+    """Show what ``core.safe_file`` found: together for the start, then each as it happens."""
+    from .core import safe_file
+
+    notice = saved_files_notice(safe_file.take_events())
+    if notice is not None:
+        bridge.notice.emit("warn", *notice)
+
+    def later(kind: str, what: str) -> None:  # from any thread: a Qt signal carries it over
+        one = saved_files_notice([(kind, what)])
+        if one is not None:
+            bridge.notice.emit("warn", *one)
+
+    safe_file.listen(later)
 
 
 def _show_running() -> None:
@@ -459,6 +527,10 @@ def main(argv: list[str] | None = None) -> int:
         except Exception:
             log.exception("shutdown after a failed start failed")
         raise
+
+    _check_saved_files()
+    if tray is not None:
+        QTimer.singleShot(SAVED_FILE_NOTICE_MS, lambda: _tell_saved_files(bridge))
 
     def quit_now() -> None:
         # Qt cancels a quit if any window refuses to close. Make sure none can:

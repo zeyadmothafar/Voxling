@@ -4,7 +4,8 @@
 touch) holds only switches and server definitions: which servers are on, whether
 the user allowed servers of their own, those servers' addresses or programs, and the
 programs the user said yes to starting (``programs``).
-No token, key or password is ever written there.
+No token, key or password is ever written there. It is loaded and saved through ``core.safe_file``: a copy is
+kept beside it (``connections.json.bak``), and a damaged file is set aside, never written over.
 
 Sign-in material (OAuth tokens, the OAuth client registration, a personal access
 token) lives in Windows Credential Manager through Voxling's ``SecretStore``, under
@@ -16,13 +17,12 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
-import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..core import safe_file
 from ..core.config import config_dir
 from ..core.text import N_
 from .catalog import QUESTION, RENAMED, Catalog, ServerSpec, cli_preset
@@ -31,7 +31,6 @@ log = logging.getLogger("voxling.connections.store")
 
 CHUNK = 1200  # characters per Credential Manager entry (the limit is 1280)
 MAX_CHUNKS = 16
-_lock = threading.Lock()
 
 
 def config_path() -> Path:
@@ -51,6 +50,7 @@ class ConnectionsConfig:
     # and its fields}, so the page shows them in the user's language
     notices: list[dict[str, str]] = field(default_factory=list)
     migrated: bool = field(default=False, compare=False)  # load_config changed something: save it
+    left_out: bool = field(default=False, compare=False)  # an entry could not be used: the next save keeps the old file
 
     def catalog(self) -> Catalog:
         return Catalog(own=list(self.own), allow_own=self.allow_own, apps=dict(self.apps))
@@ -67,14 +67,11 @@ class ConnectionsConfig:
 
 
 def load_config(path: Path | None = None) -> ConnectionsConfig:
-    """The saved switches; anything unreadable falls back to everything off."""
+    """The saved switches; a damaged file gives its copy, and without one everything is off."""
     p = path or config_path()
     cfg = ConnectionsConfig()
-    try:
-        raw = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return cfg
-    if not isinstance(raw, dict):
+    raw = safe_file.load(p, "connections", rescue=lambda _damaged: {}).data
+    if raw is None:
         return cfg
     if isinstance(raw.get("enabled"), dict):
         cfg.enabled = {str(k): v for k, v in raw["enabled"].items() if isinstance(v, bool)}
@@ -88,13 +85,17 @@ def load_config(path: Path | None = None) -> ConnectionsConfig:
         cfg.notices = [{str(k): str(v)[:200] for k, v in n.items()} for n in raw["notices"][:10]
                        if isinstance(n, dict) and n.get("text") in (MIGRATED_TO_PRESET, MIGRATED_TO_CLI)]
     for item in raw.get("own", []) if isinstance(raw.get("own"), list) else []:
-        item = _migrate(item, cfg)
-        if item is None:
-            continue
-        spec = ServerSpec.from_json(item)
+        try:
+            item = _migrate(item, cfg)
+            if item is None:
+                continue
+            spec = ServerSpec.from_json(item)
+        except (TypeError, ValueError, AttributeError, OverflowError):  # one damaged entry does not lose the others
+            spec = None
         if spec is not None and all(s.id != spec.id for s in cfg.own):
             cfg.own.append(spec)
         elif spec is None:
+            cfg.left_out = True
             log.warning("a server of the user's own in connections.json was not usable and is ignored")
     _rename(cfg)
     return cfg
@@ -198,11 +199,15 @@ def _migrate(item: Any, cfg: ConnectionsConfig) -> Any:
 
 
 def save_config(cfg: ConnectionsConfig, path: Path | None = None) -> None:
+    """Write the switches and their copy. Raises ``OSError`` when they could not be saved."""
     p = path or config_path()
-    with _lock:
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(cfg.to_json(), indent=2, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, p)
+    if cfg.left_out:
+        try:
+            safe_file.set_aside(p)
+        except FileNotFoundError:
+            pass
+        cfg.left_out = False
+    safe_file.save(p, cfg.to_json())
 
 
 class Vault:

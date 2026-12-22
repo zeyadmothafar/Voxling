@@ -122,7 +122,7 @@ def run_doctor() -> int:
         print("\nFix the problem above first: the other checks need those parts.")
         return 1
     _install(r)
-    settings = load_settings()
+    settings = load_settings(repair=False)  # only looks: Voxling repairs a damaged file when it starts, and says so
     r.ok("Settings folder", str(config_dir()))
     r.ok("Data folder", str(data_dir()))
 
