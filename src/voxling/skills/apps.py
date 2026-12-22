@@ -43,6 +43,7 @@ from voxling.core.text import N_, fmt, marked
 from voxling.core.types import ActionResult, Rect, WindowInfo
 from voxling.win.shell import _WELL_KNOWN, _key, app_query, classify_target, clean_target, looks_like_path
 
+from . import new_window
 from .base import SAFE, FunctionSkill, Risk, SkillContext, SkillResult, UnsafePath, register
 
 log = logging.getLogger("voxling.skills.apps")
@@ -50,6 +51,7 @@ log = logging.getLogger("voxling.skills.apps")
 TITLE_CHARS = 60
 MAX_LISTED = 40
 CLOSE_WAIT_S = 2.0
+OPENING_WAIT_S = 8.0  # how long "maximise it" waits for the window of an app that is only just starting
 
 # --------------------------------------------------------------------------- the backend
 
@@ -147,7 +149,26 @@ def backend() -> AppsBackend:
 # --------------------------------------------------------------------------- pure helpers
 
 _FRONT_WORDS = frozenset({"", "this", "this window", "this app", "current", "current window", "the window",
-                          "front", "front window", "active", "active window", "it", "foreground"})
+                          "front", "front window", "active", "active window", "it", "foreground", "that",
+                          "that window", "that app", "this one", "that one", "the current window", "window",
+                          "the front window", "the active window", "the window in front", "the app in front",
+                          # what a model passes on in the user's own language
+                          "هذا", "هذه", "ده", "دي", "النافذة", "الشباك", "هذه النافذة", "هذا الشباك", "النافذة دي",
+                          "الشباك ده", "النافذة الحالية", "البرنامج ده", "هذا البرنامج",
+                          "esta ventana", "la ventana", "esto", "cette fenêtre", "la fenêtre", "ça",
+                          "dit venster", "het venster", "dit"})
+# "the app you opened", "the Excel you just opened", "the one Voxling started"; "الاكسل اللي فتحته"
+_OPENED = re.compile(r"(?P<what>.*?)\s*\b(?:that |which )?(?:you|voxling)(?:'ve| have)?(?: just)? "
+                     r"(?:opened|started|launched|made|created)(?: (?:just now|earlier|before|for me))?|"
+                     r"(?P<what_ar>.*?)\s*(?:اللي|الذي|التي)\s+(?:انت\s+)?فتحت(?:ه|ها|يه|يها)?(?:\s+\S+)?", re.I)
+# Words for what an app shows, to its programs: "the spreadsheet", "the Book1 workbook".
+_KIND_WORDS: dict[str, tuple[str, ...]] = {
+    "spreadsheet": ("excel",), "workbook": ("excel",), "sheet": ("excel",),
+    "document": ("winword",), "doc": ("winword",),
+    "presentation": ("powerpnt",), "deck": ("powerpnt",), "slides": ("powerpnt",),
+    "browser": ("chrome", "msedge", "brave", "firefox", "opera", "vivaldi", "chromium", "arc"),
+}
+_NOISE_WORDS = frozenset({"the", "my", "a", "an", "window", "app", "application", "program", "file", "one", "what", "new", "last"})
 
 # Names people say -> process names of the windows they mean.
 _EXTRA_ALIASES: dict[str, tuple[str, ...]] = {
@@ -306,6 +327,46 @@ def match_windows(query: str, windows: list[WindowInfo]) -> tuple[list[WindowInf
     return [], ""
 
 
+def _local_name(text: str) -> str:
+    """The name Windows knows for an app named in the user's language ("الإكسل" -> "excel"), else ""."""
+    from voxling.core.instant import normalise
+    from voxling.core.instant_phrases import LANGUAGES
+
+    want = normalise(text)
+    forms = {want, want.removeprefix("ال")}
+    for lang in LANGUAGES.values():
+        for name, known in lang.app_names.items():
+            if normalise(name) in forms:
+                return known
+    return ""
+
+
+def find_windows(name: str, windows: list[WindowInfo]) -> tuple[list[WindowInfo], str]:
+    """``match_windows``, and when that finds nothing, the other ways people name a window: an app's name in their
+    language, a document by its file name although Windows hides the extension ("Sales.xlsx" is "Sales - Excel"), what
+    it shows ("the browser", "the Book1 spreadsheet"). For actions that lose nothing; closing goes by the first."""
+    found, how = match_windows(name, windows)
+    if found:
+        return found, how
+    text = clean_target(name)
+    if known := _local_name(text):
+        found, how = match_windows(known, windows)
+        if found:
+            return found, how
+    base = os.path.basename(text.replace("\\", "/"))
+    if (stem := re.sub(r"\.[a-z]{2,5}$", "", base, flags=re.I)) and stem != text:
+        found, how = match_windows(stem, windows)
+        if found:
+            return found, how
+    words = _key(text).split()
+    kinds = {p for w in words for p in _KIND_WORDS.get(w, ())}
+    rest = [w for w in words if w not in _NOISE_WORDS and w not in _KIND_WORDS]
+    pool = [w for w in windows if not w.own and (not kinds or w.app.lower() in kinds)]
+    if rest and len(rest) < len(words):
+        return match_windows(" ".join(rest), pool)
+    return (pool, "app") if kinds and not rest and pool else ([], "")
+
+
 # Whole sentences per state, so every language can order the words its own way.
 _STATE_SENTENCES = {
     "minimize": N_("Minimise {target}."),
@@ -433,6 +494,7 @@ def outer_from_frame(target: Rect, outer: Rect, frame: Rect) -> Rect:
 # --------------------------------------------------------------------------- Windows backend
 
 _GWL_STYLE, _GWL_EXSTYLE = -16, -20
+_WS_THICKFRAME, _WS_MAXIMIZEBOX = 0x00040000, 0x00010000
 _WS_EX_TOPMOST = 0x00000008
 _WS_EX_TOOLWINDOW = 0x00000080
 _WS_EX_APPWINDOW = 0x00040000
@@ -447,6 +509,15 @@ _MONITORINFOF_PRIMARY = 1
 _PROCESS_TERMINATE = 0x0001
 _SKIP_CLASSES = frozenset({"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
                            "Windows.UI.Core.CoreWindow", "NotifyIconOverflowWindow"})
+
+
+_WPF_RESTORETOMAXIMIZED = 0x2
+
+
+class _WINDOWPLACEMENT(ctypes.Structure):
+    _fields_ = [("length", wintypes.UINT), ("flags", wintypes.UINT), ("showCmd", wintypes.UINT),
+                ("ptMinPosition", wintypes.POINT), ("ptMaxPosition", wintypes.POINT),
+                ("rcNormalPosition", wintypes.RECT)]
 
 
 class _MONITORINFOEXW(ctypes.Structure):
@@ -481,6 +552,7 @@ class _W32:
         proto(u, "GetWindowRect", [H, ctypes.POINTER(wintypes.RECT)], B)
         proto(u, "PostMessageW", [H, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM], B)
         proto(u, "ShowWindowAsync", [H, I], B)
+        proto(u, "GetWindowPlacement", [H, ctypes.POINTER(_WINDOWPLACEMENT)], B)
         proto(u, "SetWindowPos", [H, H, I, I, I, I, wintypes.UINT], B)
         proto(u, "EnumDisplayMonitors", [wintypes.HDC, ctypes.POINTER(wintypes.RECT), self.MONITORENUMPROC,
                                          wintypes.LPARAM], B)
@@ -600,6 +672,27 @@ class WindowsAppsBackend:
     def is_topmost(self, hwnd: int) -> bool:
         return bool(_api().GetWindowLongPtr(hwnd, _GWL_EXSTYLE) & _WS_EX_TOPMOST)
 
+    def comes_back_as(self, hwnd: int) -> str:
+        """normal | maximized: what the window is, or, minimised, what it is when it comes back."""
+        p = _WINDOWPLACEMENT()
+        p.length = ctypes.sizeof(p)
+        if self.placement(hwnd) == "minimized" and _api().user32.GetWindowPlacement(hwnd, ctypes.byref(p)):
+            return "maximized" if p.flags & _WPF_RESTORETOMAXIMIZED else "normal"
+        return "maximized" if self.placement(hwnd) == "maximized" else "normal"
+
+    def window_class(self, hwnd: int) -> str:
+        return self._class(hwnd)
+
+    def can_fill(self, hwnd: int) -> bool:
+        """Can this window be maximised? Its own style says so: a dialog or a tool of a fixed size has no maximise
+        box (and maximising it by force would only stretch its frame)."""
+        want = _WS_THICKFRAME | _WS_MAXIMIZEBOX
+        return _api().GetWindowLongPtr(hwnd, _GWL_STYLE) & want == want
+
+    def owner(self, hwnd: int) -> int:
+        """The window a dialog belongs to (0: none)."""
+        return int(_api().user32.GetWindow(hwnd, _GW_OWNER) or 0)
+
     def screens(self) -> list[Screen]:
         from voxling.win.dpi import ensure_dpi_aware, monitor_scale
 
@@ -688,6 +781,7 @@ class WindowsAppsBackend:
 
     def show(self, hwnd: int, state: str) -> bool:
         self._guard(hwnd)
+        new_window.hands_off(hwnd)
         u = _api().user32
         command = {"minimize": _SW_SHOWMINNOACTIVE, "maximize": _SW_MAXIMIZE, "restore": _SW_RESTORE,
                    "show": _SW_SHOWNOACTIVATE}[state]
@@ -707,6 +801,7 @@ class WindowsAppsBackend:
         from voxling.win.dpi import ensure_dpi_aware
 
         self._guard(hwnd)
+        new_window.hands_off(hwnd)
         L = _api()
         u = L.user32
         ensure_dpi_aware()
@@ -777,11 +872,15 @@ class WindowsAppsBackend:
         # otherwise be loaded by the app that opens it.
         info.lpDirectory = os.path.dirname(os.path.abspath(target)) or None
         info.nShow = 1  # SW_SHOWNORMAL
+        follow = getattr(self.shell, "_follow", None)
+        follow = follow("exe", target) if callable(follow) else None
         with sh._Com():
             ok = L.shell32.ShellExecuteExW(ctypes.byref(info))
             err = ctypes.get_last_error()
         if not ok:
             raise ctypes.WinError(err or 1)
+        if follow is not None:
+            follow.start()
 
 
 def _shortcut_target(lnk: str) -> tuple[str, str]:
@@ -834,11 +933,18 @@ def _front_check(b: AppsBackend, w: WindowInfo) -> tuple[bool | None, str]:
     return False, f"{front.app or 'another window'} is in front, not {_app(w)}"
 
 
-def _placement_check(b: AppsBackend, w: WindowInfo, state: str) -> tuple[bool | None, str]:
+def _placement_check(b: AppsBackend, w: WindowInfo, state: str, before: str = "") -> tuple[bool | None, str]:
+    """``before``: how it was. A minimised window goes back to what it was before that, a maximised one to normal."""
     now = b.placement(w.hwnd)
     want = {"minimize": "minimized", "maximize": "maximized"}.get(state)
-    ok = now == want if want else now != "minimized"
+    ok = now == want if want else now != "minimized" and not (before == now == "maximized")
     return ok, f"{_app(w)} reads {now}"
+
+
+def _filled_check(b: AppsBackend, w: WindowInfo, screen: Screen) -> tuple[bool | None, str]:
+    ok, seen = _placement_check(b, w, "maximize")
+    there, where = _display_check(b, w, screen)
+    return bool(ok and there), f"{seen}; {where}"
 
 
 def _frame_check(b: AppsBackend, w: WindowInfo, rect: Rect) -> tuple[bool | None, str]:
@@ -915,6 +1021,51 @@ def _targets(b: AppsBackend, target: str | None) -> tuple[list[WindowInfo], str]
     return match_windows(text, b.windows())
 
 
+def _wait_opening(names: set[str] | None) -> None:
+    """An app Voxling started a moment ago has no window yet: "open Excel and maximise it"."""
+    end = time.monotonic() + OPENING_WAIT_S
+    while new_window.opening(names) and time.monotonic() < end:
+        time.sleep(0.05)
+
+
+def _opened_window(b: AppsBackend) -> WindowInfo | None:
+    hwnd = new_window.last_opened()
+    w = b.window_info(hwnd) if hwnd and b.is_window(hwnd) else None
+    return w if w is not None and not w.own else None
+
+
+def _named(b: AppsBackend, target: str | None) -> tuple[list[WindowInfo], str]:
+    """The windows meant, front first, for actions that lose nothing: also "the app you opened", a document's name, a
+    name in the user's language; and the window of an app that is only just starting."""
+    text = clean_target(str(target or ""))
+    if text.lower() in _FRONT_WORDS:
+        if new_window.opening():  # "open Excel, then maximise it": it is the one on its way, not the one in front
+            _wait_opening(None)
+            opened = _opened_window(b)
+            if opened is not None:
+                return [opened], "front"
+        return _targets(b, target)
+    m = _OPENED.fullmatch(text)
+    if m:
+        what = clean_target(m.group("what") or m.group("what_ar") or "")
+        _wait_opening(None)
+        opened = _opened_window(b)
+        plain = not what or not [x for x in _key(what).split() if x not in _NOISE_WORDS] or what in (
+            "البرنامج", "النافذة", "الشباك", "التطبيق")
+        found, how = ([], "") if plain else find_windows(what, b.windows())
+        if opened is not None and (plain or any(w.hwnd == opened.hwnd for w in found)):
+            return [opened], "title"
+        return found, how
+    found, how = find_windows(text, b.windows())
+    if not found:
+        name = _local_name(text) or app_query(text)
+        names = set(APP_ALIASES.get(name, ())) | {name.replace(" ", "")}
+        if new_window.opening(names):
+            _wait_opening(names)
+            found, how = find_windows(text, b.windows())
+    return found, how
+
+
 def _no_match(target: str | None) -> SkillResult:
     text = clean_target(str(target or ""))
     if not text or text.lower() in _FRONT_WORDS:
@@ -929,7 +1080,7 @@ def _elevated(w: WindowInfo) -> SkillResult:
 
 def _one(b: AppsBackend, target: str | None) -> tuple[WindowInfo | None, SkillResult | None]:
     """The single window to act on (the front-most match)."""
-    found, _how = _targets(b, target)
+    found, _how = _named(b, target)
     if not found:
         return None, _no_match(target)
     w = found[0]
@@ -967,8 +1118,8 @@ def _obj(properties: dict[str, Any], required: list[str] | None = None) -> dict[
     return schema
 
 
-_TARGET = {"type": "string", "description": "App name (e.g. 'chrome'), words from a window title, or '#<id>' from "
-                                            "apps.list. Empty: the window in front."}
+_TARGET = {"type": "string", "description": "App name (e.g. 'chrome'), a document's name, words from a window title, "
+                                            "or '#<id>' from apps.list. Empty: the window in front."}
 _DISPLAY = {"type": "string", "description": "current (default), primary, next, previous, left, right, or a "
                                              "display number."}
 
@@ -1286,6 +1437,58 @@ def _restored_check(b: AppsBackend, hwnds: list[int]) -> tuple[bool | None, str]
 
 
 _STATES = ("minimize", "maximize", "restore")
+# The other words models use for them ("state": "maximized" was refused, and cost the user a second try).
+_STATE_WORDS = {
+    "minimize": "minimize minimise minimized minimised min hide hidden iconify",
+    "maximize": "maximize maximise maximized maximised max full full_screen fullscreen fill whole bigger",
+    "restore": "restore restored normal unmaximize unmaximise unminimize unminimise back put_back previous original "
+               "windowed show",
+}
+_STATE_OF = {word: state for state, words in _STATE_WORDS.items() for word in words.split()}
+
+
+def _state_of(raw: Any) -> str:
+    word = re.sub(r"[\s\-]+", "_", str(raw or "").strip().lower())
+    return _STATE_OF.get(word) or _STATE_OF.get(word.replace("_window", "").replace("_screen", ""), "")
+
+
+# Where a window was before Voxling moved it, so that "put it back" also undoes a half or another screen.
+_was: dict[int, dict[str, Any]] = {}
+
+
+def _remember(b: AppsBackend, place: dict[str, Any] | None) -> None:
+    if place is None:
+        return
+    try:
+        args = dict(place["args"], put=b.frame_rect(int(place["args"]["hwnd"])))
+    except Exception:  # noqa: BLE001 - "put it back" then does what Windows' own Restore does
+        return
+    with _minimised_lock:
+        if len(_was) > 64:
+            _was.clear()
+        _was[int(args["hwnd"])] = args
+
+
+def _place_before(b: AppsBackend, hwnd: int) -> dict[str, Any] | None:
+    """Where it was before Voxling moved it, while it still is where Voxling put it."""
+    with _minimised_lock:
+        was = _was.pop(hwnd, None)
+    if was is None or was.get("placement") not in ("normal", "maximized"):
+        return None
+    return was if all(abs(x - y) <= _FRAME_SLACK for x, y in zip(b.frame_rect(hwnd), was["put"])) else None
+
+
+def _can_fill(b: AppsBackend, hwnd: int) -> bool:
+    ask = getattr(b, "can_fill", None)
+    return bool(ask(hwnd)) if callable(ask) else True
+
+
+def _owner_of(b: AppsBackend, w: WindowInfo) -> WindowInfo | None:
+    """The app's window behind a dialog of a fixed size: "maximise it" with a message box open means the app."""
+    ask = getattr(b, "owner", None)
+    hwnd = int(ask(w.hwnd) or 0) if callable(ask) else 0
+    owner = b.window_info(hwnd) if hwnd else None
+    return owner if owner is not None and not owner.own and not owner.elevated and _can_fill(b, hwnd) else None
 
 
 def _place(b: AppsBackend, w: WindowInfo) -> dict[str, Any] | None:
@@ -1307,19 +1510,38 @@ def _back(result: SkillResult, *places: dict[str, Any] | None) -> SkillResult:
 
 
 def _window_state(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
-    state = str(args.get("state") or "")
+    state = _state_of(args.get("state"))
     if state not in _STATES:
-        return _fail("Unknown window state.", N_("Voxling can minimise, maximise or restore a window."))
+        return _fail("Unknown window state: use maximize, minimize or restore.",
+                     N_("Voxling can minimise, maximise or restore a window."))
     b = backend()
     w, problem = _one(b, args.get("target"))
     if problem:
         return problem
     assert w is not None
-    before = _place(b, w)
-    if b.show(w.hwnd, state):
+    if state == "maximize" and not _can_fill(b, w.hwnd):
+        owner = _owner_of(b, w)
+        if owner is None:
+            return _fail(f"{_app(w)} has a window of a fixed size: it cannot fill the screen.",
+                         fmt("{app} has a fixed size, so it cannot fill the screen.", app=w.app or "The window"))
+        w = owner
+    now, before = b.placement(w.hwnd), _place(b, w)
+    if state == "maximize" and now == "maximized":
+        return SkillResult(True, f"{_label(w)} already fills the screen.", _window_facts(w), verified=True,
+                           seen=f"{_app(w)} reads maximized")
+    was = _place_before(b, w.hwnd) if state == "restore" and now == "normal" else None
+    if was is not None:  # Voxling put it on a half or another screen
+        ok = b.move(w.hwnd, tuple(was["rect"]), raise_window=True)  # type: ignore[arg-type]
+        ok = b.show(w.hwnd, "maximize") if ok and was["placement"] == "maximized" else ok
+        if ok:
+            check = ((_placement_check, b, w, "maximize") if was["placement"] == "maximized"
+                     else (_frame_check, b, w, tuple(was["rect"])))
+            return _back(_read_back(SkillResult(True, f"Put {_label(w)} back where it was.", _window_facts(w)), *check),
+                         before)
+    elif b.show(w.hwnd, state):
         done = {"minimize": "Minimised", "maximize": "Maximised", "restore": "Restored"}[state]
         return _back(_read_back(SkillResult(True, f"{done} {_label(w)}.", _window_facts(w)), _placement_check, b, w,
-                                state), before)
+                                state, now), before)
     return _fail(f"{w.app} did not change.", fmt("{app} did not change.", app=w.app or "The window"))
 
 
@@ -1346,10 +1568,18 @@ def _arrange(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         return _bad_display(args.get("display"))
     rect = position_rect(screen.work, position)
     before = _place(b, w)
+    if position == "full" and _can_fill(b, w.hwnd):  # the whole screen is a maximised window, as a person makes it
+        data = {**_window_facts(w), "position": position, "display": screen.id}
+        if not new_window.fill(b, w.hwnd, screen):
+            return _fail(f"{w.app} did not change.", fmt("{app} did not change.", app=w.app or "The window"), **data)
+        _remember(b, before)
+        return _back(_read_back(SkillResult(True, f"Maximised {_label(w)} on display {screen.id}.", data),
+                                _filled_check, b, w, screen), before)
     ok = b.move(w.hwnd, rect, raise_window=True)
     data = {**_window_facts(w), "position": position, "display": screen.id, "rect": list(rect)}
     if not ok:
         return _fail(f"{w.app} did not move.", fmt("{app} would not move.", app=w.app or "The window"), **data)
+    _remember(b, before)
     return _back(_read_back(SkillResult(True, f"Put {_label(w)} on the {position.replace('_', ' ')} of display "
                                         f"{screen.id}.", data), _frame_check, b, w, rect), before)
 
@@ -1364,7 +1594,7 @@ def _snap_pair(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
         return problem
     assert left is not None and right is not None
     if left.hwnd == right.hwnd:
-        found, _how = _targets(b, args.get("right"))
+        found, _how = _named(b, args.get("right"))
         others = [w for w in found if w.hwnd != left.hwnd and not w.own and not w.elevated]
         if not others:
             return _fail("Both names mean the same window.", N_("Both names mean the same window. Name two windows."))
@@ -1382,6 +1612,8 @@ def _snap_pair(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     if not (ok_left and ok_right):
         stuck = left if not ok_left else right
         return _fail(f"{stuck.app} would not move.", fmt("{app} would not move.", app=stuck.app or "A window"), **data)
+    for place in before:
+        _remember(b, place)
     return _back(_read_back(SkillResult(True, f"{_label(left)} is on the left and {_label(right)} on the right of "
                                         f"display {screen.id}.", data), _frames_check, b,
                             [(left, left_rect), (right, right_rect)]), *before)
@@ -1415,6 +1647,7 @@ def _move_to_display(args: dict[str, Any], ctx: SkillContext) -> SkillResult:
     data = {**_window_facts(w), "display": screen.id}
     if not ok:
         return _fail(f"{w.app} did not move.", fmt("{app} would not move.", app=w.app or "The window"), **data)
+    _remember(b, before)
     return _back(_read_back(SkillResult(True, f"Moved {_label(w)} to display {screen.id}.", data), _display_check, b,
                             w, screen), before)
 
@@ -1485,7 +1718,7 @@ _skill(
     describe=lambda a: N_("List the open windows and apps."),
 )
 _skill(
-    "apps.front", "Which app and window is in front right now.",
+    "apps.front", "Name the window in front. Its app, title and state.",
     _obj({}),
     _front,
     describe=lambda a: N_("Say which window is in front."),
@@ -1497,8 +1730,11 @@ _skill(
     describe=lambda a: N_("Bring the minimised windows back.") if a.get("undo") else N_("Minimise all windows."),
 )
 _skill(
-    "apps.window_state", "Minimise, maximise or restore a window.",
-    _obj({"target": _TARGET, "state": {"type": "string", "enum": list(_STATES)}}, ["state"]),
+    # No enum for the state: a model that wrote "maximized" was refused, and had to call again (``_state_of``).
+    "apps.window_state", "Maximize, minimize, restore. A window by its app's name, its document's name, 'the app you "
+                         "opened', or the one in front ('it'). Full screen is maximize; 'put it back' is restore.",
+    _obj({"target": _TARGET, "state": {"type": "string", "description": "maximize, minimize, or restore (back to the "
+                                                                        "size and place it had)."}}, ["state"]),
     _window_state,
     describe=lambda a: fmt(_STATE_SENTENCES.get(str(a.get("state") or ""), N_("Change how {target} is shown.")),
                            target=_target_text(a)),
