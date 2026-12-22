@@ -167,6 +167,12 @@ draft releases.
 
 ### Fixed
 
+- **Emails keep their layout.** An email Voxling writes in Gmail or Outlook on
+  the web keeps its headings, paragraphs and lists, whatever its length and
+  language. "Translate this email to Arabic" and "make it right to left" work on
+  any email you have open, and leave its layout, links and signature as they
+  were. Right to left needs no Gmail setting any more, and Voxling checks it on
+  the screen.
 - **Long lists are readable.** In a list taller than the screen, such as the
   Gemini voices, the last names were drawn on top of the first ones. Every
   dropdown, and the tray menu on a small screen, is now one column that scrolls
