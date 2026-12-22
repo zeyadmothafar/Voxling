@@ -280,7 +280,7 @@ screen_job start ──► ScreenWorker (brain/screen_worker.py)
   computer-use model takes the step when the answer is unsure, "none of these",
   an error or later than 1.5 seconds; for typing, dragging, scrolling and keys;
   when several controls have that name; for buttons that agree, order, send, pay,
-  sign in, reset or clear, and the "OK" of a question; and right after a quick
+  sign in, share, call, reset or clear, and the "OK" of a question; and right after a quick
   press that did not do what that control does. The same press is never made
   twice from the same window, and a control that did nothing is not pressed by
   it again. After eight quick steps in a row the computer-use model has a look.

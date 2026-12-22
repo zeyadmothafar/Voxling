@@ -10,7 +10,7 @@ of these, or none of them?" with a probability in about 0.7 s.
 * the model is at least ``SURE_AT`` sure of it,
 * it is one that a single exact press works (``press_for``): invoke, select, toggle or expand through UI Automation,
 * pressing it is not something the screen model's own caution is for (``leave_to_model``): agreeing to terms, signing
-  in, ordering, sending, emptying or resetting something, the "OK" of a question,
+  in, ordering, sending, sharing, calling, ending a subscription, emptying or resetting something, the "OK" of a question,
 * no other control of the window has the same name (the "Remove" of every row), unless this one alone just came up.
 
 "None of these", not sure, an error, no answer within ``TIMEOUT_S``, no decision model: the screen model takes the
@@ -107,6 +107,25 @@ _CAREFUL = re.compile(
     r"vervangen|afsluiten|opnieuw (?:op)?starten|niet opslaan)\b|"
     r"(?<!\w)(?:اوافق|موافقه|قبول|السماح|سماح|تسجيل|اشتراك|اشترك|تثبيت|تاكيد|حجز|احجز|طلب|نشر|مسح|تفريغ|"
     r"سله المحذوفات|اعاده|استعاده|استبدال|تهيئه|ايقاف التشغيل|عدم الحفظ)(?!\w)")
+# What reaches other people, ends something with them, costs money later or cannot be taken back, and that the gate has no
+# word for. Only at the start of the name: "Call Sam" is one, the event "Team call, 8:00 PM" is not.
+_REACHES = re.compile(
+    r"(?:share|join|call|video call|start (?:recording|(?:a |the |my )?(?:call|meeting|(?:free )?trial))|record|leave|"
+    r"end (?:the )?(?:call|meeting)|hang up|invite|block|follow|unfollow|unfriend|unsubscribe|report|upgrade|"
+    r"cancel (?:my |the )?(?:subscription|plan|order|booking|reservation|membership)|continue to pay\w*|approve|reject|"
+    r"decline|grant|revoke|make (?:public|admin|owner)|run|open anyway|keep anyway|close without|wipe|forget|disconnect|"
+    r"withdraw|merge|print|upload|"
+    r"compartir|unir(?:se|me)|llamar|videollamada|grabar|salir de|finalizar|colgar|invitar|bloquear|seguir|"
+    r"dejar de seguir|cancelar (?:la |mi )?suscripcion|aprobar|rechazar|conceder|revocar|ejecutar|abrir de todos modos|"
+    r"cerrar sin|olvidar|desconectar|imprimir|subir|"
+    r"partager|rejoindre|appeler|enregistrer l'(?:ecran|appel)|quitter l\w*|mettre fin|raccrocher|inviter|bloquer|suivre|"
+    r"ne plus suivre|se desabonner|resilier|annuler (?:l'|mon |votre )abonnement|approuver|refuser|rejeter|accorder|"
+    r"revoquer|executer|ouvrir quand meme|fermer sans|ignorer les modifications|oublier|deconnecter|imprimer|televerser|"
+    r"delen|deelnemen|bellen|videogesprek|opnemen|verlaten|vergadering (?:verlaten|beeindigen)|ophangen|uitnodigen|"
+    r"blokkeren|volgen|ontvolgen|opzeggen|(?:annuleer|abonnement) \w+|goedkeuren|afwijzen|weigeren|toegang geven|"
+    r"intrekken|uitvoeren|toch openen|sluiten zonder|vergeten|verbinding verbreken|afdrukken|uploaden)\b|"
+    r"(?:مشاركه|انضمام|انضم|اتصال|مكالمه|مغادره|انهاء|دعوه|حظر|متابعه|الغاء (?:الاشتراك|المتابعه|الحظر)|رفض|منح|ترقيه|"
+    r"اغلاق (?:بدون|دون)|نسيان|قطع الاتصال|طباعه|رفع)(?!\w)")
 # "Yes", "OK", "Continue": what it agrees to is in the question above it, not in its name.
 _ANSWERS = frozenset("yes ok confirm continue نعم موافق تاكيد متابعه si aceptar confirmar continuar oui confirmer continuer "
                      "ja bevestigen doorgaan".split())
@@ -117,7 +136,8 @@ def leave_to_model(e: Element) -> bool:
     whoever chose it. Paying, sending and signing in are, with what they cost and who gets it."""
     name = consent.fold(e.name)
     return (not name or name in _ANSWERS or label_risk(e.name, e.role) not in ("", "delete")
-            or _CAREFUL.search(name) is not None)
+            or _CAREFUL.search(name) is not None
+            or e.role not in ("tab", "row", "cell") and _REACHES.match(name) is not None)  # a page or a line of a list opens
 
 
 def describe(e: Element, where: str, *, new: bool) -> str:

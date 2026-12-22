@@ -418,7 +418,9 @@ def test_a_no_to_that_question_ends_it():
 @pytest.mark.parametrize("name", [
     "Send", "Pay now", "Buy", "Place order", "Sign in", "I agree", "Accept all", "Install", "Reset settings", "OK", "Yes",
     "Don't save", "Empty Recycle Bin", "Shut down", "Akkoord", "Bevestigen", "Aceptar", "Vaciar papelera", "Accepter",
-    "Se connecter", "موافق", "إرسال", ""])
+    "Se connecter", "موافق", "إرسال", "", "Share", "Join now", "Call Sam", "Leave meeting", "Block", "Cancel subscription",
+    "Close without saving", "Run as administrator", "Compartir", "Cerrar sin guardar", "Partager", "Refuser", "Delen",
+    "Annuleer abonnement", "مشاركة", "حظر", "إلغاء الاشتراك"])
 def test_what_agrees_pays_sends_or_throws_away_is_the_screen_models_to_judge(name):
     e = Element(1, "button", name, actions=("invoke",))
     assert fp.leave_to_model(e)
@@ -428,7 +430,8 @@ def test_what_agrees_pays_sends_or_throws_away_is_the_screen_models_to_judge(nam
 
 
 @pytest.mark.parametrize("name", ["Save", "Apply", "Next", "Notifications", "Delete", "Open", "Wednesday 23", "Ordering",
-                                  "Opslaan", "Guardar", "Enregistrer", "حفظ"])
+                                  "Opslaan", "Guardar", "Enregistrer", "حفظ", "Team call, 8:00 PM to 8:45 PM",
+                                  "Sales report March 2026 v2", "Shared with me", "Close", "Cancel", "إلغاء"])
 def test_plain_buttons_and_a_deletion_the_gate_asks_about_are_not(name):
     assert not fp.leave_to_model(Element(1, "button", name, actions=("invoke",)))
 
