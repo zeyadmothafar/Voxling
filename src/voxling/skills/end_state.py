@@ -59,7 +59,6 @@ _PLACES = frozenset({"files.create_folder", "files.copy", "files.move", "files.r
 NOT_SEEN = frozenset({"command.run", "apps.install", "clipboard.set", "system.lock", "system.sleep", "system.shutdown",
                       "system.restart", "system.sign_out", "system.keep_awake", "system.do_not_disturb"})
 _GAVE_UP = frozenset({"asking", "declined", "practice", "off", "unknown"})  # nothing was tried
-_REFUSED = frozenset({"refused", "invalid"})  # stopped before it touched anything
 
 
 @dataclass
@@ -100,7 +99,7 @@ class Step:
             return skill_verdict(self.out)
         if self.name == "screen_job":
             return True if self.ok and self.out.get("status") == "done" else None
-        if self.name == "act":
+        if self.name in ("act", "confirm"):  # clicks and keys went out, also those the user said yes to
             return False if self.ok else None
         return None
 
@@ -210,8 +209,6 @@ def _made_good(later: Step, earlier: Step) -> bool:
     """``later`` did, and read back, what ``earlier`` left open."""
     if _FAMILY.get(later.name, later.name) != _FAMILY.get(earlier.name, earlier.name):
         return False
-    if str(earlier.out.get("status") or "") in _REFUSED:
-        return True  # the call was put right: it had touched nothing
     if later.name == earlier.name and json.dumps(later.args, sort_keys=True, default=str) == json.dumps(
             earlier.args, sort_keys=True, default=str):
         return True

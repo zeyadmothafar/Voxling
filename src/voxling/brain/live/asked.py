@@ -907,13 +907,23 @@ class Asked:
 
     def options_note(self) -> str:
         """Good options for the request that waits, when Voxling knows some; for a correction (``done_claim``)."""
-        held = self.held
-        if held is None or not held.news:
+        request = self.held.request if self.held is not None else self.lines[-1].text if self.lines else ""
+        if "news" not in things(fold(request)):
             return ""
-        return f"Good ones: {OFFERS.get(spoken_language(held.request) or 'en', OFFERS['en'])}."
+        return f"Good ones: {OFFERS.get(spoken_language(request) or 'en', OFFERS['en'])}."
+
+    def choosing(self) -> bool:
+        """The user is to choose first and has not: their latest words ask for suggestions, or a request is held for
+        them. True from those words on, before any tool call: the live model may announce a pick without one."""
+        if self.held is not None:
+            return not self.held.answers
+        line = self.lines[-1] if self.lines else None
+        return (line is not None and not line.used and self.tools.h.clock() - line.at <= KEEP_S
+                and asks_choice(line.text))
 
     def _waiting(self, held: Held, *, first: bool = False) -> dict:
-        some = f" {self.options_note()}" if held.news else ""
+        lang = spoken_language(held.request) or "en"
+        some = f" Good ones: {OFFERS.get(lang, OFFERS['en'])}." if held.news else ""
         if not first:
             note = ("Still nothing started: the user has not chosen yet. Answer what they just said, if anything, then "
                     "ask in one short sentence which option they want, and wait. Do no step of it before that.")

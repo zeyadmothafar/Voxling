@@ -167,8 +167,8 @@ NOT_DONE_TEXT = ("(Voxling: you said it is done, but the screen does not show it
                  "office.excel_chart_update for a chart, office.do for anything else in Office), else look at the screen first. Never say it is done "
                  "until a result or a check shows it.)")
 # The same "no" about a window that scrolls (``tools.PART_IN_VIEW``): finished work that is scrolled away looks exactly
-# like work that was never done (22 Dec 2026: 4 of 4 finished changes out of view got a confident no, 16 of 16 in
-# view, small, blurry or without readable controls got a yes). So it is looked for first, and never just done again.
+# like work that was never done (22 Dec 2026: 4 of 4 finished changes out of view got a confident no, 20 of 20 in
+# view, also small, blurry or without readable controls, got a yes). So it is looked for first, and never just done again.
 OUT_OF_VIEW_TEXT = ("(Voxling: you said it is done, but the part of the window in view does not show it: \"{request}\". {why}"
                     "The window scrolls, so it may be further up or down. First bring that place into view (or read it "
                     "with a skill) and check it. If it is there, tell the user it is done; if the place is in view and "
@@ -2033,10 +2033,8 @@ class LiveSession:
         """After an acting step: is it one the model must not call done (failed, unconfirmed, still running)?"""
         if job_worker.IN_WORKER.get():
             return  # a step of the worker's job: the job's outcome decides (``task_outcome``)
-        if isinstance(result, dict) and result.get("status") == "asking" and self._choosing():
-            # The user is to choose first: what comes now is an offer, so it has to be a question.
-            self._claim_state, self._claim_said, self._claim_fixed = done_claim.OFFER, "", False
-            self._claim_what = self.tools.asked.options_note()
+        if self._choosing():
+            self._expect_offer()  # the user is to choose first: whatever this step was, what comes now is an offer
             return
         if name == "task":
             if isinstance(result, dict) and result.get("started") is True and self._worker_running():
@@ -2084,8 +2082,13 @@ class LiveSession:
         self._claim_what = f"The check of the screen said: {why}" if why else ""
 
     def _choosing(self) -> bool:
-        """A request waits for the user's choice (``Asked.held``)."""
-        return getattr(getattr(self.tools, "asked", None), "held", None) is not None
+        """The user is to choose before the work starts, and has not (``Asked.choosing``)."""
+        choosing = getattr(getattr(self.tools, "asked", None), "choosing", None)
+        return bool(choosing()) if callable(choosing) else False
+
+    def _expect_offer(self) -> None:
+        self._claim_state, self._claim_said, self._claim_fixed = done_claim.OFFER, "", False
+        self._claim_what = self.tools.asked.options_note()
 
     def _watch_offer(self, *, ended: bool = False) -> None:
         """While a request waits for the user's choice, Voxling's words must offer it and ask. A sentence that says it
@@ -2640,6 +2643,8 @@ class LiveSession:
         if self._worker_running():  # the user asked something else while a job runs: it is still not done
             self._claim_state = done_claim.RUNNING
             self._claim_what = "Voxling's worker is still doing the job; its result comes when it ends."
+        elif self._choosing():
+            self._expect_offer()  # from their words on: a pick can be announced before any tool call
         self._job_gave_up_checked = False
         self._next_plan, self._strong_mark = None, None
         self.record_outcome("done")  # a new request: how the last one ended is no longer the end
@@ -3033,6 +3038,8 @@ class LiveSession:
                                 tools: int, out_before: int) -> None:
         from ..decide import Question, ask_or_none, yes_no_verdict
 
+        if request == self._job_request and self._choosing():
+            return  # it waits for the user's choice: nothing is left to do now, and no reminder may start it
         try:
             decider = self.d.decider()
         except Exception:
