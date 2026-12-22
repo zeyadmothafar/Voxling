@@ -565,6 +565,10 @@ class ScreenWorker:
             return await asyncio.to_thread(self.elements.act, element, action, arg)
         uia = {"collapse": "expand"}.get(action, action)
         text = action if action in ("expand", "collapse") else value
+        if action == "set_value" and value.strip():
+            # Filling a field is typing: Enter in a chat asks before it sends this (core/safety.py). Noted before the
+            # try, because a field can hold the text even when it reports a failure.
+            self.recent_text = f"{self.recent_text}\n{value}" if self.recent_text else value
         return await asyncio.to_thread(self.elements.act, element, uia, text)
 
     # ------------------------------------------------------------ one action

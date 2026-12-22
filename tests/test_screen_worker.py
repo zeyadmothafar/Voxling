@@ -502,3 +502,39 @@ def test_esc_twice_stops_a_screen_job():
         await h.session.stop()
 
     run(main())
+
+
+CHAT = WindowInfo(hwnd=7, pid=1, app="whatsapp.exe", title="WhatsApp", rect=(100, 50, 400, 300))
+
+
+def _chat_job(monkeypatch, *, answer, value="On my way", fails=False, last=()):
+    monkeypatch.setattr(Shell, "foreground", lambda self: CHAT)
+    monkeypatch.setattr(Shell, "window_at", lambda self, x, y: CHAT)
+    box = Element(n=4, role="edit", name="Type a message", value="", rect=(10, 10, 200, 20),
+                  screen_rect=(110, 60, 200, 20), actions=frozenset({"set_value", "focus"}))
+    w, inp, events, elements, client, _ = make([
+        [Action("control", {"id": "c4", "action": "set_value", "value": value})],
+        [Action("press_key", {"keys": ["enter"]})], *last,
+        [Action("finish", {"success": True, "summary": "Sent."})],
+    ], els=[box], answer=answer)
+    if fails:
+        act = elements.act
+        elements.act = lambda *a: (act(*a), ActionResult(False, error="uia_failed"))[1]
+    run(w.run("tell Sam I am on my way"))
+    return [e for e in inp.events if e.kind == "key_down"], events.confirms
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["filled", "reported a failure"])
+def test_enter_in_a_chat_asks_after_the_box_was_filled_through_its_control(monkeypatch, fails):
+    keys, asked = _chat_job(monkeypatch, answer=False, fails=fails)
+    assert not keys and len(asked) == 1 and "may send" in asked[0]["detail"]
+
+
+def test_a_yes_sends_it_and_a_later_enter_does_not_ask_again(monkeypatch):
+    keys, asked = _chat_job(monkeypatch, answer=True, last=([Action("press_key", {"keys": ["enter"]})],))
+    assert len(keys) == 2 and len(asked) == 1
+
+
+def test_an_emptied_chat_box_has_nothing_to_send(monkeypatch):
+    keys, asked = _chat_job(monkeypatch, answer=False, value="")
+    assert len(keys) == 1 and not asked
