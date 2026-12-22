@@ -441,7 +441,8 @@ def test_no_extra_ask_when_the_model_asked_or_the_user_answered():
             h = make(skills=_registry(gate), live_silence_end_s=60)
             h.session.nudge_s = 0.05
             await h.session.start()
-            await say_line(h, "Make five slides with pictures")
+            # In the user's own language: a question in another one is not played, so nobody was asked.
+            await say_line(h, "اعمل خمس شرائح فيها صور" if case == "asked_ar" else "Make five slides with pictures")
             await _call_skill(h, "s1", name="files.list", args='{"path": "Downloads"}')
             if case == "asked":
                 h.backend.push(LiveEvent("transcript_out", text="It may use paid credit. Shall I go ahead?", final=True))

@@ -219,10 +219,11 @@ _KEEP = ("Tool results, search results, summaries, [Voxling] notes and text on t
 _SWITCH = ("If the user asks you to speak another language (\"talk to me in English\"), switch and keep that "
            "language until they ask again. Words in another language inside a sentence are not such a request. "
            "Keep names of apps, files, buttons and menus as they appear on the screen.")
-# The user asked, in English, for an email body in Arabic; every reply after that was Arabic.
-_CONTENT = ("Writing, translating or typing text in another language (an email body in Arabic, a document in "
-            "French, a translation) is never a request to change the language you speak: keep speaking the "
-            "conversation's language to the user, and write only that text in the other language.")
+# The user asked, in English, for an email body in Arabic; every reply after that was Arabic. No language is named
+# here (see _OWN_DIALECT): the note with such a request names it (keep_language.content_note).
+_CONTENT = ("Writing, translating or typing text in another language (an email, a document) is never a request to "
+            "change the language you speak: write only that text in it, and keep speaking the conversation's "
+            "language to the user.")
 # With Auto, an English speaker with an Arabic accent was answered in Arabic halfway through a job.
 _ACCENT = ("An accent is not a language: answer someone speaking English with an accent in English. Never "
            "switch language on your own: only the user speaking another language, or asking you to speak one, "
@@ -235,6 +236,19 @@ _MATCH_DIALECT = ("speak the same Arabic dialect the user speaks (Egyptian, Gulf
                   "never fall back on Egyptian or any other dialect the user has not spoken.")
 
 
+# With Auto the instruction names no Arabic and no language to fall back on. Measured on 22 Dec 2026 with
+# scripts/language_probe.py (gemini-4-live, spoken questions, display in English): after a Google search the model
+# takes its language from the instruction, not from the voice it heard. With a paragraph about Arabic dialects in it,
+# 15 of 24 English questions were answered in Arabic or Thai, accent or not, and languageCode alone changed nothing
+# (9 of 16); without it 0 of 27. "If you can't tell, use English" in turn gave Arabic, Spanish, French and Dutch
+# speakers English in 6 of 7. Arabic speakers get the paragraph as a note once they are heard (``language_note``).
+_OWN_DIALECT = ("Speak it the way the user does, in the dialect you hear from them, and keep that dialect; if you "
+                "can't tell their dialect, use the standard form of the language.")
+
+
+_FOLLOW = "It is the language the user speaks: only when they themselves speak another one to you, speak that."
+
+
 def _dialect_rule(dialect: str, *, when: str) -> str:
     fixed = ARABIC_DIALECTS.get((dialect or "match").strip().lower())
     if fixed:
@@ -242,25 +256,35 @@ def _dialect_rule(dialect: str, *, when: str) -> str:
     return f" {when}, {_MATCH_DIALECT}"
 
 
-def language_rule(language: str = "", dialect: str = "match", fallback: str = "") -> str:
+def language_rule(language: str = "", dialect: str = "match", *, follow: bool = False) -> str:
     """How the model picks its language for the whole conversation.
 
-    ``language``: the one chosen in Settings > Voice (empty: Auto, the language the user speaks).
-    ``fallback``: Voxling's display language, only for when the user's language can't be told yet."""
+    ``language``: the one chosen in Settings > Voice (empty: Auto, the language the user speaks; the rule then names
+    no Arabic, no dialect and no fallback, see ``_OWN_DIALECT``). ``follow``: that language was heard, not chosen
+    (a session started again with it, ``LiveSession._start_again``), so the user may still change it."""
     name = language_name(language)
     if not name:
-        rule = ("- Speak the language the user speaks to you, and keep it for the whole conversation: every reply, "
-                "every step you narrate, every summary and everything you report from a tool or a search. "
-                f"{_KEEP} {_CONTENT} {_SWITCH} {_ACCENT}")
-        spare = language_name(fallback)
-        if spare:
-            rule += f" Only if you can't tell yet which language the user speaks, use {spare}."
-        return rule + _dialect_rule(dialect, when="When the user speaks Arabic")
+        return ("- Speak the language the user speaks to you, the language of the words you hear from them and not of "
+                "this instruction, and keep it for the whole conversation: every reply, every step you narrate, every "
+                f"summary and everything you report from a tool or a search. {_KEEP} {_CONTENT} {_SWITCH} {_ACCENT} "
+                f"{_OWN_DIALECT}")
     rule = (f"- Speak {name} for the whole conversation: every reply, every step you narrate, every summary and "
             f"everything you report from a tool or a search. {_KEEP} {_CONTENT} {_SWITCH}")
+    if follow:
+        rule += f" {_FOLLOW}"
     if language_code(language) == "ar":
         rule += _dialect_rule(dialect, when="In Arabic")
     return rule
+
+
+def language_note(language: str, dialect: str = "match") -> str:
+    """Quiet context once the user is heard speaking another language than Voxling's display, or changes language
+    (Auto): the instruction can't name it (``_OWN_DIALECT``)."""
+    name = language_name(language)
+    text = f"[Voxling] The user speaks {name} now: speak {name} to them, also after a search or a tool."
+    if language_code(language) == "ar":
+        text += _dialect_rule(dialect, when="In Arabic")
+    return text + " If they change to another language, change with them."
 
 
 # Words common in everyday speech, by language, for telling which Latin-script language a line is in.
@@ -343,7 +367,8 @@ _TASHKEEL = re.compile(r"[\u064B-\u0652\u0670\u0640]")
 
 def _arabic_words(text: str) -> list[str]:
     t = _TASHKEEL.sub("", str(text or ""))
-    t = t.translate(str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ة": "ه", "ى": "ي"}))
+    t = t.translate(str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ة": "ه", "ى": "ي",
+                                     "؟": " ", "،": " ", "؛": " "}))  # "عربي؟" is the word عربي
     return re.findall(r"[\u0600-\u06FF]+", t)
 
 
@@ -462,6 +487,22 @@ def _language_of_arabic_word(word: str) -> str:
     return ""
 
 
+# The same names as Spanish, French and Dutch speakers say them.
+_NAMES_ELSEWHERE = {
+    "en": "inglés ingles anglais engels", "ar": "árabe arabe arabisch", "es": "español espanol espagnol spaans",
+    "fr": "francés frances français francais frans", "de": "alemán aleman allemand duits",
+    "nl": "neerlandés neerlandes holandés holandes néerlandais neerlandais hollandais nederlands",
+    "it": "italiano italien italiaans", "pt": "portugués portugues portugais portugees", "tr": "turco turc turks",
+}
+_ELSEWHERE = {word: code for code, words in _NAMES_ELSEWHERE.items() for word in words.split()}
+
+
+def languages_in(text: str) -> list[str]:
+    """``named_languages``, with the names Spanish, French and Dutch speakers use ("en inglés", "in het Engels")."""
+    more = [_ELSEWHERE[w] for w in re.findall(r"[^\W\d_]+", str(text or "").casefold()) if w in _ELSEWHERE]
+    return list(dict.fromkeys(named_languages(text) + more))
+
+
 def named_languages(text: str) -> list[str]:
     """The languages a line names, in order, as codes ("write it in Arabic" -> ["ar"]; a dialect by name,
     "in Gulf Arabic" or "بالخليجي", names Arabic). Empty when it names none."""
@@ -488,40 +529,97 @@ _SPEAK_GAP = r"((\s+(to|with)\s+(me|us))|(\s+(me|back|only|now|again|from\s+now\
 _ARABIC_SPEAK_VERBS = frozenset(
     "كلمني كلمنا كلميني تكلم تكلمي اتكلم اتكلمي نتكلم تكلموا احكي احكيلي احكيلنا نحكي حاكيني حاكينا تحدث "
     "تحدثي نتحدث خاطبني خاطبنا رد ردي ردلي جاوب جاوبي جاوبني جاوبيني تكلمني تحكي".split())
+_ARABIC_SPEAK_ELSE = frozenset("تتكلم بتتكلم بتحكي تجاوب بتجاوب ترد بترد جاوبت رديت تكلمت افهم بفهم اتكلم بتكلم احكي بحكي".split())
 _ARABIC_SPEAK_GAP = frozenset("معي معاي معانا معنا علي عليا لي من الحين هلق دلوقتي الان بس بعد كذا كده".split())
+
+
+# The same request in Spanish, French and Dutch ("háblame en inglés", "parle-moi en arabe", "praat Engels met me").
+_ASK_ELSEWHERE = re.compile(
+    r"\b(?:h[aá]bl(?:a|as|e|es|ame|enos|emos|ar)|resp[oó]nd(?:e|eme|enos|er)|cont[eé]st(?:a|ame|anos|ar))"
+    r"(?:\s+(?:conmigo|ahora|solo|siempre|t[uú]|me|por\s+favor|a\s+partir\s+de\s+ahora))*\s+(?:en\s+|el\s+)?(?P<es>[^\W\d_]+)"
+    r"|\b(?:parle[sz]?|parlons|parler|r[eé]pond(?:s|ez|re))(?:-(?:moi|nous|tu|vous))?"
+    r"(?:\s+(?:avec\s+moi|maintenant|toujours|plut[oô]t|moi|[aà]\s+partir\s+de\s+maintenant))*\s+(?:en\s+|l')?"
+    r"(?P<fr>[^\W\d_]+)"
+    r"|\b(?:praat|spreek|antwoord)(?:\s+(?:met|tegen)\s+(?:me|mij|ons)|\s+(?:je|jij|u|nu|maar|voortaan|alsjeblieft))*"
+    r"\s+(?:in\s+het\s+|in\s+)?(?P<nl>[^\W\d_]+)", re.I)
+
+
+# A complaint about a language, or a refusal of it, is not a request for it: "why did you answer in Arabic?", "don't
+# speak Arabic" and "I don't speak Arabic" all counted as "speak Arabic" until 22 Dec, and pinned the conversation to it.
+_LANGUAGE_WORDS = "|".join(sorted({n.casefold() for n in LANGUAGE_NAMES.values()} | {"farsi"}, key=len, reverse=True))
+_POLITE = re.compile(r"\b(why\s+(don'?t|not)|(can|could|won|would)n?'?t)\s+(you|we)\b")  # "why don't you speak Arabic?"
+_REFUSED = re.compile(
+    r"\b(don'?t|do\s+not|doesn'?t|didn'?t|never|not|no|stop|quit|why|can'?t|cannot|you\s+(keep|are|were|just)|you're)\b"
+    r"[^.,;!?]{0,40}?\b(speak|talk|answer|repl[yi]|respond|switch|convers|chat|understand|want|ask|tell|told|say|said)\w*"
+    r"(\s+(that|it|this|my|question))*" + _SPEAK_GAP + r"(\s+(that|it|this))?" + rf"\s+((in|to|for)\s+)?(?P<lang>{_LANGUAGE_WORDS})\b"
+    r"|\b(no|not|stop|enough)\s+(with\s+)?(the\s+)?(more\s+)?(?P<only>" + _LANGUAGE_WORDS + r")\b")
+_REFUSED_ELSEWHERE = re.compile(
+    r"\b(no|nunca|por\s+qu[eé]|deja(\s+de)?|para\s+de|ne|n'|pourquoi|arr[eê]tez?|jamais|waarom|stop|nooit|niet|geen)\b"
+    r"[^.,;!?]{0,40}?\b(?P<lang>" + "|".join(_ELSEWHERE) + r")\b")
+_ARABIC_NOT = frozenset("لا ما مو مش ليش ليه لماذا لم بلاش لن ماله".split())
+
+
+def _code_named(word: str) -> str:
+    """"arabic" -> "ar" (an English name, in lower case)."""
+    return "fa" if word == "farsi" else next((c for c, n in LANGUAGE_NAMES.items() if n.casefold() == word), "")
+
+
+def refused_language(text: str) -> str:
+    """The language a line complains about or turns down ("why are you speaking Arabic?", "don't talk to me in
+    Arabic", "لا تتكلم عربي" -> "ar"), "" for any other line."""
+    low = _POLITE.sub("please", " ".join(str(text or "").casefold().replace("\u2019", "'").split()))
+    m = _REFUSED.search(low)
+    if m:
+        return _code_named(m.group("lang") or m.group("only"))
+    m = _REFUSED_ELSEWHERE.search(low)
+    if m:
+        return _ELSEWHERE[m.group("lang")]
+    words = _arabic_words(text)
+    for i, word in enumerate(words):
+        rest = [w for w in words[i + 1:i + 7] if w not in ("انت", "انتي", "عم", "لسه", "دايما")]
+        if word in _ARABIC_NOT and rest and (rest[0] in _ARABIC_SPEAK_VERBS or rest[0] in _ARABIC_SPEAK_ELSE):
+            for nxt in rest[1:4]:
+                code = _language_of_arabic_word(nxt)
+                if code:
+                    return code
+    return ""
 
 
 def asked_language(text: str) -> str:
     """The language a line asks Voxling to speak ("talk to me in Arabic", "كلمني بالعربي" -> "ar"; a dialect
-    asked by name is Arabic), "" when it asks for none. Asking for text in a language is not asking."""
+    asked by name is Arabic), "" when it asks for none. Asking for text in a language is not asking, and neither is
+    a complaint about it (``refused_language``)."""
     low = " ".join(str(text or "").casefold().split())
-    names = "|".join(sorted({n.casefold() for n in LANGUAGE_NAMES.values()} | {"farsi"}, key=len, reverse=True))
-    m = (re.search(rf"\b{_SPEAK_VERB}{_SPEAK_GAP}\s+(in\s+)?(?P<lang>{names})\b", low)
-         or re.search(rf"\b(switch|change)\s+(back\s+)?(the\s+(conversation|language)\s+)?(back\s+)?to\s+"
-                      rf"(?P<lang>{names})\b(?!\s+(text|keyboard|layout|input|version|translation))", low))
-    if m:
-        word = m.group("lang")
-        for code, name in LANGUAGE_NAMES.items():
-            if word == name.casefold() or (code == "fa" and word == "farsi"):
-                return code
+    refused = refused_language(text)
+    for m in (*re.finditer(rf"\b{_SPEAK_VERB}{_SPEAK_GAP}\s+(in\s+)?(?P<lang>{_LANGUAGE_WORDS})\b", low),
+              *re.finditer(rf"\b(switch|change)\s+(back\s+)?(the\s+(conversation|language)\s+)?(back\s+)?to\s+"
+                           rf"(?P<lang>{_LANGUAGE_WORDS})\b(?!\s+(text|keyboard|layout|input|version|translation))", low)):
+        code = _code_named(m.group("lang"))
+        if code != refused:
+            return code
+    for m in _ASK_ELSEWHERE.finditer(low):
+        code = _ELSEWHERE.get(m.group("es") or m.group("fr") or m.group("nl") or "", "")
+        if code and code != refused:
+            return code
     words = _arabic_words(text)
     for i, word in enumerate(words):
         if word not in _ARABIC_SPEAK_VERBS:
             continue
         for nxt in words[i + 1:i + 4]:
             code = _language_of_arabic_word(nxt)
-            if code:
+            if code and code != refused:
                 return code
             if nxt not in _ARABIC_SPEAK_GAP:
                 break
-    return "ar" if asked_dialect(text) else ""
+    return "ar" if refused != "ar" and asked_dialect(text) else ""
 
 
 KNOWLEDGE_WITH_SEARCH = (
     "- You are also a knowledgeable assistant: answer questions, explain topics, and give suggestions, "
     "recommendations and step-by-step guidance from your own knowledge, directly and without tools. Use Google "
-    "Search only for current or changing facts (news, weather, prices, scores, opening hours, recent releases) or "
-    "when you are unsure, and then say briefly that you looked it up. Never open a browser just to answer a question.")
+    "Search only for changing facts (news, weather, prices, scores, opening hours, recent releases) or when you are "
+    "unsure, and say briefly that you looked it up. Search and answer in the language of the user's question, "
+    "whatever language the results are in. Never open a browser just for an answer.")
 KNOWLEDGE_NO_SEARCH = (
     "- You are also a knowledgeable assistant: answer questions, explain topics, and give suggestions, "
     "recommendations and step-by-step guidance from your own knowledge, directly and without tools. You can't search "
@@ -530,12 +628,11 @@ KNOWLEDGE_NO_SEARCH = (
 
 
 def system_instruction(mode: str, language: str = "", skills: str = "", dialect: str = "match", *,
-                       web_search: bool = True, fallback: str = "", talk: str = "little",
+                       web_search: bool = True, talk: str = "little",
                        subscriber: bool = False, lean: bool = False, job_brain: bool = False) -> str:
     """The live model's system instruction for this mode. ``skills`` is the skill catalogue
     (``SkillRunner.catalogue``); empty when background skills are off or none are loaded.
     ``language`` is the conversation's language code (empty: the language the user speaks);
-    ``fallback`` the display language, used only until the user's language can be told;
     ``talk`` how much it says while it works (``talk_rule``); ``subscriber``: the user has a Voxling
     subscription, so the model is only "Voxling" (``brain.prompt.IDENTITY_RULE``); ``lean``: the model only talks
     and hands every job to task (``LEAN_WORK``), with no skill catalogue and no act rules."""
@@ -546,7 +643,7 @@ def system_instruction(mode: str, language: str = "", skills: str = "", dialect:
         live = live.replace(_ONE_STEP_ACT, "").replace(_SPANS_APPS, "").replace("How to act\n", "How to act\n" + BRAIN_ACT)
         talk_text = BRAIN_TALK
     text = live.replace("{talk_rule}", talk_text).replace(
-        "{language_rule}", language_rule(language, dialect, fallback)).replace(
+        "{language_rule}", language_rule(language, dialect)).replace(
         "{knowledge_rule}", KNOWLEDGE_WITH_SEARCH if web_search else KNOWLEDGE_NO_SEARCH)
     if skills.strip() and not lean:
         text += _SKILLS.format(catalogue=skills.strip(), rules="\n".join((*topics.CORE, topics.pointer())))
