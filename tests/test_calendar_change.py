@@ -582,12 +582,6 @@ def test_a_field_gets_the_new_time_in_its_own_form(shown, was, now, is_date, wan
     assert ch._plain(got) == ch._plain(want) and (is_date or got == want)
 
 
-def test_google_calendar_is_never_changed_here(monkeypatch):
-    desk = Desk(EventWindow([LATE]), monkeypatch, app="chrome", title="Google Calendar - Week")
-    out = desk.say(DELETE, when="today at 10 pm", action="delete")
-    assert not out["ok"] and "screen_job on Google Calendar" in out["summary"] and not desk.asked
-
-
 def test_making_an_event_needs_no_look(monkeypatch):
     args = {"title": TITLE, "when": "today at 10 pm"}
     ctx = SkillContext(settings=Settings(), opened_tabs={})

@@ -15,6 +15,9 @@ Here the event is found first, the user is asked once, and the calendar is looke
    pressed when the question said so; else the dialog is left and the user is asked again.
 4. **Look again** (``calendar_check.look``): deleted is said only when the event is gone from its day.
 
+Google Calendar has the same rules and questions on a page of its own kind (``google_calendar``); an email to the other
+people goes out only when the user asked for it.
+
 Classic Outlook goes through its object model: a deleted event or series is in Deleted Items; one of a series is an
 exception of it. A cancellation is sent only after the yes to the question that said so.
 
@@ -67,6 +70,7 @@ ONLY_THIS = N_("Only this one goes; the others stay.")  # tr: about one event of
 WHOLE_SERIES = N_("It repeats: every one of them goes.")  # tr: about a repeating event that is deleted whole
 GUESTS_TOLD = N_("Other people are in it: they are told that it is cancelled.")  # tr: about a meeting that is deleted
 MAYBE_TOLD = N_("Someone else made this meeting: they may be told that you took it off your calendar.")
+NO_EMAIL = N_("Other people are in it: it leaves their calendars too, and no email is sent.")  # tr: about a meeting that is deleted
 STAYS_THEIRS = N_("Someone else made this meeting: it only comes off your calendar.")
 
 # --------------------------------------------------------------------------- the calendar's words
@@ -503,7 +507,7 @@ def _within(inner: tuple, outer: tuple) -> bool:
     return outer[0] - 4 <= x <= outer[0] + outer[2] + 4 and outer[1] - 4 <= y <= outer[1] + outer[3] + 4
 
 
-_END = re.compile(r"\bend\b|\bends\b|\bfin\b|\beinde?\b|\bhasta\b|\bfinalizacion\b|النهايه|الانتهاء")
+_END = re.compile(r"\bend\b|\bends\b|\bfin\b|\beind(?:e|tijd|datum)?\b|\bhasta\b|\bfinalizacion\b|النهايه|الانتهاء")
 _TIME = re.compile(r"time|heure|hora|tijd|وقت")
 _DATE = re.compile(r"date|day|fecha|datum|تاريخ|jour|dia")
 
@@ -726,24 +730,34 @@ async def _plan(action: str, args: dict[str, Any], ctx: SkillContext) -> dict[st
     else:
         first = told["options"][0]
         title, days, at = first["title"], [date.fromisoformat(first["day"])], ""
-    app = cc._app(args, ctx, title) or ("outlook" if events._outlook_desktop() else "")
+    app = _calendar_of(args, ctx, title)
     which = told.get("which") or {"this": "this", "all": "all"}.get(str(args.get("series") or ""), "")
     if action == "change" and which == "all" and not told.get("which") and not _SAID_ALL.search(normalize(ctx.request)):
         which = ""  # changing asks no other question, so all of a series is the user's word, not the model's
     base = {"action": action, "app": app, "title": title, "day": days[0].isoformat(), "at": at, "which": which,
-            "yes": bool(told.get("yes"))}
+            "yes": bool(told.get("yes")), "tell": bool((told.get("chosen") or {}).get("tell"))}
     if action == "change" and not (args.get("new_when") or args.get("new_title")):
         return _error("Say what changes: new_when (the new day and time in the user's own words) or new_title. "
                       "Nothing was changed.", NOT_CHANGED, reason="nothing_to_change")
-    if app == "google":
-        return _error("This does not change Google Calendar. Its day or time: web.calendar with action=edit. To delete "
-                      f'or rename "{title}": screen_job on Google Calendar. Nothing was changed.', cc.NOT_READ, app=app)
+    if isinstance(app, tuple):
+        question = fmt("Which calendar is \"{title}\" in: {calendars}?", title=title,
+                       calendars=", ".join(events.LABELS[a] for a in app))
+        return _ask(question, "more than one calendar is open; call again with app: " + " or ".join(app), {})
     plan: dict[str, Any] = {}
     for day in days:
         base["day"] = day.isoformat()
-        plan = await (_outlook_plan if app == "outlook" else _window_plan)(dict(base))
+        if app == "google":
+            from . import google_calendar
+
+            plan = await google_calendar.plan(dict(base), args, ctx)
+        else:
+            plan = await (_outlook_plan if app == "outlook" else _window_plan)(dict(base))
         if not ("error" in plan and plan["data"].get("found") is False):
             break
+    made = cc._made(ctx)
+    if plan.get("data", {}).get("found") is False and made and made["app"] != app and cc.title_in(made["title"], title):
+        plan["summary"] += (f" Voxling made an event of that name in {events.LABELS.get(made['app'], 'another calendar')}: ask "
+                            f"the user whether they mean that one, and only after their yes call again with app=\"{made['app']}\".")
     if "ask" in plan or "error" in plan:
         return _keep(plan, base, ctx)
     if plan["series"] and not plan["which"]:
@@ -768,12 +782,40 @@ async def _plan(action: str, args: dict[str, Any], ctx: SkillContext) -> dict[st
     return plan
 
 
-def _option(plan: dict[str, Any], at: str = "") -> dict[str, str]:
-    return {"title": plan["title"], "day": plan["day"], "at": at or plan["at"]}
+def _calendar_of(args: dict[str, Any], ctx: SkillContext, title: str) -> str | tuple[str, ...]:
+    """The calendar the user means: the one named, else the one in front, else the one Voxling made the event in, else
+    the one that is open. Several open and none of that: all of them, to ask. The title is no name of a calendar
+    ("the Google interview")."""
+    asked = str(args.get("app") or "auto")
+    if asked in events.APPS and asked != "auto":
+        return asked
+    words = normalize(ctx.request)
+    named = events.named_in(re.sub(rf"(?<!\w){re.escape(normalize(title))}(?!\w)", " , ", words) if title else words)
+    if named:
+        return named
+    try:
+        front = events._front_calendar(events.FRONT())[0]
+    except Exception:  # noqa: BLE001 - no window information
+        front = ""
+    if front:
+        return front
+    made = cc._made(ctx)
+    if made and cc.title_in(made["title"], title):
+        return str(made["app"])
+    from .google_calendar import is_calendar_title
+
+    shown = dict.fromkeys(app for w in events.browsers.WINDOWS() for app in [events._front_calendar(w)[0]]
+                          if app and (app != "google" or is_calendar_title(w.title)))  # an open Gmail is no calendar
+    return tuple(shown) if len(shown) > 1 else next(iter(shown), "outlook" if events._outlook_desktop() else "")
+
+
+def _option(plan: dict[str, Any], at: str = "") -> dict[str, Any]:
+    out = {"title": plan["title"], "day": plan["day"], "at": at or plan["at"]}
+    return {**out, "tell": True} if plan.get("tell") else out
 
 
 def _keep(plan: dict[str, Any], base: dict[str, Any], ctx: SkillContext) -> dict[str, Any]:
-    if "ask" in plan:
+    if "ask" in plan and "kind" in plan:
         _remember_question(ctx, action=base["action"], title=base["title"], kind=plan["kind"], options=plan["options"],
                            question=str(plan["ask"]), guests=bool(plan.get("guests")))
         plan["data"] = {"app": base["app"], "title": base["title"], **plan["data"]}
@@ -814,12 +856,12 @@ def _page_only(app: str, window: Any) -> bool:
         str(getattr(window, "app", "")).lower() in events.browsers.WINDOW_APPS
 
 
-async def _in_window(work: Callable[[Any, threading.Event], Any]) -> Any:
+async def _in_window(work: Callable[[Any, threading.Event], Any], make: Callable[[], Any] | None = None) -> Any:
     """Run ``work`` with the window's hands on a thread; the user's stop ends it."""
     stop = threading.Event()
 
     def run() -> Any:
-        hands = HANDS()
+        hands = (make or HANDS)()
         try:
             return work(hands, stop)
         finally:
@@ -1211,7 +1253,12 @@ async def _delete(plan: dict[str, Any], ctx: SkillContext) -> SkillResult:
                 return "stuck", str(exc)
             return state or ("pressed" if window.left else "unsure"), got
 
-        state, got = await _in_window(work)
+        if plan["app"] == "google":
+            from . import google_calendar
+
+            state, got = await google_calendar.delete(plan)
+        else:
+            state, got = await _in_window(work)
         log.info("%s: delete: %s in %.1f s", NAME, state, time.monotonic() - started)
         if state == "stuck":
             consent.hand_over("delete", plan["title"], plan["at"])
@@ -1244,27 +1291,40 @@ async def _delete(plan: dict[str, Any], ctx: SkillContext) -> SkillResult:
                            f"{_by_screen(plan, label, allowed=True)}", {**data, "deleted": None}, seen=seen,
                            error=NOT_DELETED)
     data["deleted"] = True if gone else None
-    data["sent"] = bool(plan["guests"] and not plan["invited"])
+    data["sent"] = _sends(plan)
     cc.forget(ctx, plan["title"])
-    told = " The other people in it were told that it is cancelled." if data["sent"] else ""
+    told = " The other people in it were told that it is cancelled." if data["sent"] else \
+        " No email went to the other people in it." if plan["app"] == "google" and plan["guests"] and not plan["invited"] else ""
     if gone is None:
         return SkillResult(True, f"Pressed Delete for {what} in {label} and the event left the page, but the calendar "
                            f"could not be read again to be sure ({seen}).{told} Tell the user it should be gone and was "
                            "not confirmed.", data, verified=None, seen=seen)
-    return SkillResult(True, f"Deleted {'the whole series ' if series else ''}{what} from the calendar in {label}: "
-                       f"Voxling looked again and it is gone.{kept}{told}", data, verified=True, seen=seen)
+    return SkillResult(True, f"{_opened(plan)}Deleted {'the whole series ' if series else ''}{what} from the calendar in "
+                       f"{label}: Voxling looked again and it is gone.{kept}{told}", data, verified=True, seen=seen)
+
+
+def _opened(plan: dict[str, Any]) -> str:
+    """Said when Voxling had to open the calendar first."""
+    return f"Voxling opened {events.LABELS[plan['app']]} in {plan['opened']} on that day. " if plan.get("opened") else ""
+
+
+def _sends(plan: dict[str, Any]) -> bool:
+    """Does deleting it send the other people a message? Google Calendar sends one only when the user asked for it."""
+    return bool(plan["guests"] and not plan["invited"] and (plan["app"] != "google" or plan.get("tell")))
 
 
 def _told(plan: dict[str, Any]) -> str:
     """What the other people in the event would be told, for the question."""
     if plan.get("invited"):
         return STAYS_THEIRS if plan.get("app") == "outlook" else MAYBE_TOLD
-    return GUESTS_TOLD
+    return GUESTS_TOLD if plan.get("app") != "google" or plan.get("tell") else NO_EMAIL
 
 
 def _late_question(plan: dict[str, Any], state: str) -> str:
     if state == "series":
         return fmt("\"{title}\" repeats. Only the one on {day}, or all of them?", title=plan["title"], day=shown(_start(plan)))
+    if plan.get("app") == "google" and not plan.get("tell"):
+        return join(_told(plan), fmt("Delete \"{title}\"?", title=plan["title"]))
     return join(GUESTS_TOLD, fmt("Delete \"{title}\" and tell them?", title=plan["title"]))
 
 
@@ -1301,7 +1361,12 @@ async def _change(plan: dict[str, Any], ctx: SkillContext) -> SkillResult:
             return state, cc.look(hands, plan["hwnd"], title, start.date(), f"{start:%H:%M}", page_only=plan["page_only"],
                                   fresh=True, stop=stop)
 
-        state, got = await _in_window(work)
+        if plan["app"] == "google":
+            from . import google_calendar
+
+            state, got = await google_calendar.change(plan, start, title)
+        else:
+            state, got = await _in_window(work)
         log.info("%s: change: %s", NAME, state)
         if state == "stuck":
             return SkillResult(False, f"Not changed: {got}. {_by_screen(plan, label)}", data, error=NOT_CHANGED)
@@ -1329,5 +1394,5 @@ async def _change(plan: dict[str, Any], ctx: SkillContext) -> SkillResult:
         return SkillResult(True, f"Saved the change to {_what(plan)} in {label}: {new}, but the calendar could not be read "
                            f"again to be sure ({seen}). Tell the user it was not confirmed.", data, verified=None,
                            seen=seen)
-    return SkillResult(True, f"Changed {_what(plan)} in {label}: it is now {new}, and Voxling looked at the calendar to "
-                       "check it. Nothing was sent.", data, verified=True, seen=seen, undo=back)
+    return SkillResult(True, f"{_opened(plan)}Changed {_what(plan)} in {label}: it is now {new}, and Voxling looked at the "
+                       "calendar to check it. Nothing was sent.", data, verified=True, seen=seen, undo=back)

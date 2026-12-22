@@ -171,7 +171,7 @@ def _never_the_real_undo(monkeypatch, tmp_path):
 def _never_touch_the_real_browsers(monkeypatch):
     """No test reads the real browser list, starts a browser, saves the real settings file, reads the real
     YouTube tabs or moves real media. Tests of browser choice and web mail set their own stand-ins on top."""
-    from voxling.skills import browsers, video, web, webmail
+    from voxling.skills import browsers, google_calendar, video, web, webmail
 
     monkeypatch.setattr(browsers, "INSTALLED", lambda: [])
     monkeypatch.setattr(browsers, "DEFAULT", lambda: "")
@@ -185,6 +185,9 @@ def _never_touch_the_real_browsers(monkeypatch):
     monkeypatch.setattr(webmail, "MAIL_UI", lambda: pytest.fail("a test drove a real browser window"))
     monkeypatch.setattr(web, "TABS", lambda key: None)  # the tab strips cannot be read
     monkeypatch.setattr(web, "LAUNCH_TABS", lambda b, links: pytest.fail("a test started a real browser"))
+    # The way without a known browser (none is installed here) goes past ``browsers.LAUNCH``: Windows opens the address.
+    monkeypatch.setattr(web, "OPENER", lambda url: pytest.fail("a test opened a page in the real browser"))
+    monkeypatch.setattr(google_calendar, "HANDS", lambda: pytest.fail("a test read a real Google Calendar window"))
     monkeypatch.setattr(web, "SLEEP", lambda s: None)
     from voxling.skills import web_read, web_results
 

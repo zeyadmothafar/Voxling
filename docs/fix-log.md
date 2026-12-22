@@ -13,6 +13,7 @@ updated.
 
 ---
 
+<<<<<<< HEAD
 ## 2026-12-22: Gemini Live answers a request with nothing: Voxling now does it by itself
 Status: Fixed. Branch `claude/exciting-faraday-59b7f6` (full suite: 10,508 passed, 0 failed, 31 skipped).
 
@@ -151,6 +152,45 @@ windows. The two Notepad tasks of the benchmark were not run.
   and the screen model repeats the same click five times. Both benchmark jobs fail with and without this change.
 - Google's filter refuses the harmless "move my projects to the other drive" (error 400), and its raw message reaches
   the user.
+=======
+## 2026-12-22: Deleting, moving or renaming an event in Google Calendar went to the slow screen worker
+Status: Fixed (full suite: 10,652 passed, 32 skipped). Branch `claude/google-calendar-4242b6`.
+
+**Seen.** "Delete the dummy event today at 10 pm" worked directly in Teams and Outlook. In Google Calendar it was handed to
+the screen worker, at about 5 s a click.
+
+**Why.** `office.calendar_event` could only make events there: nobody had taught it Google's page.
+
+**What changed** (`skills/google_calendar.py`, used by `calendar_change.py`)
+- The event is found by its name, day and time in the line Google writes for screen readers. The page's own address says
+  which day and view it shows, in every language. Another day is reached with the page's next and previous, or opened by its
+  address in a new tab. If Google Calendar is not open, it is opened on that day in the user's browser, and the user is told.
+- One question before deleting. A repeating event: this one or all, and OK is pressed only when the page says that the right
+  one is chosen. Other people in it: "Don't send", unless the user asked to tell them, and then the question says so.
+- The calendar meant is the one named, else the one in front, else the one Voxling made the event in, else the only one that
+  is open. Several open: the user is asked.
+- A name that is different, an unknown dialog, a field that does not read as asked, an all-day event: nothing is changed, the
+  user is told, and the screen worker can go on with the same yes.
+- "Delete the dummy event" came from the model with the title "dummy", and nothing was found. A word like "event" or
+  "meeting" may now be missing or too much. All three replays that failed at first failed on this.
+- "10 p m", as Gemini writes it now and then, was read as 10 in the morning (`skills/when.py`; for all calendars).
+
+**Measured.** The real skill on a made-up page in a real Chrome, Edge and Brave, out of sight: a deletion took 2.5 to 3.5 s with
+its question, a rename 5 s, a move 16 to 17 s. About 12 s of the move is Windows waiting for the focus, which a hidden desktop
+never gives; on a visible one it was not measured. With Gemini, spoken, on the page in memory, from the end of the request:
+hydrogen 4 to 9 s, neon 6 to 13 s, and 24 to 31 s where a question was asked in between. $1.16 in all.
+
+**Not covered.** The user's real Google Calendar was never opened for this on purpose: the names of the pencil, the fields and
+"Don't send" outside English are likely translations, not seen (`tests/fixtures/google_calendar_words.json` says which). Teams
+and Outlook still need the whole title: "dummy" does not find "dummy event" there.
+
+**A test opened a page in the user's browser.** While this was built, one old test ran the new code without a stand-in for the
+way Windows opens an address (`web.OPENER`), and one tab with Google Calendar opened in the user's Chrome. Nothing on it was
+read or changed. `tests/conftest.py` now stops every test that would do so.
+
+**Tests.** `test_google_calendar.py` (page in memory), `test_google_calendar_real.py` (opt-in, real browsers), and the
+`google_` tasks of `scripts/job_brain_bench.py`.
+>>>>>>> refs/heads/claude/google-calendar-4242b6
 
 ## 2026-12-22: Voxling read no text from the screen picture, and three more gaps between the day's fixes
 Status: Pushed (merged into main; full suite on `ff83a06`: 10,465 passed, 0 failed).
