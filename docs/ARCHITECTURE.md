@@ -177,6 +177,15 @@ live model ── task delegate ──► JobWorker (generateContent, every skil
                parts of task's answer (willContinue): {step}…, then {result}
 ```
 
+- **An `act` of several steps is handed over in code too**
+  (`brain/live/hand_over.py`, `LiveTools._hand_over`). When its lines type
+  something and then press something, in a window no skill covers, nothing of it
+  runs: the user's own words go to `screen_job` (to `task` when they name more
+  than this window, such as a file or an email), with the steps already done
+  for the same request. The call answers `handed_over`, and it counts as that
+  job. One plain step, a search box and Enter, Office, mail, calendars, files,
+  code editors and browsers stay with `act`; so does everything when the job
+  worker is off or has no key.
 - The worker plans first and uses a whole-job skill when one covers the
   request (`job_worker.BRAIN_RULES`). Work inside an app no skill covers goes to
   `screen_job`, which inside the worker runs to its end and answers the step.
@@ -246,8 +255,18 @@ live model ── task delegate ──► JobWorker (generateContent, every skil
   languages, "scheduled, saved, sent, made…" included) drops what is held and
   the rest of its turn, captions too, and the model is corrected. Gemini Live
   speaks a hand-off in the turn after the tool call and its words come about a
-  second after the audio, so the first turn that speaks after `task` is read
-  but not held. Off: a "done" is corrected after it was said.
+  second after the audio, so the first sentence after `task` or `screen_job` is
+  read but not held. Off: a "done" is corrected after it was said.
+- **"Done" after its own clicks rests on the screen** (`done_claim.UNSEEN`).
+  After `act` or an approved `confirm`, what was sent is known and what came of
+  it is not. One plain step: the window is compared with what it was before
+  (`LiveTools.seen_after_act`: title, controls, picture; read on this PC, no
+  model), and a change clears the state before the answer is spoken. Several
+  steps, a step the user was asked about, or no change: a sentence that claims
+  done waits for one look (`_look_at_claim`: read back, else the strict
+  `check`; at most `CLAIM_LOOK_S`). Yes: it is played. Otherwise it is dropped
+  and the model hears what the screen shows. `claim_looks` keeps the answers
+  and the waits.
   `claims_stopped`, `claims_heard`, `holds_blind` and `hold_waits` count it.
 - `skills/progress.py`: a skill reports `progress.step("Write 5 summaries")`;
   the runner reports every step of a whole-job skill (`STEP`) with that step's
