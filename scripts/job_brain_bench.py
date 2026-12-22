@@ -518,6 +518,18 @@ async def handle(w: World, name: str, args: dict, ctx: Any = None) -> SkillResul
         if args.get("count"):
             return SkillResult(True, f"{len(hits)} files match.", data={"count": len(hits), "files": hits})
         return SkillResult(True, f"Found {len(hits)}: " + "; ".join(hits), data={"files": hits})
+    if name == "office.calendar_event" and args.get("action") in ("delete", "change"):
+        title = str(args.get("title") or "").lower()
+        ev = next((e for e in reversed(w.events) if title and (title in e["title"].lower() or e["title"].lower() in title)), None)
+        if ev is None:
+            return SkillResult(False, "Not there, so nothing was changed. Tell the user.", {"found": False}, error="not there")
+        if args["action"] == "delete":
+            w.events.remove(ev)
+            return SkillResult(True, f"Deleted '{ev['title']}': Voxling looked again and it is gone.", data={"title": ev["title"]},
+                               verified=True)
+        ev.update(when=str(args.get("new_when") or ev["when"]), title=str(args.get("new_title") or ev["title"]))
+        return SkillResult(True, f"Changed the event: it is now '{ev['title']}' {ev['when']}, and Voxling looked at the calendar "
+                           "to check it.", data={"title": ev["title"], "when": ev["when"], "app": ev["app"]}, verified=True)
     if name == "office.calendar_event":
         ev = {"title": str(args.get("title") or ""), "when": str(args.get("when") or ""),
               "app": str(args.get("app") or "auto")}
