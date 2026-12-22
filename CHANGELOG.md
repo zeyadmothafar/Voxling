@@ -13,6 +13,16 @@ draft releases.
 
 ### Added
 
+- **Delete, move or rename a calendar event by asking.** "Delete the dummy
+  event today at 10 pm" finds it in Teams or Outlook, asks you once, removes it
+  and looks at the calendar again before saying it is gone. For a repeating
+  event it asks whether you mean this one or all of them, and it tells you
+  first when other people would get a cancellation.
+- **One question for one action on the screen.** Your yes to a deletion now also
+  answers the app's own "are you sure?" and a second try. Anything else still
+  asks. Screen jobs also back out of a text box they opened by accident, go on
+  properly after you say "continue", and are faster.
+
 - **Voxling only does what you asked for, and asks when you want a say.** A
   question gets an answer, never a job left over from an earlier conversation.
   Say "suggest a website and then open the top six stories" and Voxling offers

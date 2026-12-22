@@ -38,12 +38,12 @@ from datetime import date, datetime, timedelta
 from typing import Any, Callable
 
 from voxling.core import consent
-from voxling.core.text import N_, fmt, join
+from voxling.core.text import N_, fmt, join, marked
 
 from . import calendar_check as cc
 from . import events
 from .base import SAFE, Risk, SkillContext, SkillResult
-from .when import WhenError, long_day, normalize, parse_when, shown
+from .when import MONTHS_EN, WEEKDAYS_EN, WhenError, long_day, normalize, parse_when, shown
 
 log = logging.getLogger("voxling.skills.calendar_change")
 
@@ -55,6 +55,7 @@ OPEN_S = 2.5  # the event's card or page opening
 GONE_S = 5.0  # the event leaving the page, or the app's next question, after a press
 GAP_S = 0.15  # between two reads while something opens
 FORM_S = 6.0
+FILL_S = 1.5  # a field showing the text that was put in it
 
 GONE = N_("Voxling did not find that event on the calendar.")
 NO_NEW_TIME = N_("Voxling could not tell the new day and time from those words. Nothing was changed.")
@@ -151,10 +152,11 @@ class Hands(cc.WindowReader):
     def fields(self, hwnd: int) -> list[Any]:
         return list(self.uia.snapshot(None, hwnd, limit=400).elements)
 
-    def fill(self, item: Any, text: str) -> bool:
-        done = self.uia.act(item, "set_value", text).ok
+    def fill(self, item: Any, text: str) -> None:
+        """Put ``text`` in a field and stay in it. Whether it took it is read afterwards: a web page shows the new text
+        a moment later, and ``act`` then says that the field ignored it."""
+        self.uia.act(item, "set_value", text)
         self.uia.act(item, "focus")
-        return bool(done)
 
     def leave(self, item: Any) -> None:
         self.uia.act(item, "focus")
@@ -438,13 +440,14 @@ class _Window:
             now = _form_fields(self.hands.fields(self.hwnd))  # filling one field can move the others
             if key not in now or str(now[key].value or "") == text:
                 continue
-            if not text or not self.hands.fill(now[key], text):
+            if text:
+                self.hands.fill(now[key], text)
+            if not text or not self._holds(key, text):
                 raise Stuck(f"its form is open and NOT saved: the {key} could not be filled in")
-            time.sleep(GAP_S)
         read = self.hands.fields(self.hwnd)
         right, seen = events.read_form(read, title, start)
         now = _form_fields(read)
-        if right is not True or any(key in now and normalize(str(now[key].value or "")) != normalize(text) for key, text in want):
+        if right is not True or any(key in now and _plain(now[key].value) != _plain(text) for key, text in want):
             raise Stuck(f"its form is open and NOT saved: it does not read as asked ({seen})")
         save = events.save_button(read)
         if found.guests or save is None:
@@ -454,6 +457,18 @@ class _Window:
         if not gone:
             raise Stuck("its form is still open after Save was pressed")
         return "saved"
+
+
+    def _holds(self, key: str, text: str) -> bool:
+        """Does the form's field read ``text``? A moment is given for it."""
+        end = time.monotonic() + FILL_S
+        while True:
+            field_ = _form_fields(self.hands.fields(self.hwnd)).get(key)
+            if field_ is not None and _plain(field_.value) == _plain(text):
+                return True
+            if time.monotonic() >= end:
+                return False
+            time.sleep(GAP_S)
 
 
 def _invitation(items: list[Any]) -> bool:
@@ -509,8 +524,15 @@ def _like(shown_text: str, was: datetime, now: datetime, is_date: bool) -> str:
         ways += [lambda d: f"{d:%H:%M}", lambda d: f"{d.hour}:{d.minute:02}"]
     text = shown_text.strip()
     fits = {way(now) for way in ways if way(was) == text}
-    days = {re.sub(r"\b0(\d)", r"\1", f) for f in fits}  # 01/02 and 1/2 are one day
-    return sorted(fits, key=len)[-1] if fits and len(days) == 1 else ""
+    if not fits or len({_plain(f) for f in fits}) != 1:  # 01/02 and 1/2 are one day, 1/2 and 2/1 are not
+        return ""
+    short = not is_date and re.search(r"[ap]m$", text, re.I)  # "10:00 PM" goes with "9:00 AM", "22:00" with "09:00"
+    return sorted(fits, key=len)[0 if short else -1]
+
+
+def _plain(text: Any) -> str:
+    """A field's text to compare: "09:00 AM" and "9:00 am" are the same."""
+    return re.sub(r"\b0(\d)", r"\1", normalize(str(text or "")))
 
 
 def _twelve(d: datetime, sep: str, low: bool, z: int) -> str:
@@ -532,10 +554,6 @@ def _ask(question: str, why: str, data: dict[str, Any]) -> dict[str, Any]:
 
 def _error(summary: str, error: str, **data: Any) -> dict[str, Any]:
     return {"error": error, "summary": summary, "data": data}
-
-
-def _times(starts: list[str]) -> str:
-    return ", ".join(starts)
 
 
 def _state(ctx: SkillContext) -> dict[str, Any]:
@@ -746,17 +764,24 @@ def _start(plan: dict[str, Any]) -> datetime:
     return datetime.fromisoformat(f"{plan['day']} {plan['at']}")
 
 
+def _day(d: date) -> str:
+    """"Tuesday 22 December 2026", in the interface's language where it is shown."""
+    # tr: a full date, such as "Friday 1 January 2027"
+    return fmt("{weekday} {day} {month} {year}", weekday=marked(WEEKDAYS_EN[d.weekday()]), day=d.day,
+               month=marked(MONTHS_EN[d.month - 1]), year=d.year)
+
+
 def _choose(base: dict[str, Any], starts: list[str], day: date) -> dict[str, Any]:
     """Several events fit: ask which."""
     question = fmt("There are {n} events called \"{title}\" on {day}, at {times}. Which one do you mean?",
-                   n=len(starts), title=base["title"], day=events.long_day(day), times=_times(starts))
+                   n=len(starts), title=base["title"], day=_day(day), times=", ".join(starts))
     return {**_ask(question, f"{len(starts)} events fit", {"times": starts}), "kind": "which",
             "options": [_option(base, at) for at in starts]}
 
 
 def _other_time(base: dict[str, Any], start: str, day: date) -> dict[str, Any]:
     question = fmt("\"{title}\" on {day} is at {time}, not {asked}. Is that the one?", title=base["title"],
-                   day=events.long_day(day), time=start, asked=base["at"])
+                   day=_day(day), time=start, asked=base["at"])
     return {**_ask(question, "the event is at another time", {"other_start": start}), "kind": "other_time",
             "options": [_option(base, start)]}
 
@@ -816,16 +841,20 @@ async def _window_plan(base: dict[str, Any]) -> dict[str, Any]:
             return _choose(base, starts, day) if len(starts) > 1 else _other_time(base, got.match.time, day)
         if got.state != "found" or got.match is None:
             return _error(f"Nothing was changed: {got.why}. {_by_screen(base, label)}", cc.NOT_READ, app=app)
+        start, name = got.match.time, got.match.item.name
         if not at:
             starts = _starts(hands, window.hwnd, page_only, title, day)
             if len(starts) > 1:
                 return _choose(base, starts, day)
-        name = got.match.item.name
-        plan = {**base, "at": got.match.time, "copies": got.match.copies, "hwnd": window.hwnd, "page_only": page_only,
+            start = starts[0] if starts else start
+        plan = {**base, "at": start, "copies": got.match.copies, "hwnd": window.hwnd, "page_only": page_only,
                 "exe": str(getattr(window, "app", "") or ""),
                 "minutes": _minutes(name, title), "title": title, "guests": False, "invited": False, "series": False}
         try:
             event = _Window(hands, window.hwnd, plan, page_only, stop)
+            event.read()
+            name = getattr(event.entry(), "name", name)
+            plan["minutes"] = _minutes(name, title)
             facts = event.facts(event.open())
             plan.update(guests=facts.guests, invited=facts.invited, series=facts.series)
         except Stuck as exc:
@@ -842,17 +871,19 @@ def _starts(hands: Any, hwnd: int, page_only: bool, title: str, day: date) -> li
     view = cc.view_of(page, events.NOW().date())
     if view is None:
         return []
+    named = [i for i in page.items if cc.title_in(i.name, title) == "exact"]
+    # The entries themselves, not a text that lists the day's events in one line.
+    named = [i for i in named if i.role in ("button", "row", "link", "checkbox", "cell")] or named
     out = set()
-    for item in page.items:
-        for at in cc.clocks_of(normalize(item.name).replace(normalize(title), " ", 1))[:1] if cc.title_in(
-                item.name, title) == "exact" else []:
-            found = cc.find_entry(cc_page(page, item), view, title, day, at)
+    for item in named:
+        for at in cc.clocks_of(normalize(item.name).replace(normalize(title), " ", 1))[:1]:
+            found = cc.find_entry(_only(page, item), view, title, day, at)
             if found is not None and found.kind == "found":
                 out.add(at)
     return sorted(out)
 
 
-def cc_page(page: Any, item: Any) -> Any:
+def _only(page: Any, item: Any) -> Any:
     """The page with ``item`` as its only entry (its date headings stay)."""
     from dataclasses import replace
 
@@ -1173,11 +1204,13 @@ async def _delete(plan: dict[str, Any], ctx: SkillContext) -> SkillResult:
         seen = (f"{long_day(date.fromisoformat(plan['day']))} was read again and it is gone" if gone else
                 cc.seen_text(got, plan["title"], date.fromisoformat(plan["day"])))
     if gone is False:
-        consent.hand_over("delete", plan["title"], plan["at"])
-        more = _by_screen(plan, label, allowed=True) if plan["app"] != "outlook" else "Tell the user."
+        more = "Tell the user."
+        if plan["app"] != "outlook":
+            consent.hand_over("delete", plan["title"], plan["at"])
+            more = _by_screen(plan, label, allowed=True)
         return SkillResult(False, f"Not deleted: Voxling pressed Delete, but {seen}. {more}", data, verified=False,
                            seen=seen, error=NOT_DELETED)
-    data["deleted"] = True
+    data["deleted"] = True if gone else None
     data["sent"] = bool(plan["guests"] and not plan["invited"])
     cc.forget(ctx, plan["title"])
     told = " The other people in it were told that it is cancelled." if data["sent"] else ""
