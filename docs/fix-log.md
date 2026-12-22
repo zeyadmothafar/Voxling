@@ -178,6 +178,36 @@ a day and an hour. "Next" and "this" changed nothing; "8 uur" and "8h" always co
 **Tests**: `tests/test_when_phrases.py` (a table for each language, with week, month and year ends and a clock change),
 `tests/test_event_words.py` (the runner).
 
+---
+
+## 2026-12-22: The first minutes: a panel that fits, new and free Google keys, a refused key, "Muted"
+Status: Fixed, on `claude/first-start-and-panel-1797aa` (not merged). Findings U1 to U5 and U7 of the 22 Dec audit.
+**Seen:** on 1080p at 125 % and 150 % and on 1366 x 768 the Ask panel cut off its own content: during a job the
+request box, Stop or the newest step was off the edge (113 of 192 rendered panels). Setup said "A Google key starts
+with AIza", but AI Studio now makes another kind, refused with 401 for up to a minute after it is made. Nothing said
+what Google does with what a free key sends, or that conversations cost money once billing is on. A free key has no
+screen control, and the job ended in Google's raw error. Next went on with a refused key without a word. A muted
+conversation said "Listening".
+**What changed:**
+1. The panel (`Panel.fit_now`): short of room, the captions, receipt, notices and task card scroll as one part.
+   Header, live button with End, Stop or Undo, and request box keep their place; tips and examples fold away; the
+   newest step, then the result, is in view until the user scrolls (wheel, or Page Up and Page Down in the box).
+   With room for everything the panel is as before, except that the tip under the box is hidden while a job shows.
+2. Google keys: both kinds are accepted, offered from the clipboard and removed from logs (`AQ.` is reported, not
+   documented, so it decides nothing about what may be pasted). `first_run.may_be_switching_on`: a new key's 401 is
+   tried again every 6 s for 70 s, in setup and Settings, with "Google is still switching this key on".
+3. Consent (and Settings > Privacy) and the key step say what a free and a paid key mean. Google's terms treat free
+   use in the EEA, Switzerland and the UK like paid use, hence "may use".
+4. `computer_use.free_key_refusal`: only a refusal that says so itself counts (free tier with limit 0, or a named
+   free or paid tier, or billing off). The job goes on with the same model without Google's screen control, through
+   the same worker and safety checks; if that fails, the user reads why and what to do.
+5. Next with a refused key asks "Continue without a working key?" ("Back to the key" is the main button, Esc too).
+   Going on doesn't keep a key that was refused as wrong; one without billing or still being switched on is kept.
+6. The live button and its accessible name say "Muted".
+**Not checked:** a real new key and a real free key (Google documents no text for a free key's refusal of the
+screen control); the glass and the scroll bar on a real screen.
+**Tests:** `tests/test_first_minutes.py` (new), `tests/test_ui_onboarding.py`.
+
 ## 2026-12-22: Job worker follow-ups: no "done" before the check, a task record, a second request joins, neon as an option
 Status: Fixed, merged and pushed (22 Dec 2026). Full suite after each commit passed; on merged main: 8633 passed, 25 skipped.
 **Seen** (21 Dec 21:41–21:52, `voxling.log` from line 5180): the voice said "I have scheduled it" before the request

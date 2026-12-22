@@ -176,6 +176,14 @@ draft releases.
   or "ce soir à 8h" gave the wrong day or hour. They are now right in all five
   languages, and when your words can mean two days, have already passed, or
   aren't understood, Voxling asks one short question instead of guessing.
+- **Smoother first minutes.** The Ask panel fits low and scaled screens: the
+  request box, Stop and End always show, and the newest step or the result is in
+  view. Setup accepts both kinds of Google key and waits while Google switches a
+  new one on; it says what a free and a paid key mean for your privacy and your
+  wallet, and asks before going on with a key that was refused. With a free
+  Google key, work on the screen goes on without Google's screen control, or
+  says why it can't. A muted conversation says "Muted".
+
 - **Teams events open in the right Teams and are saved.** On a PC where an old
   Teams still answered Teams links, the event opened in the old app and was
   never made. Voxling now opens the new Teams, checks the form, and saves an

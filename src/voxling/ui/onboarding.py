@@ -83,6 +83,12 @@ GOOGLE_STEPS: tuple[str, ...] = (
     N_("Copy the key, then paste it below."),
 )
 
+# What a Google key costs, and what Google does with what it is sent (https://aistudio.google.com/docs/pricing).
+GOOGLE_MONEY = N_("A free key costs nothing. If you turn on billing for it, you pay Google for every conversation and job, "
+                  "and Google no longer uses what Voxling sends to improve its products.")
+# What a key test can say that means the key cannot be used now (not "no connection" or "could not check").
+REFUSED = ("key", "billing", "region")
+
 
 def _page(title: str, lead: str = "") -> tuple[QWidget, QVBoxLayout]:
     """A step: its words in a scroll area, so long languages and large text still fit."""
@@ -100,6 +106,14 @@ def _page(title: str, lead: str = "") -> tuple[QWidget, QVBoxLayout]:
     area = W.scroll_area(inner)
     area.inner = inner  # type: ignore[attr-defined]
     return area, lay
+
+
+def _roomy(label: QLabel) -> QLabel:
+    """Room at the end of a right-to-left line: Qt keeps the space a line wraps at, at the start of that
+    line, and a full line then loses its last letter."""
+    if label.layoutDirection() == Qt.LayoutDirection.RightToLeft:
+        label.setContentsMargins(8, 0, 0, 0)
+    return label
 
 
 def _bullet(glyph: str, tone: str, text: str, strong: bool = False) -> QWidget:
@@ -243,7 +257,30 @@ class Onboarding(W.Window):
         bar.addWidget(self.gate_hint, 0, Qt.AlignmentFlag.AlignVCenter)
         bar.addSpacing(8)
         bar.addWidget(self.next)
-        root.addLayout(bar)
+        self.nav = QWidget()
+        self.nav.setLayout(bar)
+        root.addWidget(self.nav)
+
+        # Asked in the footer's place when Next is pressed with a key the service has just refused.
+        self.no_key = QWidget()
+        ask = QHBoxLayout(self.no_key)
+        ask.setContentsMargins(44, 8, 40, 22)
+        ask.setSpacing(10)
+        words = QVBoxLayout()
+        words.setSpacing(1)
+        self.no_key_question = W.label(tr("Continue without a working key?"), "strong", wrap=True)
+        words.addWidget(self.no_key_question)
+        words.addWidget(_roomy(W.label(
+            tr("Voxling cannot hear you or see your screen until you add one in Settings > Your key."), "caption", wrap=True)))
+        ask.addLayout(words, 1)
+        self.no_key_go = W.button(tr("Continue anyway"), "secondary")  # tr: button: goes on with setup without a key that works
+        self.no_key_back = W.button(tr("Back to the key"), "primary")  # tr: button: stays on the step where the key is pasted
+        ask.addWidget(self.no_key_go)
+        ask.addWidget(self.no_key_back)
+        self.no_key.setVisible(False)
+        root.addWidget(self.no_key)
+        self.no_key_go.clicked.connect(self._continue_without_key)
+        self.no_key_back.clicked.connect(self._back_to_key)
 
         self.back.clicked.connect(self.go_back)
         self.next.clicked.connect(self.go_next)
@@ -341,9 +378,11 @@ class Onboarding(W.Window):
         frame, c = W.card(20, 16)
         sentences = W.disclosure_points(branding.is_subscriber(self.ctx))
         self.disclosure_labels = []
-        glyphs = (("info", "accent"), ("shield", "ok"), ("shield", "ok"))
+        # What is sent and what a free key means, then the two promises.
+        glyphs = (("info", "accent"),) * (len(sentences) - 2) + (("shield", "ok"),) * 2 if len(sentences) > 2 else \
+            (("info", "accent"), ("shield", "ok"))
         for i, sentence in enumerate(sentences):
-            glyph, tone = glyphs[min(i, len(glyphs) - 1)]
+            glyph, tone = glyphs[i]
             c.addWidget(_bullet(glyph, tone, sentence))
             self.disclosure_labels.append(sentence)
         lay.addWidget(frame)
@@ -370,6 +409,8 @@ class Onboarding(W.Window):
         for i, text in enumerate(GOOGLE_STEPS, 1):
             gs.addWidget(_numbered(i, tr(text), self.open_studio if i == 1 else None))
         lay.addWidget(self.google_steps)
+        self.money_note = _roomy(W.label(tr(GOOGLE_MONEY), "muted", wrap=True))
+        lay.addWidget(self.money_note)
 
         # Other services and models on this PC: out of the way until asked for.
         self.others = QWidget()
@@ -867,6 +908,7 @@ class Onboarding(W.Window):
         if sub:
             self.others.setVisible(False)
             self.google_steps.setVisible(False)
+            self.money_note.setVisible(False)
             self.key.get_key.setVisible(False)
             self.demo_note.setVisible(False)
             self.key_label.setText(tr("Voxling key"))  # tr: the key from the Voxling subscription email
@@ -897,6 +939,7 @@ class Onboarding(W.Window):
         if self._voxling:
             page = self.model_page.inner
             self.google_steps.setVisible(False)
+            self.money_note.setVisible(False)
             self.others.setVisible(False)
             page.title_label.setText(tr("Connect your Voxling subscription"))  # tr: title of the key step for a subscriber
             page.lead_label.setText(
@@ -909,6 +952,7 @@ class Onboarding(W.Window):
             return
         google = self._vendor == RECOMMENDED_VENDOR
         self.google_steps.setVisible(google and not saved)
+        self.money_note.setVisible(google and not saved)
         page = self.model_page.inner
         if google:
             page.title_label.setText(tr("Connect Voxling to Google"))
@@ -1011,7 +1055,35 @@ class Onboarding(W.Window):
         if self.key.typed_key():
             self._show_clip_notice(False)
         self._set_key_problem("")
+        self._ask_no_key(False)
         self._update_nav()
+
+    # a refused key -----------------------------------------------------
+    def key_refused(self) -> bool:
+        """The service has just refused the key on this step, or is still switching it on."""
+        return not self._voxling and (self._key_problem in REFUSED or self.key.waiting_for_key())
+
+    def asking_no_key(self) -> bool:
+        return not self.no_key.isHidden()
+
+    def _ask_no_key(self, on: bool) -> None:
+        self.no_key.setVisible(on)
+        self.nav.setVisible(not on)
+        if on:
+            self.no_key_back.setFocus(Qt.FocusReason.OtherFocusReason)
+            QTimer.singleShot(0, self, self._see_key_help)
+
+    def _back_to_key(self) -> None:
+        self._ask_no_key(False)
+        if self.key.stack.currentIndex() == 0:
+            self.key.edit.setFocus(Qt.FocusReason.OtherFocusReason)
+            self.key.edit.selectAll()
+        else:
+            self.next.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def _continue_without_key(self) -> None:
+        self._ask_no_key(False)
+        self._go_on()
 
     # testing -----------------------------------------------------------
     def _test(self, typed: str) -> None:
@@ -1030,6 +1102,9 @@ class Onboarding(W.Window):
             # The check's own sentence can name a model; say it plainly here.
             self.key.set_result(True, tr("It works. Voxling is connected to {service}.", service=name))  # tr: {service} is a service such as Google
             self._set_key_problem("")
+            self._ask_no_key(False)
+        elif self.key.wait_for_new_key(message):
+            return  # a new Google key that is still being switched on: it is tested again
         else:
             self.key.set_result(False, tr(message))  # the sentence comes from the controller's key check, in English
             problem = FR.key_problem(message)
@@ -1059,6 +1134,13 @@ class Onboarding(W.Window):
         self.key_help.action.setText(action)
         self.key_help.action.setVisible(True)
         self.key_help.setVisible(True)
+        QTimer.singleShot(0, self, self._see_key_help)
+
+    def _see_key_help(self) -> None:
+        """The reason a key was refused is in view, also in a long language and above the question."""
+        if not self.key_help.isHidden():
+            W.settle_layouts(self)  # the notice has just appeared: its place is not known yet
+            self.model_page.ensureWidgetVisible(self.key_help, 0, 8)
 
     def _key_help_action(self) -> None:
         if self._key_problem in ("key", "billing"):
@@ -1236,6 +1318,7 @@ class Onboarding(W.Window):
             self.mic_check.cancel()  # the microphone closes when the step is left
         self.stack.direction = 1 if index >= self._index else -1
         self._index = index
+        self._ask_no_key(False)
         self.stack.setCurrentIndex(self._index)
         name = STEP_NAMES[self._index]
         if name == "voice" and not self.mic_check.running():
@@ -1250,7 +1333,16 @@ class Onboarding(W.Window):
             self.ctx.settings.disclosure_accepted = True
             self.bridge.settingsSaved.emit()
         elif self._index == MODEL_STEP:
-            if self.key.typed_key():
+            waiting = self.key.waiting_for_key()
+            if waiting:
+                self.key.set_testing(False)
+            if self._key_problem == "key" and self.key.typed_key():
+                # Google said no to it: not kept, so the panel says that a key is needed instead of failing later.
+                self.key._clear_typed()
+                self.key.result.set("", "")
+                self.key.edit.set_error(False)
+                self._set_key_problem("")
+            elif self.key.typed_key():
                 self.key.save_typed()
             self._write_provider()
             self._on_base_url()
@@ -1264,6 +1356,12 @@ class Onboarding(W.Window):
         if not self.can_advance():
             self._update_nav()
             return
+        if self._index == MODEL_STEP and self.key_refused():
+            self._ask_no_key(True)
+            return
+        self._go_on()
+
+    def _go_on(self) -> None:
         self._leave_step()
         if self._index == len(STEP_NAMES) - 1:
             self.finish()
@@ -1332,5 +1430,8 @@ class Onboarding(W.Window):
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
         if event.key() == Qt.Key.Key_Escape and self.talk.is_capturing():
+            return
+        if event.key() == Qt.Key.Key_Escape and self.asking_no_key():
+            self._back_to_key()
             return
         super().keyPressEvent(event)

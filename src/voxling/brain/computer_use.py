@@ -10,7 +10,8 @@ which keeps every step about the same size and cost.
 
 * ``GeminiComputerUse``: Google's Interactions API with the ``computer_use``
   tool in its ``desktop`` environment (Gemini 4 models and later take it
-  directly). Coordinates are 0..999 on both axes.
+  directly). Coordinates are 0..999 on both axes. A free key does not have this
+  tool: the job then goes on with ``PlannerComputerUse`` and the same model.
 * ``OpenAIComputerUse``: OpenAI's Responses API with the ``computer`` tool
   (GPT-6.x "sol" models). Coordinates are screenshot pixels; one call may
   carry several actions.
@@ -30,7 +31,8 @@ from typing import Any
 
 import httpx
 
-from ..core.types import ChatMessage, Usage
+from ..core.text import N_, join
+from ..core.types import ChatMessage, ProviderError, Usage
 from .providers.catalog import split_spec
 
 log = logging.getLogger("voxling.worker")
@@ -161,6 +163,34 @@ class ComputerUseError(RuntimeError):
     pass
 
 
+FREE_KEY = N_("Google's screen control is not part of a free Google key, so Voxling could not finish this on the screen. "
+              "Turn on billing for the key in Google AI Studio, or choose another service in Settings > Your key.")
+
+_FREE = re.compile(r"free[ _-]?(?:tier|plan|quota)|paid[ _-]?(?:tier|plan|service)")
+_NOT_IN_IT = re.compile(r"not (?:available|supported|included|allowed|enabled)|unavailable|only available|requires?\b|upgrade")
+_LIMIT_ZERO = re.compile(r"limit:?\s*0\b(?!\.\d)|\"quota_?value\"\s*:\s*\"?0\b")
+_BILLING_OFF = re.compile(r"(?:enable|turn on|activate|set up|requires?|disabled|inactive|no active|not enabled)\b.{0,40}\bbilling"
+                          r"|billing\b.{0,40}\b(?:disabled|required|inactive|not enabled|not active)")
+_OTHER_REASON = ("location", "country", "region", "verification", "denied access", "suspended")
+
+
+def free_key_refusal(status: int, body: str) -> bool:
+    """Whether Google refused the screen control because the key is a free one.
+
+    Google's pricing page lists computer use as not available on the free tier, but none of its pages
+    says what a free key is answered. So only an answer that says so itself counts: a quota for the
+    free tier that is zero (429), or a refusal that names the free or paid tier, or billing that is
+    off (400, 403). Used-up free use, a wrong key and a wrong country are something else."""
+    text = " ".join((body or "").lower().split())
+    if any(w in text for w in _OTHER_REASON):
+        return False
+    if status == 429:
+        return bool(re.search(r"free[ _-]?tier", text) and _LIMIT_ZERO.search(text))
+    if status in (400, 403):
+        return bool((_FREE.search(text) and _NOT_IN_IT.search(text)) or _BILLING_OFF.search(text))
+    return False
+
+
 # --------------------------------------------------------------------------- Gemini
 
 
@@ -170,10 +200,13 @@ class GeminiComputerUse:
     vendor = "gemini"
     scale = 1000  # coordinates are 0..999
 
-    def __init__(self, key: str, model: str = GEMINI_MODEL, *, client: httpx.AsyncClient | None = None) -> None:
+    def __init__(self, key: str, model: str = GEMINI_MODEL, *, client: httpx.AsyncClient | None = None,
+                 plain: "PlannerComputerUse | None" = None) -> None:
         self.key = key
         self.model = model
         self._client = client
+        self.plain = plain  # the same Gemini model without the computer_use tool, for a free key
+        self.free_key = False  # Google said that this key has no screen control: work the plain way
 
     def _http(self) -> httpx.AsyncClient:
         if self._client is None:
@@ -201,7 +234,24 @@ class GeminiComputerUse:
         return {"model": self.model, "system_instruction": SYSTEM, "input": content, "tools": tools,
                 "store": False}
 
+    async def _plain_next(self, text: str, pictures: list[Picture]) -> Turn:
+        """The next step without Google's screen control: the way every other service works, through the same
+        worker and its safety checks. When that does not work out either, the user reads why."""
+        if self.plain is None:
+            raise ComputerUseError(FREE_KEY)
+        try:
+            turn = await self.plain.next(text, pictures)
+        except ProviderError as exc:
+            raise ComputerUseError(str(exc) if exc.retryable else FREE_KEY) from exc
+        for a in turn.actions:
+            if a.name == FINISH and not a.args.get("success"):
+                said = str(a.args.get("summary") or "").strip()
+                a.args["summary"] = join(said, FREE_KEY) if said else FREE_KEY
+        return turn
+
     async def next(self, text: str, pictures: list[Picture]) -> Turn:
+        if self.free_key:
+            return await self._plain_next(text, pictures)
         body = self.body(text, pictures)
         try:
             r = await self._http().post(GEMINI_URL, headers={"x-goog-api-key": self.key}, json=body)
@@ -213,6 +263,10 @@ class GeminiComputerUse:
             sys_text = body.pop("system_instruction", "")
             body["input"] = [{"type": "text", "text": sys_text}] + body["input"]
             r = await self._http().post(GEMINI_URL, headers={"x-goog-api-key": self.key}, json=body)
+        if r.status_code != 200 and free_key_refusal(r.status_code, r.text):
+            log.info("screen control is not available to this Google key (%d): working without it", r.status_code)
+            self.free_key = True
+            return await self._plain_next(text, pictures)
         if r.status_code != 200:
             raise ComputerUseError(f"Google refused the request ({r.status_code}): {_short_error(r)}")
         turn = self.parse(r.json(), pictures[0] if pictures else None)
@@ -503,7 +557,8 @@ def make_client(settings: Any, secrets: Any, make_provider: Any = None) -> Any:
     for v in order:
         if v == "gemini" and _key(secrets, "gemini"):
             m = model if vendor == "gemini" and model.startswith("gemini-4") else GEMINI_MODEL
-            return GeminiComputerUse(_key(secrets, "gemini"), m)
+            plain = PlannerComputerUse(make_provider, f"gemini:{m}") if make_provider is not None else None
+            return GeminiComputerUse(_key(secrets, "gemini"), m, plain=plain)
         if v == "openai" and _key(secrets, "openai"):
             return OpenAIComputerUse(_key(secrets, "openai"), OPENAI_MODEL)
         if v == vendor and v not in ("gemini", "openai"):

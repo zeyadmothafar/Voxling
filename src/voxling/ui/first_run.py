@@ -4,7 +4,8 @@
   service? Only a pattern check: the text is never shown, logged or kept.
 * ``key_problem`` and ``key_help``: why a key test failed, in four plain
   kinds (a wrong key, no free use left, not available in this country, no
-  connection), each with what to do next.
+  connection), each with what to do next. ``may_be_switching_on``: a new Google
+  key is refused for up to a minute before it works.
 * ``MicCheck``: "say something", with a level meter. It opens the microphone
   only when the user clicks, for a few seconds, and keeps nothing it hears.
 """
@@ -24,8 +25,12 @@ log = logging.getLogger("voxling.ui.first_run")
 
 # Where each service hands out keys, and the shape of its keys. Patterns are
 # deliberately strict: a sentence on the clipboard must never look like a key.
+# They only decide what is offered from the clipboard: a key of any shape can be
+# pasted, tested and saved. Google makes two kinds: standard keys ("AIza...") and,
+# since 28 May 2026, authorization keys. Its pages give no shape for those; they
+# are reported to start with "AQ.".
 KEY_PATTERNS: dict[str, re.Pattern[str]] = {
-    "gemini": re.compile(r"AIza[0-9A-Za-z_\-]{35}"),
+    "gemini": re.compile(r"AIza[0-9A-Za-z_\-]{35}|AQ\.[0-9A-Za-z_\-.]{20,230}"),
     "anthropic": re.compile(r"sk-ant-[0-9A-Za-z_\-]{20,200}"),
     "openrouter": re.compile(r"sk-or-[0-9A-Za-z_\-]{20,200}"),
     "openai": re.compile(r"sk-(?!ant-|or-)[0-9A-Za-z_\-]{20,200}"),
@@ -100,7 +105,29 @@ KEY_HELP: dict[str, tuple[str, str]] = {
 }
 
 
-GOOGLE_KEY_HINT = N_("Copy it again and paste the whole key. A Google key starts with AIza.")  # tr: AIza are the first letters of every Google key; keep them as they are
+GOOGLE_KEY_HINT = N_("Copy it again and paste the whole key. If you made it just now, wait a minute and test it again.")
+
+# A key made a moment ago: Google answers 401 for up to a minute until it is switched on
+# (https://aistudio.google.com/docs/api-key), so the test is repeated quietly for a little longer.
+SWITCH_ON_S = 70.0
+SWITCH_ON_EVERY_MS = 6000
+SWITCH_ON_LINE = N_("Google is still switching this key on. Voxling keeps trying; it can take a minute.")
+_REFUSED_FOR_GOOD = ("api key not valid", "api_key_invalid", "leaked", "permission", "denied", "disabled", "blocked",
+                     "suspended", "expired", "has not been used", "referer", "ip address")
+
+
+def may_be_switching_on(vendor: str, key: str, message: str) -> bool:
+    """Whether a refused Google key could be one that is not switched on yet.
+
+    ``message`` is the English sentence of the failed test. Google answers a wrong standard key
+    with 400, which the sentence reports without a reason; 401 comes with one. A key that is
+    leaked, blocked or not allowed is refused for good."""
+    text = (message or "").lower()
+    if vendor != "gemini" or not key or "rejected the key" not in text:
+        return False
+    if any(w in text for w in _REFUSED_FOR_GOOD):
+        return False
+    return key.startswith("AQ.") or "rejected the key (" in text
 
 
 def key_help(problem: str, service: str, vendor: str = "") -> tuple[str, str]:

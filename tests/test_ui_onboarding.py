@@ -37,6 +37,7 @@ from voxling.ui.onboarding import (
 )
 
 GOOGLE_KEY = "AIza" + "S" * 35
+NEW_GOOGLE_KEY = "AQ." + "example-not-a-real-key-" + "0" * 24
 CLAUDE = "anthropic:claude-opus-5-5"
 
 
@@ -147,6 +148,10 @@ def is_shown(widget) -> bool:
     (GOOGLE_KEY[:-1], "gemini", False),  # cut short
     (GOOGLE_KEY + "x", "gemini", False),
     ("Here is my key " + GOOGLE_KEY, "gemini", False),  # a sentence is never a key
+    (NEW_GOOGLE_KEY, "gemini", True),  # an authorization key, the kind AI Studio makes now
+    ("Here is my key " + NEW_GOOGLE_KEY, "gemini", False),
+    ("AQ. is how it starts", "gemini", False),
+    (NEW_GOOGLE_KEY, "openai", False),
     (GOOGLE_KEY, "openai", False),
     ("sk-" + "a" * 40, "openai", True),
     ("sk-ant-" + "a" * 40, "anthropic", True),
@@ -191,7 +196,9 @@ def test_key_help_is_plain_and_has_a_way_on():
         assert message and hint and "{" not in message
         for bad in (" API", "token", "quota", "HTTP", "40"):
             assert bad not in message + hint, (problem, bad)
-    assert "AIza" in FR.key_help("key", "Google", "gemini")[1], "a Google key's first letters help spot a bad copy"
+    hint = FR.key_help("key", "Google", "gemini")[1]
+    assert "AIza" not in hint and "AQ" not in hint, "Google makes two kinds of keys: no first letters to look for"
+    assert "minute" in hint, "a key made just now can need a minute"
     assert "AIza" not in FR.key_help("key", "OpenAI", "openai")[1]
 
 
