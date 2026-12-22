@@ -45,6 +45,7 @@ from typing import Any, Awaitable, Callable
 
 from ..core import save_place
 from ..core.text import N_, fmt, join
+from . import chart_wishes
 from .base import GROUPS, REGISTRY, Risk, Skill, SkillContext, SkillResult, load_all
 
 log = logging.getLogger("voxling.skills.runner")
@@ -692,6 +693,9 @@ class DraftTracker:
         # separate them" moves those (20 Dec: two more office.excel_chart calls put two more charts on top of the
         # first two). A new chart is made only as many times as this request asks for one.
         self.chart_count = _charts_asked(text)
+        # ... and what each of them is to hold: "a pie comparing both, and a bar chart for each" is one chart of two
+        # series and two of one. The set is judged as a whole, at the end of the job (``end_state``).
+        self.charts_wanted = chart_wishes.wishes(text) if self.chart_count else chart_wishes.Wishes()
         self.chart_change = bool(re.search(
             r"\b(?:move|moving|put|place|shift|drag|recolou?r|colou?r|paint|change|edit|update|fix|resize|bigger|"
             r"smaller|larger|separate|apart|spread|arrange|line (?:them |it )?up|align|overlap\w*|side by side|"
@@ -699,7 +703,8 @@ class DraftTracker:
             r"turn (?:it|them))\b|(?:حرك|حرّك|انقل|غير|غيّر|لون|افصل|رتب|رتّب|كبر|صغر)", text))
         # "A chart for debts and a chart for assets, separately": one chart per series. A chart made for it that
         # holds several series is not what was asked (21 Dec: one chart had both, and the request check passed it).
-        self.charts_separate = bool(re.search(_CHARTS_SEPARATE, text))
+        self.charts_separate = (not self.charts_wanted.may_mix if self.charts_wanted
+                                else bool(re.search(_CHARTS_SEPARATE, text)))
         self.charts_apart = bool(re.search(
             r"\b(?:separate|apart|spread|arrange|line (?:them |the charts |both )?up|align|overlap\w*|side by side|"
             r"next to each other|beside each other|one (?:under|below|above|beside|next to) (?:the )?(?:other|"
@@ -758,6 +763,8 @@ class SkillRunner:
         self.charts: list[dict[str, Any]] = []
         # The pages and tabs web.open opened in this conversation (``SkillContext.opened_tabs``).
         self.opened_tabs: dict = {}
+        # The calls of the latest request that worked and read themselves back (``_repeat_done``).
+        self._worked: dict[tuple[str, str], tuple[DraftTracker, dict, dict]] = {}
 
     # ------------------------------------------------------------------ what exists
 
@@ -834,6 +841,53 @@ class SkillRunner:
 
     # ------------------------------------------------------------------ one call
 
+    async def read_only(self, name: str, args: dict) -> SkillResult | None:
+        """Run a skill that only reads, for the look at the end of a job (``end_state``): no question, no receipt, no
+        line in the record. None for any other skill, or one that is not there."""
+        from ..brain.evidence import READ_ONLY_SKILLS
+
+        skill = self.registry.get(name) if name in READ_ONLY_SKILLS else None
+        if skill is None:
+            return None
+        ctx = SkillContext(settings=self.settings, secrets=self.secrets, mode="background", home=self.home)
+        return await skill.run(args, ctx)
+
+    async def final_look(self, steps: list, *, request: str = "", also: str = "", since: float = 0.0) -> Any:
+        """``end_state.look`` at what these steps made, compared with the request."""
+        from . import end_state
+
+        return await end_state.look(steps, request=request, also=also, call=self.read_only, since=since)
+
+    async def _repeat_done(self, name: Any, args: Any, out: dict, mode: str) -> dict:
+        """The same call again in one request, refused or failed because what it makes is there: done, not a failure.
+
+        Only when the first one worked and read itself back, and a reading now finds it still there; a repeat whose
+        own read-back saw no change stays a failure."""
+        drafts = self.drafts
+        if mode not in ("background", "drive") or not getattr(drafts, "request", "") or not isinstance(out, dict):
+            return out
+        key = (str(name), json.dumps(args, sort_keys=True, ensure_ascii=False, default=str))
+        if out.get("ok") and out.get("status") == DONE:
+            if out.get("verified") is True:
+                if self._worked and next(iter(self._worked.values()))[0] is not drafts:
+                    self._worked.clear()
+                self._worked[key] = (drafts, out, parse_args_text(args)[0] if not isinstance(args, dict) else args)
+            return out
+        earlier = self._worked.get(key)
+        if (earlier is None or earlier[0] is not drafts or out.get("status") not in (REFUSED, FAILED)
+                or out.get("verified") is False):
+            return out
+        from . import end_state
+
+        before = earlier[1]
+        step = end_state.Step(str(before.get("skill") or name), earlier[2] if isinstance(earlier[2], dict) else {}, before)
+        if await end_state.read_again(step, self.read_only, 0.0) is not True:
+            return out
+        log.info("skill %s: the same call again in this request, and what it made is there: done", step.name)
+        return {**before, "already_there": True, "summary": (
+            f"Already there: this same call worked earlier in this request, and what it made is still there. Nothing "
+            f"was done twice; this step is done. {before.get('summary') or ''}").strip()}
+
     async def _nested(self, name: str, args: Any, *, mode: str, confirm: Confirm | None) -> dict:
         """One step of a whole-job skill (``STEP``): its own sentence goes out as real progress first
         (``skills.progress``: above the orb, and to the live model for a job), then it runs as any call."""
@@ -858,6 +912,7 @@ class SkillRunner:
         step = STEP.set(lambda n, a: self._nested(n, a, mode=mode, confirm=confirm))
         try:
             out = await self._call(name, args, mode, confirm)
+            out = await self._repeat_done(name, args, out, mode)
             level = out.get("risk") or "-"
             if info["fixes"]:  # a copy (a result may be kept for a repeat call); its undo steps move with it
                 undo = self._undo_for.pop(id(out), None)
@@ -1208,6 +1263,8 @@ class SkillRunner:
         out["skill"] = name
         out["risk"] = level
         out["status"] = status
+        if res.data.get("already_there") is True:
+            out["already_there"] = True
         return out
 
     def _refuse(self, name: str, level: str, status: str, summary: str, error: str = "") -> dict:
@@ -1679,10 +1736,14 @@ class SkillRunner:
             if twins:  # exactly the same call again in this request: sent twice in parallel, or repeated
                 if not twins[-1].get("chart"):
                     return twins[-1].get("pending")
-                return self._same_call(twins[-1], asked)
-            if len(mine) < max(1, asked):
+                return self._same_call(twins, len(mine), asked)
+            if len(mine) < max(1, asked) or self._one_more_series(args, mine):
                 return None  # the request asked for this many
-            elif same:
+            there = _as_asked(args, [c for c in mine if c.get("chart")])
+            if there:  # what this call asks for is one of them: done, nothing to add or change
+                return self._charts_there(there, "and holds what this call asks for." if len(there) == 1 else
+                                          "and hold what this call asks for.")
+            if same:
                 target = same[-1]
             else:
                 return self._charts_made(mine, asked)
@@ -1722,14 +1783,40 @@ class SkillRunner:
                                 "them first.")
         return "office.excel_chart_update", {**changes, **place, "chart": target["chart"]}
 
-    def _same_call(self, chart: dict, asked: int) -> dict:
-        """The answer to an office.excel_chart call exactly like one this request already made a chart with."""
-        more = (" If the user asked for another chart, call it again with that chart's own series (its column's "
-                "header, e.g. series [\"Costs\"]), or make them all at once with separate true." if asked >= 2 else "")
-        return self._refuse("office.excel_chart", "-", REFUSED,
-                            f"Not added: {chart['chart']} was just made in this request by exactly this call (on "
-                            f"{chart['sheet'] or 'the sheet'}), so no copy of it was added.{more} To change it, use "
-                            "office.excel_chart_update.")
+    def _one_more_series(self, args: dict, mine: list[dict]) -> bool:
+        """"A bar chart for each": as many as the data has series, so another series' own chart is one of them."""
+        wanted = getattr(self.drafts, "charts_wanted", None)
+        key = _series_key(args)
+        return bool(wanted and wanted.each and key and "|" not in key and len(mine) < 12
+                    and all(key != c.get("series") for c in mine))
+
+    def _same_call(self, charts: list[dict], made: int, asked: int) -> dict:
+        """The answer to an office.excel_chart call exactly like one this request already made a chart with: what it
+        asks for is there, so the step is done (22 Dec 2026: "not added, it exists already" was told to the user as
+        a failure of work that was finished). While the request still wants more charts than are made, the copy is
+        sent back instead: that call was meant for another chart."""
+        if asked > made:
+            return self._refuse(
+                "office.excel_chart", "-", REFUSED,
+                f"Not added: {charts[-1]['chart']} was just made in this request by exactly this call (on "
+                f"{charts[-1]['sheet'] or 'the sheet'}), so no copy of it was added. If the user asked for another "
+                "chart, call it again with that chart's own series (its column's header, e.g. series [\"Costs\"]), or "
+                "make them all at once with separate true. To change it, use office.excel_chart_update.")
+        return self._charts_there(charts, "by exactly this call.")
+
+    def _charts_there(self, charts: list[dict], how: str) -> dict:
+        """An office.excel_chart call whose charts are there already, as asked: done, and nothing added."""
+        first, names = charts[0], ", ".join(c["chart"] for c in charts)
+        many = len(charts) > 1
+        return self._result("office.excel_chart", "-", DONE, SkillResult(
+            True, f"Already there: {names} {'were' if many else 'was'} made in this request (on "
+            f"{first['sheet'] or 'the sheet'}) {how} Nothing was added twice; this step is done. To change "
+            f"{'one' if many else 'it'}, use office.excel_chart_update.",
+            {"workbook": first["workbook"], "sheet": first["sheet"], "chart": first["chart"],
+             "type": first.get("type") or "", "already_there": True, "charts": [
+                 {"chart": c["chart"], "type": c.get("type") or "", "series": [{"name": n} for n in c.get("holds") or []]}
+                 for c in charts]},
+            verified=True, seen=f"{names} {'are' if many else 'is'} on {first['sheet'] or 'the sheet'}"))
 
     def _charts_made(self, mine: list[dict], asked: int) -> dict:
         """The answer to one office.excel_chart call more than the request asked for."""
@@ -1754,8 +1841,11 @@ class SkillRunner:
             if isinstance(redirect, asyncio.Future):
                 await asyncio.wait({redirect}, timeout=CHART_WAIT_S)
                 continue
-            if isinstance(redirect, dict) and redirect.get("data", {}).get("charts_made"):
-                gone = await self._charts_gone(redirect["data"]["charts_made"])
+            data = redirect.get("data", {}) if isinstance(redirect, dict) else {}
+            there = data.get("charts_made") or [c["chart"] for c in data.get("charts") or []
+                                                if data.get("already_there")]
+            if there:
+                gone = await self._charts_gone(there)
                 if gone:
                     log.info("skill office.excel_chart: %d chart(s) of this request are not there any more", len(gone))
                     self.charts = [c for c in self.charts if not (c.get("request") is self.drafts
@@ -1836,12 +1926,14 @@ class SkillRunner:
         data = out.get("data") if isinstance(out.get("data"), dict) else {}
         if not data.get("chart"):
             return
-        names = [str(c.get("chart")) for c in data.get("charts") or [] if isinstance(c, dict) and c.get("chart")]
-        for i, chart in enumerate(names or [str(data["chart"])]):
+        rows = {str(c.get("chart")): c for c in data.get("charts") or [] if isinstance(c, dict) and c.get("chart")}
+        for i, chart in enumerate(rows or [str(data["chart"])]):
             entry = slot if i == 0 and slot is not None and any(c is slot for c in self.charts) else {}
             entry.update({"workbook": str(data.get("workbook") or ""), "sheet": str(data.get("sheet") or ""),
                           "range": _range_key(data.get("range")), "asked": _range_key(args.get("range")),
                           "series": _series_key(args), "chart": chart, "call": _chart_call(args),
+                          "type": _chart_kind(args), "title": str(rows.get(chart, {}).get("title") or ""), "holds": [str(x.get("name") or "") if isinstance(x, dict) else str(x)
+                                                               for x in rows.get(chart, {}).get("series") or []],
                           "when": time.monotonic(), "request": self.drafts})
             if not any(c is entry for c in self.charts):
                 self.charts.append(entry)
@@ -1850,7 +1942,9 @@ class SkillRunner:
     def _separate_check(self, out: dict) -> None:
         """The user asked for a chart per series ("a chart for debts and a chart for assets, separately"), and a
         chart this call made or changed holds several: say so first in the result, where the request check reads
-        it, and the change is not proven (21 Dec: the chart of both columns passed as done)."""
+        it, and the change is not proven (21 Dec: the chart of both columns passed as done). Only when no chart the
+        request asks for may hold several: a request for a pie of both and a bar chart each is judged as a set, at
+        the end (``end_state``; 22 Dec: that pie was doubted, and finished work was called unfinished)."""
         if not getattr(self.drafts, "charts_separate", False):
             return
         data = out.get("data") if isinstance(out.get("data"), dict) else {}
@@ -2168,7 +2262,10 @@ def _charts_asked(text: str) -> int:
         best = max(best, 1)
     if best == 1 and re.search(r"\b(?:make|turn|change|switch|convert)\s+(?:it|them|that|this|these|those)\b", text):
         return 0  # "make it a pie chart": that chart, as a pie
-    return best
+    wanted = chart_wishes.wishes(text)
+    if wanted.count <= 1 and best == 0 and re.search(r"\b(?:make|turn|change|switch|convert)\b", text):
+        return 0
+    return max(best, wanted.count)
 
 
 _CHARTS_SEPARATE = (  # one chart per series; "separate them" alone moves charts apart (charts_apart), not this
@@ -2217,6 +2314,33 @@ def _same_chart_data(args: dict, chart: dict) -> bool:
     if not asked:
         return not chart.get("asked")
     return asked in (chart.get("range"), chart.get("asked"))
+
+
+def _as_asked(args: dict, made: list[dict]) -> list[dict]:
+    """The charts made in this request that are what an office.excel_chart call asks for: its kind, and its series
+    by name (one chart of them, or one each with separate true); [] when any of it is not there."""
+    from .office import _CHART_STYLE_KEYS, _flag
+
+    if any(args.get(k) not in (None, "", []) for k in _CHART_STYLE_KEYS if k not in ("type", "title")):
+        return []  # its colors, place or size: a change to the chart, not the same chart again
+    names = [n for n in _series_key(args).split("|") if n]
+    kind = _chart_kind(args)
+    alike = {"bar", "column"} if kind in ("bar", "column") else {kind}  # people call both a bar chart
+    title = chart_wishes.fold(args.get("title"))
+    mine = [c for c in made if str(c.get("type") or "") in alike
+            and (not title or title == chart_wishes.fold(c.get("title")))]
+    if not names or not mine:
+        return []
+
+    def holds(chart: dict, wanted: list[str]) -> bool:
+        have = [chart_wishes.fold(h) for h in chart.get("holds") or []]
+        return len(have) == len(wanted) and all(any(w == h or chart_wishes.same_name(w, h) for h in have) for w in
+                                                map(chart_wishes.fold, wanted))
+
+    if not _flag(args.get("separate")):
+        return [c for c in mine if holds(c, names)][-1:]
+    each = [next((c for c in mine if holds(c, [n])), None) for n in names]
+    return [c for c in each if c is not None] if all(c is not None for c in each) else []
 
 
 def _same_content(last: dict, args: dict) -> bool:

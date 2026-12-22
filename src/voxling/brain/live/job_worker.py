@@ -27,6 +27,7 @@ from typing import Any, Awaitable, Callable, Sequence
 import httpx
 
 from ...core.types import Usage
+from ...skills import end_state
 from .base import ToolSpec
 from .task_record import TaskRecord, is_follow_up, keep
 
@@ -113,16 +114,26 @@ class JobOutcome:
     asking: dict | None = None  # the step result that needs the user's yes ("waiting")
     seconds: float = 0.0
     record: TaskRecord | None = None  # what the job made and touched, step by step (``task_record``)
+    end: Any = None  # the look at the end of the job (``skills.end_state.EndState``)
 
     @property
     def outcome(self) -> str:
-        """What the live model may say, worked out from the steps' evidence, not from the worker's words: verified
-        (it ended done and every change it made was read back or checked), not_verified (done, but a change was not
-        confirmed; or the worker never said it was done), failed, asking, waiting, stopped."""
+        """What the live model may say, worked out from what is there at the end (``skills.end_state``), not from the
+        worker's words or from a doubt one step left on the way: verified (everything asked for is there, and every
+        change was read back or checked), incomplete (some of it is there, and what is missing is known),
+        not_verified (a change nobody could confirm; or the worker never said it was done), failed, asking, waiting,
+        stopped."""
+        rec = self.record
+        if rec is not None and rec.missing and self.state in ("done", "unconfirmed", "failed"):
+            return "incomplete" if rec.there else "failed"
         if self.state == "done":
-            unproven = self.record is not None and bool(self.record.unverified)
-            return "not_verified" if unproven else "verified"
+            return "not_verified" if rec is not None and (rec.unverified or self.untaken) else "verified"
         return {"unconfirmed": "not_verified"}.get(self.state, self.state)
+
+    @property
+    def untaken(self) -> list[str]:
+        """Changes a reading shows did not take."""
+        return list(getattr(self.end, "failed", None) or [])
 
 
 Step = Callable[[str, dict], Awaitable[dict]]
@@ -338,6 +349,12 @@ class JobWorker:
         self.record = TaskRecord("")
         self._follow_up = False  # the request refers to what an earlier task made
         self._searches_held: set[str] = set()  # searches refused once in a follow-up (``_held_search``)
+        # The look at the end (``skills.end_state``): the session does it (it can read the screen and the open apps);
+        # a worker with no session behind it compares its own steps' results.
+        self._host = getattr(step, "__self__", None)
+        self._log: list[end_state.Step] = []  # every step of this job, with its result
+        self._begun: Any = None  # what the session knew when the job started: the user's words, the steps before it
+        self._sent_back = False  # told once what is missing after it called finish
         self.ended = False  # the job has ended (or is ending): nothing more can join it
 
     def _said(self, name: str, args: dict) -> str:
@@ -357,6 +374,9 @@ class JobWorker:
         self.request = request.strip()
         earlier = [r for r in (self.records or []) if r.files or r.events or r.drafts]
         self._follow_up = bool(earlier) and is_follow_up(self.request)
+        self._log, self._sent_back = [], False
+        begin = getattr(self._host, "look_begin", None)
+        self._begun = begin() if callable(begin) else None
         self.record = TaskRecord(" ".join(self.request.split())[:300])
         if self.records is not None:
             keep(self.records, self.record)
@@ -402,6 +422,7 @@ class JobWorker:
         out = JobOutcome("failed")
         nudged = False
         seen: dict[tuple[str, str], int] = {}
+        worked: set[tuple[str, str]] = set()  # the steps that read back what they did
         try:
             while True:
                 if self.should_stop():
@@ -441,6 +462,7 @@ class JobWorker:
                         contents.append({"role": "user", "parts": [{"text": "Call the next tool, or finish."}]})
                         continue
                     out.state, out.summary = "unconfirmed", text[:600]
+                    await self._look_at_end(out)
                     return out
                 responses: list[dict] = []
                 ended: JobOutcome | None = None
@@ -457,13 +479,31 @@ class JobWorker:
                     if name == FINISH:
                         ok = args.get("ok") is True
                         ended = JobOutcome("done" if ok else "failed", str(args.get("summary") or "")[:800])
+                        await self._look_at_end(ended)
+                        left = list(getattr(ended.end, "missing", None) or [])
+                        if ok and left and not self._sent_back and out.calls < self.max_steps - 1:
+                            self._sent_back = True
+                            log.info("job worker: finish was called with %d thing(s) missing; sent back once", len(left))
+                            resp = {"name": FINISH, "response": {"ok": False, "error": (
+                                f"Not finished. Voxling looked at what is there: {'; '.join(ended.end.there)[:500]}. "
+                                f"Still missing: {'; '.join(left)[:500]}. Make only what is missing, then finish. If it "
+                                "can't be made, call finish with ok false and say why.")}}
+                            if call.get("id"):
+                                resp["id"] = call["id"]
+                            responses.append({"functionResponse": resp})
+                            ended = None
+                            continue
                         break
                     if self.should_stop():
                         out.state = "stopped"
                         return out
                     key = (name, json.dumps(args, sort_keys=True, ensure_ascii=False, default=str))
                     seen[key] = seen.get(key, 0) + 1
-                    if seen[key] > REPEATS and name != "look":
+                    if seen[key] > REPEATS and key in worked:
+                        result = {"ok": True, "status": "done", "already_there": True, "summary": (
+                            "This exact step already ran in this job and worked, so it is not run again: it is done. "
+                            "Go on with what is left, or call finish.")}
+                    elif seen[key] > REPEATS and name != "look":
                         result = {"ok": False, "error": "This exact step already ran; it will not run again. Do the "
                                   "next step differently, or call finish and say what did not work."}
                     elif self.brain and name == "act" and _clicks_in_an_app(args):
@@ -489,6 +529,10 @@ class JobWorker:
                         result = await self.step(name, args)
                     out.steps += 1
                     self._record(name, args, result)
+                    if self._log[-1].verdict is True:
+                        worked.add(key)
+                    else:
+                        worked.discard(key)
                     if isinstance(result, dict) and isinstance(result.get("needs_confirmation"), dict):
                         ended = JobOutcome("waiting", "", asking=result)
                         break
@@ -508,7 +552,7 @@ class JobWorker:
                         self.paused = contents + [{"role": "user", "parts": responses}]
                         break
                 if ended is not None:
-                    out.state, out.summary, out.asking = ended.state, ended.summary, ended.asking
+                    out.state, out.summary, out.asking, out.end = ended.state, ended.summary, ended.asking, ended.end
                     return out
                 contents.append({"role": "user", "parts": responses})
         finally:
@@ -518,6 +562,25 @@ class JobWorker:
             if out.state in ("done", "failed", "unconfirmed") and (out.summary or "").strip():
                 self.record.summary = " ".join(out.summary.split())[:400]
 
+    async def _look_at_end(self, out: JobOutcome) -> None:
+        """The job is over: what is there now decides how it ended, not the worker's words, and not a doubt that one
+        step left and a later one settled. ``out.end`` holds it, and the record follows it."""
+        look = getattr(self._host, "final_look", None)
+        try:
+            if callable(look):
+                end = await look(self._begun, self.request, list(self._log), said_done=out.state == "done")
+            else:
+                end = await end_state.look(self._log, request=self.request)
+        except Exception as exc:  # noqa: BLE001 - the steps' own results stand, as they did before there was a look
+            log.warning("job worker: the look at the end failed: %s", type(exc).__name__)
+            return
+        if end is None:
+            return
+        out.end = end
+        self.record.settle(end)
+        if out.state in ("failed", "unconfirmed") and end.complete and end.covered:
+            log.info("job worker: ended %s, but all of it is there: done", out.state)
+            out.state = "done"
 
     _SEARCHES = frozenset({"files.find", "files.list", "files.find_and_read"})
 
@@ -546,6 +609,7 @@ class JobWorker:
         from ..evidence import skill_verdict
 
         res = result if isinstance(result, dict) else {}
+        self._log.append(end_state.Step(name, args if isinstance(args, dict) else {}, res, self._said(name, args)))
         verdict: bool | None = None
         if name in self.skill_names:
             verdict = skill_verdict(res)
@@ -596,19 +660,34 @@ def _label(name: str, args: dict) -> str:
 
 def job_note(out: JobOutcome) -> str:
     """The [Voxling] note the live model gets when a job ends (it speaks the outcome from it). It starts with the
-    outcome worked out from the steps' evidence (``JobOutcome.outcome``) and carries Voxling's record of what the
-    job made, so a follow-up knows the files (``task_record``)."""
+    outcome worked out from what is there at the end (``JobOutcome.outcome``) and carries Voxling's record of what the
+    job made, so a follow-up knows the files (``task_record``). What is there and what is missing are Voxling's own
+    readings; a step that was refused or repeated on the way is never given as a reason."""
     summary = " ".join((out.summary or "").split())
     rec = out.record.brief(600) if out.record is not None and not out.record.empty else ""
     made = f" Record: {rec}" if rec and out.state in ("done", "unconfirmed", "failed") else ""
-    if out.state == "done" and out.outcome == "verified":
-        return (f"[Voxling] Outcome verified. The job finished and Voxling checked it: {summary or 'done.'}{made} "
-                "Tell the user in a sentence or two.")
+    there = "; ".join(out.record.there)[:700] if out.record is not None else ""
+    outcome = out.outcome
+    if out.state == "done" and outcome == "verified":
+        bumpy = out.end is not None and bool(out.end.settled or out.end.stumbles)
+        said = "" if bumpy and there else summary  # the worker's words may still hold a doubt that is settled
+        now = f" There now, read back: {there}." if there and (bumpy or not summary) else ""
+        return (f"[Voxling] Outcome verified. The job finished and Voxling checked it: {said or 'all of it is done.'}"
+                f"{now}{made} Tell the user in a sentence or two"
+                + (" what was made. All of it is there: say nothing about doubts, repeats or refused steps."
+                   if bumpy else "."))
+    if outcome == "incomplete":
+        gone = "; ".join(out.record.missing) if out.record is not None else ""
+        why = f" The worker says: {summary}" if out.state == "failed" and summary else ""
+        return (f"[Voxling] Outcome incomplete. Made and read back: {there}. Missing: {gone}.{why}{made} Tell the user "
+                "in one or two sentences what was made and exactly what is missing (and why, when that is known). "
+                "Doubt nothing that was made, give no other reason, and never say all of it is done.")
     if out.state == "done":
-        unproven = "; ".join(out.record.unverified) if out.record is not None else ""
+        unproven = "; ".join((out.record.unverified if out.record is not None else []) + out.untaken)
+        ok = f" Made and read back: {there}." if there else ""
         return (f"[Voxling] Outcome not_verified. The worker says: {summary or 'done.'} But nothing confirmed: "
-                f"{unproven or 'its last change'}.{made} Tell the user what was done and that it could not be "
-                "checked; never say it is done.")
+                f"{unproven or 'its last change'}.{ok}{made} Tell the user what was done and that this one part could not "
+                "be checked; never say it is done.")
     if out.state == "waiting" and out.asking:
         ask = out.asking.get("needs_confirmation") or {}
         return ("[Voxling] Outcome waiting. The job stopped before a step that needs the user's yes: "
@@ -621,8 +700,9 @@ def job_note(out: JobOutcome) -> str:
                 "goes on from where it stopped (its steps so far stay done).")
     if out.state == "stopped":
         return "[Voxling] Outcome stopped. The job was stopped."
+    ok = f" Made and read back: {there}." if there else ""
     if out.state == "unconfirmed":
-        return (f"[Voxling] Outcome not_verified. The job ended, but nothing confirms that it worked: {summary}{made} "
+        return (f"[Voxling] Outcome not_verified. The job ended, but nothing confirms that it worked: {summary}{ok}{made} "
                 "Tell the user what was done and that it is not confirmed; never say it is done.")
-    return (f"[Voxling] Outcome failed. The job did not work: {summary or 'it did not finish.'}{made} Tell the user "
-            "plainly what did not happen; never say it is done.")
+    return (f"[Voxling] Outcome failed. The job did not work: {summary or 'it did not finish.'}{ok}{made} Tell the user "
+            "plainly what did not happen" + (" and what was made" if there else "") + "; never say it is done.")

@@ -1,0 +1,540 @@
+"""What is there at the end decides how a job is reported (22 Dec 2026), and the opposite of each case.
+
+The three conversations of that afternoon: a pie of both and a bar chart each, all made, told as "couldn't add the two
+bar charts"; six articles in six documents, told as "one is still missing"; a suggestion asked for, answered with "I'll
+open its top six stories". And what must never be called done: a bar chart that is missing, one mixed chart where
+single ones were asked, five of six documents, a changed cell that did not take.
+
+Charts run through the app's own Excel code on the tests' fake Excel; the last test uses a real, hidden Excel of its
+own (``private_com``), never the user's. No model, no Google, no window.
+"""
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import json
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from tests import test_live_session as live
+from tests.test_asked import _hand, _say
+from tests.test_live_job_brain import _brain
+from tests.test_live_job_worker import TOOL_SPECS, ScriptModel, _skill, call as fcall
+from tests.test_separate_charts import _book
+from tests.test_skills_office import _installed, com, ctx, private_com  # noqa: F401
+from voxling.brain.decide import Answer
+from voxling.brain.live import done_claim, job_worker
+from voxling.brain.live.base import LiveEvent
+from voxling.skills import chart_wishes, end_state, office
+from voxling.skills.base import SkillResult
+from voxling.skills.end_state import Step
+from voxling.skills.runner import DraftTracker, SkillRunner
+
+THREE = ("Put dummy monthly debts and assets for 2021 in a new sheet, then make a pie chart that compares both, and two "
+         "bar charts, one for debts and one for assets, so there are three charts in total.")
+SIX = "Open the top six news articles on BBC News in tabs, and put a summary of each in its own Word document on my desktop."
+PIE = {"type": "pie", "series": ["Debts", "Assets"]}
+BARS = {"type": "bar", "series": ["Debts", "Assets"], "separate": True}
+MIXED = {"type": "bar", "series": ["Debts", "Assets"]}
+
+
+def _runner() -> SkillRunner:
+    return SkillRunner(SimpleNamespace(confirmations=True, skills_enabled=True))
+
+
+def _job(request: str, *calls: dict, runner: SkillRunner | None = None) -> tuple[SkillRunner, list[Step], Any]:
+    """These office.excel_chart calls, one after another, for ``request``, and the look at the end."""
+    r = runner or _runner()
+    r.drafts = DraftTracker(request)
+
+    async def go():
+        steps = []
+        for args in calls:
+            out = await r.call("office.excel_chart", dict(args), mode="background")
+            steps.append(Step("office.excel_chart", dict(args), out, r.describe("office.excel_chart", args)))
+        return steps, await r.final_look(steps, request=request)
+
+    steps, end = asyncio.run(go())
+    return r, steps, end
+
+
+def _kinds(ws) -> list[tuple[str, list[str]]]:
+    return [(office.chart_kind(o.Chart.ChartType), [s.Name for s in o.Chart.series]) for o in ws.objects]
+
+
+# --------------------------------------------------------------------------- 1. the charts of 15:15
+
+
+def test_a_pie_of_both_and_a_bar_chart_each_is_done(com):
+    ws = _book(com)
+    _r, steps, end = _job(THREE, PIE, BARS)
+    assert _kinds(ws) == [("pie", ["Debt ($M)", "Assets ($M)"]), ("bar", ["Debt ($M)"]), ("bar", ["Assets ($M)"])]
+    assert steps[0].out["verified"] is True and "Not as asked" not in steps[0].out["summary"]
+    assert end.complete and end.matched and not end.missing, end
+    assert "3 charts on Sheet1: a pie chart of Debt ($M) and Assets ($M), a bar chart of Debt ($M)" in end.text()
+
+
+def test_the_same_bar_charts_asked_again_are_there_not_refused(com):
+    """What the user heard: "I couldn't add the two bar charts because Excel indicated that a chart already exists"."""
+    ws = _book(com)
+    _r, steps, end = _job(THREE, PIE, BARS, BARS, {"type": "column", "series": ["Assets"]})
+    for again in steps[2:]:
+        assert again.out["ok"] and again.out["status"] == "done" and again.out["already_there"] is True, again.out
+        assert "Not added" not in again.out["summary"] and "this step is done" in again.out["summary"]
+    assert len(ws.objects) == 3 and end.complete and not end.stumbles
+
+
+def test_a_missing_bar_chart_is_named_and_not_done(com):
+    ws = _book(com)
+    _r, _s, end = _job(THREE, PIE, {"type": "bar", "series": ["Debts"]})
+    assert len(ws.objects) == 2 and not end.complete and end.missing == ["a bar chart of Assets ($M) alone"], end
+
+
+def test_one_mixed_chart_where_single_ones_were_asked_is_not_done(com):
+    ws = _book(com)
+    _r, _s, end = _job(THREE, PIE, MIXED)
+    assert len(ws.objects) == 2 and not end.complete
+    assert sorted(end.missing) == ["a bar chart of Assets ($M) alone", "a bar chart of Debt ($M) alone"], end
+    _r, steps, end = _job("Make a chart for debts and a chart for assets, separately", MIXED)
+    assert not end.complete and len(end.missing) == 2
+
+
+def test_the_pie_missing_is_named(com):
+    _book(com)
+    _r, _s, end = _job(THREE, BARS)
+    assert not end.complete and len(end.missing) == 1 and "pie chart that compares both" in end.missing[0]
+
+
+def test_a_chart_deleted_before_the_end_is_missing(com):
+    ws = _book(com)
+    r, steps, end = _job(THREE, PIE, BARS)
+    assert end.complete
+    ws.objects.pop()
+    end = asyncio.run(r.final_look(steps, request=THREE))
+    assert not end.complete and end.missing == ["a bar chart of Assets ($M) alone"], end
+
+
+def test_a_repeat_after_the_charts_were_deleted_makes_them_again(com):
+    ws = _book(com)
+    r, _steps, _end = _job(THREE, PIE, BARS)
+    del ws.objects[1:]
+    out = asyncio.run(r.call("office.excel_chart", dict(BARS), mode="background"))
+    assert out["ok"] and not out.get("already_there") and len(ws.objects) == 3, out
+
+
+# --------------------------------------------------------------------------- 2. the set of charts, in five languages
+
+PIE_2, BAR_A, BAR_B = ({"type": "pie", "series": ["A", "B"]}, {"type": "bar", "series": ["A"]},
+                       {"type": "bar", "series": ["B"]})
+ALL = [PIE_2, BAR_A, BAR_B]
+MIX = {"type": "column", "series": ["A", "B"]}
+
+
+@pytest.mark.parametrize("request_", [
+    "a pie chart comparing A and B, and a bar chart for each",
+    "make a pie chart that compares both, and two bar charts, one for each",
+    "Haz un gráfico circular que compare ambos, y un gráfico de barras para cada uno",
+    "Fais un camembert qui compare les deux, et un graphique en barres pour chacun",
+    "Maak een cirkeldiagram dat beide vergelijkt, en een staafdiagram voor elk",
+    "اعمل مخطط دائري يقارن بين الاثنين ومخطط أعمدة لكل واحد منهما"])
+def test_a_mixed_chart_and_single_ones_are_read_from_the_whole_request(request_):
+    w = chart_wishes.wishes(request_)
+    assert w.may_mix and chart_wishes.missing(w, ALL) == []
+    assert chart_wishes.missing(w, [PIE_2, MIX]), "the bar charts must hold one series each"
+    assert chart_wishes.missing(w, [BAR_A, BAR_B]), "the pie is missing"
+    assert chart_wishes.missing(w, [PIE_2, BAR_A]) or w.each, "a bar chart is missing"
+
+
+@pytest.mark.parametrize("request_", [
+    "make two charts, one for A and one for B", "Haz dos gráficos, uno para A y otro para B",
+    "Fais deux graphiques, un pour A et un pour B", "Maak twee grafieken, een voor A en een voor B",
+    "اعمل رسمين بيانيين، واحد للدخل وواحد للمصاريف"])
+def test_one_chart_per_thing_is_never_one_mixed_chart(request_):
+    w = chart_wishes.wishes(request_)
+    assert not w.may_mix and w.count == 2
+    assert chart_wishes.missing(w, [BAR_A, BAR_B]) == []
+    assert chart_wishes.missing(w, [MIX]) and chart_wishes.missing(w, [BAR_A])
+
+
+@pytest.mark.parametrize("request_", [
+    "make a chart of the sales", "Add a column chart of sales per month", "make the chart bigger and change its title",
+    "Make a chart of debts and assets", "draw a red car", "Make a sheet of the bars and restaurants near me"])
+def test_ordinary_requests_never_miss_a_chart_that_is_there(request_):
+    assert chart_wishes.missing(chart_wishes.wishes(request_), [MIX]) == []
+
+
+# --------------------------------------------------------------------------- 3. the six documents of 15:12
+
+
+def _articles(made: int, *, asked: int = 6) -> Step:
+    docs = [{"title": f"story {i}", "path": f"C:\\Users\\T\\Desktop\\story {i}.docx"} for i in range(1, made + 1)]
+    out: dict[str, Any] = {"ok": True, "status": "done", "skill": "web.articles_to_docs", "summary": "Made them.",
+                           "verified": made >= asked,
+                           "data": {"asked": asked, "made": made, "documents": docs, "paths": [d["path"] for d in docs]}}
+    if made < asked:
+        out["data"]["missing"] = asked - made
+        out["data"]["not_read"] = [{"headline": "The slow page", "why": "it took too long to answer"}]
+    return Step("web.articles_to_docs", {"count": asked, "folder": "Desktop"}, out, "Put 6 articles in documents")
+
+
+def test_the_second_pass_settles_the_doubt_of_the_first(monkeypatch):
+    monkeypatch.setattr(end_state, "EXISTS", lambda p: True)
+    end = asyncio.run(end_state.look([_articles(5), _articles(6)], request=SIX))
+    assert end.complete and end.matched and end.settled, end
+    assert "6 Word documents in Desktop" in end.text()
+
+
+def test_five_of_six_documents_is_not_done_and_names_the_sixth(monkeypatch):
+    monkeypatch.setattr(end_state, "EXISTS", lambda p: True)
+    end = asyncio.run(end_state.look([_articles(5)], request=SIX))
+    assert not end.complete and end.missing == [
+        "1 of the 6 Word documents: The slow page (it took too long to answer)"], end
+
+
+def test_a_document_that_is_not_on_the_disk_does_not_count(monkeypatch):
+    monkeypatch.setattr(end_state, "EXISTS", lambda p: "story 4" not in p)
+    end = asyncio.run(end_state.look([_articles(5), _articles(6)], request=SIX))
+    assert not end.complete and end.missing[0].startswith("1 of the 6 Word documents"), end
+
+
+# --------------------------------------------------------------------------- 4. any skill with something to read
+
+
+def _out(name: str, *, ok=True, status="done", **more) -> dict[str, Any]:
+    return {"ok": ok, "status": status, "skill": name, "summary": "Did it.", **more}
+
+
+def _unsure(name: str, **data) -> dict[str, Any]:
+    return _out(name, data={**data, "unconfirmed": "not read back"})
+
+
+def _look(steps, answers: dict[str, dict] | None = None, request: str = "", since: float = 0.0):
+    async def call(name, args):
+        data = (answers or {}).get(name)
+        return None if data is None else SkillResult(True, "Read.", data)
+
+    return asyncio.run(end_state.look(steps, request=request, call=call, since=since))
+
+
+@pytest.mark.parametrize("step, there, not_there", [
+    (Step("system.volume_set", {"level": 40}, _unsure("system.volume_set")),
+     {"system.volume_get": {"level": 40, "muted": False}}, {"system.volume_get": {"level": 75, "muted": False}}),
+    (Step("system.mute", {"muted": True}, _unsure("system.mute")),
+     {"system.volume_get": {"level": 40, "muted": True}}, {"system.volume_get": {"level": 40, "muted": False}}),
+    (Step("apps.open", {"name": "Spotify"}, _unsure("apps.open", app="Spotify")),
+     {"apps.list": {"windows": [{"id": "1", "app": "Spotify", "title": "Spotify Free"}]}},
+     {"apps.list": {"windows": [{"id": "1", "app": "Notepad", "title": "Untitled"}]}}),
+    (Step("media.pause", {}, _unsure("media.pause")),
+     {"media.now_playing": {"status": "paused"}}, {"media.now_playing": {"status": "playing"}}),
+    (Step("office.excel_fill", {"range": "B2", "values": [[5]]},
+          _unsure("office.excel_fill", workbook="Book1", sheet="Sheet1", range="B2")),
+     {"office.excel_read": {"values": [[5.0]]}}, {"office.excel_read": {"values": [[4.0]]}}),
+])
+def test_a_doubt_is_settled_only_by_a_reading_that_shows_the_change(step, there, not_there):
+    assert _look([step], there).complete
+    assert not _look([step], not_there).complete
+    assert not _look([step], {}).complete, "nobody could read it: the doubt stays"
+
+
+def test_a_file_settles_its_doubt_only_when_it_is_there_and_new(tmp_path):
+    path = tmp_path / "report.docx"
+    step = Step("files.write", {"path": str(path)}, _unsure("files.write", path=str(path)))
+    assert not _look([step], {}).complete
+    path.write_text("x")
+    assert _look([step], {}, since=path.stat().st_mtime - 5).complete
+    assert not _look([step], {}, since=path.stat().st_mtime + 60).complete, "an older file of that name proves nothing"
+
+
+def test_a_changed_cell_that_did_not_take_is_not_done():
+    failed = Step("office.excel_fill", {"range": "B2", "values": [[5]]}, _out(
+        "office.excel_fill", ok=False, status="failed", verified=False, seen="B2 = 4", error="B2 still shows 4.",
+        data={"workbook": "Book1", "sheet": "Sheet1", "range": "B2"}), "Fill B2")
+    end = _look([failed], {"office.excel_read": {"values": [[4.0]]}})
+    assert not end.complete and end.failed and "B2 = 4" in end.failed[0], end
+    other = Step("office.excel_fill", {"range": "D9", "values": [[1]]}, _out(
+        "office.excel_fill", verified=True, data={"workbook": "Book1", "sheet": "Sheet1", "range": "D9"}))
+    assert not _look([failed, other]).complete, "another cell's proof says nothing about this one"
+    again = dataclasses.replace(failed, out=_out("office.excel_fill", verified=True, data=failed.out["data"]))
+    assert _look([failed, again]).complete, "the same cell, written and read back later"
+
+
+def test_a_check_that_saw_it_settles_what_came_before_and_nothing_after():
+    act, yes = Step("act", {"lines": ["click"]}, {"ok": True}), Step("check", {}, {"answer": "yes"})
+    assert _look([act, yes]).complete and not _look([yes, act]).complete
+    assert not _look([act, Step("check", {}, {"answer": "unsure"})]).complete
+
+
+def test_an_event_found_in_the_calendar_settles_it_and_another_does_not():
+    made = Step("office.calendar_event", {"title": "Dentist", "when": "tomorrow 4 pm"}, _unsure("office.calendar_event"))
+    found = Step("office.calendar_check", {"title": "Dentist"}, _out("office.calendar_check", data={"found": True, "title": "Dentist"}))
+    other = Step("office.calendar_check", {"title": "Lunch"}, _out("office.calendar_check", data={"found": True, "title": "Lunch"}))
+    gone = Step("office.calendar_check", {"title": "Dentist"}, _out("office.calendar_check", data={"found": False}))
+    assert _look([made, found]).complete
+    assert not _look([made, other]).complete and not _look([made, gone]).complete
+
+
+def test_a_call_put_right_after_a_refusal_leaves_nothing_open():
+    bad = Step("office.word_new", {"title": "A"}, _out("office.word_new", ok=False, status="invalid", error="text missing"))
+    good = Step("office.word_new", {"title": "A", "text": "x"}, _out("office.word_new", verified=True, data={"document": "A"}))
+    assert _look([bad, good]).complete and not _look([bad, good]).stumbles
+    assert _look([bad]).stumbles
+
+
+# --------------------------------------------------------------------------- 5. the runner: the same call again
+
+
+def _registry(first: SkillResult, then: SkillResult) -> dict:
+    replies = [first]
+
+    async def do(args, c):
+        return replies.pop(0) if replies else then
+
+    skill = _skill("files.write", first)
+    skill.do = do
+    return {"files.write": skill}
+
+
+def test_the_same_write_again_is_done_while_the_file_is_there(tmp_path):
+    path = tmp_path / "list.txt"
+    path.write_text("x")
+    made = SkillResult(True, "Wrote list.txt.", {"path": str(path)}, verified=True)
+    exists = SkillResult(False, "Not written: list.txt exists already.", error="exists already")
+
+    async def go(r):
+        return [await r.call("files.write", {"path": "list.txt"}, mode="background") for _ in range(2)]
+
+    r = SkillRunner(SimpleNamespace(confirmations=True, skills_enabled=True), registry=_registry(made, exists))
+    r.drafts = DraftTracker("write my list on the desktop")
+    _one, two = asyncio.run(go(r))
+    assert two["ok"] and two["already_there"] is True and two["verified"] is True, two
+    path.unlink()  # gone meanwhile: the refusal stands
+    r = SkillRunner(SimpleNamespace(confirmations=True, skills_enabled=True), registry=_registry(made, exists))
+    r.drafts = DraftTracker("write my list on the desktop")
+    _one, two = asyncio.run(go(r))
+    assert not two["ok"] and not two.get("already_there"), two
+
+
+def test_a_file_that_was_there_before_this_request_is_no_proof(tmp_path):
+    path = tmp_path / "list.txt"
+    path.write_text("someone's own")
+    exists = SkillResult(False, "Not written: list.txt exists already.", error="exists already")
+    r = SkillRunner(SimpleNamespace(confirmations=True, skills_enabled=True), registry=_registry(exists, exists))
+    r.drafts = DraftTracker("write my list")
+    out = asyncio.run(r.call("files.write", {"path": "list.txt"}, mode="background"))
+    assert not out["ok"] and not out.get("already_there")
+
+
+# --------------------------------------------------------------------------- 6. the worker's job
+
+
+def _work(replies: list, results: list[dict], request: str):
+    results = list(results)
+
+    async def step(name, args):
+        return results.pop(0)
+
+    model = ScriptModel(replies)
+    out = asyncio.run(job_worker.JobWorker(model, system="", tools=TOOL_SPECS, step=step).run(request))
+    return out, model
+
+
+def test_finish_with_a_document_missing_is_sent_back_once_then_told_exactly(monkeypatch):
+    monkeypatch.setattr(end_state, "EXISTS", lambda p: True)
+    five = _articles(5).out
+    job = fcall("web.articles_to_docs", count=6)
+    out, model = _work([[job], [fcall(job_worker.FINISH, ok=True, summary="All six are saved.")],
+                        [fcall(job_worker.FINISH, ok=True, summary="All six are saved.")]], [five], SIX)
+    told = json.dumps(model.seen[2][-1])
+    assert "Not finished" in told and "1 of the 6 Word documents" in told
+    assert len(model.seen) == 3 and out.outcome == "incomplete"
+    note = job_worker.job_note(out)
+    assert note.startswith("[Voxling] Outcome incomplete.") and "The slow page" in note and "All six" not in note
+    out, _m = _work([[job], [fcall(job_worker.FINISH, ok=True, summary="Five.")], [job],
+                     [fcall(job_worker.FINISH, ok=True, summary="All six are saved.")]], [five, _articles(6).out], SIX)
+    assert out.outcome == "verified" and "say nothing about doubts" in job_worker.job_note(out)
+
+
+def test_a_step_that_did_not_take_keeps_the_job_from_done():
+    bad = {"ok": False, "status": "failed", "skill": "office.excel_fill", "verified": False, "seen": "B2 = 4",
+           "error": "B2 still shows 4.", "data": {"range": "B2"}}
+    out, _m = _work([[fcall("office.excel_fill", range="B2")],
+                     [fcall(job_worker.FINISH, ok=True, summary="B2 is 5 now.")]], [bad], "set B2 to 5")
+    assert out.outcome == "not_verified" and "never say it is done" in job_worker.job_note(out)
+
+
+# --------------------------------------------------------------------------- 7. the conversation
+
+
+class Judge:
+    """The decision model: an answer per question key."""
+
+    def __init__(self, **yes: float) -> None:
+        self.yes, self.asked = yes, []
+
+    async def ask(self, jpeg, context, questions):
+        self.asked += [(q.key, context) for q in questions]
+        return {q.key: Answer("yes_no", yes=self.yes.get(q.key, 0.5), confidence=0.9) for q in questions}
+
+
+def _reminders(h) -> list[str]:
+    return [t for t in h.backend.texts if "not finished yet" in t]
+
+
+def _six_done(monkeypatch, judge: Judge, *replies):
+    monkeypatch.setattr(end_state, "EXISTS", lambda p: True)
+    data = dict(_articles(6).out["data"])
+    model = ScriptModel([[fcall("web.articles_to_docs")], [fcall(job_worker.FINISH, ok=True, summary="Six saved.")],
+                         *replies])
+    h, _made = _brain(monkeypatch, model, {"web.articles_to_docs": _skill(
+        "web.articles_to_docs", SkillResult(True, "Made 6 documents.", data, verified=True))})
+    h.deps.decider = lambda: judge
+    return h, model
+
+
+def test_finished_work_gets_no_reminder_and_no_second_job(monkeypatch):
+    judge = Judge(unfinished=0.95, covers=0.97, claims_done=0.1, answered=0.9)
+
+    async def main():
+        h, model = _six_done(monkeypatch, judge)
+        await h.session.start()
+        await _say(h, SIX)
+        assert (await _hand(h, SIX, "d1"))["started"] is True
+        await live.until(lambda: h.session.task_outcomes == ["verified"])
+        h.backend.push(LiveEvent("transcript_out", text="The summaries are on your desktop."))
+        h.backend.push(LiveEvent("turn_complete"))
+        await live.until(lambda: any(k == "unfinished" for k, _c in judge.asked))
+        await asyncio.sleep(0.1)
+        seen = next(c for k, c in judge.asked if k == "unfinished")
+        assert "What is there now" in seen and "6 Word documents in Desktop" in seen
+        assert not _reminders(h)
+        # The live model starts it again though nobody asked: told that it is there, and nothing runs.
+        again = await _hand(h, SIX, "d2")
+        assert again["started"] is False and again["status"] == "already_done" and "nothing failed" in again["note"]
+        assert len(model.seen) == 2
+        await h.session.stop()
+
+    live.run(main())
+
+
+def test_work_that_is_not_there_is_reminded_and_runs(monkeypatch):
+    """The opposite: what is there does not cover the request, so the rest is asked for and a job for it starts."""
+    judge = Judge(unfinished=0.95, covers=0.03, claims_done=0.1, answered=0.9)
+    more = SIX + " Then email them to Sam."
+
+    async def main():
+        h, model = _six_done(monkeypatch, judge, [fcall(job_worker.FINISH, ok=True, summary="Drafted.")])
+        await h.session.start()
+        await _say(h, more)
+        assert (await _hand(h, SIX, "d1"))["started"] is True
+        await live.until(lambda: len(h.session.task_outcomes) == 1)
+        h.backend.push(LiveEvent("transcript_out", text="The summaries are on your desktop."))
+        h.backend.push(LiveEvent("turn_complete"))
+        await live.until(lambda: _reminders(h))
+        assert "There already, read back: 6 Word documents" in _reminders(h)[0]
+        assert (await _hand(h, "Draft an email to Sam with the six documents", "d2"))["started"] is True
+        await live.until(lambda: len(model.seen) == 3)
+        await h.session.stop()
+
+    live.run(main())
+
+
+def test_the_user_can_ask_for_the_same_again(monkeypatch):
+    judge = Judge(unfinished=0.1, covers=0.99)
+
+    async def main():
+        h, _model = _six_done(monkeypatch, judge, [fcall(job_worker.FINISH, ok=True, summary="Again.")])
+        await h.session.start()
+        await _say(h, SIX)
+        await _hand(h, SIX, "d1")
+        await live.until(lambda: h.session.task_outcomes == ["verified"])
+        await _say(h, "Do the same again please, " + SIX, voxling="They are saved.")
+        assert (await _hand(h, SIX, "d2"))["started"] is True
+        await h.session.stop()
+
+    live.run(main())
+
+
+SUGGEST = ("Suggest a news site first, then open the top six stories there and put a summary of each in a Word document "
+           "on my desktop.")
+
+
+@pytest.mark.parametrize("said, wrong, cut", [
+    ("I suggest BBC News; I'll open its top six stories and save them for you.", True, True),
+    ("BBC News is a good one for world news.", True, False),
+    ("BBC News for world news, Reuters for short facts, or Yahoo News for a mix. Which one would you like?", False, False),
+    ("BBC News, Reuters or Yahoo News. Let me know which one, and I'll open its top six stories.", False, False),
+])
+def test_an_offer_is_a_question(monkeypatch, said, wrong, cut):
+    async def main():
+        h, _made = _brain(monkeypatch, ScriptModel([]), {"web.open": _skill("web.open", SkillResult(True, "x"))})
+        await h.session.start()
+        await _say(h, SUGGEST)
+        out = await _hand(h, "Open BBC News, the top six stories, a Word document each", "d1")
+        assert out["status"] == "asking" and h.session._claim_state == done_claim.OFFER
+        h.backend.push(LiveEvent("turn_complete"))
+        h.backend.push(LiveEvent("audio", audio=b"FIRST"))
+        first, *rest = said.split(" ")
+        h.backend.push(LiveEvent("transcript_out", text=f"{first} {rest.pop(0)} "))
+        await live.until(lambda: b"FIRST" in h.speaker.played)  # its first words are heard at once, as ever
+        for piece in rest:
+            h.backend.push(LiveEvent("transcript_out", text=piece + " "))
+        await asyncio.sleep(0.05)
+        h.backend.push(LiveEvent("audio", audio=b"LATER"))
+        await asyncio.sleep(0.05)
+        assert (b"LATER" in h.speaker.played) is not cut
+        h.backend.push(LiveEvent("turn_complete"))
+        await asyncio.sleep(0.15)
+        fixes = [t for t in h.backend.texts if "Offer two or three options now" in t]
+        assert len(fixes) == (1 if wrong else 0), h.backend.texts
+        await h.session.stop()
+
+    live.run(main())
+
+
+@pytest.mark.parametrize("text, starts", [
+    ("Voy a abrir las seis noticias principales ahora.", True), ("¿BBC Mundo o El País? ¿Cuál prefieres?", False),
+    ("Je vais ouvrir les six articles du Monde.", True), ("Dis-moi lequel tu préfères et je vais ouvrir les articles.", False),
+    ("Ik ga de zes artikelen openen voor je.", True), ("Laat me weten welke je wilt, dan ga ik ze openen.", False),
+    ("رح افتح اهم ست اخبار هلأ", True), ("بعد ما تختار، رح افتح الاخبار", False),
+    ("Once you choose, I'll open its top six stories.", False), ("Let me open the top six stories now.", True)])
+def test_a_start_is_told_from_an_offer_in_five_languages(text, starts):
+    assert done_claim.announces(text) is starts
+
+
+@pytest.mark.parametrize("text, claims", [
+    ("All six documents are saved.", True), ("It's done.", True), ("He guardado todos los documentos.", True),
+    ("Tous les documents sont enregistrés.", True), ("Alle documenten zijn opgeslagen.", True), ("تم حفظ كل المستندات.", True),
+    ("I've saved five of the six summaries, but one is missing.", False), ("I've saved five summaries to your desktop.", False),
+    ("I've saved all", False), ("I made the pie chart and one bar chart. The costs chart is missing.", False)])
+def test_part_of_the_work_may_be_told_but_never_as_all_of_it(text, claims):
+    assert done_claim.claims_all(text) is claims
+
+
+# --------------------------------------------------------------------------- 8. a real, hidden Excel of its own
+
+
+@pytest.mark.skipif(not _installed(office.EXCEL), reason="Excel is not installed")
+def test_real_excel_charts_are_read_back_at_the_end(private_com):
+    rows = [["Month", "Debts", "Assets"]] + [[f"2021-{m:02d}", 100 + m, 200 + 3 * m] for m in range(1, 13)]
+    r = _runner()
+    r.drafts = DraftTracker(THREE)
+
+    async def go():
+        steps = []
+        for name, args in (("office.excel_new", {"values": rows}), ("office.excel_chart", PIE), ("office.excel_chart", BARS),
+                           ("office.excel_chart", BARS)):
+            out = await r.call(name, dict(args), mode="background")
+            assert out["ok"], out
+            steps.append(Step(name, dict(args), out, name))
+        assert steps[-1].out["already_there"] is True
+        whole = await r.final_look(steps, request=THREE)
+        charts = await office.charts_there(steps[1].data["workbook"], steps[1].data["sheet"])
+        part = await r.final_look(steps[:2], request=THREE)
+        return whole, charts, part
+
+    whole, charts, part = asyncio.run(go())
+    assert [(c["type"], len(c["series"])) for c in charts] == [("pie", 2), ("bar", 1), ("bar", 1)]
+    assert whole.complete and whole.matched and "3 charts" in whole.text(), whole
+    assert not part.complete and part.missing, part
