@@ -4876,7 +4876,7 @@
   },
   {
     "text": "Could not open {what}: {detail}",
-    "where": "src/voxling/skills/events.py:606, src/voxling/skills/web.py:153, src/voxling/skills/web.py:397, src/voxling/skills/webmail.py:2128",
+    "where": "src/voxling/skills/events.py:606, src/voxling/skills/web.py:153, src/voxling/skills/web.py:397, src/voxling/skills/webmail.py:2162",
     "note": "Placeholders {detail}, {what} are filled in by Voxling: keep them, you may move them. {detail} is the service's own explanation, usually in English."
   },
   {
@@ -7191,7 +7191,7 @@
   },
   {
     "text": "The subject cannot have line breaks.",
-    "where": "src/voxling/skills/web.py:820, src/voxling/skills/webmail.py:2061, src/voxling/skills/webmail.py:1950"
+    "where": "src/voxling/skills/web.py:820, src/voxling/skills/webmail.py:2095, src/voxling/skills/webmail.py:1972"
   },
   {
     "text": "The email is too long to open this way; shorten the text, or use the office skills to draft it in Outlook.",
@@ -7203,7 +7203,7 @@
   },
   {
     "text": "a new email",
-    "where": "src/voxling/skills/web.py:852, src/voxling/skills/webmail.py:2128"
+    "where": "src/voxling/skills/web.py:852, src/voxling/skills/webmail.py:2162"
   },
   {
     "text": "No web page is open in a browser. Open the page first, or say its address.",
@@ -7359,11 +7359,11 @@
   },
   {
     "text": "Voxling writes web emails in Gmail or Outlook on the web.",
-    "where": "src/voxling/skills/webmail.py:1915, src/voxling/skills/webmail.py:2120, src/voxling/skills/webmail.py:2237"
+    "where": "src/voxling/skills/webmail.py:1937, src/voxling/skills/webmail.py:2154, src/voxling/skills/webmail.py:2271"
   },
   {
     "text": "Something went wrong while writing the email.",
-    "where": "src/voxling/skills/webmail.py:2285"
+    "where": "src/voxling/skills/webmail.py:2319"
   },
   {
     "text": "Monday",

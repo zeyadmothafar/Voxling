@@ -177,6 +177,8 @@ draft releases.
 
 ### Fixed
 
+- **Voxling reads the text on your screen again.** Since "share only one window"
+  was added, it had been working from the picture and the list of buttons alone.
 - **Apps open at a size you can work in, and window commands work.** Excel,
   Word, PowerPoint and other apps you work in now open maximised when Voxling
   starts them, on the screen you are using. Small tools such as Calculator keep

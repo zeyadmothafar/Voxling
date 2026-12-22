@@ -1905,6 +1905,28 @@ def _set_field(ui: Any, hwnd: int, names: Iterable[str], text: str, what: str) -
     return "unchecked"
 
 
+# "Translate" in the languages Voxling speaks (after ``_plain_words``).
+_TRANSLATE_ASKED = re.compile(r"\btranslat|\btraduc|\btraduz|\btradui|\bvertaal|\bvertal|ترجم")
+_RTL_LANGUAGES = frozenset({"ar", "fa", "ur", "he"})
+
+
+def _translation_asked(request: str) -> str:
+    """The right-to-left language the user asked for a translation into, by name ("" for none): "translate this
+    email to Arabic and make it right to left"."""
+    from voxling.brain.live.prompt import LANGUAGE_NAMES, languages_in
+
+    text = "".join(c for c in str(request or "").casefold() if not "\u064b" <= c <= "\u0652")  # without vowel marks
+    if not _TRANSLATE_ASKED.search(text):
+        return ""
+    return next((LANGUAGE_NAMES[c] for c in languages_in(text) if c in _RTL_LANGUAGES and c in LANGUAGE_NAMES), "")
+
+
+# Said when only the direction changed on a body with no right-to-left text in it.
+NOT_RTL_TEXT = ("Only the direction changed: the words are the same as before, and they are not in Arabic or another "
+                "right-to-left language. If the user asked for a translation too, it is NOT done: call web.mail_draft "
+                "again with edit true and translate_to. ")
+
+
 def _mail_edit(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = None) -> SkillResult:
     """Change the email Voxling already opened (Gmail or Outlook on the web, through UI Automation): its body,
     subject or recipients, its direction, more files. Never opens a new one; never sends."""
@@ -1959,6 +1981,18 @@ def _mail_edit(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = No
         body_note = ""
         language = " ".join(str(args.get("translate_to") or "").split())
         new_body = None if args.get("body") is None else str(args["body"])
+        only_turned = False
+        if want and new_body is None and not language:
+            from voxling.win.input import rtl_text
+
+            words = " ".join(line.text for line in shown(ui, hwnd).lines)
+            if words.strip() and not rtl_text(words):
+                # "Translate this email to Arabic and make it right to left", passed on without the translation
+                # (22 Dec 2026, in a replay: an English body was turned, and called done).
+                language = _translation_asked(getattr(ctx, "request", ""))
+                only_turned = not language
+                if language:
+                    log.info("web.mail_draft: the translation missing from the call came from the user's words")
         outcome: dict[str, Any] = {}
         if new_body is not None:
             fields.append(("body", BODY_NAMES, new_body))
@@ -1988,7 +2022,7 @@ def _mail_edit(args: dict[str, Any], ctx: SkillContext, mouse: Mouse | None = No
             summary += f"Changed, but the page could not be read back: {', '.join(unchecked)}. "
         if failed:
             summary += f"NOT changed: {', '.join(failed)}. "
-        summary += body_note
+        summary += body_note + (NOT_RTL_TEXT if only_turned else "")
         data: dict[str, Any] = {"service": name, "edit": True, "changed": done, "unchecked": unchecked,
                                 "not_changed": failed}
         if outcome.get("how"):

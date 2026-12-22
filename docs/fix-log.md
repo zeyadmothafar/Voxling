@@ -13,8 +13,39 @@ updated.
 
 ---
 
+## 2026-12-22: Voxling read no text from the screen picture, and three more gaps between the day's fixes
+Status: Merged into main; full suite on `91229b6`: 10,448 passed, 0 failed.
+
+**Seen.** The user: "it lacks the capability of recognizing everything on the screen maybe". The other gaps were named in
+the sessions' hand-over notes.
+
+**Why, and what changed**
+- **Text on the screen.** `look`, `find` and `check` are meant to read the window's text with Windows' own text
+  recognition as well as its controls and its picture. They do so only with the real screen capture, and that test looked
+  at the class of the capture. Since 18 December (`8112852`, share only one window) the app wraps its capture, so the test
+  was never true and no text was read in the real app. The tests set the text reader themselves and did not notice. The
+  test now looks inside the wrapper (`LiveTools._ocr_engine`). On drawn windows of 800 x 500 to 2560 x 1400 a reading
+  takes 50 to 100 ms and finds 91 to 100% of the words.
+- **A deleted event is judged by being gone.** At the end of a job, an event found in the calendar proved the step before
+  it. For a deletion it is the other way round (`skills/end_state.py`, `brain/live/task_record.py`). The record no longer
+  lists a deleted or moved event as it was.
+- **"Delete today's 10 am event", said at 11,** no longer asks which day the event is for: the user's words are the time of
+  a new event only (`skills/runner.py`).
+- **Every background job reads the rules for emails, Office and the like.** The voice and all jobs shared one list of what
+  was read, so only the first job of a conversation got them (`LiveTools._rules_read`).
+
+- **"Translate this email to Arabic and make it right to left"** was once passed on as "make it right to left" only, in a
+  replay before the push: an English body was turned, and called done. The email skill now looks at the body and at the
+  user's own words, and translates when they asked for it (`webmail._translation_asked`). When they did not, the result
+  says plainly that only the direction changed.
+
+**Tests.** One for each in `test_live_check_vision.py`, `test_end_state.py`, `test_event_words.py`,
+`test_job_followups.py` and `test_mail_layout.py`.
+
+**Not covered.** How much better `check` gets with the text in real apps was not measured.
+
 ## 2026-12-22: Excel opened in a small window, and Voxling could not maximise it
-Status: Fixed (branch `claude/window-size-d9f1af`).
+Status: Merged into main; full suite on `91229b6`: 10,448 passed, 0 failed. Branch `claude/window-size-d9f1af`.
 **Seen:** asked for a new sheet, Voxling started Excel in a small window; "maximise it" did not work.
 **Why:**
 1. Office opens at the size and on the screen it was last closed at. Voxling never sized an app it started.
@@ -57,7 +88,7 @@ Voxling can only press the app's own keys for that (F5, F11, F).
 ---
 
 ## 2026-12-22: An email lost its headings, paragraphs and lists, and "right to left" failed
-Status: Fixed on branch `claude/email-layout-bf679b` (full suite: 10,127 passed, 0 failed). Not merged.
+Status: Merged into main; full suite on `91229b6`: 10,448 passed, 0 failed. Branch `claude/email-layout-bf679b`.
 **Seen:** the user asked for Arabic summaries of six documents in one Gmail email with the six files attached, then "make
 the body right to left". The summaries came out short and flat, right to left failed, and Voxling pointed at a Gmail
 setting.
@@ -119,7 +150,7 @@ still carries its body in an address.
 ---
 
 ## 2026-12-22: Finished work was told as not finished, and a suggestion was announced instead of asked
-Status: Fixed (branch `claude/honest-results-c366c8`; not merged).
+Status: Merged into main; full suite on `91229b6`: 10,448 passed, 0 failed. Branch `claude/honest-results-c366c8`.
 **Seen,** three conversations of one afternoon:
 1. A new sheet with monthly numbers, a pie of both and a bar chart each. All three charts were there after 10 s. The user
    heard "couldn't verify", then "I couldn't add the two bar charts because Excel indicated that a chart already exists".
@@ -179,8 +210,7 @@ pie of two series over many rows; that is how Excel draws it.
 ---
 
 ## 2026-12-22: "Delete the dummy event" took minutes, renamed instead, and asked four times
-Status: Fixed (branch `claude/calendar-delete-e4a388`; full suite there, in parts: 10,194 passed,
-31 skipped).
+Status: Merged into main; full suite on `91229b6`: 10,448 passed, 0 failed. Branch `claude/calendar-delete-e4a388`.
 **Seen:** "delete the dummy event today at 10 pm" in Teams: the event was clicked a second time (which opens its name
 for editing), right-clicked inside that text box, asked about again and again, 10 to 17 s a step, and not finished.
 **Why:**
