@@ -134,8 +134,12 @@ Rules that keep it safe and cheap:
   interrupts that turn.
 - The conversation speaks the language chosen in Settings > Voice, or with
   Auto the language the user speaks (the display language only until that can
-  be told). Tool results then carry `answer_in`, Voxling's notes a reminder, and
-  skills with a `language` argument (the video summary) get it filled in.
+  be told). Tool results then carry `answer_in`, Voxling's notes (the screen
+  notes too) a reminder, and skills with a `language` argument (the video
+  summary) get it filled in. A turn in another language is cut off
+  (`_watch_drift`; `_hold_audio` holds one that starts in another script) and
+  its correction carries the user's question; the request check asks for the
+  answer once more if the next turn does not give it.
 - At the conversation's spending limit nothing more runs and Voxling asks, aloud
   and on the pill (`kind: "limit"`), whether to raise it for this conversation
   (`spending.raise_step`); a no or no answer ends it. Day and month limits end

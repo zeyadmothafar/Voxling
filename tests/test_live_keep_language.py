@@ -12,6 +12,7 @@ Transcripts only: no microphone, no speaker, no network.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from voxling.brain.live import keep_language as keep
@@ -104,9 +105,13 @@ def test_a_drift_into_arabic_is_caught_and_corrected_once(caplog):
         for piece in ("سأقوم ", "بترجمة رسالة ", "البريد الإلكتروني ", "إلى اللغة العربية."):
             h.backend.push(LiveEvent("transcript_out", text=piece))
         await until(lambda: _texts(h, "[Voxling] You are speaking"))
-        await _model_says(h, " لقد قمت بتحديث المسودة.")
-        assert _texts(h, "[Voxling] You are speaking") == [
-            DRIFT_NOTE + " Carry on in English from where you were, without apologising."]
+        h.backend.push(LiveEvent("transcript_out", text=" لقد قمت بتحديث المسودة."))  # the rest of it: no second one
+        h.backend.push(LiveEvent("turn_complete"))
+        await _model_says(h, "I've updated the draft for you.")
+        assert len(_texts(h, "[Voxling] You are speaking")) == 1
+        assert _texts(h, "[Voxling] You are speaking")[0].startswith(
+            DRIFT_NOTE + f' Your answer was cut off and the user did not hear it. They asked: "{ARABIC_BODY}".')
+        assert not any(c[0] == "voxling" and "سأقوم" in c[1] for c in h.ev.captions), "the Arabic is not shown"
         # The next request starts again, and the line timing counts it.
         await say_line(h, "Thanks, that's all.")
         await h.session.stop()
@@ -125,11 +130,11 @@ def test_a_correction_while_a_step_runs_goes_with_its_result():
         h = make(language="", ui_language="en")
         await h.session.start()
         await _english_conversation(h)
-        h.session._busy = 1  # a step is running
+        step = h.session._tool_tasks["s1"] = asyncio.get_running_loop().create_future()  # a step is running
         h.backend.push(LiveEvent("transcript_out", text=SPOKE_ARABIC))
         await until(lambda: h.session._lang_pending)
         assert not _texts(h, "[Voxling] You are speaking")
-        h.session._busy = 0
+        step.set_result(None)
         out = await call_tool(h, "say", call_id="s2", text="done")
         assert out["answer_in"].startswith(DRIFT_NOTE)
         await h.session.stop()
@@ -181,7 +186,7 @@ def test_an_arabic_user_asking_for_an_english_document_stays_arabic_in_their_dia
         await until(lambda: _texts(h, "[Voxling] Write the text"))
         assert _texts(h, "[Voxling] Write the text")[0].startswith(
             "[Voxling] Write the text the user asked for in English, but keep speaking Gulf Arabic to the user.")
-        await _model_says(h, "I will write the sales document in English for you now.")
+        h.backend.push(LiveEvent("transcript_out", text="I will write the sales document in English for you now."))
         await until(lambda: _texts(h, "[Voxling] You are speaking"))
         assert _texts(h, "[Voxling] You are speaking")[0].startswith(
             "[Voxling] You are speaking English. Speak Gulf Arabic to the user; only the text you write may be English.")
@@ -198,7 +203,7 @@ def test_a_language_chosen_in_settings_is_held_too():
         await h.session.start()
         await say_line(h, ARABIC_BODY)
         await until(lambda: _texts(h, "[Voxling] Write the text"))
-        await _model_says(h, SPOKE_ARABIC)
+        h.backend.push(LiveEvent("transcript_out", text=SPOKE_ARABIC))
         await until(lambda: _texts(h, "[Voxling] You are speaking"))
         await h.session.stop()
 
@@ -228,8 +233,6 @@ def test_the_rule_says_writing_another_language_is_not_a_switch_everywhere():
 
 
 def test_the_cascade_gets_the_rule_and_the_note_joins_the_users_line():
-    import asyncio
-
     from voxling.brain.live.cascade import CascadeBackend
 
     async def main():

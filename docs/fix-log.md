@@ -13,6 +13,47 @@ updated.
 
 ---
 
+## 2026-12-22: A wrong-language start no longer eats the answer, and screen notes no longer cause it
+Status: Fixed on branch `claude/language-keeps-answer-dbc742`, not merged. The 58 test files
+that use the conversation code: 2278 passed. The full suite runs on main after the merge.
+**Seen** (22 Dec 08:24, Gemini Live, language Auto, an English speaker): asked for its opinion on bitcoin in 2027,
+Voxling spoke Arabic for about 2 seconds, said sorry, it would continue in English, and stopped. The question was
+answered only when it was asked again.
+**Why:**
+1. The slip: Voxling's note about the window in front (its title and control names) was the only note that did not end
+   with the language to keep. Reproduced live with an accented English question: an Arabic page noted just before it
+   gave an Arabic answer in 5 of 7 runs; no Arabic page 0 of 6; the same note with the language at its end 0 of 11. A
+   YouTube note went out 32 s before the question; the log does not keep its text, so that it was Arabic is inferred.
+   Sending `languageCode` "en" with Auto did not help (6 of 6 Arabic).
+2. The lost answer: the correction said "carry on in English". It stops the running answer, and the model answered the
+   note instead of the question. Nothing checked that the question was answered.
+**What changed** (`brain/live/session.py`, `keep_language.py`; no new setting):
+1. Every screen note ends with the language to keep, or before it is known with "answer in the language the user
+   speaks, whatever language they are in".
+2. A turn in the wrong language is cut off at once: held and queued voice dropped, the rest of the turn and its
+   captions not played. The correction carries the user's words and asks for the answer from the start, with nothing
+   about the language. Still two corrections a request at most. With a tool call in the same turn the correction goes
+   with the call's result, so the call is not withdrawn (seen 21 Dec 23:41).
+3. If the next turn only acknowledges or apologises (a question added to the existing request check), Voxling asks for
+   the answer once more by itself, once a request.
+4. The done gate's hold also holds a turn whose first words are in another script than the user's language, and the turn
+   after a correction until its language is known. The done gate itself works as before;
+   a "done" claimed in the wrong language gets the gate's correction only, which names the language too.
+5. "You didn't answer my question" (five languages) keeps the earlier question as the request, and the instruction says
+   to answer it, not ask for it again.
+6. OpenAI Realtime and the chat-model voice cancel the wrong reply first (`cut_reply`); Gemini stops by itself.
+**Live check** (`gemini-4-live`, about $0.85, real `LiveSession`, no real devices): ordinary replies waited 0 s. With the
+reminder taken out to provoke it, 3 of 4 runs slipped; all 3 gave the whole answer in English with no apology, Arabic
+heard 0, 0 and about 0.2 s, the English about 1.4 to 1.9 s after the slip began. "You didn't answer my question" was
+answered 2 of 2. The "did it answer" check was right on 14 of 14 lines in five languages.
+**Tests:** `tests/test_live_wrong_language_answer.py` replays this conversation and the other direction (an Arabic
+speaker answered in English), spoken and typed; four tests in `test_live_keep_language.py` follow the new behaviour.
+**Still heard:** between English, Spanish, French and Dutch the first words of a slip can be heard, until about 16
+letters tell the language; holding them would slow every reply. Between Arabic and the others, about 0.2 s when the
+voice comes just before its words.
+**Not covered:** OpenAI Realtime and the chat-model voice were checked with stand-ins only; a real microphone was not
+used.
+
 ## 2026-12-22: Job worker follow-ups: no "done" before the check, a task record, a second request joins, neon as an option
 Status: Fixed, merged and pushed (22 Dec 2026). Full suite after each commit passed; on merged main: 8633 passed, 25 skipped.
 **Seen** (21 Dec 21:41–21:52, `voxling.log` from line 5180): the voice said "I have scheduled it" before the request
