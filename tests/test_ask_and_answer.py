@@ -3,6 +3,7 @@ twice, and a window that moved while the question was open. Fakes only: no model
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -15,10 +16,15 @@ from voxling.brain.live import job_worker
 from voxling.brain.live.base import LiveEvent
 from voxling.brain.loop import Outcome
 from voxling.brain.prompt import system_prompt
+from voxling.connections import skills as connected
 from voxling.core.types import WindowInfo
-from voxling.skills.base import SkillResult
+from voxling.skills.base import FunctionSkill, Risk, SkillResult
 
-from .test_audit2_controller import make_controller
+from .test_audit2_controller import _real_brain, make_controller
+from .test_brain_loop import make as make_loop
+from .test_connections import CONNECTED, wait_for
+from .test_connections import fake as _app  # noqa: F401 - a fixture: a stand-in for a connected app
+from .test_live_job_reliability import _call_skill
 from .test_live_job_worker import ScriptModel, _skill
 from .test_live_job_worker import call as worker_call
 from .test_live_session import call_tool, make as make_live, say_line, until
@@ -429,6 +435,235 @@ def test_after_esc_twice_a_folder_name_is_no_answer_to_the_save_question():
         t.halt()
         t.on_user_line("open the Downloads folder")
         assert t.skills.drafts.save.heard is None and t.skills.drafts.save.request == "open the Downloads folder"
+        await h.session.stop()
+
+    run(main())
+
+
+# --------------------------------------------------------------------------- every other way of asking, every answer
+
+ANSWERS = ["click yes", "voice yes", "click no", "voice no", "nobody", "esc"]
+
+
+def _bin_skill(ran):
+    async def do(args, ctx):
+        ran.append(dict(args))
+        return SkillResult(True, "Moved it to the Recycle Bin.")
+
+    return FunctionSkill("files.bin", "Delete a file.",
+                         {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}, do,
+                         describe_fn=lambda a: f"Delete {a['path']}",
+                         risk_fn=lambda a, ctx: Risk("confirm", "This deletes a file.", "delete"))
+
+
+async def _give(h, how):
+    if how.startswith("click"):
+        h.ev.click(how == "click yes")
+    elif how.startswith("voice"):
+        await _answer(h, how.removeprefix("voice "))
+    elif how == "esc":
+        h.session.stop_actions()
+
+
+@pytest.mark.parametrize("how", ANSWERS)
+@pytest.mark.parametrize("way", ["step", "skill", "connected app", "job worker"])
+def test_only_a_yes_runs_what_was_asked_and_it_runs_once(_app, way, how):  # noqa: F811
+    server, mgr = _app
+    assert wait_for(lambda: mgr.status("notion").state == CONNECTED)
+    ran: list = []
+
+    async def main():
+        skill = _bin_skill(ran)
+        skills = {skill.name: skill, **connected.make_skills(mgr)} if way != "step" else {}
+        h = await started(skills=skills, confirm_timeout_s=0.05 if how == "nobody" else 30)
+        done = {"step": lambda: len(h.els.acts), "connected app": lambda: len(server.calls)}.get(way, lambda: len(ran))
+        job = None
+        if way == "step":
+            await raise_send(h)
+        elif way == "job worker":
+            async def step():
+                job_worker.IN_WORKER.set(True)
+                return await h.session.run_step("skill", {"name": "files.bin", "args": '{"path": "old.txt"}'})
+
+            job = asyncio.ensure_future(step())
+        elif way == "skill":
+            await _call_skill(h, "a", name="files.bin", args='{"path": "old.txt"}')
+        else:
+            await _call_skill(h, "a", name="mcp.notion.delete_page", args='{"id": "p1"}')
+        await until(lambda: h.ev.confirms)
+        assert done() == 0
+        await _give(h, how)
+        if how.endswith("yes"):
+            await until(lambda: done() == 1)
+        else:
+            await until(lambda: h.session.tools.pending is None)
+        if job is not None:
+            await asyncio.wait({job}, timeout=5)
+            assert job.done()
+        await _answer(h, "yes")  # a second yes never runs it again, nor a yes after a no
+        await asyncio.sleep(0.05)
+        assert done() == (1 if how.endswith("yes") else 0) and len(h.ev.confirms) == 1
+        await h.session.stop()
+
+    run(main())
+
+
+@pytest.mark.parametrize("how", ["click yes", "click no", "nobody", "esc"])  # a typed task's question has no voice
+def test_a_typed_task_runs_the_step_only_after_a_yes(monkeypatch, how):
+    async def main():
+        c, rec = make_controller()
+        brain, _inp = _real_brain(c, [["click #3"], ['done "Sent"']])
+        if how == "nobody":
+            real = asyncio.wait_for
+            monkeypatch.setattr(controller_module.asyncio, "wait_for",
+                                lambda aw, timeout: real(aw, 0.05 if timeout == c.settings.confirm_timeout_s else timeout))
+        await c._start_task("send it", "background", None)
+        await until(lambda: rec.confirms)
+        assert brain.d.elements.acts == []
+        if how.startswith("click"):
+            c.on_confirm_answered(rec.confirms[0]["id"], how == "click yes")
+        elif how == "esc":
+            c._emergency_stop()
+        await asyncio.wait({c._task}, timeout=5)
+        assert c._task.done() and not c._confirms
+        assert brain.d.elements.acts == ([(3, "invoke", "")] if how == "click yes" else [])
+
+    run(main())
+
+
+# --------------------------------------------------------------------------- the window moved while the question was open
+
+
+def _moving(shell, ev, how):
+    """The user says yes, but first the window moves, closes, or another one covers the spot."""
+    async def confirm(req):
+        ev.confirms.append(req)
+        if len(ev.confirms) == 1:
+            if how == "covered":
+                shell.window_at = lambda x, y: WindowInfo(hwnd=5, pid=2, app="other", title="Other", rect=(0, 0, 900, 900))
+            elif how == "closed":
+                shell.window_info = lambda hwnd: None
+            elif how != "still":
+                shell.window = replace(shell.window, rect=(400, 0, 800, 600))
+        return True
+
+    ev.confirm = confirm
+
+
+@pytest.mark.parametrize("line", ["click 700 500", "right click 700 500", "drag 700 500 710 520", "scroll 700 500 0 3"])
+@pytest.mark.parametrize("how", ["still", "moved", "closed", "covered"])
+def test_a_yes_for_a_spot_on_the_screen_ends_when_the_window_there_changed(line, how):
+    async def main():
+        brain, _cap, shell, _els, inp, ev, planner, _ = make_loop(
+            [[line, "click 20 20"], ['done "ok"']], mode_settings={"drive_allowed": True, "drive_fallback": "session"})
+        if how == "closed":
+            shell.window_info = lambda hwnd: shell.window
+        _moving(shell, ev, how)
+        await brain.run("press the thing", "background")
+        assert ev.confirms and bool(inp.events) is (how == "still")  # the line after it did not click blind either
+
+    run(main())
+
+
+def test_after_the_window_moved_the_planner_looks_again_and_can_go_on():
+    async def main():
+        brain, _cap, shell, _els, inp, ev, _planner, _ = make_loop(
+            [["click 700 500"], ["click 900 500"], ['done "ok"']],
+            mode_settings={"drive_allowed": True, "drive_fallback": "session"})
+        _moving(shell, ev, "moved")
+        out = await brain.run("press the thing", "background")
+        assert out.state == "done" and len(ev.confirms) == 1  # the yes still stands: it is not asked twice
+        assert [(e.x, e.y) for e in inp.events if e.kind == "mouse_down"] == [(900, 500)]
+
+    run(main())
+
+
+def test_a_step_that_names_no_place_does_not_care_where_the_window_is():
+    async def main():
+        brain, _cap, shell, _els, inp, ev, _planner, _ = make_loop(
+            [["press f5"], ['done "ok"']], mode_settings={"drive_allowed": True, "drive_fallback": "session"})
+        _moving(shell, ev, "moved")
+        await brain.run("refresh it", "background")
+        assert len(ev.confirms) == 1 and any(e.kind == "key_down" for e in inp.events)
+
+    run(main())
+
+
+def test_a_click_where_the_pointer_was_goes_back_there_after_the_click_on_allow():
+    async def main():
+        brain, cap, _shell, _els, inp, ev, _planner, _ = make_loop(
+            [["click"], ['done "ok"']], mode_settings={"drive_allowed": True, "drive_fallback": "ask"})
+        at = [(700, 500)]
+        cap.cursor_pos = lambda: at[0]
+
+        async def confirm(req):
+            ev.confirms.append(req)
+            at[0] = (60, 60)  # on Voxling's own question
+            return True
+
+        ev.confirm = confirm
+        await brain.run("click here", "background")
+        moves = [(e.kind, e.x, e.y) for e in inp.events if e.kind in ("mouse_move", "mouse_down")]
+        assert moves[0] == ("mouse_move", 700, 500) and moves[-1] == ("mouse_down", 700, 500)
+
+    run(main())
+
+
+def test_a_scrolled_list_under_the_question_is_not_clicked():
+    async def main():
+        brain, _cap, _shell, els, inp, ev, _planner, _ = make_loop(
+            [["right click 220 110"], ['done "ok"']], mode_settings={"drive_allowed": True, "drive_fallback": "ask"})
+
+        async def confirm(req):
+            ev.confirms.append(req)
+            els.current = False
+            return True
+
+        ev.confirm = confirm
+        await brain.run("press the thing", "background")
+        assert ev.confirms and not inp.events
+
+    run(main())
+
+
+@pytest.mark.parametrize("way", ["step by its place", "step by its name"])
+def test_in_a_conversation_the_model_is_told_that_the_window_moved(way):
+    async def main():
+        by_place = way == "step by its place"  # not in the list of controls: a model points at it in the picture
+        h = await started(drive_allowed=True, drive_fallback="ask", checker_turns=[["700 500"]] if by_place else None)
+        line = 'click @"the blue banner"' if by_place else 'right click @"Send button"'
+        await call_tool(h, "act", call_id="a", lines=[line])
+        await until(lambda: h.ev.confirms)
+        h.shell.window = replace(h.shell.window, rect=(400, 0, 800, 600))
+        h.els.current = False
+        h.ev.click(True)
+        await until(lambda: any("moved" in t for t in h.backend.texts))
+        assert not h.inp.events
+        await h.session.stop()
+
+    run(main())
+
+
+@pytest.mark.parametrize("risky", [False, True], ids=["real mouse", "risky step"])
+def test_a_screen_job_takes_a_new_picture_when_the_window_moved(monkeypatch, risky):
+    async def main():
+        click = Action("click", {"x": 10, "y": 10})
+        if risky:
+            click.confirm = "This submits the form."
+        h = await screen_live(monkeypatch, risky=risky, turns=[
+            [click], [Action("click", {"x": 10, "y": 10})],
+            [Action("finish", {"success": True, "summary": "Clicked it."})]])
+        t = h.session.tools
+        spot = [WindowInfo(hwnd=7, pid=1, app="app", title="Canvas", rect=(100, 50, 400, 300))]
+        h.shell2.foreground = lambda: spot[0]
+        h.shell2.window_at = lambda x, y: spot[0]
+        await call_tool(h, "screen_job", op="start", text="click it")
+        await until(lambda: h.ev.confirms)
+        spot[0] = replace(spot[0], rect=(300, 50, 400, 300))
+        h.ev.click(True)
+        await until(lambda: not t.screen_running)
+        assert clicks(h) == [(310, 60)] and len(h.ev.confirms) == 1  # the button's new place, not (110, 60)
+        assert "moved" in h.script.seen[1][0]  # the model knows why, and saw the window where it is now
         await h.session.stop()
 
     run(main())

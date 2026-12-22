@@ -505,6 +505,20 @@ class ScreenWorker:
         self.recent_text = ctx.recent_text
         return result
 
+    async def _ask_risk(self, a: Action, shot: Shot) -> tuple[bool, ActionResult | None]:
+        """The question the computer-use model wants asked before ``a``: (the answer, why the step can't go on as
+        it was: the window moved while the question was open)."""
+        x, y = a.args.get("x", a.args.get("start_x")), a.args.get("y", a.args.get("start_y"))
+        if x is None and a.args.get("path"):
+            x, y = a.args["path"][0]
+        cmd = point = seen = None
+        if x is not None and y is not None:
+            px, py = self.hand._pt(shot, x, y)
+            cmd, point = Command("click", raw=f"click {px} {py}", x=px, y=py), shot.frame.to_screen(px, py)
+            seen = shot.table.at(px, py) if shot.table is not None else None
+        return await self.executor.ask({"kind": "risk", "title": a.intent or a.name, "detail": a.confirm, "x": None,
+                                        "y": None}, cmd, self._ctx(shot), seen, point)
+
     async def _ask_pointer(self, cmd: Any, ctx: TurnContext) -> ActionResult | bool:
         """In "In the background" mode the worker needs the real mouse: ask once for the whole job,
         the way any step that needs the mouse asks (``drive_fallback``)."""
@@ -730,6 +744,7 @@ class ScreenWorker:
             acted = False
             acted_at = time.monotonic()
             changed_now = False
+            look_again = False  # what the picture shows has moved: the next turn needs a new one
             before = shot
             for a in turn.actions[:6]:
                 if a.name == FINISH:
@@ -760,11 +775,14 @@ class ScreenWorker:
                     history.append(f"{len(history) + 1}. zoom at {_short_args(a)} -> shown below the window picture.")
                     continue
                 if a.confirm:
-                    yes = await self.events.confirm({"kind": "risk", "title": a.intent or a.name, "detail": a.confirm,
-                                                     "x": None, "y": None})
+                    yes, moved = await self._ask_risk(a, shot)
                     if not yes:
                         return WorkerOutcome(state="declined", turns=turn_no,
                                              summary="You did not allow that step, so the job stopped.")
+                    if moved is not None:
+                        history.append(f"{len(history) + 1}. {a.name}({_short_args(a)}) -> not done: {moved.detail}")
+                        look_again = True
+                        break
                 if a.intent:
                     self.progress(a.intent[:120])
                 acted_at = time.monotonic()
@@ -778,6 +796,7 @@ class ScreenWorker:
                 line = f"{len(history) + 1}. {a.name}({_short_args(a)})"
                 if not result.ok:
                     history.append(f"{line} -> did not work: {result.detail or result.error}")
+                    look_again = result.error == "stale_element"
                     if result.error in ("cancelled", "no_kill_switch", "refused", "elevated_window", "denied",
                                         "not_in_front"):
                         if result.error == "cancelled":
@@ -799,7 +818,7 @@ class ScreenWorker:
                 history.append(f"{line} -> done; {change}{extra}")
                 changed_now = changed_now or box is not None
                 shot = new
-            if shot is before and acted:
+            if look_again or (shot is before and acted):
                 shot = await self.shoot()
             if any(a.name not in (FINISH, ZOOM) for a in turn.actions):
                 stale = 0 if changed_now else stale + 1
