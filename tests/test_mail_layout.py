@@ -163,11 +163,13 @@ def _tip():
     webmail.forget_rtl_tip()
 
 
-def draft(page, monkeypatch, tmp_path, **args):
+def draft(page, monkeypatch, tmp_path, request="", **args):
     if not args.get("edit"):
         pc(monkeypatch, windows=[window(1, "chrome", "Inbox - Gmail - Google Chrome")])
     monkeypatch.setattr(webmail, "MAIL_UI", lambda: page)
-    return run("web.mail_draft", args, mail_ctx(tmp_path))
+    ctx = mail_ctx(tmp_path)
+    ctx.request = request  # the user's own words
+    return run("web.mail_draft", args, ctx)
 
 
 def matches(html, body):
@@ -410,3 +412,30 @@ def test_the_job_worker_is_shown_what_changes_an_open_email():
                                          ({"rtl": True, "body": "مرحبا"}, False), ({"rtl": True, "to": ["a@example.com"]}, False)])
 def test_a_direction_alone_is_a_change_to_the_open_email(args, edits):
     assert bool(webmail._normalize(dict(args)).get("edit")) is edits
+
+
+@pytest.mark.parametrize("said, language", [
+    ("Translate this email to Arabic and make it right to left.", "Arabic"),
+    ("ترجم الإيميل للعربي وخليه من اليمين لليسار", "Arabic"), ("تَرجِم الرسالة إلى العربية", "Arabic"),
+    ("Traduce este correo al árabe", "Arabic"), ("Traduis cet e-mail en arabe", "Arabic"),
+    ("Vertaal deze e-mail naar het Arabisch", "Arabic"),
+    ("Make the body right to left.", ""), ("Reply to this in Arabic", ""), ("Translate it to French", ""), ("", "")])
+def test_the_translation_the_user_asked_for_is_read_from_their_words(said, language):
+    assert webmail._translation_asked(said) == language
+
+
+def test_a_translation_left_out_of_the_call_is_made_all_the_same(monkeypatch, fast, launched, tmp_path):
+    monkeypatch.setattr(summarize, "provider_for", lambda ctx: Model(()))
+    asked = "Translate this email to Arabic and make it right to left."
+    page = RichMail(html=TRIP + SIGNATURE, page_subject="Your trip")
+    result = draft(page, monkeypatch, tmp_path, edit=True, rtl=True, request=asked)
+    assert result.ok and result.verified is True and result.data["direction"] == "rtl", result.summary
+    assert result.data["changed"] == ["body", "subject"] and "خطة الرحلة" in page.html
+
+    page = RichMail(html=TRIP + SIGNATURE, page_subject="Your trip")  # no translation asked for: only turned, and said so
+    result = draft(page, monkeypatch, tmp_path, edit=True, rtl=True, request="Make the body right to left.")
+    assert result.ok and "خطة" not in page.html and webmail.NOT_RTL_TEXT.strip() in result.summary
+
+    page = RichMail(html="<div>مرحبا دانا، هذه خطة الرحلة</div>", page_subject="x")  # Arabic already
+    result = draft(page, monkeypatch, tmp_path, edit=True, rtl=True, request=asked)
+    assert result.ok and webmail.NOT_RTL_TEXT.strip() not in result.summary and result.data["direction"] == "rtl"
