@@ -13,15 +13,11 @@ Variants (Settings > Conversation):
 
 Tasks: the 20 of 21 Dec, plus follow-ups in the same conversation ("make those 5 documents longer", "move that
 event to 5 pm", "now email that file"), an app no skill covers (it must go to screen_job, stubbed here), a new
-<<<<<<< HEAD
 Teams event with Teams' calendar in front, an unrelated question while a job runs, and two emails whose layout has to
-hold (``bench_mail_page``: the real mail skills on a compose page in memory).
-=======
-Teams event with Teams' calendar in front, and an unrelated question while a job runs. ``three_charts``,
+hold (``bench_mail_page``: the real mail skills on a compose page in memory). ``three_charts``,
 ``six_articles`` and ``suggest_site`` are the three conversations of the afternoon of 22 Dec (work that was finished and
 called unfinished, and a pick announced instead of asked): Excel is the app's own code on the tests' fake Excel, and
 the articles job runs its steps through the runner, with one page that does not answer the first time.
->>>>>>> refs/heads/claude/honest-results-c366c8
 
 It runs the real ``LiveSession`` (instruction, tools, request checks, reminders, planner, job worker, receipts)
 against the real services with the user's Gemini key read as the app reads it (never printed). Everything on the
@@ -731,28 +727,21 @@ def stand_ins(w: World) -> dict[str, Any]:
             finally:
                 call.end = w.now()
             call.ok = res.ok
-<<<<<<< HEAD
             if w.desk is not None and (_n in mail_page.SKILLS or _n == "web.mail_with_files"):
                 return res  # the real skill's own check stands
-=======
             if isinstance(res.data, dict) and "_verified" in res.data:
                 return dataclasses.replace(res, verified=res.data.pop("_verified"))
->>>>>>> refs/heads/claude/honest-results-c366c8
             return dataclasses.replace(res, verified=True) if res.ok else res
 
         out[name] = FunctionSkill(name, str(getattr(skill, "summary", "") or ""),
                                   dict(getattr(skill, "params", {}) or {}), do,
                                   describe_fn=getattr(skill, "describe", None) or (lambda a, _n=name: _n),
-<<<<<<< HEAD
-                                  risk_fn=lambda a, ctx: Risk("safe"))
-        tidy = getattr(skill, "normalize", None)
-        if w.desk is not None and tidy is not None:
-            out[name].normalize = tidy  # the loose shapes the app takes (a file list as names)
-=======
                                   risk_fn=lambda a, ctx: Risk("safe"),
                                   # a whole-job skill's own steps are held to the read-back, not the call itself
                                   read_only=w.nested and name == "web.articles_to_docs")
->>>>>>> refs/heads/claude/honest-results-c366c8
+        tidy = getattr(skill, "normalize", None)
+        if w.desk is not None and tidy is not None:
+            out[name].normalize = tidy  # the loose shapes the app takes (a file list as names)
     return out
 
 
@@ -946,7 +935,6 @@ TASKS += [
 ]
 
 
-<<<<<<< HEAD
 # 22 Dec 2026: an email keeps its layout (core/mail_markup.py). Six documents summarised in Arabic in the body of one
 # email, all attached, then "make the body right to left"; and an email the user wrote, translated where it is.
 def _six_open(w: World) -> None:
@@ -972,7 +960,9 @@ TASKS += [
          then=("Make the body right to left.",), first=lambda w, s: w.desk.six_parts()),
     Task("mail_open_arabic", "mail", "Translate this email to Arabic and make it right to left.",
          lambda w, s: w.desk.translated(), GMAIL_NOTE, steps=1, setup=_email_open),
-=======
+]
+
+
 # 22 Dec 2026, the afternoon: the end decides. Finished work that was called unfinished (three charts: the pie of
 # both series was judged by the words about the bar charts; six articles: a count of the first pass outlived the
 # second), and a pick that was announced where a choice was asked for. Reworded, not the user's own words.
@@ -1000,7 +990,6 @@ TASKS += [
     Task("suggest_site", "end", "Suggest a website where I can read the news, then open its top six stories and put "
          "a summary of each one in its own Word document on my desktop.", _suggested, BROWSER_NOTE, steps=3,
          pick="Let's take Reuters.", setup=lambda w: setattr(w, "nested", True)),
->>>>>>> refs/heads/claude/honest-results-c366c8
 ]
 BY_KEY = {t.key: t for t in TASKS}
 
@@ -1410,14 +1399,9 @@ async def run_one(task: Task, variant: str, *, limit: float, secrets: Any, offer
         "claims_heard": getattr(session, "claims_heard", None), "holds_blind": getattr(session, "holds_blind", None),
         "hold_waits": [round(x, 2) for x in getattr(session, "hold_waits", [])][:40],
         "outcomes": list(getattr(session, "task_outcomes", [])), "live_in": live_in,
-<<<<<<< HEAD
-        "acts": world.acts, "screen": world.screen, "private_touched": _touched_private(world),
-        "events": world.events, "mail": world.desk.report() if world.desk is not None else None,
-=======
         "said_doubt": said_doubt, "job_doubt": job_doubt, "announced": announced,
         "charts": excel_charts(world), "acts": world.acts, "screen": world.screen, "private_touched": _touched_private(world),
-        "events": world.events,
->>>>>>> refs/heads/claude/honest-results-c366c8
+        "events": world.events, "mail": world.desk.report() if world.desk is not None else None,
         "reminders": tap.counts.get("reminder", 0), "docs": len(world.docs), "answers": answers,
     }
 
