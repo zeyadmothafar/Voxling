@@ -46,6 +46,10 @@ _KINDS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 # These name a chart with no word for "chart" beside them ("a pie comparing both", "un camembert").
 _ALONE = re.compile(r"pies|doughnuts?|donuts?|camemberts?|histogrammes?|histograms?")
+_PART_OF = re.compile(r"(?:for|per|of|each|para|por|de|pour|par|voor|van|لكل|ل\w+)\b")
+# "don't make a pie chart", "not a pie", "sin gráfico circular": a chart the user does not want.
+_UNWANTED = re.compile(r"\b(?:not|don t|dont|no|never|without|rather than|instead of|sin|en vez de|en lugar de|pas|sans|"
+                       r"au lieu d\w*|niet|geen|zonder|in plaats van|مش|مو|بدون|بلا|بدل|لا|ليس)(?! only| solo| seulement| alleen)(?: \w+){0,3}$")
 _LINKS = frozenset("de del en a au aux of van type style avec with met met des du d ب بـ من نوع".split())
 # Before a chart: it is one that is there ("the two charts", "those graphs"), not one to make.
 _REFERS = frozenset("the these those that this my your both all its their el la los las ese esa esos esas este esta estos "
@@ -156,8 +160,10 @@ def _mentions(words: list[str]) -> list[_Mention]:
     i, floor = 0, 0
     while i < len(words):
         noun = _is_noun(words, i)
+        # "one pie, one bar and one line" are charts; "one line for each" are the lines in a chart
         alone = not noun and (_ALONE.fullmatch(words[i]) or (_kind(words[i]) and i and words[i - 1] in _NUMBERS
-                                                             and not _noun_near(words, i)))
+                                                             and not _noun_near(words, i)
+                                                             and not _PART_OF.match(" ".join(words[i + 1:i + 3]))))
         if not noun and not alone:
             i += 1
             continue
@@ -235,7 +241,7 @@ def wishes(request: Any) -> Wishes:
         tail = re.sub(r"(?: ,| (?:and|then|y|luego|et|puis|en|dan|و))+$", "", " ".join(words[m.end:stop]).strip(" ,"))
         head = " ".join(words[max(0, m.start - 4):m.start])
         before = " ".join(words[max(0, m.start - 1):m.end])
-        if m.refers:
+        if m.refers or _UNWANTED.search(head.rsplit(",", 1)[-1].strip()):
             continue
         if out and m.n and (_TOTAL.match(tail) or _TOTAL_BEFORE.search(head)) and not m.kind \
                 and m.n >= sum(w.least for w in out):

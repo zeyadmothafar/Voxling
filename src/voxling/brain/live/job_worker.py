@@ -408,7 +408,23 @@ class JobWorker:
         if self.ended or not text:
             return False
         self._more.append(text)
+        begin = getattr(self._host, "look_begin", None)
+        now = begin() if callable(begin) else None
+        if isinstance(now, dict) and isinstance(self._begun, dict):  # the look at the end compares with both
+            if now.get("request") and now["request"] != self._begun.get("request"):
+                self._begun["request"] = f"{self._begun.get('request') or ''} {now['request']}".strip()
+            self._begun["job"] = now.get("job")
+        self.request = f"{self.request} {text}".strip()
         return True
+
+    @staticmethod
+    def _go_on(call: dict) -> dict:
+        """The answer to a finish that came before the worker saw what the user asked for meanwhile."""
+        resp = {"name": FINISH, "response": {"ok": False, "error": "Not finished: while you worked the user asked for "
+                                             "more (below). Do it, then finish."}}
+        if call.get("id"):
+            resp["id"] = call["id"]
+        return {"functionResponse": resp}
 
     async def _go(self, contents: list[dict]) -> JobOutcome:
         self.ended = False
@@ -463,6 +479,9 @@ class JobWorker:
                         continue
                     out.state, out.summary = "unconfirmed", text[:600]
                     await self._look_at_end(out)
+                    if self._more:  # the user asked for more during the look: go on
+                        out.state, out.summary, out.end = "failed", "", None
+                        continue
                     return out
                 responses: list[dict] = []
                 ended: JobOutcome | None = None
@@ -470,16 +489,16 @@ class JobWorker:
                     name = str(call.get("name") or "")
                     args = call.get("args") if isinstance(call.get("args"), dict) else {}
                     if name == FINISH and self._more:  # the user asked for more while it finished: go on
-                        resp = {"name": FINISH, "response": {"ok": False, "error": "Not finished: while you worked "
-                                                             "the user asked for more (below). Do it, then finish."}}
-                        if call.get("id"):
-                            resp["id"] = call["id"]
-                        responses.append({"functionResponse": resp})
+                        responses.append(self._go_on(call))
                         continue
                     if name == FINISH:
                         ok = args.get("ok") is True
                         ended = JobOutcome("done" if ok else "failed", str(args.get("summary") or "")[:800])
                         await self._look_at_end(ended)
+                        if self._more:  # ... or during the look
+                            responses.append(self._go_on(call))
+                            ended = None
+                            continue
                         left = list(getattr(ended.end, "missing", None) or [])
                         if ok and left and not self._sent_back and out.calls < self.max_steps - 1:
                             self._sent_back = True
@@ -580,7 +599,7 @@ class JobWorker:
         self.record.settle(end)
         if out.state in ("failed", "unconfirmed") and end.complete and end.covered:
             log.info("job worker: ended %s, but all of it is there: done", out.state)
-            out.state = "done"
+            out.state, out.summary = "done", ""  # its words say it did not work: what is there is told instead
 
     _SEARCHES = frozenset({"files.find", "files.list", "files.find_and_read"})
 

@@ -1244,8 +1244,8 @@ class SkillRunner:
         from ..brain.receipt import CURRENT
 
         ledger = CURRENT.get()
-        if ledger is None or not out or out.get("status") in ("cancelled", ASKING):
-            return  # a call that only asked where to save did nothing yet
+        if ledger is None or not out or out.get("status") in ("cancelled", ASKING) or out.get("already_there"):
+            return  # a call that only asked where to save did nothing yet, a repeat did nothing more
         try:
             skill = str(out.get("skill") or name or "")
             parsed, _error = parse_args_text(args)
@@ -1929,11 +1929,12 @@ class SkillRunner:
         rows = {str(c.get("chart")): c for c in data.get("charts") or [] if isinstance(c, dict) and c.get("chart")}
         for i, chart in enumerate(rows or [str(data["chart"])]):
             entry = slot if i == 0 and slot is not None and any(c is slot for c in self.charts) else {}
+            row = rows.get(chart, {})
+            holds = [str(x.get("name") or "") if isinstance(x, dict) else str(x) for x in row.get("series") or []]
             entry.update({"workbook": str(data.get("workbook") or ""), "sheet": str(data.get("sheet") or ""),
                           "range": _range_key(data.get("range")), "asked": _range_key(args.get("range")),
                           "series": _series_key(args), "chart": chart, "call": _chart_call(args),
-                          "type": _chart_kind(args), "title": str(rows.get(chart, {}).get("title") or ""), "holds": [str(x.get("name") or "") if isinstance(x, dict) else str(x)
-                                                               for x in rows.get(chart, {}).get("series") or []],
+                          "type": _chart_kind(args), "title": str(row.get("title") or ""), "holds": holds,
                           "when": time.monotonic(), "request": self.drafts})
             if not any(c is entry for c in self.charts):
                 self.charts.append(entry)
