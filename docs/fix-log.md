@@ -150,6 +150,34 @@ opt-in): 0.1-0.2 s when in view, 0.3 s further down, 1.5 s from Chat, about 3 s 
 **If a real try isn't confirmed:** the line `calendar look:` in `voxling.log` says the view, counts, whether it scrolled
 and the step that gave up, never a title. Teams' real button names and layout are the open question.
 
+---
+
+## 2026-12-22: Calendar events land on the day and hour that was said, or Voxling asks (audit T3)
+Status: Fixed on `claude/date-phrases-ebba75`, not merged yet. Tests for dates, events, the runner and translations pass; the full suite runs after the merge.
+**Seen** (audit of `9b1c59b`): the date reader got everyday phrases wrong and was sure of it: "next week Tuesday" gave
+this week's, "the Friday after next" the coming one, "vanavond om 8 uur" and "ce soir à 8h" 08:00, "tonight at 12"
+noon. An event without guests is then saved, and the runner could replace the model's right date with the wrong one.
+**Why**: `skills/when.py` looked for the parts it knew and ignored every other word; "sure" only meant that it had found
+a day and an hour. "Next" and "this" changed nothing; "8 uur" and "8h" always counted as a 24-hour time.
+**What changed**:
+1. `skills/when.py` turns the phrases of the five languages into tokens, then works out the day and the hour. A date or
+   time word that is left over, a start that has passed, a repeat ("every Monday") or two common meanings raise
+   `WhenAsk`: Voxling asks one short question. A full date with its year may be in the past, once the user confirms it.
+2. It learned next, this and coming week with a weekday, "after next", "a week from Friday", "in two weeks", parts of
+   the day with an hour, noon and midnight, halves and quarters (Dutch "half vijf" is 4:30), ends of ranges, lengths,
+   dates with their weekday, and Modern Standard, Egyptian, Gulf and Levantine Arabic. "In 2 hours" is two real hours
+   across a clock change.
+3. `skills/runner.py`: the user's words replace the model's time only when they are plain ("tomorrow at 4pm"). When
+   both are possible, it asks which one, and the model cannot answer for the user. The same question is never asked
+   twice in a row. A day in the event's name ("Monday review") is not its day. "Tonight at 8:00" is 20:00 for
+   `web.calendar` too, which used to demand 08:00.
+4. `When.interpreted` and `When.exact` are ready for "say the exact day and time before saving" (audit G1), which
+   `skills/events.py` does not use yet.
+**Meanings chosen**: "next Friday" and "volgende vrijdag" ask when the one a week later is possible; "que viene",
+"prochain" and "الجاي" are the coming one; 12 at night is the midnight that ends that day; "Friday at midnight" asks.
+**Tests**: `tests/test_when_phrases.py` (a table for each language, with week, month and year ends and a clock change),
+`tests/test_event_words.py` (the runner).
+
 ## 2026-12-22: Job worker follow-ups: no "done" before the check, a task record, a second request joins, neon as an option
 Status: Fixed, merged and pushed (22 Dec 2026). Full suite after each commit passed; on merged main: 8633 passed, 25 skipped.
 **Seen** (21 Dec 21:41–21:52, `voxling.log` from line 5180): the voice said "I have scheduled it" before the request

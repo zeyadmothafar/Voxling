@@ -583,6 +583,18 @@ def _where(exc: BaseException) -> str:
         return "?"
 
 
+def _said_time(text: str) -> str:
+    """The one clock time in a request, with its part of the day: "tonight at 8:00" is 20:00, "8 uur vanavond" too."""
+    from .calendar_event import requested_time
+    from .when import clock_said
+
+    written, read = requested_time(text), clock_said(text)
+    if not written:
+        return read
+    same = read[2:] == written[2:] and read and int(read[:2]) % 12 == int(written[:2]) % 12
+    return read if same else written
+
+
 def _dark_theme(text: str) -> dict[str, str]:
     """Resolve an explicit two-colour dark palette locally, including preference notes."""
     if not re.search(r"\bblack\b|أسود|اسود|سوداء", text):
@@ -635,7 +647,7 @@ class DraftTracker:
         self.deck_theme = _dark_theme(text)
         self.style_requested = bool(re.search(r"theme|color|colour|background|palette|لون|ألوان|خلفية|ثيم", text))
         self.images: dict[bytes, dict | None] = {}
-        self.requested_time = requested_time(text)
+        self.requested_time = _said_time(text) if requested_time(text) else ""
         self.calendar_edit = bool(
             re.search(r"\b(?:reschedule|move|fix|correct|change|adjust|edit)\b|عدل|عدّل|غير الوقت", text)
             and not re.search(r"\b(?:create|schedule|make|add|new)\b", text))
@@ -724,6 +736,7 @@ class SkillRunner:
         self.gate = gate
         self._registry = registry
         self.drafts = DraftTracker()
+        self._when_asked: tuple[DraftTracker, str] | None = None  # the request that led to a question about an event's time
         self._last_deck = ""
         self._deck_time = 0.0
         self.powerpoint_open = _powerpoint_open  # tests replace this
@@ -885,47 +898,93 @@ class SkillRunner:
 
     def _event_words(self, name: str, args: dict) -> dict:
         """A calendar call's day and time from the user's own words: when the model left them out (on 21 Dec
-        web.calendar came without its date), or gave another start than the one time the user said outright."""
+        web.calendar came without its date), or gave another start than the one plain time the user said outright.
+        Raises ``WhenAsk`` when the words have two meanings, or they and the model give different times and neither
+        is clearly right: the user is asked, a right time is never replaced by a wrong one."""
         from . import events
-        from .calendar_event import requested_time
-        from .when import parse_when
+        from .when import WhenAsk, WhenError, parse_when, question
 
-        heard = getattr(self.drafts, "request", "") or ""
-        if not heard:
-            return args
-        if name == "office.calendar_event" and args.get("app") in (None, "", "auto"):
+        drafts = self.drafts
+        heard = getattr(drafts, "request", "") or ""
+        if heard and name == "office.calendar_event" and args.get("app") in (None, "", "auto"):
             named = events.named_in(heard)  # "my Gmail calendar" with Teams in front: Google Calendar
             if named:
                 args["app"] = named
+        title = " ".join(str(args.get("title") or "").casefold().split())
+        words = heard  # without the event's name: "called Monday review" is no day
+        if len(title) > 2:
+            words = re.sub(rf"(?<!\w){re.escape(title)}(?!\w)", " , ", heard)
+        now = events.NOW()
+        said = unclear = None
         try:
-            said = parse_when(heard, events.NOW())
+            said = parse_when(words, now) if words.strip() else None
+        except WhenAsk as exc:
+            unclear = exc
         except Exception:  # noqa: BLE001 - WhenError, or words the parser trips on: the model's reading stands
-            return args
-        if not said.sure or requested_time(heard) != f"{said.start:%H:%M}":
-            return args  # not one clear day and time: the model's reading stands
-        at = f"{said.start:%Y-%m-%d %H:%M}"
-        minutes = int((said.end - said.start).total_seconds() // 60) if said.said_length else None
+            pass
+        plain = said is not None and said.sure and _said_time(words) == f"{said.start:%H:%M}"  # one day, one time
         if name == "web.calendar":
-            if args.get("action", "create") == "create" and not (args.get("date") and args.get("start")):
+            if plain and args.get("action", "create") == "create" and not (args.get("date") and args.get("start")):
                 args.setdefault("action", "create")
-                args.setdefault("date", at[:10])
-                args.setdefault("start", at[11:])
-                if minutes and "duration" not in args:
-                    args["duration"] = minutes
+                args.setdefault("date", f"{said.start:%Y-%m-%d}")
+                args.setdefault("start", f"{said.start:%H:%M}")
+                if said.said_length and "duration" not in args:
+                    args["duration"] = int((said.end - said.start).total_seconds() // 60)
                 log.info("skill web.calendar: the day or time missing from the call came from the user's words")
             return args
         given = str(args.get("when") or "").strip()
+        mine = doubt = None
         try:
-            mine = parse_when(given, events.NOW(), args.get("duration")) if given else None
+            mine = parse_when(given, now, args.get("duration")) if given else None
+        except WhenAsk as exc:
+            doubt = exc
         except Exception:  # noqa: BLE001 - the skill says what is wrong with it
-            mine = None
-        if mine is None or mine.start != said.start:
+            pass
+        if mine is not None and said is not None and mine.start == said.start:
+            return args
+        if plain and (mine is None or not said.interpreted):
             log.info("skill office.calendar_event: the day and time %s from the user's words",
                      "were missing; taken" if not given else "differ from the call's; taken")
-            args["when"] = at
-            if minutes:
-                args["duration"] = minutes
+            args["when"] = f"{said.start:%Y-%m-%d %H:%M}"
+            if said.said_length:
+                args["duration"] = int((said.end - said.start).total_seconds() // 60)
+            return args
+        ask: WhenError | None = None
+        if mine is not None and said is not None and said.sure and (
+                plain or (said.start.date() != mine.start.date() and not getattr(drafts, "calendar_edit", False))):
+            both = tuple(sorted((said.start, mine.start)))
+            ask = WhenAsk("The user's words and the call give different times.", "two", both)
+        elif unclear is not None and unclear.kind == "left":
+            # The model worked out a date from words Voxling could not read: check it, unless the rest agrees.
+            if mine is not None and re.match(r"\d{4}-\d", given) and given[:10] not in heard and (
+                    unclear.reading is None or unclear.reading.start != mine.start):
+                ask = WhenAsk("Voxling could not read all of the user's words for the day and time.", "check",
+                              (mine.start,))
+        elif unclear is not None and (unclear.kind != "past" or mine is None or mine.start < now
+                                      or mine.start.time() == unclear.options[0].time()):
+            ask = unclear
+        before = getattr(self, "_when_asked", None)  # (the request, the question) asked last
+        if ask is not None and before and before[0] is not drafts and before[1] == question(ask):
+            ask = None  # the user has answered this question, in the same words again: the model's reading stands
+        ask = ask or doubt
+        if ask is None and before and before[0] is drafts and mine is not None:
+            ask = WhenAsk("The user has not answered yet.", "check", (mine.start,))  # the model answered itself
+        if ask is not None:
+            raise ask
         return args
+
+    def _ask_when(self, name: str, ask: Any) -> dict:
+        """Nothing is made: the user is asked for the day and time."""
+        from .when import question
+
+        text = question(ask)
+        self._when_asked = (self.drafts, text)
+        log.info("skill %s: the day or time was not sure (%s): asking", name, ask.kind)
+        return self._result(name, "-", ASKING, SkillResult(
+            False, f"Not done and nothing was opened. {ask} Ask the user exactly this one short question, in their "
+            f"language: \"{text}\" Never choose for them. After their answer call {name} again with when set to the "
+            "exact day and time they chose, as YYYY-MM-DD HH:MM.",
+            {"opened": False, "saved": False, "ask_user": True, "reason": "when", "question": text}, error=text))
 
     def _count_note(self, name: Any, out: dict) -> None:
         """The request asked for N of something (documents, tabs, summaries) and this call makes them: say how
@@ -1207,7 +1266,12 @@ class SkillRunner:
                 if re.search(r"[\u0621-\u064a]", titles) and not re.search("[a-zA-Z]", titles):
                     args["rtl"] = True
         if name in ("office.calendar_event", "web.calendar") and isinstance(args, dict):
-            args = self._event_words(name, dict(args))
+            from .when import WhenAsk
+
+            try:
+                args = self._event_words(name, dict(args))
+            except WhenAsk as ask:
+                return self._ask_when(name, ask)
         settled = settle_args(skill, args, aliases=False)
         info["fixes"] = info["fixes"] + settled.fixes
         info["problems"].extend(settled.problems)
