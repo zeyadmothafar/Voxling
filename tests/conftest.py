@@ -257,3 +257,15 @@ def _no_own_clipboard_copy_left_over():
     clipboard._own.update(seq=None, when=0.0, job=None)
     yield
     clipboard._own.update(seq=None, when=0.0, job=None)
+
+
+# --------------------------------------------------------------------------- the user's windows
+
+
+@pytest.fixture(autouse=True)
+def no_window_is_followed(monkeypatch):
+    """``WindowsShell`` watches for the window of what it starts and maximises it: never in a test, where the
+    windows are the user's (a test of the watching itself has made-up ones, or a desktop of its own)."""
+    from voxling.skills import new_window
+
+    monkeypatch.setattr(new_window, "ENABLED", False)

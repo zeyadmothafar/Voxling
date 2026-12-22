@@ -520,8 +520,10 @@ class Brain:
 
     async def _run_instant(self, lines, ctx, steps, executor, publish, runlog) -> Outcome:
         from ..core.commands import parse_line
-        from ..core.instant import describe_instant
+        from ..core.instant import WITHOUT_SKILLS, describe_instant
 
+        if not getattr(self.d.settings, "skills_enabled", True):
+            lines = [WITHOUT_SKILLS.get(line, line) for line in lines]
         ctx.user_directed = True
         self.d.events.state("working", "")
         ctx.window = await asyncio.to_thread(self.d.shell.foreground)

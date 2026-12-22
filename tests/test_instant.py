@@ -3,7 +3,8 @@ from __future__ import annotations
 import pytest
 
 from voxling.core.commands import parse_line
-from voxling.core.instant import ENGLISH, LANGUAGES, LINE_REPEATS, REPEAT_WINDOW_S, InstantState, match_instant
+from voxling.core.instant import (ENGLISH, LANGUAGES, LINE_REPEATS, MAXIMIZE, MINIMIZE, REPEAT_WINDOW_S, RESTORE,
+                                  InstantState, match_instant)
 from voxling.core.safety import SafetyGate
 
 
@@ -68,10 +69,13 @@ def state(clock: Clock) -> InstantState:
     ("new window", ["press ctrl+n"]),
     ("close window", ["press alt+f4"]),
     ("close the window", ["press alt+f4"]),
-    ("minimize", ["press win+down"]),
-    ("minimise the window", ["press win+down"]),
-    ("maximize", ["press win+up"]),
-    ("maximize this window", ["press win+up"]),
+    ("minimize", [MINIMIZE]),
+    ("minimise the window", [MINIMIZE]),
+    ("maximize", [MAXIMIZE]),
+    ("maximize this window", [MAXIMIZE]),
+    ("minimise it", [MINIMIZE]),
+    ("make this window full screen", [MAXIMIZE]),
+    ("restore the window", [RESTORE]),
     ("show desktop", ["press win+d"]),
     ("show the desktop", ["press win+d"]),
     ("switch window", ["press alt+tab"]),
