@@ -2475,16 +2475,18 @@ def test_ppt_read_attaches_to_visible_deck_before_com_registration(ctx, tmp_path
         raise FakeComError(0x800401E3)  # not in the running object table
 
     client = SimpleNamespace(GetActiveObject=get_active)
-    monkeypatch.setitem(sys.modules, "comtypes", SimpleNamespace(client=client))
+    guid = SimpleNamespace(from_progid=lambda progid: progid)  # installed
+    monkeypatch.setitem(sys.modules, "comtypes", SimpleNamespace(client=client, GUID=guid))
     monkeypatch.setitem(sys.modules, "comtypes.client", client)
     layer = office.RealCom()
     monkeypatch.setattr(office, "com_layer", lambda: layer)
     monkeypatch.setattr(layer, "call", lambda fn, timeout: fn())
     monkeypatch.setattr(ctypes, "WINFUNCTYPE", lambda *types: lambda fn: fn, raising=False)
 
-    def find_window(parent, after, klass, title):
-        assert parent is None and klass == "PPTFrameClass" and title is None
-        return {None: 10, 10: 20, 20: None}[after]
+    def top_windows(visit, param):
+        for hwnd in (10, 15, 20):
+            assert visit(hwnd, param)
+        return True
 
     def children(hwnd, visit, param):
         assert hwnd == 20
@@ -2494,13 +2496,15 @@ def test_ppt_read_attaches_to_visible_deck_before_com_registration(ctx, tmp_path
 
     def class_name(child, buffer, size):
         assert size == len(buffer)
-        buffer.value = "paneClassDC" if child != 21 else "MsoCommandBar"
+        buffer.value = {10: "PPTFrameClass", 15: "Notepad", 20: "PPTFrameClass", 21: "MsoCommandBar"}.get(
+            child, "paneClassDC")
         return len(buffer.value)
 
-    user32 = SimpleNamespace(FindWindowExW=find_window, IsWindowVisible=lambda hwnd: hwnd == 20,
+    user32 = SimpleNamespace(EnumWindows=top_windows, IsWindowVisible=lambda hwnd: hwnd != 10,
                              EnumChildWindows=children, GetClassNameW=class_name)
     wintypes = SimpleNamespace(BOOL=object(), HWND=object(), LPARAM=object())
     monkeypatch.setattr(office, "_w32", lambda: (user32, None, wintypes))
+    monkeypatch.setattr(office, "_window_pid", lambda hwnd: 700)
     checked_panes = []
 
     def native_app(hwnd):
