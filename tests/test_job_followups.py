@@ -132,7 +132,9 @@ PATHS = [f"C:\\Users\\T\\Documents\\News\\story {i}.docx" for i in range(1, 6)]
 
 def test_a_follow_up_works_from_the_record_not_from_a_search(monkeypatch):
     from voxling.brain.live.task_record import TaskRecord  # noqa: F401 - the record lives there
+    from voxling.skills import end_state
 
+    monkeypatch.setattr(end_state, "EXISTS", lambda p: p in PATHS)  # the five are on the disk at the end
     made = SkillResult(True, "Made 5 Word documents.", data={"paths": PATHS}, verified=True)
     calls: list = []
     model = ScriptModel([[call("web.articles_to_docs")],

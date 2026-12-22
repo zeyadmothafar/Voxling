@@ -280,7 +280,9 @@ def test_the_users_request_makes_two_charts_each_counted(com, runner):
     assert out["summary"].startswith("Made 2 line charts on Sheet1, one per series: Chart 1 'Debt ($M)': series "
                                      "Debt ($M); Chart 2 'Assets ($M)': series Assets ($M).")
     again = call(runner, "office.excel_chart", type="line", series=["Assets"])  # both are made: no third
-    assert not again["ok"] and "they are made: Chart 1" in again["summary"] and "Chart 2" in again["summary"]
+    assert again["ok"] and again["already_there"] is True and "Already there: Chart 2" in again["summary"], again
+    other = call(runner, "office.excel_chart", type="pie", range="A1:C7")  # one nobody asked for
+    assert not other["ok"] and "they are made: Chart 1" in other["summary"] and "Chart 2" in other["summary"]
     assert len(ws.objects) == 2
 
 
