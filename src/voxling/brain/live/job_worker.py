@@ -76,6 +76,8 @@ BRAIN_RULES = (
 # True inside the worker's task: its own steps pass the "a job is running" guards, and look sends no picture to
 # the live model.
 IN_WORKER: contextvars.ContextVar[bool] = contextvars.ContextVar("voxling_in_job_worker", default=False)
+# The topics whose rules (topics.py) this job has read. Each job is a conversation of its own.
+RULES_READ: contextvars.ContextVar[set[str] | None] = contextvars.ContextVar("voxling_job_rules_read", default=None)
 
 FINISH_SPEC = ToolSpec(
     FINISH,
@@ -333,6 +335,7 @@ class JobWorker:
         self.brain = brain
         self.describe = describe
         self.system = PREAMBLE + (BRAIN_RULES if brain else "") + (system or "")
+        self.rules_read: set[str] = set()  # kept while the job waits for the user's answer
         self.tools = worker_specs(tools, skills)
         if brain:
             self.tools.insert(len(self.tools) - 1, SCREEN_SPEC)

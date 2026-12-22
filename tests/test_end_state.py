@@ -841,3 +841,17 @@ def test_real_excel_charts_are_read_back_at_the_end(private_com):
     assert [(c["type"], len(c["series"])) for c in charts] == [("pie", 2), ("bar", 1), ("bar", 1)]
     assert whole.complete and whole.matched and "3 charts" in whole.text(), whole
     assert not part.complete and part.missing, part
+
+
+def test_a_deleted_event_is_settled_by_being_gone_never_by_being_found():
+    name = "office.calendar_event"
+    gone_for = Step(name, {"title": "Dentist", "action": "delete"}, _unsure(name))
+    made = Step(name, {"title": "Dentist", "when": "tomorrow 4 pm"}, _unsure(name))
+    found = Step("office.calendar_check", {"title": "Dentist"}, _out("office.calendar_check", data={"found": True, "title": "Dentist"}))
+    away = Step("office.calendar_check", {"title": "Dentist"}, _out("office.calendar_check", data={"found": False, "title": "Dentist"}))
+    unclear = Step("office.calendar_check", {"title": "Dentist"}, _out("office.calendar_check", data={"found": None, "title": "Dentist"}))
+    assert _look([gone_for, away]).complete
+    assert not _look([gone_for, found]).complete, "it is still in the calendar"
+    assert not _look([gone_for, unclear]).complete and not _look([made, away]).complete
+    again = Step(name, {"title": "Dentist", "when": "today 5 pm"}, _out(name, verified=True, data={"title": "Dentist"}))
+    assert not _look([gone_for, again]).complete, "making one of that name deletes nothing"

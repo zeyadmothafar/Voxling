@@ -205,6 +205,10 @@ def subjects(step: Step) -> set[str]:
     return {k for k in keys if not k.endswith(":")}
 
 
+def _deletes(step: Step) -> bool:
+    return step.name in ("office.calendar_event", "web.calendar") and step.args.get("action") == "delete"
+
+
 def _made_good(later: Step, earlier: Step) -> bool:
     """``later`` did, and read back, what ``earlier`` left open."""
     if _FAMILY.get(later.name, later.name) != _FAMILY.get(earlier.name, earlier.name):
@@ -212,8 +216,12 @@ def _made_good(later: Step, earlier: Step) -> bool:
     if later.name == earlier.name and json.dumps(later.args, sort_keys=True, default=str) == json.dumps(
             earlier.args, sort_keys=True, default=str):
         return True
-    if later.name == "office.calendar_check" and later.data.get("found") is not True:
-        return False
+    away = _deletes(earlier)
+    if later.name == "office.calendar_check":
+        if later.data.get("found") is not (not away):  # found: it was made, and it was not deleted
+            return False
+    elif _deletes(later) != away:
+        return False  # making an event of that name says nothing about deleting one
     a, b = subjects(later), subjects(earlier)
     if later.name == earlier.name == "web.articles_to_docs":  # the same job again makes only what was missing
         return not later.data.get("missing")
@@ -583,9 +591,9 @@ async def look(steps: Iterable[Step], *, request: str = "", also: str = "", call
                 open_ = [o for o in open_ if not (o.verdict is False and o.ok)]
             continue
         verdict = s.verdict
-        found = s.name == "office.calendar_check" and s.data.get("found") is True
+        looked = s.name == "office.calendar_check" and isinstance(s.data.get("found"), bool)
         out.changed = out.changed or verdict is not None
-        if verdict is True or found:
+        if verdict is True or looked:
             done = [o for o in open_ if _made_good(s, o)]
             out.settled += [o.words for o in done]
             open_ = [o for o in open_ if not any(o is d for d in done)]

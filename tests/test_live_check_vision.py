@@ -514,3 +514,25 @@ def test_place_and_blind_areas():
     assert blind_areas(ElementTable(elements=named), frame, win) == (False, [])
     canvas = el(30, "image", "", rect=(0, 100, 1280, 600))
     assert blind_areas(ElementTable(elements=named + [canvas]), frame, win) == (False, [(0, 100, 1280, 600)])
+
+
+def test_text_is_read_with_the_capture_the_app_uses(monkeypatch):
+    """The app wraps its capture (what the user shares). The check for "the real screen" looked at the wrapper, so
+    look, find and check read no text in the real app."""
+    from types import SimpleNamespace
+
+    from voxling.brain.live import tools as live_tools
+    from voxling.win.capture import ScreenCapture
+    from voxling.win.scoped import ScopedCapture
+
+    engine = object()
+    monkeypatch.setattr(live_tools, "_load_ocr", lambda: engine)
+    real = ScreenCapture.__new__(ScreenCapture)
+
+    def loaded(capture):
+        t = SimpleNamespace(_ocr=live_tools._UNSET, h=SimpleNamespace(deps=SimpleNamespace(capture=capture)))
+        return asyncio.run(live_tools.LiveTools._ocr_engine(t))
+
+    assert loaded(ScopedCapture(real, None)) is engine and loaded(real) is engine
+    fake = PictureCapture(picture((200, 200, 200)))
+    assert loaded(fake) is None and loaded(ScopedCapture(fake, None)) is None, "never with a stand-in screen"
