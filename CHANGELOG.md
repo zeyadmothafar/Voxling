@@ -143,6 +143,13 @@ draft releases.
 
 ### Fixed
 
+- **Voxling asks and listens to your answer properly.** A job on the screen no
+  longer freezes at "Waiting for you" after you answer. "Yes, but change the
+  subject first" is no longer a yes: nothing runs, and Voxling makes the change
+  and asks again. A message it fills into a chat box always asks before it is
+  sent. A question you ignored lapses after five minutes and with Esc twice. If
+  the window moved while Voxling waited for you, it looks again and doesn't
+  click the old spot.
 - **Teams events open in the right Teams and are saved.** On a PC where an old
   Teams still answered Teams links, the event opened in the old app and was
   never made. Voxling now opens the new Teams, checks the form, and saves an
