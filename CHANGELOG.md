@@ -177,6 +177,13 @@ draft releases.
 
 ### Fixed
 
+- **A request is no longer lost when the voice says nothing.** Now and then
+  Google's voice model answers a request with nothing at all. Voxling used to
+  wait about 20 to 40 seconds and then say that nothing had changed. Now it asks once
+  more and then does the request itself, usually starting within 7 seconds,
+  with the same questions before anything risky. It answers a question in
+  writing above the orb. Voxling also hears you better on a busy PC: words you
+  said while it was held up for a moment were dropped before.
 - **Voxling reads the text on your screen again.** Since "share only one window"
   was added, it had been working from the picture and the list of buttons alone.
 - **Apps open at a size you can work in, and window commands work.** Excel,

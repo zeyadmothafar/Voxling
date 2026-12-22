@@ -13,6 +13,61 @@ updated.
 
 ---
 
+## 2026-12-22: Gemini Live answers a request with nothing: Voxling now does it by itself
+Status: Fixed. Branch `claude/exciting-faraday-59b7f6` (full suite: 10,508 passed, 0 failed, 31 skipped).
+
+**Seen.** "Make this window fill the screen", then 20 to 40 s of silence, then "nothing has changed". In the logs since
+16 December, 16 of 240 requests had a reminder that nobody answered.
+
+**Why**
+1. **The voice model writes its tool call wrongly, and the service drops it without a word.** What went over the
+   connection was recorded (kinds and times only). The service is not slow: 2 to 3 s after the words it ends its turn
+   with nothing in it, and often does the same to each note that asks again. All 12 of these turns whose tokens were
+   counted cost 56 to 64 output tokens and had no thinking tokens; 92 other turns all had 32 or more. Once the end of
+   such a turn came through as words: `setName:apps.window_state}`, the end of a `skill` call. Others report the same to
+   Google, with no fix so far. It comes in spells: nine of these turns in one run of ten phrases, none in the next.
+2. **Voxling did not see the empty turn.** It waited 6 s, reminded, waited 12 s, and reminded again.
+3. **Another cause of lost requests on a busy PC, on our side.** The connection kept 50 ms of microphone sound. Whenever
+   Voxling was held up for longer, the words said meanwhile were dropped. Held up for 0.25 s now and then, about a third
+   of the speech never went out, "Teams" was heard as "TeamViewer", and 4 of 7 requests came out right.
+
+**What changed**
+- **An empty turn is taken for what it is** (`LiveSession._empty_turn`). The model is asked once more at once, or after 3 s
+  with no sign of an answer. The 3 s are for Gemini Live, which starts 99 of 100 answers within 2.2 s; other engines keep
+  their 6 s, because a chat model on this PC may just be thinking.
+- **No answer to that either: Voxling carries on by itself** (`brain/live/silent.py`, `_take_over`). The decision model says
+  what the words were. Work goes to the job worker through the same `task` tool, so the same check that it was asked for,
+  the same questions, modes and limits hold. A question gets a short written answer above the orb. Words that were not
+  meant for Voxling start nothing.
+- **Nothing is done twice.** `OwnJob` keeps what was started and which steps worked. A voice that wakes up meanwhile joins
+  the job; the steps are refused, during the job and after it, until the user says something new. A voice that wakes up
+  before the job starts does the work itself, and no job starts. In the middle of a request only the rest is handed over.
+- **The end of a job is always told.** When the voice does not tell it, it is written above the orb and the voice is asked
+  once to say it. What nothing confirmed is not called done in writing either.
+- **2 s of microphone sound are kept** instead of 50 ms, for Gemini and OpenAI.
+- The `request timing:` line of the log has two new fields, `empty_turns` and `own_jobs`.
+
+**Bench** (`scripts/window_words_bench.py`, ten phrases a run, quiet PC). It now shows the empty turns and the time from the
+end of the words to the first sign of work, and `--silent` takes every answer of the voice model away.
+
+| | Right | Empty turns | First sign: median, longest |
+|---|---|---|---|
+| Before, three runs | 7, 10, 9 of 10 | 9, 0, 2 | 3.2, 1.2, 1.3 s; 21.3 s |
+| After, two runs | 10, 10 of 10 | 4, 4 | 1.3, 1.6 s; 6.7 s |
+| After, `--silent` | 10 of 10 | all | 6.1 s; 6.2 s |
+
+Of the requests that met an empty turn, 2 of 6 came out right before and 5 of 5 after. The third ordinary run was left out
+to stay within the $3 agreed for it ($2.89 spent). A job Voxling starts this way costs 1 to 5 cents, as any job does.
+
+**Tests.** `tests/test_live_silent.py` (a scripted silent model): work done once, a question answered in writing, a voice
+that wakes up before, during the start of, during and after the job, noise, new words, Esc, a risky step, Practice mode,
+"Show me how", the setting off, a spending limit, a slow engine. The words said during a hold-up in
+`test_live_gemini.py`.
+
+**Not covered.** Why the model writes the call wrongly, and whether another description of the `skill` tool or a thinking
+setting prevents it: that needs some 40 paid turns for each version. The 2 s of sound were tested without the service. The
+written answer to a question knows no internet and no picture of the screen.
+
 ## 2026-12-22: Voxling read no text from the screen picture, and three more gaps between the day's fixes
 Status: Pushed (merged into main; full suite on `ff83a06`: 10,465 passed, 0 failed).
 
@@ -51,7 +106,7 @@ the sessions' hand-over notes.
 two reminders. In one quiet run of ten window phrases it was silent for 40 s after "make this window fill the screen",
 although the next step was already planned (`apps.window_state`), and the user was told that nothing had changed. In the
 logs since 16 December, 16 of 240 requests had at least one unanswered reminder. With the full test suite running at the
-same time it was much worse: 4 of 9 phrases right, against 16 of 17 on a quiet PC.
+same time it was much worse: 4 of 9 phrases right, against 16 of 17 on a quiet PC. (Fixed since: see the entry above.)
 
 ## 2026-12-22: Excel opened in a small window, and Voxling could not maximise it
 Status: Pushed (merged into main; full suite on `ff83a06`: 10,465 passed, 0 failed). Branch `claude/window-size-d9f1af`.

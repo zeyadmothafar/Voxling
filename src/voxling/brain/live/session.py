@@ -65,6 +65,7 @@ from . import done_claim
 from . import final_look
 from . import job_worker
 from . import next_step
+from . import silent
 from . import keep_language as keep
 from .prompt import (DialectTrack, asked_language, done_question, language_code, language_name, language_note,
                      language_rule, named_languages, refused_language, spoken_language, system_instruction)
@@ -94,6 +95,11 @@ FRAME_LIMIT_S = 6.0
 WATCH_LIMIT_S = 12.0
 NUDGE_S = 6.0  # no reply at all this long after a tool result: remind the model once to carry on
 REPLY_GRACE_S = 12.0  # one bounded wait after asking for the missing reply
+# The model answers nothing (``silent``). In 240 requests of the user's log (16-22 Dec 2026) an answer began within
+# 1.4 s of the words 95 times in 100, and in one of them later than 2.2 s; a note was answered within 2.7 s, once in 3.9.
+# Both are for a backend with ``quick_replies``; the others keep NUDGE_S and REPLY_GRACE_S.
+FIRST_REPLY_S = 3.0  # no sign of an answer this long after the words: ask once for it
+SILENT_GRACE_S = 3.5  # ... and none this long after that: Voxling carries on by itself
 REPLY_TEXT = ("(Voxling: no reply reached the user. Acknowledge their latest request aloud and continue "
               "only unfinished work. If anything is unclear, ask them to repeat it. "
               "Never repeat an action or treat this reminder as approval.)")
@@ -575,6 +581,14 @@ class LiveSession:
         self._reply_since: float | None = None  # waiting for first output or a reply to a reminder
         self._reply_prompted = False
         self._prompt_kind = ""  # what the outstanding prompt was: "reply", "nudge" or "job" (a job reminder)
+        # The model answers nothing (``silent``): it ended a turn with nothing in it, or never began one.
+        self._empty_at: float | None = None  # when it last ended a turn with nothing in it; None: it said or did more
+        self._empty_due = False  # a turn of before the last note is still open: the next empty end is that one's
+        self._woke = 0  # grows with every answer of the model's and every new word of the user's
+        self._wanted: asyncio.Future | None = None  # what the unanswered words were (``silent.wanted``)
+        self._taking_over: asyncio.Future | None = None  # Voxling is carrying on by itself now
+        self._took_mark: frozenset[str] | None = None  # what had worked when it did: with nothing new since, not again
+        self._owed_report: list[Any] | None = None  # [a job's end to tell, since when, _woke then]: not told yet
         self._answer_owed = False  # a step the user approved ended after its call: the model owes the next step
         self._heard_at = 0.0  # when the service last sent words the user said
         self._line_at: float | None = None  # when the user's last line was finished (a final transcript)
@@ -1370,6 +1384,7 @@ class LiveSession:
         d = self.d
         k = ev.kind
         now = self.clock()
+        empty = k == "turn_complete" and not self._model_turn_open and not self._interrupted
         if k in ("audio", "transcript_out", "tool_call"):
             self._model_turn_open = True
         if k in ("audio", "transcript_out", "tool_call", "turn_complete", "interrupted",
@@ -1509,6 +1524,8 @@ class LiveSession:
             if self._claim_state in (done_claim.RUNNING, done_claim.OFFER):
                 self._claim_said, self._claim_fixed = "", False  # while a job runs every turn is checked again
             self._awaiting = self._reply_since is not None
+            if empty:
+                self._empty_turn(now)
             self._turn_ended()
         elif k == "usage":
             if ev.usage is not None:
@@ -1552,6 +1569,11 @@ class LiveSession:
             self._turn_end_due = False
             self._turn_end_at = None
             self._out_since_line = True
+            self._woke += 1
+            self._empty_at = None
+        elif k == "transcript_in" and ev.text.strip():
+            self._woke += 1
+            self._empty_at = None
         self._timing_event(ev, now)
         self._update_state()
 
@@ -2427,6 +2449,8 @@ class LiveSession:
         self._language_request(text)
         self._line_n += 1
         self._asked_words = text
+        self._woke += 1
+        self._empty_at = None
         self._may_speak = keep.may_speak(text, self._may_speak)
         self._history.record("heard", text)
         if self._limit_ask is not None and self._limit_reply(text):
@@ -2511,11 +2535,13 @@ class LiveSession:
                 self._note_screen_steps(ledger, kind, result, before)
             except Exception:  # noqa: BLE001
                 log.debug("live: noting screen steps failed", exc_info=True)
+        late = isinstance(result, dict) and result.pop("late", None) is True  # refused: Voxling's own job did it
         if self._running and result is not None:
-            if steps is self._job_steps:
+            if steps is self._job_steps and not late:
                 self._note_step_state(kind, result)
-            steps.append(_step_line(ev, result))
-            if steps is self._job_steps:
+            if not late:
+                steps.append(_step_line(ev, result))
+            if steps is self._job_steps and not late:
                 self.final.note(str(ev.name or ""), ev.args, result)
                 self._note_evidence()
             if self._reconnecting:
@@ -2587,6 +2613,9 @@ class LiveSession:
             self._note_screen_steps(ledger, kind, result, before)
         except Exception:  # noqa: BLE001
             log.debug("live: noting screen steps failed", exc_info=True)
+        own = self.tools.own_job
+        if own is not None and job_worker.IN_WORKER.get():
+            own.did(name, ev.args, result)  # a voice that wakes up later does not do it again
         if steps is self._job_steps:
             self._note_step_state(kind, result)
             steps.append(_step_line(ev, result))
@@ -2647,6 +2676,7 @@ class LiveSession:
             self._expect_offer()  # from their words on: a pick can be announced before any tool call
         self._job_gave_up_checked = False
         self._next_plan, self._strong_mark = None, None
+        self._took_mark, self._wanted = None, None
         self.record_outcome("done")  # a new request: how the last one ended is no longer the end
         self._job_screen_checked = False
         self._last_out_at = self.clock()
@@ -2684,7 +2714,12 @@ class LiveSession:
                     self._last_activity = now
             return
         if self._reply_prompted:
-            if now - since >= REPLY_GRACE_S:
+            if self._taking_over is not None and not self._taking_over.done():
+                return
+            nothing = self._empty_at is not None and self._empty_at >= since  # it answered the note with nothing
+            if (nothing or now - since >= self._silent_grace_s()) and self._take_over(now):
+                return
+            if nothing or now - since >= REPLY_GRACE_S:
                 if self._remind_again(now):
                     return
                 told = self._prompt_kind == "status"  # the user already saw where the request stands
@@ -2709,7 +2744,12 @@ class LiveSession:
             # From the user's last word or stop of speech, not from _last_activity: while a reply is owed the
             # cost guard moves that to every tick, so a quiet room's missing answer was never asked for.
             noise = self._user_speaking() and not self._talking()  # the room, not the user: see _talking
-            if now - max(since, self._heard_at if noise else max(self._heard_at, self._quiet_at)) < self.nudge_s:
+            words = self._heard_at if noise else max(self._heard_at, self._quiet_at)
+            if self._empty_at is not None:
+                # It ended its turn with nothing in it: no answer is on its way. Only a slow speaker is waited for.
+                if now - words < LINE_GAP_S:
+                    return
+            elif now - max(since, words) < self._first_reply_s():
                 return
         self._finish_in()
         if not self._job_request or self._interrupted:
@@ -2719,9 +2759,211 @@ class LiveSession:
         self._reply_since = now
         self._reply_prompted = True
         self._prompt_kind = "reply"
+        self._note_asked()
+        self._wanted = self._spawn(self._what_was_wanted(self._job_request, list(self._job_steps)))
         self._awaiting = True
         self._stall_checked = self._progress
         self._spawn(self._request_reply(self._job_steps, room_noise=ended is not None))
+
+    # ------------------------------------------------------------------ the model answers nothing (silent)
+
+    def _quick(self) -> bool:
+        return getattr(self.d.backend, "quick_replies", False) is True
+
+    def _first_reply_s(self) -> float:
+        """How long the first sign of an answer may take before Voxling asks for it."""
+        return min(self.nudge_s, FIRST_REPLY_S) if self._quick() else self.nudge_s
+
+    def _silent_grace_s(self) -> float:
+        """... and the answer to a note, before Voxling carries on by itself."""
+        return SILENT_GRACE_S if self._quick() else REPLY_GRACE_S
+
+    def _empty_turn(self, now: float) -> None:
+        """The service ended a turn with nothing in it: no sound, no words, no tool call."""
+        if self._empty_due:
+            self._empty_due = False  # the end of the turn that was open when the note went out: not its answer
+            return
+        self._empty_at = now
+        if self._reply_since is not None or self._owed_report is not None:
+            log.info("live: the model ended its turn with nothing in it")
+            if self._timing is not None:
+                self._timing.empty_turns += 1
+
+    def _note_asked(self) -> None:
+        """A note that wants an answer goes out now: an empty turn from here on is its answer, unless one is still to
+        come for the words before it (nothing has ended that turn yet)."""
+        self._empty_due = self._prompt_kind == "reply" and self._empty_at is None
+        self._empty_at = None
+
+    async def _what_was_wanted(self, request: str, steps: list[str]) -> str:
+        """``silent.wanted``, asked while the first note waits for its answer, so nothing waits for it later."""
+        own = None
+        try:
+            backend = self.d.decider() if self.d.decider is not None else None
+            if backend is None and self.d.decider is not None:
+                backend = own = self._chat_decider()  # as the request check does without a decision model
+            return await silent.wanted(backend, request, list(self.tools.asked.lines), steps)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - the words alone decide
+            log.warning("live: could not tell what the unanswered words were (%s)", type(exc).__name__)
+            return silent.WORK if steps else silent.in_code(request)
+        finally:
+            if own is not None:
+                try:
+                    await own.provider.aclose()
+                except Exception:  # noqa: BLE001
+                    pass
+
+    def _take_over(self, now: float) -> bool:
+        """No answer to a note either: Voxling carries on by itself from the user's words (``_carry_on``). False when
+        it can't (Settings, "Show me how", a spending limit, nobody to do it) or already did with nothing new since:
+        the reminders then go on as before."""
+        if (self._prompt_kind not in ("reply", "nudge", "job") or not self._job_request or self._job_stuck
+                or self._job_reminders >= JOB_REMINDERS or not getattr(self.d.settings, "live_next_step", True)
+                or self._limit_end_at is not None or self._limit_ask is not None
+                or self.d.settings.mode == "guide" or not self.tools.can_do_jobs()
+                or not self._can_remind(self._progress)):
+            return False
+        mark = _job_marks([line for line in self._job_steps if not line.startswith("task:")])
+        if self._took_mark is not None and mark <= self._took_mark:
+            return False
+        self._took_mark = mark
+        self._job_reminders += 1
+        log.info("live: no answer to the note (%s); carrying on without the voice", self._no_answer_state(now))
+        self._last_activity = now
+        self._stall_checked = self._progress
+        self._awaiting = True
+        self._taking_over = self._spawn(self._carry_on(self._job_request, self._job_steps, self._woke))
+        return True
+
+    async def _carry_on(self, request: str, steps: list[str], woke: int) -> None:
+        def over() -> bool:  # the model woke up, the user spoke, or something else runs: nothing more to do here
+            return (woke != self._woke or request != self._job_request or steps is not self._job_steps
+                    or not self._can_remind(self._progress))
+
+        wanted = self._wanted
+        if wanted is None or steps:
+            wanted = self._what_was_wanted(request, list(steps))
+        what = await wanted
+        if over():
+            if woke == self._woke and request == self._job_request:
+                self._took_mark = None  # only a noise in the room: tried again when it is quiet
+            return
+        log.info("live: the unanswered words: %s", what)
+        if what == silent.NOTHING:
+            return  # not meant for Voxling, as far as anyone can tell: back to listening, as before (``_watch_reply``)
+        if what == silent.WORK:
+            await self._start_own_job(request, steps, woke)
+            return
+        self._reply_since = None
+        if what == silent.ANSWER:
+            await self._show_instead("", woke)
+        elif what == silent.DONE:
+            await self._show_instead("[Voxling] Every step of the request worked: " + _job_status(steps) + ". Tell the "
+                                     "user in one short sentence.", woke)
+
+    async def _start_own_job(self, request: str, steps: list[str], woke: int) -> None:
+        """The user's own words go to the job worker, as if the live model had called ``task``: the same check that
+        they were asked for, and the same questions, limits and receipt. ``own_job`` holds a voice that wakes up now."""
+        tools = self.tools
+        own = tools.own_job = silent.OwnJob(heard=tools.asked.heard_n,
+                                            note=silent.worker_note(tools.asked.lines, list(steps)))
+        token = silent.STARTING.set(True)
+        self._reply_since = None
+        result: dict[str, Any] = {}
+        try:
+            result = await self.run_step("task", {"op": "delegate", "text": request})
+        finally:
+            silent.STARTING.reset(token)
+            if result.get("started") is not True:
+                tools.own_job = None
+            own.started.set()
+        if self._timing is not None:
+            self._timing.own_jobs += result.get("started") is True
+        if result.get("started") is True:
+            log.info("live: the voice did not answer; the user's words went to the job worker")
+        elif request == self._job_request:  # a choice to make first, or a reason it can't start: the user must hear it
+            note = str(result.get("note") or result.get("error") or "")
+            if result.get("status") == "not_asked":
+                note = ""
+            await self._show_instead(note and f"[Voxling] {note}", woke)
+
+    async def _show_instead(self, note: str, woke: int) -> None:
+        """The voice said nothing: what it should have said is written above the orb, in the user's language, and the
+        voice is asked once to say it. ``note``: Voxling's note to tell; "": the answer to the user's words."""
+        language = self._speak_as() or language_name(display_language(self.d.settings) or "en") or "English"
+        window = getattr(getattr(self.tools, "_cache", None), "window", None)
+        text, provider = "", None
+        try:
+            provider = self.d.make_provider(self.d.fast_spec(self.d.settings.provider))
+            text = await within(silent.write(provider, list(self.tools.asked.lines), language=language, note=note,
+                                             screen=str(getattr(window, "title", "") or "")), silent.WRITE_S)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            log.info("live: no text could be written for the silent voice (%s)", type(exc).__name__)
+        finally:
+            close = getattr(provider, "aclose", None)
+            if callable(close):
+                try:
+                    await close()
+                except Exception:  # noqa: BLE001
+                    pass
+        if woke != self._woke or not self._running or self._stopping or self.halted:
+            return  # it woke up and says it itself, or the user went on
+        if text and self._claim_guarded() and done_claim.claims_done(text):
+            text = ""  # what nothing verified is not called done in writing either
+        self._awaiting = False
+        self._last_activity = self.clock()
+        if not text:
+            failed = self._claim_state in (done_claim.FAILED, done_claim.PARTIAL)
+            self.d.events.notice("warn", *((N_("Voxling couldn't finish this request."),
+                                            N_("Say \"try again\", or say what to change.")) if failed else
+                                           (N_("Finished, not confirmed"), "") if note else
+                                           (N_("No answer yet. Check your internet connection and try again."), "")))
+            self._update_state()
+            return
+        log.info("live: the voice said nothing, so the %s was shown as text", "result" if note else "answer")
+        self.d.events.say(text)
+        self._history.record("say", text)
+        self._job_said += f" {text}"  # it was told: the request check and the next request know it
+        self._stall_checked = self._progress
+        self._update_state()
+        await self._send_text_safe(silent.SAY_TEXT.format(text=text.replace('"', "'")) + self._language_reminder(),
+                                   turn=True)
+
+    def report_owed(self, note: str) -> None:
+        """A job ended and its end goes to the model now, which is to tell the user (``_watch_report``)."""
+        # A turn open now is about something else: its words are not the report.
+        self._owed_report = [note, self.clock(), None if self._model_turn_open else self._woke]
+        self._empty_at = None
+
+    def _watch_report(self, now: float) -> None:
+        """The model says nothing about a job's end: it is shown as text above the orb (``_show_instead``)."""
+        owed = self._owed_report
+        if owed is None:
+            return
+        note, since, woke = owed
+        if woke is None:
+            if not self._model_turn_open:
+                owed[1], owed[2] = now, self._woke
+            return
+        if woke != self._woke or self.halted or self._job_stuck:
+            self._owed_report = None
+            return
+        if self._reconnecting or self._speaker_has_audio() or self._talking():
+            owed[1] = now
+            return
+        if self._empty_at is None and now - since < self._silent_grace_s():
+            return
+        self._owed_report = None
+        self._stall_checked = self._progress
+        if self._asked() is not None:  # the question is on the orb already: only the voice is still to ask it
+            self._spawn(self._send_text_safe(ASK_TEXT.format(what=str(self._asked().what or "")[:200].replace('"', "'"))
+                                             + self._language_reminder(), turn=True))
+            return
+        self._spawn(self._show_instead(note, woke))
 
     def _remind_again(self, now: float) -> bool:
         """A reminder in the middle of a job (after a tool result, or because the job looked unfinished)
@@ -2748,6 +2990,7 @@ class LiveSession:
                  JOB_REMINDERS, ", as a turn of its own with the next step named" if strong else "")
         self._reply_since = now
         self._prompt_kind = "job"
+        self._note_asked()
         self._awaiting = True
         self._stall_checked = self._progress
         self._last_activity = now
@@ -2900,6 +3143,7 @@ class LiveSession:
         self._reply_since = now
         self._reply_prompted = True
         self._prompt_kind = "status"
+        self._note_asked()
         self._awaiting = True
         self._stall_checked = self._progress
         self._last_activity = now
@@ -3171,6 +3415,7 @@ class LiveSession:
         self._reply_since = self.clock()
         self._reply_prompted = True
         self._prompt_kind = "job"
+        self._note_asked()
         self._awaiting = True
         self._update_state()
         missing = "You said what you would do next but did not call the tool. " if said and not tools else ""
@@ -3204,6 +3449,7 @@ class LiveSession:
         self._reply_since = self.clock()
         self._reply_prompted = True
         self._prompt_kind = "job"
+        self._note_asked()
         self._awaiting = True
         self._update_state()
         self._timing_reminded()
@@ -3297,6 +3543,7 @@ class LiveSession:
         self._reply_since = self.clock()
         self._reply_prompted = True
         self._prompt_kind = "job"
+        self._note_asked()
         self._awaiting = True
         self._update_state()
         why = " ".join(str((result or {}).get("why") or "").split())[:200]
@@ -3321,6 +3568,7 @@ class LiveSession:
         self._reply_since = self.clock()
         self._reply_prompted = True
         self._prompt_kind = "nudge"
+        self._note_asked()
         self._awaiting = True
         self._update_state()
         self._timing_reminded()
@@ -3375,6 +3623,7 @@ class LiveSession:
         self._reply_since = self.clock()
         self._reply_prompted = True
         self._prompt_kind = "nudge"
+        self._note_asked()
         self._awaiting = True
         self._update_state()
         self._timing_reminded()
@@ -3389,7 +3638,9 @@ class LiveSession:
         self._timing_close("limit" if self._timing_limit else "stopped")
         self.halted = True
         self._progress += 1
-        self._reply_since = None
+        self._reply_since = self._owed_report = None
+        if self._taking_over is not None and not self._taking_over.done():
+            self._taking_over.cancel()
         self._job_request = ""
         self.tools.halt()
         look = self._screen_look
@@ -3657,6 +3908,7 @@ class LiveSession:
             self._last_activity = now
         self._watch_turn_end(now)
         self._watch_reply(now)
+        self._watch_report(now)
         self._watch_correction(now)
         self._watch_language()
         self._update_state()
