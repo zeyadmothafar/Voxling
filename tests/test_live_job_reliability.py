@@ -18,7 +18,7 @@ from types import SimpleNamespace
 
 from voxling.brain.live.base import LiveEvent
 from voxling.skills.base import FunctionSkill, Risk, SkillResult
-from tests.test_live_session import _AnnouncedDecider, _reminders, make, run, say_line, until
+from tests.test_live_session import _AnnouncedDecider, _reminders, make, nobody_for_jobs, run, say_line, until
 
 
 def _retries(h) -> list[str]:
@@ -41,6 +41,7 @@ def _stuck_notes(h) -> list[str]:
 def test_an_unanswered_job_reminder_is_sent_again_while_reminders_are_left(caplog):
     async def main():
         h = make(live_silence_end_s=20)
+        nobody_for_jobs(h)
         judge = _AnnouncedDecider(0.9)  # the request is clearly not finished
         h.deps.decider = lambda: judge
         await h.session.start()
@@ -71,6 +72,7 @@ def test_after_two_unanswered_reminders_voxling_tells_the_user_once_and_stops(ca
     results say where the charts are) and asks whether to try again, once; then it reminds no more."""
     async def main():
         h = make(live_silence_end_s=60, skills=_charts_registry())
+        nobody_for_jobs(h)
         judge = _AnnouncedDecider(0.9)
         h.deps.decider = lambda: judge
         await h.session.start()
@@ -169,6 +171,7 @@ def test_room_noise_does_not_reset_the_count_and_the_note_ends_the_noisy_turn():
     answers it."""
     async def main():
         h = make(live_silence_end_s=60)
+        nobody_for_jobs(h)
         h.deps.decider = lambda: _AnnouncedDecider(0.9)
         await h.session.start()
         await say_line(h, "Move the two charts to the right and separate them")
