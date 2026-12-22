@@ -2323,7 +2323,11 @@ class LiveSession:
         else:
             self._out_line = ""  # neither heard nor shown
 
-    def screen_ended(self, state: str, note: str) -> None:
+    def done_already(self) -> list[str]:
+        """What jobs that ended made for the user's request now, in short lines."""
+        return self.final.done_already()
+
+    def screen_ended(self, state: str, note: str, job: str = "") -> None:
         """A screen job the live model started ended, before its end goes to the model (``task_outcome`` for a worker's
         job): only one its own check confirmed may be called done."""
         done = state == "done"
@@ -2335,6 +2339,8 @@ class LiveSession:
         self._screen_steps = None
         steps.append(f"screen_job: {'ok, verified' if done else 'failed'}. {note}"[:220])
         if steps is self._job_steps:
+            if done:  # the same work asked for again is known to be there (``FinalLook.already_done``)
+                self.final.screen_job_done(job.partition("\n(")[0], note)
             self._note_evidence()
 
     def quiet_now(self) -> bool:

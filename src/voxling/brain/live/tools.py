@@ -2348,7 +2348,9 @@ class LiveTools:
             return None
         if not await self._words_heard():
             return None  # nothing to hand over in the user's words
-        text = hand_over.job_text(self.asked.lines, [label for _line, label in self.act_done])
+        before = getattr(self.h, "done_already", None)  # by a job that ended: an entry must not be made twice
+        done = [*(before() if callable(before) else []), *(label for _line, label in self.act_done)]
+        text = hand_over.job_text(self.asked.lines, done, lines)
         far = hand_over.beyond(self.asked.lines[-1].text, window.title)
         token = TOOL_CALL.set("")  # this call is answered now; the job's end comes as a note
         try:
@@ -4797,7 +4799,7 @@ class LiveTools:
             self.asked.job_ended(text, finished=out.state == "done")
             ended = getattr(self.h, "screen_ended", None)
             if callable(ended):  # before the model hears the end: the done gate follows it
-                ended(out.state, self.screen_last)
+                ended(out.state, self.screen_last, text)
         if inline:  # a step of the job worker: the outcome is the step's result, not a note to the live model
             return {"ok": out.state == "done", "status": "done" if out.state == "done" else str(out.state),
                     "result": self.screen_last}

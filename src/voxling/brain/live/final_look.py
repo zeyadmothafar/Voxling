@@ -17,7 +17,7 @@ from typing import Any
 
 from ...skills import end_state
 from ..stall import within
-from . import job_worker
+from . import hand_over, job_worker
 
 log = logging.getLogger("voxling.live")
 
@@ -167,10 +167,28 @@ class FinalLook:
         done = "\n".join(f"- {line}" for line in steps[-12:]) or "- (no tool calls)"
         return f"Steps done so far:\n{done}" + ("\nMade so far, from their results:\n" + _shown(made, 10) if made else "")
 
+    def screen_job_done(self, job: str, note: str) -> None:
+        """A screen job the live model started by itself was done, and checked: it counts for the request."""
+        n = len(self.steps)
+        self.note("screen_job", {"text": job}, {"ok": True, "status": "done", "result": note})
+        if self.end is not None:
+            self.end.there += end_state.made(self.steps[n:] or self.steps[-1:])
+        self.open = None  # the look at an earlier end no longer holds
+
+    def done_already(self) -> list[str]:
+        """What is there for the request now, by the jobs that ended (nothing is read)."""
+        return list(self.end.there) if self.end is not None else end_state.made(self.steps)
+
+    async def _last_end(self) -> end_state.EndState | None:
+        """How the request's last job was left: a worker's, or a screen job the live model started by itself."""
+        if self.end is None and any(x.name == "screen_job" and x.verdict for x in self.steps):
+            return await self.read_own()
+        return self.end
+
     async def still_open(self, request: str) -> bool:
         """The check said a request is unfinished whose job ended with everything there: one more look, compared part
         by part, and its answer stands. False: it is finished, and nothing reminds the model again."""
-        end = self.end
+        end = await self._last_end()
         if end is None or not end.complete or not end.there:
             return True
         if self.open is None:
@@ -183,7 +201,8 @@ class FinalLook:
     async def already_done(self, job: str) -> str:
         """The note for a job the live model starts again although the user said nothing new and all of it is there;
         "" when it is something else, or when that is not certain."""
-        end = self.end
+        end = await self._last_end()
+        job = job.partition(hand_over.DONE_ALREADY)[0]  # what was asked, without what was done for it
         if end is None or not end.complete or not end.there or job_worker.IN_WORKER.get():
             return ""
         if await self.covers(job, end) != "yes":

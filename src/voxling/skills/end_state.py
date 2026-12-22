@@ -499,6 +499,16 @@ def _count_missing(asked: dict[str, int], steps: list[Step]) -> tuple[list[str],
     return out, known and not out
 
 
+def _on_screen(step: Step) -> str:
+    """A finished screen job in words: what it was asked, and what its own look at the screen saw. (22 Dec 2026: only its
+    bare name stood here, so a finished job never counted as finished, and an expense was added twice.)"""
+    asked = _clip(step.args.get("text") or step.args.get("job"), 200).rstrip(".")
+    saw = " ".join(str(step.out.get("result") or step.out.get("summary") or "").split())
+    saw = _clip(saw.partition("checked the screen: ")[2] or saw, 200).rstrip(".")
+    done = f"done in the window, and checked on the screen: {asked}" if asked else "done in the window, and checked"
+    return done if not saw or asked and asked[:80] in saw else f"{done} (seen there: {saw})"
+
+
 def _made(steps: list[Step], charts: list[dict[str, Any]], open_: list[Step]) -> list[str]:
     """What the steps made and proved, in short lines."""
     docs: dict[str, str] = {}
@@ -536,7 +546,10 @@ def _made(steps: list[Step], charts: list[dict[str, Any]], open_: list[Step]) ->
             line += f", with {len(files)} file{'s' if len(files) != 1 else ''} attached ({_clip(', '.join(files), 160)})" if files else ""
             out = [x for x in out if not x.startswith("an email draft")] + [line + " (not sent)"]
             continue
-        line = _clip(re.split(r"(?<=[.!?])\s", " ".join(str(s.out.get("summary") or s.words).split()), maxsplit=1)[0], 170)
+        if s.name == "screen_job":
+            line = _on_screen(s)
+        else:
+            line = _clip(re.split(r"(?<=[.!?])\s", " ".join(str(s.out.get("summary") or s.words).split()), maxsplit=1)[0], 170)
         if s.there:
             line = _clip(s.words, 120)
         if line and line not in out:
