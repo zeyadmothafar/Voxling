@@ -13,6 +13,34 @@ updated.
 
 ---
 
+## 2026-12-22: A long list drew its last rows on top of its first ones
+Status: Fixed.
+**Seen:** Settings > Conversation > Voice: the first three rows showed two names on top of each other ("Default" and
+"Sadachbia", "Zephyr" and "Sadaltager", "Puck" and "Sulafat").
+**Why:** when a menu is taller than the screen, Qt starts a second column (a third and a fourth on a small screen).
+`GlassMenu.paintEvent` drew every row at the pane's left edge, so the second column landed on the first. The pointer
+followed Qt's columns: on a doubled row it picked the first column's name, and the other could only be hit in the empty
+half beside it. The tray menu did the same on a small or strongly scaled screen (1080p at 200%: "Quit Voxling" on "End
+conversation").
+**What changed** (`GlassMenu` in `ui/shell_glass.py`, so every dropdown and the tray menu at once):
+1. A menu is always one column. When it is too tall it is cut to whole rows and scrolls: wheel, touchpad, arrows, Page
+   Up and Down, Home, End, typing the start of a name, and the glass scroll bar. A hairline marks where it goes on.
+2. The rows stay Qt's own, moved by the menu's top margin. So the row drawn, the row that lights up, the row picked and
+   the place a screen reader is told are always the same one.
+3. It opens with the current choice in view, and the arrow keys start from there. With more room above the control than
+   under it, it opens above; it keeps clear of the taskbar, and of the next screen.
+4. The model field: its list marked the first model whatever the field said, and picking that first one did nothing.
+   Both go by the words in the field now (`Combo` in `ui/widgets.py`).
+A list that fits under its control looks and works as before. One that fits only by covering its control now opens above
+it.
+**Tests:** `tests/test_long_lists.py` (43): all 31 voices picked by mouse and by keyboard; three screens (1440, 1080 and
+768 px high) at 100% to 200% with the taskbar on each side; right to left; screen reader; 400 models. The old code fails
+the tests of the rows and of every screen.
+**Not covered:** checked on made-up screens, not yet on real Windows. A list of more than about 850 rows would start a
+second column again; the longest there is, OpenRouter's models, has a few hundred.
+
+---
+
 ## 2026-12-22: GitHub's test runs failed because of three tests
 Status: Pushed. Only tests changed; Voxling itself was never affected.
 **Seen:** the Tests run on GitHub ended without a result (heap corruption, 0xc0000374) in

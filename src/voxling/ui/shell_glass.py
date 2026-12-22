@@ -7,7 +7,8 @@ small pieces every control is painted from.
                     backdrop for its pane, a soft shadow, caption buttons,
                     drag by the header, resize by the edges, and the arrival
                     and leaving motion (grow from 0.94 with opacity, settle).
-* ``GlassMenu``     a QMenu painted as regular glass (tray menu, combo popups).
+* ``GlassMenu``     a QMenu painted as regular glass (tray menu, combo popups);
+                    one too long for the screen scrolls.
 * ``GlassTip``      tooltips as thin glass.
 * ``GlassScrollBar`` a thin capsule that shows itself on hover and scroll.
 * ``Fx``            hover, press and focus as eased values for a painted control.
@@ -23,6 +24,7 @@ from __future__ import annotations
 
 import math
 import time
+import unicodedata
 from typing import Any, Callable, Sequence
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
@@ -33,6 +35,7 @@ from PySide6.QtGui import (
     QGuiApplication,
     QKeyEvent,
     QLinearGradient,
+    QMouseEvent,
     QPainter,
     QPainterPath,
     QPen,
@@ -882,12 +885,40 @@ def paint_pane(p: QPainter, rect: QRectF, radius: float, backdrop: glass.Backdro
 # --------------------------------------------------------------------------- menus
 
 
+def _screen_rects(screen) -> tuple[QRect, QRect]:
+    """A screen: all of it, and what the taskbar leaves free."""
+    return screen.geometry(), screen.availableGeometry()
+
+
+def _letters(text: str) -> str:
+    """Text as typing finds it: no case, accents or direction marks."""
+    plain = unicodedata.normalize("NFKD", text.replace("&", ""))
+    return "".join(c for c in plain if unicodedata.category(c) not in ("Mn", "Cf")).casefold()
+
+
 class GlassMenu(QMenu):
     """A menu of regular glass. Rows are capsules; the current one is glass on
-    glass, a checked one carries an orange dot."""
+    glass, a checked one carries an orange dot.
+
+    A menu too tall for its place stays one column and scrolls: the wheel, the
+    arrow keys, Page Up and Down, Home, End, typing the start of a row, and a
+    glass scroll bar at the trailing edge. ``current`` is the row of the choice
+    now in force: such a list opens with it in view.
+
+    The rows stay Qt's own. The menu's top margin is how far they are scrolled,
+    so what is drawn, the row under the pointer and the places a screen reader
+    is told all come from the same numbers.
+    """
 
     PAD = 6
     ROW_RADIUS = 12.0
+    EDGE = 8  # px between the pane and the taskbar
+    BAR_ROOM = 8  # px each row gives up at its trailing end for the scroll bar
+    LEAST = 5  # rows; a list with less room than this beside its control covers the control
+    TYPE_PAUSE_S = 1.0  # typing again after this long starts a new word
+    # Qt starts a second column where the rows pass the bottom of the screen less the bottom margin. This
+    # margin moves that far down, to some 850 rows (Qt keeps margins in 16 bits, so not further).
+    ONE_COLUMN = -30000
 
     def __init__(self, title: str = "", parent: QWidget | None = None):
         super().__init__(title, parent)
@@ -898,12 +929,17 @@ class GlassMenu(QMenu):
         self.M = glass.shadow_margin()
         self.snap_behind = None
         self.min_pane_width = 0
+        self.current: Any = None  # the QAction of the choice now in force
+        self._most: int | None = None  # the tallest the pane may be (None: up to the screen)
+        self._top: int | None = None  # where popup_at puts the window's top edge (None: Windows opened it)
+        self._bar: GlassScrollBar | None = None  # made for the first menu that needs it
+        self._typed, self._typed_at = "", 0.0
         self.setFont(theme.font(10.5))
+        self.setContentsMargins(0, 0, 0, self.ONE_COLUMN)
         self._restyle()
         self.backdrop = glass.Backdrop(self, self.pane_rect, theme.R_CARD, "regular")
         self.backdrop.changed.connect(self.update)
         self._fade = Animator(self, lambda v: self.setWindowOpacity(max(0.0, min(1.0, v))), 1.0)
-        self._requested: QPoint | None = None
 
     def _restyle(self) -> None:
         pad = self.M + self.PAD
@@ -931,10 +967,40 @@ class GlassMenu(QMenu):
         s = super().sizeHint()
         if self.min_pane_width:
             s.setWidth(max(s.width(), self.min_pane_width + 2 * self.M))
+        pane = self._rows_height() + 2 * self.PAD
+        if self._most is not None:
+            pane = min(pane, self._most)
+        elif pane > _screen_rects(self._screen())[0].height() - 2 * self.M:
+            pane = self._whole_rows(self._area(self._screen()).height())
+        s.setHeight(int(pane + 2 * self.M))
         return s
 
-    def popup_at(self, pane_top_left: QPoint) -> None:
+    def _screen(self):
+        """The screen the menu is on, or opens on when Windows opens it."""
+        # Not QWidget.screen(): PySide ties that object's life to this menu, and deleting the menu
+        # would then invalidate the screen object for everyone.
+        parent = self.parentWidget()
+        if self.isVisible():
+            at = self.geometry().center()
+        elif isinstance(parent, GlassMenu) and parent.isVisible():
+            at = parent.geometry().center()
+        else:
+            at = QCursor.pos()
+        return QGuiApplication.screenAt(at) or QGuiApplication.primaryScreen()
+
+    def _area(self, screen) -> QRect:
+        """Where on ``screen`` the pane may be, from top to bottom: clear of the taskbar, with room for
+        the shadow (Qt keeps the whole window on the screen, shadow and all)."""
+        whole, free = _screen_rects(screen)
+        m = int(self.M)
+        return free.adjusted(0, self.EDGE, 0, -self.EDGE) & whole.adjusted(0, m, 0, -m)
+
+    def popup_at(self, pane_top_left: QPoint, control: QRect | None = None) -> None:
         """Open with the visible pane's top-left at ``pane_top_left`` (global).
+
+        ``control`` (global) is what the menu hangs under. Without room for the
+        whole list there it opens above the control if that side has more room,
+        and scrolls when it does not fit there either.
 
         Right to left the menu opens toward the leading side instead: the pane's
         top-right sits at ``pane_top_left.x() + min_pane_width`` (a combo popup,
@@ -948,8 +1014,34 @@ class GlassMenu(QMenu):
         if self.isRightToLeft():
             pane_w = self.sizeHint().width() - 2 * self.M
             at.setX(at.x() + int(self.min_pane_width) - pane_w)
-        self._requested = QPoint(at)
-        self.popup(at - QPoint(self.M, self.M))
+        screen = (QGuiApplication.screenAt(control.center() if control is not None else at)
+                  or QGuiApplication.primaryScreen())
+        area = self._area(screen)
+        end = area.top() + area.height()
+        pane_h = self._whole_rows(area.height())
+        y = at.y()
+        if y + pane_h > end:
+            gap = y - (control.top() + control.height()) if control is not None else 0
+            above_end = control.top() - gap if control is not None else area.top()
+            under, above = end - y, above_end - area.top()
+            if control is None or max(under, above) < min(pane_h, self.LEAST * self._row_height() + 2 * self.PAD):
+                y = end - pane_h
+            elif above > under:
+                pane_h = self._whole_rows(above)
+                y = above_end - pane_h
+            else:
+                pane_h = self._whole_rows(under)
+        self._most = pane_h
+        at.setY(y)
+        corner = at - QPoint(self.M, self.M)
+        self._top = corner.y()
+        if len(QGuiApplication.screens()) > 1 and QGuiApplication.screenAt(corner) != screen:
+            # Qt opens a menu on the screen its corner is on. By the edge of a second screen the corner,
+            # with the shadow's room, lies on another screen or on none.
+            whole = _screen_rects(screen)[0]
+            corner = QPoint(max(whole.left(), min(corner.x(), whole.right())),
+                            max(whole.top(), min(corner.y(), whole.bottom())))
+        self.popup(corner)
 
     def changeEvent(self, event) -> None:  # noqa: N802
         if etype(event) == QEvent.Type.LayoutDirectionChange:
@@ -958,7 +1050,10 @@ class GlassMenu(QMenu):
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
-        if self._requested is None:
+        if self._top is not None:
+            if self.y() != self._top or self.height() != self.sizeHint().height():
+                self.setGeometry(self.x(), self._top, self.width(), self.sizeHint().height())
+        else:
             # Opened by Windows at the pointer (the tray): put the pane, not the shadow, there.
             cur = QCursor.pos()
             g = self.geometry()
@@ -971,9 +1066,20 @@ class GlassMenu(QMenu):
                 dx = self.M
             elif abs(g.left() - cur.x()) <= 6:
                 dx = -self.M
+            if self._rows_height() > self._view().height():  # taller than the screen: up to the taskbar
+                area, pane_h = self._area(self._screen()), g.height() - 2 * self.M
+                top = area.top() if cur.y() < area.center().y() else area.top() + area.height() - pane_h
+                dy = top - self.M - g.y()
             if dx or dy:
                 self.move(self.x() + dx, self.y() + dy)
-        self._requested = None
+        self._typed = ""
+        self._measure()
+        if self._scrolls():
+            self._bar.setValue(0)
+            if self.current in self._rows():  # with as many rows above it as below it, where there are any
+                row = self.actionGeometry(self.current).height()
+                self._keep_in_view(self.current, (int(self._view().height()) // row - 1) // 2 * row)
+            self._bar.wake()
         self.backdrop.dark = is_dark()
         self.backdrop.start()
         self.backdrop.refresh()
@@ -983,7 +1089,183 @@ class GlassMenu(QMenu):
 
     def hideEvent(self, event) -> None:  # noqa: N802
         self.backdrop.stop()
+        self._most = self._top = None
         super().hideEvent(event)
+
+    # ------------------------------------------------------------------ a list too long for its place
+    def _rows(self) -> list:
+        """The rows that can be picked, top to bottom."""
+        return [a for a in self.actions() if a.isVisible() and a.isEnabled() and not a.isSeparator()]
+
+    def _rects(self) -> list[QRect]:
+        """Where every row and separator lies, top to bottom, scrolled as they are now."""
+        return [r for r in (self.actionGeometry(a) for a in self.actions()) if not r.isEmpty()]
+
+    def _rows_height(self) -> int:
+        rects = self._rects()
+        return rects[-1].bottom() + 1 - rects[0].top() if rects else 0
+
+    def _row_height(self) -> int:
+        return max((self.actionGeometry(a).height() for a in self._rows()[:1]), default=0)
+
+    def _whole_rows(self, most: int) -> int:
+        """The pane's height with at most ``most`` px for it: as many whole rows as fit."""
+        room = most - 2 * self.PAD
+        rects = self._rects()
+        ends = [r.bottom() + 1 - rects[0].top() for r in rects]
+        return max((e for e in ends if e <= room), default=max(0, room if rects else 0)) + 2 * self.PAD
+
+    def _view(self) -> QRectF:
+        """The part of the pane the rows are seen in."""
+        return self.pane_rect().adjusted(0, self.PAD, 0, -self.PAD)
+
+    def _scrolls(self) -> bool:
+        return self._bar is not None and self._bar.maximum() > 0
+
+    def _measure(self) -> None:
+        """How far there is to scroll, after the menu's size or its rows changed."""
+        view = self._view()
+        over = max(0, int(self._rows_height() - view.height()))
+        if self._bar is None:
+            if not over:
+                return
+            self._bar = GlassScrollBar(Qt.Orientation.Vertical, self)
+            self._bar.setContextMenuPolicy(Qt.ContextMenuPolicy.PreventContextMenu)
+            self._bar.valueChanged.connect(self._scrolled)
+        bar = self._bar
+        bar.setPageStep(max(1, int(view.height())))
+        bar.setSingleStep(max(1, self._row_height()))
+        bar.setRange(0, over)
+        x = i18n.mirror_rect(QRectF(view.right() - bar.WIDTH - 2, 0, bar.WIDTH, 0), self.width(), self.isRightToLeft())
+        bar.setGeometry(int(x.left()), int(view.top()), bar.WIDTH, int(view.height()))
+        bar.setVisible(over > 0)
+
+    def _scrolled(self, px: int) -> None:
+        self.setContentsMargins(0, -px, 0, self.ONE_COLUMN)
+        self.update()
+
+    def _keep_in_view(self, action, spare: int = 0) -> None:
+        """Scroll as little as shows the whole row, with ``spare`` px more on either side."""
+        if action is None or not self._scrolls():
+            return
+        view, r = self._view(), self.actionGeometry(action)
+        up, down = view.top() + spare - r.top(), r.bottom() + 1 + spare - view.bottom()
+        if up > 0:
+            self._bar.setValue(self._bar.value() - math.ceil(up))
+        elif down > 0:
+            self._bar.setValue(self._bar.value() + math.ceil(down))
+
+    def _light(self, action) -> None:
+        """Make ``action`` the lit row, without opening its submenu (``setActiveAction`` opens it at once)."""
+        rows = self._rows()
+        i = rows.index(action)
+        plain = next((n for n in range(len(rows)) if rows[i - n].menu() is None), 0)
+        self.setActiveAction(rows[i - plain])
+        for _ in range(plain):  # on to it with the arrow key, which only lights a row
+            super().keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Down, Qt.KeyboardModifier.NoModifier))
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._measure()
+
+    def actionEvent(self, event) -> None:  # noqa: N802
+        super().actionEvent(event)
+        if self.isVisible():
+            self._measure()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
+        rows = self._rows()
+        if not self._scrolls() or not rows:
+            super().keyPressEvent(event)
+            return
+        key, lit = event.key(), self.activeAction()
+        here = lit if lit in rows else self.current if self.current in rows else None
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and lit is None:  # the first press only shows where you are
+            self._light(here or rows[0])
+            self._keep_in_view(here or rows[0])
+            return
+        if key in (Qt.Key.Key_Up, Qt.Key.Key_Down):
+            if lit is None and here is not None:
+                self._light(here)  # the keys start from the choice now in force
+            super().keyPressEvent(event)
+            self._keep_in_view(self.activeAction())
+            return
+        i = rows.index(here) if here is not None else 0
+        if key == Qt.Key.Key_Home:
+            to = rows[0]
+        elif key == Qt.Key.Key_End:
+            to = rows[-1]
+        elif key in (Qt.Key.Key_PageUp, Qt.Key.Key_PageDown):
+            r = self.actionGeometry(rows[i])
+            page = int(self._view().height()) - r.height()
+            if key == Qt.Key.Key_PageDown:
+                to = [a for a in rows[i:] if self.actionGeometry(a).top() <= r.top() + page][-1]
+            else:
+                to = [a for a in rows[:i + 1] if self.actionGeometry(a).top() >= r.top() - page][0]
+        else:
+            to = self._typed_row(event, rows, i if here is not None else -1)
+            if to is None:
+                super().keyPressEvent(event)
+                return
+        self._light(to)
+        self._keep_in_view(to)
+        event.accept()
+
+    def _typed_row(self, event: QKeyEvent, rows: list, here: int):
+        """The row that begins with what is being typed: the next one for one letter (again and again
+        for the same letter), the row lit now or the next one for more. None when it was not typing."""
+        text = event.text()
+        held = event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier
+                                    | Qt.KeyboardModifier.MetaModifier)
+        now = time.monotonic()
+        if now - self._typed_at > self.TYPE_PAUSE_S:
+            self._typed = ""
+        if held or not text or not text.isprintable() or (text.isspace() and not self._typed):
+            return None
+        self._typed, self._typed_at = self._typed + _letters(text), now
+        word = self._typed
+        if word == word[:1] * len(word):
+            word, start = word[:1], here + 1
+        else:
+            start = max(0, here)
+        order = rows[start:] + rows[:start]
+        return next((a for a in order if _letters(a.text()).startswith(word)), rows[max(0, here)])
+
+    def wheelEvent(self, event) -> None:  # noqa: N802
+        if not self._scrolls():
+            super().wheelEvent(event)
+            return
+        event.accept()
+        at = event.position()
+        if not self.pane_rect().contains(at):
+            return
+        self._bar.wheelEvent(event)  # Qt's own sum of a touchpad's small steps
+        event.accept()  # at either end the bar leaves it to others
+        self._bar.wake()
+        under = self.actionAt(at.toPoint()) if self._view().contains(at) else None
+        if under in self._rows() and under is not self.activeAction():
+            self._light(under)
+
+    def _on_rows(self, event: QMouseEvent) -> QMouseEvent:
+        """A row scrolled out of sight goes on under the pane's edge and shadow. There the pointer is on
+        no row, so Qt is told of a place beside them."""
+        at = event.position()
+        view = self._view()
+        if not self._scrolls() or view.top() <= at.y() < view.bottom() or not self.rect().contains(at.toPoint()):
+            return event
+        return QMouseEvent(event.type(), QPointF(0, at.y()), event.globalPosition(), event.button(), event.buttons(),
+                           event.modifiers())
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if self._scrolls():
+            self._bar.wake()
+        super().mouseMoveEvent(self._on_rows(event))
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        super().mousePressEvent(self._on_rows(event))
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        super().mouseReleaseEvent(self._on_rows(event))
 
     def paintEvent(self, _event) -> None:  # noqa: N802
         p = QPainter(self)
@@ -993,6 +1275,13 @@ class GlassMenu(QMenu):
         paint_pane(p, pane, theme.R_CARD, self.backdrop, "regular", self.snap_behind)
         active = self.activeAction()
         rtl = self.isRightToLeft()
+        scrolls, view = self._scrolls(), self._view()
+        if scrolls:
+            for more, y in ((self._bar.value() > 0, view.top() - 1),
+                            (self._bar.value() < self._bar.maximum(), view.bottom())):
+                if more:  # a hairline where the list goes on
+                    hairline(p, pane.left() + 16, pane.right() - 16, y)
+            p.setClipRect(view)
         from .widgets import paint_glyph  # the line icons live with the other widgets
 
         for a in self.actions():
@@ -1004,14 +1293,19 @@ class GlassMenu(QMenu):
             if a.isSeparator():
                 hairline(p, pane.left() + 16, pane.right() - 16, r.center().y())
                 continue
-            row = QRectF(pane.left() + self.PAD, r.top() + 1, pane.width() - 2 * self.PAD, r.height() - 2)
+            if scrolls and (r.bottom() < view.top() or r.top() > view.bottom()):
+                continue
+            # ``ahead`` is the row as it lies left to right; ``row`` is where it is drawn.
+            ahead = QRectF(pane.left() + self.PAD, r.top() + 1,
+                           pane.width() - 2 * self.PAD - (self.BAR_ROOM if scrolls else 0), r.height() - 2)
+            row = i18n.mirror_rect(ahead, self.width(), rtl)
             enabled = a.isEnabled()
             if a is active and enabled:
                 glass.paint_inner(p, row, min(self.ROW_RADIUS, row.height() / 2), dark=is_dark(), strength=1.25)
             if a.isCheckable() and a.isChecked():  # the dot sits at the leading end
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(ink("accent"))
-                p.drawEllipse(QPointF(i18n.mirror_x(row.left() + 16, self.width(), rtl), row.center().y()), 3.6, 3.6)
+                p.drawEllipse(QPointF(i18n.mirror_x(ahead.left() + 16, self.width(), rtl), row.center().y()), 3.6, 3.6)
             f = theme.font(10.5, 600 if a.font().bold() else 400, text=a.text())
             p.setFont(f)
             p.setPen(text_color(enabled))
@@ -1021,7 +1315,7 @@ class GlassMenu(QMenu):
             p.drawText(text_rect, int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft), shown)
             if a.menu() is not None:  # a submenu chevron at the trailing end, pointing the way it opens
                 g = 14.0
-                chevron = i18n.mirror_rect(QRectF(row.right() - 22, row.center().y() - g / 2, g, g), self.width(), rtl)
+                chevron = i18n.mirror_rect(QRectF(ahead.right() - 22, row.center().y() - g / 2, g, g), self.width(), rtl)
                 p.save()
                 if rtl:
                     c = chevron.center()
