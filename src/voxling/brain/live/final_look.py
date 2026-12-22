@@ -21,9 +21,19 @@ from . import job_worker
 
 log = logging.getLogger("voxling.live")
 
+# "Email that file to Sam" ends in a filled draft: sending is a step of its own that needs the user's yes. Told only
+# "(not sent)", the check called such a request unfinished and the model was pushed to press Send (bench, 22 Dec 2026).
+DRAFT_RULE = ("An email is finished here once its draft is filled in and open: Voxling never sends one by itself, the "
+              "user does that or is asked first. A draft that is not sent is not something missing.")
 ASK_S = 2.5  # the decision model's answer, at most
 YES_AT, NO_AT = 0.85, 0.15  # what is there covers the request, or clearly does not
 KEEP = 60  # steps of one request
+
+
+def _shown(there: list[str], limit: int) -> str:
+    """What is there, for the decision model: one line each, with the rule for a draft when there is one."""
+    lines = [f"- {line.removesuffix(' (not sent)')}" for line in there[:limit]]
+    return "\n".join(lines + ([f"({DRAFT_RULE})"] if any("email draft" in x for x in there) else []))
 
 
 class FinalLook:
@@ -132,7 +142,7 @@ class FinalLook:
                        "names, more than was asked, or steps that failed on the way do not matter)"),
             no_means="something it asks for is not among what is there now")
         context = (f"The request: {request[:900]}\nWhat is there now, read back by Voxling:\n"
-                   + "\n".join(f"- {line}" for line in end.there[:14])
+                   + _shown(end.there, 14)
                    + ("\nMissing: " + "; ".join(end.missing) if end.missing else ""))
         began = time.perf_counter()
         try:
@@ -149,14 +159,13 @@ class FinalLook:
         """What the check of whether a request is finished compares the request with: the end state when a job ended,
         and always what the steps made, from their whole results (their lines are cut short)."""
         if self.end is not None and self.end.there:
-            text = "What is there now, read back by Voxling at the end:\n" + "\n".join(f"- {x}" for x in self.end.there[:14])
+            text = "What is there now, read back by Voxling at the end:\n" + _shown(self.end.there, 14)
             if self.end.missing:
                 text += "\nMissing: " + "; ".join(self.end.missing)
             return text
         made = end_state.made(self.steps)
         done = "\n".join(f"- {line}" for line in steps[-12:]) or "- (no tool calls)"
-        return f"Steps done so far:\n{done}" + ("\nMade so far, from their results:\n" + "\n".join(
-            f"- {x}" for x in made[:10]) if made else "")
+        return f"Steps done so far:\n{done}" + ("\nMade so far, from their results:\n" + _shown(made, 10) if made else "")
 
     async def still_open(self, request: str) -> bool:
         """The check said a request is unfinished whose job ended with everything there: one more look, compared part
