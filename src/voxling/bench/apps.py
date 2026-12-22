@@ -1045,15 +1045,18 @@ APPS: dict[str, type[BenchWindow]] = {cls.task: cls for cls in (
 
 
 def main(argv: list[str] | None = None) -> int:
+    from .press_apps import PRESS_APPS
+
+    apps = {**APPS, **PRESS_APPS}
     ap = argparse.ArgumentParser()
-    ap.add_argument("--task", required=True, choices=sorted(APPS))
+    ap.add_argument("--task", required=True, choices=sorted(apps))
     ap.add_argument("--state", required=True)
     ap.add_argument("--lifetime", type=float, default=300.0)
     args = ap.parse_args(argv)
     app = QApplication(sys.argv[:1])
     adapter = MessageAdapter()
     app.installNativeEventFilter(adapter)
-    win = APPS[args.task](args.state)
+    win = apps[args.task](args.state)
     win.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
     win.show()
     win.write_state()
