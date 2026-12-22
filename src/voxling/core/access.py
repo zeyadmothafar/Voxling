@@ -590,6 +590,8 @@ def skill_targets(name: str, args: dict, known: Iterable[str] = ()) -> tuple[str
             apps.append("powerpnt")
         elif op.startswith("outlook"):
             apps.append("outlook")
+        elif op == "calendar_check" and args.get("app") in (None, "", "auto", "teams"):
+            apps.append("ms-teams")  # it reads that window; another calendar is judged again when it is found
         else:
             app = _OFFICE_APPS.get(str(args.get("app", "")).casefold(), "")
             if app:

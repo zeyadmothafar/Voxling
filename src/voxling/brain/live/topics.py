@@ -124,6 +124,7 @@ _WORKFLOW_TOPICS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Picture layout in decks", ("decks",)),
     ("When the user wants generated pictures", ("pictures", "decks")),
     ("New calendar events and meetings", ("calendar",)),
+    ("Is an event on the calendar", ("calendar",)),
     ("Corrections to an event", ("calendar",)),
     ("For \"the presentation in this folder\"", ("files", "decks")),
     ("Opening and reading are separate goals", ("files", "decks", "word")),
@@ -177,7 +178,7 @@ def topic_of(skill: str) -> str:
         return "decks"
     if s.startswith("office.word_"):
         return "word"
-    if s in ("web.calendar", "office.calendar_event"):
+    if s in ("web.calendar", "office.calendar_event", "office.calendar_check"):
         return "calendar"
     if s.startswith("office.outlook_") or s.startswith("web.mail") or s == "web.email":
         return "email"

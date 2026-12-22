@@ -13,6 +13,34 @@ updated.
 
 ---
 
+## 2026-12-22: A Teams event was saved, but Voxling could not find it on the calendar
+Status: Fixed on `claude/teams-verify-event-016e3a`, not merged yet. Not tried in real Teams.
+**Seen:** a Teams event at 22:00 was made correctly, then reported "not confirmed"; "go to the calendar and verify"
+answered that it wasn't showing. It was there, below the visible hours. Google Calendar's check was fine.
+**Why:**
+- After Save, only the view that happened to show was read: nothing went to the Calendar, the day or the hour.
+- A window's snapshot (`UIAElements.snapshot`) leaves out everything scrolled out of view. Confirmed in a real browser:
+  a 09:00 event was listed, a 22:00 one was not. The limit on the number of elements was not the cause.
+- "Verify" was one look at the screen, and nothing told the model that it had seen only a part.
+- Also: the old match took an event that *ended* at the wanted time, and any day when the entry named none.
+**What changed:**
+1. `office.calendar_check` (new, only reads; `skills/calendar_check.py`): opens the Calendar view, goes to the event's
+   day with next / previous, reads every entry in view or not (`UIAElements.page_items`), scrolls the whole day when it
+   isn't among them, and brings the event into view. Answers: found, at another time, not there (only after the whole
+   day was read) or not known, with why. It presses only Calendar, next / previous and Day, through UI Automation (no
+   mouse, no keys), and nothing while a new event's form is open. A skill of its own, not an option of
+   `office.calendar_event`: a forgotten option there would make a second event.
+2. The save step uses the same look, so "it is on the calendar" is said only when it was found on its day and time.
+3. `check`: a "no" about a window that scrolls says that only the visible part was seen, and to scroll or search first.
+   It costs no extra read.
+4. The same reader serves the new Outlook, and Outlook and Teams on the web, when asked to verify. Google Calendar is
+   unchanged. Classic Outlook already reads its saved event back; "verify" there is left to the screen.
+**Checked:** a stand-in calendar in Chrome, Edge and Brave on a hidden desktop (`tests/test_calendar_check_real.py`,
+opt-in): 0.1-0.2 s when in view, 0.3 s further down, 1.5 s from Chat, about 3 s for 13 days ahead or for "not there";
+16 s at most. No event was clicked. `gemini-4-live` picked the new step every time in 5 short conversations.
+**If a real try isn't confirmed:** the line `calendar look:` in `voxling.log` says the view, counts, whether it scrolled
+and the step that gave up, never a title. Teams' real button names and layout are the open question.
+
 ## 2026-12-22: Job worker follow-ups: no "done" before the check, a task record, a second request joins, neon as an option
 Status: Fixed, merged and pushed (22 Dec 2026). Full suite after each commit passed; on merged main: 8633 passed, 25 skipped.
 **Seen** (21 Dec 21:41–21:52, `voxling.log` from line 5180): the voice said "I have scheduled it" before the request

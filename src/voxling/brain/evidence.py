@@ -34,7 +34,7 @@ READ_ONLY_SKILLS = frozenset({
     "clipboard.read",
     "files.find", "files.list", "files.properties", "files.read",
     "media.now_playing",
-    "office.excel_list", "office.excel_read", "office.ppt_read", "office.word_read",
+    "office.calendar_check", "office.excel_list", "office.excel_read", "office.ppt_read", "office.word_read",
     "system.battery", "system.brightness_get", "system.datetime", "system.displays", "system.info",
     "system.network", "system.power_plans", "system.storage", "system.theme_get", "system.volume_get",
     "system.wifi_networks", "system.wifi_status",
