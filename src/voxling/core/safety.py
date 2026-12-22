@@ -77,12 +77,16 @@ RISK_WORDS: dict[str, dict[str, tuple[str, ...]]] = {
         "nl": ("verwijderen", "verwijder", "weggooien", "de-installeren", "prullenbak legen"),
     },
     "send": {
-        "en": ("send", "resend", "post", "publish", "submit"),
-        "ar": ("إرسال", "أرسل", "نشر", "انشر", "تقديم"),
-        "fr": ("envoyer", "renvoyer", "publier", "poster", "soumettre"),
-        "es": ("enviar", "reenviar", "publicar"),
-        "de": ("senden", "absenden", "abschicken", "veröffentlichen", "posten", "einreichen"),
-        "nl": ("verzenden", "verzend", "versturen", "verstuur", "opnieuw verzenden", "publiceren", "indienen"),
+        # Cancelling a meeting tells everyone in it.
+        "en": ("send", "resend", "post", "publish", "submit", "cancel meeting", "cancel event"),
+        "ar": ("إرسال", "أرسل", "نشر", "انشر", "تقديم", "إلغاء الاجتماع", "إلغاء الحدث"),
+        "fr": ("envoyer", "renvoyer", "publier", "poster", "soumettre", "annuler la réunion", "annuler l'événement"),
+        "es": ("enviar", "reenviar", "publicar", "cancelar reunión", "cancelar la reunión", "cancelar evento",
+               "cancelar el evento"),
+        "de": ("senden", "absenden", "abschicken", "veröffentlichen", "posten", "einreichen", "besprechung absagen",
+               "termin absagen"),
+        "nl": ("verzenden", "verzend", "versturen", "verstuur", "opnieuw verzenden", "publiceren", "indienen",
+               "vergadering annuleren", "gebeurtenis annuleren"),
     },
     # Asked only when Voxling has just typed something (a user name, a password).
     "credentials": {
